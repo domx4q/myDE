@@ -4,6 +4,7 @@ use myde_core::Settings;
 use serde::Deserialize;
 use std::path::Path;
 
+#[cfg_attr(test, derive(serde::Serialize))]
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Config {
@@ -15,6 +16,7 @@ pub struct Config {
     pub build: BuildConfig,
 }
 
+#[cfg_attr(test, derive(serde::Serialize))]
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct EditorConfig {
@@ -30,6 +32,7 @@ impl Default for EditorConfig {
     }
 }
 
+#[cfg_attr(test, derive(serde::Serialize))]
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct HistoryConfig {
@@ -43,6 +46,7 @@ impl Default for HistoryConfig {
     }
 }
 
+#[cfg_attr(test, derive(serde::Serialize))]
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct FormatConfig {
@@ -59,6 +63,7 @@ impl Default for FormatConfig {
     }
 }
 
+#[cfg_attr(test, derive(serde::Serialize))]
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct BuildConfig {
@@ -75,6 +80,7 @@ impl Default for BuildConfig {
     }
 }
 
+#[cfg_attr(test, derive(serde::Serialize))]
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct TerminalConfig {
@@ -82,6 +88,7 @@ pub struct TerminalConfig {
     pub shell: Vec<String>,
 }
 
+#[cfg_attr(test, derive(serde::Serialize))]
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct LspConfig {
@@ -165,5 +172,19 @@ mod tests {
         assert_eq!(b.ldflags, ["-lm"]);
         let c: Config = toml::from_str("[build]\ncflags = [\"-Wall\"]\n").unwrap();
         assert_eq!((c.build.cflags.len(), c.build.cc.as_str()), (1, "gcc"));
+    }
+
+    #[test]
+    fn shipped_template_lists_every_default() {
+        const T: &str = include_str!("../../../dist/config.toml");
+        assert_eq!(toml::from_str::<Config>(T).unwrap(), Config::default(), "commented out, it changes nothing");
+        let is_key = |r: &str| {
+            r.split_once(" = ")
+                .is_some_and(|(k, _)| !k.is_empty() && k.chars().all(|c| c.is_ascii_lowercase() || c == '_'))
+        };
+        let on: Vec<&str> = T.lines().map(|l| l.strip_prefix("# ").filter(|r| is_key(r)).unwrap_or(l)).collect();
+        let on: toml::Table = toml::from_str(&on.join("\n")).unwrap();
+        let defaults: toml::Table = toml::from_str(&toml::to_string(&Config::default()).unwrap()).unwrap();
+        assert_eq!(on, defaults);
     }
 }

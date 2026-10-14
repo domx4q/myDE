@@ -1,9 +1,15 @@
 #!/bin/sh
-# Starts myDE in its own kitty window with dist/kitty/myde.conf, so that
+# Starts myDE in its own kitty window with the shipped kitty config, so that
 # JetBrains shortcuts like Ctrl+Shift+Q/W/N/F reach the editor instead of kitty.
+# Without kitty, myDE runs in the current terminal (some keys are missing there).
 here=$(dirname "$(readlink -f "$0")")
-conf="$here/kitty/myde.conf"
-[ -f "$conf" ] || conf="${XDG_CONFIG_HOME:-$HOME/.config}/myde/kitty.conf"
+conf=
+for c in "$here/kitty.conf" "$here/kitty/myde.conf" "${XDG_CONFIG_HOME:-$HOME/.config}/myde/kitty.conf"; do
+    if [ -f "$c" ]; then
+        conf=$c
+        break
+    fi
+done
 # Release archive: next to this script. Source checkout: the cargo build output.
 editor=
 for c in "$here/myde" \
@@ -19,4 +25,11 @@ done
     echo "  cargo build --release --target x86_64-unknown-linux-musl" >&2
     exit 127
 }
-exec kitty --config "$conf" --title myDE "$editor" "$@"
+if command -v kitty >/dev/null 2>&1; then
+    if [ -n "$conf" ]; then
+        exec kitty --config "$conf" --title myDE "$editor" "$@"
+    fi
+    exec kitty --title myDE "$editor" "$@"
+fi
+echo "kitty nicht gefunden – myDE startet im aktuellen Terminal (manche Tasten fehlen, siehe ./myde --check)" >&2
+exec "$editor" "$@"

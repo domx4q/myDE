@@ -1,0 +1,80 @@
+# myDE
+
+Leichtgewichtige IDE fürs Terminal mit JetBrains-Bedienung (CLion/IntelliJ-Tasten), gebaut für C.
+Ein Programm (~3 MB), keine eigenen Abhängigkeiten; Completion, Fehleranzeige und Navigation kommen von clangd.
+
+## Checkliste für den Klausurrechner
+
+Der Rechner in der Klausur ist offline – was fehlt, lässt sich dort nicht nachinstallieren.
+Diese Pakete vorher installieren lassen:
+
+    sudo apt install gcc make cmake clangd clang-format manpages-dev kitty
+
+| Paket | bringt | ohne es |
+|---|---|---|
+| gcc | Bauen und Ausführen (Shift+F10), Speicherprüfung | kein Bauen |
+| clangd | Completion, Fehleranzeige, Navigation, Umbenennen | nur Texteditor |
+| clang-format | Formatieren (Ctrl+Alt+L) | kein Formatieren |
+| manpages-dev | Doku zu printf & Co. (Ctrl+Q) | Ctrl+Q nur mit clangd-Infos |
+| make, cmake | Projekte mit Makefile / CMakeLists.txt | nur automatischer Bau |
+| kitty | Terminal, das alle Tasten meldet (Ctrl+Shift+…, doppeltes Shift) | myDE läuft im vorhandenen Terminal, manche Tasten fehlen |
+
+## Probelauf (z. B. im Praktikum am Klausurrechner)
+
+1. Archiv entpacken (`myde.zip` oder `myde.tar.gz`).
+2. Im Ordner `myde`: `./myde --check | tee check.txt`
+3. Jede Zeile zeigt ✓ (geht), ⚠ (geht eingeschränkt) oder ✗ (geht nicht) und was fehlt.
+   `check.txt` mitnehmen oder fotografieren – besonders die Zeile „Terminal“.
+
+## Starten
+
+    ./myde-kitty datei.c     # eigenes kitty-Fenster, alle Tasten (fehlt kitty: aktuelles Terminal)
+    ./myde datei.c           # im aktuellen Terminal
+
+Einstellungen liegen in `config/` neben dem Programm (`config.toml`, `keymap.xml` im JetBrains-Format,
+`templates.toml` für eigene Live Templates). Fehlt der Ordner, liest myDE `~/.config/myde`.
+Sicherungen (Absturz-Journal, Local History, Papierkorb) liegen in `~/.local/state/myde`;
+ist der Ordner nicht beschreibbar, in `state/` neben dem Programm.
+Nach einem Absturz: myDE neu starten, es bietet die Wiederherstellung an (oder `./myde --recover`).
+
+## Wichtige Tasten
+
+| Taste | Funktion |
+|---|---|
+| Ctrl+Space | Completion |
+| Ctrl+P | Parameter-Info |
+| Ctrl+Q | Doku |
+| Ctrl+B / Ctrl+Klick | zur Definition |
+| Alt+F7 | Verwendungen |
+| Shift+F6 | Umbenennen |
+| Alt+Enter | Schnellkorrektur |
+| F2 / Shift+F2 | nächster / vorheriger Fehler |
+| Ctrl+Alt+L | Formatieren |
+| Shift Shift | Überall suchen |
+| Ctrl+Shift+N | Datei öffnen |
+| Ctrl+E | zuletzt geöffnete Dateien |
+| Ctrl+F12 | Struktur der Datei |
+| Ctrl+Shift+A | Aktion suchen |
+| Ctrl+F / Ctrl+R | Suchen / Ersetzen |
+| Ctrl+Shift+F / Ctrl+Shift+R | in Dateien suchen / ersetzen |
+| Alt+1 | Projektbaum |
+| Alt+6 | Probleme |
+| Shift+F10 | Bauen und Starten |
+| Ctrl+F9 | Bauen |
+| Ctrl+F5 | Erneut starten |
+| Ctrl+F2 | Stoppen |
+| Alt+4 | Run-Fenster |
+| Alt+F12 | Terminal |
+| Ctrl+D / Ctrl+Y | Zeile duplizieren / löschen |
+| Ctrl+/ | Kommentar umschalten |
+| Ctrl+W | Auswahl erweitern |
+| Ctrl+G | Gehe zu Zeile |
+
+## Für den eigenen Rechner
+
+    ./install.sh             # nach ~/.local/bin und ~/.config/myde, überschreibt keine Einstellungen
+
+Archiv selbst bauen (Rust mit Target `x86_64-unknown-linux-musl`, `zip`):
+
+    scripts/release.sh       # target/release-pkg/myde.zip und myde.tar.gz, übernimmt ~/.config/myde
+    scripts/rehearsal.sh     # Generalprobe in Docker (debian:stable)
