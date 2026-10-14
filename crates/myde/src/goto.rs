@@ -57,6 +57,8 @@ pub enum Target {
     /// 0-based line and character column.
     Place(PathBuf, usize, usize),
     Action(String),
+    /// A note by its relative path (folder or embedded).
+    Note(String),
     /// Line of the reading view of the active note (its headings).
     Line(usize),
 }
@@ -256,6 +258,13 @@ impl App {
     fn file_items(&self) -> (Vec<GotoItem>, bool) {
         let list = project::list_files(&self.root, MAX_FILES);
         let mut items: Vec<GotoItem> = list.files.iter().map(|rel| file_item(rel, self.root.join(rel))).collect();
+        items.extend(self.notes.list.iter().map(|n| GotoItem {
+            kind: 'F',
+            name: n.rel.rsplit('/').next().unwrap_or(&n.rel).to_string(),
+            detail: format!("Notiz: {}", n.rel),
+            key: format!("notes/{}", n.rel),
+            target: Target::Note(n.rel.clone()),
+        }));
         items.sort_by_key(|it| match &it.target {
             Target::File(p) => self.recent.iter().position(|m| m == p).unwrap_or(usize::MAX),
             _ => usize::MAX,
@@ -317,6 +326,15 @@ impl App {
         match item.target {
             Target::File(p) => self.goto_file(&p, st.line),
             Target::Place(p, line, col) => self.goto_place(&p, line, col),
+            Target::Note(rel) => {
+                let here = self.current_place();
+                if self.open_note(&rel)
+                    && let Some(here) = here
+                {
+                    self.back.push(here);
+                    self.forward.clear();
+                }
+            }
             Target::Line(line) => {
                 if let Some(r) = self.docs.get_mut(self.active).and_then(|d| d.reading.as_mut()) {
                     r.move_to(line, false);

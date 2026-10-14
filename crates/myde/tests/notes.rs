@@ -365,3 +365,98 @@ fn f4_never_writes_outside_the_notes_folder() {
     assert!(!a.open_note("../boese.md"));
     assert!(!d.join("config/boese.md").exists());
 }
+
+// ---- notes in GotoFile, Search Everywhere, Find in Path (Task 7) ----
+
+use myde::overlay::Overlay;
+
+fn typ(a: &mut App, s: &str) {
+    for c in s.chars() {
+        key(a, KeyCode::Char(c), M::NONE);
+    }
+}
+
+fn wait_find(a: &mut App) {
+    let t0 = Instant::now();
+    loop {
+        a.tick(Instant::now() + Duration::from_secs(1));
+        if let Overlay::FindPath(st) = &a.overlay
+            && st.done
+            && st.due.is_none()
+        {
+            return;
+        }
+        assert!(t0.elapsed() < Duration::from_secs(10), "search did not finish");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn find_hits(a: &App) -> Vec<String> {
+    match &a.overlay {
+        Overlay::FindPath(st) => st
+            .hits
+            .iter()
+            .map(|h| format!("{}:{}", h.path.file_name().unwrap().to_string_lossy(), h.line + 1))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+#[test]
+fn goto_file_finds_notes() {
+    let (_, mut a) = notes_app("goto");
+    key(&mut a, KeyCode::Char('n'), M::CONTROL | M::SHIFT);
+    typ(&mut a, "b.c");
+    let lines = screen(&mut a, 100, 20);
+    assert!(lines.iter().any(|l| l.contains("Notiz: sub/b.c")), "{lines:#?}");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(a.docs[a.active].title(), "Notiz: b.c");
+    assert!(a.docs[a.active].doc.read_only.is_some());
+    key(&mut a, KeyCode::Char('n'), M::CONTROL | M::SHIFT);
+    typ(&mut a, "e.md");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(a.docs[a.active].title(), "Notiz: e.md", "embedded notes too");
+    assert!(a.docs[a.active].reading.is_some());
+}
+
+#[test]
+fn find_in_path_scope_notes() {
+    let (d, mut a) = notes_app("findpath");
+    alt(&mut a, '2');
+    key(&mut a, KeyCode::Char('f'), M::CONTROL | M::SHIFT);
+    assert!(matches!(&a.overlay, Overlay::FindPath(st) if st.notes), "from the notes window: notes");
+    typ(&mut a, "Eingebettet");
+    wait_find(&mut a);
+    assert_eq!(find_hits(&a), ["e.md:1"]);
+    let lines = screen(&mut a, 100, 24);
+    assert!(lines.iter().any(|l| l.contains("Bereich: Notizen")), "{lines:#?}");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(a.docs[a.active].title(), "Notiz: e.md");
+    screen(&mut a, 100, 20);
+    assert_eq!(a.docs[a.active].reading.as_ref().unwrap().cursor, 0);
+    a.open(&d.join("main.c"));
+    key(&mut a, KeyCode::Char('f'), M::CONTROL | M::SHIFT);
+    assert!(matches!(&a.overlay, Overlay::FindPath(st) if !st.notes), "from a project file: project");
+    for _ in 0..20 {
+        key(&mut a, KeyCode::Backspace, M::NONE);
+    }
+    typ(&mut a, "Eingebettet");
+    wait_find(&mut a);
+    assert_eq!(find_hits(&a), Vec::<String>::new(), "embedded notes are not in the project");
+    key(&mut a, KeyCode::Char('n'), M::ALT);
+    wait_find(&mut a);
+    assert_eq!(find_hits(&a), ["e.md:1"]);
+    key(&mut a, KeyCode::Esc, M::NONE);
+    alt(&mut a, '2');
+    key(&mut a, KeyCode::Char('f'), M::CONTROL | M::SHIFT);
+    for _ in 0..20 {
+        key(&mut a, KeyCode::Backspace, M::NONE);
+    }
+    typ(&mut a, "int b");
+    wait_find(&mut a);
+    assert_eq!(find_hits(&a), ["b.c:1"]);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(a.docs[a.active].title(), "Notiz: b.c");
+    let dv = &a.docs[a.active];
+    assert_eq!(dv.doc.rope().slice(dv.doc.sels().primary().from()..dv.doc.sels().primary().to()).to_string(), "int b");
+}

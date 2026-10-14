@@ -12,7 +12,7 @@ use myde_tui::input;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 pub const NOTE_RO: &str = "Notiz – F4 zum Bearbeiten";
@@ -235,6 +235,20 @@ impl App {
             }
             _ => false,
         }
+    }
+
+    /// Every note that is text, with the open buffer's text where a note is open (Find in Path).
+    pub(crate) fn note_texts(&self) -> Vec<(PathBuf, String)> {
+        self.notes
+            .list
+            .iter()
+            .filter_map(|n| {
+                let path = self.notes.notes.path(&n.rel);
+                let open = self.docs.iter().find(|d| d.doc.path == path).map(|d| d.doc.contents());
+                let text = open.or_else(|| displayable(&self.notes.notes.read(&n.rel)?))?;
+                Some((path, text))
+            })
+            .collect()
     }
 
     /// The note behind `path`, if it lies in the notes folder.
