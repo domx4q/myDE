@@ -2,6 +2,7 @@
 
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -98,12 +99,19 @@ pub fn save_atomic(path: &Path, data: &[u8]) -> io::Result<Stamp> {
     let name = target.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "kein Dateiname"))?;
     let tmp = dir.join(format!(".{}.myde-tmp", name.to_string_lossy()));
     let perms = fs::metadata(&target).ok().map(|m| m.permissions());
+    let mode = perms.as_ref().map_or(0o666, |p| p.mode() & 0o777);
     let write_tmp = || -> io::Result<()> {
-        let mut f = File::create(&tmp)?;
+        // Never follow a stale or planted temp entry: remove it, then create exclusively
+        // (O_EXCL) with the target's mode so the content is never more readable than the file.
+        match fs::remove_file(&tmp) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        let mut f = fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(&tmp)?;
         f.write_all(data)?;
         f.sync_all()?;
         if let Some(p) = &perms {
-            fs::set_permissions(&tmp, p.clone())?;
+            f.set_permissions(p.clone())?;
         }
         fs::rename(&tmp, &target)?;
         if let Ok(d) = File::open(dir) {
@@ -131,7 +139,6 @@ pub fn save_atomic(path: &Path, data: &[u8]) -> io::Result<Stamp> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     fn tmp(name: &str) -> PathBuf {
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
@@ -195,6 +202,29 @@ mod tests {
         fs::set_permissions(&d, fs::Permissions::from_mode(0o755)).unwrap();
         assert!(r.is_err());
         assert_eq!(fs::read_to_string(&p).unwrap(), "original");
+    }
+
+    #[test]
+    fn planted_temp_symlink_is_not_followed() {
+        let d = tmp("plant");
+        let victim = d.join("victim");
+        fs::write(&victim, "secret").unwrap();
+        fs::write(d.join("a.c"), "old").unwrap();
+        std::os::unix::fs::symlink(&victim, d.join(".a.c.myde-tmp")).unwrap();
+        save_atomic(&d.join("a.c"), b"new").unwrap();
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "secret");
+        assert!(!fs::symlink_metadata(d.join("a.c")).unwrap().file_type().is_symlink());
+        assert_eq!(fs::read_to_string(d.join("a.c")).unwrap(), "new");
+    }
+
+    #[test]
+    fn private_file_stays_private() {
+        let d = tmp("private");
+        let p = d.join("key.c");
+        fs::write(&p, "x").unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).unwrap();
+        save_atomic(&p, b"y").unwrap();
+        assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
     }
 
     #[test]
