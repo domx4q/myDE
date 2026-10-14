@@ -206,7 +206,13 @@ impl App {
         for f in files.iter().filter(|f| !f.is_dir()) {
             app.open(f);
         }
-        if let Some(e) = state_err.or(cfg_err).or(km_err).or(tpl_err) {
+        let ignored_err = std::env::var_os("MYDE_CONFIG_DIR")
+            .is_none()
+            .then(myde_core::paths::exe_dir)
+            .flatten()
+            .and_then(|d| myde_core::paths::ignored_bundled_config(Some(&d)))
+            .map(|bad| format!("{} wird ignoriert (für andere beschreibbar) – myde --check", bad.display()));
+        if let Some(e) = state_err.or(ignored_err).or(cfg_err).or(km_err).or(tpl_err) {
             app.set_error(e);
         }
         app.lsp.ensure_started(&app.docs);
