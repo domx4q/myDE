@@ -18,14 +18,34 @@ pub struct Note {
 
 pub struct Notes {
     pub dir: PathBuf,
-    embedded: Vec<(String, Vec<u8>)>,
+    /// Compressed notes; unpacked on first use (Spec 7.5), not at program start.
+    blob: &'static [u8],
+    unpacked: std::cell::OnceCell<Vec<(String, Vec<u8>)>>,
+}
+
+/// Entries with unsafe paths are dropped: they are written to disk on F4.
+fn safe_only(mut files: Vec<(String, Vec<u8>)>) -> Vec<(String, Vec<u8>)> {
+    files.retain(|(rel, _)| safe_rel(rel));
+    files
 }
 
 impl Notes {
-    /// Embedded entries with unsafe paths are dropped: they are written to disk on F4.
-    pub fn new(dir: PathBuf, mut embedded: Vec<(String, Vec<u8>)>) -> Notes {
-        embedded.retain(|(rel, _)| safe_rel(rel));
-        Notes { dir, embedded }
+    pub fn new(dir: PathBuf, embedded: Vec<(String, Vec<u8>)>) -> Notes {
+        Notes { dir, blob: &[], unpacked: std::cell::OnceCell::from(safe_only(embedded)) }
+    }
+
+    /// Notes from a zstd-compressed pack (see `decode_embedded`), unpacked when first needed.
+    pub fn lazy(dir: PathBuf, blob: &'static [u8]) -> Notes {
+        Notes { dir, blob, unpacked: std::cell::OnceCell::new() }
+    }
+
+    fn embedded(&self) -> &[(String, Vec<u8>)] {
+        self.unpacked.get_or_init(|| safe_only(decode_embedded(self.blob)))
+    }
+
+    /// Whether the embedded notes were unpacked already.
+    pub fn decoded(&self) -> bool {
+        self.unpacked.get().is_some()
     }
 
     fn folder_files(&self) -> Vec<String> {
@@ -52,7 +72,7 @@ impl Notes {
     pub fn list(&self) -> Vec<Note> {
         let mut all: BTreeMap<(String, String), Note> = BTreeMap::new();
         let key = |rel: &str| (rel.to_lowercase(), rel.to_string());
-        for (rel, _) in &self.embedded {
+        for (rel, _) in self.embedded() {
             all.insert(key(rel), Note { rel: rel.clone(), embedded: true });
         }
         for rel in self.folder_files() {
@@ -67,7 +87,7 @@ impl Notes {
         {
             return Some(data);
         }
-        self.embedded.iter().find(|(r, _)| r == rel).map(|(_, d)| d.clone())
+        self.embedded().iter().find(|(r, _)| r == rel).map(|(_, d)| d.clone())
     }
 
     pub fn path(&self, rel: &str) -> PathBuf {
@@ -82,11 +102,11 @@ impl Notes {
     }
 
     pub fn is_embedded(&self, rel: &str) -> bool {
-        self.embedded.iter().any(|(r, _)| r == rel)
+        self.embedded().iter().any(|(r, _)| r == rel)
     }
 
     pub fn embedded_count(&self) -> usize {
-        self.embedded.len()
+        self.embedded().len()
     }
 
     pub fn folder_count(&self) -> usize {

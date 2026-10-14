@@ -661,6 +661,10 @@ impl App {
             self.set_error(format!("{name} konnte nicht geöffnet werden – Journal bleibt erhalten"));
             return;
         };
+        // A note opens locked; restored edits need it unlocked like F4 does.
+        if self.docs[i].note == Some(crate::notes::NoteLock::Locked) && !self.unlock_note(i) {
+            return;
+        }
         self.docs[i].end_sessions();
         if let Err(r) = self.docs[i].doc.replace_all(&item.text) {
             self.set_error(format!("Wiederherstellen nicht möglich ({}) – Journal bleibt erhalten", r.0));

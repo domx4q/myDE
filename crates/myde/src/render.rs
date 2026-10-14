@@ -50,6 +50,11 @@ impl App {
             // Notes on the right, only while the editor keeps 20 columns.
             let nw = 30.min(area.width / 3);
             let nw = if self.notes.open && area.width.saturating_sub(tw + nw) >= 20 { nw } else { 0 };
+            if nw == 0 && self.notes_focused() {
+                // Hidden for lack of room: it must not swallow keys unseen.
+                self.notes.focused = false;
+                self.status = Some(("Fenster zu schmal für das Notizfenster".into(), false));
+            }
             let notes_area = Rect::new(area.right() - nw, area.y, nw, area.height - 1);
             let main = Rect::new(area.x + tw, area.y, area.width - tw - nw, area.height);
             let tabs = Rect::new(main.x, main.y, main.width, 1);

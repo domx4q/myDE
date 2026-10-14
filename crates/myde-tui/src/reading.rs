@@ -13,7 +13,7 @@ pub struct ReadingView<'a> {
     /// Selected lines, inclusive.
     pub sel: Option<(usize, usize)>,
     pub top: usize,
-    /// Search hits: line, first and end char column.
+    /// Search hits sorted by position: line, first and end char column.
     pub hits: &'a [(usize, usize, usize)],
     /// Index into `hits` of the current hit.
     pub current: Option<usize>,
@@ -74,6 +74,9 @@ pub fn render_reading(buf: &mut Buffer, area: Rect, v: &ReadingView, theme: &The
             theme.bg
         };
         buf.set_style(Rect::new(area.x, y, area.width, 1), Style::default().bg(row_bg));
+        // Hits are sorted by line: only this line's ones are checked per character.
+        let from = v.hits.partition_point(|h| h.0 < i);
+        let to = from + v.hits[from..].partition_point(|h| h.0 == i);
         let mut x = area.x;
         let mut col = 0;
         for (text, look) in &line.spans {
@@ -93,7 +96,7 @@ pub fn render_reading(buf: &mut Buffer, area: Rect, v: &ReadingView, theme: &The
                     break;
                 }
                 let mut cs = s;
-                if let Some(k) = v.hits.iter().position(|&(l, a, b)| l == i && (a..b).contains(&col)) {
+                if let Some(k) = (from..to).find(|&k| (v.hits[k].1..v.hits[k].2).contains(&col)) {
                     cs = cs.bg(if v.current == Some(k) { theme.search_current } else { theme.search_match });
                 }
                 buf[(x, y)].set_char(c).set_style(cs);
@@ -161,5 +164,28 @@ mod tests {
                 assert!(!sym.chars().any(char::is_control), "({x},{y}): {sym:?}");
             }
         }
+    }
+
+    #[test]
+    fn many_hits_draw_fast() {
+        let src: String = (0..400).map(|i| format!("Zeile {i} {}\n\n", "e ".repeat(40))).collect();
+        let out = render(&src, 200);
+        let hits: Vec<(usize, usize, usize)> =
+            (0..out.lines.len()).flat_map(|l| (0..40).map(move |k| (l, 2 * k, 2 * k + 1))).collect();
+        let area = Rect::new(0, 0, 200, 60);
+        let mut buf = Buffer::empty(area);
+        let v = ReadingView {
+            lines: &out.lines,
+            cursor: 0,
+            sel: None,
+            top: 0,
+            hits: &hits,
+            current: Some(5),
+            focused: true,
+        };
+        let t = std::time::Instant::now();
+        render_reading(&mut buf, area, &v, &Theme::darcula());
+        assert!(t.elapsed() < std::time::Duration::from_millis(30), "{:?}", t.elapsed());
+        assert_eq!(buf[(10, 0)].bg, Theme::darcula().search_current);
     }
 }

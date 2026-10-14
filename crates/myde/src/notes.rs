@@ -55,13 +55,13 @@ pub fn load_notes(config_dir: &Path) -> Notes {
         .map(|d| d.join("notes"))
         .filter(|d| d.is_dir())
         .unwrap_or_else(|| config_dir.join("notes"));
-    Notes::new(dir, myde_core::notes::decode_embedded(BLOB))
+    Notes::lazy(dir, BLOB)
 }
 
 impl NotesState {
     pub fn new(config_dir: &Path) -> NotesState {
         let notes = load_notes(config_dir);
-        let mut st = NotesState {
+        NotesState {
             notes,
             list: Vec::new(),
             expanded: HashSet::new(),
@@ -73,9 +73,7 @@ impl NotesState {
             first: 0,
             refreshed: Instant::now(),
             last_click: None,
-        };
-        st.refresh();
-        st
+        }
     }
 
     pub fn refresh(&mut self) {
@@ -215,16 +213,7 @@ impl App {
                     self.notes.refresh();
                     self.set_status(format!("Notiz nach {} kopiert", path.display()));
                 }
-                let doc = match myde_core::fileio::load(&path) {
-                    Ok(l) => Document::from_loaded(path, l),
-                    Err(e) => {
-                        self.set_error(format!("{}: {e}", path.display()));
-                        return true;
-                    }
-                };
-                let mut dv = DocView::new(doc);
-                dv.note = Some(NoteLock::Editable);
-                self.docs[i] = dv;
+                self.unlock_note(i);
                 true
             }
             Some(NoteLock::Editable) if is_markdown(&path.to_string_lossy()) => {
@@ -244,7 +233,8 @@ impl App {
     /// Every note that is text, with the open buffer's text where a note is open (Find in Path).
     pub(crate) fn note_texts(&self) -> Vec<(PathBuf, String)> {
         self.notes
-            .list
+            .notes
+            .list()
             .iter()
             .filter_map(|n| {
                 let path = self.notes.notes.path(&n.rel);
@@ -253,6 +243,23 @@ impl App {
                 Some((path, text))
             })
             .collect()
+    }
+
+    /// Tab `i` (a locked note whose file exists) becomes a normal editor tab with the disk text.
+    pub(crate) fn unlock_note(&mut self, i: usize) -> bool {
+        let Some(path) = self.docs.get(i).map(|d| d.doc.path.clone()) else { return false };
+        match myde_core::fileio::load(&path) {
+            Ok(l) => {
+                let mut dv = DocView::new(Document::from_loaded(path, l));
+                dv.note = Some(NoteLock::Editable);
+                self.docs[i] = dv;
+                true
+            }
+            Err(e) => {
+                self.set_error(format!("{}: {e}", path.display()));
+                false
+            }
+        }
     }
 
     /// The note behind `path`, if it lies in the notes folder.
