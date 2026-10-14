@@ -43,6 +43,8 @@ pub enum Pending {
         doc: PathBuf,
         version: u64,
     },
+    /// `workspace/executeCommand`; edits arrive as `workspace/applyEdit`.
+    Command,
 }
 
 const STALL: Duration = Duration::from_secs(20);

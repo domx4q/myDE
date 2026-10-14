@@ -699,10 +699,9 @@ fn completion_script() -> Value {
     })
 }
 
-fn lsp_app(name: &str, content: &str, script: Value) -> (PathBuf, PathBuf, App) {
-    let d = tmp(name);
-    fs::write(d.join("a.c"), content).unwrap();
-    let rec = fake_lsp(&d, &script);
+/// App on `d/a.c` (already written) with the fake server; caret at the end.
+fn lsp_app_at(d: &Path, script: Value) -> (PathBuf, App) {
+    let rec = fake_lsp(d, &script);
     let mut a = App::new(Options {
         files: vec![d.join("a.c")],
         state_dir: d.join("state"),
@@ -712,6 +711,13 @@ fn lsp_app(name: &str, content: &str, script: Value) -> (PathBuf, PathBuf, App) 
     assert!(pump(&mut a, |a| a.lsp.is_ready()));
     let end = a.docs[0].doc.rope().len_chars();
     a.docs[0].doc.set_sels(Selections::caret(end));
+    (rec, a)
+}
+
+fn lsp_app(name: &str, content: &str, script: Value) -> (PathBuf, PathBuf, App) {
+    let d = tmp(name);
+    fs::write(d.join("a.c"), content).unwrap();
+    let (rec, a) = lsp_app_at(&d, script);
     (d, rec, a)
 }
 
@@ -1318,4 +1324,70 @@ fn deleting_past_the_field_edge_ends_the_session_first() {
     assert_eq!(text(&a), "for (in = 0;  < n; ++) {\n    \n}");
     assert!(a.docs[0].template.is_none());
     assert_eq!(a.docs[0].doc.sels().len(), 1);
+}
+
+// ---- M2b-2: refactoring ----
+
+use myde_lsp::protocol::{FileEdits, path_to_uri};
+
+fn lsp_range(l: u32, a: u32, b: u32) -> Value {
+    json!({"start": {"line": l, "character": a}, "end": {"line": l, "character": b}})
+}
+
+/// `total` → `sum` in a.c (line 0 col 4, line 1 col 21) and b.c (line 0 col 21).
+fn rename_edits(d: &Path) -> Vec<FileEdits> {
+    vec![
+        (d.join("a.c"), vec![(((0, 4), (0, 9)), "sum".into()), (((1, 21), (1, 26)), "sum".into())]),
+        (d.join("b.c"), vec![(((0, 21), (0, 26)), "sum".into())]),
+    ]
+}
+
+const A_C: &str = "int total = 1;\nint f(void) { return total; }\n";
+const B_C: &str = "int g(void) { return total; }\n";
+
+#[test]
+fn workspace_edit_changes_open_and_closed_files_with_one_undo_each() {
+    let d = tmp("wsedit");
+    fs::write(d.join("a.c"), A_C).unwrap();
+    fs::write(d.join("b.c"), B_C).unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    a.docs[0].doc.set_sels(Selections::caret(6));
+    assert_eq!(a.apply_workspace_edit(&rename_edits(&d)), Ok(3));
+    assert_eq!(a.docs.len(), 2, "b.c was opened as a tab");
+    assert_eq!(a.active_doc().unwrap().doc.path, d.join("a.c"), "the user stays in a.c");
+    assert_eq!(text(&a), "int sum = 1;\nint f(void) { return sum; }\n");
+    assert_eq!(sel(&a), (4, 4), "caret inside the renamed word moves to its start");
+    let b = a.docs.iter().position(|x| x.doc.path == d.join("b.c")).unwrap();
+    assert_eq!(a.docs[b].doc.rope().to_string(), "int g(void) { return sum; }\n");
+    ctrl(&mut a, 'z');
+    assert_eq!(text(&a), A_C, "one undo step per file");
+    assert_eq!(a.docs[b].doc.rope().to_string(), "int g(void) { return sum; }\n");
+    later(&mut a);
+    assert_eq!(fs::read_to_string(d.join("b.c")).unwrap(), "int g(void) { return sum; }\n", "autosave writes b.c");
+}
+
+#[test]
+fn workspace_edit_refuses_all_when_one_file_is_read_only() {
+    let d = tmp("wsedit-ro");
+    fs::write(d.join("a.c"), A_C).unwrap();
+    fs::write(d.join("b.c"), "int g(void) { return total; }\0\n").unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    let err = a.apply_workspace_edit(&rename_edits(&d)).unwrap_err();
+    assert!(err.contains("b.c"), "{err}");
+    assert_eq!(text(&a), A_C, "nothing changed");
+}
+
+#[test]
+fn server_apply_edit_request_is_applied_and_answered() {
+    let d = tmp("applyedit");
+    fs::write(d.join("a.c"), "int x = 1;\n").unwrap();
+    let uri = path_to_uri(&d.join("a.c"));
+    let edit = json!({"changes": {uri: [{"range": lsp_range(0, 4, 5), "newText": "y"}]}});
+    let (rec, mut a) = lsp_app_at(
+        &d,
+        json!({"then": {"workspace/executeCommand": {"method": "workspace/applyEdit", "params": {"edit": edit}}}}),
+    );
+    a.lsp.request("workspace/executeCommand", json!({"command": "x"}), myde::lsp::Pending::Command);
+    assert!(pump(&mut a, |a| text(a) == "int y = 1;\n"));
+    assert!(pump(&mut a, |_| recorded(&rec).contains("response\t{\"applied\":true}")), "{}", recorded(&rec));
 }
