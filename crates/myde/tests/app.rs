@@ -2255,3 +2255,80 @@ fn recent_files_preselect_the_previous_file_and_survive_a_restart() {
     ctrl(&mut b, 'e');
     assert_eq!(goto_names(&b), vec!["c.c", "b.c"], "kept across restarts, missing files left out");
 }
+
+const GEO_C: &str = "struct point {\n    int x;\n    int y;\n};\nint add(int a, int b) {\n    return a + b;\n}\nint main(void) {\n    return add(1, 2);\n}\n";
+
+fn structure_script() -> Value {
+    json!({"textDocument/documentSymbol": [
+        {"name": "point", "kind": 23, "range": lsp_range(0, 0, 1), "selectionRange": lsp_range(0, 7, 12),
+         "children": [{"name": "x", "kind": 8, "range": lsp_range(1, 4, 10), "selectionRange": lsp_range(1, 8, 9)},
+                      {"name": "y", "kind": 8, "range": lsp_range(2, 4, 10), "selectionRange": lsp_range(2, 8, 9)}]},
+        {"name": "add", "detail": "int (int, int)", "kind": 12, "range": lsp_range(4, 0, 1), "selectionRange": lsp_range(4, 4, 7)},
+        {"name": "main", "detail": "int (void)", "kind": 12, "range": lsp_range(7, 0, 1), "selectionRange": lsp_range(7, 4, 8)}]})
+}
+
+#[test]
+fn file_structure_from_clangd_preselects_the_symbol_at_the_caret() {
+    let d = tmp("structure");
+    fs::write(d.join("a.c"), GEO_C).unwrap();
+    let (_, mut a) = lsp_app_at(&d, structure_script());
+    let caret = a.docs[0].doc.rope().line_to_char(8) + 6;
+    a.docs[0].doc.set_sels(Selections::caret(caret));
+    key(&mut a, KeyCode::F(12), M::CONTROL);
+    assert!(pump(&mut a, |a| goto_tab(a) == Some(GotoTab::Structure)));
+    assert_eq!(goto_names(&a), vec!["point", "  x", "  y", "add", "main"]);
+    let Overlay::Goto(st) = &a.overlay else { panic!("no popup") };
+    let cur = st.current().unwrap();
+    assert_eq!((cur.name.as_str(), cur.detail.as_str()), ("main", "int (void)"), "the symbol around the caret");
+    typ(&mut a, "ad");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    let add = a.docs[0].doc.rope().line_to_char(4) + 4;
+    assert_eq!(sel(&a), (add, add));
+}
+
+#[test]
+fn late_file_structure_is_dropped() {
+    let d = tmp("structure-late");
+    fs::write(d.join("a.c"), GEO_C).unwrap();
+    let (_, mut a) = lsp_app_at(&d, structure_script());
+    key(&mut a, KeyCode::F(12), M::CONTROL);
+    ch(&mut a, 'x');
+    pump(&mut a, |_| false);
+    assert!(goto_tab(&a).is_none(), "the user typed meanwhile");
+}
+
+#[test]
+fn file_structure_without_clangd_uses_the_scanner() {
+    let (_, mut a) = file("structure-off", GEO_C);
+    let caret = a.docs[0].doc.rope().line_to_char(5);
+    a.docs[0].doc.set_sels(Selections::caret(caret));
+    key(&mut a, KeyCode::F(12), M::CONTROL);
+    assert_eq!(goto_names(&a), vec!["point", "add", "main"]);
+    let Overlay::Goto(st) = &a.overlay else { panic!("no popup") };
+    assert_eq!(st.current().unwrap().name, "add");
+    assert!(!GotoTab::CYCLE.contains(&st.tab), "no tabs here");
+}
+
+#[test]
+fn real_clangd_file_structure() {
+    if !clangd_available() {
+        eprintln!("clangd fehlt – Test übersprungen");
+        return;
+    }
+    let d = tmp("real-structure");
+    fs::write(d.join("geo.c"), GEO_C).unwrap();
+    let mut a = App::new(Options {
+        files: vec![d.join("geo.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    let wait = |a: &mut App, cond: &dyn Fn(&App) -> bool| (0..30).any(|_| pump(a, cond));
+    assert!(wait(&mut a, &|a| a.lsp.is_ready()));
+    key(&mut a, KeyCode::F(12), M::CONTROL);
+    assert!(wait(&mut a, &|a| goto_tab(a) == Some(GotoTab::Structure)));
+    let names = goto_names(&a);
+    for n in ["point", "  x", "add", "main"] {
+        assert!(names.contains(&n.to_string()), "{n} missing in {names:?}");
+    }
+}

@@ -81,6 +81,7 @@ pub fn initialize_params(root: &Path) -> Value {
                 "publishDiagnostics": { "versionSupport": true },
                 "definition": {},
                 "references": {},
+                "documentSymbol": { "hierarchicalDocumentSymbolSupport": true },
                 "formatting": {},
                 "rangeFormatting": {},
                 "rename": { "prepareSupport": true },
@@ -445,6 +446,43 @@ pub fn decode_semantic_tokens(v: &Value) -> Vec<SemToken> {
         .collect()
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct DocSymbol {
+    pub name: String,
+    pub detail: String,
+    /// LSP `SymbolKind`.
+    pub kind: u32,
+    /// Nesting level (children of a struct: 1).
+    pub depth: usize,
+    pub pos: LspPos,
+}
+
+/// `textDocument/documentSymbol`: `DocumentSymbol[]` (flattened depth-first) or `SymbolInformation[]`.
+pub fn parse_document_symbols(v: &Value) -> Vec<DocSymbol> {
+    fn walk(list: &[Value], depth: usize, out: &mut Vec<DocSymbol>) {
+        for s in list {
+            let Some(name) = str_of(s, "name") else { continue };
+            let range = s.get("selectionRange").or(s.get("range")).or(s.get("location").and_then(|l| l.get("range")));
+            let Some((pos, _)) = range.and_then(parse_range) else { continue };
+            out.push(DocSymbol {
+                name: name.to_string(),
+                detail: str_of(s, "detail").unwrap_or("").to_string(),
+                kind: s.get("kind").and_then(Value::as_u64).unwrap_or(0) as u32,
+                depth,
+                pos,
+            });
+            if let Some(children) = s.get("children").and_then(Value::as_array) {
+                walk(children, depth + 1, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if let Some(list) = v.as_array() {
+        walk(list, 0, &mut out);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -650,5 +688,24 @@ mod tests {
             ]
         );
         assert!(decode_semantic_tokens(&json!({"data": [1, 2]})).is_empty());
+    }
+
+    #[test]
+    fn document_symbols_hierarchical_and_flat() {
+        let r =
+            |l: u32, a: u32, b: u32| json!({"start": {"line": l, "character": a}, "end": {"line": l, "character": b}});
+        let tree = json!([
+            {"name": "point", "kind": 23, "range": r(0, 0, 1), "selectionRange": r(0, 7, 12),
+             "children": [{"name": "x", "kind": 8, "range": r(1, 4, 10), "selectionRange": r(1, 8, 9)}]},
+            {"name": "add", "detail": "int (int, int)", "kind": 12, "range": r(4, 0, 1), "selectionRange": r(4, 4, 7)},
+            {"kind": 12, "range": r(9, 0, 1)}]);
+        let got = parse_document_symbols(&tree);
+        assert_eq!(got.len(), 3, "entries without a name are skipped");
+        assert_eq!((got[0].name.as_str(), got[0].depth, got[0].pos), ("point", 0, (0, 7)));
+        assert_eq!((got[1].name.as_str(), got[1].depth, got[1].pos), ("x", 1, (1, 8)));
+        assert_eq!((got[2].detail.as_str(), got[2].kind), ("int (int, int)", 12));
+        let flat = json!([{"name": "main", "kind": 12, "location": {"uri": "file:///a.c", "range": r(7, 4, 8)}}]);
+        assert_eq!(parse_document_symbols(&flat)[0].pos, (7, 4));
+        assert!(parse_document_symbols(&Value::Null).is_empty());
     }
 }
