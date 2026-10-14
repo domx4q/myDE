@@ -82,6 +82,12 @@ pub fn bundled_config(exe_dir: Option<&Path>) -> Option<PathBuf> {
     (safe_chain(&dir) && files_safe(&dir)).then_some(dir)
 }
 
+/// `config/` beside the program that exists but fails the checks of [`bundled_config`].
+pub fn ignored_bundled_config(exe_dir: Option<&Path>) -> Option<PathBuf> {
+    let dir = exe_dir?.join("config");
+    (dir.symlink_metadata().is_ok() && bundled_config(exe_dir).is_none()).then_some(dir)
+}
+
 /// Creates `dir` if needed and proves that a file can be written there.
 pub fn writable(dir: &Path) -> bool {
     let probe = dir.join(format!(".myde-probe-{}", std::process::id()));

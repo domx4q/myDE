@@ -160,3 +160,58 @@ fn check_output_through_a_pipe_has_no_colors() {
     assert!(s.contains("✗ clangd "), "{s}");
     assert_eq!(out.status.code(), Some(1));
 }
+
+/// `myde --check` of a copy of the program in `dir`, without a controlling terminal.
+fn check_copy(dir: &std::path::Path, env: &[(&str, &std::path::Path)]) -> String {
+    use std::os::unix::process::CommandExt;
+    if !dir.join("myde").exists() {
+        fs::copy(EXE, dir.join("myde")).unwrap();
+    }
+    for _ in 0..100 {
+        let mut c = Command::new(dir.join("myde"));
+        c.arg("--check").env_remove("MYDE_CONFIG_DIR").env("PATH", "/usr/bin:/bin");
+        for (k, v) in env {
+            c.env(k, v);
+        }
+        // SAFETY: setsid is async-signal-safe.
+        unsafe {
+            c.pre_exec(|| {
+                libc::setsid();
+                Ok(())
+            });
+        }
+        match c.output() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(std::time::Duration::from_millis(10))
+            }
+            r => return String::from_utf8_lossy(&r.unwrap().stdout).into_owned(),
+        }
+    }
+    panic!("copied program stays busy")
+}
+
+#[test]
+fn check_says_when_config_beside_the_program_is_ignored() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = tmp("ignored");
+    fs::create_dir_all(d.join("prog/config")).unwrap();
+    fs::set_permissions(d.join("prog/config"), fs::Permissions::from_mode(0o775)).unwrap();
+    let s = check_copy(&d.join("prog"), &[("MYDE_STATE_DIR", &d.join("state")), ("XDG_CONFIG_HOME", &d.join("xdg"))]);
+    assert!(s.contains("⚠ Einstellungen "), "{s}");
+    assert!(s.contains("wird ignoriert"), "{s}");
+    assert!(s.contains("chmod -R go-w"), "{s}");
+}
+
+#[test]
+fn check_works_without_a_usable_temp_folder() {
+    // /tmp may be noexec or full on a locked-down PC: the work folder lives in the backup folder.
+    let d = tmp("notmp");
+    fs::create_dir_all(d.join("prog")).unwrap();
+    fs::write(d.join("not-a-folder"), "").unwrap();
+    let s = check_copy(&d.join("prog"), &[("MYDE_STATE_DIR", &d.join("state")), ("TMPDIR", &d.join("not-a-folder"))]);
+    assert!(s.contains("✓ Sicherungen "), "{s}");
+    assert!(s.lines().any(|l| l.contains(" gcc ")), "{s}");
+    assert!(
+        !d.join("state").read_dir().unwrap().any(|e| e.unwrap().file_name().to_string_lossy().starts_with("check-"))
+    );
+}

@@ -260,9 +260,11 @@ fn backups() -> Item {
             p.display().to_string(),
             "der übliche Ordner ist nicht beschreibbar – Sicherungen liegen neben dem Programm",
         ),
-        StateDir::Unwritable(p) => {
-            Item::fail("Sicherungen", format!("{} nicht beschreibbar", p.display()), "keine Sicherungen bei Absturz")
-        }
+        StateDir::Unwritable(p) => Item::fail(
+            "Sicherungen",
+            format!("{} nicht beschreibbar", p.display()),
+            "keine Sicherungen bei Absturz; auch state/ neben dem Programm ist nicht nutzbar",
+        ),
     }
 }
 
@@ -271,8 +273,20 @@ fn settings(config_dir: &Path) -> Item {
     let keymap = std::fs::read_to_string(config_dir.join("keymap.xml")).ok();
     let (_, km_err) = myde_keymap::Keymap::load(keymap.as_deref());
     let (_, tpl_err) = crate::templates::Templates::load(config_dir);
+    let ignored = std::env::var_os("MYDE_CONFIG_DIR").is_none().then(paths::exe_dir).flatten();
     match cfg_err.or(km_err).or(tpl_err) {
-        None => Item::ok("Einstellungen", config_dir.display().to_string()),
+        None => match paths::ignored_bundled_config(ignored.as_deref()) {
+            Some(bad) => Item::warn(
+                "Einstellungen",
+                format!("{} wird ignoriert: für andere beschreibbar oder ein Symlink", bad.display()),
+                format!(
+                    "es gelten {}; beheben: chmod -R go-w '{}'",
+                    config_dir.display(),
+                    bad.parent().unwrap_or(&bad).display()
+                ),
+            ),
+            None => Item::ok("Einstellungen", config_dir.display().to_string()),
+        },
         Some(e) => Item::fail("Einstellungen", e, format!("Standardwerte statt {}", config_dir.display())),
     }
 }
@@ -465,7 +479,12 @@ pub fn run_all(cfg: &Config, config_dir: &Path, dir: &Path) -> Vec<Item> {
 
 pub fn main() -> ExitCode {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let dir = std::env::temp_dir().join(format!("myde-check-{}-{nanos}", std::process::id()));
+    // In the backup folder: /tmp may be noexec or full on a locked-down PC.
+    let base = match paths::state_choice() {
+        StateDir::Home(p) | StateDir::Beside(p) => p,
+        StateDir::Unwritable(_) => std::env::temp_dir(),
+    };
+    let dir = base.join(format!("check-{}-{nanos}", std::process::id()));
     if let Err(e) = paths::create_private_dir(&dir) {
         eprintln!("myde --check: {}: {e}", dir.display());
         return ExitCode::FAILURE;
