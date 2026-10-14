@@ -173,6 +173,13 @@ pub const IMPLEMENTED: &[&str] = &[
     "FindInPath",
     "ReplaceInPath",
     "ActivateTerminalToolWindow",
+    "ActivateRunToolWindow",
+    "CompileDirty",
+    "Run",
+    "Rerun",
+    "Stop",
+    "NextOccurence",
+    "PreviousOccurence",
 ];
 
 pub fn type_char(app: &mut App, c: char) {
@@ -635,6 +642,19 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         }
         "ActivateTerminalToolWindow" => {
             app.toggle_terminal();
+            true
+        }
+        "ActivateRunToolWindow" => {
+            app.toggle_run();
+            true
+        }
+        "CompileDirty" | "Run" | "Rerun" => {
+            app.build_and_run(id != "CompileDirty", id == "Rerun");
+            true
+        }
+        "Stop" => app.stop_run(),
+        "NextOccurence" | "PreviousOccurence" => {
+            app.next_place(id == "NextOccurence");
             true
         }
         _ => false,

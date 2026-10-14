@@ -39,11 +39,13 @@ impl App {
             .collect()
     }
 
-    /// Hides Problems and Terminal and takes the focus from every tool window.
+    /// Hides Problems, Run and Terminal and takes the focus from every tool window.
     pub(crate) fn clear_bottom(&mut self) {
         self.problems = None;
         self.term.open = false;
         self.term.focused = false;
+        self.run.open = false;
+        self.run.focused = false;
         self.tree.focused = false;
     }
 
@@ -123,13 +125,16 @@ impl App {
             self.term.open = false;
             self.term.focused = false;
         }
+        self.poll_run(now);
     }
 
     /// A click into the bottom slot's console (`y`: screen row).
-    pub(crate) fn console_click(&mut self, _y: u16) {
+    pub(crate) fn console_click(&mut self, y: u16) {
         if self.term.open {
             self.tree.focused = false;
             self.term.focused = true;
+        } else if self.run.open {
+            self.run_click(y);
         }
     }
 }

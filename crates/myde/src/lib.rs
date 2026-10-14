@@ -18,6 +18,7 @@ pub mod overlay;
 pub mod problems;
 pub mod refactor;
 pub mod render;
+pub mod run;
 pub mod runtime;
 pub mod semantic;
 pub mod symindex;

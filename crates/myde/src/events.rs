@@ -64,6 +64,11 @@ impl App {
                         c.paste(&text)
                     }
                 }
+                Overlay::None if self.run_focused() => {
+                    if self.run.phase == crate::run::Phase::Running {
+                        self.run.console.paste(&text)
+                    }
+                }
                 Overlay::None if self.problems_focused() || self.tree_focused() => {}
                 Overlay::None if self.completion.is_some() || self.signature.is_some() => {
                     self.completion = None;
@@ -114,6 +119,9 @@ impl App {
             return;
         }
         if self.term_key(&k) {
+            return;
+        }
+        if self.run_key(&k) {
             return;
         }
         if self.tree_key(&k) {
@@ -288,6 +296,7 @@ impl App {
                 }
                 self.tree.focused = false;
                 self.term.focused = false;
+                self.run.focused = false;
                 let now = Instant::now();
                 self.mouse.clicks = match self.mouse.last_click {
                     Some((t, lx, ly)) if now.duration_since(t) < Duration::from_millis(400) && (lx, ly) == (x, y) => {
@@ -402,6 +411,8 @@ impl App {
             let delta = if down { -3 } else { 3 };
             if let Some(c) = self.term.console.as_mut().filter(|_| self.term.open) {
                 c.scroll(delta);
+            } else if self.run.open {
+                self.run.console.scroll(delta);
             }
             return;
         }

@@ -12,6 +12,7 @@ pub struct Config {
     pub lsp: LspConfig,
     pub format: FormatConfig,
     pub terminal: TerminalConfig,
+    pub build: BuildConfig,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -55,6 +56,22 @@ pub struct FormatConfig {
 impl Default for FormatConfig {
     fn default() -> Self {
         Self { command: vec!["clang-format".into()], style: String::new() }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct BuildConfig {
+    /// Compiler of the automatic build (no Makefile/CMakeLists.txt).
+    pub cc: String,
+    pub cflags: Vec<String>,
+    pub ldflags: Vec<String>,
+}
+
+impl Default for BuildConfig {
+    fn default() -> Self {
+        let cflags = ["-Wall", "-Wextra", "-O3", "-g", "-fsanitize=address,undefined"];
+        Self { cc: "gcc".into(), cflags: cflags.map(String::from).to_vec(), ldflags: vec!["-lm".into()] }
     }
 }
 
@@ -138,5 +155,15 @@ mod tests {
         assert!(Config::default().terminal.shell.is_empty());
         let c: Config = toml::from_str("[terminal]\nshell = [\"/bin/sh\"]\n").unwrap();
         assert_eq!(c.terminal.shell, vec!["/bin/sh".to_string()]);
+    }
+
+    #[test]
+    fn build_flags_default_and_override() {
+        let b = Config::default().build;
+        assert_eq!(b.cc, "gcc");
+        assert_eq!(b.cflags, ["-Wall", "-Wextra", "-O3", "-g", "-fsanitize=address,undefined"]);
+        assert_eq!(b.ldflags, ["-lm"]);
+        let c: Config = toml::from_str("[build]\ncflags = [\"-Wall\"]\n").unwrap();
+        assert_eq!((c.build.cflags.len(), c.build.cc.as_str()), (1, "gcc"));
     }
 }

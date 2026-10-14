@@ -62,7 +62,7 @@ impl App {
             // Problems, Run and Terminal share one slot: a third of the height, at least 6 rows.
             let slot_h = (rest.height / 3).max(6).min(rest.height.saturating_sub(2));
             self.layout.console_size = Some((slot_h.saturating_sub(1).max(1), rest.width.max(1)));
-            let bottom = self.problems.is_some() || self.term.open;
+            let bottom = self.problems.is_some() || self.term.open || self.run.open;
             let panel_h = if bottom && rest.height >= 8 { slot_h } else { 0 };
             let body = Rect::new(rest.x, rest.y, rest.width, rest.height - panel_h);
             let panel = Rect::new(rest.x, body.bottom(), rest.width, panel_h);
@@ -227,6 +227,23 @@ impl App {
                 );
                 if self.term.focused {
                     cursor = at;
+                }
+            }
+            if self.run.open && !self.term.open && panel_h > 0 && self.problems.is_none() {
+                self.run.console.resize(panel_h - 1, panel.width);
+                let marks = self.run_marks();
+                let title = self.run_title();
+                let at = myde_tui::console::render_console(
+                    buf,
+                    panel,
+                    &title,
+                    self.run.console.screen(),
+                    &marks,
+                    self.run.focused,
+                    &self.theme,
+                );
+                if self.run.focused {
+                    cursor = if self.run.phase == crate::run::Phase::Running { at } else { None };
                 }
             }
 

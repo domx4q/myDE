@@ -97,6 +97,8 @@ pub struct App {
     pub tree: crate::overlay::TreeState,
     /// Terminal tool window (Alt+F12).
     pub term: crate::terminal::TermState,
+    /// Run window (Alt+4), build and program.
+    pub run: crate::run::RunState,
     pub(crate) file_undo: Vec<crate::fileops::FileUndo>,
     /// Tree clipboard: path and whether it was cut.
     pub(crate) tree_clip: Option<(PathBuf, bool)>,
@@ -180,6 +182,7 @@ impl App {
                 last_click: None,
             },
             term: Default::default(),
+            run: Default::default(),
             file_undo: Vec::new(),
             tree_clip: None,
             trash: myde_core::fileops::Trash::new(opts.state_dir.join("trash"), myde_core::fileops::TRASH_MAX),
