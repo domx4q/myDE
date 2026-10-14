@@ -1436,7 +1436,7 @@ fn find_usages_lists_places_and_enter_jumps() {
 #[test]
 fn show_usages_and_esc() {
     let (_, _, mut a) = usages_app("usages-esc");
-    key(&mut a, KeyCode::F(7), M::CONTROL | M::ALT);
+    key(&mut a, KeyCode::Char('7'), M::CONTROL | M::ALT);
     assert!(pump(&mut a, |a| matches!(a.overlay, Overlay::Pick(_))));
     key(&mut a, KeyCode::Esc, M::NONE);
     assert!(matches!(a.overlay, Overlay::None));
