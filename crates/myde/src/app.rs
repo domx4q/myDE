@@ -84,6 +84,10 @@ pub struct App {
     pub problems: Option<crate::overlay::ProblemsState>,
     /// Project tree tool window (Alt+1).
     pub tree: crate::overlay::TreeState,
+    pub(crate) file_undo: Vec<crate::fileops::FileUndo>,
+    /// Tree clipboard: path and whether it was cut.
+    pub(crate) tree_clip: Option<(PathBuf, bool)>,
+    pub(crate) trash: myde_core::fileops::Trash,
     /// Document versions when a server command (code action) was sent; its edits must match them.
     pub(crate) command_versions: Option<Vec<(PathBuf, u64)>>,
     pub(crate) back: Vec<(PathBuf, usize)>,
@@ -160,6 +164,9 @@ impl App {
                 refreshed: now,
                 last_click: None,
             },
+            file_undo: Vec::new(),
+            tree_clip: None,
+            trash: myde_core::fileops::Trash::new(opts.state_dir.join("trash"), myde_core::fileops::TRASH_MAX),
             command_versions: None,
             back: Vec::new(),
             forward: Vec::new(),

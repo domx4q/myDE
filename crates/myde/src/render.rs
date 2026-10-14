@@ -2,7 +2,7 @@
 
 use crate::app::{App, age, now_ms};
 use crate::goto::GotoTab;
-use crate::overlay::Overlay;
+use crate::overlay::{FileOpKind, Overlay};
 use myde_core::text::visual_col;
 use myde_tui::chrome::{self, StatusInfo, TabInfo};
 use myde_tui::editor;
@@ -301,6 +301,15 @@ impl App {
                     let hits = render_goto(buf, area, &view, &self.theme);
                     cursor = Some(hits.cursor);
                     goto_rows = Some((hits.rows, hits.first));
+                }
+                Overlay::FileOp(st) => {
+                    let (title, label) = match st.kind {
+                        FileOpKind::New => ("Neu – Ordner mit / beenden, Tab ergänzt", " Pfad: "),
+                        FileOpKind::Rename(_) => ("Umbenennen", " Name: "),
+                        FileOpKind::Copy(_) => ("Kopieren – Tab ergänzt", " Ziel: "),
+                        FileOpKind::Move(_) => ("Verschieben – Tab ergänzt", " Ziel: "),
+                    };
+                    cursor = Some(overlays::render_prompt(buf, area, title, label, &st.field, &self.theme));
                 }
                 Overlay::None | Overlay::Find(_) => {}
             }

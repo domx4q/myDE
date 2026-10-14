@@ -19,4 +19,7 @@
   <action id="GotoClass">
     <keyboard-shortcut first-keystroke="control T" />
   </action>
+  <action id="NewFile">
+    <keyboard-shortcut first-keystroke="control N" />
+  </action>
 </keymap>

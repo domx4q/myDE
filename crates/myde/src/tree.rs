@@ -1,6 +1,7 @@
 //! Project tree tool window (impl App): Alt+1, keys, speed search, mouse, refresh.
 
 use crate::app::App;
+use crate::overlay::FileOpKind;
 use myde_core::fuzzy;
 use myde_keymap::Lookup;
 use myde_tui::input;
@@ -210,9 +211,18 @@ impl App {
         !ids.iter().any(|id| TREE_GLOBAL.contains(&id.as_str()))
     }
 
-    /// File actions of the tree (Tasks 8/9).
-    pub(crate) fn tree_action(&mut self, _id: &str) -> bool {
-        false
+    /// File actions of the tree.
+    pub(crate) fn tree_action(&mut self, id: &str) -> bool {
+        let Some(sel) = self.tree_selected_path() else { return false };
+        match id {
+            "NewElement" => self.open_new_file(),
+            "RenameElement" => self.open_file_op(FileOpKind::Rename(sel)),
+            "CopyElement" => self.open_file_op(FileOpKind::Copy(sel)),
+            "Move" => self.open_file_op(FileOpKind::Move(sel)),
+            "$Undo" => self.undo_file_op(),
+            _ => return false,
+        }
+        true
     }
 
     /// Mouse down inside the tree panel.
