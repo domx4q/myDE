@@ -2,21 +2,29 @@
 
 use crate::actions;
 use crate::app::App;
+use crate::goto::GotoTab;
 use crate::overlay::Overlay;
 use myde_core::text::{last_line, line_start, word_at};
 use myde_core::{Selection, Selections, edit};
 use myde_keymap::Lookup;
 use myde_tui::input;
 use ratatui::crossterm::event::{
-    Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+    Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode, MouseButton, MouseEvent, MouseEventKind,
 };
 use ratatui::layout::Position;
 use std::time::{Duration, Instant};
 
+const DOUBLE_SHIFT: Duration = Duration::from_millis(300);
+
 impl App {
     pub fn handle_event(&mut self, ev: Event) {
         match ev {
-            Event::Key(k) if k.kind != KeyEventKind::Release => self.handle_key(k),
+            // kitty reports lone modifier keys: they never type, close dialogs or clear the status.
+            Event::Key(k) if matches!(k.code, KeyCode::Modifier(_)) => self.modifier_key(k),
+            Event::Key(k) if k.kind != KeyEventKind::Release => {
+                self.last_shift = None;
+                self.handle_key(k)
+            }
             Event::Mouse(m) => self.handle_mouse(m),
             Event::Paste(text) => match self.overlay {
                 Overlay::None if self.problems_focused() => {}
@@ -36,6 +44,24 @@ impl App {
                 self.save_all();
             }
             _ => {}
+        }
+    }
+
+    /// Two Shift presses within 300 ms with no other key between: Search Everywhere.
+    fn modifier_key(&mut self, k: KeyEvent) {
+        if k.kind != KeyEventKind::Press {
+            return;
+        }
+        if !matches!(k.code, KeyCode::Modifier(ModifierKeyCode::LeftShift | ModifierKeyCode::RightShift)) {
+            self.last_shift = None;
+            return;
+        }
+        let now = Instant::now();
+        match self.last_shift.take() {
+            Some(t) if now.duration_since(t) <= DOUBLE_SHIFT && matches!(self.overlay, Overlay::None) => {
+                self.open_goto(GotoTab::All)
+            }
+            _ => self.last_shift = Some(now),
         }
     }
 
