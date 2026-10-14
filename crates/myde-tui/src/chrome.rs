@@ -1,0 +1,106 @@
+//! Tab bar and status bar.
+
+use crate::theme::Theme;
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
+
+pub struct TabInfo {
+    pub title: String,
+    pub dirty: bool,
+}
+
+/// Returns hit ranges `(x_start, x_end, tab_index)` for mouse clicks.
+pub fn render_tabs(
+    buf: &mut Buffer,
+    area: Rect,
+    tabs: &[TabInfo],
+    active: usize,
+    theme: &Theme,
+) -> Vec<(u16, u16, usize)> {
+    let base = Style::default().bg(theme.tab_bg).fg(theme.tab_fg);
+    buf.set_style(area, base);
+    let mut x = area.x;
+    let mut hits = Vec::new();
+    for (i, t) in tabs.iter().enumerate() {
+        let label = format!(" {}{} ", if t.dirty { "*" } else { "" }, t.title);
+        let w = (label.chars().count() as u16).min(area.right().saturating_sub(x));
+        if w == 0 {
+            break;
+        }
+        let style = if i == active {
+            Style::default().bg(theme.tab_active_bg).fg(theme.fg).add_modifier(Modifier::BOLD)
+        } else {
+            base
+        };
+        buf.set_stringn(x, area.y, &label, w as usize, style);
+        hits.push((x, x + w, i));
+        x += w;
+        if x < area.right() {
+            buf.set_stringn(x, area.y, "│", 1, base.fg(theme.gutter_fg));
+            x += 1;
+        }
+    }
+    hits
+}
+
+pub struct StatusInfo<'a> {
+    pub message: Option<&'a str>,
+    pub error: bool,
+    /// 1-based line and column.
+    pub position: Option<(usize, usize)>,
+    pub line_ending: &'a str,
+    pub read_only: bool,
+}
+
+pub fn render_status(buf: &mut Buffer, area: Rect, info: &StatusInfo, theme: &Theme) {
+    let base = Style::default().bg(theme.status_bg).fg(theme.status_fg);
+    buf.set_style(area, base);
+    let right = match info.position {
+        Some((l, c)) => {
+            format!("{l}:{c}  {}  UTF-8{} ", info.line_ending, if info.read_only { "  [schreibgeschützt]" } else { "" })
+        }
+        None => String::new(),
+    };
+    let rw = right.chars().count() as u16;
+    if let Some(m) = info.message {
+        let style = if info.error { base.fg(theme.error) } else { base };
+        buf.set_stringn(area.x + 1, area.y, m, area.width.saturating_sub(rw + 2) as usize, style);
+    }
+    if rw <= area.width {
+        buf.set_string(area.right() - rw, area.y, &right, base);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::buffer_lines;
+
+    #[test]
+    fn tabs_and_hits() {
+        let area = Rect::new(0, 0, 30, 1);
+        let mut buf = Buffer::empty(Rect::new(0, 0, 30, 1));
+        let tabs = [TabInfo { title: "a.c".into(), dirty: false }, TabInfo { title: "b.c".into(), dirty: true }];
+        let hits = render_tabs(&mut buf, area, &tabs, 0, &Theme::darcula());
+        assert!(buffer_lines(&buf)[0].starts_with(" a.c │ *b.c "));
+        assert_eq!(hits, vec![(0, 5, 0), (6, 12, 1)]);
+    }
+
+    #[test]
+    fn status_shows_position() {
+        let area = Rect::new(0, 0, 50, 1);
+        let mut buf = Buffer::empty(Rect::new(0, 0, 50, 1));
+        let info = StatusInfo {
+            message: Some("Gespeichert"),
+            error: false,
+            position: Some((3, 7)),
+            line_ending: "LF",
+            read_only: false,
+        };
+        render_status(&mut buf, area, &info, &Theme::darcula());
+        let line = &buffer_lines(&buf)[0];
+        assert!(line.contains("Gespeichert"));
+        assert!(line.contains("3:7  LF  UTF-8"));
+    }
+}

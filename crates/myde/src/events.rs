@@ -1,0 +1,180 @@
+//! Keyboard and mouse handling.
+
+use crate::actions;
+use crate::app::App;
+use crate::overlay::Overlay;
+use myde_core::text::{last_line, line_start, word_at};
+use myde_core::{Selection, Selections, edit};
+use myde_keymap::Lookup;
+use myde_tui::input;
+use ratatui::crossterm::event::{
+    Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
+use ratatui::layout::Position;
+use std::time::{Duration, Instant};
+
+impl App {
+    pub fn handle_event(&mut self, ev: Event) {
+        match ev {
+            Event::Key(k) if k.kind != KeyEventKind::Release => self.handle_key(k),
+            Event::Mouse(m) => self.handle_mouse(m),
+            Event::Paste(text) => match self.overlay {
+                Overlay::None => {
+                    actions::edit_op(self, |d, _| Some(edit::insert_text(d, &text)));
+                }
+                Overlay::Find(_) => self.paste_into_find(&text),
+                // Modal dialogs ignore pasted text so it never lands in a hidden buffer.
+                _ => {}
+            },
+            Event::FocusLost => {
+                self.save_all();
+            }
+            _ => {}
+        }
+    }
+
+    pub fn handle_key(&mut self, k: KeyEvent) {
+        self.status = None;
+        if self.overlay_key(&k) {
+            return;
+        }
+        let pending = self.pending.take();
+        for ks in input::candidates(&k) {
+            match self.keymap.lookup(pending, ks) {
+                Lookup::Actions(ids) => {
+                    if ids.iter().any(|id| actions::dispatch(self, id)) {
+                        return;
+                    }
+                }
+                Lookup::Prefix => {
+                    self.pending = Some(ks);
+                    self.set_status(format!("{}, …", ks.label()));
+                    return;
+                }
+                Lookup::None => {}
+            }
+        }
+        if pending.is_some() {
+            return;
+        }
+        if let Some(c) = input::typed_char(&k) {
+            actions::type_char(self, c);
+        }
+    }
+
+    fn overlay_key(&mut self, k: &KeyEvent) -> bool {
+        match self.overlay {
+            Overlay::None => false,
+            Overlay::Find(_) => self.find_key(k),
+            Overlay::GotoLine(_) => self.goto_key(k),
+            Overlay::Recovery(_) => self.recovery_key(k),
+            Overlay::History(_) => self.history_key(k),
+            Overlay::ExternalChange(i) => {
+                match k.code {
+                    KeyCode::Char('r' | 'R') => {
+                        self.overlay = Overlay::None;
+                        self.reload(i);
+                    }
+                    KeyCode::Char('k' | 'K') => {
+                        self.overlay = Overlay::None;
+                        self.keep_mine(i);
+                    }
+                    KeyCode::Esc => {
+                        // Defer: no autosave for this file until the user decides (Ctrl+S asks again).
+                        self.overlay = Overlay::None;
+                        self.set_status("Konflikt offen: Datei wird nicht gespeichert, Ctrl+S entscheidet");
+                    }
+                    _ => {}
+                }
+                true
+            }
+            Overlay::Message(_) => {
+                self.overlay = Overlay::None;
+                if matches!(k.code, KeyCode::Esc | KeyCode::Enter) {
+                    self.quit_armed = false;
+                    return true;
+                }
+                false
+            }
+        }
+    }
+
+    fn handle_mouse(&mut self, m: MouseEvent) {
+        let (x, y) = (m.column, m.row);
+        let ed = self.layout.editor;
+        let text_x = ed.x + self.layout.gutter;
+        let modal = !matches!(self.overlay, Overlay::None | Overlay::Find(_));
+        match m.kind {
+            MouseEventKind::Down(MouseButton::Left) if !modal => {
+                if self.layout.tabs.height > 0 && y == self.layout.tabs.y {
+                    if let Some(&(_, _, i)) = self.layout.tab_hits.iter().find(|h| x >= h.0 && x < h.1) {
+                        self.activate(i);
+                    }
+                    return;
+                }
+                if !ed.contains(Position::new(x, y)) || x < text_x {
+                    return;
+                }
+                let now = Instant::now();
+                self.mouse.clicks = match self.mouse.last_click {
+                    Some((t, lx, ly)) if now.duration_since(t) < Duration::from_millis(400) && (lx, ly) == (x, y) => {
+                        self.mouse.clicks % 3 + 1
+                    }
+                    _ => 1,
+                };
+                self.mouse.last_click = Some((now, x, y));
+                let clicks = self.mouse.clicks;
+                let tab = self.settings.tab_width;
+                let i = self.active;
+                let Some(dv) = self.docs.get_mut(i) else { return };
+                let rope = dv.doc.rope();
+                let pos = dv.view.pos_at(rope, (x - text_x) as usize, (y - ed.y) as usize, tab);
+                let cur = dv.doc.sels().clone();
+                let new = if m.modifiers.contains(KeyModifiers::ALT) {
+                    match cur.ranges().iter().position(|s| s.is_empty() && s.head == pos) {
+                        Some(idx) => cur.without(idx).unwrap_or(cur),
+                        None => cur.with_added(Selection::caret(pos)),
+                    }
+                } else if m.modifiers.contains(KeyModifiers::SHIFT) {
+                    Selections::single(Selection::new(cur.primary().anchor, pos))
+                } else {
+                    match clicks {
+                        2 => {
+                            let (a, b) = word_at(rope, pos);
+                            Selections::single(Selection::new(a, b))
+                        }
+                        3 => {
+                            let l = rope.char_to_line(pos);
+                            let end = if l < last_line(rope) { line_start(rope, l + 1) } else { rope.len_chars() };
+                            Selections::single(Selection::new(line_start(rope, l), end))
+                        }
+                        _ => Selections::caret(pos),
+                    }
+                };
+                self.mouse.drag_anchor = (!m.modifiers.contains(KeyModifiers::ALT)).then(|| new.primary().anchor);
+                dv.doc.set_sels(new);
+                dv.expand_stack.clear();
+            }
+            MouseEventKind::Drag(MouseButton::Left) => {
+                let Some(anchor) = self.mouse.drag_anchor else { return };
+                let tab = self.settings.tab_width;
+                let i = self.active;
+                let Some(dv) = self.docs.get_mut(i) else { return };
+                let cx = x.saturating_sub(text_x) as usize;
+                let cy = y.clamp(ed.y, ed.bottom().saturating_sub(1)).saturating_sub(ed.y) as usize;
+                let pos = dv.view.pos_at(dv.doc.rope(), cx, cy, tab);
+                dv.doc.set_sels(Selections::single(Selection::new(anchor, pos)));
+                dv.view.follow = true;
+            }
+            MouseEventKind::Up(_) => self.mouse.drag_anchor = None,
+            MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
+                let d = if m.kind == MouseEventKind::ScrollDown { 3 } else { -3 };
+                let i = self.active;
+                if let Some(dv) = self.docs.get_mut(i) {
+                    dv.view.scroll(d, dv.doc.rope());
+                }
+            }
+            _ => {}
+        }
+    }
+}

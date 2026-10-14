@@ -1,0 +1,143 @@
+//! Clipboard: internal copy plus system clipboard via wl-copy/xclip/xsel, OSC 52 as fallback.
+
+use std::io::{Read, Write};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+pub struct Clipboard {
+    text: String,
+    whole_line: bool,
+    system: bool,
+}
+
+const TIMEOUT: Duration = Duration::from_millis(500);
+
+impl Clipboard {
+    pub fn new(system: bool) -> Self {
+        Self { text: String::new(), whole_line: false, system }
+    }
+
+    pub fn set(&mut self, text: String, whole_line: bool) {
+        if self.system {
+            system_set(&text);
+        }
+        self.text = text;
+        self.whole_line = whole_line;
+    }
+
+    /// Text and whether it was copied as whole lines (JetBrains line paste).
+    pub fn get(&self) -> (String, bool) {
+        if self.system
+            && let Some(t) = system_get()
+            && !t.is_empty()
+            && t != self.text
+        {
+            return (t, false);
+        }
+        (self.text.clone(), self.whole_line)
+    }
+}
+
+fn tools(copy: bool) -> Vec<(&'static str, &'static [&'static str])> {
+    let mut v: Vec<(&'static str, &'static [&'static str])> = Vec::new();
+    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        v.push(if copy { ("wl-copy", &[]) } else { ("wl-paste", &["--no-newline"]) });
+    }
+    if std::env::var_os("DISPLAY").is_some() {
+        v.push(if copy {
+            ("xclip", &["-selection", "clipboard"])
+        } else {
+            ("xclip", &["-selection", "clipboard", "-o"])
+        });
+        v.push(if copy { ("xsel", &["--clipboard", "--input"]) } else { ("xsel", &["--clipboard", "--output"]) });
+    }
+    v
+}
+
+fn wait(child: &mut Child) -> bool {
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(s)) => return s.success(),
+            Ok(None) if start.elapsed() < TIMEOUT => std::thread::sleep(Duration::from_millis(5)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
+    }
+}
+
+fn system_set(text: &str) {
+    for (cmd, args) in tools(true) {
+        let spawned =
+            Command::new(cmd).args(args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+        let Ok(mut child) = spawned else { continue };
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(text.as_bytes());
+        }
+        if wait(&mut child) {
+            return;
+        }
+    }
+    // Works over SSH in terminals that support OSC 52.
+    let mut out = std::io::stdout();
+    let _ = write!(out, "\x1b]52;c;{}\x07", base64(text.as_bytes()));
+    let _ = out.flush();
+}
+
+fn system_get() -> Option<String> {
+    for (cmd, args) in tools(false) {
+        let spawned =
+            Command::new(cmd).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
+        let Ok(mut child) = spawned else { continue };
+        let mut stdout = child.stdout.take()?;
+        let reader = std::thread::spawn(move || {
+            let mut s = String::new();
+            let _ = stdout.read_to_string(&mut s);
+            s
+        });
+        if wait(&mut child) {
+            return reader.join().ok();
+        }
+    }
+    None
+}
+
+pub fn base64(data: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let n = (b[0] as u32) << 16 | (b[1] as u32) << 8 | b[2] as u32;
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(T[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base64_vectors() {
+        assert_eq!(base64(b"Man"), "TWFu");
+        assert_eq!(base64(b"Ma"), "TWE=");
+        assert_eq!(base64(b"M"), "TQ==");
+        assert_eq!(base64(b""), "");
+    }
+
+    #[test]
+    fn internal_roundtrip() {
+        let mut c = Clipboard::new(false);
+        c.set("foo\n".into(), true);
+        assert_eq!(c.get(), ("foo\n".to_string(), true));
+    }
+}
