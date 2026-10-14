@@ -11,6 +11,8 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 
+const TEMPLATE_HINT: &str = "Vorlage: Tab nächstes Feld · Shift+Tab zurück · Esc fertig";
+
 impl App {
     pub fn render(&mut self, f: &mut Frame) {
         let caret_line = self.active_doc().map(|d| d.doc.rope().char_to_line(d.doc.sels().primary().head));
@@ -21,6 +23,7 @@ impl App {
             self.refresh_find(false);
         }
         let diag = self.diag_at_caret().map(|d| (d.message.clone(), d.severity == 1));
+        let in_template = self.active_doc().is_some_and(|d| d.template.is_some());
         let area = f.area();
         if area.height < 3 || area.width < 10 {
             return;
@@ -117,6 +120,7 @@ impl App {
             let (message, error) = match (&self.status, &diag, &self.hint) {
                 (Some((m, e)), _, _) => (Some(m.as_str()), *e),
                 (None, Some((m, e)), _) => (Some(m.as_str()), *e),
+                (None, None, _) if in_template => (Some(TEMPLATE_HINT), false),
                 (None, None, Some(h)) => (Some(h.as_str()), false),
                 _ => (None, false),
             };

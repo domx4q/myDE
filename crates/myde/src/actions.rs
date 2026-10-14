@@ -131,6 +131,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "ExpandLiveTemplateByTab",
     "NextTemplateVariable",
     "PreviousTemplateVariable",
+    "InsertLiveTemplate",
 ];
 
 pub fn type_char(app: &mut App, c: char) {
@@ -487,6 +488,10 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         "ExpandLiveTemplateByTab" => app.expand_template_at_caret(),
         "NextTemplateVariable" => app.template_step(true),
         "PreviousTemplateVariable" => app.template_step(false),
+        "InsertLiveTemplate" => {
+            app.show_templates();
+            true
+        }
         _ => false,
     }
 }
