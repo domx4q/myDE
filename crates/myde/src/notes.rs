@@ -49,14 +49,18 @@ pub struct NotesState {
     pub last_click: Option<(Instant, usize)>,
 }
 
+/// The notes: `notes/` beside the program, else `<settings folder>/notes`, plus the embedded ones.
+pub fn load_notes(config_dir: &Path) -> Notes {
+    let dir = myde_core::paths::exe_dir()
+        .map(|d| d.join("notes"))
+        .filter(|d| d.is_dir())
+        .unwrap_or_else(|| config_dir.join("notes"));
+    Notes::new(dir, myde_core::notes::decode_embedded(BLOB))
+}
+
 impl NotesState {
-    /// Notes folder: `notes/` beside the program, else `<settings folder>/notes`.
     pub fn new(config_dir: &Path) -> NotesState {
-        let dir = myde_core::paths::exe_dir()
-            .map(|d| d.join("notes"))
-            .filter(|d| d.is_dir())
-            .unwrap_or_else(|| config_dir.join("notes"));
-        let notes = Notes::new(dir, myde_core::notes::decode_embedded(BLOB));
+        let notes = load_notes(config_dir);
         let mut st = NotesState {
             notes,
             list: Vec::new(),
