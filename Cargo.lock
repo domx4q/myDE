@@ -778,6 +778,7 @@ dependencies = [
 name = "myde-core"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "proptest",
  "regex",
  "ropey",

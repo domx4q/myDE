@@ -40,22 +40,116 @@ pub fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
     f.write_all(data)
 }
 
-fn dir_from(override_var: &str, xdg_var: &str, fallback: &str) -> PathBuf {
-    if let Some(p) = std::env::var_os(override_var) {
-        return PathBuf::from(p);
-    }
+fn xdg_dir(xdg_var: &str, fallback: &str) -> PathBuf {
     match std::env::var_os(xdg_var) {
         Some(p) if !p.is_empty() => PathBuf::from(p).join("myde"),
         _ => home().join(fallback).join("myde"),
     }
 }
 
-pub fn state_dir() -> PathBuf {
-    dir_from("MYDE_STATE_DIR", "XDG_STATE_HOME", ".local/state")
+/// Folder of the running program, symlinks resolved (`~/.local/bin` for an installed myde).
+pub fn exe_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
+    exe.parent().map(Path::to_path_buf)
 }
 
+/// Owned by this user or root, and nobody else may write it (a sticky folder like /tmp is
+/// fine where `sticky_ok`: others cannot rename or replace entries there).
+fn safe_meta(m: &std::fs::Metadata, sticky_ok: bool) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: geteuid has no preconditions.
+    let me = unsafe { libc::geteuid() };
+    (m.uid() == me || m.uid() == 0) && (m.mode() & 0o022 == 0 || sticky_ok && m.mode() & 0o1000 != 0)
+}
+
+/// `dir` is a real folder (no symlink) that only this user can change, and no folder above it
+/// lets others swap it. Folders beside the program must pass this: planted settings choose the
+/// commands myDE runs.
+fn safe_chain(dir: &Path) -> bool {
+    let Ok(dir) = std::path::absolute(dir) else { return false };
+    std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir() && safe_meta(&m, false))
+        && dir.ancestors().skip(1).all(|a| std::fs::metadata(a).is_ok_and(|m| safe_meta(&m, true)))
+}
+
+/// `config/` beside the program: an unpacked release archive brings its own settings (Spec 7.4).
+pub fn bundled_config(exe_dir: Option<&Path>) -> Option<PathBuf> {
+    let dir = exe_dir?.join("config");
+    let files_safe = |d: &Path| {
+        std::fs::read_dir(d).is_ok_and(|rd| {
+            rd.flatten().all(|e| e.path().symlink_metadata().is_ok_and(|m| !m.is_symlink() && safe_meta(&m, false)))
+        })
+    };
+    (safe_chain(&dir) && files_safe(&dir)).then_some(dir)
+}
+
+/// `config/` beside the program that exists but fails the checks of [`bundled_config`].
+pub fn ignored_bundled_config(exe_dir: Option<&Path>) -> Option<PathBuf> {
+    let dir = exe_dir?.join("config");
+    (dir.symlink_metadata().is_ok() && bundled_config(exe_dir).is_none()).then_some(dir)
+}
+
+/// Creates `dir` if needed and proves that a file can be written there.
+pub fn writable(dir: &Path) -> bool {
+    let probe = dir.join(format!(".myde-probe-{}", std::process::id()));
+    let ok = create_private_dir(dir).is_ok() && write_private(&probe, b"").is_ok();
+    let _ = std::fs::remove_file(&probe);
+    ok
+}
+
+pub const NO_BACKUPS: &str = "Sicherungen nicht möglich: kein beschreibbarer Ordner";
+
+/// Where journal, local history and trash live.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StateDir {
+    /// The usual folder (`~/.local/state/myde` or an override).
+    Home(PathBuf),
+    /// `state/` beside the program, because the usual folder is not writable.
+    Beside(PathBuf),
+    /// Nothing writable; the usual folder is reported.
+    Unwritable(PathBuf),
+}
+
+impl StateDir {
+    pub fn path(&self) -> &Path {
+        match self {
+            StateDir::Home(p) | StateDir::Beside(p) | StateDir::Unwritable(p) => p,
+        }
+    }
+}
+
+pub fn pick_state_dir(home: PathBuf, beside: Option<PathBuf>) -> StateDir {
+    if writable(&home) {
+        return StateDir::Home(home);
+    }
+    match beside {
+        Some(b)
+            if b.parent().is_some_and(safe_chain)
+                && (b.symlink_metadata().is_err() || safe_chain(&b))
+                && writable(&b) =>
+        {
+            StateDir::Beside(b)
+        }
+        _ => StateDir::Unwritable(home),
+    }
+}
+
+pub fn state_choice() -> StateDir {
+    let home = std::env::var_os("MYDE_STATE_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| xdg_dir("XDG_STATE_HOME", ".local/state"));
+    pick_state_dir(home, exe_dir().map(|d| d.join("state")))
+}
+
+pub fn state_dir() -> PathBuf {
+    state_choice().path().to_path_buf()
+}
+
+/// `MYDE_CONFIG_DIR`, else `config/` beside the program, else `~/.config/myde`.
 pub fn config_dir() -> PathBuf {
-    dir_from("MYDE_CONFIG_DIR", "XDG_CONFIG_HOME", ".config")
+    if let Some(p) = std::env::var_os("MYDE_CONFIG_DIR") {
+        return PathBuf::from(p);
+    }
+    bundled_config(exe_dir().as_deref()).unwrap_or_else(|| xdg_dir("XDG_CONFIG_HOME", ".config"))
 }
 
 const MARKERS: [&str; 4] = [".git", "CMakeLists.txt", "Makefile", "compile_commands.json"];
@@ -85,5 +179,83 @@ mod tests {
         let lone = std::env::temp_dir().join(format!("myde-lone-{}", std::process::id()));
         std::fs::create_dir_all(&lone).unwrap();
         assert_eq!(project_root(&lone.join("x.c")), lone);
+    }
+
+    fn tmp(name: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let d = std::env::temp_dir().join(format!("myde-paths-{name}-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn bundled_config_only_when_the_folder_exists() {
+        let d = tmp("bundled");
+        assert_eq!(bundled_config(Some(&d)), None);
+        std::fs::create_dir(d.join("config")).unwrap();
+        assert_eq!(bundled_config(Some(&d)), Some(d.join("config")));
+        assert_eq!(bundled_config(None), None);
+    }
+
+    #[test]
+    fn state_dir_falls_back_beside_the_program() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmp("state");
+        let locked = d.join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let home = locked.join("myde");
+        assert_eq!(pick_state_dir(d.join("ok"), Some(d.join("beside"))), StateDir::Home(d.join("ok")));
+        assert_eq!(pick_state_dir(home.clone(), Some(d.join("beside"))), StateDir::Beside(d.join("beside")));
+        assert_eq!(pick_state_dir(home.clone(), Some(locked.join("state"))), StateDir::Unwritable(home.clone()));
+        assert_eq!(pick_state_dir(home.clone(), None).path(), home.as_path());
+        assert!(!d.join("ok").read_dir().unwrap().any(|_| true), "the probe file is removed");
+    }
+
+    #[test]
+    fn bundled_folders_others_can_write_are_ignored() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmp("shared");
+        std::fs::create_dir(d.join("config")).unwrap();
+        std::fs::set_permissions(d.join("config"), std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert_eq!(bundled_config(Some(&d)), None, "a planted config could run any command");
+        std::fs::set_permissions(d.join("config"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert_eq!(bundled_config(Some(&d)), None, "others could swap the folder");
+        let locked = tmp("shared-locked");
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let home = locked.join("myde");
+        assert_eq!(pick_state_dir(home.clone(), Some(d.join("state"))), StateDir::Unwritable(home));
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(bundled_config(Some(&d)), Some(d.join("config")));
+    }
+
+    #[test]
+    fn bundled_config_rejects_symlinks_shared_ancestors_and_shared_files() {
+        use std::os::unix::fs::PermissionsExt;
+        let set = |p: &Path, m: u32| std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap();
+        let d = tmp("chain");
+        set(&d, 0o755);
+        let exe = d.join("a/b/myde");
+        std::fs::create_dir_all(exe.join("config")).unwrap();
+        std::fs::write(exe.join("config/config.toml"), "").unwrap();
+        set(&exe.join("config/config.toml"), 0o644);
+        assert_eq!(bundled_config(Some(&exe)), Some(exe.join("config")));
+        set(&d.join("a"), 0o777);
+        assert_eq!(bundled_config(Some(&exe)), None, "others could rename a/b and plant their own tree");
+        set(&d.join("a"), 0o755);
+        set(&exe.join("config/config.toml"), 0o666);
+        assert_eq!(bundled_config(Some(&exe)), None, "others could edit the settings file");
+        set(&exe.join("config/config.toml"), 0o644);
+        let other = d.join("elsewhere");
+        std::fs::rename(exe.join("config"), &other).unwrap();
+        std::os::unix::fs::symlink(&other, exe.join("config")).unwrap();
+        assert_eq!(bundled_config(Some(&exe)), None, "a symlink can be swapped after the check");
+        std::fs::remove_file(exe.join("config")).unwrap();
+        set(&d.join("a"), 0o777);
+        let locked = tmp("chain-locked");
+        set(&locked, 0o500);
+        let home = locked.join("myde");
+        assert_eq!(pick_state_dir(home.clone(), Some(exe.join("state"))), StateDir::Unwritable(home));
     }
 }
