@@ -91,9 +91,25 @@ impl Notes {
         self.embedded().iter().find(|(r, _)| r == rel).map(|(_, d)| d.clone())
     }
 
-    /// Text prepared for a PDF by `release.sh`: `.text/<rel>.txt`.
+    /// Text prepared for a PDF by `release.sh`: `.text/<rel>.txt`. A PDF in the folder only uses
+    /// folder text at least as new as itself (replaced slides must not show old text); embedded
+    /// text belongs to embedded PDFs only.
     pub fn prepared_text(&self, rel: &str) -> Option<String> {
-        String::from_utf8(self.read(&format!(".text/{rel}.txt"))?).ok()
+        let text_rel = format!(".text/{rel}.txt");
+        let pdf = self.path(rel);
+        if !safe_rel(rel) {
+            return None;
+        }
+        if pdf.is_file() {
+            let mtime = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+            let (pdf_time, text_time) = (mtime(&pdf)?, mtime(&self.path(&text_rel))?);
+            return (text_time >= pdf_time)
+                .then(|| std::fs::read(self.path(&text_rel)).ok())
+                .flatten()
+                .and_then(|b| String::from_utf8(b).ok());
+        }
+        let data = self.embedded().iter().find(|(r, _)| *r == text_rel).map(|(_, d)| d.clone())?;
+        String::from_utf8(data).ok()
     }
 
     pub fn path(&self, rel: &str) -> PathBuf {
@@ -254,10 +270,26 @@ mod tests {
     fn prepared_text_is_found() {
         let d = tmp("prepared");
         fs::create_dir_all(d.join(".text/sub")).unwrap();
+        fs::create_dir_all(d.join("sub")).unwrap();
+        fs::write(d.join("sub/a.pdf"), "%PDF").unwrap();
         fs::write(d.join(".text/sub/a.pdf.txt"), "Ordnertext").unwrap();
         let n = Notes::new(d, vec![f(".text/e.pdf.txt", "Eingebettet")]);
         assert_eq!(n.prepared_text("sub/a.pdf").as_deref(), Some("Ordnertext"));
         assert_eq!(n.prepared_text("e.pdf").as_deref(), Some("Eingebettet"));
         assert_eq!(n.prepared_text("fehlt.pdf"), None);
+    }
+
+    #[test]
+    fn stale_prepared_text_is_ignored() {
+        let d = tmp("stale");
+        fs::create_dir_all(d.join(".text")).unwrap();
+        fs::write(d.join(".text/f.pdf.txt"), "alter Text").unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        fs::File::options().write(true).open(d.join(".text/f.pdf.txt")).unwrap().set_modified(old).unwrap();
+        fs::write(d.join("f.pdf"), "%PDF neu").unwrap();
+        let n = Notes::new(d.clone(), vec![f(".text/f.pdf.txt", "eingebetteter Text"), f(".text/g.pdf.txt", "G")]);
+        assert_eq!(n.prepared_text("f.pdf"), None, "the PDF is newer than its text");
+        fs::write(d.join("g.pdf"), "%PDF").unwrap();
+        assert_eq!(n.prepared_text("g.pdf"), None, "embedded text never stands in for a folder PDF");
     }
 }

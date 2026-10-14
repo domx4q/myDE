@@ -236,3 +236,12 @@ fn missing_viewer_says_which_package() {
     key(&mut a, KeyCode::F(4), M::NONE);
     assert!(a.status().unwrap().contains("apt: xdg-utils"), "{:?}", a.status());
 }
+
+#[test]
+fn pdf_with_only_page_breaks_explains_f4() {
+    let (d, mut a) = media_app("scan", "pdf_text = [\"myde-gibt-es-nicht\"]");
+    fs::create_dir_all(d.join("config/notes/.text")).unwrap();
+    fs::write(d.join("config/notes/.text/doc.pdf.txt"), "\x0c\x0c\x0c").unwrap();
+    assert!(a.open_note("doc.pdf"));
+    assert!(text(&a).contains("Kein Text für doc.pdf"), "a scan has no text layer: {:?}", text(&a));
+}

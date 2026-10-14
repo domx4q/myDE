@@ -289,3 +289,26 @@ fn install_copies_notes_without_overwriting() {
     assert_eq!(fs::read_to_string(home.join(".config/myde/notes/a.md")).unwrap(), "alt\n");
     assert_eq!(fs::read_to_string(home.join(".config/myde/notes/sub/b c.md")).unwrap(), "neu\n");
 }
+
+#[test]
+fn release_never_ships_stale_pdf_text() {
+    if Command::new("zip").arg("-v").output().is_err() {
+        return;
+    }
+    let root = checkout("stale-text");
+    let bin = root.join("fake-myde");
+    script(&bin, "#!/bin/sh\n");
+    script(&root.join("bin/pdftotext"), "#!/bin/sh\nexit 1\n");
+    fs::create_dir_all(root.join("xdg/myde/notes/.text")).unwrap();
+    fs::write(root.join("xdg/myde/notes/f.pdf"), "%PDF").unwrap();
+    fs::write(root.join("xdg/myde/notes/.text/f.pdf.txt"), "ALT").unwrap();
+    let out = output(
+        Command::new(format!("{REPO}/scripts/release.sh"))
+            .env("MYDE_BIN", &bin)
+            .env("MYDE_PKG_OUT", root.join("out"))
+            .env("XDG_CONFIG_HOME", root.join("xdg"))
+            .env("PATH", format!("{}:/usr/bin:/bin", root.join("bin").display())),
+    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(!root.join("out/myde/notes/.text/f.pdf.txt").exists(), "old text from the user's folder must not ship");
+}

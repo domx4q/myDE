@@ -153,7 +153,9 @@ pub fn run(opts: Options) -> io::Result<()> {
         }
         match panic::catch_unwind(AssertUnwindSafe(|| term.draw(|f| app.render(f)).map(|_| ()))) {
             Ok(Ok(())) => {
-                if let Some(bytes) = app.graphics_update() {
+                let mut update = None;
+                guarded(&mut app, |a| update = a.graphics_update());
+                if let Some(bytes) = update {
                     let mut out = io::stdout();
                     let _ = out.write_all(&bytes).and_then(|()| out.flush());
                 }
