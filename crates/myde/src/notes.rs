@@ -100,6 +100,17 @@ impl NotesState {
     }
 }
 
+/// Creates `path` (and its folders) with `data`; never replaces an existing file.
+fn write_new(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
+    f.write_all(data)?;
+    f.sync_all()
+}
+
 /// The text of a note, or None for bytes that are not text (PDFs, images, …).
 fn displayable(bytes: &[u8]) -> Option<String> {
     let text = String::from_utf8(bytes.to_vec()).ok()?;
@@ -180,6 +191,50 @@ impl App {
         self.docs.push(dv);
         self.activate(self.docs.len() - 1);
         true
+    }
+
+    /// F4 (`EditSource`): a locked note becomes a normal editor tab (an embedded one is copied
+    /// into the notes folder first); an unlocked Markdown note is saved and shown rendered again.
+    pub fn edit_note(&mut self) -> bool {
+        let i = self.active;
+        let Some(dv) = self.docs.get(i) else { return false };
+        let path = dv.doc.path.clone();
+        match dv.note {
+            Some(NoteLock::Locked) => {
+                if !path.is_file() {
+                    let text = dv.doc.contents();
+                    let Some(rel) = self.note_rel(&path) else { return false };
+                    if let Err(e) = write_new(&path, text.as_bytes()) {
+                        self.set_error(format!("Notiz {rel} nicht kopiert: {e}"));
+                        return true;
+                    }
+                    self.notes.refresh();
+                    self.set_status(format!("Notiz nach {} kopiert", path.display()));
+                }
+                let doc = match myde_core::fileio::load(&path) {
+                    Ok(l) => Document::from_loaded(path, l),
+                    Err(e) => {
+                        self.set_error(format!("{}: {e}", path.display()));
+                        return true;
+                    }
+                };
+                let mut dv = DocView::new(doc);
+                dv.note = Some(NoteLock::Editable);
+                self.docs[i] = dv;
+                true
+            }
+            Some(NoteLock::Editable) if is_markdown(&path.to_string_lossy()) => {
+                if !self.save_doc(i) {
+                    return true;
+                }
+                let dv = &mut self.docs[i];
+                dv.doc.read_only = Some(NOTE_RO.to_string());
+                dv.note = Some(NoteLock::Locked);
+                dv.reading = Some(crate::reading::Reading::new());
+                true
+            }
+            _ => false,
+        }
     }
 
     /// The note behind `path`, if it lies in the notes folder.

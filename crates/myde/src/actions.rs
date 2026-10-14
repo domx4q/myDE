@@ -165,6 +165,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "FileStructurePopup",
     "ActivateProjectToolWindow",
     "ActivateBookmarksToolWindow",
+    "EditSource",
     "SelectIn",
     "NewFile",
     "NewElement",
@@ -624,6 +625,7 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
             true
         }
         "HideActiveWindow" => app.hide_tool_window(),
+        "EditSource" => app.edit_note(),
         "ActivateBookmarksToolWindow" => {
             app.toggle_notes();
             true
