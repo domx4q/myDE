@@ -1664,3 +1664,22 @@ fn semantic_tokens_color_and_follow_edits() {
     let t = myde_tui::theme::Theme::darcula();
     assert_eq!(term.backend().buffer()[(3 + 4, 2)].fg, t.sem(myde_core::lexer::Sem::GlobalVar).0);
 }
+
+#[test]
+fn ctrl_w_uses_clangd_selection_ranges() {
+    let d = tmp("selrange");
+    fs::write(d.join("a.c"), "x = add(1, 2) * 3;").unwrap();
+    let ranges = json!([{"range": lsp_range(0, 4, 7), "parent": {"range": lsp_range(0, 4, 13),
+                         "parent": {"range": lsp_range(0, 4, 17), "parent": {"range": lsp_range(0, 0, 18)}}}}]);
+    let (_, mut a) = lsp_app_at(&d, json!({"textDocument/selectionRange": ranges}));
+    a.docs[0].doc.set_sels(Selections::caret(5));
+    ctrl(&mut a, 'w');
+    assert_eq!(sel(&a), (4, 7), "first press: word, immediately");
+    assert!(pump(&mut a, |a| a.docs[0].lsp_ranges.is_some()));
+    ctrl(&mut a, 'w');
+    assert_eq!(sel(&a), (4, 13));
+    ctrl(&mut a, 'w');
+    assert_eq!(sel(&a), (4, 17));
+    key(&mut a, KeyCode::Char('w'), M::CONTROL | M::SHIFT);
+    assert_eq!(sel(&a), (4, 13), "Ctrl+Shift+W goes back");
+}

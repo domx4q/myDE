@@ -65,6 +65,10 @@ pub enum Pending {
         doc: PathBuf,
         version: u64,
     },
+    SelectionRange {
+        doc: PathBuf,
+        version: u64,
+    },
 }
 
 const STALL: Duration = Duration::from_secs(20);

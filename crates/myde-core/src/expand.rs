@@ -5,7 +5,8 @@ use crate::document::Document;
 use crate::selection::Selection;
 use crate::text::{first_non_ws, last_line, line_end, line_start, word_at};
 
-pub fn expand(doc: &Document, brackets: &[(usize, char)], sel: Selection) -> Selection {
+/// `extra`: syntax ranges from the language server, used as additional candidates.
+pub fn expand(doc: &Document, brackets: &[(usize, char)], extra: &[(usize, usize)], sel: Selection) -> Selection {
     let rope = doc.rope();
     let (from, to) = (sel.from(), sel.to());
     let mut cands = Vec::new();
@@ -28,6 +29,7 @@ pub fn expand(doc: &Document, brackets: &[(usize, char)], sel: Selection) -> Sel
         f = o;
         t = c + 1;
     }
+    cands.extend_from_slice(extra);
     cands.push((0, rope.len_chars()));
     cands
         .into_iter()
@@ -49,7 +51,7 @@ mod tests {
         let mut out = Vec::new();
         for _ in 0..n {
             let l = scan(d.rope(), d.lang);
-            let sel = expand(&d, &l, d.sels().primary());
+            let sel = expand(&d, &l, &[], d.sels().primary());
             d.set_sels(Selections::single(sel));
             out.push(show(&d));
         }
@@ -72,5 +74,17 @@ mod tests {
     #[test]
     fn stops_at_document() {
         assert_eq!(steps("«ab»", 1), vec!["«ab»"]);
+    }
+
+    #[test]
+    fn extra_ranges_from_the_language_server_fill_gaps() {
+        let d = doc("x = add(1, 2) * 3;|");
+        let br = scan(d.rope(), d.lang);
+        let s = Selection::new(4, 7);
+        assert_eq!(expand(&d, &br, &[], s), Selection::new(0, 18), "own logic jumps to the line");
+        let extra = [(4, 13), (4, 17), (0, 18)];
+        let s = expand(&d, &br, &extra, s);
+        assert_eq!(s, Selection::new(4, 13));
+        assert_eq!(expand(&d, &br, &extra, s), Selection::new(4, 17));
     }
 }

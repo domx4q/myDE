@@ -197,14 +197,32 @@ fn select_word(app: &mut App, grow: bool) -> bool {
     let i = app.active;
     let Some(dv) = app.docs.get_mut(i) else { return false };
     if grow {
+        let first = dv.expand_stack.is_empty();
+        let v = dv.doc.version();
+        let extra = dv.lsp_ranges.as_ref().filter(|r| r.0 == v).map(|r| r.1.clone()).unwrap_or_default();
         let list = dv.bracket_list().to_vec();
-        let new = dv.doc.sels().map(|s| expand::expand(&dv.doc, &list, s));
+        let primary = dv.doc.sels().primary_index();
+        let new = Selections::new(
+            dv.doc
+                .sels()
+                .ranges()
+                .iter()
+                .enumerate()
+                .map(|(k, s)| expand::expand(&dv.doc, &list, if k == primary { &extra } else { &[] }, *s))
+                .collect(),
+            primary,
+        );
         dv.expand_stack.push(dv.doc.sels().clone());
         dv.doc.set_sels(new);
+        if first && extra.is_empty() {
+            app.request_selection_ranges();
+        }
     } else if let Some(prev) = dv.expand_stack.pop() {
         dv.doc.set_sels(prev);
     }
-    dv.view.follow = true;
+    if let Some(dv) = app.docs.get_mut(i) {
+        dv.view.follow = true;
+    }
     true
 }
 
