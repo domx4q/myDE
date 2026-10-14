@@ -47,6 +47,7 @@ impl App {
         self.run.open = false;
         self.run.focused = false;
         self.tree.focused = false;
+        self.notes.focused = false;
     }
 
     /// Size of the bottom slot's screen (rows, columns).
@@ -132,6 +133,7 @@ impl App {
     pub(crate) fn console_click(&mut self, y: u16) {
         if self.term.open {
             self.tree.focused = false;
+            self.notes.focused = false;
             self.term.focused = true;
         } else if self.run.open {
             self.run_click(y);

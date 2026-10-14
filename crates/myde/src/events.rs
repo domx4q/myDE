@@ -127,6 +127,9 @@ impl App {
         if self.tree_key(&k) {
             return;
         }
+        if self.notes_key(&k) {
+            return;
+        }
         if self.problems_key(&k) {
             return;
         }
@@ -274,6 +277,12 @@ impl App {
             }
             return;
         }
+        if !modal && self.notes.open && self.layout.notes.contains(Position::new(x, y)) {
+            if let MouseEventKind::Down(MouseButton::Left) = m.kind {
+                self.notes_click(x, y);
+            }
+            return;
+        }
         if !modal && self.layout.console.contains(Position::new(x, y)) {
             if let MouseEventKind::Down(MouseButton::Left) = m.kind {
                 self.console_click(y);
@@ -295,6 +304,7 @@ impl App {
                     p.focused = false;
                 }
                 self.tree.focused = false;
+                self.notes.focused = false;
                 self.term.focused = false;
                 self.run.focused = false;
                 let now = Instant::now();
@@ -406,6 +416,9 @@ impl App {
         let pos = Position::new(x, y);
         if self.tree.open && self.layout.tree.contains(pos) {
             return self.tree_wheel(down);
+        }
+        if self.notes.open && self.layout.notes.contains(pos) {
+            return self.notes_wheel(down);
         }
         if self.layout.console.contains(pos) {
             let delta = if down { -3 } else { 3 };

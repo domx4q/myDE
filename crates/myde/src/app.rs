@@ -42,6 +42,8 @@ pub(crate) struct Layout {
     pub tree: Rect,
     /// Run window or terminal panel.
     pub console: Rect,
+    /// Notes window on the right.
+    pub notes: Rect,
     /// Rows and columns of the bottom slot's screen (last frame).
     pub console_size: Option<(u16, u16)>,
 }
@@ -95,6 +97,7 @@ pub struct App {
     pub problems: Option<crate::overlay::ProblemsState>,
     /// Project tree tool window (Alt+1).
     pub tree: crate::overlay::TreeState,
+    pub notes: crate::notes::NotesState,
     /// Terminal tool window (Alt+F12).
     pub term: crate::terminal::TermState,
     /// Run window (Alt+4), build and program.
@@ -183,6 +186,7 @@ impl App {
                 refreshed: now,
                 last_click: None,
             },
+            notes: crate::notes::NotesState::new(&opts.config_dir),
             term: Default::default(),
             run: Default::default(),
             file_undo: Vec::new(),
@@ -225,6 +229,11 @@ impl App {
     pub fn open(&mut self, path: &Path) {
         if let Some(i) = self.docs.iter().position(|d| d.doc.path == path) {
             self.activate(i);
+            return;
+        }
+        // Notes always open as notes (read-only), also from Recent Files or the project tree.
+        if let Some(rel) = self.note_rel(path) {
+            self.open_note(&rel);
             return;
         }
         match fileio::load(path) {
@@ -493,6 +502,7 @@ impl App {
             self.check_external();
         }
         self.tick_tree(now);
+        self.tick_notes(now);
         self.poll_find_path(now);
         self.poll_consoles(now);
     }
@@ -530,6 +540,9 @@ impl App {
                 let _ = dv.doc.replace_all(&l.text);
                 dv.doc.line_ending = l.line_ending;
                 dv.doc.read_only = l.read_only;
+                if dv.note == Some(crate::notes::NoteLock::Locked) {
+                    dv.doc.read_only = Some(crate::notes::NOTE_RO.to_string());
+                }
                 if let Some(s) = l.stamp {
                     dv.doc.mark_saved(s);
                 }
