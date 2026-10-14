@@ -3,7 +3,8 @@
 use crate::document::{Document, Edit};
 use crate::selection::{Selection, Selections};
 use crate::transaction::{Assoc, Change, Transaction};
-use regex::{Regex, RegexBuilder};
+pub use regex::Regex;
+use regex::RegexBuilder;
 use ropey::Rope;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -54,7 +55,7 @@ pub fn next_index(matches: &[(usize, usize)], pos: usize, forward: bool) -> Opti
     }
 }
 
-fn expand(re: &Regex, hay: &str, replacement: &str, regex: bool) -> String {
+pub fn expand(re: &Regex, hay: &str, replacement: &str, regex: bool) -> String {
     if !regex {
         return replacement.to_string();
     }
