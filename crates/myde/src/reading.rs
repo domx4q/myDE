@@ -19,6 +19,8 @@ pub struct Reading {
     pub height: usize,
     /// Line under a mouse press; a drag from it selects.
     pub press: Option<usize>,
+    /// Text of a Find in Path hit: the cursor goes to the first line showing it.
+    pub goto_text: Option<String>,
 }
 
 impl Reading {
@@ -29,16 +31,20 @@ impl Reading {
     /// Lays the text out again when the width or the document changed.
     pub fn sync(&mut self, doc: &Document, width: usize) {
         let version = doc.version();
-        if self.version == Some(version) && self.width == width {
-            return;
+        if self.version != Some(version) || self.width != width {
+            self.out = render(&doc.contents(), width);
+            self.width = width;
+            self.version = Some(version);
+            let last = self.last();
+            self.cursor = self.cursor.min(last);
+            self.anchor = self.anchor.map(|a| a.min(last));
+            self.top = self.top.min(last);
         }
-        self.out = render(&doc.contents(), width);
-        self.width = width;
-        self.version = Some(version);
-        let last = self.last();
-        self.cursor = self.cursor.min(last);
-        self.anchor = self.anchor.map(|a| a.min(last));
-        self.top = self.top.min(last);
+        if let Some(t) = self.goto_text.take()
+            && let Some(line) = self.out.texts().iter().position(|l| l.contains(t.as_str()))
+        {
+            self.move_to(line, false);
+        }
     }
 
     /// What the view shows, lines joined with `\n`, for searching.

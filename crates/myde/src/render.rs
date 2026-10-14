@@ -434,8 +434,13 @@ impl App {
                     let places: Vec<String> = st
                         .hits
                         .iter()
-                        .map(|h| {
-                            format!("{}:{}", h.path.strip_prefix(&self.root).unwrap_or(&h.path).display(), h.line + 1)
+                        .map(|h| match self.notes.notes.rel_of(&h.path) {
+                            Some(rel) => format!("Notiz: {rel}:{}", h.line + 1),
+                            None => format!(
+                                "{}:{}",
+                                h.path.strip_prefix(&self.root).unwrap_or(&h.path).display(),
+                                h.line + 1
+                            ),
                         })
                         .collect();
                     let rows: Vec<PathRow> = st
@@ -497,7 +502,12 @@ impl App {
                         "↑↓ wählen · Enter öffnen · Alt+C/W/X Optionen · Esc schließen"
                     };
                     let footer = format!(" {count} Treffer{} · {keys}", if st.done { "" } else { " …" });
-                    let scope = st.scope.as_ref().map(|s| format!("In: {}/", s.display())).unwrap_or_default();
+                    let scope = match &st.scope {
+                        _ if st.notes => "Bereich: Notizen (Alt+N)".to_string(),
+                        Some(s) => format!("In: {}/", s.display()),
+                        None if st.replace.is_none() => "Bereich: Projekt (Alt+N)".to_string(),
+                        None => String::new(),
+                    };
                     let v = FindPathView {
                         replace_mode: st.replace.is_some(),
                         scope: &scope,

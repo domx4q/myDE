@@ -137,6 +137,8 @@ pub struct FindPathState {
     pub opts: Query,
     /// Folder (relative to the root) the search is limited to.
     pub scope: Option<PathBuf>,
+    /// Search the notes instead of the project (Alt+N; Spec 7.5).
+    pub notes: bool,
     pub error: Option<String>,
     pub hits: Vec<myde_core::pathsearch::Hit>,
     pub selected: usize,
