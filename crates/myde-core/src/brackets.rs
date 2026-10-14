@@ -17,9 +17,14 @@ fn is_bracket(c: char) -> bool {
 
 // chisle: scans the whole document; fine for exam-sized files, cache per version in the app.
 pub fn scan(rope: &Rope, lang: Lang) -> Vec<(usize, char)> {
+    scan_lines(rope, lang, 0, rope.len_lines() - 1, LexState::Normal)
+}
+
+/// Brackets on lines `first..=last`; `state` is the lexer state at the start of `first`.
+pub fn scan_lines(rope: &Rope, lang: Lang, first: usize, last: usize, state: LexState) -> Vec<(usize, char)> {
     let mut out = Vec::new();
-    let mut state = LexState::Normal;
-    for line in 0..rope.len_lines() {
+    let mut state = state;
+    for line in first..=last {
         let text = line_string(rope, line);
         let ls = line_start(rope, line);
         let chars: Vec<char> = text.chars().collect();

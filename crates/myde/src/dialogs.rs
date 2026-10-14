@@ -7,7 +7,8 @@ use myde_core::diff::diff_lines;
 use myde_core::search::{self, Query};
 use myde_core::text::{last_line, pos_at_col, word_at};
 use myde_core::{Selection, Selections};
-use myde_tui::field::TextField;
+use myde_keymap::Lookup;
+use myde_tui::field::{FieldKey, TextField};
 use myde_tui::input;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::time::Instant;
@@ -196,13 +197,42 @@ impl App {
             }
             _ => {}
         }
-        let Some(fk) = input::field_key(k) else { return false };
+        let Some(fk) = input::field_key(k) else {
+            // Ctrl/Alt shortcuts: paste goes into the field, other document edits are blocked.
+            let ids: Vec<String> = input::candidates(k)
+                .into_iter()
+                .flat_map(|ks| match self.keymap.lookup(None, ks) {
+                    Lookup::Actions(v) => v,
+                    _ => Vec::new(),
+                })
+                .collect();
+            if ids.iter().any(|id| id == "$Paste" || id == "EditorPasteSimple") {
+                let (text, _) = self.clipboard.get();
+                self.paste_into_find(&text);
+                return true;
+            }
+            return ids.iter().any(|id| actions::is_mutating(id));
+        };
         let in_replace = fs.focus_replace;
         let field = if in_replace { fs.replace.get_or_insert_with(TextField::default) } else { &mut fs.query };
         if field.apply(fk) && !in_replace {
             self.refresh_find(true);
         }
         true
+    }
+
+    /// Inserts (the first line of) `text` into the focused find/replace field.
+    pub(crate) fn paste_into_find(&mut self, text: &str) {
+        let Overlay::Find(fs) = &mut self.overlay else { return };
+        let line = text.lines().next().unwrap_or("");
+        let in_replace = fs.focus_replace;
+        let field = if in_replace { fs.replace.get_or_insert_with(TextField::default) } else { &mut fs.query };
+        for c in line.chars() {
+            field.apply(FieldKey::Char(c));
+        }
+        if !in_replace {
+            self.refresh_find(true);
+        }
     }
 
     pub fn open_goto_line(&mut self) {

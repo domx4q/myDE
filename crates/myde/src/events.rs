@@ -18,9 +18,14 @@ impl App {
         match ev {
             Event::Key(k) if k.kind != KeyEventKind::Release => self.handle_key(k),
             Event::Mouse(m) => self.handle_mouse(m),
-            Event::Paste(text) => {
-                actions::edit_op(self, |d, _| Some(edit::insert_text(d, &text)));
-            }
+            Event::Paste(text) => match self.overlay {
+                Overlay::None => {
+                    actions::edit_op(self, |d, _| Some(edit::insert_text(d, &text)));
+                }
+                Overlay::Find(_) => self.paste_into_find(&text),
+                // Modal dialogs ignore pasted text so it never lands in a hidden buffer.
+                _ => {}
+            },
             Event::FocusLost => {
                 self.save_all();
             }
@@ -70,9 +75,14 @@ impl App {
                         self.overlay = Overlay::None;
                         self.reload(i);
                     }
-                    KeyCode::Char('k' | 'K') | KeyCode::Esc => {
+                    KeyCode::Char('k' | 'K') => {
                         self.overlay = Overlay::None;
                         self.keep_mine(i);
+                    }
+                    KeyCode::Esc => {
+                        // Defer: no autosave for this file until the user decides (Ctrl+S asks again).
+                        self.overlay = Overlay::None;
+                        self.set_status("Konflikt offen: Datei wird nicht gespeichert, Ctrl+S entscheidet");
                     }
                     _ => {}
                 }
