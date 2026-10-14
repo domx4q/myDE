@@ -7,12 +7,14 @@ use myde_core::text::{char_cols, last_line, line_end, line_start, visual_col};
 use myde_core::{Document, Rope, Settings};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Style};
+use ratatui::style::{Color, Modifier, Style};
 
 pub struct Deco<'a> {
     pub matches: &'a [(usize, usize)],
     pub current: Option<usize>,
     pub brace: Option<(usize, usize)>,
+    /// (from, to, severity) of diagnostics; 1 = error, 2 = warning.
+    pub diags: &'a [(usize, usize, u8)],
 }
 
 pub fn gutter_width(rope: &Rope) -> u16 {
@@ -73,6 +75,14 @@ pub fn render_editor(
         if text_w > 0 {
             buf.set_style(Rect::new(x0, y, text_w as u16, 1), Style::default().bg(line_bg));
         }
+        let line_diags: Vec<(usize, usize, Color)> = deco
+            .diags
+            .iter()
+            .filter(|(_, _, sev)| *sev <= 2)
+            .map(|&(a, b, sev)| (a, b.max(a + 1), if sev == 1 { theme.error } else { theme.warning }))
+            .filter(|(a, b, _)| *a <= le && *b > ls)
+            .collect();
+        let diag_color = |pos: usize| line_diags.iter().find(|(a, b, _)| pos >= *a && pos < *b).map(|d| d.2);
         let spans = hl.line_spans(rope, line);
         let mut span_i = 0;
         let mut col = 0usize;
@@ -82,7 +92,10 @@ pub fn render_editor(
                 span_i += 1;
             }
             let tok = spans.get(span_i).filter(|s| s.start <= i).map_or(Tok::Text, |s| s.tok);
-            let style = Style::default().fg(theme.tok(tok)).bg(cell_bg(ls + i, doc, deco, theme, line_bg));
+            let mut style = Style::default().fg(theme.tok(tok)).bg(cell_bg(ls + i, doc, deco, theme, line_bg));
+            if let Some(c) = diag_color(ls + i) {
+                style = style.add_modifier(Modifier::UNDERLINED).underline_color(c);
+            }
             if col >= view.left && col + w <= view.left + text_w {
                 let x = x0 + (col - view.left) as u16;
                 if c == '\t' {
@@ -96,6 +109,15 @@ pub fn render_editor(
             if col >= view.left + text_w {
                 break;
             }
+        }
+        // A diagnostic at the line end (e.g. a missing semicolon) marks the cell after the text.
+        if let Some(c) = diag_color(le)
+            && col >= view.left
+            && col < view.left + text_w
+        {
+            let cell = &mut buf[(x0 + (col - view.left) as u16, y)];
+            cell.set_style(Style::default().add_modifier(Modifier::UNDERLINED).underline_color(c));
+            cell.set_symbol(" ");
         }
         // A selected line break is shown as one highlighted cell.
         if le < rope.len_chars()
@@ -135,7 +157,7 @@ mod tests {
         let mut buf = Buffer::empty(Rect::new(0, 0, w, h));
         let mut view = ViewState::default();
         let mut hl = Highlighter::new(d.lang);
-        let deco = Deco { matches: &[], current: None, brace: None };
+        let deco = Deco { matches: &[], current: None, brace: None, diags: &[] };
         let cur = render_editor(
             &mut buf,
             Rect::new(0, 0, w, h),
@@ -184,5 +206,29 @@ mod tests {
     fn keyword_colored() {
         let (buf, _, _) = draw("|int x;", 12, 1);
         assert_eq!(buf[(3, 0)].fg, Theme::darcula().keyword);
+    }
+
+    #[test]
+    fn diagnostics_are_underlined() {
+        let d = doc("|int x;");
+        let mut buf = Buffer::empty(Rect::new(0, 0, 12, 1));
+        let mut view = ViewState::default();
+        let mut hl = Highlighter::new(d.lang);
+        let deco = Deco { matches: &[], current: None, brace: None, diags: &[(4, 5, 1), (0, 0, 2)] };
+        render_editor(
+            &mut buf,
+            Rect::new(0, 0, 12, 1),
+            &d,
+            &mut view,
+            &mut hl,
+            &deco,
+            &Theme::darcula(),
+            &Settings::default(),
+        );
+        let t = Theme::darcula();
+        assert!(buf[(7, 0)].modifier.contains(Modifier::UNDERLINED));
+        assert_eq!(buf[(7, 0)].underline_color, t.error);
+        assert_eq!(buf[(3, 0)].underline_color, t.warning, "empty range marks one char");
+        assert!(!buf[(5, 0)].modifier.contains(Modifier::UNDERLINED));
     }
 }

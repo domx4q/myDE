@@ -15,6 +15,7 @@ impl App {
         if self.find_is_stale() {
             self.refresh_find(false);
         }
+        let diag = self.diag_at_caret().map(|d| (d.message.clone(), d.severity == 1));
         let area = f.area();
         if area.height < 3 || area.width < 10 {
             return;
@@ -47,7 +48,8 @@ impl App {
                     Overlay::Find(fs) => (fs.matches.as_slice(), fs.current),
                     _ => (&[][..], None),
                 };
-                let deco = editor::Deco { matches, current, brace };
+                let diags: Vec<(usize, usize, u8)> = dv.diags.iter().map(|d| (d.from, d.to, d.severity)).collect();
+                let deco = editor::Deco { matches, current, brace, diags: &diags };
                 self.layout.gutter = editor::gutter_width(dv.doc.rope());
                 cursor = editor::render_editor(
                     buf,
@@ -93,9 +95,10 @@ impl App {
                 cursor = Some(overlays::render_find_bar(buf, find_area, &fb, &self.theme));
             }
 
-            let (message, error) = match (&self.status, &self.hint) {
-                (Some((m, e)), _) => (Some(m.as_str()), *e),
-                (None, Some(h)) => (Some(h.as_str()), false),
+            let (message, error) = match (&self.status, &diag, &self.hint) {
+                (Some((m, e)), _, _) => (Some(m.as_str()), *e),
+                (None, Some((m, e)), _) => (Some(m.as_str()), *e),
+                (None, None, Some(h)) => (Some(h.as_str()), false),
                 _ => (None, false),
             };
             let info = StatusInfo {

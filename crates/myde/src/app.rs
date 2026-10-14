@@ -10,6 +10,7 @@ use myde_core::journal::{self, Journal};
 use myde_core::local_history::LocalHistory;
 use myde_core::paths::{hash_path, project_root};
 use myde_core::search::Query;
+use myde_core::{Assoc, map_through};
 use myde_core::{Document, Settings, fileio};
 use myde_keymap::{KeyStroke, Keymap};
 use myde_tui::theme::Theme;
@@ -287,6 +288,10 @@ impl App {
             let min_from = log.iter().flatten().map(|c| c.from).min().unwrap_or(0);
             let rope = dv.doc.rope();
             dv.hl.invalidate_from(rope.char_to_line(min_from.min(rope.len_chars())));
+            for d in &mut dv.diags {
+                d.from = map_through(&log, d.from, Assoc::After);
+                d.to = map_through(&log, d.to, Assoc::Before).max(d.from);
+            }
             if !dv.doc.is_dirty() {
                 continue;
             }

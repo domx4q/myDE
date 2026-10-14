@@ -115,6 +115,8 @@ pub const IMPLEMENTED: &[&str] = &[
     "NextEditorTab",
     "PreviousEditorTab",
     "Switcher",
+    "GotoNextError",
+    "GotoPreviousError",
 ];
 
 pub fn type_char(app: &mut App, c: char) {
@@ -384,6 +386,10 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         }
         "PreviousTab" | "PreviousEditorTab" => {
             app.cycle_tab(-1);
+            true
+        }
+        "GotoNextError" | "GotoPreviousError" => {
+            app.goto_error(id == "GotoNextError");
             true
         }
         "Switcher" => {

@@ -9,6 +9,14 @@ use myde_tui::view::ViewState;
 use std::path::PathBuf;
 use std::time::Instant;
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Diag {
+    pub from: usize,
+    pub to: usize,
+    pub severity: u8,
+    pub message: String,
+}
+
 pub struct DocView {
     pub doc: Document,
     pub view: ViewState,
@@ -20,6 +28,8 @@ pub struct DocView {
     pub conflict: bool,
     /// Journals of this session whose writing failed; removed once a new journal works.
     pub orphans: Vec<PathBuf>,
+    /// Diagnostics from the language server, sorted by `from`.
+    pub diags: Vec<Diag>,
     brackets: Option<(u64, Vec<(usize, char)>)>,
 }
 
@@ -34,6 +44,7 @@ impl DocView {
             last_edit: None,
             conflict: false,
             orphans: Vec::new(),
+            diags: Vec::new(),
             brackets: None,
         }
     }

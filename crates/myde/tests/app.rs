@@ -613,3 +613,68 @@ fn plain_text_files_start_no_server() {
     assert_eq!(recorded(&rec), "");
     assert_eq!(a.lsp.label(), None);
 }
+
+fn diag_script() -> Value {
+    json!({"diagnostics": [{"range": {"start": {"line": 0, "character": 4}, "end": {"line": 0, "character": 5}},
+                            "severity": 1, "message": "use of undeclared identifier 'x'"}]})
+}
+
+#[test]
+fn diagnostics_shown_mapped_and_navigable() {
+    let d = tmp("diag");
+    fs::write(d.join("a.c"), "int x;\nint y;").unwrap();
+    fake_lsp(&d, &diag_script());
+    let mut a = App::new(Options {
+        files: vec![d.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    assert!(pump(&mut a, |a| !a.docs[0].diags.is_empty()));
+    assert_eq!((a.docs[0].diags[0].from, a.docs[0].diags[0].to), (4, 5));
+    a.docs[0].doc.set_sels(Selections::caret(10));
+    key(&mut a, KeyCode::F(2), M::NONE);
+    assert_eq!(sel(&a), (4, 4));
+    assert!(a.status().unwrap().contains("undeclared"));
+    a.handle_event(Event::Key(KeyEvent::new(KeyCode::Home, M::NONE)));
+    a.handle_event(Event::Key(KeyEvent::new(KeyCode::Char('z'), M::NONE)));
+    a.after_event();
+    assert_eq!((a.docs[0].diags[0].from, a.docs[0].diags[0].to), (5, 6), "shifted with the edit");
+}
+
+#[test]
+fn diagnostic_after_umlaut_is_placed_correctly() {
+    let d = tmp("diag-umlaut");
+    fs::write(d.join("a.c"), "/*ä*/x;").unwrap();
+    fake_lsp(
+        &d,
+        &json!({"diagnostics": [{"range": {"start": {"line": 0, "character": 5}, "end": {"line": 0, "character": 6}}, "severity": 1, "message": "m"}]}),
+    );
+    let mut a = App::new(Options {
+        files: vec![d.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    assert!(pump(&mut a, |a| !a.docs[0].diags.is_empty()));
+    let dg = &a.docs[0].diags[0];
+    assert_eq!(a.docs[0].doc.rope().slice(dg.from..dg.to).to_string(), "x");
+}
+
+#[test]
+fn diagnostic_message_in_status_bar() {
+    let d = tmp("diag-status");
+    fs::write(d.join("a.c"), "int x;").unwrap();
+    fake_lsp(&d, &diag_script());
+    let mut a = App::new(Options {
+        files: vec![d.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    assert!(pump(&mut a, |a| !a.docs[0].diags.is_empty()));
+    a.docs[0].doc.set_sels(Selections::caret(4));
+    let mut term = Terminal::new(TestBackend::new(70, 4)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    assert!(myde_tui::buffer_lines(term.backend().buffer())[3].contains("use of undeclared identifier"));
+}
