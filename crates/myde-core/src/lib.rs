@@ -18,6 +18,7 @@ pub mod paths;
 pub mod project;
 pub mod search;
 pub mod selection;
+pub mod symbols;
 pub mod template;
 pub mod testutil;
 pub mod text;
