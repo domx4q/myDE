@@ -22,6 +22,8 @@ pub struct SearchJob {
     pub scope: Option<PathBuf>,
     /// Open documents: searched instead of the disk version.
     pub buffers: Vec<(PathBuf, String)>,
+    /// Search exactly these texts instead of the project (the notes).
+    pub texts: Option<Vec<(PathBuf, String)>>,
     pub re: Regex,
 }
 
@@ -63,6 +65,8 @@ pub fn run(job: &SearchJob, cancel: &AtomicBool, progress: &Mutex<Progress>, wak
     let in_scope = |rel: &Path| job.scope.as_ref().is_none_or(|s| rel.starts_with(s));
     let mut files: Vec<PathBuf> = if cancel.load(Ordering::Relaxed) {
         Vec::new()
+    } else if let Some(texts) = &job.texts {
+        texts.iter().map(|(p, _)| p.clone()).collect()
     } else {
         project::list_files(&job.root, MAX_FILES)
             .files
@@ -71,7 +75,7 @@ pub fn run(job: &SearchJob, cancel: &AtomicBool, progress: &Mutex<Progress>, wak
             .map(|r| job.root.join(r))
             .collect()
     };
-    for (p, _) in &job.buffers {
+    for (p, _) in job.buffers.iter().filter(|_| job.texts.is_none()) {
         let rel = p.strip_prefix(&job.root).unwrap_or(p);
         if p.starts_with(&job.root) && in_scope(rel) && !files.contains(p) {
             files.push(p.clone());
@@ -83,7 +87,7 @@ pub fn run(job: &SearchJob, cancel: &AtomicBool, progress: &Mutex<Progress>, wak
         if cancel.load(Ordering::Relaxed) {
             return;
         }
-        let text = match job.buffers.iter().find(|(p, _)| *p == f) {
+        let text = match job.buffers.iter().chain(job.texts.iter().flatten()).find(|(p, _)| *p == f) {
             Some((_, t)) => Some(t.clone()),
             None => read_text(&f),
         };
@@ -135,12 +139,14 @@ impl App {
         } else {
             None
         };
+        let notes = !replace && (self.notes_focused() || self.active_doc().is_some_and(|d| d.note.is_some()));
         self.overlay = Overlay::FindPath(FindPathState {
             query: TextField::selected(&opts.text),
             replace: replace.then(TextField::default),
             focus_replace: false,
             opts,
             scope,
+            notes,
             error: None,
             hits: Vec::new(),
             selected: 0,
@@ -157,10 +163,16 @@ impl App {
 
     /// Starts a new search for the current field text; the old one is cancelled.
     fn start_find_path(&mut self) {
-        let buffers: Vec<(PathBuf, String)> =
-            self.docs.iter().map(|d| (d.doc.path.clone(), d.doc.rope().to_string())).collect();
+        // Notes are searched in the notes scope only (an embedded one is not even on disk).
+        let buffers: Vec<(PathBuf, String)> = self
+            .docs
+            .iter()
+            .filter(|d| d.note.is_none())
+            .map(|d| (d.doc.path.clone(), d.doc.rope().to_string()))
+            .collect();
         let root = self.root.clone();
         let wake = self.waker.clone();
+        let texts = matches!(&self.overlay, Overlay::FindPath(st) if st.notes).then(|| self.note_texts());
         let Overlay::FindPath(st) = &mut self.overlay else { return };
         st.due = None;
         st.opts.text = st.query.text.clone();
@@ -175,7 +187,7 @@ impl App {
         match st.opts.compile() {
             Ok(Some(re)) => {
                 st.done = false;
-                st.running = Some(start(SearchJob { root, scope: st.scope.clone(), buffers, re }, wake));
+                st.running = Some(start(SearchJob { root, scope: st.scope.clone(), buffers, texts, re }, wake));
             }
             Ok(None) => st.done = true,
             Err(e) => {
@@ -234,6 +246,7 @@ impl App {
                     'c' => st.opts.case_sensitive = !st.opts.case_sensitive,
                     'o' | 'w' => st.opts.whole_words = !st.opts.whole_words,
                     'x' => st.opts.regex = !st.opts.regex,
+                    'n' if st.replace.is_none() => st.notes = !st.notes,
                     _ => return true,
                 }
                 st.due = Some(Instant::now());
@@ -273,12 +286,21 @@ impl App {
 
     /// Opens the hit's file with the match selected; the current place goes on the Back stack.
     fn open_hit(&mut self, h: &Hit) {
-        if !h.path.is_file() && !self.docs.iter().any(|d| d.doc.path == h.path) {
+        let note = self.note_rel(&h.path);
+        if !h.path.is_file() && note.is_none() && !self.docs.iter().any(|d| d.doc.path == h.path) {
             return self.set_error(format!("{} gibt es nicht mehr", h.path.display()));
         }
         let here = self.current_place();
+        if let Some(rel) = note
+            && !self.open_note(&rel)
+        {
+            return;
+        }
         self.open(&h.path);
         let i = self.active;
+        if let Some(r) = self.docs.get_mut(i).and_then(|d| d.reading.as_mut()) {
+            r.goto_text = Some(h.matched.clone());
+        }
         let Some(dv) = self.docs.get_mut(i).filter(|d| d.doc.path == h.path) else { return };
         let rope = dv.doc.rope();
         let line = h.line.min(rope.len_lines().saturating_sub(1));
@@ -321,6 +343,10 @@ impl App {
             .find(|d| d.doc.path == h.path)
             .map(|d| d.doc.rope().to_string())
             .or_else(|| std::fs::read_to_string(&h.path).ok())
+            .or_else(|| {
+                let rel = self.note_rel(&h.path)?;
+                String::from_utf8(self.notes.notes.read(&rel)?).ok()
+            })
             .unwrap_or_default();
         let from = h.line.saturating_sub(3);
         let lines: Vec<(usize, String)> = text
@@ -451,6 +477,7 @@ mod tests {
             root: root.into(),
             scope: None,
             buffers: Vec::new(),
+            texts: None,
             re: Query { text: text.into(), ..Default::default() }.compile().unwrap().unwrap(),
         }
     }

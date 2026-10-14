@@ -1,4 +1,4 @@
-//! Project tree panel on the left.
+//! Tree panel: project tree on the left, notes on the right.
 
 use crate::theme::Theme;
 use ratatui::buffer::Buffer;
@@ -14,6 +14,10 @@ pub struct TreeRow<'a> {
 }
 
 pub struct TreeView<'a> {
+    /// Header text, e.g. "Projekt".
+    pub title: &'a str,
+    /// Border on the left (panel on the right side of the screen) instead of the right.
+    pub border_left: bool,
     pub rows: &'a [TreeRow<'a>],
     pub selected: usize,
     pub focused: bool,
@@ -37,11 +41,16 @@ pub fn render_tree(buf: &mut Buffer, area: Rect, v: &TreeView, theme: &Theme) ->
     if area.width < 2 || area.height == 0 {
         return v.first;
     }
-    let w = area.width - 1;
+    let (bx, area) = if v.border_left {
+        (area.x, Rect::new(area.x + 1, area.y, area.width - 1, area.height))
+    } else {
+        (area.right() - 1, Rect::new(area.x, area.y, area.width - 1, area.height))
+    };
+    let w = area.width;
     for y in area.y..area.bottom() {
-        buf.set_string(area.right() - 1, y, "│", style.fg(theme.dialog_border));
+        buf.set_string(bx, y, "│", style.fg(theme.dialog_border));
     }
-    let head = if v.speed.is_empty() { " Projekt".to_string() } else { format!(" Suche: {}", v.speed) };
+    let head = if v.speed.is_empty() { format!(" {}", v.title) } else { format!(" Suche: {}", v.speed) };
     let hs =
         if v.focused { style.bg(theme.tab_active_bg).add_modifier(Modifier::BOLD) } else { style.bg(theme.tab_bg) };
     buf.set_stringn(area.x, area.y, format!("{head:<0$}", w as usize), w as usize, hs);
@@ -105,7 +114,16 @@ mod tests {
         let area = Rect::new(0, 0, 24, 6);
         let mut buf = Buffer::empty(area);
         let r = rows();
-        let v = TreeView { rows: &r, selected: 3, focused: true, active: Some(3), speed: "", first: 0 };
+        let v = TreeView {
+            title: "Projekt",
+            border_left: false,
+            rows: &r,
+            selected: 3,
+            focused: true,
+            active: Some(3),
+            speed: "",
+            first: 0,
+        };
         let first = render_tree(&mut buf, area, &v, &Theme::darcula());
         let l = buffer_lines(&buf);
         assert!(l[0].contains("Projekt"), "{l:?}");
@@ -124,13 +142,67 @@ mod tests {
         let area = Rect::new(0, 0, 20, 3); // header + 2 rows
         let r = rows();
         let mut buf = Buffer::empty(area);
-        let v = TreeView { rows: &r, selected: 3, focused: false, active: None, speed: "ma", first: 0 };
+        let v = TreeView {
+            title: "Projekt",
+            border_left: false,
+            rows: &r,
+            selected: 3,
+            focused: false,
+            active: None,
+            speed: "ma",
+            first: 0,
+        };
         assert_eq!(render_tree(&mut buf, area, &v, &Theme::darcula()), 2);
         assert!(buffer_lines(&buf)[0].contains("Suche: ma"));
         let v = TreeView { first: 2, selected: 2, ..v };
         assert_eq!(render_tree(&mut buf, area, &v, &Theme::darcula()), 2, "no jump while visible");
         for (w, h) in [(0, 0), (3, 1), (5, 2)] {
             render_tree(&mut Buffer::empty(Rect::new(0, 0, w, h)), Rect::new(0, 0, w, h), &v, &Theme::darcula());
+        }
+    }
+
+    #[test]
+    fn left_border_panel_for_the_notes() {
+        let area = Rect::new(10, 0, 20, 4);
+        let mut buf = Buffer::empty(Rect::new(0, 0, 30, 4));
+        let r = rows();
+        let v = TreeView {
+            title: "Notizen",
+            border_left: true,
+            rows: &r,
+            selected: 0,
+            focused: false,
+            active: None,
+            speed: "",
+            first: 0,
+        };
+        render_tree(&mut buf, area, &v, &Theme::darcula());
+        let l = buffer_lines(&buf);
+        assert_eq!(l[0][10..].trim_end(), "│ Notizen");
+        assert!(l[1][10..].starts_with("│ ▾ proj"), "{l:?}");
+    }
+
+    #[test]
+    fn control_characters_in_names_never_reach_the_terminal() {
+        let area = Rect::new(0, 0, 30, 3);
+        let mut buf = Buffer::empty(area);
+        let r =
+            vec![TreeRow { depth: 0, name: "a\x1b]0;x\x07b\u{9b}c.md", dir: false, expanded: false, dimmed: false }];
+        let v = TreeView {
+            title: "Notizen\x1b[2J",
+            border_left: true,
+            rows: &r,
+            selected: 0,
+            focused: true,
+            active: None,
+            speed: "",
+            first: 0,
+        };
+        render_tree(&mut buf, area, &v, &Theme::darcula());
+        for y in 0..3 {
+            for x in 0..30 {
+                assert!(!buf[(x, y)].symbol().chars().any(char::is_control), "({x},{y})");
+            }
         }
     }
 }

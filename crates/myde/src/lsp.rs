@@ -82,6 +82,9 @@ pub enum Pending {
 const STALL: Duration = Duration::from_secs(20);
 
 pub fn lsp_doc(dv: &DocView) -> bool {
+    if dv.note.is_some() {
+        return false;
+    }
     dv.doc.lang == Lang::C
 }
 

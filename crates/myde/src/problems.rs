@@ -21,6 +21,7 @@ impl App {
     /// `ActivateProblemsViewToolWindow` (Alt+6): open + focus, focus, or close when focused.
     pub fn toggle_problems(&mut self) {
         self.tree.focused = false;
+        self.notes.focused = false;
         self.problems = match self.problems.take() {
             Some(p) if p.focused => None,
             Some(p) => Some(ProblemsState { focused: true, ..p }),
@@ -39,6 +40,11 @@ impl App {
         if self.tree_focused() {
             self.tree.open = false;
             self.tree.focused = false;
+            return true;
+        }
+        if self.notes_focused() {
+            self.notes.open = false;
+            self.notes.focused = false;
             return true;
         }
         if self.run.open {

@@ -69,7 +69,7 @@ impl App {
                         self.run.console.paste(&text)
                     }
                 }
-                Overlay::None if self.problems_focused() || self.tree_focused() => {}
+                Overlay::None if self.problems_focused() || self.tree_focused() || self.notes_focused() => {}
                 Overlay::None if self.completion.is_some() || self.signature.is_some() => {
                     self.completion = None;
                     self.signature = None;
@@ -125,6 +125,9 @@ impl App {
             return;
         }
         if self.tree_key(&k) {
+            return;
+        }
+        if self.notes_key(&k) {
             return;
         }
         if self.problems_key(&k) {
@@ -274,6 +277,12 @@ impl App {
             }
             return;
         }
+        if !modal && self.notes.open && self.layout.notes.contains(Position::new(x, y)) {
+            if let MouseEventKind::Down(MouseButton::Left) = m.kind {
+                self.notes_click(x, y);
+            }
+            return;
+        }
         if !modal && self.layout.console.contains(Position::new(x, y)) {
             if let MouseEventKind::Down(MouseButton::Left) = m.kind {
                 self.console_click(y);
@@ -295,6 +304,7 @@ impl App {
                     p.focused = false;
                 }
                 self.tree.focused = false;
+                self.notes.focused = false;
                 self.term.focused = false;
                 self.run.focused = false;
                 let now = Instant::now();
@@ -305,6 +315,9 @@ impl App {
                     _ => 1,
                 };
                 self.mouse.last_click = Some((now, x, y));
+                if self.reading_active() {
+                    return self.reading_press((y - ed.y) as usize);
+                }
                 let clicks = self.mouse.clicks;
                 let tab = self.settings.tab_width;
                 let i = self.active;
@@ -343,6 +356,10 @@ impl App {
                 dv.doc.set_sels(new);
                 dv.expand_stack.clear();
             }
+            MouseEventKind::Drag(MouseButton::Left) if self.reading_active() => {
+                let row = y.clamp(ed.y, ed.bottom().saturating_sub(1)).saturating_sub(ed.y);
+                self.reading_drag(row as usize);
+            }
             MouseEventKind::Drag(MouseButton::Left) => {
                 let Some(anchor) = self.mouse.drag_anchor else { return };
                 let tab = self.settings.tab_width;
@@ -354,7 +371,10 @@ impl App {
                 dv.doc.set_sels(Selections::single(Selection::new(anchor, pos)));
                 dv.view.follow = true;
             }
-            MouseEventKind::Up(_) => self.mouse.drag_anchor = None,
+            MouseEventKind::Up(_) => {
+                self.mouse.drag_anchor = None;
+                self.reading_release();
+            }
             _ => {}
         }
     }
@@ -407,6 +427,9 @@ impl App {
         if self.tree.open && self.layout.tree.contains(pos) {
             return self.tree_wheel(down);
         }
+        if self.notes.open && self.layout.notes.contains(pos) {
+            return self.notes_wheel(down);
+        }
         if self.layout.console.contains(pos) {
             let delta = if down { -3 } else { 3 };
             if let Some(c) = self.term.console.as_mut().filter(|_| self.term.open) {
@@ -423,6 +446,9 @@ impl App {
             {
                 p.selected = if down { p.selected + 1 } else { p.selected - 1 };
             }
+            return;
+        }
+        if self.reading_wheel(down) {
             return;
         }
         let i = self.active;

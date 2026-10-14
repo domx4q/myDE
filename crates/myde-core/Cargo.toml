@@ -8,6 +8,7 @@ ropey.workspace = true
 unicode-width.workspace = true
 regex.workspace = true
 ruzstd.workspace = true
+pulldown-cmark.workspace = true
 libc.workspace = true
 
 [dev-dependencies]

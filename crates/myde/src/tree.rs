@@ -16,6 +16,7 @@ const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// Actions that still work while the tree has the focus; everything else is the tree's or swallowed.
 pub const TREE_GLOBAL: &[&str] = &[
     "ActivateProjectToolWindow",
+    "ActivateBookmarksToolWindow",
     "ActivateProblemsViewToolWindow",
     "HideActiveWindow",
     "SearchEverywhere",
@@ -55,6 +56,10 @@ impl App {
         self.tree.open && self.tree.focused
     }
 
+    pub fn layout_editor(&self) -> Rect {
+        self.layout.editor
+    }
+
     pub fn layout_tree(&self) -> Rect {
         self.layout.tree
     }
@@ -73,6 +78,7 @@ impl App {
         self.save_all();
         self.tree.open = true;
         self.tree.focused = true;
+        self.notes.focused = false;
         if let Some(p) = &mut self.problems {
             p.focused = false;
         }
