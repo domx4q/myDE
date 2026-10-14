@@ -62,6 +62,8 @@ pub struct DocView {
     brackets: Option<(u64, Vec<(usize, char)>)>,
     /// A note (Spec 7.5): locked until F4, or unlocked.
     pub note: Option<crate::notes::NoteLock>,
+    /// Markdown note shown rendered instead of the text (Spec 7.5).
+    pub reading: Option<crate::reading::Reading>,
 }
 
 impl DocView {
@@ -90,6 +92,7 @@ impl DocView {
             lsp_ranges: None,
             brackets: None,
             note: None,
+            reading: None,
         }
     }
 

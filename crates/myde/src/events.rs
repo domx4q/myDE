@@ -315,6 +315,9 @@ impl App {
                     _ => 1,
                 };
                 self.mouse.last_click = Some((now, x, y));
+                if self.reading_active() {
+                    return self.reading_press((y - ed.y) as usize);
+                }
                 let clicks = self.mouse.clicks;
                 let tab = self.settings.tab_width;
                 let i = self.active;
@@ -353,6 +356,10 @@ impl App {
                 dv.doc.set_sels(new);
                 dv.expand_stack.clear();
             }
+            MouseEventKind::Drag(MouseButton::Left) if self.reading_active() => {
+                let row = y.clamp(ed.y, ed.bottom().saturating_sub(1)).saturating_sub(ed.y);
+                self.reading_drag(row as usize);
+            }
             MouseEventKind::Drag(MouseButton::Left) => {
                 let Some(anchor) = self.mouse.drag_anchor else { return };
                 let tab = self.settings.tab_width;
@@ -364,7 +371,10 @@ impl App {
                 dv.doc.set_sels(Selections::single(Selection::new(anchor, pos)));
                 dv.view.follow = true;
             }
-            MouseEventKind::Up(_) => self.mouse.drag_anchor = None,
+            MouseEventKind::Up(_) => {
+                self.mouse.drag_anchor = None;
+                self.reading_release();
+            }
             _ => {}
         }
     }
@@ -436,6 +446,9 @@ impl App {
             {
                 p.selected = if down { p.selected + 1 } else { p.selected - 1 };
             }
+            return;
+        }
+        if self.reading_wheel(down) {
             return;
         }
         let i = self.active;

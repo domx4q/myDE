@@ -417,6 +417,9 @@ pub fn dispatch_popup(app: &mut App, id: &str) -> bool {
 
 /// Runs a JetBrains action. Returns false if it does not apply in the current context.
 pub fn dispatch(app: &mut App, id: &str) -> bool {
+    if let Some(done) = app.reading_dispatch(id) {
+        return done;
+    }
     let (base, extend) = match id.strip_suffix("WithSelection") {
         Some(b) => (b, true),
         None => (id, false),
