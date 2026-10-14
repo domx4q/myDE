@@ -169,6 +169,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "NewElement",
     "CopyElement",
     "Move",
+    "CopyPaths",
 ];
 
 pub fn type_char(app: &mut App, c: char) {
@@ -611,6 +612,10 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         "HideActiveWindow" => app.hide_tool_window(),
         "ActivateProjectToolWindow" => {
             app.toggle_tree();
+            true
+        }
+        "CopyPaths" => {
+            app.copy_path();
             true
         }
         "NewFile" => {

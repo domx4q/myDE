@@ -2813,3 +2813,80 @@ fn root_cannot_be_renamed() {
     assert!(fileop_text(&a).is_none());
     assert!(a.status().unwrap().contains("Projektwurzel"));
 }
+
+#[test]
+fn delete_folder_with_dirty_tab_then_undo() {
+    let (d, mut a) = project("delete-dir");
+    a.open(&d.join("src/free_my_cache.c"));
+    insert(&mut a, "/* keep */");
+    alt(&mut a, '1');
+    select_tree(&mut a, "src");
+    key(&mut a, KeyCode::Delete, M::NONE);
+    assert!(matches!(&a.overlay, Overlay::Confirm(c) if c.text.contains("src")));
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(!d.join("src").exists());
+    assert!(!a.docs.iter().any(|dv| dv.doc.path.starts_with(d.join("src"))), "tabs closed");
+    assert!(fs::read_dir(d.join("state/trash")).unwrap().count() == 1);
+    ctrl(&mut a, 'z');
+    assert!(fs::read_to_string(d.join("src/free_my_cache.c")).unwrap().starts_with("/* keep */"));
+}
+
+#[test]
+fn delete_asks_and_esc_keeps_the_file_root_is_refused() {
+    let (d, mut a) = project("delete-esc");
+    alt(&mut a, '1');
+    select_tree(&mut a, "Makefile");
+    key(&mut a, KeyCode::Delete, M::NONE);
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(d.join("Makefile").exists());
+    a.tree.selected = 0;
+    key(&mut a, KeyCode::Delete, M::NONE);
+    assert!(matches!(a.overlay, Overlay::None));
+    assert!(a.status().unwrap().contains("Projektwurzel"));
+}
+
+#[test]
+fn undo_of_new_and_copy_moves_them_to_the_trash() {
+    let (d, mut a) = project("undo-new");
+    ctrl(&mut a, 'n');
+    typ(&mut a, "tmp.c");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    alt(&mut a, '1');
+    ctrl(&mut a, 'z');
+    assert!(!d.join("tmp.c").exists());
+    assert!(!a.docs.iter().any(|dv| dv.doc.path == d.join("tmp.c")));
+    ctrl(&mut a, 'z');
+    assert!(a.status().unwrap().contains("Nichts"), "{:?}", a.status());
+}
+
+#[test]
+fn tree_clipboard_copy_cut_paste_with_name_clash() {
+    let (d, mut a) = project("tree-clip");
+    alt(&mut a, '1');
+    select_tree(&mut a, "Makefile");
+    ctrl(&mut a, 'c');
+    select_tree(&mut a, "src");
+    ctrl(&mut a, 'v');
+    assert_eq!(fs::read_to_string(d.join("src/Makefile")).unwrap(), "all:\n");
+    select_tree(&mut a, "src");
+    ctrl(&mut a, 'v');
+    assert_eq!(fileop_text(&a).unwrap().0, "src/Makefile_2", "clash: copy dialog with a new name");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(d.join("src/Makefile_2").is_file());
+    select_tree(&mut a, "src/fmc_old.txt");
+    ctrl(&mut a, 'x');
+    a.tree.selected = 0;
+    ctrl(&mut a, 'v');
+    assert!(d.join("fmc_old.txt").is_file() && !d.join("src/fmc_old.txt").exists());
+}
+
+#[test]
+fn copy_paths_in_editor_and_tree() {
+    let (d, mut a) = project("copy-path");
+    ctrl_shift(&mut a, 'c');
+    assert_eq!(a.clipboard.get().0, d.join("main.c").display().to_string());
+    alt(&mut a, '1');
+    select_tree(&mut a, "src");
+    ctrl_shift(&mut a, 'c');
+    assert_eq!(a.clipboard.get().0, d.join("src").display().to_string());
+}

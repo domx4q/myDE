@@ -220,6 +220,17 @@ impl App {
             "CopyElement" => self.open_file_op(FileOpKind::Copy(sel)),
             "Move" => self.open_file_op(FileOpKind::Move(sel)),
             "$Undo" => self.undo_file_op(),
+            "$Delete" => self.ask_delete(sel),
+            "$Copy" | "$Cut" => {
+                let cut = id == "$Cut";
+                self.set_status(format!(
+                    "{} {}",
+                    if cut { "Ausgeschnitten:" } else { "Kopiert:" },
+                    self.rel_text(&sel)
+                ));
+                self.tree_clip = Some((sel, cut));
+            }
+            "$Paste" | "EditorPasteSimple" => self.tree_paste(),
             _ => return false,
         }
         true

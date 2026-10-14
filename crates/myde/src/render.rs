@@ -311,6 +311,10 @@ impl App {
                     };
                     cursor = Some(overlays::render_prompt(buf, area, title, label, &st.field, &self.theme));
                 }
+                Overlay::Confirm(c) => {
+                    overlays::render_message(buf, area, "Bitte bestätigen", &c.text, &self.theme);
+                    cursor = None;
+                }
                 Overlay::None | Overlay::Find(_) => {}
             }
         }
