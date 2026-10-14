@@ -80,3 +80,16 @@ pub struct ProblemsState {
     /// Keys go to the panel instead of the editor.
     pub focused: bool,
 }
+
+pub struct TreeState {
+    pub tree: myde_core::tree::FileTree,
+    pub open: bool,
+    /// Keys go to the tree instead of the editor.
+    pub focused: bool,
+    pub selected: usize,
+    pub speed: String,
+    /// First visible row (stable scrolling, mouse hits).
+    pub first: usize,
+    pub refreshed: std::time::Instant,
+    pub last_click: Option<(std::time::Instant, usize)>,
+}

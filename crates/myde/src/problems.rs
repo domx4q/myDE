@@ -20,6 +20,7 @@ impl App {
 
     /// `ActivateProblemsViewToolWindow` (Alt+6): open + focus, focus, or close when focused.
     pub fn toggle_problems(&mut self) {
+        self.tree.focused = false;
         self.problems = match self.problems.take() {
             Some(p) if p.focused => None,
             Some(p) => Some(ProblemsState { focused: true, ..p }),
@@ -29,6 +30,11 @@ impl App {
 
     /// `HideActiveWindow` (Shift+Esc). False when no tool window is open.
     pub fn hide_tool_window(&mut self) -> bool {
+        if self.tree_focused() {
+            self.tree.open = false;
+            self.tree.focused = false;
+            return true;
+        }
         self.problems.take().is_some()
     }
 

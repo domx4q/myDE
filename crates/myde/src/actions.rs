@@ -163,6 +163,8 @@ pub const IMPLEMENTED: &[&str] = &[
     "SearchEverywhere",
     "RecentFiles",
     "FileStructurePopup",
+    "ActivateProjectToolWindow",
+    "SelectIn",
 ];
 
 pub fn type_char(app: &mut App, c: char) {
@@ -603,6 +605,14 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
             true
         }
         "HideActiveWindow" => app.hide_tool_window(),
+        "ActivateProjectToolWindow" => {
+            app.toggle_tree();
+            true
+        }
+        "SelectIn" => {
+            app.select_in_tree();
+            true
+        }
         _ => false,
     }
 }
