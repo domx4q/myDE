@@ -1241,3 +1241,81 @@ fn template_session_hint_in_status_bar() {
     let lines = myde_tui::buffer_lines(term.backend().buffer());
     assert!(lines[5].contains("Tab nächstes Feld"), "{:?}", lines[5]);
 }
+
+// ---- live templates review findings ----
+
+#[test]
+fn field_values_that_start_like_a_template_stay_plain_text() {
+    let (_, mut a) = file("tpl-c1-pf", "");
+    typ(&mut a, "pf");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    key(&mut a, KeyCode::Tab, M::NONE);
+    typ(&mut a, "i");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    assert_eq!(text(&a), "printf(\"%d\\n\", i);");
+    assert_eq!(sel(&a), (18, 18));
+
+    let (_, mut b) = file("tpl-c1-m", "");
+    typ(&mut b, "fori");
+    key(&mut b, KeyCode::Tab, M::NONE);
+    key(&mut b, KeyCode::Tab, M::NONE);
+    typ(&mut b, "m");
+    key(&mut b, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&b), "for (int i = 0; i < m; i++) {\n    \n}");
+
+    let (_, mut c) = file("tpl-c1-f", "");
+    typ(&mut c, "fori");
+    key(&mut c, KeyCode::Tab, M::NONE);
+    typ(&mut c, "f");
+    key(&mut c, KeyCode::Tab, M::NONE);
+    assert_eq!(text(&c), "for (int f = 0; f < n; f++) {\n    \n}");
+    assert_eq!(sel(&c), (20, 21));
+}
+
+#[test]
+fn tab_in_a_field_never_expands_a_nested_template() {
+    let (_, mut a) = file("tpl-i1", "");
+    typ(&mut a, "pf");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    key(&mut a, KeyCode::Tab, M::NONE);
+    typ(&mut a, "inc");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    assert_eq!(text(&a), "printf(\"%d\\n\", inc);");
+    assert!(a.docs[0].template.is_none());
+}
+
+#[test]
+fn tab_takes_the_entry_chosen_with_arrow_keys() {
+    let (_, mut a) = file("tpl-i2", "");
+    typ(&mut a, "if");
+    assert_eq!(shown(&a), vec!["if", "ife"]);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Tab, M::NONE);
+    assert_eq!(text(&a), "if (condition) {\n    \n} else {\n    \n}");
+}
+
+#[test]
+fn accepting_completion_in_a_linked_field_updates_every_occurrence() {
+    let (_, _, mut a) = lsp_app("tpl-i3", "", completion_script());
+    typ(&mut a, "fori");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    assert_eq!(text(&a), "for (int i = 0; i < n; i++) {\n    \n}");
+    typ(&mut a, "print_p");
+    assert!(pump(&mut a, |a| shown(a) == vec!["print_point"]));
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), "for (int print_point = 0; print_point < n; print_point++) {\n    \n}");
+    assert!(a.docs[0].template.is_some());
+}
+
+#[test]
+fn deleting_past_the_field_edge_ends_the_session_first() {
+    let (_, mut a) = file("tpl-i4", "");
+    typ(&mut a, "fori");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    for _ in 0..3 {
+        key(&mut a, KeyCode::Backspace, M::NONE);
+    }
+    assert_eq!(text(&a), "for (in = 0;  < n; ++) {\n    \n}");
+    assert!(a.docs[0].template.is_none());
+    assert_eq!(a.docs[0].doc.sels().len(), 1);
+}

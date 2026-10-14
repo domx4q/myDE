@@ -277,6 +277,8 @@ impl App {
             .doc
             .sels()
             .map(|s| Selection::new(tx.map_pos(s.anchor, Assoc::Before), tx.map_pos(s.head, Assoc::Before)));
+        // Formatting moves text around fields: end a live-template session.
+        dv.template = None;
         match dv.doc.apply(Edit::new(tx, sels)) {
             Ok(()) => {
                 dv.last_edit = Some(Instant::now());

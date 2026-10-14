@@ -300,8 +300,8 @@ impl App {
         let mut errors = Vec::new();
         for dv in &mut self.docs {
             let log = dv.doc.drain_log();
-            if let Some(s) = &mut dv.template {
-                s.map(&log);
+            // `actions::edit_op` maps the session per edit; other edits (undo, reload, formatting) end it.
+            if let Some(s) = &dv.template {
                 let p = dv.doc.sels().primary();
                 if !s.contains(p.from()) || !s.contains(p.to()) {
                     // The caret left the field: end the session and drop its extra carets.

@@ -107,6 +107,9 @@ impl App {
 
     /// `ExpandLiveTemplateByTab`: expands the abbreviation right before the caret.
     pub fn expand_template_at_caret(&mut self) -> bool {
+        if self.in_template() {
+            return false; // Tab moves between fields; no nested templates
+        }
         let Some((start, word)) = self.template_prefix() else { return false };
         if self.templates.get(&word).is_none() {
             return false;
@@ -130,7 +133,7 @@ impl App {
         let caret = start + parsed.end.unwrap_or(parsed.text.chars().count());
         let text = parsed.text.clone();
         actions::edit_op(self, |d, _| {
-            let tx = Transaction::new(d.rope(), vec![Change { from: start, to: head, text }]);
+            let tx = Transaction::new(d.rope(), vec![Change { from: start, to: head, text: text.clone() }]);
             Some(Edit::new(tx, Selections::caret(caret)))
         });
         if self.docs[i].doc.version() == version {
@@ -174,6 +177,10 @@ impl App {
         true
     }
 
+    pub fn in_template(&self) -> bool {
+        self.active_doc().is_some_and(|dv| dv.template.is_some())
+    }
+
     /// The selection is a field value: the next typed key replaces it.
     pub fn field_selected(&self) -> bool {
         self.active_doc().is_some_and(|dv| {
@@ -184,7 +191,8 @@ impl App {
 
     /// Templates as popup entries, if one may be expanded at the caret.
     pub(crate) fn template_items(&mut self) -> Vec<CompletionItem> {
-        if self.template_prefix().is_none() {
+        // Field values are plain words: offering templates there would let Tab/Enter insert one.
+        if self.in_template() || self.template_prefix().is_none() {
             return Vec::new();
         }
         self.templates
