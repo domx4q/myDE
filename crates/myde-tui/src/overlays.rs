@@ -77,7 +77,7 @@ pub fn centered(area: Rect, w: u16, h: u16) -> Rect {
 }
 
 /// Draws a bordered box with title; returns the inner area.
-fn draw_box(buf: &mut Buffer, r: Rect, title: &str, theme: &Theme) -> Rect {
+pub(crate) fn draw_box(buf: &mut Buffer, r: Rect, title: &str, theme: &Theme) -> Rect {
     let style = dialog(theme);
     buf.set_style(r, style);
     if r.width < 2 || r.height < 2 {

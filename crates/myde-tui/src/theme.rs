@@ -71,6 +71,16 @@ impl Theme {
         }
     }
 
+    pub fn kind(&self, k: char) -> Color {
+        match k {
+            'f' => self.function,
+            'm' | 'c' | 'e' => rgb(152, 118, 170),
+            's' | 'k' => self.keyword,
+            '#' => self.preproc,
+            _ => self.fg,
+        }
+    }
+
     pub fn tok(&self, t: Tok) -> Color {
         match t {
             Tok::Keyword | Tok::Type => self.keyword,
