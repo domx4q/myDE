@@ -40,11 +40,34 @@ pub fn page_breaks(text: &str) -> String {
     out
 }
 
-/// Private folder for copies of embedded notes: `$TMPDIR/myde-<pid>`, readable only by the user.
+static PRIVATE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Private folder for copies of embedded notes, made fresh once per run like `mkdtemp`: a new
+/// name that nobody can have created before, mode 0700. A shared /tmp offers no other safety.
 pub fn private_dir() -> std::io::Result<PathBuf> {
-    let dir = std::env::temp_dir().join(format!("myde-{}", std::process::id()));
-    myde_core::paths::create_private_dir(&dir)?;
-    Ok(dir)
+    use std::os::unix::fs::DirBuilderExt;
+    if let Some(d) = PRIVATE.get() {
+        return Ok(d.clone());
+    }
+    let base = std::env::temp_dir();
+    for n in 0..100u32 {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+        let tag = myde_core::paths::fnv64(format!("{}-{nanos}-{n}", std::process::id()).as_bytes());
+        let dir = base.join(format!("myde-{}-{tag:016x}", std::process::id()));
+        match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+            Ok(()) => return Ok(PRIVATE.get_or_init(|| dir).clone()),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::other("kein privater Temp-Ordner"))
+}
+
+/// Removes the private folder at the end of the run.
+pub fn cleanup() {
+    if let Some(d) = PRIVATE.get() {
+        let _ = std::fs::remove_dir_all(d);
+    }
 }
 
 /// Writes `data` as `name` into the private folder; an old copy is replaced, a symlink never followed.
@@ -70,8 +93,11 @@ fn arg(path: &Path) -> PathBuf {
 /// Text of a PDF via `cmd file -`; gives up after `limit`.
 pub fn pdf_text(cmd: &[String], file: &Path, limit: Duration) -> Result<String, String> {
     let (exe, extra) = cmd.split_first().ok_or("kein Programm für PDF-Text ([notes] pdf_text)")?;
-    let out = private_dir().map_err(|e| e.to_string())?.join(format!("pdf-{}.txt", std::process::id()));
-    let file_out = std::fs::File::create(&out).map_err(|e| e.to_string())?;
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let out = private_dir().map_err(|e| e.to_string())?.join(format!("pdf-{n}.txt"));
+    let _ = std::fs::remove_file(&out);
+    let file_out = std::fs::OpenOptions::new().write(true).create_new(true).open(&out).map_err(|e| e.to_string())?;
     let mut child = match Command::new(exe)
         .args(extra)
         .arg(arg(file))
@@ -143,5 +169,19 @@ mod tests {
         std::os::unix::fs::symlink(&target, &link).unwrap();
         assert!(private_copy("link.pdf", b"boese").is_err());
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "bleibt");
+    }
+
+    #[test]
+    fn private_dir_is_fresh_and_unguessable() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let planted = std::env::temp_dir().join(format!("myde-{}", std::process::id()));
+        let _ = std::fs::create_dir(&planted);
+        let d = private_dir().unwrap();
+        assert_ne!(d, planted, "a folder someone could create beforehand is never used");
+        assert_eq!(private_dir().unwrap(), d, "one folder per run");
+        let m = std::fs::symlink_metadata(&d).unwrap();
+        assert!(m.is_dir() && m.permissions().mode() & 0o777 == 0o700);
+        // SAFETY: geteuid has no preconditions.
+        assert_eq!(m.uid(), unsafe { libc::geteuid() });
     }
 }
