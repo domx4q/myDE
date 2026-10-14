@@ -1636,3 +1636,31 @@ fn problems_window_lists_diagnostics_and_jumps() {
     key(&mut a, KeyCode::Esc, M::SHIFT);
     assert!(a.problems.is_none(), "Shift+Esc closes");
 }
+
+fn sem_legend_caps() -> Value {
+    json!({"positionEncoding": "utf-32", "semanticTokensProvider": {"full": true, "legend": {
+        "tokenTypes": ["variable", "function", "macro"], "tokenModifiers": ["declaration", "globalScope"]}}})
+}
+
+#[test]
+fn semantic_tokens_color_and_follow_edits() {
+    let d = tmp("semantic");
+    fs::write(d.join("a.c"), "int total;\nint f(void);\n").unwrap();
+    // total: global variable (0,4,5); f: function (1,4,1); a bogus token beyond the line end is clamped.
+    let data = json!({"data": [0, 4, 5, 0, 2, 1, 4, 1, 1, 1, 0, 20, 9, 2, 0]});
+    let (_, mut a) =
+        lsp_app_at(&d, json!({"capabilities": sem_legend_caps(), "textDocument/semanticTokens/full": data}));
+    assert_eq!(a.lsp.legend.0.len(), 3);
+    a.tick(Instant::now() + Duration::from_secs(1));
+    assert!(pump(&mut a, |a| !a.docs[0].sem.is_empty()));
+    assert_eq!(a.docs[0].sem[0], (4, 9, myde_core::lexer::Sem::GlobalVar));
+    assert_eq!(a.docs[0].sem[1], (15, 16, myde_core::lexer::Sem::Function));
+    assert_eq!(a.docs[0].sem.len(), 2, "unknown kinds and empty ranges are skipped");
+    a.docs[0].doc.set_sels(Selections::caret(0));
+    insert(&mut a, "//\n");
+    assert_eq!(a.docs[0].sem[0], (7, 12, myde_core::lexer::Sem::GlobalVar), "shifted with the edit");
+    let mut term = Terminal::new(TestBackend::new(30, 6)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    let t = myde_tui::theme::Theme::darcula();
+    assert_eq!(term.backend().buffer()[(3 + 4, 2)].fg, t.sem(myde_core::lexer::Sem::GlobalVar).0);
+}

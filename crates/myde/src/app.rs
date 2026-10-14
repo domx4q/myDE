@@ -321,6 +321,11 @@ impl App {
                 d.from = map_through(&log, d.from, Assoc::After);
                 d.to = map_through(&log, d.to, Assoc::Before).max(d.from);
             }
+            for s in &mut dv.sem {
+                s.0 = map_through(&log, s.0, Assoc::After);
+                s.1 = map_through(&log, s.1, Assoc::Before).max(s.0);
+            }
+            dv.sem.retain(|s| s.1 > s.0);
             if !dv.doc.is_dirty() {
                 continue;
             }
@@ -355,6 +360,7 @@ impl App {
     pub fn tick(&mut self, now: Instant) {
         self.lsp.tick(now);
         self.lsp.ensure_started(&self.docs);
+        self.request_semantic(now);
         let idle = Duration::from_millis(self.config.editor.autosave_idle_ms);
         for i in 0..self.docs.len() {
             let due = self.docs[i].last_edit.is_some_and(|t| now.saturating_duration_since(t) >= idle);

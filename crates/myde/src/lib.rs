@@ -15,4 +15,5 @@ pub mod problems;
 pub mod refactor;
 pub mod render;
 pub mod runtime;
+pub mod semantic;
 pub mod templates;
