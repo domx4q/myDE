@@ -116,6 +116,10 @@ pub fn run(opts: Options) -> io::Result<()> {
     app.lsp.set_waker(Arc::new(move || {
         let _ = wake_tx.send(Msg::Wake);
     }));
+    let wake_tx2 = tx.clone();
+    app.waker = Some(Arc::new(move || {
+        let _ = wake_tx2.send(Msg::Wake);
+    }));
     std::thread::spawn(move || {
         while let Ok(ev) = event::read() {
             if tx.send(Msg::Term(ev)).is_err() {

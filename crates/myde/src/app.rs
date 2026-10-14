@@ -79,6 +79,8 @@ pub struct App {
     pub(crate) layout: Layout,
     pub(crate) mouse: Mouse,
     pub lsp: Lsp,
+    /// Wakes the event loop from background work (project search).
+    pub waker: Option<crate::findpath::Waker>,
     pub completion: Option<crate::completion::CompletionState>,
     pub signature: Option<crate::completion::SignatureState>,
     pub problems: Option<crate::overlay::ProblemsState>,
@@ -151,6 +153,7 @@ impl App {
             journal_dir: opts.state_dir.join("journal"),
             history,
             lsp,
+            waker: None,
             completion: None,
             signature: None,
             problems: None,
