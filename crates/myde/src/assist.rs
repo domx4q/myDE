@@ -80,6 +80,16 @@ impl App {
             match ev {
                 LspEvent::Notification { method, params } => self.on_notification(&method, &params),
                 LspEvent::Request { id, method, params } if method == "workspace/applyEdit" => {
+                    // clangd sends tweak edits without versions: refuse them once the user typed on.
+                    let changed = |v: &Vec<(PathBuf, u64)>| {
+                        v.iter().any(|(p, ver)| self.docs.iter().any(|d| d.doc.path == *p && d.doc.version() != *ver))
+                    };
+                    // The versions belong to this edit, whichever arrives first: edit or command reply.
+                    if self.command_versions.take().as_ref().is_some_and(changed) {
+                        self.set_error("Datei wurde inzwischen geändert – Aktion verworfen");
+                        self.lsp.respond(id, json!({"applied": false, "failureReason": "document changed"}));
+                        continue;
+                    }
                     let result = self.apply_workspace_edit(&parse_workspace_edit(&params["edit"]));
                     if let Err(e) = &result {
                         self.set_error(e.clone());
@@ -302,22 +312,21 @@ impl App {
         }
     }
 
-    /// Asks clangd for the syntax ranges around the primary caret (answer is used by the next Ctrl+W).
-    pub fn request_selection_ranges(&mut self) {
+    /// Asks clangd for the syntax ranges around `pos` (the answer is used by the next Ctrl+W).
+    pub fn request_selection_ranges(&mut self, pos: usize) {
         let Some(dv) = self.active_doc() else { return };
         if !crate::lsp::lsp_doc(dv) {
             return;
         }
         let rope = dv.doc.rope();
-        let head = dv.doc.sels().primary().head;
         let params =
-            json!({"textDocument": {"uri": path_to_uri(&dv.doc.path)}, "positions": [pos_json(to_lsp(rope, head))]});
-        let pending = Pending::SelectionRange { doc: dv.doc.path.clone(), version: dv.doc.version() };
+            json!({"textDocument": {"uri": path_to_uri(&dv.doc.path)}, "positions": [pos_json(to_lsp(rope, pos))]});
+        let pending = Pending::SelectionRange { doc: dv.doc.path.clone(), version: dv.doc.version(), pos };
         self.lsp.sync(&self.docs);
         let _ = self.lsp.request("textDocument/selectionRange", params, pending);
     }
 
-    pub(crate) fn on_selection_range(&mut self, result: Value, doc: PathBuf, version: u64) {
+    pub(crate) fn on_selection_range(&mut self, result: Value, doc: PathBuf, version: u64, pos: usize) {
         let Some(dv) = self.docs.iter_mut().find(|d| d.doc.path == doc) else { return };
         if dv.doc.version() != version {
             return;
@@ -325,7 +334,7 @@ impl App {
         let rope = dv.doc.rope();
         let ranges =
             parse_selection_ranges(&result).into_iter().map(|r| (from_lsp(rope, r.0), from_lsp(rope, r.1))).collect();
-        dv.lsp_ranges = Some((version, ranges));
+        dv.lsp_ranges = Some((version, pos, ranges));
     }
 
     fn on_response(&mut self, id: u64, p: Pending, r: Result<Value, String>) {
@@ -336,9 +345,8 @@ impl App {
                     Pending::PrepareRename { .. } | Pending::Rename { .. } => {
                         self.set_error(format!("Umbenennen nicht möglich: {e}"))
                     }
-                    Pending::CodeActions { .. } | Pending::Command => {
-                        self.set_error(format!("Aktion fehlgeschlagen: {e}"))
-                    }
+                    Pending::CodeActions { .. } => self.set_error(format!("Aktion fehlgeschlagen: {e}")),
+                    Pending::Command => self.set_error(format!("Aktion fehlgeschlagen: {e}")),
                     Pending::Semantic { doc, .. } => {
                         if let Some(dv) = self.docs.iter_mut().find(|d| d.doc.path == doc) {
                             dv.sem_asked = None;
@@ -360,7 +368,7 @@ impl App {
             Pending::Rename { versions } => self.on_rename(v, versions),
             Pending::CodeActions { from, version } => self.on_code_actions(v, from, version),
             Pending::Semantic { doc, version } => self.on_semantic(v, doc, version),
-            Pending::SelectionRange { doc, version } => self.on_selection_range(v, doc, version),
+            Pending::SelectionRange { doc, version, pos } => self.on_selection_range(v, doc, version, pos),
             Pending::Command | Pending::Initialize => {}
         }
     }

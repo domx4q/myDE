@@ -68,6 +68,7 @@ pub enum Pending {
     SelectionRange {
         doc: PathBuf,
         version: u64,
+        pos: usize,
     },
 }
 

@@ -316,6 +316,7 @@ impl App {
             self.set_status(a.title.clone());
         }
         if let Some(cmd) = a.command {
+            self.command_versions = Some(self.docs.iter().map(|d| (d.doc.path.clone(), d.doc.version())).collect());
             self.lsp.sync(&self.docs);
             if self.lsp.request("workspace/executeCommand", cmd, Pending::Command).is_none() {
                 self.set_status("clangd nicht bereit");

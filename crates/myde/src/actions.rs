@@ -199,7 +199,10 @@ fn select_word(app: &mut App, grow: bool) -> bool {
     if grow {
         let first = dv.expand_stack.is_empty();
         let v = dv.doc.version();
-        let extra = dv.lsp_ranges.as_ref().filter(|r| r.0 == v).map(|r| r.1.clone()).unwrap_or_default();
+        let head = dv.doc.sels().primary().head;
+        // Ranges of another place in the same version still help: `expand` keeps only enclosing ones.
+        let extra = dv.lsp_ranges.as_ref().filter(|r| r.0 == v).map(|r| r.2.clone()).unwrap_or_default();
+        let ask = first && dv.lsp_ranges.as_ref().is_none_or(|r| (r.0, r.1) != (v, head));
         let list = dv.bracket_list().to_vec();
         let primary = dv.doc.sels().primary_index();
         let new = Selections::new(
@@ -214,8 +217,8 @@ fn select_word(app: &mut App, grow: bool) -> bool {
         );
         dv.expand_stack.push(dv.doc.sels().clone());
         dv.doc.set_sels(new);
-        if first && extra.is_empty() {
-            app.request_selection_ranges();
+        if ask {
+            app.request_selection_ranges(head);
         }
     } else if let Some(prev) = dv.expand_stack.pop() {
         dv.doc.set_sels(prev);
@@ -335,6 +338,7 @@ pub fn is_mutating(id: &str) -> bool {
             | "$Cut"
             | "$Paste"
             | "EditorPasteSimple"
+            | "ReformatCode"
     )
 }
 

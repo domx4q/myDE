@@ -1746,3 +1746,48 @@ fn real_clangd_usages_rename_fix_and_colors() {
     }
     assert!(colored, "semantic tokens arrive");
 }
+
+// ---- M2b-2 review findings ----
+
+#[test]
+fn server_edit_after_further_typing_is_refused() {
+    let tweak = json!({"title": "Extract", "kind": "refactor",
+                       "command": {"title": "Extract", "command": "clangd.applyTweak", "arguments": [{"tweakID": "X"}]}});
+    let then = json!({"workspace/executeCommand": {"method": "workspace/applyEdit",
+        "params": {"edit": {"changes": {"$URI": [{"range": lsp_range(1, 11, 14), "newText": "msg"}]}}}}});
+    let (_, rec, mut a) = actions_app("actions-cmd-stale", json!([tweak]), then);
+    key(&mut a, KeyCode::Enter, M::ALT);
+    assert!(pump(&mut a, |a| matches!(a.overlay, Overlay::Pick(_))));
+    key(&mut a, KeyCode::Enter, M::NONE);
+    typ(&mut a, "ab");
+    assert!(pump(&mut a, |_| recorded(&rec).contains("response\t")));
+    assert_eq!(text(&a), "int main(void) {\n    pabrintf(\"x\");\n}\n", "the late edit is not applied");
+    assert!(recorded(&rec).contains("\"applied\":false"), "{}", recorded(&rec));
+    assert!(a.status().unwrap().contains("geändert"));
+}
+
+#[test]
+fn focused_problems_panel_blocks_reformat() {
+    let d = tmp("problems-format");
+    fs::write(d.join("a.c"), "int x;\n").unwrap();
+    let fmt = json!([{"range": lsp_range(0, 0, 0), "newText": "// formatted\n"}]);
+    let (_, mut a) = lsp_app_at(&d, json!({"textDocument/formatting": fmt}));
+    key(&mut a, KeyCode::Char('6'), M::ALT);
+    key(&mut a, KeyCode::Char('l'), M::CONTROL | M::ALT);
+    pump(&mut a, |_| false);
+    assert_eq!(text(&a), "int x;\n");
+}
+
+#[test]
+fn ctrl_w_asks_clangd_again_at_a_new_place() {
+    let d = tmp("selrange-2");
+    fs::write(d.join("a.c"), "x = add(1, 2) * 3;\ny = add(3, 4);").unwrap();
+    let ranges = json!([{"range": lsp_range(0, 4, 7), "parent": {"range": lsp_range(0, 4, 13)}}]);
+    let (rec, mut a) = lsp_app_at(&d, json!({"textDocument/selectionRange": ranges}));
+    a.docs[0].doc.set_sels(Selections::caret(5));
+    ctrl(&mut a, 'w');
+    assert!(pump(&mut a, |a| a.docs[0].lsp_ranges.is_some()));
+    key(&mut a, KeyCode::Down, M::NONE);
+    ctrl(&mut a, 'w');
+    assert!(pump(&mut a, |_| recorded(&rec).matches("textDocument/selectionRange").count() == 2), "{}", recorded(&rec));
+}
