@@ -79,6 +79,12 @@ fn open_pty(rows: u16, cols: u16) -> io::Result<(File, File)> {
         let slave =
             OpenOptions::new().read(true).write(true).custom_flags(libc::O_NOCTTY | libc::O_CLOEXEC).open(path)?;
         set_size(&master, rows, cols);
+        // No XON/XOFF: Ctrl+S out of habit (save) must not freeze the program's output.
+        let mut t: libc::termios = std::mem::zeroed();
+        if libc::tcgetattr(slave.as_raw_fd(), &mut t) == 0 {
+            t.c_iflag &= !libc::IXON;
+            libc::tcsetattr(slave.as_raw_fd(), libc::TCSANOW, &t);
+        }
         Ok((master, slave))
     }
 }
@@ -238,6 +244,10 @@ impl Proc {
 
 impl Drop for Proc {
     fn drop(&mut self) {
+        // Reaped and drained: the group is empty and its id may already belong to someone else.
+        if self.status.is_some() && self.eof {
+            return;
+        }
         signal_group(self.child.id(), libc::SIGKILL);
         let _ = self.child.wait();
     }
@@ -295,6 +305,15 @@ mod tests {
         p.resize(20, 100);
         let mut out = String::new();
         until(&mut p, &mut out, "20 100");
+    }
+
+    #[test]
+    fn ctrl_s_does_not_freeze_the_output() {
+        let argv = sh("stty -a");
+        let mut p = Proc::pty(&spec(&argv), 24, 80, None).unwrap();
+        let mut out = String::new();
+        finish(&mut p, &mut out);
+        assert!(out.contains("-ixon"), "flow control off: {out}");
     }
 
     #[test]
