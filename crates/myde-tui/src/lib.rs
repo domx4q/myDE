@@ -3,6 +3,7 @@
 pub mod chrome;
 pub mod editor;
 pub mod field;
+pub mod goto;
 pub mod input;
 pub mod overlays;
 pub mod popups;

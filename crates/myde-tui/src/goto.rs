@@ -1,0 +1,128 @@
+//! Search popup: tab row, input line, ranked rows, footer (Search Everywhere, Goto File, ...).
+
+use crate::field::TextField;
+use crate::overlays::{centered, draw_box};
+use crate::theme::Theme;
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
+
+pub struct GotoView<'a> {
+    /// Tab labels, the active one marked; empty: no tab row.
+    pub tabs: &'a [(&'a str, bool)],
+    pub field: &'a TextField,
+    /// Kind letter, name, detail (right-aligned, grey).
+    pub rows: &'a [(char, &'a str, &'a str)],
+    pub selected: usize,
+    pub footer: &'a str,
+}
+
+/// Where things ended up: the text cursor and the rows (for mouse clicks; `first` is the row index
+/// shown at the top).
+pub struct GotoHits {
+    pub cursor: (u16, u16),
+    pub rows: Rect,
+    pub first: usize,
+}
+
+pub fn render_goto(buf: &mut Buffer, area: Rect, v: &GotoView, theme: &Theme) -> GotoHits {
+    let w = (area.width * 8 / 10).min(110).max(40.min(area.width));
+    let h = (area.height * 7 / 10).max(8.min(area.height));
+    let inner = draw_box(buf, centered(area, w, h), "Suchen", theme);
+    let head = if v.tabs.is_empty() { 1 } else { 2 };
+    if inner.width < 8 || inner.height < head + 2 {
+        return GotoHits { cursor: (area.x, area.y), rows: Rect::default(), first: 0 };
+    }
+    let style = Style::default().bg(theme.dialog_bg).fg(theme.fg);
+    let dim = style.fg(theme.gutter_fg);
+    let mut y = inner.y;
+    if !v.tabs.is_empty() {
+        let mut x = inner.x + 1;
+        for (label, active) in v.tabs {
+            if x >= inner.right() {
+                break;
+            }
+            let s = if *active { style.bg(theme.selection).add_modifier(Modifier::BOLD) } else { dim };
+            let t = format!(" {label} ");
+            buf.set_stringn(x, y, &t, inner.right().saturating_sub(x) as usize, s);
+            x += t.chars().count() as u16 + 1;
+        }
+        y += 1;
+    }
+    buf.set_stringn(inner.x, y, " › ", 3, dim);
+    let fw = inner.width.saturating_sub(3);
+    buf.set_stringn(inner.x + 3, y, &v.field.text, fw as usize, style.add_modifier(Modifier::BOLD));
+    let cursor = (inner.x + 3 + (v.field.cursor as u16).min(fw.saturating_sub(1)), y);
+    y += 1;
+    let body = inner.bottom().saturating_sub(y + 1);
+    let rows = Rect::new(inner.x, y, inner.width, body);
+    let first = v.selected.saturating_sub((body as usize).saturating_sub(1));
+    for (row, (i, (kind, name, detail))) in v.rows.iter().enumerate().skip(first).take(body as usize).enumerate() {
+        let s = if i == v.selected { style.bg(theme.selection) } else { style };
+        let ry = y + row as u16;
+        buf.set_stringn(inner.x, ry, " ".repeat(inner.width as usize), inner.width as usize, s);
+        buf.set_stringn(inner.x + 1, ry, kind.to_string(), 1, s.fg(theme.keyword));
+        let dw = (detail.chars().count() as u16).min(inner.width / 2);
+        let dx = inner.right().saturating_sub(dw + 1);
+        buf.set_stringn(inner.x + 3, ry, name, dx.saturating_sub(inner.x + 4) as usize, s);
+        buf.set_stringn(dx, ry, detail, dw as usize, s.fg(theme.gutter_fg));
+    }
+    buf.set_stringn(inner.x, inner.bottom() - 1, v.footer, inner.width as usize, dim);
+    GotoHits { cursor, rows, first }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::buffer_lines;
+
+    fn view<'a>(
+        tabs: &'a [(&'a str, bool)],
+        field: &'a TextField,
+        rows: &'a [(char, &'a str, &'a str)],
+        selected: usize,
+    ) -> GotoView<'a> {
+        GotoView { tabs, field, rows, selected, footer: " 2 Treffer" }
+    }
+
+    #[test]
+    fn draws_tabs_field_rows_and_selection() {
+        let area = Rect::new(0, 0, 60, 12);
+        let mut buf = Buffer::empty(area);
+        let field = TextField::new("ut");
+        let rows = [('F', "util.c", "src"), ('F', "utf8.h", "include")];
+        let tabs = [("Alle", false), ("Dateien", true)];
+        let hits = render_goto(&mut buf, area, &view(&tabs, &field, &rows, 1), &Theme::darcula());
+        let lines = buffer_lines(&buf);
+        let text = lines.join("\n");
+        assert!(text.contains("Dateien") && text.contains("› ut") && text.contains("util.c"), "{text}");
+        assert!(text.contains("include") && text.contains("2 Treffer"), "{text}");
+        let sel_y = lines.iter().position(|l| l.contains("utf8.h")).unwrap() as u16;
+        assert_eq!(hits.rows.y + 1, sel_y, "rows start right below the input line");
+        assert_eq!(buf[(hits.rows.x + 3, sel_y)].bg, Theme::darcula().selection);
+        assert_eq!((hits.first, hits.cursor.1), (0, hits.rows.y - 1));
+    }
+
+    #[test]
+    fn tiny_areas_do_not_panic() {
+        let field = TextField::new("x");
+        let rows = [('F', "a.c", "")];
+        for (w, h) in [(0, 0), (5, 3), (12, 4), (200, 2)] {
+            let area = Rect::new(0, 0, w, h);
+            let mut buf = Buffer::empty(area);
+            render_goto(&mut buf, area, &view(&[], &field, &rows, 0), &Theme::darcula());
+        }
+    }
+
+    #[test]
+    fn long_lists_scroll_to_the_selection() {
+        let area = Rect::new(0, 0, 50, 10);
+        let mut buf = Buffer::empty(area);
+        let names: Vec<String> = (0..40).map(|i| format!("file{i}.c")).collect();
+        let rows: Vec<(char, &str, &str)> = names.iter().map(|n| ('F', n.as_str(), "")).collect();
+        let field = TextField::default();
+        let hits = render_goto(&mut buf, area, &view(&[], &field, &rows, 30), &Theme::darcula());
+        assert!(buffer_lines(&buf).join("\n").contains("file30.c"));
+        assert!(hits.first > 0);
+    }
+}

@@ -156,6 +156,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "ShowIntentionActions",
     "ActivateProblemsViewToolWindow",
     "HideActiveWindow",
+    "GotoFile",
 ];
 
 pub fn type_char(app: &mut App, c: char) {
@@ -510,6 +511,10 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         }
         "GotoDeclaration" | "GotoImplementation" | "GotoTypeDeclaration" => {
             app.goto_declaration();
+            true
+        }
+        "GotoFile" => {
+            app.open_goto(crate::goto::GotoTab::Files);
             true
         }
         "Back" => {

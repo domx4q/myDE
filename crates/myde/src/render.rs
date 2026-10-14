@@ -1,10 +1,12 @@
 //! Draws the full frame: tabs, find bar, editor, status bar and dialogs.
 
 use crate::app::{App, age, now_ms};
+use crate::goto::GotoTab;
 use crate::overlay::Overlay;
 use myde_core::text::visual_col;
 use myde_tui::chrome::{self, StatusInfo, TabInfo};
 use myde_tui::editor;
+use myde_tui::goto::{GotoView, render_goto};
 use myde_tui::overlays::{self, FindBar, ListDialog};
 use myde_tui::popups::{self, LookupRow, kind_char};
 use myde_tui::toolwin::{self, ProblemRow};
@@ -35,6 +37,7 @@ impl App {
             return;
         }
         let mut cursor = None;
+        let mut goto_rows = None;
         {
             let buf = f.buffer_mut();
             let tabs = Rect::new(area.x, area.y, area.width, 1);
@@ -240,9 +243,28 @@ impl App {
                     cursor =
                         Some(overlays::render_prompt(buf, area, "Umbenennen", " Neuer Name: ", &st.field, &self.theme));
                 }
+                Overlay::Goto(st) => {
+                    let tabs: Vec<(&str, bool)> = if GotoTab::CYCLE.contains(&st.tab) {
+                        GotoTab::CYCLE.iter().map(|&t| (t.title(), t == st.tab)).collect()
+                    } else {
+                        vec![(st.tab.title(), true)]
+                    };
+                    let rows: Vec<(char, &str, &str)> = st
+                        .shown
+                        .iter()
+                        .map(|&i| (st.items[i].kind, st.items[i].name.as_str(), st.items[i].detail.as_str()))
+                        .collect();
+                    let footer = st.footer();
+                    let view =
+                        GotoView { tabs: &tabs, field: &st.field, rows: &rows, selected: st.selected, footer: &footer };
+                    let hits = render_goto(buf, area, &view, &self.theme);
+                    cursor = Some(hits.cursor);
+                    goto_rows = Some((hits.rows, hits.first));
+                }
                 Overlay::None | Overlay::Find(_) => {}
             }
         }
+        self.layout.goto_rows = goto_rows;
         if let Some((x, y)) = cursor {
             f.set_cursor_position((x, y));
         }

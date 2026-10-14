@@ -32,6 +32,8 @@ pub(crate) struct Layout {
     pub editor: Rect,
     pub gutter: u16,
     pub tab_hits: Vec<(u16, u16, usize)>,
+    /// Hit rows of the search popup and the index shown in its first row.
+    pub goto_rows: Option<(Rect, usize)>,
 }
 
 #[derive(Default)]
@@ -54,6 +56,8 @@ pub struct App {
     pub last_query: Query,
     pub hint: Option<String>,
     pub crash_log: PathBuf,
+    /// Project root (Spec 4.1): search and file lists start here.
+    pub root: PathBuf,
     pub(crate) mru: Vec<PathBuf>,
     pub(crate) pending: Option<KeyStroke>,
     pub(crate) status: Option<(String, bool)>,
@@ -142,6 +146,7 @@ impl App {
             last_stamp_check: now,
             layout: Layout::default(),
             mouse: Mouse::default(),
+            root,
         };
         for f in files.iter().filter(|f| !f.is_dir()) {
             app.open(f);

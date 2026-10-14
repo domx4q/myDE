@@ -1,0 +1,297 @@
+//! The search popup (impl App): Search Everywhere, Goto File/Class/Symbol, Recent Files,
+//! File Structure and Find Action share one list that is re-ranked on every key.
+
+use crate::app::App;
+use crate::overlay::Overlay;
+use myde_core::fuzzy;
+use myde_core::project::{self, MAX_FILES};
+use myde_tui::field::TextField;
+use myde_tui::input;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use std::path::{Path, PathBuf};
+
+pub const MAX_SHOWN: usize = 200;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GotoTab {
+    All,
+    Types,
+    Files,
+    Symbols,
+    Actions,
+    Recent,
+    Structure,
+}
+
+impl GotoTab {
+    /// The tabs of Search Everywhere in `Tab` order.
+    pub const CYCLE: [GotoTab; 5] = [GotoTab::All, GotoTab::Types, GotoTab::Files, GotoTab::Symbols, GotoTab::Actions];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            GotoTab::All => "Alle",
+            GotoTab::Types => "Typen",
+            GotoTab::Files => "Dateien",
+            GotoTab::Symbols => "Symbole",
+            GotoTab::Actions => "Aktionen",
+            GotoTab::Recent => "Zuletzt geöffnet",
+            GotoTab::Structure => "Struktur",
+        }
+    }
+
+    /// The neighbouring Search Everywhere tab; `None` for lists without tabs.
+    pub fn next(self, forward: bool) -> Option<GotoTab> {
+        let i = Self::CYCLE.iter().position(|&t| t == self)?;
+        let n = Self::CYCLE.len();
+        Some(Self::CYCLE[if forward { (i + 1) % n } else { (i + n - 1) % n }])
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    File(PathBuf),
+    /// 0-based line and character column.
+    Place(PathBuf, usize, usize),
+    Action(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GotoItem {
+    /// F file, T type, f function, M macro, v variable, e enum constant, A action.
+    pub kind: char,
+    pub name: String,
+    /// Grey, right-aligned: folder, `file:line` or shortcut.
+    pub detail: String,
+    /// Matched instead of the name when the query contains `/` (relative path of a file).
+    pub key: String,
+    pub target: Target,
+}
+
+pub struct GotoState {
+    pub tab: GotoTab,
+    pub field: TextField,
+    pub items: Vec<GotoItem>,
+    /// Indices into `items`, best first, at most `MAX_SHOWN`.
+    pub shown: Vec<usize>,
+    pub selected: usize,
+    /// More than `MAX_SHOWN` hits.
+    pub more: bool,
+    /// The file listing stopped at its limit.
+    pub truncated: bool,
+    /// Line asked for with `name:12` (0-based).
+    pub line: Option<usize>,
+}
+
+/// `main.c:12` → (`main.c`, line 11); other text unchanged.
+pub fn split_line(text: &str) -> (&str, Option<usize>) {
+    match text.rsplit_once(':') {
+        Some((q, n)) if !q.is_empty() && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => {
+            (q, n.parse::<usize>().ok().map(|n| n.saturating_sub(1)))
+        }
+        _ => (text, None),
+    }
+}
+
+impl GotoState {
+    pub fn new(tab: GotoTab, items: Vec<GotoItem>, truncated: bool) -> Self {
+        let mut s = GotoState {
+            tab,
+            field: TextField::default(),
+            items,
+            shown: Vec::new(),
+            selected: 0,
+            more: false,
+            truncated,
+            line: None,
+        };
+        s.refilter();
+        s
+    }
+
+    /// Ranks the items for the field text; the best hit becomes selected.
+    pub fn refilter(&mut self) {
+        let (query, line) = split_line(self.field.text.trim());
+        self.line = line;
+        let by_path = query.contains('/');
+        let keys =
+            self.items.iter().map(|i| if by_path && !i.key.is_empty() { i.key.as_str() } else { i.name.trim_start() });
+        let mut shown = fuzzy::rank(query, keys);
+        self.more = shown.len() > MAX_SHOWN;
+        shown.truncate(MAX_SHOWN);
+        self.shown = shown;
+        self.selected = 0;
+    }
+
+    pub fn current(&self) -> Option<&GotoItem> {
+        self.shown.get(self.selected).and_then(|&i| self.items.get(i))
+    }
+
+    pub fn footer(&self) -> String {
+        let count = if self.more { format!("{MAX_SHOWN}+") } else { self.shown.len().to_string() };
+        let cut = if self.truncated { " (Dateiliste gekürzt)" } else { "" };
+        let tabs = if GotoTab::CYCLE.contains(&self.tab) { " · Tab Reiter" } else { "" };
+        format!(" {count} Treffer{cut}{tabs} · Enter öffnen · Esc schließen")
+    }
+}
+
+/// `src/util.c` → name `util.c`, detail `src`.
+fn file_item(rel: &Path, abs: PathBuf) -> GotoItem {
+    let name = rel.file_name().map_or_else(|| rel.display().to_string(), |n| n.to_string_lossy().into_owned());
+    let detail = rel.parent().map(|p| p.display().to_string()).unwrap_or_default();
+    GotoItem { kind: 'F', name, detail, key: rel.display().to_string(), target: Target::File(abs) }
+}
+
+impl App {
+    /// Opens the search popup on `tab`.
+    pub fn open_goto(&mut self, tab: GotoTab) {
+        self.completion = None;
+        self.signature = None;
+        let (items, truncated) = self.goto_items(tab);
+        self.overlay = Overlay::Goto(GotoState::new(tab, items, truncated));
+    }
+
+    /// The entries of a tab and whether the file listing was cut.
+    fn goto_items(&mut self, tab: GotoTab) -> (Vec<GotoItem>, bool) {
+        match tab {
+            GotoTab::Files => self.file_items(),
+            _ => (Vec::new(), false),
+        }
+    }
+
+    /// Project files: recently used first, the rest alphabetically.
+    fn file_items(&self) -> (Vec<GotoItem>, bool) {
+        let list = project::list_files(&self.root, MAX_FILES);
+        let mut items: Vec<GotoItem> = list.files.iter().map(|rel| file_item(rel, self.root.join(rel))).collect();
+        items.sort_by_key(|it| match &it.target {
+            Target::File(p) => self.mru.iter().position(|m| m == p).unwrap_or(usize::MAX),
+            _ => usize::MAX,
+        });
+        (items, list.truncated)
+    }
+
+    /// Keys of the popup; everything is swallowed so nothing reaches the editor.
+    pub(crate) fn goto_popup_key(&mut self, k: &KeyEvent) -> bool {
+        let Overlay::Goto(st) = &mut self.overlay else { return false };
+        let n = st.shown.len();
+        match k.code {
+            KeyCode::Up if n > 0 => st.selected = st.selected.checked_sub(1).unwrap_or(n - 1),
+            KeyCode::Down if n > 0 => st.selected = (st.selected + 1) % n,
+            KeyCode::PageUp => st.selected = st.selected.saturating_sub(10),
+            KeyCode::PageDown => st.selected = (st.selected + 10).min(n.saturating_sub(1)),
+            KeyCode::Tab | KeyCode::BackTab => {
+                let back = k.code == KeyCode::BackTab || k.modifiers.contains(KeyModifiers::SHIFT);
+                if let Some(tab) = st.tab.next(!back) {
+                    let text = st.field.text.clone();
+                    self.open_goto(tab);
+                    if let Overlay::Goto(st) = &mut self.overlay {
+                        st.field = TextField::new(&text);
+                        st.refilter();
+                    }
+                }
+            }
+            KeyCode::Esc => self.overlay = Overlay::None,
+            KeyCode::Enter => {
+                if let Overlay::Goto(st) = std::mem::replace(&mut self.overlay, Overlay::None) {
+                    self.goto_choose(st);
+                }
+            }
+            _ => {
+                if let Some(fk) = input::field_key(k)
+                    && st.field.apply(fk)
+                {
+                    st.refilter();
+                }
+            }
+        }
+        true
+    }
+
+    /// Mouse click on hit `i`: open it.
+    pub(crate) fn goto_click(&mut self, i: usize) {
+        let Overlay::Goto(st) = &mut self.overlay else { return };
+        if i >= st.shown.len() {
+            return;
+        }
+        st.selected = i;
+        if let Overlay::Goto(st) = std::mem::replace(&mut self.overlay, Overlay::None) {
+            self.goto_choose(st);
+        }
+    }
+
+    fn goto_choose(&mut self, st: GotoState) {
+        let Some(item) = st.current().cloned() else { return };
+        match item.target {
+            Target::File(p) => self.goto_file(&p, st.line),
+            Target::Place(p, line, col) => self.goto_place(&p, line, col),
+            Target::Action(id) => {
+                if !crate::actions::dispatch(self, &id) {
+                    self.set_status(format!("„{}“ ist hier gerade nicht möglich", item.name));
+                }
+            }
+        }
+    }
+
+    /// Opens `path` (at `line` if given); the current place goes on the Back stack.
+    fn goto_file(&mut self, path: &Path, line: Option<usize>) {
+        if !path.is_file() {
+            return self.set_error(format!("{} gibt es nicht mehr", path.display()));
+        }
+        if let Some(l) = line {
+            return self.goto_place(path, l, 0);
+        }
+        let here = self.current_place();
+        self.open(path);
+        let arrived = self.active_doc().is_some_and(|d| d.doc.path == path);
+        if let Some(h) = here
+            && arrived
+            && h.0 != path
+        {
+            self.back.push(h);
+            self.forward.clear();
+        }
+    }
+
+    fn goto_place(&mut self, path: &Path, line: usize, col: usize) {
+        if !path.is_file() {
+            return self.set_error(format!("{} gibt es nicht mehr", path.display()));
+        }
+        self.go_to_lsp_place(path.to_path_buf(), (line as u32, col as u32));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn line_suffix() {
+        assert_eq!(split_line("main.c:12"), ("main.c", Some(11)));
+        assert_eq!(split_line("main.c:"), ("main.c:", None));
+        assert_eq!(split_line(":3"), (":3", None));
+        assert_eq!(split_line("a:b"), ("a:b", None));
+        assert_eq!(split_line("main.c:0"), ("main.c", Some(0)));
+    }
+
+    #[test]
+    fn tabs_cycle_only_in_search_everywhere() {
+        assert_eq!(GotoTab::Actions.next(true), Some(GotoTab::All));
+        assert_eq!(GotoTab::All.next(false), Some(GotoTab::Actions));
+        assert_eq!(GotoTab::Recent.next(true), None);
+    }
+
+    #[test]
+    fn at_most_200_hits_are_shown() {
+        let items = (0..250)
+            .map(|i| GotoItem {
+                kind: 'F',
+                name: format!("f{i}.c"),
+                detail: String::new(),
+                key: String::new(),
+                target: Target::File(PathBuf::from(format!("/p/f{i}.c"))),
+            })
+            .collect();
+        let st = GotoState::new(GotoTab::Files, items, false);
+        assert_eq!((st.shown.len(), st.more), (MAX_SHOWN, true));
+        assert!(st.footer().contains("200+ Treffer"));
+    }
+}
