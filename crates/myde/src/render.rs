@@ -186,6 +186,13 @@ impl App {
                     popups::render_doc(buf, area, &d.title, &d.lines, d.scroll, &self.theme);
                     cursor = None;
                 }
+                Overlay::Pick(p) => {
+                    let help = match p.kind {
+                        crate::overlay::PickKind::Usages(_) => " ↑↓ wählen · Enter springen · Esc schließen",
+                    };
+                    popups::render_pick(buf, area, &p.title, &p.rows, p.selected, help, &self.theme);
+                    cursor = None;
+                }
                 Overlay::None | Overlay::Find(_) => {}
             }
         }

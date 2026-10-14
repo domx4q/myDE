@@ -3,7 +3,9 @@
 use myde_core::diff::DiffLine;
 use myde_core::journal::Recovered;
 use myde_core::search::Query;
+use myde_lsp::protocol::LspPos;
 use myde_tui::field::TextField;
+use std::path::PathBuf;
 
 pub struct FindState {
     pub query: TextField,
@@ -48,4 +50,17 @@ pub enum Overlay {
     ExternalChange(usize),
     Message(String),
     Doc(DocState),
+    Pick(PickState),
+}
+
+pub enum PickKind {
+    /// Places in LSP coordinates (the file may not be open yet).
+    Usages(Vec<(PathBuf, LspPos)>),
+}
+
+pub struct PickState {
+    pub title: String,
+    pub rows: Vec<String>,
+    pub selected: usize,
+    pub kind: PickKind,
 }

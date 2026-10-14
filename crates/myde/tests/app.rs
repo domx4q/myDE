@@ -1391,3 +1391,61 @@ fn server_apply_edit_request_is_applied_and_answered() {
     assert!(pump(&mut a, |a| text(a) == "int y = 1;\n"));
     assert!(pump(&mut a, |_| recorded(&rec).contains("response\t{\"applied\":true}")), "{}", recorded(&rec));
 }
+
+fn usages_app(name: &str) -> (PathBuf, PathBuf, App) {
+    let d = tmp(name);
+    fs::write(d.join("a.c"), A_C).unwrap();
+    fs::write(d.join("b.c"), B_C).unwrap();
+    let (ua, ub) = (path_to_uri(&d.join("a.c")), path_to_uri(&d.join("b.c")));
+    let refs = json!([{"uri": ub, "range": lsp_range(0, 21, 26)}, {"uri": ua, "range": lsp_range(1, 21, 26)},
+                      {"uri": ua, "range": lsp_range(0, 4, 9)}]);
+    let (rec, mut a) = lsp_app_at(&d, json!({"textDocument/references": refs}));
+    a.docs[0].doc.set_sels(Selections::caret(5));
+    (d, rec, a)
+}
+
+fn pick_rows(a: &App) -> Vec<String> {
+    match &a.overlay {
+        Overlay::Pick(p) => p.rows.clone(),
+        _ => Vec::new(),
+    }
+}
+
+#[test]
+fn find_usages_lists_places_and_enter_jumps() {
+    let (d, _, mut a) = usages_app("usages");
+    key(&mut a, KeyCode::F(7), M::ALT);
+    assert!(pump(&mut a, |a| matches!(a.overlay, Overlay::Pick(_))));
+    assert_eq!(
+        pick_rows(&a),
+        vec!["a.c:1  int total = 1;", "a.c:2  int f(void) { return total; }", "b.c:1  int g(void) { return total; }"]
+    );
+    typ(&mut a, "x");
+    assert_eq!(text(&a), A_C, "typing in the list does not edit");
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(matches!(a.overlay, Overlay::None));
+    assert_eq!(a.active_doc().unwrap().doc.path, d.join("b.c"));
+    assert_eq!(sel(&a), (21, 21));
+    key(&mut a, KeyCode::Left, M::CONTROL | M::ALT);
+    assert_eq!(a.active_doc().unwrap().doc.path, d.join("a.c"), "Back returns to the start");
+    assert_eq!(sel(&a), (5, 5));
+}
+
+#[test]
+fn show_usages_and_esc() {
+    let (_, _, mut a) = usages_app("usages-esc");
+    key(&mut a, KeyCode::F(7), M::CONTROL | M::ALT);
+    assert!(pump(&mut a, |a| matches!(a.overlay, Overlay::Pick(_))));
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(matches!(a.overlay, Overlay::None));
+    assert_eq!(sel(&a), (5, 5));
+}
+
+#[test]
+fn usages_without_server_say_so() {
+    let (_, mut a) = file("usages-off", "int x;");
+    key(&mut a, KeyCode::F(7), M::ALT);
+    assert!(a.status().unwrap().contains("clangd"));
+}

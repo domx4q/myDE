@@ -1,9 +1,17 @@
 //! Language-server refactorings across files (impl App): workspace edits, usages, rename, code actions.
 
 use crate::app::App;
+use crate::lsp::Pending;
+use crate::overlay::{Overlay, PickKind, PickState};
+use myde_core::text::{last_line, line_string, word_at};
 use myde_core::{Assoc, Edit, Selection, Transaction};
 use myde_lsp::protocol::{FileEdits, edits_to_changes};
+use myde_lsp::protocol::{LspPos, from_lsp, parse_locations, path_to_uri, pos_json, to_lsp};
+use myde_lsp::serde_json::{Value, json};
+use ratatui::crossterm::event::{KeyCode, KeyEvent};
+use std::collections::HashMap;
 use std::path::Path;
+use std::path::PathBuf;
 use std::time::Instant;
 
 impl App {
@@ -59,5 +67,101 @@ impl App {
             }
         }
         Ok(count)
+    }
+}
+
+impl App {
+    /// `FindUsages` / `ShowUsages`: all references of the symbol at the caret.
+    pub fn find_usages(&mut self) {
+        let Some(dv) = self.active_doc() else { return };
+        let rope = dv.doc.rope();
+        let head = dv.doc.sels().primary().head;
+        let (a, b) = word_at(rope, head);
+        let word = rope.slice(a..b).to_string();
+        let params = json!({"textDocument": {"uri": path_to_uri(&dv.doc.path)}, "position": pos_json(to_lsp(rope, head)),
+                            "context": {"includeDeclaration": true}});
+        let pending = Pending::References { word, from: (dv.doc.path.clone(), head) };
+        self.lsp.sync(&self.docs);
+        if self.lsp.request("textDocument/references", params, pending).is_none() {
+            self.set_status("clangd nicht bereit");
+        }
+    }
+
+    pub(crate) fn on_references(&mut self, result: Value, word: String, from: (PathBuf, usize)) {
+        if self.current_place().as_ref() != Some(&from) || !matches!(self.overlay, Overlay::None) {
+            return; // the user moved on or a dialog is open
+        }
+        let mut locs: Vec<(PathBuf, LspPos)> = parse_locations(&result).into_iter().map(|(p, r)| (p, r.0)).collect();
+        if locs.is_empty() {
+            self.set_status(format!("Keine Verwendungen von „{word}“ gefunden"));
+            return;
+        }
+        locs.sort();
+        let mut files: HashMap<PathBuf, Vec<String>> = HashMap::new();
+        let rows = locs.iter().map(|(p, pos)| self.usage_row(&mut files, p, *pos)).collect();
+        let title = format!("Verwendungen von „{word}“ ({})", locs.len());
+        self.overlay = Overlay::Pick(PickState { title, rows, selected: 0, kind: PickKind::Usages(locs) });
+    }
+
+    /// `a.c:12  int total = add(1, 2);` – open documents first, else the file on disk.
+    fn usage_row(&self, files: &mut HashMap<PathBuf, Vec<String>>, path: &Path, (line, _): LspPos) -> String {
+        let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+        let text = match self.docs.iter().find(|d| d.doc.path == path) {
+            Some(dv) => line_string(dv.doc.rope(), (line as usize).min(last_line(dv.doc.rope()))),
+            None => files
+                .entry(path.to_path_buf())
+                .or_insert_with(|| {
+                    std::fs::read_to_string(path).unwrap_or_default().lines().map(str::to_string).collect()
+                })
+                .get(line as usize)
+                .cloned()
+                .unwrap_or_default(),
+        };
+        format!("{name}:{}  {}", line + 1, text.trim())
+    }
+
+    /// Jumps to an LSP place (opening the file if needed); the old place goes on the Back stack.
+    pub(crate) fn go_to_lsp_place(&mut self, path: PathBuf, pos: LspPos) {
+        let here = self.current_place();
+        self.open(&path);
+        let Some(i) = self.docs.iter().position(|d| d.doc.path == path) else { return };
+        if let Some(h) = here {
+            self.back.push(h);
+            self.forward.clear();
+        }
+        let p = from_lsp(self.docs[i].doc.rope(), pos);
+        self.jump(i, p);
+    }
+
+    /// Keys of a choice list: arrows, Enter chooses, Esc closes; everything else is swallowed.
+    pub(crate) fn pick_key(&mut self, k: &KeyEvent) -> bool {
+        let Overlay::Pick(p) = &mut self.overlay else { return false };
+        let last = p.rows.len().saturating_sub(1);
+        match k.code {
+            KeyCode::Up => p.selected = p.selected.checked_sub(1).unwrap_or(last),
+            KeyCode::Down => p.selected = if p.selected >= last { 0 } else { p.selected + 1 },
+            KeyCode::PageUp => p.selected = p.selected.saturating_sub(10),
+            KeyCode::PageDown => p.selected = (p.selected + 10).min(last),
+            KeyCode::Home => p.selected = 0,
+            KeyCode::End => p.selected = last,
+            KeyCode::Esc => self.overlay = Overlay::None,
+            KeyCode::Enter => {
+                if let Overlay::Pick(p) = std::mem::replace(&mut self.overlay, Overlay::None) {
+                    self.choose(p);
+                }
+            }
+            _ => {}
+        }
+        true
+    }
+
+    fn choose(&mut self, p: PickState) {
+        match p.kind {
+            PickKind::Usages(list) => {
+                if let Some((path, pos)) = list.get(p.selected).cloned() {
+                    self.go_to_lsp_place(path, pos);
+                }
+            }
+        }
     }
 }

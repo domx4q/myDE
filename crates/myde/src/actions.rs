@@ -150,6 +150,8 @@ pub const IMPLEMENTED: &[&str] = &[
     "NextTemplateVariable",
     "PreviousTemplateVariable",
     "InsertLiveTemplate",
+    "FindUsages",
+    "ShowUsages",
 ];
 
 pub fn type_char(app: &mut App, c: char) {
@@ -513,6 +515,10 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         "PreviousTemplateVariable" => app.template_step(false),
         "InsertLiveTemplate" => {
             app.show_templates();
+            true
+        }
+        "FindUsages" | "ShowUsages" => {
+            app.find_usages();
             true
         }
         _ => false,
