@@ -293,13 +293,19 @@ impl Highlighter {
         self.states.truncate(line + 1);
     }
 
-    pub fn line_spans(&mut self, rope: &Rope, line: usize) -> Vec<Span> {
+    /// Lexer state at the start of `line` (computed incrementally and cached).
+    pub fn state_at(&mut self, rope: &Rope, line: usize) -> LexState {
         while self.states.len() <= line {
             let l = self.states.len() - 1;
             let (_, st) = lex_line(self.lang, &line_string(rope, l), self.states[l]);
             self.states.push(st);
         }
-        lex_line(self.lang, &line_string(rope, line), self.states[line]).0
+        self.states[line]
+    }
+
+    pub fn line_spans(&mut self, rope: &Rope, line: usize) -> Vec<Span> {
+        let state = self.state_at(rope, line);
+        lex_line(self.lang, &line_string(rope, line), state).0
     }
 }
 

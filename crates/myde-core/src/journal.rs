@@ -24,8 +24,25 @@ pub struct Recovered {
     pub journal: PathBuf,
 }
 
-pub fn journal_path(dir: &Path, doc_path: &Path) -> PathBuf {
-    dir.join(format!("{}.log", hash_path(doc_path)))
+/// Journals of one document start with its path hash; every session gets its own file.
+fn prefix(doc_path: &Path) -> String {
+    format!("{}-", hash_path(doc_path))
+}
+
+fn new_journal_path(dir: &Path, doc_path: &Path) -> PathBuf {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    dir.join(format!("{}{}-{nanos}.log", prefix(doc_path), std::process::id()))
+}
+
+/// All journal files (live or orphaned) that belong to `doc_path`.
+pub fn journals_for(dir: &Path, doc_path: &Path) -> Vec<PathBuf> {
+    let pre = prefix(doc_path);
+    let Ok(entries) = fs::read_dir(dir) else { return Vec::new() };
+    entries
+        .flatten()
+        .filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with(&pre) && n.ends_with(".log")))
+        .map(|e| e.path())
+        .collect()
 }
 
 fn put_u32(buf: &mut Vec<u8>, v: u32) {
@@ -40,16 +57,22 @@ fn put_str(buf: &mut Vec<u8>, s: &str) {
 impl Journal {
     pub fn create(dir: &Path, doc_path: &Path, base: &str) -> io::Result<Self> {
         create_private_dir(dir)?;
-        let path = journal_path(dir, doc_path);
-        let file = OpenOptions::new().create(true).write(true).truncate(true).mode(0o600).open(&path)?;
-        file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+        // A fresh, exclusively created file: an older journal (e.g. a recovery the user
+        // postponed) is never truncated. The lock marks it as in use for other instances.
+        let path = new_journal_path(dir, doc_path);
+        let file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path)?;
+        file.try_lock().map_err(|e| io::Error::other(e.to_string()))?;
         let mut j = Self { file, path, unsynced: false };
         let mut p = vec![KIND_BASE];
         put_str(&mut p, &doc_path.to_string_lossy());
         put_str(&mut p, base);
-        j.write_record(&p)?;
-        j.sync()?;
-        Ok(j)
+        match j.write_record(&p).and_then(|_| j.sync()) {
+            Ok(()) => Ok(j),
+            Err(e) => {
+                let _ = j.discard();
+                Err(e)
+            }
+        }
     }
 
     pub fn path(&self) -> &Path {
@@ -167,12 +190,18 @@ pub fn read(path: &Path) -> io::Result<Option<Recovered>> {
     Ok(doc_path.map(|p| Recovered { doc_path: p, text: rope.to_string(), journal: path.to_path_buf() }))
 }
 
+/// A journal locked by a running myDE instance is not a crash leftover.
+fn in_use(path: &Path) -> bool {
+    File::open(path).is_ok_and(|f| f.try_lock().is_err())
+}
+
 pub fn scan(dir: &Path) -> Vec<Recovered> {
     let Ok(entries) = fs::read_dir(dir) else { return Vec::new() };
     let mut out: Vec<Recovered> = entries
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|x| x == "log"))
+        .filter(|p| !in_use(p))
         .filter_map(|p| read(&p).ok().flatten())
         .collect();
     out.sort_by(|a, b| a.doc_path.cmp(&b.doc_path));
@@ -250,17 +279,36 @@ mod tests {
     }
 
     #[test]
-    fn existing_loose_permissions_are_tightened() {
+    fn existing_loose_dir_is_tightened() {
         use std::os::unix::fs::PermissionsExt;
         let d = dir("loose");
         fs::create_dir_all(&d).unwrap();
         fs::set_permissions(&d, fs::Permissions::from_mode(0o755)).unwrap();
-        let p = journal_path(&d, Path::new("/p/l.c"));
-        fs::write(&p, "old").unwrap();
-        fs::set_permissions(&p, fs::Permissions::from_mode(0o644)).unwrap();
-        Journal::create(&d, Path::new("/p/l.c"), "secret").unwrap();
-        assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+        let j = Journal::create(&d, Path::new("/p/l.c"), "secret").unwrap();
+        assert_eq!(fs::metadata(j.path()).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(fs::metadata(&d).unwrap().permissions().mode() & 0o777, 0o700);
+    }
+
+    #[test]
+    fn create_never_truncates_an_existing_journal() {
+        let d = dir("twice");
+        let mut a = Journal::create(&d, Path::new("/p/t.c"), "orig").unwrap();
+        a.append(&[ch(0, 0, "QQ")]).unwrap();
+        let a_path = a.path().to_path_buf();
+        drop(a);
+        let b = Journal::create(&d, Path::new("/p/t.c"), "orig").unwrap();
+        assert_ne!(b.path(), a_path);
+        assert_eq!(read(&a_path).unwrap().unwrap().text, "QQorig");
+        assert_eq!(journals_for(&d, Path::new("/p/t.c")).len(), 2);
+    }
+
+    #[test]
+    fn scan_skips_journals_in_use() {
+        let d = dir("live");
+        let j = Journal::create(&d, Path::new("/p/live.c"), "x").unwrap();
+        assert!(scan(&d).is_empty());
+        drop(j);
+        assert_eq!(scan(&d).len(), 1);
     }
 
     #[test]
@@ -269,9 +317,10 @@ mod tests {
         Journal::create(&d, Path::new("/p/1.c"), "1").unwrap();
         let j2 = Journal::create(&d, Path::new("/p/2.c"), "2").unwrap();
         fs::write(d.join("garbage.log"), b"nonsense").unwrap();
-        assert_eq!(scan(&d).len(), 2);
+        assert_eq!(scan(&d).len(), 1, "the live journal of 2.c is skipped");
         j2.discard().unwrap();
         assert_eq!(scan(&d).len(), 1);
+        assert!(journals_for(&d, Path::new("/p/2.c")).is_empty());
         assert!(scan(&dir("missing")).is_empty());
     }
 }

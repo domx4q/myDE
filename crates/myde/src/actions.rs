@@ -15,6 +15,7 @@ pub fn edit_op(app: &mut App, f: impl FnOnce(&Document, &Settings) -> Option<Edi
             dv.view.follow = true;
             dv.last_edit = Some(Instant::now());
             dv.expand_stack.clear();
+            app.quit_armed = false;
         }
         Err(ReadOnly(r)) => app.set_error(format!("Schreibgeschützt: {r}")),
     }
@@ -234,6 +235,39 @@ fn multi_line_selection(app: &App) -> bool {
     app.active_doc().is_some_and(|dv| dv.doc.sels().ranges().iter().any(|s| edit::spans_lines(dv.doc.rope(), *s)))
 }
 
+/// Actions that change the document; blocked while a text field (find bar) has focus.
+pub fn is_mutating(id: &str) -> bool {
+    matches!(
+        id,
+        "EditorBackSpace"
+            | "$Delete"
+            | "EditorDeleteToWordStart"
+            | "EditorDeleteToWordEnd"
+            | "EditorEnter"
+            | "EditorStartNewLine"
+            | "EditorStartNewLineBefore"
+            | "EditorSplitLine"
+            | "EditorTab"
+            | "EditorIndentSelection"
+            | "EditorUnindentSelection"
+            | "EditorDuplicate"
+            | "EditorDeleteLine"
+            | "MoveLineUp"
+            | "MoveLineDown"
+            | "MoveStatementUp"
+            | "MoveStatementDown"
+            | "EditorJoinLines"
+            | "EditorToggleCase"
+            | "CommentByLineComment"
+            | "CommentByBlockComment"
+            | "$Undo"
+            | "$Redo"
+            | "$Cut"
+            | "$Paste"
+            | "EditorPasteSimple"
+    )
+}
+
 /// Runs a JetBrains action. Returns false if it does not apply in the current context.
 pub fn dispatch(app: &mut App, id: &str) -> bool {
     let (base, extend) = match id.strip_suffix("WithSelection") {
@@ -304,7 +338,9 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         "$Cut" => cut(app),
         "$Paste" | "EditorPasteSimple" => paste(app),
         "SaveAll" => {
-            if app.save_all() {
+            if let Some(i) = app.docs.iter().position(|d| d.conflict) {
+                app.overlay = crate::overlay::Overlay::ExternalChange(i);
+            } else if app.save_all() {
                 app.set_status("Alle Dateien gespeichert");
             }
             true

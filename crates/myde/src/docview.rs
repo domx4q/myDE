@@ -3,8 +3,10 @@
 use myde_core::brackets;
 use myde_core::journal::Journal;
 use myde_core::lexer::Highlighter;
+use myde_core::text::last_line;
 use myde_core::{Document, Selections};
 use myde_tui::view::ViewState;
+use std::path::PathBuf;
 use std::time::Instant;
 
 pub struct DocView {
@@ -14,6 +16,10 @@ pub struct DocView {
     pub journal: Option<Journal>,
     pub expand_stack: Vec<Selections>,
     pub last_edit: Option<Instant>,
+    /// Disk changed while the buffer had edits; no autosave until the user decides.
+    pub conflict: bool,
+    /// Journals of this session whose writing failed; removed once a new journal works.
+    pub orphans: Vec<PathBuf>,
     brackets: Option<(u64, Vec<(usize, char)>)>,
 }
 
@@ -26,6 +32,8 @@ impl DocView {
             journal: None,
             expand_stack: Vec::new(),
             last_edit: None,
+            conflict: false,
+            orphans: Vec::new(),
             brackets: None,
         }
     }
@@ -45,8 +53,41 @@ impl DocView {
         &self.brackets.as_ref().expect("computed above").1
     }
 
+    /// Bracket pair at the caret. Only looks at nearby lines, so typing stays fast in big files.
     pub fn brace_match(&mut self) -> Option<(usize, usize)> {
+        const WINDOW: usize = 300;
+        let rope = self.doc.rope();
         let head = self.doc.sels().primary().head;
-        brackets::matching(self.bracket_list(), head)
+        let is_bracket = |p: usize| rope.get_char(p).is_some_and(|c| "()[]{}".contains(c));
+        if !is_bracket(head) && !(head > 0 && is_bracket(head - 1)) {
+            return None;
+        }
+        let line = rope.char_to_line(head);
+        let first = line.saturating_sub(WINDOW);
+        let last = (line + WINDOW).min(last_line(rope));
+        let state = self.hl.state_at(rope, first);
+        brackets::matching(&brackets::scan_lines(rope, self.doc.lang, first, last, state), head)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use myde_core::testutil::doc;
+
+    #[test]
+    fn brace_match_away_from_brackets_skips_scan() {
+        let mut d = DocView::new(doc("int |x = f(1);"));
+        assert_eq!(d.brace_match(), None);
+        assert!(d.brackets.is_none(), "no whole-document scan per keystroke");
+    }
+
+    #[test]
+    fn brace_match_uses_local_window() {
+        let src = format!("{}f(|1)", "int a;\n".repeat(2000));
+        let mut d = DocView::new(doc(&src));
+        let open = 2000 * 7 + 1;
+        assert_eq!(d.brace_match(), Some((open, open + 2)));
+        assert!(d.brackets.is_none());
     }
 }

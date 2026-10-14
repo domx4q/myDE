@@ -1,6 +1,6 @@
 use myde::app::{App, Options};
 use myde::overlay::Overlay;
-use myde_core::journal::{Journal, journal_path};
+use myde_core::journal::{Journal, journals_for};
 use myde_core::{Selections, edit};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -57,10 +57,10 @@ fn journal_exists_while_dirty_and_is_removed_after_save() {
     fs::write(d.join("a.c"), "x").unwrap();
     let mut a = app_in(&d, &["a.c"]);
     insert(&mut a, "y");
-    let j = journal_path(&d.join("state/journal"), &d.join("a.c"));
-    assert!(j.exists());
+    let jdir = d.join("state/journal");
+    assert_eq!(journals_for(&jdir, &d.join("a.c")).len(), 1);
     later(&mut a);
-    assert!(!j.exists());
+    assert!(journals_for(&jdir, &d.join("a.c")).is_empty());
 }
 
 #[test]
@@ -146,7 +146,7 @@ fn quit_with_failed_save_needs_confirmation() {
     assert!(!quit_after_first);
     assert!(showed_message);
     assert!(a.should_exit());
-    assert!(journal_path(&d.join("state/journal"), &proj.join("a.c")).exists());
+    assert_eq!(journals_for(&d.join("state/journal"), &proj.join("a.c")).len(), 1);
 }
 
 #[test]
@@ -344,4 +344,138 @@ fn every_action_is_safe() {
         dispatch(&mut empty, id);
         term.draw(|f| empty.render(f)).unwrap();
     }
+}
+
+// ---- review findings ----
+
+fn crash_with(d: &Path, file: &str, typed: &str) {
+    let mut a = app_in(d, &[file]);
+    insert(&mut a, typed);
+}
+
+#[test]
+fn postponed_recovery_survives_editing_and_paste() {
+    let d = tmp("postpone");
+    fs::write(d.join("a.c"), "orig").unwrap();
+    crash_with(&d, "a.c", "QQ");
+    let mut b = app_in(&d, &["a.c"]);
+    assert!(matches!(b.overlay, Overlay::Recovery(_)));
+    b.handle_event(Event::Paste("zz".into()));
+    b.after_event();
+    assert_eq!(text(&b), "orig", "paste must not reach the buffer behind a modal dialog");
+    key(&mut b, KeyCode::Esc, M::NONE);
+    ch(&mut b, 'z');
+    drop(b);
+    let c = app_in(&d, &[]);
+    let Overlay::Recovery(st) = &c.overlay else { panic!("recovery expected") };
+    assert!(st.items.iter().any(|r| r.text == "QQorig"), "postponed edits must still be recoverable");
+}
+
+#[test]
+fn failed_journal_makes_quit_warning_honest() {
+    let d = tmp("nojournal");
+    let proj = d.join("proj");
+    fs::create_dir_all(&proj).unwrap();
+    fs::write(proj.join("a.c"), "a").unwrap();
+    fs::create_dir_all(d.join("state")).unwrap();
+    fs::write(d.join("state/journal"), "not a directory").unwrap();
+    let mut a = App::new(Options {
+        files: vec![proj.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    insert(&mut a, "x");
+    fs::set_permissions(proj.join("a.c"), fs::Permissions::from_mode(0o444)).unwrap();
+    fs::set_permissions(&proj, fs::Permissions::from_mode(0o555)).unwrap();
+    a.request_quit();
+    fs::set_permissions(&proj, fs::Permissions::from_mode(0o755)).unwrap();
+    let Overlay::Message(m) = &a.overlay else { panic!("message expected") };
+    assert!(m.contains("NUR im Speicher"), "got: {m}");
+}
+
+#[test]
+fn failed_restore_keeps_journal() {
+    let d = tmp("restorefail");
+    fs::write(d.join("a.c"), "orig").unwrap();
+    crash_with(&d, "a.c", "QQ");
+    fs::write(d.join("a.c"), "x\0binary").unwrap();
+    let mut b = app_in(&d, &[]);
+    b.resolve_recovery(true);
+    assert_eq!(journals_for(&d.join("state/journal"), &d.join("a.c")).len(), 1);
+}
+
+#[test]
+fn live_journal_of_other_instance_is_not_recovery() {
+    let d = tmp("twoinst");
+    fs::write(d.join("a.c"), "orig").unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    insert(&mut a, "A");
+    let b = app_in(&d, &["a.c"]);
+    assert!(matches!(b.overlay, Overlay::None));
+    assert_eq!(journals_for(&d.join("state/journal"), &d.join("a.c")).len(), 1);
+}
+
+#[test]
+fn find_bar_owns_paste_and_blocks_editing_keys() {
+    let (_, mut a) = file("findpaste", "foo bar");
+    ctrl(&mut a, 'f');
+    a.handle_event(Event::Paste("bar".into()));
+    a.after_event();
+    let Overlay::Find(fs) = &a.overlay else { panic!() };
+    assert_eq!(fs.query.text, "bar");
+    a.clipboard.set("PASTED".into(), false);
+    ctrl(&mut a, 'v');
+    ctrl(&mut a, 'z');
+    ctrl(&mut a, 'd');
+    assert_eq!(text(&a), "foo bar");
+    let Overlay::Find(fs) = &a.overlay else { panic!() };
+    assert_eq!(fs.query.text, "barPASTED");
+}
+
+#[test]
+fn esc_in_conflict_defers_without_overwriting() {
+    let d = tmp("conflict-esc");
+    fs::write(d.join("a.c"), "a").unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    insert(&mut a, "x");
+    fs::write(d.join("a.c"), "external work").unwrap();
+    later(&mut a);
+    assert!(matches!(a.overlay, Overlay::ExternalChange(0)));
+    key(&mut a, KeyCode::Esc, M::NONE);
+    later(&mut a);
+    later(&mut a);
+    assert_eq!(fs::read_to_string(d.join("a.c")).unwrap(), "external work");
+    assert!(a.docs[0].doc.is_dirty());
+    key(&mut a, KeyCode::Char('s'), M::CONTROL);
+    assert!(matches!(a.overlay, Overlay::ExternalChange(0)), "explicit save asks again");
+    key(&mut a, KeyCode::Char('k'), M::NONE);
+    assert_eq!(fs::read_to_string(d.join("a.c")).unwrap(), "xa");
+    key(&mut a, KeyCode::Char('h'), M::ALT | M::SHIFT);
+    let Overlay::History(h) = &a.overlay else { panic!("history expected") };
+    assert!(h.entries.len() >= 2, "overwritten external version is kept in Local History");
+}
+
+#[test]
+fn quit_saves_again_after_earlier_failure() {
+    let d = tmp("quit-retry");
+    let proj = d.join("proj");
+    fs::create_dir_all(&proj).unwrap();
+    fs::write(proj.join("a.c"), "a").unwrap();
+    let mut a = App::new(Options {
+        files: vec![proj.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    insert(&mut a, "x");
+    fs::set_permissions(proj.join("a.c"), fs::Permissions::from_mode(0o444)).unwrap();
+    fs::set_permissions(&proj, fs::Permissions::from_mode(0o555)).unwrap();
+    a.request_quit();
+    ch(&mut a, 'y');
+    fs::set_permissions(&proj, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(proj.join("a.c"), fs::Permissions::from_mode(0o644)).unwrap();
+    a.request_quit();
+    assert!(a.should_exit());
+    assert_eq!(fs::read_to_string(proj.join("a.c")).unwrap(), text(&a));
 }
