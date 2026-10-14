@@ -101,7 +101,7 @@ pub fn initialize_params(root: &Path) -> Value {
     })
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct CompletionItem {
     pub label: String,
     pub detail: String,
