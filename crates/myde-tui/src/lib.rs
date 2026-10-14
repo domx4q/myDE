@@ -1,6 +1,7 @@
 //! myDE terminal UI building blocks (rendering functions, input normalization).
 
 pub mod chrome;
+pub mod console;
 pub mod editor;
 pub mod field;
 pub mod findpath;
