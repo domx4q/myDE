@@ -42,6 +42,7 @@ impl Journal {
         create_private_dir(dir)?;
         let path = journal_path(dir, doc_path);
         let file = OpenOptions::new().create(true).write(true).truncate(true).mode(0o600).open(&path)?;
+        file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
         let mut j = Self { file, path, unsynced: false };
         let mut p = vec![KIND_BASE];
         put_str(&mut p, &doc_path.to_string_lossy());
@@ -245,6 +246,20 @@ mod tests {
         let d = dir("private");
         let j = Journal::create(&d, Path::new("/p/s.c"), "secret").unwrap();
         assert_eq!(fs::metadata(j.path()).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(fs::metadata(&d).unwrap().permissions().mode() & 0o777, 0o700);
+    }
+
+    #[test]
+    fn existing_loose_permissions_are_tightened() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = dir("loose");
+        fs::create_dir_all(&d).unwrap();
+        fs::set_permissions(&d, fs::Permissions::from_mode(0o755)).unwrap();
+        let p = journal_path(&d, Path::new("/p/l.c"));
+        fs::write(&p, "old").unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o644)).unwrap();
+        Journal::create(&d, Path::new("/p/l.c"), "secret").unwrap();
+        assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(fs::metadata(&d).unwrap().permissions().mode() & 0o777, 0o700);
     }
 
