@@ -1719,6 +1719,54 @@ fn inplace_rename_hint_in_status_bar() {
     assert!(lines[5].contains("Enter übernehmen") && lines[5].contains("Esc abbrechen"), "{:?}", lines[5]);
 }
 
+#[test]
+fn inplace_rename_ended_by_an_edit_elsewhere_never_damages_text() {
+    let (_, _, mut a) = inplace_app("inplace-ctrl-y");
+    typ(&mut a, "1x");
+    ctrl(&mut a, 'y');
+    a.after_event();
+    assert_eq!(text(&a), "int f(void) { return 1x; }\n", "the deleted line stays deleted, nothing is inserted");
+    assert!(a.status().unwrap().contains("kein gültiger C-Bezeichner"), "{:?}", a.status());
+    assert!(a.docs[0].rename.is_none());
+}
+
+#[test]
+fn reloading_during_an_inplace_rename_ends_it_without_renaming() {
+    let (d, _, mut a) = inplace_app("inplace-reload");
+    typ(&mut a, "summary");
+    fs::write(d.join("a.c"), "int t;\n").unwrap();
+    a.reload(0);
+    a.after_event();
+    assert_eq!(text(&a), "int t;\n");
+    assert!(a.docs[0].rename.is_none() && a.docs[0].template.is_none());
+    assert_eq!(a.docs.len(), 1, "b.c is not renamed");
+}
+
+#[test]
+fn closing_the_tab_during_an_inplace_rename_finishes_it() {
+    let (d, _, mut a) = inplace_app("inplace-close");
+    typ(&mut a, "sum");
+    a.close_active();
+    assert!(a.docs.iter().all(|x| x.doc.path != d.join("a.c")));
+    assert_eq!(fs::read_to_string(d.join("a.c")).unwrap(), "int sum = 1;\nint f(void) { return sum; }\n");
+    assert_eq!(doc_text(&a, &d.join("b.c")).as_deref(), Some("int g(void) { return sum; }\n"));
+}
+
+#[test]
+fn overlapping_or_crlf_format_replacements_are_handled() {
+    let d = tmp("fmt-overlap-dir");
+    let fmt = fake_format(&d, &xml(&[(0, 5, "a"), (3, 4, "b")]));
+    let (_, mut a) = format_app("fmt-overlap", "int  x=1;", &fmt);
+    key(&mut a, KeyCode::Char('l'), M::CONTROL | M::ALT);
+    assert_eq!(text(&a), "int  x=1;");
+    assert!(a.status().unwrap().contains("passt nicht"), "{:?}", a.status());
+    let d = tmp("fmt-crlf-dir");
+    let fmt = fake_format(&d, &xml(&[(9, 0, "&#13;&#10;")]));
+    let (_, mut a) = format_app("fmt-crlf", "int  x=1;", &fmt);
+    key(&mut a, KeyCode::Char('l'), M::CONTROL | M::ALT);
+    assert_eq!(text(&a), "int  x=1;\n", "documents keep LF inside");
+}
+
 const PRINTF_C: &str = "int main(void) {\n    printf(\"x\");\n}\n";
 
 fn actions_app(name: &str, actions: Value, then: Value) -> (PathBuf, PathBuf, App) {

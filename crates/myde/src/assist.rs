@@ -82,7 +82,12 @@ fn replacement_changes(rope: &myde_core::Rope, repls: Vec<crate::format::Repl>) 
         if rope.char_to_byte(from) != r.offset || rope.char_to_byte(to) != end {
             return None;
         }
-        changes.push(Change { from, to, text: r.text });
+        // Documents keep LF inside; a CRLF style must not put `\r` into the text.
+        changes.push(Change { from, to, text: r.text.replace('\r', "") });
+    }
+    changes.sort_by_key(|c| (c.from, c.to));
+    if changes.windows(2).any(|w| w[0].to > w[1].from) {
+        return None;
     }
     Some(changes)
 }

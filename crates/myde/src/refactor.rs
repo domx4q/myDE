@@ -286,6 +286,15 @@ impl App {
         true
     }
 
+    /// Before a tab closes or the editor quits: renames still being typed are committed.
+    pub fn finish_inplace_renames(&mut self) {
+        for i in 0..self.docs.len() {
+            if self.docs[i].rename.is_some() {
+                self.commit_inplace_rename(i);
+            }
+        }
+    }
+
     /// Shift+F6 during an in-place rename: back to the old name, then the dialog with the typed one.
     fn rename_dialog_from_inplace(&mut self) {
         let Some(dv) = self.active_doc() else { return };
@@ -303,19 +312,24 @@ impl App {
     pub fn commit_inplace_rename(&mut self, i: usize) {
         let Some(dv) = self.docs.get_mut(i) else { return };
         let Some(mut r) = dv.rename.take() else { return };
-        if let Some(s) = dv.template.take() {
+        // Only a live session knows where the places are now; after it ended (an edit elsewhere,
+        // a click) the old name is not put back, the typed one stays in this file.
+        let live = dv.template.take().map(|s| {
             r.places = s.places().to_vec();
             r.name = place_text(dv.doc.rope(), r.places[0]);
             dv.doc.set_sels(Selections::caret(s.end()));
-        }
+        });
         let path = dv.doc.path.clone();
         let name = r.name.clone();
         if name == r.old {
             return;
         }
         let abort = |app: &mut App, r: &InplaceRename, msg: String| {
-            if let Some(dv) = app.docs.iter_mut().find(|d| d.doc.path == path) {
-                restore_old_name(dv, r);
+            match app.docs.iter_mut().find(|d| d.doc.path == path) {
+                Some(dv) if live.is_some() => restore_old_name(dv, r),
+                _ => {
+                    return app.set_error(format!("{msg} – nur in dieser Datei geändert (Ctrl+Z macht es rückgängig)"));
+                }
             }
             app.set_error(msg);
         };
@@ -406,7 +420,7 @@ fn is_c_identifier(name: &str) -> bool {
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-fn place_text(rope: &Rope, (a, b): (usize, usize)) -> String {
+pub(crate) fn place_text(rope: &Rope, (a, b): (usize, usize)) -> String {
     let n = rope.len_chars();
     rope.slice(a.min(n)..b.clamp(a.min(n), n)).to_string()
 }
