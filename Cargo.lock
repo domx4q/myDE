@@ -486,6 +486,7 @@ version = "0.1.0"
 dependencies = [
  "myde-core",
  "myde-keymap",
+ "myde-lsp",
  "myde-tui",
  "ratatui",
  "serde",

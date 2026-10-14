@@ -9,6 +9,7 @@ use std::path::Path;
 pub struct Config {
     pub editor: EditorConfig,
     pub history: HistoryConfig,
+    pub lsp: LspConfig,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -36,6 +37,30 @@ pub struct HistoryConfig {
 impl Default for HistoryConfig {
     fn default() -> Self {
         Self { max_versions: 50, max_mb: 20 }
+    }
+}
+
+/// clang-format style for files without `.clang-format`, close to CLion's defaults.
+const FALLBACK_STYLE: &str = "--fallback-style={BasedOnStyle: LLVM, IndentWidth: 4, TabWidth: 4, UseTab: Never, ColumnLimit: 120, AllowShortFunctionsOnASingleLine: None, AllowShortIfStatementsOnASingleLine: Never}";
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct LspConfig {
+    /// Server command for C files; an empty list disables language features.
+    pub command: Vec<String>,
+}
+
+impl Default for LspConfig {
+    fn default() -> Self {
+        let args = [
+            "clangd",
+            "--header-insertion=never",
+            "--header-insertion-decorators=0",
+            "--function-arg-placeholders=0",
+            "--log=error",
+            FALLBACK_STYLE,
+        ];
+        Self { command: args.map(String::from).to_vec() }
     }
 }
 
@@ -77,5 +102,13 @@ mod tests {
         let (c, e) = Config::load(&d);
         assert_eq!(c, Config::default());
         assert!(e.unwrap().starts_with("config.toml"));
+    }
+
+    #[test]
+    fn lsp_command_default_and_override() {
+        assert_eq!(Config::default().lsp.command[0], "clangd");
+        assert!(Config::default().lsp.command.iter().any(|a| a == "--function-arg-placeholders=0"));
+        let c: Config = toml::from_str("[lsp]\ncommand = []\n").unwrap();
+        assert!(c.lsp.command.is_empty());
     }
 }

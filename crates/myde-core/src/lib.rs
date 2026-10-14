@@ -24,7 +24,7 @@ pub use document::{Document, Edit, ReadOnly};
 pub use lexer::Lang;
 pub use ropey::Rope;
 pub use selection::{Selection, Selections};
-pub use transaction::{Assoc, Change, Transaction};
+pub use transaction::{Assoc, Change, Transaction, map_through};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
