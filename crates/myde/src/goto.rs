@@ -152,6 +152,26 @@ pub fn kind_char(k: SymKind) -> char {
     }
 }
 
+/// `ReformatCode` → `Reformat Code`; `.` and `_` become spaces.
+pub fn action_name(id: &str) -> String {
+    let chars: Vec<char> = id.chars().collect();
+    let mut out = String::new();
+    for (i, &c) in chars.iter().enumerate() {
+        if c == '.' || c == '_' {
+            out.push(' ');
+            continue;
+        }
+        let prev = i.checked_sub(1).map(|j| chars[j]);
+        let next_lower = chars.get(i + 1).is_some_and(|n| n.is_lowercase());
+        let hump = prev.is_some_and(char::is_lowercase) || (prev.is_some_and(char::is_uppercase) && next_lower);
+        if c.is_uppercase() && hump && !out.ends_with(' ') {
+            out.push(' ');
+        }
+        out.push(c);
+    }
+    out
+}
+
 impl App {
     /// Opens the search popup on `tab`.
     pub fn open_goto(&mut self, tab: GotoTab) {
@@ -167,8 +187,31 @@ impl App {
             GotoTab::Files => self.file_items(),
             GotoTab::Types => (self.symbol_items(true), false),
             GotoTab::Symbols => (self.symbol_items(false), false),
+            GotoTab::Actions => (self.action_items(), false),
+            GotoTab::All => {
+                let (mut items, truncated) = self.file_items();
+                items.extend(self.symbol_items(false));
+                items.extend(self.action_items());
+                (items, truncated)
+            }
             _ => (Vec::new(), false),
         }
+    }
+
+    /// Every implemented action with its shortcut, alphabetically.
+    fn action_items(&self) -> Vec<GotoItem> {
+        let mut items: Vec<GotoItem> = crate::actions::IMPLEMENTED
+            .iter()
+            .map(|id| GotoItem {
+                kind: 'A',
+                name: action_name(id),
+                detail: self.keymap.label(id).unwrap_or_default(),
+                key: String::new(),
+                target: Target::Action(id.to_string()),
+            })
+            .collect();
+        items.sort_by(|a, b| a.name.cmp(&b.name));
+        items
     }
 
     /// Project files: recently used first, the rest alphabetically.
@@ -342,5 +385,14 @@ mod tests {
         let st = GotoState::new(GotoTab::Files, items, false);
         assert_eq!((st.shown.len(), st.more), (MAX_SHOWN, true));
         assert!(st.footer().contains("200+ Treffer"));
+    }
+
+    #[test]
+    fn action_names_split_camel_case() {
+        assert_eq!(action_name("ReformatCode"), "Reformat Code");
+        assert_eq!(action_name("LocalHistory.ShowHistory"), "Local History Show History");
+        assert_eq!(action_name("GotoNextError"), "Goto Next Error");
+        assert_eq!(action_name("EditorSelectWord"), "Editor Select Word");
+        assert_eq!(action_name("ShowIntentionActions"), "Show Intention Actions");
     }
 }

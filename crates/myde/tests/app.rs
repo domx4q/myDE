@@ -2194,3 +2194,43 @@ fn goto_symbol_finds_functions_macros_globals_and_unsaved_code() {
     assert_eq!(a.active_doc().unwrap().doc.path, d.join("geo.c"));
     assert_eq!(a.active_doc().unwrap().doc.rope().char_to_line(sel(&a).0), 4);
 }
+
+#[test]
+fn find_action_shows_shortcuts_and_runs_the_action() {
+    let (_, mut a) = project("goto-action");
+    ctrl_shift(&mut a, 'a');
+    assert_eq!(goto_tab(&a), Some(GotoTab::Actions));
+    typ(&mut a, "reformat code");
+    let Overlay::Goto(st) = &a.overlay else { panic!("no popup") };
+    let first = st.current().unwrap();
+    assert_eq!((first.name.as_str(), first.detail.as_str()), ("Reformat Code", "Ctrl+Alt+L"));
+    for _ in 0.."reformat code".len() {
+        key(&mut a, KeyCode::Backspace, M::NONE);
+    }
+    typ(&mut a, "goto line");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(matches!(a.overlay, Overlay::GotoLine(_)), "the action ran after the popup closed");
+}
+
+#[test]
+fn search_everywhere_tabs_and_all() {
+    let (_, mut a) = symbol_project("goto-all");
+    ctrl_shift(&mut a, 'a');
+    key(&mut a, KeyCode::Tab, M::NONE);
+    assert_eq!(goto_tab(&a), Some(GotoTab::All), "Actions → All (wraps)");
+    typ(&mut a, "area");
+    let names = goto_names(&a);
+    assert!(names.contains(&"area".to_string()), "{names:?}");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    assert_eq!(goto_tab(&a), Some(GotoTab::Types));
+    assert!(matches!(&a.overlay, Overlay::Goto(st) if st.field.text == "area"), "the query is kept");
+    key(&mut a, KeyCode::BackTab, M::SHIFT);
+    assert_eq!(goto_tab(&a), Some(GotoTab::All));
+    ctrl_shift(&mut a, 'a');
+    assert_eq!(goto_tab(&a), Some(GotoTab::All), "keys go to the popup, not to the keymap");
+    for _ in 0..4 {
+        key(&mut a, KeyCode::Backspace, M::NONE);
+    }
+    typ(&mut a, "geo.c");
+    assert_eq!(goto_names(&a)[0], "geo.c", "files are in All too");
+}
