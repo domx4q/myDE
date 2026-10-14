@@ -430,7 +430,9 @@ pub fn decode_semantic_tokens(v: &Value) -> Vec<SemToken> {
         .map(|a| a.iter().map(|x| x.as_u64().unwrap_or(0) as u32).collect())
         .unwrap_or_default();
     let (mut line, mut start) = (0u32, 0u32);
-    data.chunks_exact(5)
+    data.as_chunks::<5>()
+        .0
+        .iter()
         .map(|c| {
             if c[0] > 0 {
                 line += c[0];
