@@ -59,8 +59,8 @@ pub fn render(rope: &Rope, sels: &Selections) -> String {
     }
     out
 }
-use crate::document::{Document, Edit};
 use crate::Settings;
+use crate::document::{Document, Edit};
 use std::path::PathBuf;
 
 pub fn doc(marked: &str) -> Document {

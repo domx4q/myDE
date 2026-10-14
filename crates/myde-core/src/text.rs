@@ -30,10 +30,7 @@ pub fn line_string(rope: &Rope, line: usize) -> String {
 }
 
 pub fn indent_of(rope: &Rope, line: usize) -> String {
-    rope.slice(line_start(rope, line)..line_end(rope, line))
-        .chars()
-        .take_while(|c| *c == ' ' || *c == '\t')
-        .collect()
+    rope.slice(line_start(rope, line)..line_end(rope, line)).chars().take_while(|c| *c == ' ' || *c == '\t').collect()
 }
 
 pub fn first_non_ws(rope: &Rope, line: usize) -> usize {

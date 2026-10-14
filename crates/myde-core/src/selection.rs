@@ -149,7 +149,10 @@ mod tests {
 
     #[test]
     fn normalize_merges_overlaps_and_duplicate_carets() {
-        let s = Selections::new(vec![Selection::new(0, 3), Selection::new(2, 5), Selection::caret(7), Selection::caret(7)], 3);
+        let s = Selections::new(
+            vec![Selection::new(0, 3), Selection::new(2, 5), Selection::caret(7), Selection::caret(7)],
+            3,
+        );
         assert_eq!(s.ranges(), &[Selection::new(0, 5), Selection::caret(7)]);
         assert_eq!(s.primary_index(), 1);
     }

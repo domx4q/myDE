@@ -1,10 +1,10 @@
 //! Multi-caret commands.
 
+use crate::Settings;
 use crate::document::Document;
 use crate::edit::selected_lines;
 use crate::selection::{Selection, Selections};
 use crate::text::{last_line, line_end, pos_at_col, visual_col, word_at};
-use crate::Settings;
 
 pub fn clone_caret(doc: &Document, st: &Settings, above: bool) -> Option<Selections> {
     let rope = doc.rope();

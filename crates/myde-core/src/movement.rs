@@ -1,9 +1,12 @@
 //! Caret movement commands (JetBrains semantics).
 
+use crate::Settings;
 use crate::document::Document;
 use crate::selection::{Selection, Selections};
-use crate::text::{first_non_ws, is_word_char, last_line, line_end as text_line_end, line_start as text_line_start, pos_at_col, visual_col};
-use crate::Settings;
+use crate::text::{
+    first_non_ws, is_word_char, last_line, line_end as text_line_end, line_start as text_line_start, pos_at_col,
+    visual_col,
+};
 use ropey::Rope;
 
 pub(crate) fn put(sel: Selection, head: usize, extend: bool) -> Selection {
