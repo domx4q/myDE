@@ -6,7 +6,10 @@ use crate::lsp::Pending;
 use myde_core::lexer::Tok;
 use myde_core::text::{is_word_char, line_start};
 use myde_core::{Change, Edit, Selections, Transaction};
-use myde_lsp::protocol::{CompletionItem, from_lsp, parse_completion, path_to_uri, pos_json, strip_snippet, to_lsp};
+use myde_lsp::protocol::{
+    CompletionItem, Signature, from_lsp, parse_completion, parse_signature_help, path_to_uri, pos_json, strip_snippet,
+    to_lsp,
+};
 use myde_lsp::serde_json::{Value, json};
 use std::path::PathBuf;
 
@@ -67,6 +70,13 @@ pub fn filter(items: &[CompletionItem], prefix: &str) -> Vec<usize> {
         .collect();
     scored.sort();
     scored.into_iter().take(200).map(|x| x.2).collect()
+}
+
+pub struct SignatureState {
+    pub doc: PathBuf,
+    pub line: usize,
+    pub sig: Option<Signature>,
+    pub waiting: Option<u64>,
 }
 
 impl App {
@@ -199,10 +209,38 @@ impl App {
         } else {
             self.completion = None;
         }
+        if c == '(' || c == ',' {
+            self.request_signature();
+        } else if c == ')' {
+            self.signature = None;
+        }
     }
 
-    /// Placeholder until Task 8.
-    pub fn request_signature(&mut self) {}
+    pub fn request_signature(&mut self) {
+        let Some(dv) = self.active_doc() else { return };
+        let doc = dv.doc.path.clone();
+        let head = dv.doc.sels().primary().head;
+        let line = dv.doc.rope().char_to_line(head);
+        let pos = to_lsp(dv.doc.rope(), head);
+        self.lsp.sync(&self.docs);
+        let params = json!({"textDocument": {"uri": path_to_uri(&doc)}, "position": pos_json(pos)});
+        if let Some(id) = self.lsp.request("textDocument/signatureHelp", params, Pending::Signature) {
+            let sig = self.signature.take().filter(|s| s.doc == doc && s.line == line).and_then(|s| s.sig);
+            self.signature = Some(SignatureState { doc, line, sig, waiting: Some(id) });
+        }
+    }
+
+    pub(crate) fn on_signature(&mut self, id: u64, result: Value) {
+        let Some(s) = &mut self.signature else { return };
+        if s.waiting != Some(id) {
+            return;
+        }
+        s.waiting = None;
+        s.sig = parse_signature_help(&result);
+        if s.sig.is_none() {
+            self.signature = None;
+        }
+    }
 }
 
 #[cfg(test)]

@@ -54,12 +54,12 @@ fn tools(copy: bool) -> Vec<(&'static str, &'static [&'static str])> {
     v
 }
 
-fn wait(child: &mut Child) -> bool {
+pub(crate) fn wait_with_timeout(child: &mut Child, timeout: Duration) -> bool {
     let start = Instant::now();
     loop {
         match child.try_wait() {
             Ok(Some(s)) => return s.success(),
-            Ok(None) if start.elapsed() < TIMEOUT => std::thread::sleep(Duration::from_millis(5)),
+            Ok(None) if start.elapsed() < timeout => std::thread::sleep(Duration::from_millis(5)),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -77,7 +77,7 @@ fn system_set(text: &str) {
         if let Some(mut stdin) = child.stdin.take() {
             let _ = stdin.write_all(text.as_bytes());
         }
-        if wait(&mut child) {
+        if wait_with_timeout(&mut child, TIMEOUT) {
             return;
         }
     }
@@ -98,7 +98,7 @@ fn system_get() -> Option<String> {
             let _ = stdout.read_to_string(&mut s);
             s
         });
-        if wait(&mut child) {
+        if wait_with_timeout(&mut child, TIMEOUT) {
             return reader.join().ok();
         }
     }

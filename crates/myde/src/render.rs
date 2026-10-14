@@ -13,6 +13,10 @@ use ratatui::style::Style;
 
 impl App {
     pub fn render(&mut self, f: &mut Frame) {
+        let caret_line = self.active_doc().map(|d| d.doc.rope().char_to_line(d.doc.sels().primary().head));
+        if self.signature.as_ref().is_some_and(|s| Some(s.line) != caret_line) {
+            self.signature = None;
+        }
         if self.find_is_stale() {
             self.refresh_find(false);
         }
@@ -89,6 +93,11 @@ impl App {
                     .map(|it| LookupRow { kind: kind_char(it.kind), label: &it.label, detail: &it.detail })
                     .collect();
                 popups::render_lookup(buf, body, pos, &rows, c.selected, &self.theme);
+            }
+            if let (Some(s), Some(pos)) = (&self.signature, cursor)
+                && let Some(sig) = &s.sig
+            {
+                popups::render_signature(buf, body, pos, &sig.label, sig.active, &self.theme);
             }
             if let (Overlay::Find(fs), true) = (&self.overlay, find_h > 0) {
                 let fb = FindBar {
@@ -167,6 +176,10 @@ impl App {
                         help: " ↑↓ Version · Enter wiederherstellen · Esc schließen   (- aktuell, + Version)",
                     };
                     overlays::render_list_dialog(buf, area, &d, &self.theme);
+                    cursor = None;
+                }
+                Overlay::Doc(d) => {
+                    popups::render_doc(buf, area, &d.title, &d.lines, d.scroll, &self.theme);
                     cursor = None;
                 }
                 Overlay::None | Overlay::Find(_) => {}
