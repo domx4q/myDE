@@ -76,6 +76,8 @@ impl App {
         if let Some(p) = &mut self.problems {
             p.focused = false;
         }
+        self.term.focused = false;
+        self.run.focused = false;
         self.refresh_tree();
     }
 
