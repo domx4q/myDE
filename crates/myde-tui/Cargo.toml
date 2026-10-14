@@ -1,0 +1,10 @@
+[package]
+name = "myde-tui"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+myde-core.workspace = true
+myde-keymap.workspace = true
+ratatui.workspace = true
+unicode-width.workspace = true
