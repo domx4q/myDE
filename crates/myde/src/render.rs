@@ -10,9 +10,11 @@ use myde_tui::goto::{GotoView, render_goto};
 use myde_tui::overlays::{self, FindBar, ListDialog};
 use myde_tui::popups::{self, LookupRow, kind_char};
 use myde_tui::toolwin::{self, ProblemRow};
+use myde_tui::tree::{TreeRow, TreeView, render_tree};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
+use std::path::Path;
 
 const TEMPLATE_HINT: &str = "Vorlage: Tab nächstes Feld · Shift+Tab zurück · Esc fertig";
 const RENAME_HINT: &str = "Umbenennen: Enter übernehmen · Esc abbrechen · Shift+F6 Dialog";
@@ -40,9 +42,12 @@ impl App {
         let mut goto_rows = None;
         {
             let buf = f.buffer_mut();
-            let tabs = Rect::new(area.x, area.y, area.width, 1);
+            let tw = if self.tree.open && area.width >= 20 { 30.min(area.width / 3) } else { 0 };
+            let tree_area = Rect::new(area.x, area.y, tw, area.height - 1);
+            let main = Rect::new(area.x + tw, area.y, area.width - tw, area.height);
+            let tabs = Rect::new(main.x, main.y, main.width, 1);
             let status = Rect::new(area.x, area.bottom() - 1, area.width, 1);
-            let body_full = Rect::new(area.x, area.y + 1, area.width, area.height - 2);
+            let body_full = Rect::new(main.x, main.y + 1, main.width, main.height - 2);
             let find_h = match &self.overlay {
                 Overlay::Find(fs) if fs.replace.is_some() => 2,
                 Overlay::Find(_) => 1,
@@ -101,6 +106,41 @@ impl App {
                     "Keine Datei geöffnet.\n\nStart: myde <datei.c>\nBeenden: Ctrl+F4 oder Ctrl+Shift+Q",
                     &self.theme,
                 );
+            }
+
+            self.layout.tree = tree_area;
+            if tw > 0 {
+                let active = self
+                    .active_doc()
+                    .and_then(|d| d.doc.path.strip_prefix(&self.root).ok().map(Path::to_path_buf))
+                    .and_then(|r| self.tree.tree.index_of(&r));
+                let rows: Vec<TreeRow> = self
+                    .tree
+                    .tree
+                    .rows
+                    .iter()
+                    .map(|e| TreeRow {
+                        depth: e.depth,
+                        name: &e.name,
+                        dir: e.dir,
+                        expanded: e.expanded,
+                        dimmed: e.dimmed,
+                    })
+                    .collect();
+                let v = TreeView {
+                    rows: &rows,
+                    selected: self.tree.selected,
+                    focused: self.tree.focused,
+                    active,
+                    speed: &self.tree.speed,
+                    first: self.tree.first,
+                };
+                let first = render_tree(buf, tree_area, &v, &self.theme);
+                drop(rows);
+                self.tree.first = first;
+                if self.tree.focused {
+                    cursor = None;
+                }
             }
 
             if let (Some(c), Some(pos), Overlay::None | Overlay::Find(_)) = (&self.completion, cursor, &self.overlay) {

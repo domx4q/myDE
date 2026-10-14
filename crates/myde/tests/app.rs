@@ -2548,3 +2548,150 @@ fn find_prefills_the_selection_selected() {
     let Overlay::Find(fs) = &a.overlay else { panic!() };
     assert_eq!((fs.query.text.as_str(), fs.query.selected), ("x", true), "last query, selected");
 }
+
+// ---- M3b: project tree ----
+
+fn alt(a: &mut App, c: char) {
+    key(a, KeyCode::Char(c), M::ALT);
+}
+
+fn tree_sel(a: &App) -> String {
+    a.tree.tree.rows[a.tree.selected].rel.display().to_string()
+}
+
+fn select_tree(a: &mut App, rel: &str) {
+    a.tree.tree.reveal(Path::new(rel));
+    a.tree.selected = a.tree.tree.index_of(Path::new(rel)).unwrap();
+}
+
+#[test]
+fn alt1_opens_focuses_and_closes_the_tree() {
+    let (_, mut a) = project("tree-alt1");
+    assert!(!a.tree.open, "started with a file: closed");
+    alt(&mut a, '1');
+    assert!(a.tree.open && a.tree.focused);
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(a.tree.open && !a.tree.focused);
+    alt(&mut a, '1');
+    assert!(a.tree.focused);
+    alt(&mut a, '1');
+    assert!(!a.tree.open);
+    let d = tmp("tree-dir");
+    no_lsp(&d);
+    let b = App::new(Options {
+        files: vec![d.clone()],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    assert!(b.tree.open, "started with a folder: open");
+}
+
+#[test]
+fn tree_keys_expand_open_and_never_edit() {
+    let (d, mut a) = project("tree-keys");
+    alt(&mut a, '1');
+    select_tree(&mut a, "src");
+    a.tree.tree.set_expanded(Path::new("src"), false);
+    key(&mut a, KeyCode::Right, M::NONE);
+    assert!(a.tree.tree.rows[a.tree.selected].expanded);
+    key(&mut a, KeyCode::Right, M::NONE);
+    assert_eq!(tree_sel(&a), "src/fmc_old.txt");
+    key(&mut a, KeyCode::Left, M::NONE);
+    assert_eq!(tree_sel(&a), "src");
+    key(&mut a, KeyCode::Left, M::NONE);
+    assert!(!a.tree.tree.rows[a.tree.selected].expanded);
+    ch(&mut a, 'x');
+    ctrl(&mut a, 'd');
+    assert_eq!(text(&a), MAIN_C, "typing in the tree never edits the file");
+    select_tree(&mut a, "src/free_my_cache.c");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(a.docs[a.active].doc.path, d.join("src/free_my_cache.c"));
+    assert!(!a.tree.focused, "Enter on a file moves the focus to the editor");
+}
+
+#[test]
+fn speed_search_jumps_and_esc_twice_leaves() {
+    let (_, mut a) = project("tree-speed");
+    alt(&mut a, '1');
+    select_tree(&mut a, "src/fmc_old.txt");
+    a.tree.selected = 0;
+    typ(&mut a, "free");
+    assert_eq!(tree_sel(&a), "src/free_my_cache.c");
+    assert_eq!(a.tree.speed, "free");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(a.tree.speed.is_empty() && a.tree.focused);
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(!a.tree.focused);
+}
+
+#[test]
+fn select_in_reveals_the_current_file() {
+    let (d, mut a) = project("tree-selectin");
+    a.open(&d.join("src/free_my_cache.c"));
+    key(&mut a, KeyCode::F(1), M::ALT);
+    assert!(a.tree.open && a.tree.focused);
+    assert_eq!(tree_sel(&a), "src/free_my_cache.c");
+}
+
+#[test]
+fn tree_mouse_click_double_click_wheel_and_layout() {
+    let (d, mut a) = project("tree-mouse");
+    alt(&mut a, '1');
+    let mut term = Terminal::new(TestBackend::new(90, 12)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    let lines = myde_tui::buffer_lines(term.backend().buffer());
+    assert!(lines[2].contains("▸ src") || lines.iter().any(|l| l.contains("▸ src")), "{lines:?}");
+    assert!(
+        lines.iter().any(|l| l.contains("│ 1 int main")) || lines.iter().any(|l| l.contains("1 int main")),
+        "{lines:?}"
+    );
+    let t = a.layout_tree();
+    assert!(t.width == 30 && t.x == 0, "{t:?}");
+    let row = lines.iter().position(|l| l.contains("▸ src")).unwrap() as u16;
+    let click = |a: &mut App, col: u16, row: u16| {
+        a.handle_event(Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: col,
+            row,
+            modifiers: M::NONE,
+        }));
+        a.after_event();
+    };
+    click(&mut a, 3, row); // marker column: toggles
+    assert!(a.tree.tree.rows[a.tree.selected].expanded);
+    term.draw(|f| a.render(f)).unwrap();
+    let lines = myde_tui::buffer_lines(term.backend().buffer());
+    let frow = lines.iter().position(|l| l.contains("free_my_cache.c")).unwrap() as u16;
+    click(&mut a, 10, frow);
+    click(&mut a, 10, frow);
+    assert_eq!(a.docs[a.active].doc.path, d.join("src/free_my_cache.c"), "double click opens");
+    let before = a.tree.selected;
+    wheel(&mut a, false, 5, 3);
+    assert_eq!(a.tree.selected, before - 1);
+}
+
+#[test]
+fn tree_refreshes_every_two_seconds_while_open() {
+    let (d, mut a) = project("tree-refresh");
+    alt(&mut a, '1');
+    fs::write(d.join("neu.c"), "").unwrap();
+    assert!(a.tree.tree.index_of(Path::new("neu.c")).is_none());
+    a.tick(Instant::now() + Duration::from_secs(3));
+    assert!(a.tree.tree.index_of(Path::new("neu.c")).is_some());
+}
+
+#[test]
+fn tree_survives_unreadable_and_vanished_entries() {
+    let (d, mut a) = project("tree-robust");
+    fs::create_dir_all(d.join("locked")).unwrap();
+    fs::set_permissions(d.join("locked"), fs::Permissions::from_mode(0o000)).unwrap();
+    alt(&mut a, '1');
+    select_tree(&mut a, "locked");
+    key(&mut a, KeyCode::Right, M::NONE);
+    fs::set_permissions(d.join("locked"), fs::Permissions::from_mode(0o755)).unwrap();
+    select_tree(&mut a, "src/fmc_old.txt");
+    fs::remove_file(d.join("src/fmc_old.txt")).unwrap();
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(a.status().unwrap_or("").contains("gibt es nicht mehr"), "{:?}", a.status());
+}

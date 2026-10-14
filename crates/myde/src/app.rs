@@ -36,6 +36,8 @@ pub(crate) struct Layout {
     pub goto_rows: Option<(Rect, usize)>,
     /// Problems panel (mouse wheel under the pointer).
     pub problems: Rect,
+    /// Project tree panel.
+    pub tree: Rect,
 }
 
 #[derive(Default)]
@@ -80,6 +82,8 @@ pub struct App {
     pub completion: Option<crate::completion::CompletionState>,
     pub signature: Option<crate::completion::SignatureState>,
     pub problems: Option<crate::overlay::ProblemsState>,
+    /// Project tree tool window (Alt+1).
+    pub tree: crate::overlay::TreeState,
     /// Document versions when a server command (code action) was sent; its edits must match them.
     pub(crate) command_versions: Option<Vec<(PathBuf, u64)>>,
     pub(crate) back: Vec<(PathBuf, usize)>,
@@ -122,6 +126,7 @@ impl App {
             config.history.max_mb.saturating_mul(1024 * 1024),
         );
         let now = Instant::now();
+        let tree_open = opts.files.is_empty() || opts.files.iter().any(|f| f.is_dir());
         let recent_file = opts.state_dir.join("recent").join(format!("{}.txt", hash_path(&root)));
         let mut app = App {
             docs: Vec::new(),
@@ -145,6 +150,16 @@ impl App {
             completion: None,
             signature: None,
             problems: None,
+            tree: crate::overlay::TreeState {
+                tree: myde_core::tree::FileTree::new(root.clone()),
+                open: tree_open,
+                focused: false,
+                selected: 0,
+                speed: String::new(),
+                first: 0,
+                refreshed: now,
+                last_click: None,
+            },
             command_versions: None,
             back: Vec::new(),
             forward: Vec::new(),
@@ -422,6 +437,7 @@ impl App {
             self.last_stamp_check = now;
             self.check_external();
         }
+        self.tick_tree(now);
     }
 
     fn check_external(&mut self) {
