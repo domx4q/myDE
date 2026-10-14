@@ -3,6 +3,7 @@
 use crate::clipboard::Clipboard;
 use crate::config::Config;
 use crate::docview::DocView;
+use crate::lsp::Lsp;
 use crate::overlay::{HistoryState, Overlay, RecoveryState};
 use myde_core::diff::diff_lines;
 use myde_core::journal::{self, Journal};
@@ -61,6 +62,7 @@ pub struct App {
     pub(crate) last_stamp_check: Instant,
     pub(crate) layout: Layout,
     pub(crate) mouse: Mouse,
+    pub lsp: Lsp,
 }
 
 pub fn now_ms() -> u64 {
@@ -91,6 +93,7 @@ impl App {
             Some(f) => project_root(f),
             None => std::env::current_dir().unwrap_or_default(),
         };
+        let lsp = Lsp::new(config.lsp.command.clone(), root.clone());
         let history = LocalHistory::new(
             opts.state_dir.join("history").join(hash_path(&root)),
             config.history.max_versions,
@@ -114,6 +117,7 @@ impl App {
             status: None,
             journal_dir: opts.state_dir.join("journal"),
             history,
+            lsp,
             quit: false,
             quit_armed: false,
             last_sync: now,
@@ -127,6 +131,7 @@ impl App {
         if let Some(e) = cfg_err.or(km_err) {
             app.set_error(e);
         }
+        app.lsp.ensure_started(&app.docs);
         app.check_recovery();
         app
     }
@@ -145,6 +150,7 @@ impl App {
                     self.set_status(format!("{}: {r}", path.display()));
                 }
                 self.docs.push(DocView::new(doc));
+                self.lsp.ensure_started(&self.docs);
                 self.activate(self.docs.len() - 1);
             }
             Err(e) => self.set_error(format!("{}: {e}", path.display())),
@@ -309,9 +315,12 @@ impl App {
         if let Some(e) = errors.pop() {
             self.set_error(format!("Journal: {e}"));
         }
+        self.lsp.sync(&self.docs);
     }
 
     pub fn tick(&mut self, now: Instant) {
+        self.lsp.tick(now);
+        self.lsp.ensure_started(&self.docs);
         let idle = Duration::from_millis(self.config.editor.autosave_idle_ms);
         for i in 0..self.docs.len() {
             let due = self.docs[i].last_edit.is_some_and(|t| now.saturating_duration_since(t) >= idle);

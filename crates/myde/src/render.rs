@@ -104,6 +104,7 @@ impl App {
                 position: position.map(|p| (p.0, p.1)),
                 line_ending: position.map_or("", |p| p.2),
                 read_only: position.is_some_and(|p| p.3),
+                lsp: self.lsp.label(),
             };
             chrome::render_status(buf, status, &info, &self.theme);
 

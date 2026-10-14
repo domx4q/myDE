@@ -2,11 +2,13 @@
 
 pub mod actions;
 pub mod app;
+pub mod assist;
 pub mod clipboard;
 pub mod config;
 pub mod dialogs;
 pub mod docview;
 pub mod events;
+pub mod lsp;
 pub mod overlay;
 pub mod render;
 pub mod runtime;
