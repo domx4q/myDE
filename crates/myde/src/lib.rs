@@ -13,3 +13,4 @@ pub mod lsp;
 pub mod overlay;
 pub mod render;
 pub mod runtime;
+pub mod templates;
