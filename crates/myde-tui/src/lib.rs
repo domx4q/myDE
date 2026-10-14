@@ -1,1 +1,17 @@
-//! myDE terminal UI building blocks.
+//! myDE terminal UI building blocks (rendering functions, input normalization).
+
+pub mod chrome;
+pub mod editor;
+pub mod field;
+pub mod input;
+pub mod overlays;
+pub mod theme;
+pub mod view;
+
+use ratatui::buffer::Buffer;
+
+/// Buffer content as one string per row (symbols only).
+pub fn buffer_lines(buf: &Buffer) -> Vec<String> {
+    let a = buf.area;
+    (a.y..a.bottom()).map(|y| (a.x..a.right()).map(|x| buf[(x, y)].symbol()).collect()).collect()
+}

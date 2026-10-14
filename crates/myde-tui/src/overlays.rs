@@ -1,0 +1,219 @@
+//! Find bar, prompts, message boxes and list dialogs with diff preview.
+
+use crate::field::TextField;
+use crate::theme::Theme;
+use myde_core::diff::{DiffLine, Tag};
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
+
+pub struct FindBar<'a> {
+    pub query: &'a TextField,
+    pub replace: Option<&'a TextField>,
+    pub focus_replace: bool,
+    pub case_sensitive: bool,
+    pub whole_words: bool,
+    pub regex: bool,
+    pub current: Option<usize>,
+    pub total: usize,
+    pub error: Option<&'a str>,
+}
+
+fn dialog(theme: &Theme) -> Style {
+    Style::default().bg(theme.dialog_bg).fg(theme.fg)
+}
+
+/// Draws `label` + field text; returns the cursor x position.
+fn field(buf: &mut Buffer, x: u16, y: u16, w: u16, label: &str, f: &TextField, style: Style) -> u16 {
+    buf.set_stringn(x, y, label, w as usize, style);
+    let lw = label.chars().count() as u16;
+    buf.set_stringn(x + lw, y, &f.text, w.saturating_sub(lw) as usize, style.add_modifier(Modifier::BOLD));
+    x + lw + (f.cursor as u16).min(w.saturating_sub(lw + 1))
+}
+
+pub fn render_find_bar(buf: &mut Buffer, area: Rect, fb: &FindBar, theme: &Theme) -> (u16, u16) {
+    let style = dialog(theme);
+    buf.set_style(area, style);
+    let flag = |on: bool, label: &str| {
+        (
+            label.to_string(),
+            if on { Style::default().bg(theme.selection).fg(theme.fg) } else { style.fg(theme.gutter_fg) },
+        )
+    };
+    let status = match (fb.error, fb.total) {
+        (Some(e), _) => e.lines().next().unwrap_or("").to_string(),
+        (None, 0) => "0 Treffer".into(),
+        (None, n) => format!("{}/{n}", fb.current.map_or(0, |c| c + 1)),
+    };
+    let right = [
+        flag(fb.case_sensitive, " Aa "),
+        flag(fb.whole_words, " W "),
+        flag(fb.regex, " .* "),
+        (format!("  {status} "), if fb.error.is_some() { style.fg(theme.error) } else { style }),
+    ];
+    let rw: u16 = right.iter().map(|r| r.0.chars().count() as u16).sum();
+    let fw = area.width.saturating_sub(rw + 1);
+    let mut cursor = (field(buf, area.x, area.y, fw, " Suchen:   ", fb.query, style), area.y);
+    let mut x = area.right().saturating_sub(rw);
+    for (t, s) in &right {
+        buf.set_stringn(x, area.y, t, area.right().saturating_sub(x) as usize, *s);
+        x += t.chars().count() as u16;
+    }
+    if let (Some(r), true) = (fb.replace, area.height > 1) {
+        let rx = field(buf, area.x, area.y + 1, fw, " Ersetzen: ", r, style);
+        let help = " Alt+P ersetzen · Alt+A alle ";
+        let hx = area.right().saturating_sub(help.chars().count() as u16);
+        buf.set_stringn(hx, area.y + 1, help, area.right().saturating_sub(hx) as usize, style.fg(theme.gutter_fg));
+        if fb.focus_replace {
+            cursor = (rx, area.y + 1);
+        }
+    }
+    cursor
+}
+
+pub fn centered(area: Rect, w: u16, h: u16) -> Rect {
+    let (w, h) = (w.min(area.width), h.min(area.height));
+    Rect::new(area.x + (area.width - w) / 2, area.y + (area.height - h) / 2, w, h)
+}
+
+/// Draws a bordered box with title; returns the inner area.
+fn draw_box(buf: &mut Buffer, r: Rect, title: &str, theme: &Theme) -> Rect {
+    let style = dialog(theme);
+    buf.set_style(r, style);
+    if r.width < 2 || r.height < 2 {
+        return Rect::new(r.x, r.y, 0, 0);
+    }
+    let border = style.fg(theme.dialog_border);
+    for x in r.x..r.right() {
+        buf.set_string(x, r.y, "─", border);
+        buf.set_string(x, r.bottom() - 1, "─", border);
+    }
+    for y in r.y..r.bottom() {
+        buf.set_string(r.x, y, "│", border);
+        buf.set_string(r.right() - 1, y, "│", border);
+    }
+    buf.set_string(r.x, r.y, "┌", border);
+    buf.set_string(r.right() - 1, r.y, "┐", border);
+    buf.set_string(r.x, r.bottom() - 1, "└", border);
+    buf.set_string(r.right() - 1, r.bottom() - 1, "┘", border);
+    if r.width > 4 {
+        buf.set_stringn(r.x + 2, r.y, format!(" {title} "), (r.width - 4) as usize, style.add_modifier(Modifier::BOLD));
+    }
+    Rect::new(r.x + 1, r.y + 1, r.width - 2, r.height - 2)
+}
+
+pub fn render_prompt(
+    buf: &mut Buffer,
+    area: Rect,
+    title: &str,
+    label: &str,
+    f: &TextField,
+    theme: &Theme,
+) -> (u16, u16) {
+    let inner = draw_box(buf, centered(area, 50, 3), title, theme);
+    if inner.width == 0 || inner.height == 0 {
+        return (area.x, area.y);
+    }
+    (field(buf, inner.x, inner.y, inner.width, label, f, dialog(theme)), inner.y)
+}
+
+pub fn render_message(buf: &mut Buffer, area: Rect, title: &str, text: &str, theme: &Theme) {
+    let lines: Vec<&str> = text.lines().collect();
+    let w = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0).max(title.chars().count() + 4) as u16 + 4;
+    let inner = draw_box(buf, centered(area, w, lines.len() as u16 + 2), title, theme);
+    for (i, l) in lines.iter().enumerate().take(inner.height as usize) {
+        buf.set_stringn(inner.x + 1, inner.y + i as u16, l, inner.width.saturating_sub(1) as usize, dialog(theme));
+    }
+}
+
+pub struct ListDialog<'a> {
+    pub title: &'a str,
+    pub items: &'a [String],
+    pub selected: usize,
+    pub diff: &'a [DiffLine],
+    pub help: &'a str,
+}
+
+pub fn render_list_dialog(buf: &mut Buffer, area: Rect, d: &ListDialog, theme: &Theme) {
+    let r = centered(area, area.width * 9 / 10, area.height * 8 / 10);
+    let inner = draw_box(buf, r, d.title, theme);
+    if inner.height < 2 || inner.width < 10 {
+        return;
+    }
+    let style = dialog(theme);
+    let list_w = (inner.width / 3).max(10);
+    let body_h = (inner.height - 1) as usize;
+    let first = d.selected.saturating_sub(body_h - 1);
+    for (row, (i, item)) in d.items.iter().enumerate().skip(first).take(body_h).enumerate() {
+        let s = if i == d.selected { Style::default().bg(theme.selection).fg(theme.fg) } else { style };
+        buf.set_stringn(inner.x, inner.y + row as u16, format!(" {item:<w$}", w = list_w as usize), list_w as usize, s);
+    }
+    let dx = inner.x + list_w + 1;
+    let dw = inner.right().saturating_sub(dx) as usize;
+    let start = d.diff.iter().position(|l| l.tag != Tag::Equal).unwrap_or(0).saturating_sub(3);
+    for (row, l) in d.diff.iter().skip(start).take(body_h).enumerate() {
+        let (prefix, bg) = match l.tag {
+            Tag::Insert => ("+ ", theme.diff_insert),
+            Tag::Delete => ("- ", theme.diff_delete),
+            Tag::Equal => ("  ", theme.dialog_bg),
+        };
+        let text = format!("{prefix}{}", l.text.replace('\t', "    "));
+        buf.set_stringn(dx, inner.y + row as u16, text, dw, Style::default().bg(bg).fg(theme.fg));
+    }
+    buf.set_stringn(inner.x, inner.bottom() - 1, d.help, inner.width as usize, style.fg(theme.gutter_fg));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::buffer_lines;
+    use myde_core::diff::diff_lines;
+
+    #[test]
+    fn find_bar_content_and_cursor() {
+        let area = Rect::new(0, 0, 60, 2);
+        let mut buf = Buffer::empty(Rect::new(0, 0, 60, 2));
+        let q = TextField::new("foo");
+        let r = TextField::new("");
+        let fb = FindBar {
+            query: &q,
+            replace: Some(&r),
+            focus_replace: false,
+            case_sensitive: true,
+            whole_words: false,
+            regex: false,
+            current: Some(0),
+            total: 2,
+            error: None,
+        };
+        let cur = render_find_bar(&mut buf, area, &fb, &Theme::darcula());
+        let lines = buffer_lines(&buf);
+        assert!(lines[0].contains("Suchen:   foo"));
+        assert!(lines[0].contains("1/2"));
+        assert!(lines[1].contains("Ersetzen:"));
+        assert_eq!(cur, (14, 0));
+    }
+
+    #[test]
+    fn dialogs_render_in_tiny_and_large_areas() {
+        let diff = diff_lines("a\nb", "a\nc");
+        let items = vec!["/x/a.c".to_string(), "/x/b.c".to_string()];
+        for (w, h) in [(5, 3), (100, 30)] {
+            let area = Rect::new(0, 0, w, h);
+            let mut buf = Buffer::empty(Rect::new(0, 0, w, h));
+            let d = ListDialog { title: "T", items: &items, selected: 1, diff: &diff, help: "Esc" };
+            render_list_dialog(&mut buf, area, &d, &Theme::darcula());
+            render_message(&mut buf, area, "M", "Zeile 1\nZeile 2", &Theme::darcula());
+            render_prompt(&mut buf, area, "P", "Zeile: ", &TextField::new("12"), &Theme::darcula());
+        }
+        let area = Rect::new(0, 0, 100, 30);
+        let mut buf = Buffer::empty(Rect::new(0, 0, 100, 30));
+        let d = ListDialog { title: "Wiederherstellen", items: &items, selected: 1, diff: &diff, help: "Esc" };
+        render_list_dialog(&mut buf, area, &d, &Theme::darcula());
+        let text = buffer_lines(&buf).join("\n");
+        assert!(text.contains("Wiederherstellen"));
+        assert!(text.contains("/x/b.c"));
+        assert!(text.contains("- b"));
+        assert!(text.contains("+ c"));
+    }
+}
