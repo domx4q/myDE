@@ -53,6 +53,7 @@ pub enum Overlay {
     Pick(PickState),
     Rename(RenameState),
     Goto(crate::goto::GotoState),
+    FileOp(FileOpState),
 }
 
 pub enum PickKind {
@@ -92,4 +93,17 @@ pub struct TreeState {
     pub first: usize,
     pub refreshed: std::time::Instant,
     pub last_click: Option<(std::time::Instant, usize)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FileOpKind {
+    New,
+    Rename(PathBuf),
+    Copy(PathBuf),
+    Move(PathBuf),
+}
+
+pub struct FileOpState {
+    pub kind: FileOpKind,
+    pub field: TextField,
 }

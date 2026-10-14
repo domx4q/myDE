@@ -69,6 +69,11 @@ impl App {
                     actions::edit_op(self, |d, _| Some(edit::insert_text(d, &text)));
                 }
                 Overlay::Find(_) => self.paste_into_find(&text),
+                Overlay::FileOp(ref mut st) => {
+                    for c in text.lines().next().unwrap_or("").chars() {
+                        st.field.apply(myde_tui::field::FieldKey::Char(c));
+                    }
+                }
                 // Modal dialogs ignore pasted text so it never lands in a hidden buffer.
                 _ => {}
             },
@@ -153,6 +158,7 @@ impl App {
             Overlay::Pick(_) => self.pick_key(k),
             Overlay::Rename(_) => self.rename_key(k),
             Overlay::Goto(_) => self.goto_popup_key(k),
+            Overlay::FileOp(_) => self.fileop_key(k),
             Overlay::ExternalChange(i) => {
                 match k.code {
                     KeyCode::Char('r' | 'R') => {

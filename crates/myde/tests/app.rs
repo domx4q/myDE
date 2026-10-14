@@ -2695,3 +2695,121 @@ fn tree_survives_unreadable_and_vanished_entries() {
     key(&mut a, KeyCode::Enter, M::NONE);
     assert!(a.status().unwrap_or("").contains("gibt es nicht mehr"), "{:?}", a.status());
 }
+
+// ---- M3b: file operations ----
+
+fn fileop_text(a: &App) -> Option<(String, bool)> {
+    match &a.overlay {
+        Overlay::FileOp(st) => Some((st.field.text.clone(), st.field.selected)),
+        _ => None,
+    }
+}
+
+#[test]
+fn ctrl_n_creates_files_and_folders_relative_to_the_root() {
+    let (d, mut a) = project("new-file");
+    ctrl(&mut a, 'n');
+    assert_eq!(fileop_text(&a), Some((String::new(), false)), "main.c lies in the root");
+    typ(&mut a, "lib/util.c");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(d.join("lib/util.c").is_file());
+    assert_eq!(a.docs[a.active].doc.path, d.join("lib/util.c"), "the new file opens");
+    ctrl(&mut a, 'n');
+    assert_eq!(fileop_text(&a).unwrap().0, "lib/", "prefilled with the folder of the current file");
+    typ(&mut a, "inc/");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(d.join("lib/inc").is_dir());
+    ctrl(&mut a, 'n');
+    typ(&mut a, "../x.c");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(fileop_text(&a).is_some(), "dialog stays open");
+    assert!(a.status().unwrap().contains(".."), "{:?}", a.status());
+    key(&mut a, KeyCode::Esc, M::NONE);
+    ctrl(&mut a, 'n');
+    let Overlay::FileOp(st) = &mut a.overlay else { panic!() };
+    st.field = myde_tui::field::TextField::new("main.c"); // the field starts with "lib/"
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(a.status().unwrap().contains("existiert schon"));
+    assert_eq!(fs::read_to_string(d.join("main.c")).unwrap(), MAIN_C);
+}
+
+#[test]
+fn alt_insert_in_the_tree_uses_the_selected_folder_and_tab_completes() {
+    let (_, mut a) = project("new-tree");
+    alt(&mut a, '1');
+    select_tree(&mut a, "src/fmc_old.txt");
+    key(&mut a, KeyCode::Insert, M::ALT);
+    assert_eq!(fileop_text(&a).unwrap().0, "src/");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    ctrl(&mut a, 'n');
+    let Overlay::FileOp(st) = &mut a.overlay else { panic!() };
+    st.field = myde_tui::field::TextField::new("sr");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    assert_eq!(fileop_text(&a).unwrap().0, "src/");
+}
+
+#[test]
+fn rename_selects_the_stem_and_open_tabs_follow() {
+    let (d, mut a) = project("rename-file");
+    a.open(&d.join("src/free_my_cache.c"));
+    insert(&mut a, "// edit\n");
+    alt(&mut a, '1');
+    select_tree(&mut a, "src/free_my_cache.c");
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    let Overlay::FileOp(st) = &a.overlay else { panic!("{:?}", a.status()) };
+    assert_eq!((st.field.text.as_str(), st.field.sel_from, st.field.cursor), ("free_my_cache.c", 0, 13));
+    typ(&mut a, "cache");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(!d.join("src/free_my_cache.c").exists());
+    assert!(fs::read_to_string(d.join("src/cache.c")).unwrap().starts_with("// edit"), "edits saved before the move");
+    assert!(a.docs.iter().any(|dv| dv.doc.path == d.join("src/cache.c")));
+    assert_eq!(tree_sel(&a), "src/cache.c");
+}
+
+#[test]
+fn rename_folder_with_dirty_tab_keeps_edits() {
+    let (d, mut a) = project("rename-dir");
+    a.open(&d.join("src/free_my_cache.c"));
+    insert(&mut a, "/* dirty */");
+    alt(&mut a, '1');
+    select_tree(&mut a, "src");
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    typ(&mut a, "lib");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    let p = d.join("lib/free_my_cache.c");
+    assert!(fs::read_to_string(&p).unwrap().starts_with("/* dirty */"));
+    assert!(a.docs.iter().any(|dv| dv.doc.path == p && !dv.doc.is_dirty()));
+    ctrl(&mut a, 'z'); // tree still focused: undo the move
+    assert!(d.join("src/free_my_cache.c").is_file() && !d.join("lib").join("free_my_cache.c").exists());
+    assert!(a.docs.iter().any(|dv| dv.doc.path == d.join("src/free_my_cache.c")));
+}
+
+#[test]
+fn copy_f5_and_move_f6_never_overwrite() {
+    let (d, mut a) = project("copy-move");
+    alt(&mut a, '1');
+    select_tree(&mut a, "src/fmc_old.txt");
+    key(&mut a, KeyCode::F(5), M::NONE);
+    assert_eq!(fileop_text(&a).unwrap().0, "src/fmc_old.txt");
+    let Overlay::FileOp(st) = &mut a.overlay else { panic!() };
+    st.field = myde_tui::field::TextField::new("old.txt");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(fs::read_to_string(d.join("old.txt")).unwrap(), "old\n");
+    select_tree(&mut a, "src/fmc_old.txt");
+    key(&mut a, KeyCode::F(6), M::NONE);
+    let Overlay::FileOp(st) = &mut a.overlay else { panic!() };
+    st.field = myde_tui::field::TextField::new("old.txt");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(a.status().unwrap().contains("existiert schon"));
+    assert!(d.join("src/fmc_old.txt").exists());
+}
+
+#[test]
+fn root_cannot_be_renamed() {
+    let (_, mut a) = project("root-rename");
+    alt(&mut a, '1');
+    a.tree.selected = 0;
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    assert!(fileop_text(&a).is_none());
+    assert!(a.status().unwrap().contains("Projektwurzel"));
+}

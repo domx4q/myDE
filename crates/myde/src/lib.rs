@@ -9,6 +9,7 @@ pub mod config;
 pub mod dialogs;
 pub mod docview;
 pub mod events;
+pub mod fileops;
 pub mod format;
 pub mod goto;
 pub mod lsp;
