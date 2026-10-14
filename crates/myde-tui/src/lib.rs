@@ -3,6 +3,7 @@
 pub mod chrome;
 pub mod editor;
 pub mod field;
+pub mod findpath;
 pub mod goto;
 pub mod input;
 pub mod overlays;
