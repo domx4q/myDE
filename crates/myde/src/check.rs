@@ -273,11 +273,84 @@ fn settings(config_dir: &Path) -> Item {
     }
 }
 
+pub const CLANGD_LIMIT: Duration = Duration::from_secs(20);
+
+/// Real completion on a tiny project: `p.` must offer the fields `x` and `y`.
+pub fn clangd(cfg: &Config, dir: &Path, limit: Duration) -> Item {
+    use myde_lsp::protocol::{initialize_params, parse_completion, path_to_uri};
+    use myde_lsp::serde_json::json;
+    use myde_lsp::{LspClient, LspEvent};
+    let effect = "keine Completion, Fehleranzeige, Navigation, Umbenennen (apt: clangd)";
+    let Some(exe) = cfg.lsp.command.first() else {
+        return Item::warn(
+            "clangd",
+            "abgeschaltet ([lsp] command = [])",
+            "keine Completion, Fehleranzeige, Navigation",
+        );
+    };
+    let project = dir.join("clangd");
+    let src = "struct punkt { int x; int y; };\nint main(void) {\n    struct punkt p;\n    p.\n    return 0;\n}\n";
+    let file = project.join("main.c");
+    if let Err(e) = std::fs::create_dir_all(&project).and_then(|()| std::fs::write(&file, src)) {
+        return Item::fail("clangd", e.to_string(), effect);
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut client = match LspClient::spawn(&cfg.lsp.command, &project, move |e| {
+        let _ = tx.send(e);
+    }) {
+        Ok(c) => c,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Item::fail("clangd", "nicht gefunden", effect),
+        Err(e) => return Item::fail("clangd", e.to_string(), effect),
+    };
+    let end = Instant::now() + limit;
+    // Waits for the first event matching `pred`; None on timeout or when the server ended.
+    let wait = |pred: &dyn Fn(&LspEvent) -> bool| -> Option<LspEvent> {
+        while let Some(left) = end.checked_duration_since(Instant::now()) {
+            match rx.recv_timeout(left.min(Duration::from_millis(200))) {
+                Ok(LspEvent::Exited) => return None,
+                Ok(e) if pred(&e) => return Some(e),
+                _ => {}
+            }
+        }
+        None
+    };
+    let init = client.request("initialize", initialize_params(&project));
+    if wait(&|e| matches!(e, LspEvent::Response { id, .. } if *id == init)).is_none() {
+        return Item::fail("clangd", if client.is_alive() { "antwortet nicht" } else { "beendet sich sofort" }, effect);
+    }
+    client.notify("initialized", json!({}));
+    let uri = path_to_uri(&file);
+    client.notify(
+        "textDocument/didOpen",
+        json!({"textDocument": {"uri": uri, "languageId": "c", "version": 1, "text": src}}),
+    );
+    let id = client.request(
+        "textDocument/completion",
+        json!({"textDocument": {"uri": uri}, "position": {"line": 3, "character": 6},
+               "context": {"triggerKind": 2, "triggerCharacter": "."}}),
+    );
+    let Some(LspEvent::Response { result: Ok(v), .. }) =
+        wait(&|e| matches!(e, LspEvent::Response { id: i, .. } if *i == id))
+    else {
+        return Item::fail("clangd", "antwortet nicht auf Completion", effect);
+    };
+    let labels: Vec<String> = parse_completion(&v).0.into_iter().map(|c| c.label.trim().to_string()).collect();
+    if !["x", "y"].iter().all(|f| labels.iter().any(|l| l == f)) {
+        return Item::fail("clangd", format!("Completion ohne Felder x, y: {labels:?}"), effect);
+    }
+    drop(client);
+    match run(Command::new(exe).arg("--version"), dir, LIMIT) {
+        Ok(r) => Item::ok("clangd", first_line(&r.out)),
+        Err(_) => Item::ok("clangd", "Completion funktioniert"),
+    }
+}
+
 pub fn run_all(cfg: &Config, config_dir: &Path, dir: &Path) -> Vec<Item> {
     let mut items = vec![gcc(cfg, dir)];
     if items[0].level == Level::Ok {
         items.push(build_flags(cfg, dir));
     }
+    items.push(clangd(cfg, dir, CLANGD_LIMIT));
     items.push(clang_format(cfg, dir));
     items.push(man_pages(dir));
     items.push(version("make", "make", "Makefile-Projekte lassen sich nicht bauen (apt: make)", dir));
@@ -366,5 +439,42 @@ mod tests {
         assert!(utf8_locale([s(""), s("C.utf8"), s("C")]));
         assert!(!utf8_locale([s("C"), None, s("de_DE.UTF-8")]));
         assert!(!utf8_locale([None, None, None]));
+    }
+
+    fn lsp(cmd: &[&str]) -> Config {
+        let mut c = Config::default();
+        c.lsp.command = cmd.iter().map(|s| s.to_string()).collect();
+        c
+    }
+
+    #[test]
+    fn clangd_that_never_answers_fails_within_the_limit() {
+        let d = tmp("clangd-hang");
+        let start = std::time::Instant::now();
+        let item = clangd(&lsp(&["sleep", "60"]), &d, Duration::from_secs(1));
+        assert_eq!(item.level, Level::Fail, "{item:?}");
+        assert_eq!(item.result, "antwortet nicht");
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn missing_or_disabled_clangd() {
+        let d = tmp("clangd-missing");
+        let item = clangd(&lsp(&["myde-clangd-fehlt"]), &d, Duration::from_secs(1));
+        assert_eq!((item.level, item.result.as_str()), (Level::Fail, "nicht gefunden"));
+        assert!(item.effect.ends_with("(apt: clangd)"), "{item:?}");
+        assert_eq!(clangd(&lsp(&[]), &d, Duration::from_secs(1)).level, Level::Warn);
+    }
+
+    #[test]
+    fn real_clangd_completes_struct_fields() {
+        if Command::new("clangd").arg("--version").output().is_err() {
+            eprintln!("clangd fehlt – Test übersprungen");
+            return;
+        }
+        let d = tmp("clangd-real");
+        let item = clangd(&Config::default(), &d, CLANGD_LIMIT);
+        assert_eq!(item.level, Level::Ok, "{item:?}");
+        assert!(item.result.contains("clangd"), "{item:?}");
     }
 }

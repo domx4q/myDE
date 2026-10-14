@@ -138,3 +138,15 @@ fn check_reports_a_broken_config() {
     assert!(s.contains("✗ Einstellungen "), "{s}");
     assert!(s.contains("config.toml"), "{s}");
 }
+
+#[test]
+fn check_output_through_a_pipe_has_no_colors() {
+    let d = tmp("check-pipe");
+    fs::create_dir_all(d.join("config")).unwrap();
+    fs::write(d.join("config/config.toml"), "[lsp]\ncommand = [\"myde-clangd-fehlt\"]\n").unwrap();
+    let out = check("/usr/bin:/bin", &d.join("config"), &d.join("state"));
+    let s = String::from_utf8_lossy(&out.stdout);
+    assert!(!s.contains('\x1b'), "{s:?}");
+    assert!(s.contains("✗ clangd "), "{s}");
+    assert_eq!(out.status.code(), Some(1));
+}
