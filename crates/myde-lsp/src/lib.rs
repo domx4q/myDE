@@ -4,3 +4,5 @@ pub mod protocol;
 pub mod rpc;
 
 pub use serde_json;
+pub mod client;
+pub use client::{LspClient, LspEvent};
