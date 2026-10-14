@@ -1,5 +1,6 @@
 //! myDE core: editor logic without UI.
 pub mod document;
+pub mod edit;
 pub mod fileio;
 pub mod history;
 pub mod lexer;
