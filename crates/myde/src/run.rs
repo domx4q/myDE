@@ -42,6 +42,8 @@ pub struct Step {
 /// What Shift+F10 builds and starts; Ctrl+F5 repeats the last one.
 #[derive(Clone, Debug)]
 pub struct Target {
+    /// File Shift+F10 was pressed in; Ctrl+F5 plans again from it.
+    pub file: PathBuf,
     pub kind: Kind,
     /// Build commands in order.
     pub steps: Vec<Step>,
@@ -152,8 +154,7 @@ impl App {
         if !self.save_all() {
             return self.set_error("Nicht alle Dateien gespeichert – nichts gebaut");
         }
-        let target =
-            if rerun { self.run.target.clone() } else { self.plan_target().or_else(|| self.run.target.clone()) };
+        let target = if rerun { self.replan_last() } else { self.plan_target().or_else(|| self.replan_last()) };
         let Some(target) = target else {
             return self.set_status(if rerun {
                 "Noch nichts gestartet"
@@ -174,13 +175,34 @@ impl App {
         self.start_target(target, run);
     }
 
-    /// Target for the active file: the automatic build of its `main()`.
+    /// Target for the active file: make, CMake, or the automatic build of its `main()`.
     fn plan_target(&mut self) -> Option<Target> {
-        let dv = self.active_doc()?;
-        let path = dv.doc.path.clone();
+        let path = self.active_doc()?.doc.path.clone();
+        self.plan_for(&path)
+    }
+
+    /// Target planned again for the file it came from (Ctrl+F5, Shift+F10 without `main()`):
+    /// includes, flags and the build kind may have changed since.
+    fn replan_last(&mut self) -> Option<Target> {
+        let file = self.run.target.as_ref()?.file.clone();
+        self.plan_for(&file)
+    }
+
+    fn read_text(&self, p: &Path) -> Option<String> {
+        self.docs
+            .iter()
+            .find(|d| d.doc.path == p)
+            .map(|d| d.doc.rope().to_string())
+            .or_else(|| std::fs::read_to_string(p).ok())
+    }
+
+    /// Target for `path` with the project as it is now.
+    fn plan_for(&mut self, path: &Path) -> Option<Target> {
+        let path = path.to_path_buf();
         let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned());
         match build::detect(&self.root) {
             Kind::Make => Some(Target {
+                file: path,
                 kind: Kind::Make,
                 steps: vec![Step { argv: vec!["make".into()], cwd: self.root.clone() }],
                 program: None,
@@ -207,6 +229,7 @@ impl App {
                     cwd: self.root.clone(),
                 });
                 Some(Target {
+                    file: path,
                     kind: Kind::CMake,
                     steps,
                     program: None,
@@ -216,16 +239,11 @@ impl App {
                 })
             }
             Kind::Auto => {
-                if path.extension().is_none_or(|e| e != "c") || !build::has_main(&dv.doc.rope().to_string()) {
+                let text = self.read_text(&path).unwrap_or_default();
+                if path.extension().is_none_or(|e| e != "c") || !build::has_main(&text) {
                     return None;
                 }
-                let docs = &self.docs;
-                let read = |p: &Path| {
-                    docs.iter()
-                        .find(|d| d.doc.path == p)
-                        .map(|d| d.doc.rope().to_string())
-                        .or_else(|| std::fs::read_to_string(p).ok())
-                };
+                let read = |p: &Path| self.read_text(p);
                 let src = build::auto_sources(&path, &self.root, &read);
                 let b = &self.config.build;
                 let (argv, out) = build::auto_command(&b.cc, &b.cflags, &b.ldflags, &src.files, &self.root);
@@ -235,6 +253,7 @@ impl App {
                     program: Some(out),
                     stem,
                     cwd: path.parent().unwrap_or(&self.root).to_path_buf(),
+                    file: path,
                     sources: src.files,
                 })
             }

@@ -3594,3 +3594,49 @@ fn declined_compile_flags_still_build_and_are_not_asked_again() {
     shift_f10(&mut a);
     assert!(matches!(a.overlay, Overlay::None), "asked once per session");
 }
+
+// ---- M4 review fixes ----
+
+#[test]
+fn alt1_and_opening_a_file_take_the_focus_from_terminal_and_run() {
+    let (d, mut a) = with_sh("focus-move");
+    alt_f12(&mut a);
+    alt(&mut a, '1');
+    assert!(a.tree_focused() && !a.term.focused, "Alt+1 from the terminal");
+    alt_f12(&mut a);
+    assert!(a.term.focused && !a.tree_focused());
+    fs::write(d.join("b.c"), "int b;\n").unwrap();
+    a.open(&d.join("b.c"));
+    assert!(!a.term.focused, "an opened file takes the focus");
+    a.run.open = true;
+    a.run.focused = true;
+    alt(&mut a, '1');
+    assert!(a.tree_focused() && !a.run.focused, "Alt+1 from the Run window");
+}
+
+#[test]
+fn rerun_builds_the_current_include_list() {
+    if !has("gcc") {
+        return;
+    }
+    let (d, mut a) = c_project(
+        "run-rerun",
+        &[("main.c", "#include <stdio.h>\nint main(void) { puts(\"eins\"); return 0; }\n")],
+        FAST,
+    );
+    shift_f10(&mut a);
+    wait_for(&mut a, "first run", |a| a.run.phase == Phase::Idle && run_text(a).contains("Code 0"));
+    fs::write(d.join("liste.h"), "int doppelt(int x);\n").unwrap();
+    fs::write(d.join("liste.c"), "#include \"liste.h\"\nint doppelt(int x) { return 2 * x; }\n").unwrap();
+    fs::write(
+        d.join("main.c"),
+        "#include <stdio.h>\n#include \"liste.h\"\nint main(void) { printf(\"%d\\n\", doppelt(21)); return 0; }\n",
+    )
+    .unwrap();
+    a.reload(0);
+    a.open(&d.join("liste.c"));
+    ctrl_f(&mut a, 5);
+    wait_for(&mut a, "rerun", |a| a.run.phase == Phase::Idle && run_text(a).contains("Prozess beendet"));
+    let text = run_text(&mut a);
+    assert!(text.contains("main.c liste.c") && text.contains("42"), "{text}");
+}

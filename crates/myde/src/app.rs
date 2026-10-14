@@ -262,6 +262,9 @@ impl App {
             self.completion = None;
             self.signature = None;
         }
+        // A file shown in the editor takes the keys back from the terminal and the Run window.
+        self.term.focused = false;
+        self.run.focused = false;
         self.active = i;
         let p = self.docs[i].doc.path.clone();
         self.mru.retain(|x| *x != p);
