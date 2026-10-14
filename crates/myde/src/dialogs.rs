@@ -35,6 +35,7 @@ impl App {
             current: None,
             error: None,
             computed_for: None,
+            reading_width: None,
         });
         self.refresh_find(false);
     }
@@ -49,12 +50,22 @@ impl App {
         fs.error = None;
         self.last_query = fs.opts.clone();
         let Some(dv) = self.docs.get_mut(active) else { return };
+        // A reading view is searched in what it shows, not in the Markdown source.
+        let shown = dv.reading.as_ref().map(|r| r.search_text());
         match fs.opts.compile() {
-            Ok(Some(re)) => fs.matches = search::find_all(dv.doc.rope(), &re),
+            Ok(Some(re)) => fs.matches = search::find_all(shown.as_ref().unwrap_or(dv.doc.rope()), &re),
             Ok(None) => {}
             Err(e) => fs.error = Some(e),
         }
         fs.computed_for = Some((active, dv.doc.version()));
+        fs.reading_width = dv.reading.as_ref().map(|r| r.width);
+        if let Some(r) = &mut dv.reading {
+            if jump && let Some(i) = search::next_index(&fs.matches, r.line_start(r.cursor), true) {
+                fs.current = Some(i);
+                r.move_to(r.line_of(fs.matches[i].0), false);
+            }
+            return;
+        }
         let p = dv.doc.sels().primary();
         let target = if jump {
             search::next_index(&fs.matches, p.from(), true)
@@ -74,7 +85,10 @@ impl App {
     /// The find overlay's matches belong to another document or version.
     pub(crate) fn find_is_stale(&self) -> bool {
         let Overlay::Find(fs) = &self.overlay else { return false };
-        self.active_doc().is_some_and(|d| fs.computed_for != Some((self.active, d.doc.version())))
+        self.active_doc().is_some_and(|d| {
+            fs.computed_for != Some((self.active, d.doc.version()))
+                || fs.reading_width != d.reading.as_ref().map(|r| r.width)
+        })
     }
 
     fn matches_now(&mut self) -> Vec<(usize, usize)> {
@@ -87,14 +101,19 @@ impl App {
         if let Overlay::Find(fs) = &self.overlay {
             return fs.matches.clone();
         }
+        let dv = &self.docs[self.active];
+        let shown = dv.reading.as_ref().map(|r| r.search_text());
         match self.last_query.compile() {
-            Ok(Some(re)) => search::find_all(self.docs[self.active].doc.rope(), &re),
+            Ok(Some(re)) => search::find_all(shown.as_ref().unwrap_or(dv.doc.rope()), &re),
             _ => Vec::new(),
         }
     }
 
     pub fn find_step(&mut self, forward: bool) {
         let matches = self.matches_now();
+        if self.reading_active() {
+            return self.reading_find_step(&matches, forward);
+        }
         let Some(from) = self.active_doc().map(|d| d.doc.sels().primary().from()) else { return };
         let pos = if forward { from + 1 } else { from };
         let Some(i) = search::next_index(&matches, pos, forward) else {

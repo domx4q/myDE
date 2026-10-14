@@ -2,8 +2,8 @@
 
 use crate::app::App;
 use crate::notes::NOTE_RO;
-use myde_core::Document;
 use myde_core::markdown::{Rendered, render};
+use myde_core::{Document, Rope};
 
 #[derive(Default)]
 pub struct Reading {
@@ -39,6 +39,46 @@ impl Reading {
         self.cursor = self.cursor.min(last);
         self.anchor = self.anchor.map(|a| a.min(last));
         self.top = self.top.min(last);
+    }
+
+    /// What the view shows, lines joined with `\n`, for searching.
+    pub fn search_text(&self) -> Rope {
+        Rope::from_str(&self.out.texts().join("\n"))
+    }
+
+    /// Char offset of `line` in `search_text`.
+    pub fn line_start(&self, line: usize) -> usize {
+        self.out
+            .lines
+            .iter()
+            .take(line)
+            .map(|l| l.spans.iter().map(|(t, _)| t.chars().count()).sum::<usize>() + 1)
+            .sum()
+    }
+
+    /// Line of char offset `pos` in `search_text`.
+    pub fn line_of(&self, pos: usize) -> usize {
+        let mut start = 0;
+        for (i, l) in self.out.lines.iter().enumerate() {
+            let end = start + l.spans.iter().map(|(t, _)| t.chars().count()).sum::<usize>();
+            if pos <= end {
+                return i;
+            }
+            start = end + 1;
+        }
+        self.last()
+    }
+
+    /// Search matches (char ranges in `search_text`) as line, first and end column.
+    pub fn hits(&self, matches: &[(usize, usize)]) -> Vec<(usize, usize, usize)> {
+        matches
+            .iter()
+            .map(|&(a, b)| {
+                let line = self.line_of(a);
+                let start = self.line_start(line);
+                (line, a - start, b - start)
+            })
+            .collect()
     }
 
     pub fn last(&self) -> usize {
@@ -126,6 +166,28 @@ impl App {
             _ => return None,
         }
         Some(true)
+    }
+
+    /// F3/Shift+F3/Enter: next or previous hit after the current one (or the cursor line).
+    pub(crate) fn reading_find_step(&mut self, matches: &[(usize, usize)], forward: bool) {
+        let current = match &self.overlay {
+            crate::overlay::Overlay::Find(fs) => fs.current,
+            _ => None,
+        };
+        let Some(r) = self.reading_mut() else { return };
+        let pos = match current.and_then(|i| matches.get(i)) {
+            Some(m) if forward => m.0 + 1,
+            Some(m) => m.0,
+            None => r.line_start(r.cursor),
+        };
+        let Some(i) = myde_core::search::next_index(matches, pos, forward) else {
+            return self.set_status("Keine Treffer");
+        };
+        let line = r.line_of(matches[i].0);
+        r.move_to(line, false);
+        if let crate::overlay::Overlay::Find(fs) = &mut self.overlay {
+            fs.current = Some(i);
+        }
     }
 
     /// Mouse down in the reading view at row `row` of the view.

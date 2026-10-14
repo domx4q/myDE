@@ -271,3 +271,43 @@ fn reading_mouse_click_drag_and_wheel() {
     assert_eq!(r.top, 3);
     assert!(r.cursor >= r.top, "the cursor stays visible");
 }
+
+// ---- find and headings in the reading view (Task 5) ----
+
+#[test]
+fn ctrl_f_in_reading_view_highlights_and_steps() {
+    let (_, mut a) = reading_app("read-find", LESEN);
+    key(&mut a, KeyCode::Char('f'), M::CONTROL);
+    for c in "int".chars() {
+        key(&mut a, KeyCode::Char(c), M::NONE);
+    }
+    assert_eq!(cursor(&a), 7, "typing jumps to the first hit");
+    let mut term = Terminal::new(TestBackend::new(100, 20)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    let ed = a.layout_editor();
+    let theme = myde_tui::theme::Theme::darcula();
+    let row = ed.y + 7 - a.docs[a.active].reading.as_ref().unwrap().top as u16;
+    assert_eq!(term.backend().buffer()[(ed.x + 1, row)].bg, theme.search_current);
+    assert_eq!(term.backend().buffer()[(ed.x + 1, row + 1)].bg, theme.search_match);
+    key(&mut a, KeyCode::F(3), M::NONE);
+    assert_eq!(cursor(&a), 8);
+    key(&mut a, KeyCode::F(3), M::SHIFT);
+    assert_eq!(cursor(&a), 7);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(cursor(&a), 8, "Enter in the find bar steps too");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    key(&mut a, KeyCode::Char('x'), M::NONE);
+    assert_eq!(text(&a), LESEN);
+}
+
+#[test]
+fn ctrl_f12_lists_headings_and_jumps() {
+    let (_, mut a) = reading_app("read-heads", "# Anfang\n\nText\n\n## Mitte\n\nText\n");
+    key(&mut a, KeyCode::F(12), M::CONTROL);
+    let lines = screen(&mut a, 100, 20);
+    assert!(lines.iter().any(|l| l.contains("Anfang")), "{lines:#?}");
+    assert!(lines.iter().any(|l| l.contains("  Mitte")), "indented by level: {lines:#?}");
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(cursor(&a), 4);
+}

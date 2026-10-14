@@ -57,6 +57,8 @@ pub enum Target {
     /// 0-based line and character column.
     Place(PathBuf, usize, usize),
     Action(String),
+    /// Line of the reading view of the active note (its headings).
+    Line(usize),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -315,6 +317,11 @@ impl App {
         match item.target {
             Target::File(p) => self.goto_file(&p, st.line),
             Target::Place(p, line, col) => self.goto_place(&p, line, col),
+            Target::Line(line) => {
+                if let Some(r) = self.docs.get_mut(self.active).and_then(|d| d.reading.as_mut()) {
+                    r.move_to(line, false);
+                }
+            }
             Target::Action(id) => {
                 if !crate::actions::dispatch(self, &id) {
                     self.set_status(format!("„{}“ ist hier gerade nicht möglich", item.name));
@@ -420,6 +427,29 @@ impl App {
     /// `FileStructurePopup` (Ctrl+F12): clangd's outline of the file, without clangd the scanner's.
     pub fn file_structure(&mut self) {
         let Some(dv) = self.active_doc() else { return };
+        if let Some(r) = &dv.reading {
+            let items: Vec<GotoItem> = r
+                .out
+                .headings
+                .iter()
+                .map(|(level, text, line)| GotoItem {
+                    kind: 'H',
+                    name: format!("{}{text}", "  ".repeat(usize::from(*level).saturating_sub(1))),
+                    detail: String::new(),
+                    key: text.clone(),
+                    target: Target::Line(*line),
+                })
+                .collect();
+            let cursor = r.cursor;
+            let mut st = GotoState::new(GotoTab::Structure, items, false);
+            st.selected = st
+                .shown
+                .iter()
+                .rposition(|&i| matches!(st.items[i].target, Target::Line(l) if l <= cursor))
+                .unwrap_or(0);
+            self.overlay = Overlay::Goto(st);
+            return;
+        }
         if crate::lsp::lsp_doc(dv) && self.lsp.is_ready() {
             let params = json!({"textDocument": {"uri": path_to_uri(&dv.doc.path)}});
             let pending = Pending::Structure { doc: dv.doc.path.clone(), version: dv.doc.version() };
