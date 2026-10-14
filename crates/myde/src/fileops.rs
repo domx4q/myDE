@@ -146,6 +146,17 @@ impl App {
         Ok(())
     }
 
+    /// Trash entries that undo steps still need: never pruned.
+    fn trash_keep(&self) -> Vec<PathBuf> {
+        self.file_undo
+            .iter()
+            .filter_map(|u| match u {
+                FileUndo::Trashed(t) => Some(t.stored.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
     pub(crate) fn push_undo(&mut self, u: FileUndo) {
         self.file_undo.push(u);
         if self.file_undo.len() > MAX_UNDO {
@@ -227,10 +238,15 @@ impl App {
                 } else {
                     let name = self.rel_text(&p);
                     self.trash
-                        .put(&p, crate::app::now_ms())
-                        .map(|_| {
+                        .put(&p, crate::app::now_ms(), &self.trash_keep())
+                        .map(|t| {
                             self.close_docs_under(&p);
-                            format!("{} in den Papierkorb verschoben", name.trim_end_matches('/'))
+                            // Ctrl+Z again brings it back: an undo never loses a file for good.
+                            self.push_undo(FileUndo::Trashed(t));
+                            format!(
+                                "{} in den Papierkorb verschoben (Ctrl+Z holt es zurück)",
+                                name.trim_end_matches('/')
+                            )
                         })
                         .map_err(|e| e.to_string())
                 }
@@ -314,7 +330,7 @@ impl App {
                 if !self.save_under(&p) {
                     return self.set_error("Offene Dateien konnten nicht gespeichert werden – nichts gelöscht");
                 }
-                match self.trash.put(&p, crate::app::now_ms()) {
+                match self.trash.put(&p, crate::app::now_ms(), &self.trash_keep()) {
                     Ok(t) => {
                         self.close_docs_under(&p);
                         self.set_status(format!(

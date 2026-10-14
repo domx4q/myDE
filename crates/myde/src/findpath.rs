@@ -228,7 +228,8 @@ impl App {
                     self.open_hit(&h);
                 }
             }
-            KeyCode::Char(c) if alt => {
+            // AltGr arrives as Ctrl+Alt and types `[ ] { } \\ @ ~ |`.
+            KeyCode::Char(c) if alt && !ctrl => {
                 match c.to_ascii_lowercase() {
                     'c' => st.opts.case_sensitive = !st.opts.case_sensitive,
                     'o' | 'w' => st.opts.whole_words = !st.opts.whole_words,
@@ -377,6 +378,9 @@ impl App {
 
     fn replace_selected_hit(&mut self) {
         let Overlay::FindPath(st) = &self.overlay else { return };
+        if st.due.is_some() {
+            return self.set_status("Die Suche läuft noch – gleich nochmal versuchen");
+        }
         let Some(h) = st.hits.get(st.selected).cloned() else { return };
         let (_, skipped, _) = self.replace_hits(&[h]);
         if skipped > 0 {
@@ -394,8 +398,8 @@ impl App {
 
     fn ask_replace_all(&mut self) {
         let Overlay::FindPath(st) = &self.overlay else { return };
-        if !st.done {
-            return self.set_status("Die Suche läuft noch");
+        if !st.done || st.due.is_some() {
+            return self.set_status("Die Suche läuft noch – gleich nochmal versuchen");
         }
         if st.more {
             return self.set_error("Mehr als 2000 Treffer – bitte die Suche einschränken");
