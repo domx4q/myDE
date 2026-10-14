@@ -31,6 +31,8 @@ pub enum NoteLock {
     Locked,
     /// Unlocked with F4: a normal editor tab.
     Editable,
+    /// PDF or image: the tab shows text made from the file; F4 opens the original.
+    Derived,
 }
 
 pub struct NotesState {
@@ -176,6 +178,11 @@ impl App {
             self.set_error(format!("{rel} gibt es nicht mehr"));
             return false;
         };
+        if crate::media::is_pdf(rel) {
+            let text = self.pdf_text(rel, &bytes);
+            self.push_derived(path, &text, crate::media::PDF_RO);
+            return true;
+        }
         let Some(text) = displayable(&bytes) else {
             self.set_status(format!("{name} kann noch nicht angezeigt werden (PDFs und Bilder: M5d)"));
             return false;
@@ -230,6 +237,36 @@ impl App {
         }
     }
 
+    /// Text of a PDF note: prepared by release.sh, else from `[notes] pdf_text`, else an explanation.
+    fn pdf_text(&self, rel: &str, bytes: &[u8]) -> String {
+        let name = rel.rsplit('/').next().unwrap_or(rel);
+        if let Some(t) = self.notes.notes.prepared_text(rel) {
+            return crate::media::page_breaks(&t);
+        }
+        let path = self.notes.notes.path(rel);
+        let file = if path.is_file() { Ok(path) } else { crate::media::private_copy(name, bytes) };
+        let result = file
+            .map_err(|e| e.to_string())
+            .and_then(|f| crate::media::pdf_text(&self.config.notes.pdf_text, &f, crate::media::PDF_LIMIT));
+        match result {
+            Ok(t) => t,
+            Err(e) => format!(
+                "Kein Text für {name} ({e}).\n\nF4 öffnet das Original im Betrachter.\n\
+                 Text aus PDFs braucht pdftotext (apt: poppler-utils) oder ein Archiv von scripts/release.sh.\n"
+            ),
+        }
+    }
+
+    /// A read-only tab whose text is made from the note (PDF, image).
+    fn push_derived(&mut self, path: PathBuf, text: &str, reason: &str) {
+        let mut dv = DocView::new(Document::new(path, text));
+        dv.doc.read_only = Some(reason.to_string());
+        dv.note = Some(NoteLock::Derived);
+        self.docs.push(dv);
+        self.activate(self.docs.len() - 1);
+        self.set_status(reason);
+    }
+
     /// Every note that is text, with the open buffer's text where a note is open (Find in Path).
     pub(crate) fn note_texts(&self) -> Vec<(PathBuf, String)> {
         self.notes
@@ -239,7 +276,13 @@ impl App {
             .filter_map(|n| {
                 let path = self.notes.notes.path(&n.rel);
                 let open = self.docs.iter().find(|d| d.doc.path == path).map(|d| d.doc.contents());
-                let text = open.or_else(|| displayable(&self.notes.notes.read(&n.rel)?))?;
+                // PDFs: only prepared text; a search never starts pdftotext for every file.
+                let prepared = || self.notes.notes.prepared_text(&n.rel).map(|t| crate::media::page_breaks(&t));
+                let text = match open {
+                    Some(t) => t,
+                    None if crate::media::is_pdf(&n.rel) => prepared()?,
+                    None => displayable(&self.notes.notes.read(&n.rel)?)?,
+                };
                 Some((path, text))
             })
             .collect()

@@ -72,7 +72,8 @@ impl Notes {
     pub fn list(&self) -> Vec<Note> {
         let mut all: BTreeMap<(String, String), Note> = BTreeMap::new();
         let key = |rel: &str| (rel.to_lowercase(), rel.to_string());
-        for (rel, _) in self.embedded() {
+        // Folders starting with `.` (like the prepared PDF texts in `.text/`) are not notes.
+        for (rel, _) in self.embedded().iter().filter(|(r, _)| !r.split('/').any(|c| c.starts_with('.'))) {
             all.insert(key(rel), Note { rel: rel.clone(), embedded: true });
         }
         for rel in self.folder_files() {
@@ -88,6 +89,11 @@ impl Notes {
             return Some(data);
         }
         self.embedded().iter().find(|(r, _)| r == rel).map(|(_, d)| d.clone())
+    }
+
+    /// Text prepared for a PDF by `release.sh`: `.text/<rel>.txt`.
+    pub fn prepared_text(&self, rel: &str) -> Option<String> {
+        String::from_utf8(self.read(&format!(".text/{rel}.txt"))?).ok()
     }
 
     pub fn path(&self, rel: &str) -> PathBuf {
@@ -230,5 +236,27 @@ mod tests {
         assert_eq!(decode_embedded(&blob), files);
         assert!(decode_embedded(b"kein zstd").is_empty());
         assert!(decode_embedded(&[]).is_empty());
+    }
+
+    #[test]
+    fn dot_folders_are_hidden_also_embedded() {
+        let d = tmp("dots");
+        fs::create_dir_all(d.join(".text")).unwrap();
+        fs::write(d.join(".text/x.pdf.txt"), "x").unwrap();
+        fs::write(d.join("x.pdf"), "%PDF").unwrap();
+        let n = Notes::new(d, vec![f(".text/e.pdf.txt", "Text"), f("e.pdf", "%PDF"), f("sub/.git/x", "y")]);
+        let rels: Vec<String> = n.list().into_iter().map(|n| n.rel).collect();
+        assert_eq!(rels, ["e.pdf", "x.pdf"]);
+    }
+
+    #[test]
+    fn prepared_text_is_found() {
+        let d = tmp("prepared");
+        fs::create_dir_all(d.join(".text/sub")).unwrap();
+        fs::write(d.join(".text/sub/a.pdf.txt"), "Ordnertext").unwrap();
+        let n = Notes::new(d, vec![f(".text/e.pdf.txt", "Eingebettet")]);
+        assert_eq!(n.prepared_text("sub/a.pdf").as_deref(), Some("Ordnertext"));
+        assert_eq!(n.prepared_text("e.pdf").as_deref(), Some("Eingebettet"));
+        assert_eq!(n.prepared_text("fehlt.pdf"), None);
     }
 }
