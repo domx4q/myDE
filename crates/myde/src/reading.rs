@@ -75,16 +75,21 @@ impl Reading {
         self.last()
     }
 
-    /// Search matches (char ranges in `search_text`) as line, first and end column.
+    /// Search matches (char ranges in `search_text`, sorted) as line, first and end column.
+    /// One pass over lines and matches: big notes have thousands of hits per frame.
     pub fn hits(&self, matches: &[(usize, usize)]) -> Vec<(usize, usize, usize)> {
-        matches
-            .iter()
-            .map(|&(a, b)| {
-                let line = self.line_of(a);
-                let start = self.line_start(line);
-                (line, a - start, b - start)
-            })
-            .collect()
+        let mut out = Vec::with_capacity(matches.len());
+        let mut line = 0;
+        let mut start = 0;
+        let len = |l: &myde_core::markdown::Line| l.spans.iter().map(|(t, _)| t.chars().count()).sum::<usize>();
+        for &(a, b) in matches {
+            while line < self.last() && a > start + len(&self.out.lines[line]) {
+                start += len(&self.out.lines[line]) + 1;
+                line += 1;
+            }
+            out.push((line, a.saturating_sub(start), b.saturating_sub(start)));
+        }
+        out
     }
 
     pub fn last(&self) -> usize {
@@ -229,6 +234,32 @@ impl App {
                 true
             }
             None => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hits_of_a_large_note_are_fast() {
+        let src: String = (0..2000).map(|i| format!("Zeile {i} mit etwas Text, der viele e enthält.\n\n")).collect();
+        let mut r = Reading::new();
+        r.sync(&Document::new("x.md".into(), &src), 80);
+        let re = myde_core::search::Regex::new("e").unwrap();
+        let matches = myde_core::search::find_all(&r.search_text(), &re);
+        assert!(matches.len() >= 10_000, "{}", matches.len());
+        let t = std::time::Instant::now();
+        let hits = r.hits(&matches);
+        assert!(t.elapsed() < std::time::Duration::from_millis(100), "{:?}", t.elapsed());
+        assert_eq!(hits.len(), matches.len());
+        assert_eq!(hits[0], (0, 1, 2), "first `e` of `Zeile 0`");
+        for k in [0, 1, 777, 5000, matches.len() - 1] {
+            let (a, b) = matches[k];
+            let line = r.line_of(a);
+            let start = r.line_start(line);
+            assert_eq!(hits[k], (line, a - start, b - start), "hit {k}");
         }
     }
 }

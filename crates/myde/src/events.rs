@@ -69,7 +69,7 @@ impl App {
                         self.run.console.paste(&text)
                     }
                 }
-                Overlay::None if self.problems_focused() || self.tree_focused() => {}
+                Overlay::None if self.problems_focused() || self.tree_focused() || self.notes_focused() => {}
                 Overlay::None if self.completion.is_some() || self.signature.is_some() => {
                     self.completion = None;
                     self.signature = None;

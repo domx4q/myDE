@@ -460,3 +460,73 @@ fn find_in_path_scope_notes() {
     let dv = &a.docs[a.active];
     assert_eq!(dv.doc.rope().slice(dv.doc.sels().primary().from()..dv.doc.sels().primary().to()).to_string(), "int b");
 }
+
+// ---- final review fixes ----
+
+fn app_at(d: &std::path::Path) -> App {
+    App::new(Options {
+        files: vec![],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    })
+}
+
+#[test]
+fn unsaved_note_edits_are_restored_after_a_crash() {
+    let (d, mut a) = notes_app("crash");
+    assert!(a.open_note("sub/b.c"));
+    key(&mut a, KeyCode::F(4), M::NONE);
+    key(&mut a, KeyCode::Home, M::CONTROL);
+    for c in "NEU".chars() {
+        key(&mut a, KeyCode::Char(c), M::NONE);
+    }
+    drop(a); // crash: nothing saved
+    assert_eq!(fs::read_to_string(d.join("config/notes/sub/b.c")).unwrap(), "int b;\n");
+    let mut b = app_at(&d);
+    assert!(matches!(b.overlay, Overlay::Recovery(_)));
+    b.resolve_recovery(true);
+    assert_eq!(text(&b), "NEUint b;\n", "{:?}", b.status());
+    assert!(b.docs[b.active].doc.read_only.is_none(), "restored note is editable");
+}
+
+#[test]
+fn paste_with_the_notes_window_focused_edits_nothing() {
+    let (_, mut a) = notes_app("paste");
+    alt(&mut a, '2');
+    a.handle_event(Event::Paste("EINGEFÜGT".into()));
+    a.after_event();
+    assert_eq!(text(&a), "int main(void) { return 0; }\n");
+}
+
+#[test]
+fn hidden_notes_window_does_not_keep_the_keys() {
+    let (_, mut a) = notes_app("hidden");
+    alt(&mut a, '1');
+    alt(&mut a, '2');
+    screen(&mut a, 50, 12);
+    assert_eq!(a.layout_notes().width, 0);
+    assert!(!a.notes_focused(), "a window that is not shown cannot have the focus");
+    assert!(a.status().is_some_and(|s| s.contains("zu schmal")), "{:?}", a.status());
+}
+
+#[test]
+fn embedded_notes_are_unpacked_on_first_use() {
+    let d = tmp("lazy");
+    fs::create_dir_all(d.join("config")).unwrap();
+    fs::write(d.join("config/config.toml"), "[lsp]\ncommand = []\n").unwrap();
+    let mut a = app_at(&d);
+    assert!(!a.notes.notes.decoded(), "start does not unpack");
+    alt(&mut a, '2');
+    assert!(a.notes.notes.decoded());
+}
+
+#[test]
+fn search_sees_notes_added_after_the_start() {
+    let (d, mut a) = notes_app("fresh");
+    fs::write(d.join("config/notes/neu.md"), "# Neu\n").unwrap();
+    key(&mut a, KeyCode::Char('n'), M::CONTROL | M::SHIFT);
+    typ(&mut a, "neu.md");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(a.docs[a.active].title(), "Notiz: neu.md");
+}

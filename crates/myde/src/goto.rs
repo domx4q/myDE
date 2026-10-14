@@ -212,6 +212,9 @@ impl App {
     pub fn open_goto(&mut self, tab: GotoTab) {
         self.completion = None;
         self.signature = None;
+        if matches!(tab, GotoTab::All | GotoTab::Files) {
+            self.notes.refresh();
+        }
         let (items, truncated) = self.goto_items(tab);
         let mut st = GotoState::new(tab, items, truncated);
         if tab == GotoTab::Recent && st.shown.len() > 1 {
