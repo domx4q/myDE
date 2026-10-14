@@ -91,6 +91,7 @@ impl App {
             Overlay::Doc(_) => self.doc_key(k),
             Overlay::Pick(_) => self.pick_key(k),
             Overlay::Rename(_) => self.rename_key(k),
+            Overlay::Goto(_) => self.goto_popup_key(k),
             Overlay::ExternalChange(i) => {
                 match k.code {
                     KeyCode::Char('r' | 'R') => {
@@ -153,6 +154,15 @@ impl App {
         let (x, y) = (m.column, m.row);
         let ed = self.layout.editor;
         let text_x = ed.x + self.layout.gutter;
+        if matches!(self.overlay, Overlay::Goto(_)) {
+            // The popup is modal: a click on a hit opens it, everything else is ignored.
+            if let (MouseEventKind::Down(MouseButton::Left), Some((rows, first))) = (m.kind, self.layout.goto_rows)
+                && rows.contains(Position::new(m.column, m.row))
+            {
+                self.goto_click(first + (m.row - rows.y) as usize);
+            }
+            return;
+        }
         let modal = !matches!(self.overlay, Overlay::None | Overlay::Find(_));
         match m.kind {
             MouseEventKind::Down(MouseButton::Left) if !modal => {

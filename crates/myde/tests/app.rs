@@ -2028,3 +2028,119 @@ fn ctrl_w_asks_clangd_again_at_a_new_place() {
     ctrl(&mut a, 'w');
     assert!(pump(&mut a, |_| recorded(&rec).matches("textDocument/selectionRange").count() == 2), "{}", recorded(&rec));
 }
+// ---- M3a: search popup ----
+
+use myde::goto::GotoTab;
+
+fn goto_names(a: &App) -> Vec<String> {
+    match &a.overlay {
+        Overlay::Goto(st) => st.shown.iter().map(|&i| st.items[i].name.clone()).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn goto_tab(a: &App) -> Option<GotoTab> {
+    match &a.overlay {
+        Overlay::Goto(st) => Some(st.tab),
+        _ => None,
+    }
+}
+
+const MAIN_C: &str = "int main(void) {\n    return 0;\n}\n";
+
+/// A Makefile project: main.c (open), src/free_my_cache.c, src/fmc_old.txt, build output, ignored files.
+fn project(name: &str) -> (PathBuf, App) {
+    let d = tmp(name);
+    fs::write(d.join("Makefile"), "all:\n").unwrap();
+    fs::write(d.join("main.c"), MAIN_C).unwrap();
+    fs::create_dir_all(d.join("src")).unwrap();
+    fs::create_dir_all(d.join("build")).unwrap();
+    fs::write(d.join("src/free_my_cache.c"), "void free_my_cache(void) {}\n").unwrap();
+    fs::write(d.join("src/fmc_old.txt"), "old\n").unwrap();
+    fs::write(d.join("build/free_my_cache.o"), "obj").unwrap();
+    fs::write(d.join(".gitignore"), "*.log\nstate/\nconfig/\n").unwrap();
+    fs::write(d.join("debug.log"), "log").unwrap();
+    let a = app_in(&d, &["main.c"]);
+    (d, a)
+}
+
+fn ctrl_shift(a: &mut App, c: char) {
+    key(a, KeyCode::Char(c), M::CONTROL | M::SHIFT);
+}
+
+#[test]
+fn goto_file_ranks_initials_and_opens_with_back() {
+    let (d, mut a) = project("goto-file");
+    ctrl_shift(&mut a, 'n');
+    assert_eq!(goto_tab(&a), Some(GotoTab::Files));
+    assert_eq!(goto_names(&a)[0], "main.c", "open files first");
+    assert!(!goto_names(&a).iter().any(|n| n.ends_with(".o") || n.ends_with(".log")), "{:?}", goto_names(&a));
+    typ(&mut a, "fmc");
+    assert_eq!(goto_names(&a), vec!["free_my_cache.c", "fmc_old.txt"]);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(matches!(a.overlay, Overlay::None));
+    assert_eq!(a.active_doc().unwrap().doc.path, d.join("src/free_my_cache.c"));
+    key(&mut a, KeyCode::Left, M::CONTROL | M::ALT);
+    assert_eq!(a.active_doc().unwrap().doc.path, d.join("main.c"), "Back returns");
+}
+
+#[test]
+fn goto_file_with_path_query_and_line() {
+    let (d, mut a) = project("goto-line");
+    ctrl_shift(&mut a, 'n');
+    typ(&mut a, "src/");
+    assert_eq!(goto_names(&a), vec!["fmc_old.txt", "free_my_cache.c"]);
+    for _ in 0..4 {
+        key(&mut a, KeyCode::Backspace, M::NONE);
+    }
+    typ(&mut a, "main.c:3");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(a.active_doc().unwrap().doc.path, d.join("main.c"));
+    assert_eq!(sel(&a), (31, 31), "start of line 3");
+}
+
+#[test]
+fn goto_file_that_vanished_says_so() {
+    let (d, mut a) = project("goto-gone");
+    ctrl_shift(&mut a, 'n');
+    typ(&mut a, "free");
+    fs::remove_file(d.join("src/free_my_cache.c")).unwrap();
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(a.docs.len(), 1);
+    assert!(a.status().unwrap().contains("gibt es nicht mehr"), "{:?}", a.status());
+}
+
+#[test]
+fn goto_without_hits_and_esc_change_nothing() {
+    let (_, mut a) = project("goto-empty");
+    ctrl_shift(&mut a, 'n');
+    typ(&mut a, "zzzz");
+    assert!(goto_names(&a).is_empty());
+    for k in [KeyCode::Up, KeyCode::Down, KeyCode::PageDown, KeyCode::PageUp, KeyCode::Enter] {
+        key(&mut a, k, M::NONE);
+    }
+    assert!(matches!(a.overlay, Overlay::None), "Enter without a hit closes the popup");
+    ctrl_shift(&mut a, 'n');
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(matches!(a.overlay, Overlay::None));
+    assert_eq!(text(&a), MAIN_C, "nothing was typed into the file");
+}
+
+#[test]
+fn goto_click_opens_the_hit() {
+    let (d, mut a) = project("goto-click");
+    ctrl_shift(&mut a, 'n');
+    typ(&mut a, "fmc");
+    let mut term = Terminal::new(TestBackend::new(80, 20)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    let lines = myde_tui::buffer_lines(term.backend().buffer());
+    let y = lines.iter().position(|l| l.contains("fmc_old.txt")).unwrap();
+    let x = lines[y][..lines[y].find("fmc_old").unwrap()].chars().count() as u16;
+    a.handle_event(Event::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: x,
+        row: y as u16,
+        modifiers: M::NONE,
+    }));
+    assert_eq!(a.active_doc().unwrap().doc.path, d.join("src/fmc_old.txt"));
+}

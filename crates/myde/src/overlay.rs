@@ -52,6 +52,7 @@ pub enum Overlay {
     Doc(DocState),
     Pick(PickState),
     Rename(RenameState),
+    Goto(crate::goto::GotoState),
 }
 
 pub enum PickKind {
