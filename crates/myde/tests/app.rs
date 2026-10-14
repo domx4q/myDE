@@ -2387,3 +2387,42 @@ fn lone_modifiers_change_nothing() {
     assert!(matches!(a.overlay, Overlay::Message(_)), "dialogs stay open");
     assert_eq!(text(&a), MAIN_C, "nothing typed");
 }
+
+use ratatui::crossterm::event::KeyEventState;
+
+fn caps(a: &mut App, code: KeyCode, mods: M) {
+    let mut ev = KeyEvent::new(code, mods);
+    ev.state = KeyEventState::CAPS_LOCK;
+    a.handle_event(Event::Key(ev));
+    a.after_event();
+}
+
+#[test]
+fn caps_lock_types_capitals_but_keeps_shortcuts() {
+    let (_, mut a) = file("capslock", "");
+    // kitty with all keys as escape codes sends the unshifted key plus the Caps Lock state.
+    for c in "max".chars() {
+        caps(&mut a, KeyCode::Char(c), M::NONE);
+    }
+    caps(&mut a, KeyCode::Char('_'), M::NONE);
+    caps(&mut a, KeyCode::Char('ä'), M::NONE);
+    assert_eq!(text(&a), "MAX_Ä");
+    caps(&mut a, KeyCode::Char('a'), M::CONTROL);
+    assert!(goto_tab(&a).is_none(), "Ctrl+A stays Ctrl+A, not Ctrl+Shift+A");
+    assert_eq!(sel(&a), (0, 5), "select all");
+}
+
+#[test]
+fn lock_and_media_keys_change_nothing() {
+    let (_, mut a) = project("lock-keys");
+    a.set_status("Hallo");
+    for code in [KeyCode::CapsLock, KeyCode::NumLock, KeyCode::ScrollLock, KeyCode::PrintScreen, KeyCode::Pause] {
+        key(&mut a, code, M::NONE);
+    }
+    key(&mut a, KeyCode::Media(ratatui::crossterm::event::MediaKeyCode::RaiseVolume), M::NONE);
+    assert_eq!(a.status(), Some("Hallo"));
+    a.overlay = Overlay::Message("Achtung".into());
+    key(&mut a, KeyCode::CapsLock, M::NONE);
+    assert!(matches!(a.overlay, Overlay::Message(_)), "the quit warning stays open");
+    assert_eq!(text(&a), MAIN_C);
+}
