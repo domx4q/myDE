@@ -5,6 +5,7 @@ use crate::config::Config;
 use crate::docview::DocView;
 use crate::lsp::Lsp;
 use crate::overlay::{HistoryState, Overlay, RecoveryState};
+use crate::templates::Templates;
 use myde_core::diff::diff_lines;
 use myde_core::journal::{self, Journal};
 use myde_core::local_history::LocalHistory;
@@ -46,6 +47,7 @@ pub struct App {
     pub keymap: Keymap,
     pub settings: Settings,
     pub config: Config,
+    pub templates: Templates,
     pub theme: Theme,
     pub overlay: Overlay,
     pub clipboard: Clipboard,
@@ -92,6 +94,7 @@ impl App {
         let (config, cfg_err) = Config::load(&opts.config_dir);
         let user_keymap = std::fs::read_to_string(opts.config_dir.join("keymap.xml")).ok();
         let (keymap, km_err) = Keymap::load(user_keymap.as_deref());
+        let (templates, tpl_err) = Templates::load(&opts.config_dir);
         let files: Vec<PathBuf> =
             opts.files.iter().map(|f| std::path::absolute(f).unwrap_or_else(|_| f.clone())).collect();
         let root = match files.first() {
@@ -111,6 +114,7 @@ impl App {
             keymap,
             settings: config.settings(),
             config,
+            templates,
             theme: Theme::darcula(),
             overlay: Overlay::None,
             clipboard: Clipboard::new(opts.system_clipboard),
@@ -137,7 +141,7 @@ impl App {
         for f in files.iter().filter(|f| !f.is_dir()) {
             app.open(f);
         }
-        if let Some(e) = cfg_err.or(km_err) {
+        if let Some(e) = cfg_err.or(km_err).or(tpl_err) {
             app.set_error(e);
         }
         app.lsp.ensure_started(&app.docs);

@@ -196,6 +196,16 @@ fn invalid_config_is_reported() {
     assert!(a.status().unwrap().contains("config.toml"));
     assert_eq!(a.settings.tab_width, 4);
 }
+
+#[test]
+fn invalid_templates_file_is_reported() {
+    let d = tmp("tpl-invalid");
+    fs::create_dir_all(d.join("config")).unwrap();
+    fs::write(d.join("config/templates.toml"), "[[template]]\nabbr = \"x\"\ntext = \"$oops\"\n").unwrap();
+    let a = app_in(&d, &[]);
+    assert!(a.status().unwrap().contains("templates.toml"));
+    assert!(a.templates.get("main").is_some());
+}
 use myde::actions::{IMPLEMENTED, dispatch};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
