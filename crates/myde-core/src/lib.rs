@@ -3,6 +3,7 @@ pub mod document;
 pub mod fileio;
 pub mod history;
 pub mod lexer;
+pub mod movement;
 pub mod selection;
 pub mod testutil;
 pub mod text;
