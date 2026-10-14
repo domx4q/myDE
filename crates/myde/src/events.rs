@@ -137,9 +137,12 @@ impl App {
 
     fn handle_mouse(&mut self, m: MouseEvent) {
         if matches!(m.kind, MouseEventKind::Down(_)) {
-            // A click moves the caret without an action: popups would refer to the old place.
+            // A click moves the caret without an action: popups and template fields would refer to the old place.
             self.completion = None;
             self.signature = None;
+            if let Some(dv) = self.docs.get_mut(self.active) {
+                dv.template = None;
+            }
         }
         let (x, y) = (m.column, m.row);
         let ed = self.layout.editor;

@@ -12,7 +12,7 @@ use myde_core::local_history::LocalHistory;
 use myde_core::paths::{hash_path, project_root};
 use myde_core::search::Query;
 use myde_core::{Assoc, map_through};
-use myde_core::{Document, Settings, fileio};
+use myde_core::{Document, Selections, Settings, fileio};
 use myde_keymap::{KeyStroke, Keymap};
 use myde_tui::theme::Theme;
 use ratatui::layout::Rect;
@@ -300,6 +300,15 @@ impl App {
         let mut errors = Vec::new();
         for dv in &mut self.docs {
             let log = dv.doc.drain_log();
+            if let Some(s) = &mut dv.template {
+                s.map(&log);
+                let p = dv.doc.sels().primary();
+                if !s.contains(p.from()) || !s.contains(p.to()) {
+                    // The caret left the field: end the session and drop its extra carets.
+                    dv.template = None;
+                    dv.doc.set_sels(Selections::single(p));
+                }
+            }
             if log.is_empty() {
                 continue;
             }
@@ -392,6 +401,7 @@ impl App {
             let _ = self.history.snapshot(&dv.doc.path, &dv.doc.contents(), now_ms());
         }
         dv.conflict = false;
+        dv.template = None;
         let result = match fileio::load(&dv.doc.path) {
             Ok(l) => {
                 dv.doc.read_only = None;

@@ -1,7 +1,10 @@
 //! Live templates: the built-in set plus `templates.toml` from the config directory.
 
-use myde_core::template;
-use myde_core::text::is_word_char;
+use crate::actions;
+use crate::app::App;
+use myde_core::template::{self, Session};
+use myde_core::text::{indent_of, is_word_char, line_string};
+use myde_core::{Change, Edit, Lang, Selections, Transaction};
 use serde::Deserialize;
 use std::path::Path;
 
@@ -70,6 +73,110 @@ impl Templates {
 
     pub fn all(&self) -> &[Template] {
         &self.list
+    }
+}
+
+impl App {
+    /// Start and text of the word before the primary caret, if a template may be expanded there:
+    /// C file, empty selection, not in a comment, string or `#include` line.
+    pub(crate) fn template_prefix(&mut self) -> Option<(usize, String)> {
+        let (start, word) = {
+            let dv = self.active_doc()?;
+            let rope = dv.doc.rope();
+            let p = dv.doc.sels().primary();
+            if dv.doc.lang != Lang::C || !p.is_empty() {
+                return None;
+            }
+            if line_string(rope, rope.char_to_line(p.head)).trim_start().starts_with("#include") {
+                return None;
+            }
+            let mut start = p.head;
+            while start > 0 && is_word_char(rope.char(start - 1)) {
+                start -= 1;
+            }
+            (start, rope.slice(start..p.head).to_string())
+        };
+        if self.caret_in_comment_or_string() {
+            return None;
+        }
+        Some((start, word))
+    }
+
+    /// `ExpandLiveTemplateByTab`: expands the abbreviation right before the caret.
+    pub fn expand_template_at_caret(&mut self) -> bool {
+        let Some((start, word)) = self.template_prefix() else { return false };
+        if self.templates.get(&word).is_none() {
+            return false;
+        }
+        self.completion = None;
+        self.expand_template(&word, start)
+    }
+
+    /// Replaces `start..caret` with template `abbr` (one undo step) and starts its field session.
+    pub fn expand_template(&mut self, abbr: &str, start: usize) -> bool {
+        let i = self.active;
+        let Some(tpl) = self.templates.get(abbr) else { return false };
+        let Some(dv) = self.docs.get(i) else { return false };
+        let rope = dv.doc.rope();
+        let head = dv.doc.sels().primary().head;
+        let start = start.min(head);
+        let indent = indent_of(rope, rope.char_to_line(start));
+        let body = template::indent_body(&tpl.text, &indent, &self.settings.indent_unit);
+        let Ok(parsed) = template::parse(&body) else { return false };
+        let version = dv.doc.version();
+        let caret = start + parsed.end.unwrap_or(parsed.text.chars().count());
+        let text = parsed.text.clone();
+        actions::edit_op(self, |d, _| {
+            let tx = Transaction::new(d.rope(), vec![Change { from: start, to: head, text }]);
+            Some(Edit::new(tx, Selections::caret(caret)))
+        });
+        if self.docs[i].doc.version() == version {
+            return true; // read-only: edit_op already said so
+        }
+        // The session's positions already include the expansion: flush it from the change log first.
+        self.after_event();
+        if let Some(s) = Session::new(&parsed, start) {
+            self.docs[i].doc.set_sels(s.selections());
+            self.docs[i].template = Some(s);
+        }
+        true
+    }
+
+    /// `NextTemplateVariable` / `PreviousTemplateVariable`. False without a session.
+    pub fn template_step(&mut self, forward: bool) -> bool {
+        let i = self.active;
+        let Some(dv) = self.docs.get_mut(i) else { return false };
+        let Some(s) = dv.template.as_mut() else { return false };
+        if s.step(forward) {
+            let sels = s.selections();
+            dv.doc.set_sels(sels);
+        } else {
+            let end = s.end();
+            dv.template = None;
+            dv.doc.set_sels(Selections::caret(end));
+        }
+        dv.view.follow = true;
+        true
+    }
+
+    /// Esc during a session: keep the primary caret, drop the field selections.
+    pub fn end_template(&mut self) -> bool {
+        let i = self.active;
+        let Some(dv) = self.docs.get_mut(i) else { return false };
+        if dv.template.take().is_none() {
+            return false;
+        }
+        let head = dv.doc.sels().primary().head;
+        dv.doc.set_sels(Selections::caret(head));
+        true
+    }
+
+    /// The selection is a field value: the next typed key replaces it.
+    pub fn field_selected(&self) -> bool {
+        self.active_doc().is_some_and(|dv| {
+            let p = dv.doc.sels().primary();
+            dv.template.as_ref().is_some_and(|s| !p.is_empty() && s.contains(p.from()) && s.contains(p.to()))
+        })
     }
 }
 

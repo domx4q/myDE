@@ -1048,3 +1048,136 @@ fn late_hover_never_replaces_a_dialog_or_steals_keys() {
     pump(&mut a, |_| false);
     assert!(matches!(a.overlay, Overlay::Message(_)), "an open dialog stays");
 }
+
+// ---- live templates ----
+
+fn ranges(a: &App) -> Vec<(usize, usize)> {
+    a.docs[a.active].doc.sels().ranges().iter().map(|s| (s.from(), s.to())).collect()
+}
+
+#[test]
+fn tab_expands_template_with_linked_fields() {
+    let (_, mut a) = file("tpl-fori", "");
+    typ(&mut a, "fori");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    assert_eq!(text(&a), "for (int i = 0; i < n; i++) {\n    \n}");
+    assert_eq!(ranges(&a), vec![(9, 10), (16, 17), (23, 24)]);
+    typ(&mut a, "k");
+    assert_eq!(text(&a), "for (int k = 0; k < n; k++) {\n    \n}");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    assert_eq!(sel(&a), (20, 21));
+    typ(&mut a, "len");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), "for (int k = 0; k < len; k++) {\n    \n}");
+    assert_eq!(ranges(&a), vec![(36, 36)], "after the last field the caret is at $END$");
+    assert!(a.docs[0].template.is_none());
+}
+
+#[test]
+fn shift_tab_goes_back_to_the_previous_field() {
+    let (_, mut a) = file("tpl-back", "");
+    typ(&mut a, "pf");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    assert_eq!(text(&a), "printf(\"%d\\n\", value);");
+    assert_eq!(sel(&a), (8, 12));
+    key(&mut a, KeyCode::Tab, M::NONE);
+    assert_eq!(sel(&a), (15, 20));
+    key(&mut a, KeyCode::BackTab, M::SHIFT);
+    assert_eq!(sel(&a), (8, 12));
+    assert_eq!(text(&a), "printf(\"%d\\n\", value);", "Shift+Tab must not unindent");
+}
+
+#[test]
+fn template_keeps_indentation() {
+    let (_, mut a) = file("tpl-indent", "int main(void) {\n    \n}");
+    a.docs[0].doc.set_sels(Selections::caret(21));
+    typ(&mut a, "if");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    assert_eq!(text(&a), "int main(void) {\n    if (condition) {\n        \n    }\n}");
+    assert_eq!(sel(&a), (25, 34));
+}
+
+#[test]
+fn undo_ends_session_and_restores_abbreviation() {
+    let (_, mut a) = file("tpl-undo", "int main(void) {\n    \n}");
+    a.docs[0].doc.set_sels(Selections::caret(21));
+    typ(&mut a, "if");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    ctrl(&mut a, 'z');
+    assert_eq!(text(&a), "int main(void) {\n    if\n}", "expansion is one undo step");
+    assert!(a.docs[0].template.is_none());
+}
+
+#[test]
+fn first_key_replaces_field_value_and_brackets_still_pair() {
+    let (_, mut a) = file("tpl-replace", "");
+    typ(&mut a, "while");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    assert_eq!(sel(&a), (7, 16));
+    ch(&mut a, '(');
+    assert_eq!(text(&a), "while (()) {\n    \n}", "no wrapping of the selected start value");
+    ctrl(&mut a, 'z');
+    assert_eq!(text(&a), "while (condition) {\n    \n}", "replacing the value is one undo step");
+}
+
+#[test]
+fn esc_and_leaving_the_field_end_the_session() {
+    let (_, mut a) = file("tpl-esc", "");
+    typ(&mut a, "pf");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(a.docs[0].template.is_none());
+    assert_eq!(sel(&a), (12, 12));
+
+    let (_, mut b) = file("tpl-leave", "");
+    typ(&mut b, "fori");
+    key(&mut b, KeyCode::Tab, M::NONE);
+    key(&mut b, KeyCode::Down, M::NONE);
+    assert!(b.docs[0].template.is_none());
+    assert_eq!(b.docs[0].doc.sels().len(), 1, "field carets are dropped");
+}
+
+#[test]
+fn mouse_click_ends_session() {
+    let (_, mut a) = file("tpl-click", "");
+    typ(&mut a, "fori");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    a.handle_event(Event::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 5,
+        row: 2,
+        modifiers: M::NONE,
+    }));
+    a.after_event();
+    assert!(a.docs[0].template.is_none());
+}
+
+#[test]
+fn tab_without_template_still_indents() {
+    let (_, mut a) = file("tpl-none", "");
+    typ(&mut a, "foo");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    assert_eq!(text(&a), "foo ", "Tab indents to the next tab stop");
+
+    let (_, mut b) = file("tpl-comment", "// fori");
+    b.docs[0].doc.set_sels(Selections::caret(7));
+    key(&mut b, KeyCode::Tab, M::NONE);
+    assert!(!text(&b).contains("for ("), "no templates in comments: {:?}", text(&b));
+
+    let d = tmp("tpl-plain");
+    fs::write(d.join("notes.txt"), "fori").unwrap();
+    let mut c = app_in(&d, &["notes.txt"]);
+    c.docs[0].doc.set_sels(Selections::caret(4));
+    key(&mut c, KeyCode::Tab, M::NONE);
+    assert!(!text(&c).contains("for ("), "templates are for C files only");
+}
+
+#[test]
+fn read_only_file_gets_no_template_session() {
+    let (_, mut a) = file("tpl-ro", "fori\0");
+    a.docs[0].doc.set_sels(Selections::caret(4));
+    key(&mut a, KeyCode::Tab, M::NONE);
+    assert_eq!(text(&a), "fori\0");
+    assert!(a.docs[0].template.is_none());
+    assert!(a.status().unwrap().contains("Schreibgeschützt"));
+}
