@@ -19,7 +19,6 @@ fn no_lsp(d: &Path) {
 }
 
 /// Uses `examples/fake_lsp` with `script`; returns the record file path.
-
 fn fake_lsp(d: &Path, script: &Value) -> PathBuf {
     let exe = std::env::current_exe().unwrap();
     let bin = exe.parent().unwrap().parent().unwrap().join("examples/fake_lsp");
