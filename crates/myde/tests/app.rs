@@ -2982,3 +2982,82 @@ fn find_in_path_options_regex_errors_and_restart() {
     let Overlay::FindPath(st) = &a.overlay else { panic!() };
     assert!(st.error.is_some());
 }
+
+// ---- M3b: replace in path ----
+
+fn two_files(name: &str) -> (PathBuf, App) {
+    let (d, a) = project(name);
+    fs::write(d.join("src/free_my_cache.c"), "int count;\nint count2 = count;\n").unwrap();
+    fs::write(d.join("Makefile"), "count:\n").unwrap();
+    (d, a)
+}
+
+#[test]
+fn replace_in_path_one_hit_then_undo() {
+    let (d, mut a) = two_files("rip-one");
+    ctrl_shift(&mut a, 'r');
+    typ(&mut a, "count");
+    wait_find(&mut a);
+    key(&mut a, KeyCode::Tab, M::NONE);
+    typ(&mut a, "total");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    let i = a.docs.iter().position(|dv| dv.doc.path == d.join("Makefile")).expect("opened as tab");
+    assert_eq!(a.docs[i].doc.rope().to_string(), "total:\n");
+    assert_eq!(a.docs[a.active].doc.path, d.join("main.c"), "the active tab stays");
+    wait_find(&mut a);
+    assert_eq!(find_hits(&a).len(), 3, "search restarted");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    a.active = i;
+    ctrl(&mut a, 'z');
+    assert_eq!(text(&a), "count:\n");
+}
+
+#[test]
+fn replace_all_asks_then_replaces_with_groups_and_skips_changed_places() {
+    let (d, mut a) = two_files("rip-all");
+    ctrl_shift(&mut a, 'r');
+    alt(&mut a, 'x');
+    typ(&mut a, r"count(\d?)");
+    wait_find(&mut a);
+    key(&mut a, KeyCode::Tab, M::NONE);
+    typ(&mut a, "n$1");
+    // change one place after the search: it must be skipped
+    a.open_background(&d.join("Makefile")).unwrap();
+    let i = a.docs.iter().position(|dv| dv.doc.path == d.join("Makefile")).unwrap();
+    let e = edit::insert_text(&a.docs[i].doc, "x");
+    a.docs[i].doc.apply(e).unwrap();
+    key(&mut a, KeyCode::Enter, M::CONTROL | M::ALT);
+    assert!(matches!(&a.overlay, Overlay::Confirm(c) if c.text.contains("4 Treffer in 2 Dateien")), "{:?}", a.status());
+    key(&mut a, KeyCode::Enter, M::NONE);
+    let j = a.docs.iter().position(|dv| dv.doc.path == d.join("src/free_my_cache.c")).unwrap();
+    assert_eq!(a.docs[j].doc.rope().to_string(), "int n;\nint n2 = n;\n");
+    assert!(a.status().unwrap().contains("übersprungen"), "{:?}", a.status());
+    later(&mut a);
+    assert_eq!(fs::read_to_string(d.join("src/free_my_cache.c")).unwrap(), "int n;\nint n2 = n;\n");
+}
+
+#[test]
+fn replace_all_esc_returns_to_the_popup() {
+    let (_, mut a) = two_files("rip-esc");
+    ctrl_shift(&mut a, 'r');
+    typ(&mut a, "count");
+    wait_find(&mut a);
+    key(&mut a, KeyCode::Enter, M::CONTROL | M::ALT);
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(matches!(&a.overlay, Overlay::FindPath(st) if st.query.text == "count"));
+}
+
+#[test]
+fn replace_preview_shows_the_line_before_and_after() {
+    let (_, mut a) = two_files("rip-preview");
+    ctrl_shift(&mut a, 'r');
+    typ(&mut a, "count2");
+    wait_find(&mut a);
+    key(&mut a, KeyCode::Tab, M::NONE);
+    typ(&mut a, "total");
+    let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    let t = myde_tui::buffer_lines(term.backend().buffer()).join("\n");
+    assert!(t.contains("int count2 = count;") && t.contains("int total = count;"), "{t}");
+    assert!(t.contains("Ctrl+Alt+Enter alle ersetzen"), "{t}");
+}

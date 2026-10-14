@@ -1,7 +1,7 @@
 //! Find/Replace in Path: background search (worker) and the popup (impl App, Task 11).
 
 use crate::app::App;
-use crate::overlay::{FindPathState, Overlay};
+use crate::overlay::{ConfirmKind, ConfirmState, FindPathState, Overlay};
 use myde_core::pathsearch::{self, Hit, MAX_BYTES, MAX_HITS};
 use myde_core::project::{self, MAX_FILES};
 use myde_core::search::Regex;
@@ -337,10 +337,96 @@ impl App {
 }
 
 impl App {
-    /// Replace in Path (filled in by the next step).
-    fn ask_replace_all(&mut self) {}
+    /// Replaces the given hits file by file as normal edits (journal, autosave, Ctrl+Z per file).
+    /// Returns (replaced, skipped, files).
+    fn replace_hits(&mut self, hits: &[Hit]) -> (usize, usize, usize) {
+        let Overlay::FindPath(st) = &self.overlay else { return (0, 0, 0) };
+        let Ok(Some(re)) = st.opts.compile() else { return (0, 0, 0) };
+        let repl = st.replace.as_ref().map(|f| f.text.clone()).unwrap_or_default();
+        let regex = st.opts.regex;
+        let mut paths: Vec<PathBuf> = hits.iter().map(|h| h.path.clone()).collect();
+        paths.dedup();
+        let (mut done, mut skipped, mut files) = (0, 0, 0);
+        for p in paths {
+            let group: Vec<Hit> = hits.iter().filter(|h| h.path == p).cloned().collect();
+            let Some(i) = self.open_background(&p) else {
+                skipped += group.len();
+                continue;
+            };
+            let dv = &mut self.docs[i];
+            dv.end_sessions();
+            let (edit, s) = myde_core::pathsearch::replacement_edit(&dv.doc, &group, &re, &repl, regex);
+            skipped += s;
+            let Some(e) = edit else { continue };
+            let n = e.tx.changes().len();
+            match dv.doc.apply(e) {
+                Ok(()) => {
+                    dv.last_edit = Some(Instant::now());
+                    done += n;
+                    files += 1;
+                }
+                Err(r) => {
+                    skipped += n;
+                    self.set_error(format!("Schreibgeschützt: {}", r.0));
+                }
+            }
+        }
+        self.after_event();
+        (done, skipped, files)
+    }
 
-    fn replace_selected_hit(&mut self) {}
+    fn replace_selected_hit(&mut self) {
+        let Overlay::FindPath(st) = &self.overlay else { return };
+        let Some(h) = st.hits.get(st.selected).cloned() else { return };
+        let (_, skipped, _) = self.replace_hits(&[h]);
+        if skipped > 0 {
+            self.set_error("Treffer übersprungen (inzwischen geändert)");
+        }
+        let keep = match &self.overlay {
+            Overlay::FindPath(st) => st.selected,
+            _ => 0,
+        };
+        self.start_find_path();
+        if let Overlay::FindPath(st) = &mut self.overlay {
+            st.selected = keep;
+        }
+    }
+
+    fn ask_replace_all(&mut self) {
+        let Overlay::FindPath(st) = &self.overlay else { return };
+        if !st.done {
+            return self.set_status("Die Suche läuft noch");
+        }
+        if st.more {
+            return self.set_error("Mehr als 2000 Treffer – bitte die Suche einschränken");
+        }
+        if st.hits.is_empty() {
+            return;
+        }
+        let mut files: Vec<&Path> = st.hits.iter().map(|h| h.path.as_path()).collect();
+        files.dedup();
+        let text = format!(
+            "{} Treffer in {} {} ersetzen?\n\nJede Datei wird als Tab geöffnet; Ctrl+Z macht es dort rückgängig.\n\nEnter ersetzen · Esc zurück",
+            st.hits.len(),
+            files.len(),
+            if files.len() == 1 { "Datei" } else { "Dateien" }
+        );
+        if let Overlay::FindPath(st) = std::mem::replace(&mut self.overlay, Overlay::None) {
+            self.overlay = Overlay::Confirm(ConfirmState { text, kind: ConfirmKind::ReplaceAll(Box::new(st)) });
+        }
+    }
+
+    pub(crate) fn replace_all_confirmed(&mut self, st: FindPathState) {
+        let hits = st.hits.clone();
+        self.overlay = Overlay::FindPath(st);
+        let (done, skipped, files) = self.replace_hits(&hits);
+        let mut msg = format!("{done} Treffer in {files} {} ersetzt", if files == 1 { "Datei" } else { "Dateien" });
+        if skipped > 0 {
+            msg.push_str(&format!(", {skipped} übersprungen (inzwischen geändert)"));
+        }
+        self.set_status(msg);
+        self.start_find_path();
+    }
 }
 
 #[cfg(test)]
