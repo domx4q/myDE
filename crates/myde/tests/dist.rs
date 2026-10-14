@@ -34,12 +34,26 @@ fn script(path: &Path, body: &str) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+/// Runs a script this test just wrote. Another test thread may fork while our write handle is
+/// still open; the child holds it until its exec, and Linux then refuses ours with ETXTBSY.
+fn output(cmd: &mut Command) -> std::process::Output {
+    for _ in 0..100 {
+        match cmd.output() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(std::time::Duration::from_millis(10))
+            }
+            r => return r.unwrap(),
+        }
+    }
+    panic!("script stays busy")
+}
+
 fn launch(root: &Path) -> std::process::Output {
-    Command::new(root.join("dist/myde-kitty"))
-        .arg("test.c")
-        .env("PATH", format!("{}:/usr/bin:/bin", root.join("bin").display()))
-        .output()
-        .unwrap()
+    output(
+        Command::new(root.join("dist/myde-kitty"))
+            .arg("test.c")
+            .env("PATH", format!("{}:/usr/bin:/bin", root.join("bin").display())),
+    )
 }
 
 #[test]
@@ -74,7 +88,7 @@ fn launcher_falls_back_to_the_current_terminal_without_kitty() {
     }
     let exe = root.join("dist/myde");
     script(&exe, "#!/bin/sh\necho \"myde-direkt $*\"\n");
-    let out = Command::new(root.join("dist/myde-kitty")).arg("test.c").env("PATH", root.join("bin")).output().unwrap();
+    let out = output(Command::new(root.join("dist/myde-kitty")).arg("test.c").env("PATH", root.join("bin")));
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(String::from_utf8_lossy(&out.stdout), "myde-direkt test.c\n");
     assert!(String::from_utf8_lossy(&out.stderr).contains("kitty nicht gefunden"));
@@ -106,12 +120,12 @@ fn install_never_overwrites_settings() {
     let home = root.join("home");
     fs::create_dir_all(home.join(".config/myde")).unwrap();
     fs::write(home.join(".config/myde/config.toml"), "alt\n").unwrap();
-    let out = Command::new(pkg.join("install.sh"))
-        .env("HOME", &home)
-        .env_remove("XDG_CONFIG_HOME")
-        .env("PATH", "/usr/bin:/bin")
-        .output()
-        .unwrap();
+    let out = output(
+        Command::new(pkg.join("install.sh"))
+            .env("HOME", &home)
+            .env_remove("XDG_CONFIG_HOME")
+            .env("PATH", "/usr/bin:/bin"),
+    );
     let s = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{s}{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(fs::read_to_string(home.join(".config/myde/config.toml")).unwrap(), "alt\n");
@@ -133,12 +147,12 @@ fn release(name: &str, bin_size: usize) -> (PathBuf, std::process::Output) {
     fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
     fs::create_dir_all(root.join("xdg/myde")).unwrap();
     fs::write(root.join("xdg/myde/keymap.xml"), "<keymap/>\n").unwrap();
-    let out = Command::new(format!("{REPO}/scripts/release.sh"))
-        .env("MYDE_BIN", &bin)
-        .env("MYDE_PKG_OUT", root.join("out"))
-        .env("XDG_CONFIG_HOME", root.join("xdg"))
-        .output()
-        .unwrap();
+    let out = output(
+        Command::new(format!("{REPO}/scripts/release.sh"))
+            .env("MYDE_BIN", &bin)
+            .env("MYDE_PKG_OUT", root.join("out"))
+            .env("XDG_CONFIG_HOME", root.join("xdg")),
+    );
     (root.join("out"), out)
 }
 

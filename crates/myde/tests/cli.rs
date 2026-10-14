@@ -72,7 +72,16 @@ fn config_beside_the_program_is_used() {
     // An empty action entry removes the shortcut, so Debug is no longer listed.
     fs::write(d.join("config/keymap.xml"), r#"<keymap name="k" parent="$default"><action id="Debug"/></keymap>"#)
         .unwrap();
-    let out = Command::new(d.join("myde")).arg("--list-unbound").env_remove("MYDE_CONFIG_DIR").output().unwrap();
+    // A thread forking while the copy's write handle is open makes exec fail with ETXTBSY: retry.
+    let out = (0..100)
+        .find_map(|_| match Command::new(d.join("myde")).arg("--list-unbound").env_remove("MYDE_CONFIG_DIR").output() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                None
+            }
+            r => Some(r.unwrap()),
+        })
+        .expect("copied program stays busy");
     let s = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success());
     assert!(!s.lines().any(|l| l.starts_with("Debug\t")), "{s}");
