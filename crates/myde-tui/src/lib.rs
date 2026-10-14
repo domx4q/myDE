@@ -5,6 +5,7 @@ pub mod editor;
 pub mod field;
 pub mod input;
 pub mod overlays;
+pub mod popups;
 pub mod theme;
 pub mod view;
 
