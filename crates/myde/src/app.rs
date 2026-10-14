@@ -128,6 +128,8 @@ const STAMP_CHECK: Duration = Duration::from_secs(1);
 
 impl App {
     pub fn new(opts: Options) -> Self {
+        let state_err =
+            (!myde_core::paths::writable(&opts.state_dir)).then(|| myde_core::paths::NO_BACKUPS.to_string());
         let (config, cfg_err) = Config::load(&opts.config_dir);
         let user_keymap = std::fs::read_to_string(opts.config_dir.join("keymap.xml")).ok();
         let (keymap, km_err) = Keymap::load(user_keymap.as_deref());
@@ -204,7 +206,13 @@ impl App {
         for f in files.iter().filter(|f| !f.is_dir()) {
             app.open(f);
         }
-        if let Some(e) = cfg_err.or(km_err).or(tpl_err) {
+        let ignored_err = std::env::var_os("MYDE_CONFIG_DIR")
+            .is_none()
+            .then(myde_core::paths::exe_dir)
+            .flatten()
+            .and_then(|d| myde_core::paths::ignored_bundled_config(Some(&d)))
+            .map(|bad| format!("{} wird ignoriert (für andere beschreibbar) – myde --check", bad.display()));
+        if let Some(e) = state_err.or(ignored_err).or(cfg_err).or(km_err).or(tpl_err) {
             app.set_error(e);
         }
         app.lsp.ensure_started(&app.docs);

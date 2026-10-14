@@ -18,6 +18,7 @@ fn version_help_and_unknown_option() {
     assert!(String::from_utf8_lossy(&out.stdout).starts_with("myde "));
     let out = Command::new(EXE).arg("--help").output().unwrap();
     assert!(String::from_utf8_lossy(&out.stdout).contains("--recover"));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("--check"));
     assert!(!Command::new(EXE).arg("--bogus").output().unwrap().status.success());
 }
 
@@ -61,4 +62,156 @@ fn recover_never_follows_planted_files() {
     let written = d.join("x.c.recovered.1");
     assert_eq!(fs::read_to_string(&written).unwrap(), "!secret");
     assert_eq!(fs::metadata(&written).unwrap().permissions().mode() & 0o777, 0o600);
+}
+
+#[test]
+fn config_beside_the_program_is_used() {
+    let d = tmp("beside");
+    fs::create_dir_all(d.join("config")).unwrap();
+    fs::copy(EXE, d.join("myde")).unwrap();
+    // An empty action entry removes the shortcut, so Debug is no longer listed.
+    fs::write(d.join("config/keymap.xml"), r#"<keymap name="k" parent="$default"><action id="Debug"/></keymap>"#)
+        .unwrap();
+    // A thread forking while the copy's write handle is open makes exec fail with ETXTBSY: retry.
+    let out = (0..100)
+        .find_map(|_| match Command::new(d.join("myde")).arg("--list-unbound").env_remove("MYDE_CONFIG_DIR").output() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                None
+            }
+            r => Some(r.unwrap()),
+        })
+        .expect("copied program stays busy");
+    let s = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success());
+    assert!(!s.lines().any(|l| l.starts_with("Debug\t")), "{s}");
+    let plain = Command::new(EXE).arg("--list-unbound").env("MYDE_CONFIG_DIR", d.join("none")).output().unwrap();
+    assert!(String::from_utf8_lossy(&plain.stdout).lines().any(|l| l.starts_with("Debug\t")));
+}
+
+/// Runs `myde --check` in its own session: no controlling terminal, so the terminal point is skipped.
+fn check(path: &str, config: &std::path::Path, state: &std::path::Path) -> std::process::Output {
+    use std::os::unix::process::CommandExt;
+    let mut c = Command::new(EXE);
+    c.arg("--check").env("PATH", path).env("MYDE_CONFIG_DIR", config).env("MYDE_STATE_DIR", state);
+    // SAFETY: setsid is async-signal-safe.
+    unsafe {
+        c.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    c.output().unwrap()
+}
+
+#[test]
+fn check_names_missing_tools_with_their_apt_package() {
+    let d = tmp("check-missing");
+    fs::create_dir_all(d.join("empty")).unwrap();
+    let out = check(&d.join("empty").display().to_string(), &d.join("config"), &d.join("state"));
+    let s = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{s}");
+    assert!(s.contains("✗ gcc "), "{s}");
+    assert!(s.contains("kein Bauen und Ausführen (apt: gcc)"), "{s}");
+    assert!(!s.contains("Bau-Einstellungen"), "skipped without gcc: {s}");
+    assert!(s.contains("⚠ make "), "{s}");
+    assert!(s.contains("(apt: cmake)"), "{s}");
+    assert!(s.contains("(apt: kitty)"), "{s}");
+    assert!(s.contains("Ctrl+Q ohne man-Seiten (apt: man-db manpages-dev)"), "{s}");
+    assert!(s.contains("⚠ Terminal "), "{s}");
+    assert!(s.contains("nicht geprüft (kein Terminal)"), "{s}");
+    assert!(s.contains("✓ Sicherungen "), "{s}");
+    assert!(s.contains("✓ Einstellungen "), "{s}");
+    assert!(s.lines().last().unwrap().contains("Problem"), "{s}");
+}
+
+#[test]
+fn check_builds_and_runs_with_the_configured_flags() {
+    if Command::new("gcc").arg("--version").output().is_err() {
+        eprintln!("gcc fehlt – Test übersprungen");
+        return;
+    }
+    let d = tmp("check-gcc");
+    let out = check(&std::env::var("PATH").unwrap(), &d.join("config"), &d.join("state"));
+    let s = String::from_utf8_lossy(&out.stdout);
+    assert!(s.contains("✓ gcc "), "{s}");
+    assert!(s.lines().any(|l| l.starts_with("✓ Bau-Einstellungen") && l.ends_with("Speicherprüfung aktiv")), "{s}");
+}
+
+#[test]
+fn check_reports_a_broken_config() {
+    let d = tmp("check-config");
+    fs::create_dir_all(d.join("config")).unwrap();
+    fs::write(d.join("config/config.toml"), "[editor\n").unwrap();
+    let out = check("/usr/bin:/bin", &d.join("config"), &d.join("state"));
+    let s = String::from_utf8_lossy(&out.stdout);
+    assert!(s.contains("✗ Einstellungen "), "{s}");
+    assert!(s.contains("config.toml"), "{s}");
+}
+
+#[test]
+fn check_output_through_a_pipe_has_no_colors() {
+    let d = tmp("check-pipe");
+    fs::create_dir_all(d.join("config")).unwrap();
+    fs::write(d.join("config/config.toml"), "[lsp]\ncommand = [\"myde-clangd-fehlt\"]\n").unwrap();
+    let out = check("/usr/bin:/bin", &d.join("config"), &d.join("state"));
+    let s = String::from_utf8_lossy(&out.stdout);
+    assert!(!s.contains('\x1b'), "{s:?}");
+    assert!(s.contains("✗ clangd "), "{s}");
+    assert_eq!(out.status.code(), Some(1));
+}
+
+/// `myde --check` of a copy of the program in `dir`, without a controlling terminal.
+fn check_copy(dir: &std::path::Path, env: &[(&str, &std::path::Path)]) -> String {
+    use std::os::unix::process::CommandExt;
+    if !dir.join("myde").exists() {
+        fs::copy(EXE, dir.join("myde")).unwrap();
+    }
+    for _ in 0..100 {
+        let mut c = Command::new(dir.join("myde"));
+        c.arg("--check").env_remove("MYDE_CONFIG_DIR").env("PATH", "/usr/bin:/bin");
+        for (k, v) in env {
+            c.env(k, v);
+        }
+        // SAFETY: setsid is async-signal-safe.
+        unsafe {
+            c.pre_exec(|| {
+                libc::setsid();
+                Ok(())
+            });
+        }
+        match c.output() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(std::time::Duration::from_millis(10))
+            }
+            r => return String::from_utf8_lossy(&r.unwrap().stdout).into_owned(),
+        }
+    }
+    panic!("copied program stays busy")
+}
+
+#[test]
+fn check_says_when_config_beside_the_program_is_ignored() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = tmp("ignored");
+    fs::create_dir_all(d.join("prog/config")).unwrap();
+    fs::set_permissions(d.join("prog/config"), fs::Permissions::from_mode(0o775)).unwrap();
+    let s = check_copy(&d.join("prog"), &[("MYDE_STATE_DIR", &d.join("state")), ("XDG_CONFIG_HOME", &d.join("xdg"))]);
+    assert!(s.contains("⚠ Einstellungen "), "{s}");
+    assert!(s.contains("wird ignoriert"), "{s}");
+    assert!(s.contains("chmod -R go-w"), "{s}");
+}
+
+#[test]
+fn check_works_without_a_usable_temp_folder() {
+    // /tmp may be noexec or full on a locked-down PC: the work folder lives in the backup folder.
+    let d = tmp("notmp");
+    fs::create_dir_all(d.join("prog")).unwrap();
+    fs::write(d.join("not-a-folder"), "").unwrap();
+    let s = check_copy(&d.join("prog"), &[("MYDE_STATE_DIR", &d.join("state")), ("TMPDIR", &d.join("not-a-folder"))]);
+    assert!(s.contains("✓ Sicherungen "), "{s}");
+    assert!(s.lines().any(|l| l.contains(" gcc ")), "{s}");
+    assert!(
+        !d.join("state").read_dir().unwrap().any(|e| e.unwrap().file_name().to_string_lossy().starts_with("check-"))
+    );
 }

@@ -3640,3 +3640,19 @@ fn rerun_builds_the_current_include_list() {
     let text = run_text(&mut a);
     assert!(text.contains("main.c liste.c") && text.contains("42"), "{text}");
 }
+
+#[test]
+fn unwritable_state_dir_is_reported() {
+    let d = tmp("nostate");
+    no_lsp(&d);
+    let locked = d.join("locked");
+    fs::create_dir(&locked).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o500)).unwrap();
+    let app = App::new(Options {
+        files: vec![],
+        state_dir: locked.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    assert_eq!(app.status(), Some(myde_core::paths::NO_BACKUPS));
+}

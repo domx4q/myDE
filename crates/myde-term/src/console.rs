@@ -9,8 +9,31 @@ pub const SCROLLBACK: usize = 5000;
 /// Chunks fed to the screen per poll: endless output costs at most this per loop turn.
 const PER_POLL: usize = 64;
 
+/// Answers the status queries programs send to the terminal: shells such as fish wait
+/// for them at start (`ESC [ c`, `ESC [ 6 n`).
+#[derive(Default)]
+struct Replies(Vec<u8>);
+
+impl vt100::Callbacks for Replies {
+    fn unhandled_csi(&mut self, screen: &mut vt100::Screen, i1: Option<u8>, _: Option<u8>, params: &[&[u16]], c: char) {
+        let first = params.first().and_then(|p| p.first()).copied().unwrap_or(0);
+        match (i1, c, first) {
+            // Primary Device Attributes: a VT100 with advanced video.
+            (None, 'c', 0) => self.0.extend_from_slice(b"\x1b[?1;2c"),
+            // Device status: OK.
+            (None, 'n', 5) => self.0.extend_from_slice(b"\x1b[0n"),
+            // Cursor position, 1-based.
+            (None, 'n', 6) => {
+                let (row, col) = screen.cursor_position();
+                self.0.extend_from_slice(format!("\x1b[{};{}R", row + 1, col + 1).as_bytes());
+            }
+            _ => {}
+        }
+    }
+}
+
 pub struct Console {
-    parser: vt100::Parser,
+    parser: vt100::Parser<Replies>,
     proc: Option<Proc>,
     /// Build steps print `\n` without `\r`.
     pipe: bool,
@@ -29,7 +52,11 @@ fn crlf(b: &[u8]) -> Vec<u8> {
 
 impl Console {
     pub fn new(rows: u16, cols: u16) -> Self {
-        Self { parser: vt100::Parser::new(rows.max(1), cols.max(1), SCROLLBACK), proc: None, pipe: false }
+        Self {
+            parser: vt100::Parser::new_with_callbacks(rows.max(1), cols.max(1), SCROLLBACK, Replies::default()),
+            proc: None,
+            pipe: false,
+        }
     }
 
     pub fn screen(&self) -> &vt100::Screen {
@@ -78,6 +105,10 @@ impl Console {
         if !bytes.is_empty() {
             let bytes = if self.pipe { crlf(&bytes) } else { bytes };
             self.parser.process(&bytes);
+        }
+        let replies = std::mem::take(&mut self.parser.callbacks_mut().0);
+        if let Some(p) = self.proc.as_mut().filter(|_| !replies.is_empty() && !self.pipe) {
+            p.write(&replies);
         }
         status
     }
@@ -246,6 +277,19 @@ mod tests {
         c.attach(p, false);
         c.stop();
         assert!(run_to_end(&mut c).code().is_none());
+    }
+
+    #[test]
+    fn answers_status_queries_so_shells_do_not_wait() {
+        // fish waits 10 s for the reply to `ESC [ c` (Primary Device Attributes).
+        let script = "stty -icanon -echo; printf '\\033[5n\\033[6n\\033[c'; \
+                      r=$(dd bs=1 count=17 2>/dev/null); printf '%s' \"$r\" | tr '\\033' E";
+        let argv: Vec<String> = ["sh", "-c", script].map(String::from).to_vec();
+        let p = Proc::pty(&Spec { argv: &argv, cwd: Path::new("/"), env: &[], env_remove: &[] }, 5, 40, None).unwrap();
+        let mut c = Console::new(5, 40);
+        c.attach(p, false);
+        assert_eq!(run_to_end(&mut c).code(), Some(0));
+        assert_eq!(c.text(), "E[0nE[1;1RE[?1;2c");
     }
 
     #[test]
