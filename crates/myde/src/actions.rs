@@ -1,6 +1,7 @@
 //! JetBrains action IDs → editor operations.
 
 use crate::app::App;
+use myde_core::history::EditKind;
 use myde_core::{Document, Edit, ReadOnly, Settings};
 use std::time::Instant;
 
@@ -127,9 +128,20 @@ pub const IMPLEMENTED: &[&str] = &[
     "Back",
     "Forward",
     "ReformatCode",
+    "ExpandLiveTemplateByTab",
+    "NextTemplateVariable",
+    "PreviousTemplateVariable",
 ];
 
 pub fn type_char(app: &mut App, c: char) {
+    if app.field_selected() {
+        // The first key in a template field replaces its start value; brackets then pair as usual.
+        edit_op(app, |d, st| {
+            let mut e = edit::backspace(d, st);
+            e.kind = EditKind::Typing;
+            Some(e)
+        });
+    }
     edit_op(app, |d, st| Some(edit::type_char(d, st, c)));
     app.after_typed(c);
 }
@@ -213,6 +225,7 @@ fn center(app: &mut App) -> bool {
 fn undo_redo(app: &mut App, undo: bool) -> bool {
     let i = app.active;
     let Some(dv) = app.docs.get_mut(i) else { return false };
+    dv.template = None;
     let ok = if undo { dv.doc.undo() } else { dv.doc.redo() };
     if ok {
         dv.view.follow = true;
@@ -281,8 +294,11 @@ pub fn is_mutating(id: &str) -> bool {
     )
 }
 
-/// Keys of the completion popup and parameter info; tried before the normal keymap.
+/// Keys of the completion popup, parameter info and template fields; tried before the normal keymap.
 pub fn dispatch_popup(app: &mut App, id: &str) -> bool {
+    if id == "ExpandLiveTemplateByTab" {
+        return app.expand_template_at_caret();
+    }
     let open = app.completion.as_ref().is_some_and(|c| !c.shown.is_empty());
     if open {
         let n = app.completion.as_ref().map_or(0, |c| c.shown.len());
@@ -291,7 +307,8 @@ pub fn dispatch_popup(app: &mut App, id: &str) -> bool {
         };
         match id {
             "EditorChooseLookupItem" => return app.accept_completion(false),
-            "EditorChooseLookupItemReplace" => return app.accept_completion(true),
+            // An exact template abbreviation wins over the selected entry (`fori` + Tab).
+            "EditorChooseLookupItemReplace" => return app.expand_template_at_caret() || app.accept_completion(true),
             "EditorUp" | "EditorLookupUp" => step(app.completion.as_mut().expect("open"), -1),
             "EditorDown" | "EditorLookupDown" => step(app.completion.as_mut().expect("open"), 1),
             "EditorPageUp" => step(app.completion.as_mut().expect("open"), -8),
@@ -305,7 +322,12 @@ pub fn dispatch_popup(app: &mut App, id: &str) -> bool {
         app.signature = None;
         return true;
     }
-    false
+    match id {
+        "NextTemplateVariable" => app.template_step(true),
+        "PreviousTemplateVariable" => app.template_step(false),
+        "EditorEscape" => app.end_template(),
+        _ => false,
+    }
 }
 
 /// Runs a JetBrains action. Returns false if it does not apply in the current context.
@@ -462,6 +484,9 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
             app.switch_recent();
             true
         }
+        "ExpandLiveTemplateByTab" => app.expand_template_at_caret(),
+        "NextTemplateVariable" => app.template_step(true),
+        "PreviousTemplateVariable" => app.template_step(false),
         _ => false,
     }
 }

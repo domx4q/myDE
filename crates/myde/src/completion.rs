@@ -91,7 +91,7 @@ impl App {
         Some((dv.doc.path.clone(), start, head))
     }
 
-    fn caret_in_comment_or_string(&mut self) -> bool {
+    pub(crate) fn caret_in_comment_or_string(&mut self) -> bool {
         let i = self.active;
         let Some(dv) = self.docs.get_mut(i) else { return false };
         let rope = dv.doc.rope();

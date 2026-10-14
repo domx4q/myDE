@@ -3,6 +3,7 @@
 use myde_core::brackets;
 use myde_core::journal::Journal;
 use myde_core::lexer::Highlighter;
+use myde_core::template::Session;
 use myde_core::text::last_line;
 use myde_core::{Document, Selections};
 use myde_tui::view::ViewState;
@@ -30,6 +31,8 @@ pub struct DocView {
     pub orphans: Vec<PathBuf>,
     /// Diagnostics from the language server, sorted by `from`.
     pub diags: Vec<Diag>,
+    /// Active live-template field session.
+    pub template: Option<Session>,
     brackets: Option<(u64, Vec<(usize, char)>)>,
 }
 
@@ -45,6 +48,7 @@ impl DocView {
             conflict: false,
             orphans: Vec::new(),
             diags: Vec::new(),
+            template: None,
             brackets: None,
         }
     }
