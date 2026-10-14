@@ -1,0 +1,187 @@
+//! Code formatting with `clang-format` (clangd only accepts style names as fallback style).
+
+use crate::clipboard::wait_with_timeout;
+use myde_core::Settings;
+use std::io::{Read, Write};
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+/// One replacement from `--output-replacements-xml`, in bytes of the formatted text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Repl {
+    pub offset: usize,
+    pub len: usize,
+    pub text: String,
+}
+
+/// Parses clang-format's replacement list.
+pub fn parse_replacements(xml: &str) -> Result<Vec<Repl>, String> {
+    let bad = || "clang-format: unerwartete Antwort".to_string();
+    let start = xml.find("<replacements").ok_or_else(bad)?;
+    let mut rest = &xml[start..];
+    let mut out = Vec::new();
+    while let Some(i) = rest.find("<replacement ") {
+        rest = &rest[i..];
+        let head_end = rest.find('>').ok_or_else(bad)?;
+        let head = &rest[..head_end];
+        let num = |name: &str| -> Result<usize, String> {
+            let key = format!("{name}='");
+            let v = head.find(&key).map(|k| &head[k + key.len()..]).ok_or_else(bad)?;
+            v[..v.find('\'').ok_or_else(bad)?].parse().map_err(|_| bad())
+        };
+        let (offset, len) = (num("offset")?, num("length")?);
+        let text = if head.ends_with('/') {
+            rest = &rest[head_end + 1..];
+            String::new()
+        } else {
+            let body = &rest[head_end + 1..];
+            let end = body.find("</replacement>").ok_or_else(bad)?;
+            rest = &body[end..];
+            unescape(&body[..end]).ok_or_else(bad)?
+        };
+        out.push(Repl { offset, len, text });
+    }
+    Ok(out)
+}
+
+fn unescape(s: &str) -> Option<String> {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        let end = rest[i..].find(';')? + i;
+        let c = match &rest[i + 1..end] {
+            "lt" => '<',
+            "gt" => '>',
+            "amp" => '&',
+            "apos" => '\'',
+            "quot" => '"',
+            e if e.starts_with("#x") => char::from_u32(u32::from_str_radix(&e[2..], 16).ok()?)?,
+            e if e.starts_with('#') => char::from_u32(e[1..].parse().ok()?)?,
+            _ => return None,
+        };
+        out.push(c);
+        rest = &rest[end + 1..];
+    }
+    out.push_str(rest);
+    Some(out)
+}
+
+/// `--style=file` when the project has a `.clang-format`, else the configured or derived style.
+pub fn style_arg(file: &Path, style: &str, settings: &Settings) -> String {
+    let project =
+        file.ancestors().skip(1).any(|d| d.join(".clang-format").is_file() || d.join("_clang-format").is_file());
+    if project {
+        return "--style=file".into();
+    }
+    if !style.trim().is_empty() {
+        return format!("--style={}", style.trim());
+    }
+    let use_tab = if settings.indent_unit == "\t" { "ForIndentation" } else { "Never" };
+    format!(
+        "--style={{BasedOnStyle: LLVM, IndentWidth: {}, TabWidth: {}, UseTab: {use_tab}, ColumnLimit: 120, \
+         AllowShortFunctionsOnASingleLine: None, AllowShortIfStatementsOnASingleLine: Never}}",
+        settings.indent_width(),
+        settings.tab_width
+    )
+}
+
+/// Runs `cmd` on `text` as if it were `file`; `range` limits formatting to those bytes.
+pub fn run(
+    cmd: &[String],
+    style: &str,
+    file: &Path,
+    text: &str,
+    range: Option<(usize, usize)>,
+) -> Result<Vec<Repl>, String> {
+    let Some((exe, extra)) = cmd.split_first() else {
+        return Err("Formatieren ist abgeschaltet ([format] command)".into());
+    };
+    let mut c = Command::new(exe);
+    c.args(extra).arg(style).arg(format!("--assume-filename={}", file.display())).arg("--output-replacements-xml");
+    if let Some((from, to)) = range {
+        c.arg(format!("--offset={from}")).arg(format!("--length={}", to - from));
+    }
+    let mut child = match c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
+        Ok(ch) => ch,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(format!("{exe} nicht gefunden – sudo apt install clang-format"));
+        }
+        Err(e) => return Err(format!("{exe}: {e}")),
+    };
+    let (mut stdin, mut stdout, mut stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+    let input = text.to_owned();
+    std::thread::spawn(move || stdin.as_mut().map(|i| i.write_all(input.as_bytes())));
+    let out = std::thread::spawn(move || {
+        let mut s = String::new();
+        stdout.as_mut().map(|o| o.read_to_string(&mut s));
+        s
+    });
+    let err = std::thread::spawn(move || {
+        let mut s = String::new();
+        stderr.as_mut().map(|e| e.read_to_string(&mut s));
+        s
+    });
+    if !wait_with_timeout(&mut child, Duration::from_secs(5)) {
+        let msg = err.join().unwrap_or_default();
+        return Err(match msg.lines().find(|l| !l.trim().is_empty()) {
+            Some(l) => format!("{exe}: {}", l.trim()),
+            None => format!("{exe} antwortet nicht oder ist fehlgeschlagen"),
+        });
+    }
+    parse_replacements(&out.join().unwrap_or_default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn r(offset: usize, len: usize, text: &str) -> Repl {
+        Repl { offset, len, text: text.into() }
+    }
+
+    #[test]
+    fn replacements_with_entities() {
+        let xml = "<?xml version='1.0'?>\n<replacements xml:space='preserve' incomplete_format='false'>\n\
+            <replacement offset='14' length='0'> </replacement>\n\
+            <replacement offset='15' length='1'>&#10;    </replacement>\n\
+            <replacement offset='20' length='2'>&lt;&amp;&gt;&apos;&quot;&#x9;&#13;</replacement>\n\
+            <replacement offset='30' length='3'></replacement>\n\
+            <replacement offset='31' length='0'/>\n</replacements>\n";
+        assert_eq!(
+            parse_replacements(xml).unwrap(),
+            vec![r(14, 0, " "), r(15, 1, "\n    "), r(20, 2, "<&>'\"\t\r"), r(30, 3, ""), r(31, 0, "")]
+        );
+        assert_eq!(parse_replacements("<replacements xml:space='preserve'>\n</replacements>").unwrap(), vec![]);
+    }
+
+    #[test]
+    fn broken_replacements_are_errors() {
+        assert!(parse_replacements("error: something").is_err());
+        assert!(parse_replacements("<replacements><replacement offset='x' length='0'>a</replacement>").is_err());
+        assert!(parse_replacements("<replacements><replacement offset='1' length='0'>a").is_err());
+        assert!(parse_replacements("<replacements><replacement offset='1' length='0'>&bogus;</replacement>").is_err());
+    }
+
+    #[test]
+    fn style_follows_settings_config_and_project_file() {
+        let d = std::env::temp_dir().join(format!("myde-style-{}", std::process::id()));
+        let sub = d.join("src");
+        std::fs::create_dir_all(&sub).unwrap();
+        let _ = std::fs::remove_file(d.join(".clang-format"));
+        let file = sub.join("a.c");
+        let four = Settings::default();
+        let s = style_arg(&file, "", &four);
+        assert!(s.starts_with("--style={BasedOnStyle: LLVM, IndentWidth: 4, TabWidth: 4, UseTab: Never"), "{s}");
+        let tabs = Settings { tab_width: 8, indent_unit: "\t".into() };
+        let s = style_arg(&file, "", &tabs);
+        assert!(s.contains("IndentWidth: 8, TabWidth: 8, UseTab: ForIndentation"), "{s}");
+        assert_eq!(style_arg(&file, "Google", &four), "--style=Google");
+        std::fs::write(d.join(".clang-format"), "BasedOnStyle: GNU\n").unwrap();
+        assert_eq!(style_arg(&file, "Google", &four), "--style=file");
+        std::fs::remove_file(d.join(".clang-format")).unwrap();
+        std::fs::write(sub.join("_clang-format"), "BasedOnStyle: GNU\n").unwrap();
+        assert_eq!(style_arg(&file, "", &four), "--style=file");
+    }
+}

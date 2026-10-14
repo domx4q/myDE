@@ -39,10 +39,6 @@ pub enum Pending {
     Definition {
         from: (PathBuf, usize),
     },
-    Formatting {
-        doc: PathBuf,
-        version: u64,
-    },
     /// `workspace/executeCommand`; edits arrive as `workspace/applyEdit`.
     Command,
     References {

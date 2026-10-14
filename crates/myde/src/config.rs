@@ -10,6 +10,7 @@ pub struct Config {
     pub editor: EditorConfig,
     pub history: HistoryConfig,
     pub lsp: LspConfig,
+    pub format: FormatConfig,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -40,8 +41,21 @@ impl Default for HistoryConfig {
     }
 }
 
-/// clang-format style for files without `.clang-format`, close to CLion's defaults.
-const FALLBACK_STYLE: &str = "--fallback-style={BasedOnStyle: LLVM, IndentWidth: 4, TabWidth: 4, UseTab: Never, ColumnLimit: 120, AllowShortFunctionsOnASingleLine: None, AllowShortIfStatementsOnASingleLine: Never}";
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct FormatConfig {
+    /// clang-format command; Ctrl+Alt+L formats with it.
+    pub command: Vec<String>,
+    /// clang-format style (`Google` or `{BasedOnStyle: LLVM, ...}`); empty: LLVM with the editor's indent.
+    /// A `.clang-format` in the project always wins.
+    pub style: String,
+}
+
+impl Default for FormatConfig {
+    fn default() -> Self {
+        Self { command: vec!["clang-format".into()], style: String::new() }
+    }
+}
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default)]
@@ -58,7 +72,6 @@ impl Default for LspConfig {
             "--header-insertion-decorators=0",
             "--function-arg-placeholders=0",
             "--log=error",
-            FALLBACK_STYLE,
         ];
         Self { command: args.map(String::from).to_vec() }
     }
