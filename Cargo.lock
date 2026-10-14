@@ -811,6 +811,7 @@ dependencies = [
  "myde-keymap",
  "ratatui",
  "unicode-width",
+ "vt100",
 ]
 
 [[package]]
