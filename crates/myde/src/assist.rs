@@ -142,13 +142,18 @@ impl App {
         let word = rope.slice(a..b).to_string();
         let params =
             json!({"textDocument": {"uri": path_to_uri(&dv.doc.path)}, "position": pos_json(to_lsp(rope, head))});
+        let pending = Pending::Hover { word: word.clone(), doc: dv.doc.path.clone(), head, version: dv.doc.version() };
         self.lsp.sync(&self.docs);
-        if self.lsp.request("textDocument/hover", params, Pending::Hover { word: word.clone() }).is_none() {
+        if self.lsp.request("textDocument/hover", params, pending).is_none() {
             self.show_doc(None, &word);
         }
     }
 
-    pub(crate) fn on_hover(&mut self, result: Value, word: String) {
+    pub(crate) fn on_hover(&mut self, result: Value, word: String, at: (PathBuf, usize, u64)) {
+        let here = self.active_doc().map(|d| (d.doc.path.clone(), d.doc.sels().primary().head, d.doc.version()));
+        if here != Some(at) || !matches!(self.overlay, Overlay::None) {
+            return; // the user moved on or a dialog is open
+        }
         self.show_doc(parse_hover(&result), &word);
     }
 
@@ -286,7 +291,7 @@ impl App {
         match p {
             Pending::Completion => self.on_completion(id, v),
             Pending::Signature => self.on_signature(id, v),
-            Pending::Hover { word } => self.on_hover(v, word),
+            Pending::Hover { word, doc, head, version } => self.on_hover(v, word, (doc, head, version)),
             Pending::Definition { from } => self.on_definition(v, from),
             Pending::Formatting { doc, version } => self.on_formatting(v, doc, version),
             Pending::Initialize => {}

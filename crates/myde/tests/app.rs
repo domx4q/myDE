@@ -967,3 +967,74 @@ fn real_clangd_completes_members_and_reports_errors() {
     key(&mut a, KeyCode::Enter, M::NONE);
     assert!(text(&a).contains("    p.x\n"));
 }
+
+// ---- M2a review findings ----
+
+#[test]
+fn click_and_paste_close_completion_so_enter_cannot_delete_text() {
+    let (_, _, mut a) = lsp_app("compl-click", "\nint keep_me = 1;", completion_script());
+    a.docs[0].doc.set_sels(Selections::caret(0));
+    typ(&mut a, "pr");
+    assert!(pump(&mut a, |a| !shown(a).is_empty()));
+    let mut term = Terminal::new(TestBackend::new(40, 6)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    a.handle_event(Event::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 20,
+        row: 2,
+        modifiers: M::NONE,
+    }));
+    assert!(a.completion.is_none());
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(text(&a).contains("int keep_me = 1;"), "got {:?}", text(&a));
+
+    typ(&mut a, "pr");
+    assert!(pump(&mut a, |a| !shown(a).is_empty()));
+    a.handle_event(Event::Paste("intf(\"x\");\nint important = 42;".into()));
+    a.after_event();
+    assert!(a.completion.is_none());
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(text(&a).contains("int important = 42;"));
+}
+
+#[test]
+fn accepting_a_stale_popup_does_nothing() {
+    let (_, _, mut a) = lsp_app("compl-stale", "\nkeep", completion_script());
+    a.docs[0].doc.set_sels(Selections::caret(0));
+    typ(&mut a, "pr");
+    assert!(pump(&mut a, |a| !shown(a).is_empty()));
+    a.docs[0].doc.set_sels(Selections::caret(7));
+    assert!(!a.accept_completion(false));
+    assert_eq!(text(&a), "pr\nkeep");
+}
+
+#[test]
+fn include_completion_triggers_and_filters_paths() {
+    let script = json!({"textDocument/completion": {"isIncomplete": false, "items": [
+        {"label": "stdio.h>", "filterText": "stdio.h", "insertText": "stdio.h>", "kind": 17},
+        {"label": "sys/", "filterText": "sys/", "insertText": "sys/", "kind": 19}]}});
+    let (_, rec, mut a) = lsp_app("compl-include", "", script);
+    typ(&mut a, "#include <");
+    assert!(pump(&mut a, |_| recorded(&rec).contains("textDocument/completion")));
+    typ(&mut a, "st");
+    assert!(pump(&mut a, |a| shown(a) == vec!["stdio.h>"]));
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), "#include <stdio.h>");
+}
+
+#[test]
+fn late_hover_never_replaces_a_dialog_or_steals_keys() {
+    let hover = json!({"textDocument/hover": {"contents": {"kind": "plaintext", "value": "function add"}}});
+    let (_, _, mut a) = lsp_app("hover-late", "add(1, 2);", hover);
+    a.docs[0].doc.set_sels(Selections::caret(1));
+    a.handle_event(Event::Key(KeyEvent::new(KeyCode::Char('q'), M::CONTROL)));
+    a.handle_event(Event::Key(KeyEvent::new(KeyCode::Char('x'), M::NONE)));
+    pump(&mut a, |_| false);
+    assert!(matches!(a.overlay, Overlay::None), "answer for an old caret position is dropped");
+
+    a.docs[0].doc.set_sels(Selections::caret(1));
+    a.handle_event(Event::Key(KeyEvent::new(KeyCode::Char('q'), M::CONTROL)));
+    a.overlay = Overlay::Message("wichtig".into());
+    pump(&mut a, |_| false);
+    assert!(matches!(a.overlay, Overlay::Message(_)), "an open dialog stays");
+}
