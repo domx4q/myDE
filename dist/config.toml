@@ -1,0 +1,35 @@
+# myDE-Einstellungen. Jede auskommentierte Zeile zeigt den Standardwert:
+# "# " am Zeilenanfang entfernen und den Wert ändern.
+# Liegt dieser Ordner (config/) neben dem Programm, hat er Vorrang vor ~/.config/myde.
+
+[editor]
+# tab_width = 4
+# indent_size = 4
+# use_tabs = false
+## Automatisch speichern nach so vielen Millisekunden ohne Tastendruck:
+# autosave_idle_ms = 2000
+
+[history]
+## Local History: Versionen je Datei und Größe insgesamt.
+# max_versions = 50
+# max_mb = 20
+
+[lsp]
+## Sprachserver für C; [] schaltet Completion, Fehleranzeige und Navigation ab.
+# command = ["clangd", "--header-insertion=never", "--header-insertion-decorators=0", "--function-arg-placeholders=0", "--log=error"]
+
+[format]
+## Ctrl+Alt+L; style z. B. "Google" oder "{BasedOnStyle: LLVM, IndentWidth: 4}".
+# command = ["clang-format"]
+# style = ""
+
+[terminal]
+## Shell für Alt+F12; [] nimmt $SHELL, sonst /bin/sh.
+# shell = []
+
+[build]
+## Automatischer Bau (Shift+F10) ohne Makefile/CMakeLists.txt.
+## Meldet "myde --check" Probleme mit der Speicherprüfung: "-fsanitize=address,undefined" entfernen.
+# cc = "gcc"
+# cflags = ["-Wall", "-Wextra", "-O3", "-g", "-fsanitize=address,undefined"]
+# ldflags = ["-lm"]
