@@ -3,9 +3,11 @@
 
 use crate::actions;
 use crate::app::App;
+use crate::overlay::{ConfirmKind, ConfirmState, Overlay, PickKind, PickState};
 use crate::terminal::DEFAULT_SIZE;
-use myde_core::build::{self, Kind};
+use myde_core::build::{self, Choice, Kind};
 use myde_core::locations::{self, Loc, Severity};
+use myde_core::symbols::SymKind;
 use myde_term::console::Console;
 use myde_term::proc::{Proc, Spec};
 use myde_tui::console::Mark;
@@ -16,6 +18,9 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::time::Instant;
+
+/// Files scanned for the `undefined reference` hint.
+const MAX_FILES: usize = 20_000;
 
 /// Keys that reach myDE while a program runs in the focused Run window (and Esc).
 const RUN_GLOBAL: &[&str] = &[
@@ -71,6 +76,10 @@ pub struct RunState {
     stopped: bool,
     /// Absolute row where the program's output starts.
     program_from: usize,
+    /// Program picked for make/CMake projects (this session).
+    pub chosen: Option<PathBuf>,
+    /// compile_flags.txt was offered (this session).
+    pub flags_asked: bool,
 }
 
 impl Default for RunState {
@@ -86,6 +95,8 @@ impl Default for RunState {
             run_after: false,
             stopped: false,
             program_from: 0,
+            chosen: None,
+            flags_asked: false,
         }
     }
 }
@@ -150,6 +161,16 @@ impl App {
                 "Keine main()-Funktion in dieser Datei"
             });
         };
+        if target.kind == Kind::Auto && !self.run.flags_asked && !self.has_compile_db() {
+            self.run.flags_asked = true;
+            self.overlay = Overlay::Confirm(ConfirmState {
+                text:
+                    "compile_flags.txt anlegen, damit clangd dieselben Warnungen zeigt?\n\nEnter: anlegen · Esc: nein"
+                        .into(),
+                kind: ConfirmKind::CompileFlags { run },
+            });
+            return;
+        }
         self.start_target(target, run);
     }
 
@@ -159,8 +180,41 @@ impl App {
         let path = dv.doc.path.clone();
         let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned());
         match build::detect(&self.root) {
-            // make and CMake: Task 8.
-            Kind::Make | Kind::CMake => None,
+            Kind::Make => Some(Target {
+                kind: Kind::Make,
+                steps: vec![Step { argv: vec!["make".into()], cwd: self.root.clone() }],
+                program: None,
+                stem,
+                cwd: self.root.clone(),
+                sources: Vec::new(),
+            }),
+            Kind::CMake => {
+                let mut steps = Vec::new();
+                if !self.root.join("build/CMakeCache.txt").is_file() {
+                    let argv = [
+                        "cmake",
+                        "-S",
+                        ".",
+                        "-B",
+                        "build",
+                        "-DCMAKE_BUILD_TYPE=Debug",
+                        "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
+                    ];
+                    steps.push(Step { argv: argv.map(String::from).to_vec(), cwd: self.root.clone() });
+                }
+                steps.push(Step {
+                    argv: ["cmake", "--build", "build"].map(String::from).to_vec(),
+                    cwd: self.root.clone(),
+                });
+                Some(Target {
+                    kind: Kind::CMake,
+                    steps,
+                    program: None,
+                    stem,
+                    cwd: self.root.clone(),
+                    sources: Vec::new(),
+                })
+            }
             Kind::Auto => {
                 if path.extension().is_none_or(|e| e != "c") || !build::has_main(&dv.doc.rope().to_string()) {
                     return None;
@@ -249,6 +303,9 @@ impl App {
         }
         let lines = self.run.console.lines();
         let (errors, warnings) = locations::count(&lines);
+        for h in self.undefined_hints(&lines) {
+            self.run.console.print(&format!("\x1b[33m{h}\x1b[0m\n"));
+        }
         let msg = if errors > 0 {
             format!("Bauen fehlgeschlagen: {}", problems_text(errors, warnings))
         } else {
@@ -273,11 +330,98 @@ impl App {
             self.run.console.print(&format!("\x1b[90m{msg}\x1b[0m\n"));
             return self.set_status(msg);
         }
-        let Some(program) = self.run.target.as_ref().and_then(|t| t.program.clone()) else {
-            self.run.phase = Phase::Idle;
-            return;
+        let Some(t) = self.run.target.clone() else { return };
+        let program = match t.program.clone() {
+            Some(p) => Some(p),
+            None => self.find_program(&t),
         };
-        self.launch(program);
+        self.run.phase = Phase::Idle;
+        if let Some(p) = program {
+            self.launch(p);
+        }
+    }
+
+    fn has_compile_db(&self) -> bool {
+        ["compile_commands.json", "compile_flags.txt", "build/compile_commands.json"]
+            .iter()
+            .any(|f| self.root.join(f).is_file())
+    }
+
+    /// Answer to the compile_flags.txt question; the build runs either way.
+    pub(crate) fn compile_flags_answer(&mut self, create: bool, run: bool) {
+        if create {
+            match std::fs::write(self.root.join("compile_flags.txt"), "-Wall\n-Wextra\n-I.\n") {
+                Ok(()) => self.lsp.restart(),
+                Err(e) => return self.set_error(format!("compile_flags.txt: {e}")),
+            }
+        }
+        self.build_and_run(run, false);
+    }
+
+    /// The program to start after a make/CMake build, or `None` (question asked or none found).
+    fn find_program(&mut self, t: &Target) -> Option<PathBuf> {
+        let dir = if t.kind == Kind::CMake { self.root.join("build") } else { self.root.clone() };
+        match build::choose(build::programs(&dir, 3), t.stem.as_deref()) {
+            Choice::One(p) => Some(p),
+            Choice::Ask(list) => {
+                if let Some(c) = self.run.chosen.clone().filter(|c| list.contains(c)) {
+                    return Some(c);
+                }
+                let rows = list.iter().map(|p| p.strip_prefix(&self.root).unwrap_or(p).display().to_string()).collect();
+                self.overlay = Overlay::Pick(PickState {
+                    title: "Welches Programm starten?".into(),
+                    rows,
+                    selected: 0,
+                    kind: PickKind::Program(list),
+                });
+                None
+            }
+            Choice::Nothing => {
+                self.run.console.print("\x1b[31mKein Programm gefunden\x1b[0m\n");
+                self.set_error("Kein Programm gefunden");
+                None
+            }
+        }
+    }
+
+    /// The program chosen in the list; it stays the choice for this session.
+    pub(crate) fn program_chosen(&mut self, p: PathBuf) {
+        self.run.chosen = Some(p.clone());
+        self.launch(p);
+    }
+
+    /// Hints for `undefined reference to `foo'` in the automatic build: the file defining `foo`.
+    fn undefined_hints(&mut self, out: &[String]) -> Vec<String> {
+        let Some(t) = self.run.target.clone().filter(|t| t.kind == Kind::Auto) else { return Vec::new() };
+        let mut names: Vec<String> =
+            out.iter().filter_map(|l| locations::undefined_reference(l)).map(String::from).collect();
+        names.sort();
+        names.dedup();
+        if names.is_empty() {
+            return Vec::new();
+        }
+        let list = myde_core::project::list_files(&self.root, MAX_FILES);
+        let files: Vec<PathBuf> = list
+            .files
+            .iter()
+            .map(|r| self.root.join(r))
+            .filter(|p| p.extension().is_some_and(|e| e == "c") && !t.sources.contains(p))
+            .collect();
+        let docs = &self.docs;
+        let open = |p: &Path| docs.iter().find(|d| d.doc.path == p).map(|d| d.doc.rope().to_string());
+        let syms = self.symbols.collect(&files, &open);
+        names
+            .iter()
+            .filter_map(|n| {
+                let (p, _) = syms.iter().find(|(_, s)| s.name == *n && s.kind == SymKind::Function)?;
+                let rel = p.strip_prefix(&self.root).unwrap_or(p).display().to_string();
+                let header = Path::new(p.file_name()?).with_extension("h");
+                Some(format!(
+                    "`{n}` steht in {rel}, die nicht mitgebaut wurde – fehlt #include \"{}\"?",
+                    header.display()
+                ))
+            })
+            .collect()
     }
 
     /// Starts `program` on a pseudo terminal in the Run window.
