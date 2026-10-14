@@ -3,6 +3,7 @@
 use crate::clipboard::wait_with_timeout;
 use myde_core::Settings;
 use std::io::{Read, Write};
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -103,6 +104,8 @@ pub fn run(
     if let Some((from, to)) = range {
         c.arg(format!("--offset={from}")).arg(format!("--length={}", to - from));
     }
+    // Own process group: a wrapper script's helpers die with it and release the pipes.
+    c.process_group(0);
     let mut child = match c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
         Ok(ch) => ch,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -123,7 +126,10 @@ pub fn run(
         stderr.as_mut().map(|e| e.read_to_string(&mut s));
         s
     });
-    if !wait_with_timeout(&mut child, Duration::from_secs(5)) {
+    let finished = wait_with_timeout(&mut child, Duration::from_secs(5));
+    // SAFETY: plain kill(2) on the group this call created; its leader is reaped already.
+    unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+    if !finished {
         let msg = err.join().unwrap_or_default();
         return Err(match msg.lines().find(|l| !l.trim().is_empty()) {
             Some(l) => format!("{exe}: {}", l.trim()),
@@ -183,5 +189,14 @@ mod tests {
         std::fs::remove_file(d.join(".clang-format")).unwrap();
         std::fs::write(sub.join("_clang-format"), "BasedOnStyle: GNU\n").unwrap();
         assert_eq!(style_arg(&file, "", &four), "--style=file");
+    }
+
+    #[test]
+    fn a_hanging_wrapper_cannot_block_formatting() {
+        // `sh` keeps `sleep` as its own child: the grandchild holds the output pipes open.
+        let cmd: Vec<String> = ["sh", "-c", "sleep 30; true"].map(String::from).to_vec();
+        let start = std::time::Instant::now();
+        assert!(run(&cmd, "--style=LLVM", Path::new("x.c"), "int  x;\n", None).is_err());
+        assert!(start.elapsed() < Duration::from_secs(15), "{:?}", start.elapsed());
     }
 }
