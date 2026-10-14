@@ -238,7 +238,27 @@ impl App {
                 dv.reading = Some(crate::reading::Reading::new());
                 true
             }
+            Some(NoteLock::Derived) => {
+                self.open_original(&path);
+                true
+            }
             _ => false,
+        }
+    }
+
+    /// F4 on a PDF or image note: the file in the viewer; an embedded one via a private copy.
+    fn open_original(&mut self, path: &Path) {
+        let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let file = if path.is_file() {
+            Ok(path.to_path_buf())
+        } else {
+            let data = self.note_rel(path).and_then(|rel| self.notes.notes.read(&rel));
+            data.ok_or_else(|| format!("{name} gibt es nicht mehr"))
+                .and_then(|d| crate::media::private_copy(&name, &d).map_err(|e| e.to_string()))
+        };
+        match file.and_then(|f| crate::media::open_in_viewer(&self.config.notes.viewer, &f)) {
+            Ok(()) => self.set_status(format!("Öffne {name} im Betrachter")),
+            Err(e) => self.set_error(e),
         }
     }
 
