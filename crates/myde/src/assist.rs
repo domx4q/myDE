@@ -7,13 +7,17 @@ use crate::lsp::Pending;
 use crate::overlay::{DocState, Overlay};
 use myde_core::Selections;
 use myde_core::text::word_at;
+use myde_core::{Assoc, Edit, Selection, Transaction};
 use myde_lsp::LspEvent;
+use myde_lsp::protocol::{edits_to_changes, parse_locations, parse_text_edits};
 use myde_lsp::protocol::{from_lsp, parse_diagnostics, parse_hover, path_to_uri, pos_json, to_lsp};
 use myde_lsp::serde_json::Value;
 use myde_lsp::serde_json::json;
 use std::io::Read;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::Duration;
+use std::time::Instant;
 
 /// Removes `x\bx` overstrike pairs and ANSI escapes from man output.
 pub fn strip_overstrike(s: &str) -> String {
@@ -166,13 +170,126 @@ impl App {
         self.overlay = Overlay::Doc(DocState { title: word.to_string(), lines, scroll: 0 });
     }
 
+    pub fn goto_declaration(&mut self) {
+        let Some(dv) = self.active_doc() else { return };
+        let head = dv.doc.sels().primary().head;
+        let from = (dv.doc.path.clone(), head);
+        let params =
+            json!({"textDocument": {"uri": path_to_uri(&from.0)}, "position": pos_json(to_lsp(dv.doc.rope(), head))});
+        self.lsp.sync(&self.docs);
+        if self.lsp.request("textDocument/definition", params, Pending::Definition { from }).is_none() {
+            self.set_status("clangd nicht bereit");
+        }
+    }
+
+    pub(crate) fn on_definition(&mut self, result: Value, from: (PathBuf, usize)) {
+        let Some((path, range)) = parse_locations(&result).into_iter().next() else {
+            self.set_status("Keine Deklaration gefunden");
+            return;
+        };
+        let here = self.active_doc().map(|d| (d.doc.path.clone(), d.doc.sels().primary().head));
+        if here.as_ref() != Some(&from) {
+            return; // the user moved on meanwhile
+        }
+        self.open(&path);
+        let Some(i) = self.docs.iter().position(|d| d.doc.path == path) else { return };
+        let pos = from_lsp(self.docs[i].doc.rope(), range.0);
+        self.back.push(from);
+        self.forward.clear();
+        self.jump(i, pos);
+    }
+
+    fn jump(&mut self, i: usize, pos: usize) {
+        self.activate(i);
+        let dv = &mut self.docs[i];
+        let pos = pos.min(dv.doc.rope().len_chars());
+        dv.doc.set_sels(Selections::caret(pos));
+        dv.view.follow = true;
+    }
+
+    fn current_place(&self) -> Option<(PathBuf, usize)> {
+        self.active_doc().map(|d| (d.doc.path.clone(), d.doc.sels().primary().head))
+    }
+
+    fn go_to_place(&mut self, (path, pos): (PathBuf, usize)) {
+        self.open(&path);
+        if let Some(i) = self.docs.iter().position(|d| d.doc.path == path) {
+            self.jump(i, pos);
+        }
+    }
+
+    pub fn nav_back(&mut self) {
+        let Some(target) = self.back.pop() else { return };
+        if let Some(here) = self.current_place() {
+            self.forward.push(here);
+        }
+        self.go_to_place(target);
+    }
+
+    pub fn nav_forward(&mut self) {
+        let Some(target) = self.forward.pop() else { return };
+        if let Some(here) = self.current_place() {
+            self.back.push(here);
+        }
+        self.go_to_place(target);
+    }
+
+    pub fn reformat(&mut self) {
+        let Some(dv) = self.active_doc() else { return };
+        let path = dv.doc.path.clone();
+        let version = dv.doc.version();
+        let rope = dv.doc.rope();
+        let p = dv.doc.sels().primary();
+        let options = json!({"tabSize": self.settings.tab_width, "insertSpaces": self.settings.indent_unit != "\t"});
+        let doc = json!({"uri": path_to_uri(&path)});
+        let (method, params) = if p.is_empty() {
+            ("textDocument/formatting", json!({"textDocument": doc, "options": options}))
+        } else {
+            let range = json!({"start": pos_json(to_lsp(rope, p.from())), "end": pos_json(to_lsp(rope, p.to()))});
+            ("textDocument/rangeFormatting", json!({"textDocument": doc, "range": range, "options": options}))
+        };
+        self.lsp.sync(&self.docs);
+        if self.lsp.request(method, params, Pending::Formatting { doc: path, version }).is_none() {
+            self.set_status("clangd nicht bereit");
+        }
+    }
+
+    pub(crate) fn on_formatting(&mut self, result: Value, doc: PathBuf, version: u64) {
+        let Some(i) = self.docs.iter().position(|d| d.doc.path == doc) else { return };
+        if self.docs[i].doc.version() != version {
+            self.set_status("Datei wurde inzwischen geändert – bitte erneut formatieren");
+            return;
+        }
+        let edits = parse_text_edits(&result);
+        let dv = &mut self.docs[i];
+        let changes = edits_to_changes(dv.doc.rope(), &edits);
+        if changes.is_empty() {
+            self.set_status("Bereits formatiert");
+            return;
+        }
+        let tx = Transaction::new(dv.doc.rope(), changes);
+        let sels = dv
+            .doc
+            .sels()
+            .map(|s| Selection::new(tx.map_pos(s.anchor, Assoc::Before), tx.map_pos(s.head, Assoc::Before)));
+        match dv.doc.apply(Edit::new(tx, sels)) {
+            Ok(()) => {
+                dv.last_edit = Some(Instant::now());
+                dv.view.follow = true;
+            }
+            Err(r) => self.set_error(format!("Schreibgeschützt: {}", r.0)),
+        }
+    }
+
     fn on_response(&mut self, id: u64, p: Pending, r: Result<Value, String>) {
         let Ok(v) = r else { return };
         match p {
             Pending::Completion => self.on_completion(id, v),
             Pending::Signature => self.on_signature(id, v),
             Pending::Hover { word } => self.on_hover(v, word),
-            _ => {}
+            Pending::Definition { from } => self.on_definition(v, from),
+            Pending::Formatting { doc, version } => self.on_formatting(v, doc, version),
+            Pending::Initialize => {}
         }
     }
 }
