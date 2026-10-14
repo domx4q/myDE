@@ -296,7 +296,15 @@ impl App {
     }
 
     fn on_response(&mut self, id: u64, p: Pending, r: Result<Value, String>) {
-        let Ok(v) = r else { return };
+        let v = match r {
+            Ok(v) => v,
+            Err(e) => {
+                if matches!(p, Pending::PrepareRename { .. } | Pending::Rename { .. }) {
+                    self.set_error(format!("Umbenennen nicht möglich: {e}"));
+                }
+                return;
+            }
+        };
         match p {
             Pending::Completion => self.on_completion(id, v),
             Pending::Signature => self.on_signature(id, v),
@@ -304,6 +312,8 @@ impl App {
             Pending::Definition { from } => self.on_definition(v, from),
             Pending::Formatting { doc, version } => self.on_formatting(v, doc, version),
             Pending::References { word, from } => self.on_references(v, word, from),
+            Pending::PrepareRename { word, from } => self.on_prepare_rename(v, word, from),
+            Pending::Rename { versions } => self.on_rename(v, versions),
             Pending::Command | Pending::Initialize => {}
         }
     }

@@ -86,6 +86,7 @@ impl App {
             Overlay::History(_) => self.history_key(k),
             Overlay::Doc(_) => self.doc_key(k),
             Overlay::Pick(_) => self.pick_key(k),
+            Overlay::Rename(_) => self.rename_key(k),
             Overlay::ExternalChange(i) => {
                 match k.code {
                     KeyCode::Char('r' | 'R') => {

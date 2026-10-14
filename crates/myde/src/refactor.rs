@@ -2,12 +2,16 @@
 
 use crate::app::App;
 use crate::lsp::Pending;
+use crate::overlay::RenameState;
 use crate::overlay::{Overlay, PickKind, PickState};
 use myde_core::text::{last_line, line_string, word_at};
 use myde_core::{Assoc, Edit, Selection, Transaction};
 use myde_lsp::protocol::{FileEdits, edits_to_changes};
 use myde_lsp::protocol::{LspPos, from_lsp, parse_locations, path_to_uri, pos_json, to_lsp};
+use myde_lsp::protocol::{parse_prepare_rename, parse_workspace_edit};
 use myde_lsp::serde_json::{Value, json};
+use myde_tui::field::TextField;
+use myde_tui::input;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use std::collections::HashMap;
 use std::path::Path;
@@ -162,6 +166,98 @@ impl App {
                     self.go_to_lsp_place(path, pos);
                 }
             }
+        }
+    }
+}
+
+impl App {
+    /// `RenameElement` (Shift+F6): asks the server whether and what can be renamed here.
+    pub fn rename(&mut self) {
+        let Some(dv) = self.active_doc() else { return };
+        let rope = dv.doc.rope();
+        let head = dv.doc.sels().primary().head;
+        let (a, b) = word_at(rope, head);
+        let word = rope.slice(a..b).to_string();
+        let params =
+            json!({"textDocument": {"uri": path_to_uri(&dv.doc.path)}, "position": pos_json(to_lsp(rope, head))});
+        let pending = Pending::PrepareRename { word, from: (dv.doc.path.clone(), head) };
+        self.lsp.sync(&self.docs);
+        if self.lsp.request("textDocument/prepareRename", params, pending).is_none() {
+            self.set_status("clangd nicht bereit");
+        }
+    }
+
+    pub(crate) fn on_prepare_rename(&mut self, result: Value, word: String, from: (PathBuf, usize)) {
+        if self.current_place().as_ref() != Some(&from) || !matches!(self.overlay, Overlay::None) {
+            return;
+        }
+        let Some((range, placeholder)) = parse_prepare_rename(&result) else {
+            self.set_status("Hier gibt es nichts umzubenennen");
+            return;
+        };
+        let in_range = range.and_then(|r| {
+            let rope = self.active_doc()?.doc.rope();
+            let (a, b) = (from_lsp(rope, r.0), from_lsp(rope, r.1));
+            Some(rope.slice(a..b.max(a)).to_string())
+        });
+        let old = placeholder.or(in_range).filter(|s| !s.is_empty()).unwrap_or(word);
+        self.overlay = Overlay::Rename(RenameState { field: TextField::new(&old), doc: from.0, pos: from.1, old });
+    }
+
+    pub(crate) fn rename_key(&mut self, k: &KeyEvent) -> bool {
+        let Overlay::Rename(st) = &mut self.overlay else { return false };
+        match k.code {
+            KeyCode::Esc => self.overlay = Overlay::None,
+            KeyCode::Enter => {
+                if let Overlay::Rename(st) = std::mem::replace(&mut self.overlay, Overlay::None) {
+                    self.submit_rename(st);
+                }
+            }
+            _ => {
+                if let Some(fk) = input::field_key(k) {
+                    st.field.apply(fk);
+                }
+            }
+        }
+        true
+    }
+
+    fn submit_rename(&mut self, st: RenameState) {
+        let name = st.field.text.trim().to_string();
+        if name == st.old {
+            return;
+        }
+        let valid = name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !valid {
+            self.set_error(format!("„{name}“ ist kein gültiger C-Bezeichner"));
+            return;
+        }
+        let Some(dv) = self.docs.iter().find(|d| d.doc.path == st.doc) else { return };
+        let params = json!({"textDocument": {"uri": path_to_uri(&st.doc)}, "position": pos_json(to_lsp(dv.doc.rope(), st.pos)),
+                            "newName": name});
+        let versions = self.docs.iter().map(|d| (d.doc.path.clone(), d.doc.version())).collect();
+        self.lsp.sync(&self.docs);
+        if self.lsp.request("textDocument/rename", params, Pending::Rename { versions }).is_none() {
+            self.set_status("clangd nicht bereit");
+        }
+    }
+
+    pub(crate) fn on_rename(&mut self, result: Value, versions: Vec<(PathBuf, u64)>) {
+        let stale = versions.iter().any(|(p, v)| self.docs.iter().any(|d| d.doc.path == *p && d.doc.version() != *v));
+        if stale {
+            self.set_error("Dateien wurden inzwischen geändert – bitte erneut umbenennen");
+            return;
+        }
+        let edit = parse_workspace_edit(&result);
+        if edit.iter().all(|(_, e)| e.is_empty()) {
+            self.set_status("Nichts umbenannt");
+            return;
+        }
+        let files = edit.iter().filter(|(_, e)| !e.is_empty()).count();
+        match self.apply_workspace_edit(&edit) {
+            Ok(n) => self.set_status(format!("{n} Stellen in {files} Dateien umbenannt")),
+            Err(e) => self.set_error(e),
         }
     }
 }

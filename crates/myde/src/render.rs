@@ -193,6 +193,10 @@ impl App {
                     popups::render_pick(buf, area, &p.title, &p.rows, p.selected, help, &self.theme);
                     cursor = None;
                 }
+                Overlay::Rename(st) => {
+                    cursor =
+                        Some(overlays::render_prompt(buf, area, "Umbenennen", " Neuer Name: ", &st.field, &self.theme));
+                }
                 Overlay::None | Overlay::Find(_) => {}
             }
         }

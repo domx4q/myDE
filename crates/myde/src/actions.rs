@@ -152,6 +152,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "InsertLiveTemplate",
     "FindUsages",
     "ShowUsages",
+    "RenameElement",
 ];
 
 pub fn type_char(app: &mut App, c: char) {
@@ -519,6 +520,10 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         }
         "FindUsages" | "ShowUsages" => {
             app.find_usages();
+            true
+        }
+        "RenameElement" => {
+            app.rename();
             true
         }
         _ => false,
