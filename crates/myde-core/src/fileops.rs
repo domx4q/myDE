@@ -1,0 +1,300 @@
+//! File operations of the project tree: never overwrite, symlinks stay links, a private trash.
+
+use std::io;
+use std::path::{Component, Path, PathBuf};
+
+pub const TRASH_MAX: u64 = 50 * 1024 * 1024;
+const EXDEV: i32 = 18;
+
+/// `text` relative to the project root → absolute path. Rejects empty, absolute and `..` paths.
+pub fn resolve(root: &Path, text: &str) -> Result<PathBuf, String> {
+    let t = text.trim();
+    if t.trim_end_matches('/').is_empty() {
+        return Err("Name fehlt".into());
+    }
+    let mut out = root.to_path_buf();
+    for c in Path::new(t).components() {
+        match c {
+            Component::Normal(n) => out.push(n),
+            Component::CurDir => {}
+            Component::ParentDir => return Err("„..“ ist hier nicht erlaubt".into()),
+            Component::RootDir | Component::Prefix(_) => return Err("Pfad relativ zur Projektwurzel angeben".into()),
+        }
+    }
+    if out == root {
+        return Err("Name fehlt".into());
+    }
+    Ok(out)
+}
+
+fn exists(p: &Path) -> bool {
+    p.symlink_metadata().is_ok()
+}
+
+/// Creates a file, or a folder when `text` ends with `/`; missing folders on the way are created.
+pub fn create(root: &Path, text: &str) -> Result<PathBuf, String> {
+    let path = resolve(root, text)?;
+    let shown = path.strip_prefix(root).unwrap_or(&path).display().to_string();
+    if exists(&path) {
+        return Err(format!("{shown} existiert schon"));
+    }
+    let res = (|| {
+        if let Some(p) = path.parent() {
+            std::fs::create_dir_all(p)?;
+        }
+        if text.trim().ends_with('/') {
+            std::fs::create_dir(&path)
+        } else {
+            std::fs::OpenOptions::new().write(true).create_new(true).open(&path).map(|_| ())
+        }
+    })();
+    res.map(|()| path).map_err(|e| format!("{shown}: {e}"))
+}
+
+fn check_target(from: &Path, to: &Path) -> io::Result<()> {
+    if exists(to) {
+        return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("{} existiert schon", to.display())));
+    }
+    if to.starts_with(from) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "Ziel liegt im Ordner selbst"));
+    }
+    if let Some(p) = to.parent() {
+        std::fs::create_dir_all(p)?;
+    }
+    Ok(())
+}
+
+fn copy_rec(from: &Path, to: &Path) -> io::Result<()> {
+    let ft = from.symlink_metadata()?.file_type();
+    if ft.is_symlink() {
+        std::os::unix::fs::symlink(std::fs::read_link(from)?, to)
+    } else if ft.is_dir() {
+        std::fs::create_dir(to)?;
+        for e in std::fs::read_dir(from)? {
+            let e = e?;
+            copy_rec(&e.path(), &to.join(e.file_name()))?;
+        }
+        Ok(())
+    } else {
+        std::fs::copy(from, to).map(|_| ())
+    }
+}
+
+/// Copies a file, folder or symlink; never overwrites.
+pub fn copy(from: &Path, to: &Path) -> io::Result<()> {
+    check_target(from, to)?;
+    copy_rec(from, to)
+}
+
+/// Moves (rename; across file systems copy, then delete); never overwrites.
+pub fn move_to(from: &Path, to: &Path) -> io::Result<()> {
+    check_target(from, to)?;
+    match std::fs::rename(from, to) {
+        Err(e) if e.raw_os_error() == Some(EXDEV) => {
+            copy_rec(from, to)?;
+            if from.symlink_metadata()?.is_dir() { std::fs::remove_dir_all(from) } else { std::fs::remove_file(from) }
+        }
+        r => r,
+    }
+}
+
+/// Bytes below `path` (symlinks not followed).
+pub fn size(path: &Path) -> u64 {
+    let Ok(m) = path.symlink_metadata() else { return 0 };
+    if !m.is_dir() {
+        return m.len();
+    }
+    std::fs::read_dir(path).map_or(0, |rd| rd.flatten().map(|e| size(&e.path())).sum())
+}
+
+/// Tab in a path field: completes the last segment to the folder names that start with it.
+pub fn complete_dir(root: &Path, text: &str) -> String {
+    let (dir, prefix) = text.rsplit_once('/').map_or(("", text), |(d, p)| (d, p));
+    let base = if dir.is_empty() { Ok(root.to_path_buf()) } else { resolve(root, dir) };
+    let Ok(base) = base else { return text.to_string() };
+    let Ok(rd) = std::fs::read_dir(base) else { return text.to_string() };
+    let names: Vec<String> = rd
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with(prefix))
+        .collect();
+    let head = if dir.is_empty() { String::new() } else { format!("{dir}/") };
+    match names.as_slice() {
+        [] => text.to_string(),
+        [one] => format!("{head}{one}/"),
+        many => {
+            let first: Vec<char> = many[0].chars().collect();
+            let len = (0..first.len()).take_while(|&i| many.iter().all(|n| n.chars().nth(i) == Some(first[i]))).count();
+            format!("{head}{}", first[..len].iter().collect::<String>())
+        }
+    }
+}
+
+/// `list.c` → `list_2.c`; names without extension (or dot files) get `_2` at the end.
+pub fn second_name(name: &str) -> String {
+    match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() => format!("{stem}_2.{ext}"),
+        _ => format!("{name}_2"),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Trashed {
+    pub original: PathBuf,
+    pub stored: PathBuf,
+}
+
+pub struct Trash {
+    dir: PathBuf,
+    max: u64,
+}
+
+impl Trash {
+    pub fn new(dir: PathBuf, max: u64) -> Self {
+        Self { dir, max }
+    }
+
+    pub fn fits(&self, p: &Path) -> bool {
+        size(p) <= self.max
+    }
+
+    /// Moves `p` into the trash (`<dir>/<time>-<name>/<name>`), then drops the oldest entries above the limit.
+    pub fn put(&self, p: &Path, now_ms: u64) -> io::Result<Trashed> {
+        crate::paths::create_private_dir(&self.dir)?;
+        let name = p.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+        let mut entry = self.dir.join(format!("{now_ms:013}-{}", name.to_string_lossy()));
+        let mut n = 1;
+        while exists(&entry) {
+            n += 1;
+            entry = self.dir.join(format!("{now_ms:013}-{n}-{}", name.to_string_lossy()));
+        }
+        std::fs::create_dir(&entry)?;
+        let stored = entry.join(name);
+        if let Err(e) = move_to(p, &stored) {
+            let _ = std::fs::remove_dir(&entry);
+            return Err(e);
+        }
+        self.prune(&entry);
+        Ok(Trashed { original: p.to_path_buf(), stored })
+    }
+
+    /// Moves an entry back; fails when its place is taken again.
+    pub fn restore(&self, t: &Trashed) -> io::Result<()> {
+        move_to(&t.stored, &t.original)?;
+        if let Some(e) = t.stored.parent() {
+            let _ = std::fs::remove_dir(e);
+        }
+        Ok(())
+    }
+
+    fn prune(&self, keep: &Path) {
+        let Ok(rd) = std::fs::read_dir(&self.dir) else { return };
+        let mut entries: Vec<(PathBuf, u64)> = rd.flatten().map(|e| (e.path(), size(&e.path()))).collect();
+        entries.sort();
+        let mut total: u64 = entries.iter().map(|e| e.1).sum();
+        for (p, s) in entries {
+            if total <= self.max {
+                break;
+            }
+            if p != keep {
+                let _ = std::fs::remove_dir_all(&p);
+                total -= s;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn tmp(name: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let d = std::env::temp_dir().join(format!("myde-fileops-{name}-{}-{nanos}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn resolve_rejects_escapes() {
+        let r = Path::new("/p");
+        assert_eq!(resolve(r, "src/a.c").unwrap(), PathBuf::from("/p/src/a.c"));
+        assert_eq!(resolve(r, "./b/").unwrap(), PathBuf::from("/p/b"));
+        assert!(resolve(r, "").is_err());
+        assert!(resolve(r, "/etc/passwd").is_err());
+        assert!(resolve(r, "src/../../x").is_err());
+    }
+
+    #[test]
+    fn create_files_folders_and_parents_without_overwriting() {
+        let d = tmp("create");
+        let f = create(&d, "lib/deep/util.c").unwrap();
+        assert!(f.is_file() && f == d.join("lib/deep/util.c"));
+        assert!(create(&d, "out/").unwrap().is_dir());
+        fs::write(&f, "keep").unwrap();
+        assert!(create(&d, "lib/deep/util.c").unwrap_err().contains("existiert schon"));
+        assert_eq!(fs::read_to_string(&f).unwrap(), "keep");
+    }
+
+    #[test]
+    fn create_with_umlauts_and_spaces() {
+        let d = tmp("umlaut");
+        assert!(create(&d, "Übung 1/a b.c").unwrap().is_file());
+    }
+
+    #[test]
+    fn copy_and_move_keep_links_and_never_overwrite() {
+        let d = tmp("copy");
+        fs::create_dir_all(d.join("src")).unwrap();
+        fs::write(d.join("src/a.c"), "A").unwrap();
+        std::os::unix::fs::symlink("a.c", d.join("src/link")).unwrap();
+        copy(&d.join("src"), &d.join("bak/src")).unwrap();
+        assert_eq!(fs::read_to_string(d.join("bak/src/a.c")).unwrap(), "A");
+        assert!(fs::symlink_metadata(d.join("bak/src/link")).unwrap().file_type().is_symlink());
+        assert_eq!(copy(&d.join("src"), &d.join("bak/src")).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert!(copy(&d.join("src"), &d.join("src/inner")).is_err(), "into itself");
+        move_to(&d.join("src/a.c"), &d.join("b.c")).unwrap();
+        assert!(!d.join("src/a.c").exists() && d.join("b.c").is_file());
+        fs::write(d.join("c.c"), "C").unwrap();
+        assert!(move_to(&d.join("c.c"), &d.join("b.c")).is_err());
+        assert_eq!(fs::read_to_string(d.join("b.c")).unwrap(), "A");
+    }
+
+    #[test]
+    fn trash_roundtrip_and_limit() {
+        let d = tmp("trash");
+        let t = Trash::new(d.join("trash"), 10);
+        fs::write(d.join("a.c"), "12345").unwrap();
+        let x = t.put(&d.join("a.c"), 1).unwrap();
+        assert!(!d.join("a.c").exists() && x.stored.is_file());
+        t.restore(&x).unwrap();
+        assert_eq!(fs::read_to_string(d.join("a.c")).unwrap(), "12345");
+        let a = t.put(&d.join("a.c"), 2).unwrap();
+        fs::write(d.join("b.c"), "123456789").unwrap();
+        let b = t.put(&d.join("b.c"), 3).unwrap();
+        assert!(!a.stored.exists(), "oldest dropped above the limit");
+        assert!(b.stored.exists());
+        fs::write(d.join("b.c"), "new").unwrap();
+        assert!(t.restore(&b).is_err(), "never overwrites");
+        assert!(!t.fits(&{
+            fs::write(d.join("big"), "x".repeat(11)).unwrap();
+            d.join("big")
+        }));
+    }
+
+    #[test]
+    fn completion_and_second_names() {
+        let d = tmp("complete");
+        fs::create_dir_all(d.join("src/util")).unwrap();
+        fs::create_dir_all(d.join("scripts")).unwrap();
+        assert_eq!(complete_dir(&d, "sr"), "src/");
+        assert_eq!(complete_dir(&d, "s"), "s");
+        assert_eq!(complete_dir(&d, "src/u"), "src/util/");
+        assert_eq!(complete_dir(&d, "../"), "../");
+        assert_eq!(second_name("list.c"), "list_2.c");
+        assert_eq!(second_name("Makefile"), "Makefile_2");
+        assert_eq!(second_name(".gitignore"), ".gitignore_2");
+    }
+}
