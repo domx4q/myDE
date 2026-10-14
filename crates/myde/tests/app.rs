@@ -7,6 +7,45 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+#[allow(unused_imports)]
+use myde_lsp::serde_json::{self, Value, json};
+
+/// Disables language features unless the test configured a server.
+fn no_lsp(d: &Path) {
+    let cfg = d.join("config/config.toml");
+    if !cfg.exists() {
+        fs::create_dir_all(d.join("config")).unwrap();
+        fs::write(cfg, "[lsp]\ncommand = []\n").unwrap();
+    }
+}
+
+/// Uses `examples/fake_lsp` with `script`; returns the record file path.
+#[allow(dead_code)]
+fn fake_lsp(d: &Path, script: &Value) -> PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    let bin = exe.parent().unwrap().parent().unwrap().join("examples/fake_lsp");
+    let record = d.join("record.txt");
+    let mut script = script.clone();
+    script["record"] = json!(record.display().to_string());
+    fs::write(d.join("script.json"), script.to_string()).unwrap();
+    fs::create_dir_all(d.join("config")).unwrap();
+    fs::write(
+        d.join("config/config.toml"),
+        format!(
+            "[lsp]\ncommand = [{:?}, {:?}]\n",
+            bin.display().to_string(),
+            d.join("script.json").display().to_string()
+        ),
+    )
+    .unwrap();
+    record
+}
+
+#[allow(dead_code)]
+fn recorded(record: &Path) -> String {
+    fs::read_to_string(record).unwrap_or_default()
+}
+
 fn tmp(name: &str) -> PathBuf {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
     let d = std::env::temp_dir().join(format!("myde-app-{name}-{}-{nanos}", std::process::id()));
@@ -15,6 +54,7 @@ fn tmp(name: &str) -> PathBuf {
 }
 
 fn app_in(dir: &Path, files: &[&str]) -> App {
+    no_lsp(dir);
     App::new(Options {
         files: files.iter().map(|f| dir.join(f)).collect(),
         state_dir: dir.join("state"),
@@ -129,6 +169,7 @@ fn quit_with_failed_save_needs_confirmation() {
     let proj = d.join("proj");
     fs::create_dir_all(&proj).unwrap();
     fs::write(proj.join("a.c"), "a").unwrap();
+    no_lsp(&d);
     let mut a = App::new(Options {
         files: vec![proj.join("a.c")],
         state_dir: d.join("state"),
@@ -379,6 +420,7 @@ fn failed_journal_makes_quit_warning_honest() {
     fs::write(proj.join("a.c"), "a").unwrap();
     fs::create_dir_all(d.join("state")).unwrap();
     fs::write(d.join("state/journal"), "not a directory").unwrap();
+    no_lsp(&d);
     let mut a = App::new(Options {
         files: vec![proj.join("a.c")],
         state_dir: d.join("state"),
@@ -462,6 +504,7 @@ fn quit_saves_again_after_earlier_failure() {
     let proj = d.join("proj");
     fs::create_dir_all(&proj).unwrap();
     fs::write(proj.join("a.c"), "a").unwrap();
+    no_lsp(&d);
     let mut a = App::new(Options {
         files: vec![proj.join("a.c")],
         state_dir: d.join("state"),

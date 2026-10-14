@@ -7,6 +7,7 @@ edition.workspace = true
 myde-core.workspace = true
 myde-keymap.workspace = true
 myde-tui.workspace = true
+myde-lsp.workspace = true
 ratatui.workspace = true
 serde.workspace = true
 toml.workspace = true
