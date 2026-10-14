@@ -1,0 +1,370 @@
+//! `myde --check`: what works on this computer and what is missing (Spec 7.4).
+//! Every point prints ✓, ⚠ or ✗; problems name the effect on myDE and the apt package.
+
+use crate::config::Config;
+use crate::format;
+use myde_core::paths::{self, StateDir};
+use std::fs::File;
+use std::io::IsTerminal;
+use std::path::Path;
+use std::process::{Command, ExitCode, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+pub const LIMIT: Duration = Duration::from_secs(10);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level {
+    Ok,
+    Warn,
+    Fail,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Item {
+    pub level: Level,
+    pub name: &'static str,
+    pub result: String,
+    /// What it means for myDE and how to fix it; empty when all is well.
+    pub effect: String,
+}
+
+impl Item {
+    pub fn ok(name: &'static str, result: impl Into<String>) -> Item {
+        Item { level: Level::Ok, name, result: result.into(), effect: String::new() }
+    }
+    pub fn warn(name: &'static str, result: impl Into<String>, effect: impl Into<String>) -> Item {
+        Item { level: Level::Warn, name, result: result.into(), effect: effect.into() }
+    }
+    pub fn fail(name: &'static str, result: impl Into<String>, effect: impl Into<String>) -> Item {
+        Item { level: Level::Fail, name, result: result.into(), effect: effect.into() }
+    }
+}
+
+pub fn summary(items: &[Item]) -> String {
+    let count = |l: Level| items.iter().filter(|i| i.level == l).count();
+    let (fail, warn) = (count(Level::Fail), count(Level::Warn));
+    let mut parts = Vec::new();
+    if fail > 0 {
+        parts.push(format!("{fail} {}", if fail == 1 { "Problem" } else { "Probleme" }));
+    }
+    if warn > 0 {
+        parts.push(format!("{warn} {}", if warn == 1 { "Warnung" } else { "Warnungen" }));
+    }
+    if parts.is_empty() { "Alles bereit.".into() } else { parts.join(", ") + "." }
+}
+
+pub fn render(items: &[Item], color: bool) -> String {
+    let mut out = String::new();
+    for i in items {
+        let (mark, code) = match i.level {
+            Level::Ok => ("✓", "32"),
+            Level::Warn => ("⚠", "33"),
+            Level::Fail => ("✗", "31"),
+        };
+        let mark = if color { format!("\x1b[{code}m{mark}\x1b[0m") } else { mark.to_string() };
+        out += &format!("{mark} {:<18}{}\n", i.name, i.result);
+        if !i.effect.is_empty() {
+            out += &format!("  → {}\n", i.effect);
+        }
+    }
+    out + &summary(items) + "\n"
+}
+
+#[derive(Debug)]
+pub enum RunError {
+    NotFound,
+    Timeout,
+    Other(String),
+}
+
+pub struct Ran {
+    pub status: ExitStatus,
+    /// stdout and stderr together.
+    pub out: String,
+}
+
+/// Runs `cmd` in `dir` with stdin closed; kills it after `limit`.
+pub fn run(cmd: &mut Command, dir: &Path, limit: Duration) -> Result<Ran, RunError> {
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let log = dir.join(format!("out-{}.txt", N.fetch_add(1, Ordering::Relaxed)));
+    let file = File::create(&log).map_err(|e| RunError::Other(e.to_string()))?;
+    let err = file.try_clone().map_err(|e| RunError::Other(e.to_string()))?;
+    let mut child = match cmd.current_dir(dir).stdin(Stdio::null()).stdout(file).stderr(err).spawn() {
+        Ok(c) => c,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(RunError::NotFound),
+        Err(e) => return Err(RunError::Other(e.to_string())),
+    };
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break s,
+            Ok(None) if start.elapsed() < limit => std::thread::sleep(Duration::from_millis(10)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(RunError::Timeout);
+            }
+        }
+    };
+    let out = String::from_utf8_lossy(&std::fs::read(&log).unwrap_or_default()).into_owned();
+    Ok(Ran { status, out })
+}
+
+fn first_line(s: &str) -> String {
+    s.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default().to_string()
+}
+
+/// Result text for a program that could not run.
+fn problem(e: &RunError) -> String {
+    match e {
+        RunError::NotFound => "nicht gefunden".into(),
+        RunError::Timeout => "antwortet nicht".into(),
+        RunError::Other(m) => m.clone(),
+    }
+}
+
+pub fn utf8_locale(values: [Option<String>; 3]) -> bool {
+    values
+        .into_iter()
+        .flatten()
+        .find(|v| !v.is_empty())
+        .is_some_and(|v| v.to_ascii_lowercase().replace('-', "").contains("utf8"))
+}
+
+const HELLO: &str = "#include <stdio.h>\nint main(void) {\n    printf(\"hallo\\n\");\n    return 0;\n}\n";
+const OVERFLOW: &str = "#include <stdlib.h>\nint main(void) {\n    char *p = malloc(4);\n    volatile int i = 4;\n    p[i] = 1;\n    free(p);\n    return 0;\n}\n";
+
+/// Builds `src` as `exe` with `flags` and runs it.
+fn build_and_run(
+    cc: &str,
+    flags: &[String],
+    ldflags: &[String],
+    src: &str,
+    exe: &str,
+    dir: &Path,
+) -> Result<Ran, String> {
+    let c = format!("{exe}.c");
+    std::fs::write(dir.join(&c), src).map_err(|e| e.to_string())?;
+    let built = run(Command::new(cc).args(flags).arg(&c).arg("-o").arg(exe).args(ldflags), dir, LIMIT)
+        .map_err(|e| problem(&e))?;
+    if !built.status.success() {
+        return Err(format!("Bauen gescheitert: {}", first_line(&built.out)));
+    }
+    run(&mut Command::new(dir.join(exe)), dir, LIMIT).map_err(|e| problem(&e))
+}
+
+fn gcc(cfg: &Config, dir: &Path) -> Item {
+    let cc = cfg.build.cc.as_str();
+    let effect = if cc == "gcc" {
+        "kein Bauen und Ausführen (apt: gcc)".to_string()
+    } else {
+        format!("kein Bauen und Ausführen ([build] cc = {cc:?})")
+    };
+    let version = match run(Command::new(cc).arg("--version"), dir, LIMIT) {
+        Ok(r) => first_line(&r.out),
+        Err(e) => return Item::fail("gcc", problem(&e), effect),
+    };
+    match build_and_run(cc, &[], &[], HELLO, "hallo", dir) {
+        Ok(r) if r.status.success() && r.out.contains("hallo") => Item::ok("gcc", version),
+        Ok(r) => Item::fail("gcc", format!("Testprogramm endet mit {}", r.status), effect),
+        Err(m) => Item::fail("gcc", m, effect),
+    }
+}
+
+fn build_flags(cfg: &Config, dir: &Path) -> Item {
+    let b = &cfg.build;
+    let effect = "Programme stürzen ab oder Fehler bleiben unbemerkt – `-fsanitize=…` aus `cflags` in config/config.toml entfernen";
+    match build_and_run(&b.cc, &b.cflags, &b.ldflags, HELLO, "hallo_flags", dir) {
+        Ok(r) if r.status.success() => {}
+        Ok(r) => {
+            return Item::fail(
+                "Bau-Einstellungen",
+                format!("Testprogramm endet mit {}: {}", r.status, first_line(&r.out)),
+                effect,
+            );
+        }
+        Err(m) => return Item::fail("Bau-Einstellungen", m, effect),
+    }
+    if !b.cflags.iter().any(|f| f.starts_with("-fsanitize=") && f.contains("address")) {
+        return Item::ok("Bau-Einstellungen", "ohne Speicherprüfung");
+    }
+    match build_and_run(&b.cc, &b.cflags, &b.ldflags, OVERFLOW, "ueberlauf", dir) {
+        Ok(r) if r.out.contains("AddressSanitizer") => Item::ok("Bau-Einstellungen", "Speicherprüfung aktiv"),
+        Ok(_) => Item::fail("Bau-Einstellungen", "Speicherprüfung meldet keinen Fehler", effect),
+        Err(m) => Item::fail("Bau-Einstellungen", m, effect),
+    }
+}
+
+/// `exe --version` → ✓ with its first line, else ⚠ with `effect`.
+fn version(name: &'static str, exe: &str, effect: &str, dir: &Path) -> Item {
+    match run(Command::new(exe).arg("--version"), dir, LIMIT) {
+        Ok(r) if r.status.success() => Item::ok(name, first_line(&r.out)),
+        Ok(r) => Item::warn(name, format!("gescheitert: {}", first_line(&r.out)), effect),
+        Err(e) => Item::warn(name, problem(&e), effect),
+    }
+}
+
+fn clang_format(cfg: &Config, dir: &Path) -> Item {
+    let effect = "kein Ctrl+Alt+L (apt: clang-format)";
+    let file = dir.join("format.c");
+    let style = format::style_arg(&file, &cfg.format.style, &cfg.settings());
+    match format::run(&cfg.format.command, &style, &file, "int  x;\n", None) {
+        Ok(repls) => {
+            let mut text = "int  x;\n".to_string();
+            for r in repls.iter().rev() {
+                text.replace_range(r.offset..r.offset + r.len, &r.text);
+            }
+            if text == "int x;\n" {
+                let exe = cfg.format.command.first().map_or("clang-format", String::as_str);
+                version("clang-format", exe, effect, dir)
+            } else {
+                Item::warn("clang-format", format!("formatiert unerwartet: {text:?}"), effect)
+            }
+        }
+        Err(m) => Item::warn("clang-format", m, effect),
+    }
+}
+
+fn man_pages(dir: &Path) -> Item {
+    let effect = "Ctrl+Q ohne man-Seiten (apt: manpages-dev)";
+    match run(Command::new("man").args(["-w", "3", "printf"]), dir, LIMIT) {
+        Ok(r) if r.status.success() => Item::ok("man-Seiten", first_line(&r.out)),
+        Ok(_) => Item::warn("man-Seiten", "printf(3) fehlt", effect),
+        Err(e) => Item::warn("man-Seiten", format!("man {}", problem(&e)), effect),
+    }
+}
+
+fn utf8() -> Item {
+    let v = |k: &str| std::env::var(k).ok();
+    if utf8_locale([v("LC_ALL"), v("LC_CTYPE"), v("LANG")]) {
+        Item::ok("UTF-8", v("LC_ALL").or(v("LC_CTYPE")).or(v("LANG")).unwrap_or_default())
+    } else {
+        Item::warn(
+            "UTF-8",
+            "keine UTF-8-Sprache eingestellt",
+            "Umlaute und Sonderzeichen werden evtl. falsch dargestellt",
+        )
+    }
+}
+
+fn backups() -> Item {
+    match paths::state_choice() {
+        StateDir::Home(p) => Item::ok("Sicherungen", p.display().to_string()),
+        StateDir::Beside(p) => Item::warn(
+            "Sicherungen",
+            p.display().to_string(),
+            "der übliche Ordner ist nicht beschreibbar – Sicherungen liegen neben dem Programm",
+        ),
+        StateDir::Unwritable(p) => {
+            Item::fail("Sicherungen", format!("{} nicht beschreibbar", p.display()), "keine Sicherungen bei Absturz")
+        }
+    }
+}
+
+fn settings(config_dir: &Path) -> Item {
+    let (_, cfg_err) = Config::load(config_dir);
+    let keymap = std::fs::read_to_string(config_dir.join("keymap.xml")).ok();
+    let (_, km_err) = myde_keymap::Keymap::load(keymap.as_deref());
+    let (_, tpl_err) = crate::templates::Templates::load(config_dir);
+    match cfg_err.or(km_err).or(tpl_err) {
+        None => Item::ok("Einstellungen", config_dir.display().to_string()),
+        Some(e) => Item::fail("Einstellungen", e, format!("Standardwerte statt {}", config_dir.display())),
+    }
+}
+
+pub fn run_all(cfg: &Config, config_dir: &Path, dir: &Path) -> Vec<Item> {
+    let mut items = vec![gcc(cfg, dir)];
+    if items[0].level == Level::Ok {
+        items.push(build_flags(cfg, dir));
+    }
+    items.push(clang_format(cfg, dir));
+    items.push(man_pages(dir));
+    items.push(version("make", "make", "Makefile-Projekte lassen sich nicht bauen (apt: make)", dir));
+    items.push(version("cmake", "cmake", "CMake-Projekte lassen sich nicht bauen (apt: cmake)", dir));
+    items.push(version("kitty", "kitty", "myDE läuft im vorhandenen Terminal; manche Tasten fehlen (apt: kitty)", dir));
+    items.push(Item::warn("Terminal", "nicht geprüft (kein Terminal)", ""));
+    items.push(utf8());
+    items.push(backups());
+    items.push(settings(config_dir));
+    items
+}
+
+pub fn main() -> ExitCode {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let dir = std::env::temp_dir().join(format!("myde-check-{}-{nanos}", std::process::id()));
+    if let Err(e) = paths::create_private_dir(&dir) {
+        eprintln!("myde --check: {}: {e}", dir.display());
+        return ExitCode::FAILURE;
+    }
+    let config_dir = paths::config_dir();
+    let (cfg, _) = Config::load(&config_dir);
+    let items = run_all(&cfg, &config_dir, &dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    print!("{}", render(&items, std::io::stdout().is_terminal()));
+    if items.iter().any(|i| i.level == Level::Fail) { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn tmp(name: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let d = std::env::temp_dir().join(format!("myde-check-{name}-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn summary_counts_problems_and_warnings() {
+        let ok = Item::ok("a", "x");
+        let warn = Item::warn("b", "y", "z");
+        let fail = Item::fail("c", "y", "z");
+        assert_eq!(summary(std::slice::from_ref(&ok)), "Alles bereit.");
+        assert_eq!(summary(&[ok, warn.clone(), fail.clone(), fail.clone()]), "2 Probleme, 1 Warnung.");
+        assert_eq!(summary(&[warn.clone(), warn]), "2 Warnungen.");
+        assert_eq!(summary(&[fail]), "1 Problem.");
+    }
+
+    #[test]
+    fn render_marks_each_line_and_colors_only_on_request() {
+        let items =
+            [Item::ok("gcc", "gcc 12"), Item::fail("clangd", "nicht gefunden", "keine Completion (apt: clangd)")];
+        let plain = render(&items, false);
+        assert_eq!(
+            plain,
+            "✓ gcc               gcc 12\n✗ clangd            nicht gefunden\n  → keine Completion (apt: clangd)\n1 Problem.\n"
+        );
+        assert!(!plain.contains('\x1b'));
+        assert!(render(&items, true).contains("\x1b[31m✗\x1b[0m"));
+    }
+
+    #[test]
+    fn run_reports_missing_programs_and_output() {
+        let d = tmp("run");
+        assert!(matches!(run(&mut Command::new("myde-gibt-es-nicht"), &d, LIMIT), Err(RunError::NotFound)));
+        let r = run(Command::new("sh").args(["-c", "echo eins; echo zwei >&2; exit 3"]), &d, LIMIT).ok().unwrap();
+        assert_eq!(r.status.code(), Some(3));
+        assert_eq!(r.out, "eins\nzwei\n");
+    }
+
+    #[test]
+    fn run_kills_a_program_after_the_time_limit() {
+        let d = tmp("limit");
+        let start = std::time::Instant::now();
+        let r = run(Command::new("sleep").arg("30"), &d, Duration::from_millis(200));
+        assert!(matches!(r, Err(RunError::Timeout)));
+        assert!(start.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn utf8_comes_from_the_first_set_locale_variable() {
+        let s = |v: &str| Some(v.to_string());
+        assert!(utf8_locale([None, None, s("de_DE.UTF-8")]));
+        assert!(utf8_locale([s(""), s("C.utf8"), s("C")]));
+        assert!(!utf8_locale([s("C"), None, s("de_DE.UTF-8")]));
+        assert!(!utf8_locale([None, None, None]));
+    }
+}
