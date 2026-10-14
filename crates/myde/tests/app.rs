@@ -1594,3 +1594,45 @@ fn stale_code_actions_are_dropped_and_empty_lists_say_so() {
     key(&mut b, KeyCode::Enter, M::ALT);
     assert!(pump(&mut b, |a| a.status().is_some_and(|s| s.contains("Keine Aktionen"))));
 }
+
+#[test]
+fn problems_window_lists_diagnostics_and_jumps() {
+    let d = tmp("problems");
+    fs::write(d.join("a.c"), "int x;\nint y;").unwrap();
+    let diags = json!({"diagnostics": [
+        {"range": lsp_range(1, 4, 5), "severity": 2, "message": "unused variable 'y'"},
+        {"range": lsp_range(0, 4, 5), "severity": 1, "message": "use of undeclared identifier 'x'"}]});
+    let (_, mut a) = lsp_app_at(&d, diags);
+    assert!(pump(&mut a, |a| a.docs[0].diags.len() == 2));
+    a.docs[0].doc.set_sels(Selections::caret(0));
+    key(&mut a, KeyCode::Char('6'), M::ALT);
+    assert!(a.problems.as_ref().is_some_and(|p| p.focused));
+    let mut term = Terminal::new(TestBackend::new(60, 12)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    let screen = myde_tui::buffer_lines(term.backend().buffer()).join("\n");
+    assert!(screen.contains("Problems: a.c") && screen.contains("1:5  use of undeclared identifier 'x'"), "{screen}");
+
+    typ(&mut a, "zz");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    a.handle_event(Event::Paste("pasted".into()));
+    a.after_event();
+    assert_eq!(text(&a), "int x;\nint y;", "the focused panel never edits");
+
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(sel(&a), (11, 11), "jumped to the warning in line 2");
+    assert!(a.problems.as_ref().is_some_and(|p| !p.focused), "focus back in the editor, panel stays");
+    ch(&mut a, 'q');
+    assert!(text(&a).contains('q'), "editor has the focus again");
+
+    key(&mut a, KeyCode::Char('6'), M::ALT);
+    assert!(a.problems.as_ref().is_some_and(|p| p.focused));
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(a.problems.as_ref().is_some_and(|p| !p.focused));
+    key(&mut a, KeyCode::Char('6'), M::ALT);
+    key(&mut a, KeyCode::Char('6'), M::ALT);
+    assert!(a.problems.is_none(), "Alt+6 on the focused panel closes it");
+    key(&mut a, KeyCode::Char('6'), M::ALT);
+    key(&mut a, KeyCode::Esc, M::SHIFT);
+    assert!(a.problems.is_none(), "Shift+Esc closes");
+}

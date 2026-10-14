@@ -68,6 +68,7 @@ pub struct App {
     pub lsp: Lsp,
     pub completion: Option<crate::completion::CompletionState>,
     pub signature: Option<crate::completion::SignatureState>,
+    pub problems: Option<crate::overlay::ProblemsState>,
     pub(crate) back: Vec<(PathBuf, usize)>,
     pub(crate) forward: Vec<(PathBuf, usize)>,
 }
@@ -129,6 +130,7 @@ impl App {
             lsp,
             completion: None,
             signature: None,
+            problems: None,
             back: Vec::new(),
             forward: Vec::new(),
             quit: false,

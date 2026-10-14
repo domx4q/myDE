@@ -11,6 +11,7 @@ pub mod docview;
 pub mod events;
 pub mod lsp;
 pub mod overlay;
+pub mod problems;
 pub mod refactor;
 pub mod render;
 pub mod runtime;

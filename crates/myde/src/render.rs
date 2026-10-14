@@ -7,6 +7,7 @@ use myde_tui::chrome::{self, StatusInfo, TabInfo};
 use myde_tui::editor;
 use myde_tui::overlays::{self, FindBar, ListDialog};
 use myde_tui::popups::{self, LookupRow, kind_char};
+use myde_tui::toolwin::{self, ProblemRow};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
@@ -41,7 +42,10 @@ impl App {
             }
             .min(body_full.height);
             let find_area = Rect::new(body_full.x, body_full.y, body_full.width, find_h);
-            let body = Rect::new(body_full.x, body_full.y + find_h, body_full.width, body_full.height - find_h);
+            let rest = Rect::new(body_full.x, body_full.y + find_h, body_full.width, body_full.height - find_h);
+            let panel_h = if self.problems.is_some() && rest.height >= 8 { (rest.height / 3).clamp(3, 12) } else { 0 };
+            let body = Rect::new(rest.x, rest.y, rest.width, rest.height - panel_h);
+            let panel = Rect::new(rest.x, body.bottom(), rest.width, panel_h);
 
             let infos: Vec<TabInfo> =
                 self.docs.iter().map(|d| TabInfo { title: d.title(), dirty: d.doc.is_dirty() }).collect();
@@ -115,6 +119,37 @@ impl App {
                     error: fs.error.as_deref(),
                 };
                 cursor = Some(overlays::render_find_bar(buf, find_area, &fb, &self.theme));
+            }
+
+            if let Some(p) = &self.problems
+                && panel_h > 0
+            {
+                let list = self.problem_list();
+                let rope = self.active_doc().map(|d| d.doc.rope());
+                let rows: Vec<ProblemRow> = list
+                    .iter()
+                    .map(|(from, sev, msg)| {
+                        let (line, col) = rope.map_or((0, 0), |r| {
+                            let f = (*from).min(r.len_chars());
+                            let l = r.char_to_line(f);
+                            (l, f - r.line_to_char(l))
+                        });
+                        ProblemRow { severity: *sev, line: line + 1, col: col + 1, message: msg }
+                    })
+                    .collect();
+                let file = self.active_doc().map(|d| d.title()).unwrap_or_default();
+                toolwin::render_problems(
+                    buf,
+                    panel,
+                    &file,
+                    &rows,
+                    p.selected.min(rows.len().saturating_sub(1)),
+                    p.focused,
+                    &self.theme,
+                );
+                if p.focused {
+                    cursor = None;
+                }
             }
 
             let (message, error) = match (&self.status, &diag, &self.hint) {

@@ -19,6 +19,7 @@ impl App {
             Event::Key(k) if k.kind != KeyEventKind::Release => self.handle_key(k),
             Event::Mouse(m) => self.handle_mouse(m),
             Event::Paste(text) => match self.overlay {
+                Overlay::None if self.problems_focused() => {}
                 Overlay::None if self.completion.is_some() || self.signature.is_some() => {
                     self.completion = None;
                     self.signature = None;
@@ -41,6 +42,9 @@ impl App {
     pub fn handle_key(&mut self, k: KeyEvent) {
         self.status = None;
         if self.overlay_key(&k) {
+            return;
+        }
+        if self.problems_key(&k) {
             return;
         }
         let pending = self.pending.take();
@@ -160,6 +164,9 @@ impl App {
                 }
                 if !ed.contains(Position::new(x, y)) || x < text_x {
                     return;
+                }
+                if let Some(p) = &mut self.problems {
+                    p.focused = false;
                 }
                 let now = Instant::now();
                 self.mouse.clicks = match self.mouse.last_click {

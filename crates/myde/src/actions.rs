@@ -154,6 +154,8 @@ pub const IMPLEMENTED: &[&str] = &[
     "ShowUsages",
     "RenameElement",
     "ShowIntentionActions",
+    "ActivateProblemsViewToolWindow",
+    "HideActiveWindow",
 ];
 
 pub fn type_char(app: &mut App, c: char) {
@@ -531,6 +533,11 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
             app.show_intentions();
             true
         }
+        "ActivateProblemsViewToolWindow" => {
+            app.toggle_problems();
+            true
+        }
+        "HideActiveWindow" => app.hide_tool_window(),
         _ => false,
     }
 }

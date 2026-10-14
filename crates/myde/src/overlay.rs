@@ -73,3 +73,9 @@ pub struct RenameState {
     pub pos: usize,
     pub old: String,
 }
+
+pub struct ProblemsState {
+    pub selected: usize,
+    /// Keys go to the panel instead of the editor.
+    pub focused: bool,
+}
