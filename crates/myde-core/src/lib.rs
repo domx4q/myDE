@@ -15,6 +15,7 @@ pub mod lines;
 pub mod local_history;
 pub mod movement;
 pub mod paths;
+pub mod project;
 pub mod search;
 pub mod selection;
 pub mod template;
