@@ -6,6 +6,7 @@ pub mod editor;
 pub mod field;
 pub mod findpath;
 pub mod goto;
+pub mod graphics;
 pub mod input;
 pub mod overlays;
 pub mod popups;

@@ -98,6 +98,11 @@ pub struct App {
     /// Project tree tool window (Alt+1).
     pub tree: crate::overlay::TreeState,
     pub notes: crate::notes::NotesState,
+    /// The terminal shows pictures (kitty graphics protocol).
+    pub graphics: bool,
+    /// Picture wanted by the last frame and picture on screen: note path and cell area.
+    pub(crate) image_want: Option<(PathBuf, ratatui::layout::Rect)>,
+    pub(crate) image_shown: Option<(PathBuf, ratatui::layout::Rect)>,
     /// Terminal tool window (Alt+F12).
     pub term: crate::terminal::TermState,
     /// Run window (Alt+4), build and program.
@@ -187,6 +192,9 @@ impl App {
                 last_click: None,
             },
             notes: crate::notes::NotesState::new(&opts.config_dir),
+            graphics: false,
+            image_want: None,
+            image_shown: None,
             term: Default::default(),
             run: Default::default(),
             file_undo: Vec::new(),
