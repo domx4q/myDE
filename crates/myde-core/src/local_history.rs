@@ -28,10 +28,10 @@ impl LocalHistory {
     }
 
     pub fn snapshot(&self, doc: &Path, content: &str, now_ms: u64) -> io::Result<bool> {
-        if let Some(&last) = self.list(doc)?.first() {
-            if self.load(doc, last)? == content {
-                return Ok(false);
-            }
+        if let Some(&last) = self.list(doc)?.first()
+            && self.load(doc, last)? == content
+        {
+            return Ok(false);
         }
         let dir = self.file_dir(doc);
         fs::create_dir_all(&dir)?;
