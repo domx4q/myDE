@@ -29,9 +29,20 @@ pub enum Pending {
     Initialize,
     Completion,
     Signature,
-    Hover { word: String },
-    Definition { from: (PathBuf, usize) },
-    Formatting { doc: PathBuf, version: u64 },
+    /// Caret place and version at request time; a late answer for another place is dropped.
+    Hover {
+        word: String,
+        doc: PathBuf,
+        head: usize,
+        version: u64,
+    },
+    Definition {
+        from: (PathBuf, usize),
+    },
+    Formatting {
+        doc: PathBuf,
+        version: u64,
+    },
 }
 
 const STALL: Duration = Duration::from_secs(20);

@@ -19,6 +19,11 @@ impl App {
             Event::Key(k) if k.kind != KeyEventKind::Release => self.handle_key(k),
             Event::Mouse(m) => self.handle_mouse(m),
             Event::Paste(text) => match self.overlay {
+                Overlay::None if self.completion.is_some() || self.signature.is_some() => {
+                    self.completion = None;
+                    self.signature = None;
+                    actions::edit_op(self, |d, _| Some(edit::insert_text(d, &text)));
+                }
                 Overlay::None => {
                     actions::edit_op(self, |d, _| Some(edit::insert_text(d, &text)));
                 }
@@ -131,6 +136,11 @@ impl App {
     }
 
     fn handle_mouse(&mut self, m: MouseEvent) {
+        if matches!(m.kind, MouseEventKind::Down(_)) {
+            // A click moves the caret without an action: popups would refer to the old place.
+            self.completion = None;
+            self.signature = None;
+        }
         let (x, y) = (m.column, m.row);
         let ed = self.layout.editor;
         let text_x = ed.x + self.layout.gutter;

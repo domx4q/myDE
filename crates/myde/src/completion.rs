@@ -4,7 +4,7 @@ use crate::actions;
 use crate::app::App;
 use crate::lsp::Pending;
 use myde_core::lexer::Tok;
-use myde_core::text::{is_word_char, line_start};
+use myde_core::text::{is_word_char, line_start, line_string};
 use myde_core::{Change, Edit, Selections, Transaction};
 use myde_lsp::protocol::{
     CompletionItem, Signature, from_lsp, parse_completion, parse_signature_help, path_to_uri, pos_json, strip_snippet,
@@ -139,18 +139,29 @@ impl App {
         self.refilter_completion();
     }
 
-    /// Re-filters with the text between anchor and caret; closes when the caret left the word.
-    pub fn refilter_completion(&mut self) {
-        let Some(dv) = self.docs.get(self.active) else { return };
-        let Some(c) = &mut self.completion else { return };
+    /// Text between the popup's anchor and the caret, if the popup still belongs there.
+    fn completion_prefix(&self) -> Option<String> {
+        let dv = self.docs.get(self.active)?;
+        let c = self.completion.as_ref()?;
         let rope = dv.doc.rope();
         let head = dv.doc.sels().primary().head;
-        let same_line = c.anchor <= head && rope.char_to_line(c.anchor) == rope.char_to_line(head);
-        let prefix = if same_line { rope.slice(c.anchor..head).to_string() } else { String::new() };
-        if dv.doc.path != c.doc || !same_line || !prefix.chars().all(is_word_char) {
+        if dv.doc.path != c.doc || c.anchor > head || rope.char_to_line(c.anchor) != rope.char_to_line(head) {
+            return None;
+        }
+        let prefix = rope.slice(c.anchor..head).to_string();
+        // Include paths may contain `/`, `.` and `-` (`sys/types.h`).
+        let include = line_string(rope, rope.char_to_line(head)).trim_start().starts_with("#include");
+        let allowed = |ch: char| is_word_char(ch) || (include && matches!(ch, '/' | '.' | '-'));
+        prefix.chars().all(allowed).then_some(prefix)
+    }
+
+    /// Re-filters with the text between anchor and caret; closes when the caret left the word.
+    pub fn refilter_completion(&mut self) {
+        let Some(prefix) = self.completion_prefix() else {
             self.completion = None;
             return;
-        }
+        };
+        let Some(c) = &mut self.completion else { return };
         c.shown = filter(&c.items, &prefix);
         c.selected = 0;
         if c.shown.is_empty() && c.waiting.is_none() && !c.incomplete {
@@ -159,6 +170,11 @@ impl App {
     }
 
     pub fn accept_completion(&mut self, replace: bool) -> bool {
+        // The caret may have moved without an action (mouse, paste): re-check before editing.
+        if self.completion_prefix().is_none() {
+            self.completion = None;
+            return false;
+        }
         let Some(c) = self.completion.take() else { return false };
         let Some(&idx) = c.shown.get(c.selected) else { return false };
         let item = c.items[idx].clone();
@@ -196,15 +212,17 @@ impl App {
             || (c == '>' && prev == Some('-'))
             || (c == ':' && prev == Some(':'))
             || (include && (c == '<' || c == '"'));
-        if is_word_char(c) {
-            if self.caret_in_comment_or_string() {
+        // Include paths are lexed as strings, but completing them is wanted.
+        let in_text = !include && self.caret_in_comment_or_string();
+        if is_word_char(c) || (include && self.completion.is_some() && matches!(c, '/' | '.' | '-')) {
+            if in_text {
                 self.completion = None;
             } else if self.completion.as_ref().is_some_and(|c| c.incomplete) || self.completion.is_none() {
                 self.request_completion(None, false);
             } else {
                 self.refilter_completion();
             }
-        } else if trigger && !self.caret_in_comment_or_string() {
+        } else if trigger && !in_text {
             self.request_completion(Some(c), false);
         } else {
             self.completion = None;
