@@ -51,6 +51,7 @@ pub enum Overlay {
     Message(String),
     Doc(DocState),
     Pick(PickState),
+    Rename(RenameState),
 }
 
 pub enum PickKind {
@@ -63,4 +64,11 @@ pub struct PickState {
     pub rows: Vec<String>,
     pub selected: usize,
     pub kind: PickKind,
+}
+
+pub struct RenameState {
+    pub field: TextField,
+    pub doc: PathBuf,
+    pub pos: usize,
+    pub old: String,
 }

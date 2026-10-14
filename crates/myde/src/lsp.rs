@@ -49,6 +49,14 @@ pub enum Pending {
         word: String,
         from: (PathBuf, usize),
     },
+    PrepareRename {
+        word: String,
+        from: (PathBuf, usize),
+    },
+    /// Versions of all open documents when the rename was sent; any change makes the answer stale.
+    Rename {
+        versions: Vec<(PathBuf, u64)>,
+    },
 }
 
 const STALL: Duration = Duration::from_secs(20);

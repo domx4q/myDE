@@ -1449,3 +1449,82 @@ fn usages_without_server_say_so() {
     key(&mut a, KeyCode::F(7), M::ALT);
     assert!(a.status().unwrap().contains("clangd"));
 }
+
+fn rename_app(name: &str, prepare: Value) -> (PathBuf, PathBuf, App) {
+    let d = tmp(name);
+    fs::write(d.join("a.c"), A_C).unwrap();
+    fs::write(d.join("b.c"), B_C).unwrap();
+    let (ua, ub) = (path_to_uri(&d.join("a.c")), path_to_uri(&d.join("b.c")));
+    let edit = json!({"changes": {
+        ua: [{"range": lsp_range(0, 4, 9), "newText": "sum"}, {"range": lsp_range(1, 21, 26), "newText": "sum"}],
+        ub: [{"range": lsp_range(0, 21, 26), "newText": "sum"}]}});
+    let (rec, mut a) = lsp_app_at(&d, json!({"textDocument/prepareRename": prepare, "textDocument/rename": edit}));
+    a.docs[0].doc.set_sels(Selections::caret(5));
+    (d, rec, a)
+}
+
+fn rename_field(a: &App) -> Option<String> {
+    match &a.overlay {
+        Overlay::Rename(r) => Some(r.field.text.clone()),
+        _ => None,
+    }
+}
+
+#[test]
+fn rename_renames_everywhere() {
+    let (d, _, mut a) = rename_app("rename", json!({"range": lsp_range(0, 4, 9), "placeholder": "total"}));
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    assert!(pump(&mut a, |a| rename_field(a).is_some()));
+    assert_eq!(rename_field(&a).unwrap(), "total");
+    for _ in 0..5 {
+        key(&mut a, KeyCode::Backspace, M::NONE);
+    }
+    typ(&mut a, "sum");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(pump(&mut a, |a| text(a).contains("sum")));
+    assert_eq!(text(&a), "int sum = 1;\nint f(void) { return sum; }\n");
+    let b = a.docs.iter().position(|x| x.doc.path == d.join("b.c")).unwrap();
+    assert_eq!(a.docs[b].doc.rope().to_string(), "int g(void) { return sum; }\n");
+    assert!(a.status().unwrap().contains("3 Stellen in 2 Dateien"), "{:?}", a.status());
+}
+
+#[test]
+fn rename_rejects_invalid_names_and_reports_server_errors() {
+    let (_, rec, mut a) = rename_app("rename-bad", json!({"range": lsp_range(0, 4, 9), "placeholder": "total"}));
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    assert!(pump(&mut a, |a| rename_field(a).is_some()));
+    typ(&mut a, "!");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(a.status().unwrap().contains("kein gültiger C-Bezeichner"));
+    pump(&mut a, |_| false);
+    assert!(!recorded(&rec).contains("textDocument/rename"));
+
+    let (_, _, mut b) = rename_app("rename-err", json!({"__error": "Cannot rename symbol: it is a keyword"}));
+    key(&mut b, KeyCode::F(6), M::SHIFT);
+    assert!(pump(&mut b, |a| a.status().is_some_and(|s| s.contains("keyword"))));
+    assert!(rename_field(&b).is_none());
+    assert_eq!(text(&b), A_C);
+
+    let (_, _, mut c) = rename_app("rename-null", Value::Null);
+    key(&mut c, KeyCode::F(6), M::SHIFT);
+    assert!(pump(&mut c, |a| a.status().is_some_and(|s| s.contains("nichts umzubenennen"))));
+}
+
+#[test]
+fn stale_rename_is_dropped() {
+    let (_, _, mut a) = rename_app("rename-stale", json!({"range": lsp_range(0, 4, 9), "placeholder": "total"}));
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    assert!(pump(&mut a, |a| rename_field(a).is_some()));
+    typ(&mut a, "2");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    insert(&mut a, "/* edit */");
+    assert!(pump(&mut a, |a| a.status().is_some_and(|s| s.contains("inzwischen geändert"))));
+    assert!(!text(&a).contains("sum"), "the stale rename was not applied");
+}
+
+#[test]
+fn rename_without_server_says_so() {
+    let (_, mut a) = file("rename-off", "int x;");
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    assert!(a.status().unwrap().contains("clangd"));
+}
