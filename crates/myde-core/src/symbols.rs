@@ -191,7 +191,9 @@ pub fn scan(text: &str) -> Vec<Symbol> {
         let t = &toks[i];
         if paren == 0 && t.text == "{" {
             let close = matching(&toks, i);
-            let tag = stmt.iter().rposition(|s| is_tag(s)).filter(|&p| p + 2 >= stmt.len());
+            // Only the tokens right before `{` decide (O(1); a missing `;` cannot glue functions together).
+            let n = stmt.len();
+            let tag = (n.saturating_sub(2)..n).rev().find(|&p| is_tag(stmt[p]));
             if let Some(p) = tag {
                 // struct/union/enum body: the statement goes on (`} Point;`, `} origin;`).
                 if let Some(name) = stmt.get(p + 1).filter(|n| is_name(n)) {
@@ -214,7 +216,7 @@ pub fn scan(text: &str) -> Vec<Symbol> {
                     }
                 }
                 stmt.push(t);
-            } else if stmt.iter().any(|s| s.text == "=") {
+            } else if stmt.last().is_some_and(|s| s.text == "=") {
                 stmt.push(t); // initializer list of a global
             } else {
                 if stmt.first().is_none_or(|f| f.text != "typedef")
@@ -328,6 +330,21 @@ int main(void) {
     fn macro_call_before_a_function_does_not_steal_its_name() {
         let s = scan("DECLARE(x)\nint main(void) { return 0; }\n");
         assert_eq!(s.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), vec!["main"]);
+    }
+
+    #[test]
+    fn a_missing_semicolon_after_an_initializer_loses_little_and_stays_fast() {
+        let mut src = String::from("int counter = 5\n");
+        for i in 0..5000 {
+            src.push_str(&format!("int f{i}(void) {{ return {i}; }}\n"));
+        }
+        let start = std::time::Instant::now();
+        let s = scan(&src);
+        assert_eq!(s.iter().filter(|s| s.kind == Function).count(), 5000);
+        assert!(start.elapsed() < std::time::Duration::from_secs(2), "{:?}", start.elapsed());
+        let s = scan("int table[] = { 1, 2 };\nstruct p { int x; } origin = { 1 };\nint g(void) { }\n");
+        let got: Vec<(&str, SymKind)> = s.iter().map(|s| (s.name.as_str(), s.kind)).collect();
+        assert_eq!(got, vec![("table", Global), ("p", Type), ("origin", Global), ("g", Function)]);
     }
 
     #[test]
