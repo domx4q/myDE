@@ -1,0 +1,251 @@
+//! Code completion popup (impl App) and its filter.
+
+use crate::actions;
+use crate::app::App;
+use crate::lsp::Pending;
+use myde_core::lexer::Tok;
+use myde_core::text::{is_word_char, line_start};
+use myde_core::{Change, Edit, Selections, Transaction};
+use myde_lsp::protocol::{CompletionItem, from_lsp, parse_completion, path_to_uri, pos_json, strip_snippet, to_lsp};
+use myde_lsp::serde_json::{Value, json};
+use std::path::PathBuf;
+
+pub struct CompletionState {
+    pub doc: PathBuf,
+    /// Start of the word being completed.
+    pub anchor: usize,
+    pub items: Vec<CompletionItem>,
+    pub shown: Vec<usize>,
+    pub selected: usize,
+    pub waiting: Option<u64>,
+    pub incomplete: bool,
+}
+
+fn is_word_start(s: &[char], i: usize) -> bool {
+    i == 0 || s[i - 1] == '_' || (s[i].is_uppercase() && s[i - 1].is_lowercase())
+}
+
+/// Pattern chars match consecutively or at word starts (`gl` → `get_line`, `gLC` → `getLineCount`).
+fn humps(pattern: &[char], s: &[char]) -> bool {
+    let (mut i, mut j) = (0, 0);
+    while i < pattern.len() {
+        let p = pattern[i].to_ascii_lowercase();
+        if j < s.len() && s[j].to_ascii_lowercase() == p && (i > 0 || is_word_start(s, j)) {
+            i += 1;
+            j += 1;
+            continue;
+        }
+        match (j..s.len()).find(|&k| is_word_start(s, k) && s[k].to_ascii_lowercase() == p) {
+            Some(k) => {
+                i += 1;
+                j = k + 1;
+            }
+            None => return false,
+        }
+    }
+    true
+}
+
+pub fn filter(items: &[CompletionItem], prefix: &str) -> Vec<usize> {
+    let lower = prefix.to_lowercase();
+    let pattern: Vec<char> = prefix.chars().collect();
+    let mut scored: Vec<(u8, &str, usize)> = items
+        .iter()
+        .enumerate()
+        .filter_map(|(i, it)| {
+            let rank = if it.filter.starts_with(prefix) {
+                0
+            } else if it.filter.to_lowercase().starts_with(&lower) {
+                1
+            } else if humps(&pattern, &it.filter.chars().collect::<Vec<_>>()) {
+                2
+            } else {
+                return None;
+            };
+            Some((rank, it.sort.as_str(), i))
+        })
+        .collect();
+    scored.sort();
+    scored.into_iter().take(200).map(|x| x.2).collect()
+}
+
+impl App {
+    fn word_start_before_caret(&self) -> Option<(PathBuf, usize, usize)> {
+        let dv = self.active_doc()?;
+        let rope = dv.doc.rope();
+        let head = dv.doc.sels().primary().head;
+        let mut start = head;
+        while start > 0 && is_word_char(rope.char(start - 1)) {
+            start -= 1;
+        }
+        Some((dv.doc.path.clone(), start, head))
+    }
+
+    fn caret_in_comment_or_string(&mut self) -> bool {
+        let i = self.active;
+        let Some(dv) = self.docs.get_mut(i) else { return false };
+        let rope = dv.doc.rope();
+        let head = dv.doc.sels().primary().head;
+        let line = rope.char_to_line(head);
+        let col = head - line_start(rope, line);
+        let spans = dv.hl.line_spans(rope, line);
+        spans.iter().any(|s| matches!(s.tok, Tok::Comment | Tok::String) && s.start < col && col <= s.end)
+    }
+
+    pub fn request_completion(&mut self, trigger: Option<char>, explicit: bool) {
+        let Some((doc, word_start, head)) = self.word_start_before_caret() else { return };
+        let anchor = if trigger.is_some() { head } else { word_start };
+        self.lsp.sync(&self.docs);
+        let rope = self.docs[self.active].doc.rope();
+        let context = match trigger {
+            Some(c) => json!({"triggerKind": 2, "triggerCharacter": c.to_string()}),
+            None => json!({"triggerKind": 1}),
+        };
+        let params = json!({"textDocument": {"uri": path_to_uri(&doc)}, "position": pos_json(to_lsp(rope, head)), "context": context});
+        match self.lsp.request("textDocument/completion", params, Pending::Completion) {
+            Some(id) => {
+                self.completion = Some(CompletionState {
+                    doc,
+                    anchor,
+                    items: Vec::new(),
+                    shown: Vec::new(),
+                    selected: 0,
+                    waiting: Some(id),
+                    incomplete: false,
+                })
+            }
+            None if explicit => self.set_status("clangd nicht bereit – keine Vorschläge"),
+            None => {}
+        }
+    }
+
+    pub(crate) fn on_completion(&mut self, id: u64, result: Value) {
+        let Some(c) = &mut self.completion else { return };
+        if c.waiting != Some(id) {
+            return;
+        }
+        c.waiting = None;
+        (c.items, c.incomplete) = parse_completion(&result);
+        self.refilter_completion();
+    }
+
+    /// Re-filters with the text between anchor and caret; closes when the caret left the word.
+    pub fn refilter_completion(&mut self) {
+        let Some(dv) = self.docs.get(self.active) else { return };
+        let Some(c) = &mut self.completion else { return };
+        let rope = dv.doc.rope();
+        let head = dv.doc.sels().primary().head;
+        let same_line = c.anchor <= head && rope.char_to_line(c.anchor) == rope.char_to_line(head);
+        let prefix = if same_line { rope.slice(c.anchor..head).to_string() } else { String::new() };
+        if dv.doc.path != c.doc || !same_line || !prefix.chars().all(is_word_char) {
+            self.completion = None;
+            return;
+        }
+        c.shown = filter(&c.items, &prefix);
+        c.selected = 0;
+        if c.shown.is_empty() && c.waiting.is_none() && !c.incomplete {
+            self.completion = None;
+        }
+    }
+
+    pub fn accept_completion(&mut self, replace: bool) -> bool {
+        let Some(c) = self.completion.take() else { return false };
+        let Some(&idx) = c.shown.get(c.selected) else { return false };
+        let item = c.items[idx].clone();
+        let (text, caret) =
+            if item.snippet { strip_snippet(&item.text) } else { (item.text.clone(), item.text.chars().count()) };
+        let opens_call = text.chars().nth(caret.wrapping_sub(1)) == Some('(');
+        actions::edit_op(self, |d, _| {
+            let rope = d.rope();
+            let head = d.sels().primary().head;
+            let start = item.range.map_or(c.anchor, |r| from_lsp(rope, r.0)).min(head);
+            let mut end = head;
+            if replace {
+                while end < rope.len_chars() && is_word_char(rope.char(end)) {
+                    end += 1;
+                }
+            }
+            let tx = Transaction::new(rope, vec![Change { from: start, to: end, text }]);
+            Some(Edit::new(tx, Selections::caret(start + caret)))
+        });
+        if opens_call {
+            self.request_signature();
+        }
+        true
+    }
+
+    /// Completion and parameter-info reactions to a typed character.
+    pub fn after_typed(&mut self, c: char) {
+        let Some(dv) = self.active_doc() else { return };
+        let rope = dv.doc.rope();
+        let head = dv.doc.sels().primary().head;
+        let prev = head.checked_sub(2).map(|i| rope.char(i));
+        let line_text = rope.slice(line_start(rope, rope.char_to_line(head))..head).to_string();
+        let include = line_text.trim_start().starts_with("#include");
+        let trigger = c == '.'
+            || (c == '>' && prev == Some('-'))
+            || (c == ':' && prev == Some(':'))
+            || (include && (c == '<' || c == '"'));
+        if is_word_char(c) {
+            if self.caret_in_comment_or_string() {
+                self.completion = None;
+            } else if self.completion.as_ref().is_some_and(|c| c.incomplete) || self.completion.is_none() {
+                self.request_completion(None, false);
+            } else {
+                self.refilter_completion();
+            }
+        } else if trigger && !self.caret_in_comment_or_string() {
+            self.request_completion(Some(c), false);
+        } else {
+            self.completion = None;
+        }
+    }
+
+    /// Placeholder until Task 8.
+    pub fn request_signature(&mut self) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(label: &str, sort: &str) -> CompletionItem {
+        CompletionItem {
+            label: label.into(),
+            detail: String::new(),
+            kind: 3,
+            filter: label.into(),
+            sort: sort.into(),
+            text: label.into(),
+            snippet: false,
+            range: None,
+        }
+    }
+
+    fn names(items: &[CompletionItem], idx: Vec<usize>) -> Vec<&str> {
+        idx.into_iter().map(|i| items[i].label.as_str()).collect()
+    }
+
+    #[test]
+    fn filter_ranks_case_prefix_then_word_starts() {
+        let items = vec![
+            item("Print", "1"),
+            item("printf", "3"),
+            item("print_point", "2"),
+            item("sprintf", "0"),
+            item("get_line", "4"),
+        ];
+        assert_eq!(names(&items, filter(&items, "pri")), vec!["print_point", "printf", "Print"]);
+        assert_eq!(names(&items, filter(&items, "pp")), vec!["print_point"]);
+        assert_eq!(names(&items, filter(&items, "gl")), vec!["get_line"]);
+        assert_eq!(filter(&items, "").len(), 5);
+        assert!(filter(&items, "zz").is_empty());
+    }
+
+    #[test]
+    fn camel_humps() {
+        let items = vec![item("getLineCount", "1"), item("gallery", "2")];
+        assert_eq!(names(&items, filter(&items, "gLC")), vec!["getLineCount"]);
+        assert_eq!(names(&items, filter(&items, "glc")), vec!["getLineCount"]);
+    }
+}

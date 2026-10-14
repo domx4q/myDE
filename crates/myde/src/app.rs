@@ -64,6 +64,7 @@ pub struct App {
     pub(crate) layout: Layout,
     pub(crate) mouse: Mouse,
     pub lsp: Lsp,
+    pub completion: Option<crate::completion::CompletionState>,
 }
 
 pub fn now_ms() -> u64 {
@@ -119,6 +120,7 @@ impl App {
             journal_dir: opts.state_dir.join("journal"),
             history,
             lsp,
+            completion: None,
             quit: false,
             quit_armed: false,
             last_sync: now,
@@ -165,6 +167,9 @@ impl App {
         if i != self.active {
             self.save_doc(self.active);
         }
+        if i != self.active {
+            self.completion = None;
+        }
         self.active = i;
         let p = self.docs[i].doc.path.clone();
         self.mru.retain(|x| *x != p);
@@ -182,6 +187,7 @@ impl App {
             let _ = j.discard();
         }
         self.overlay = Overlay::None;
+        self.completion = None;
         self.active = self.mru.first().and_then(|p| self.docs.iter().position(|d| d.doc.path == *p)).unwrap_or(0);
         if let Some(dv) = self.docs.get_mut(self.active) {
             dv.view.follow = true;

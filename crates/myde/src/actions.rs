@@ -117,10 +117,13 @@ pub const IMPLEMENTED: &[&str] = &[
     "Switcher",
     "GotoNextError",
     "GotoPreviousError",
+    "CodeCompletion",
+    "SmartTypeCompletion",
 ];
 
 pub fn type_char(app: &mut App, c: char) {
     edit_op(app, |d, st| Some(edit::type_char(d, st, c)));
+    app.after_typed(c);
 }
 
 fn sels(app: &mut App, f: impl FnOnce(&Document, &Settings) -> Option<Selections>) -> bool {
@@ -270,6 +273,29 @@ pub fn is_mutating(id: &str) -> bool {
     )
 }
 
+/// Keys of the completion popup and parameter info; tried before the normal keymap.
+pub fn dispatch_popup(app: &mut App, id: &str) -> bool {
+    let open = app.completion.as_ref().is_some_and(|c| !c.shown.is_empty());
+    if open {
+        let n = app.completion.as_ref().map_or(0, |c| c.shown.len());
+        let step = |c: &mut crate::completion::CompletionState, d: isize| {
+            c.selected = (c.selected as isize + d).rem_euclid(n as isize) as usize;
+        };
+        match id {
+            "EditorChooseLookupItem" => return app.accept_completion(false),
+            "EditorChooseLookupItemReplace" => return app.accept_completion(true),
+            "EditorUp" | "EditorLookupUp" => step(app.completion.as_mut().expect("open"), -1),
+            "EditorDown" | "EditorLookupDown" => step(app.completion.as_mut().expect("open"), 1),
+            "EditorPageUp" => step(app.completion.as_mut().expect("open"), -8),
+            "EditorPageDown" => step(app.completion.as_mut().expect("open"), 8),
+            "EditorEscape" => app.completion = None,
+            _ => return false,
+        }
+        return true;
+    }
+    false
+}
+
 /// Runs a JetBrains action. Returns false if it does not apply in the current context.
 pub fn dispatch(app: &mut App, id: &str) -> bool {
     let (base, extend) = match id.strip_suffix("WithSelection") {
@@ -386,6 +412,10 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         }
         "PreviousTab" | "PreviousEditorTab" => {
             app.cycle_tab(-1);
+            true
+        }
+        "CodeCompletion" | "SmartTypeCompletion" => {
+            app.request_completion(None, true);
             true
         }
         "GotoNextError" | "GotoPreviousError" => {

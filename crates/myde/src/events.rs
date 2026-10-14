@@ -42,8 +42,18 @@ impl App {
         for ks in input::candidates(&k) {
             match self.keymap.lookup(pending, ks) {
                 Lookup::Actions(ids) => {
-                    if ids.iter().any(|id| actions::dispatch(self, id)) {
+                    if ids.iter().any(|id| actions::dispatch_popup(self, id)) {
                         return;
+                    }
+                    for id in &ids {
+                        if actions::dispatch(self, id) {
+                            match id.as_str() {
+                                "EditorBackSpace" => self.refilter_completion(),
+                                "CodeCompletion" | "SmartTypeCompletion" => {}
+                                _ => self.completion = None,
+                            }
+                            return;
+                        }
                     }
                 }
                 Lookup::Prefix => {

@@ -4,6 +4,7 @@ pub mod actions;
 pub mod app;
 pub mod assist;
 pub mod clipboard;
+pub mod completion;
 pub mod config;
 pub mod dialogs;
 pub mod docview;

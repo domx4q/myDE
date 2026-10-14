@@ -71,6 +71,9 @@ impl App {
     }
 
     fn on_response(&mut self, id: u64, p: Pending, r: Result<Value, String>) {
-        let _ = (id, p, r);
+        let Ok(v) = r else { return };
+        if p == Pending::Completion {
+            self.on_completion(id, v)
+        }
     }
 }
