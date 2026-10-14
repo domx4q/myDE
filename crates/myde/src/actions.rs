@@ -159,6 +159,8 @@ pub const IMPLEMENTED: &[&str] = &[
     "GotoFile",
     "GotoClass",
     "GotoSymbol",
+    "GotoAction",
+    "SearchEverywhere",
 ];
 
 pub fn type_char(app: &mut App, c: char) {
@@ -525,6 +527,14 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         }
         "GotoSymbol" => {
             app.open_goto(crate::goto::GotoTab::Symbols);
+            true
+        }
+        "GotoAction" => {
+            app.open_goto(crate::goto::GotoTab::Actions);
+            true
+        }
+        "SearchEverywhere" => {
+            app.open_goto(crate::goto::GotoTab::All);
             true
         }
         "Back" => {
