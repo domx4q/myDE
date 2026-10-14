@@ -2,9 +2,12 @@
 
 use crate::actions;
 use crate::app::App;
+use crate::completion::CompletionState;
 use myde_core::template::{self, Session};
 use myde_core::text::{indent_of, is_word_char, line_string};
 use myde_core::{Change, Edit, Lang, Selections, Transaction};
+use myde_lsp::protocol::CompletionItem;
+use myde_tui::popups::TEMPLATE_KIND;
 use serde::Deserialize;
 use std::path::Path;
 
@@ -177,6 +180,51 @@ impl App {
             let p = dv.doc.sels().primary();
             dv.template.as_ref().is_some_and(|s| !p.is_empty() && s.contains(p.from()) && s.contains(p.to()))
         })
+    }
+
+    /// Templates as popup entries, if one may be expanded at the caret.
+    pub(crate) fn template_items(&mut self) -> Vec<CompletionItem> {
+        if self.template_prefix().is_none() {
+            return Vec::new();
+        }
+        self.templates
+            .all()
+            .iter()
+            .map(|t| CompletionItem {
+                label: t.abbr.clone(),
+                detail: t.description.clone(),
+                kind: TEMPLATE_KIND,
+                filter: t.abbr.clone(),
+                // After the server's items of the same rank.
+                sort: "~".into(),
+                text: t.abbr.clone(),
+                snippet: false,
+                range: None,
+            })
+            .collect()
+    }
+
+    /// `InsertLiveTemplate` (Ctrl+J): popup with the templates matching the word before the caret.
+    pub fn show_templates(&mut self) {
+        let Some((start, _)) = self.template_prefix() else {
+            self.set_status("Vorlagen gibt es nur in C-Code (nicht in Kommentaren und Strings)");
+            return;
+        };
+        let items = self.template_items();
+        let doc = self.docs[self.active].doc.path.clone();
+        self.completion = Some(CompletionState {
+            doc,
+            anchor: start,
+            items,
+            shown: Vec::new(),
+            selected: 0,
+            waiting: None,
+            incomplete: false,
+        });
+        self.refilter_completion();
+        if self.completion.is_none() {
+            self.set_status("Keine passende Vorlage");
+        }
     }
 }
 

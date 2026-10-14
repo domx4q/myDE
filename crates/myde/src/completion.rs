@@ -11,6 +11,7 @@ use myde_lsp::protocol::{
     to_lsp,
 };
 use myde_lsp::serde_json::{Value, json};
+use myde_tui::popups::TEMPLATE_KIND;
 use std::path::PathBuf;
 
 pub struct CompletionState {
@@ -56,12 +57,14 @@ pub fn filter(items: &[CompletionItem], prefix: &str) -> Vec<usize> {
         .iter()
         .enumerate()
         .filter_map(|(i, it)| {
-            let rank = if it.filter.starts_with(prefix) {
+            let rank = if it.filter == prefix {
                 0
-            } else if it.filter.to_lowercase().starts_with(&lower) {
+            } else if it.filter.starts_with(prefix) {
                 1
-            } else if humps(&pattern, &it.filter.chars().collect::<Vec<_>>()) {
+            } else if it.filter.to_lowercase().starts_with(&lower) {
                 2
+            } else if humps(&pattern, &it.filter.chars().collect::<Vec<_>>()) {
+                3
             } else {
                 return None;
             };
@@ -105,6 +108,8 @@ impl App {
     pub fn request_completion(&mut self, trigger: Option<char>, explicit: bool) {
         let Some((doc, word_start, head)) = self.word_start_before_caret() else { return };
         let anchor = if trigger.is_some() { head } else { word_start };
+        // Templates complete words, never members after `.`/`->`/`::` or include paths.
+        let templates = if trigger.is_none() { self.template_items() } else { Vec::new() };
         self.lsp.sync(&self.docs);
         let rope = self.docs[self.active].doc.rope();
         let context = match trigger {
@@ -112,20 +117,25 @@ impl App {
             None => json!({"triggerKind": 1}),
         };
         let params = json!({"textDocument": {"uri": path_to_uri(&doc)}, "position": pos_json(to_lsp(rope, head)), "context": context});
-        match self.lsp.request("textDocument/completion", params, Pending::Completion) {
-            Some(id) => {
-                self.completion = Some(CompletionState {
-                    doc,
-                    anchor,
-                    items: Vec::new(),
-                    shown: Vec::new(),
-                    selected: 0,
-                    waiting: Some(id),
-                    incomplete: false,
-                })
+        let waiting = self.lsp.request("textDocument/completion", params, Pending::Completion);
+        if waiting.is_none() && templates.is_empty() {
+            if explicit {
+                self.set_status("clangd nicht bereit – keine Vorschläge");
             }
-            None if explicit => self.set_status("clangd nicht bereit – keine Vorschläge"),
-            None => {}
+            return;
+        }
+        self.completion = Some(CompletionState {
+            doc,
+            anchor,
+            items: templates,
+            shown: Vec::new(),
+            selected: 0,
+            waiting,
+            incomplete: false,
+        });
+        self.refilter_completion();
+        if explicit && waiting.is_none() && self.completion.is_none() {
+            self.set_status("clangd nicht bereit – keine Vorschläge");
         }
     }
 
@@ -135,7 +145,10 @@ impl App {
             return;
         }
         c.waiting = None;
+        // Template entries were added when the request started; keep them after the server's items.
+        let templates: Vec<CompletionItem> = c.items.drain(..).filter(|it| it.kind == TEMPLATE_KIND).collect();
         (c.items, c.incomplete) = parse_completion(&result);
+        c.items.extend(templates);
         self.refilter_completion();
     }
 
@@ -178,6 +191,9 @@ impl App {
         let Some(c) = self.completion.take() else { return false };
         let Some(&idx) = c.shown.get(c.selected) else { return false };
         let item = c.items[idx].clone();
+        if item.kind == TEMPLATE_KIND {
+            return self.expand_template(&item.text, c.anchor);
+        }
         let (text, caret) =
             if item.snippet { strip_snippet(&item.text) } else { (item.text.clone(), item.text.chars().count()) };
         let opens_call = text.chars().nth(caret.wrapping_sub(1)) == Some('(');
@@ -303,5 +319,11 @@ mod tests {
         let items = vec![item("getLineCount", "1"), item("gallery", "2")];
         assert_eq!(names(&items, filter(&items, "gLC")), vec!["getLineCount"]);
         assert_eq!(names(&items, filter(&items, "glc")), vec!["getLineCount"]);
+    }
+
+    #[test]
+    fn exact_match_comes_first() {
+        let items = vec![item("main_loop", "1"), item("main", "~")];
+        assert_eq!(names(&items, filter(&items, "main")), vec!["main", "main_loop"]);
     }
 }

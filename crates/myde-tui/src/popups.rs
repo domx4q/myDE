@@ -13,8 +13,12 @@ pub struct LookupRow<'a> {
 }
 
 /// LSP CompletionItemKind → one-letter marker.
+/// Completion kind used for live templates (outside the LSP kind range).
+pub const TEMPLATE_KIND: u32 = 1000;
+
 pub fn kind_char(kind: u32) -> char {
     match kind {
+        TEMPLATE_KIND => 'T',
         2..=4 => 'f',
         5 | 10 => 'm',
         6 => 'v',
@@ -177,5 +181,11 @@ mod tests {
         assert_eq!(kind_char(22), 's');
         assert_eq!(kind_char(14), 'k');
         assert_eq!(kind_char(99), '•');
+    }
+
+    #[test]
+    fn templates_are_marked_with_t() {
+        assert_eq!(kind_char(TEMPLATE_KIND), 'T');
+        assert_eq!(kind_char(3), 'f');
     }
 }

@@ -54,7 +54,7 @@ impl App {
                         if actions::dispatch(self, id) {
                             match id.as_str() {
                                 "EditorBackSpace" => self.refilter_completion(),
-                                "CodeCompletion" | "SmartTypeCompletion" | "ParameterInfo" => {}
+                                "CodeCompletion" | "SmartTypeCompletion" | "ParameterInfo" | "InsertLiveTemplate" => {}
                                 _ => self.completion = None,
                             }
                             return;

@@ -723,8 +723,8 @@ fn shown(a: &App) -> Vec<String> {
 fn typing_opens_filtered_popup_and_enter_accepts() {
     let (_, _, mut a) = lsp_app("compl", "", completion_script());
     typ(&mut a, "pr");
-    assert!(pump(&mut a, |a| !shown(a).is_empty()));
-    assert_eq!(shown(&a), vec!["printf(const char *restrict format, ...)", "print_point"]);
+    assert!(pump(&mut a, |a| a.completion.as_ref().is_some_and(|c| c.waiting.is_none())));
+    assert_eq!(shown(&a), vec!["printf(const char *restrict format, ...)", "print_point", "prog"]);
     key(&mut a, KeyCode::Down, M::NONE);
     key(&mut a, KeyCode::Enter, M::NONE);
     assert_eq!(text(&a), "print_point");
@@ -801,6 +801,7 @@ fn late_completion_uses_current_prefix() {
 #[test]
 fn ctrl_space_without_server_says_so() {
     let (_, mut a) = file("compl-off", "x");
+    a.docs[0].doc.set_sels(Selections::caret(1));
     key(&mut a, KeyCode::Char(' '), M::CONTROL);
     assert!(a.status().unwrap().contains("clangd"));
 }
@@ -1180,4 +1181,63 @@ fn read_only_file_gets_no_template_session() {
     assert_eq!(text(&a), "fori\0");
     assert!(a.docs[0].template.is_none());
     assert!(a.status().unwrap().contains("Schreibgeschützt"));
+}
+
+#[test]
+fn typing_shows_templates_without_server_and_enter_expands() {
+    let (_, mut a) = file("tpl-popup", "");
+    typ(&mut a, "mai");
+    assert_eq!(shown(&a), vec!["main", "maina"]);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), "int main(void) {\n    \n    return 0;\n}");
+    assert_eq!(sel(&a), (21, 21));
+}
+
+#[test]
+fn templates_join_clangd_items_but_not_member_access() {
+    let (_, _, mut a) = lsp_app("tpl-merge", "", completion_script());
+    typ(&mut a, "pr");
+    assert!(pump(&mut a, |a| a.completion.as_ref().is_some_and(|c| c.waiting.is_none())));
+    assert_eq!(shown(&a), vec!["printf(const char *restrict format, ...)", "print_point", "prog"]);
+    key(&mut a, KeyCode::Esc, M::NONE);
+    typ(&mut a, " p.");
+    assert!(pump(&mut a, |a| a.completion.as_ref().is_some_and(|c| c.waiting.is_none())));
+    assert!(!shown(&a).is_empty());
+    assert!(!shown(&a).iter().any(|s| s == "prog" || s == "main"), "{:?}", shown(&a));
+}
+
+#[test]
+fn ctrl_j_lists_templates_and_filters() {
+    let (_, mut a) = file("tpl-ctrlj", "");
+    ctrl(&mut a, 'j');
+    assert_eq!(shown(&a).len(), 19);
+    typ(&mut a, "wh");
+    assert_eq!(shown(&a), vec!["while"]);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), "while (condition) {\n    \n}");
+    assert_eq!(sel(&a), (7, 16));
+}
+
+#[test]
+fn no_template_popup_in_comments_or_plain_text() {
+    let (_, mut a) = file("tpl-nocomment", "// ");
+    a.docs[0].doc.set_sels(Selections::caret(3));
+    typ(&mut a, "ma");
+    assert!(a.completion.is_none());
+
+    let d = tmp("tpl-noplain");
+    let mut b = app_in(&d, &["notes.txt"]);
+    typ(&mut b, "ma");
+    assert!(b.completion.is_none());
+}
+
+#[test]
+fn template_session_hint_in_status_bar() {
+    let (_, mut a) = file("tpl-hint", "");
+    typ(&mut a, "fori");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    let mut term = Terminal::new(TestBackend::new(70, 6)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    let lines = myde_tui::buffer_lines(term.backend().buffer());
+    assert!(lines[5].contains("Tab nächstes Feld"), "{:?}", lines[5]);
 }
