@@ -3,7 +3,7 @@
 use myde_core::diff::DiffLine;
 use myde_core::journal::Recovered;
 use myde_core::search::Query;
-use myde_lsp::protocol::LspPos;
+use myde_lsp::protocol::{CodeAction, LspPos};
 use myde_tui::field::TextField;
 use std::path::PathBuf;
 
@@ -57,6 +57,7 @@ pub enum Overlay {
 pub enum PickKind {
     /// Places in LSP coordinates (the file may not be open yet).
     Usages(Vec<(PathBuf, LspPos)>),
+    Actions(Vec<CodeAction>),
 }
 
 pub struct PickState {
