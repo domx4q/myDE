@@ -20,3 +20,335 @@ pub fn edit_op(app: &mut App, f: impl FnOnce(&Document, &Settings) -> Option<Edi
     }
     true
 }
+use myde_core::text::last_line;
+use myde_core::{Selections, brackets, carets, edit, expand, lines, movement as mv};
+
+pub const IMPLEMENTED: &[&str] = &[
+    "EditorLeft",
+    "EditorLeftWithSelection",
+    "EditorRight",
+    "EditorRightWithSelection",
+    "EditorUp",
+    "EditorUpWithSelection",
+    "EditorDown",
+    "EditorDownWithSelection",
+    "EditorPreviousWord",
+    "EditorPreviousWordWithSelection",
+    "EditorNextWord",
+    "EditorNextWordWithSelection",
+    "EditorLineStart",
+    "EditorLineStartWithSelection",
+    "EditorLineEnd",
+    "EditorLineEndWithSelection",
+    "EditorTextStart",
+    "EditorTextStartWithSelection",
+    "EditorTextEnd",
+    "EditorTextEndWithSelection",
+    "EditorPageUp",
+    "EditorPageUpWithSelection",
+    "EditorPageDown",
+    "EditorPageDownWithSelection",
+    "EditorMoveToPageTop",
+    "EditorMoveToPageTopWithSelection",
+    "EditorMoveToPageBottom",
+    "EditorMoveToPageBottomWithSelection",
+    "EditorScrollUp",
+    "EditorScrollDown",
+    "EditorScrollToCenter",
+    "EditorCodeBlockStart",
+    "EditorCodeBlockStartWithSelection",
+    "EditorCodeBlockEnd",
+    "EditorCodeBlockEndWithSelection",
+    "EditorMatchBrace",
+    "$SelectAll",
+    "EditorSelectWord",
+    "EditorUnSelectWord",
+    "EditorCloneCaretAbove",
+    "EditorCloneCaretBelow",
+    "SelectNextOccurrence",
+    "UnselectPreviousOccurrence",
+    "SelectAllOccurrences",
+    "EditorAddCaretPerSelectedLine",
+    "EditorEscape",
+    "EditorBackSpace",
+    "$Delete",
+    "EditorDeleteToWordStart",
+    "EditorDeleteToWordEnd",
+    "EditorEnter",
+    "EditorStartNewLine",
+    "EditorStartNewLineBefore",
+    "EditorSplitLine",
+    "EditorTab",
+    "EditorIndentSelection",
+    "EditorUnindentSelection",
+    "EditorDuplicate",
+    "EditorDeleteLine",
+    "MoveLineUp",
+    "MoveLineDown",
+    "MoveStatementUp",
+    "MoveStatementDown",
+    "EditorJoinLines",
+    "EditorToggleCase",
+    "CommentByLineComment",
+    "CommentByBlockComment",
+    "$Undo",
+    "$Redo",
+    "$Copy",
+    "$Cut",
+    "$Paste",
+    "EditorPasteSimple",
+    "SaveAll",
+    "Exit",
+    "Find",
+    "Replace",
+    "FindNext",
+    "FindPrevious",
+    "FindWordAtCaret",
+    "FindPrevWordAtCaret",
+    "GotoLine",
+    "LocalHistory.ShowHistory",
+    "CloseContent",
+    "CloseActiveTab",
+    "NextTab",
+    "PreviousTab",
+    "NextEditorTab",
+    "PreviousEditorTab",
+    "Switcher",
+];
+
+pub fn type_char(app: &mut App, c: char) {
+    edit_op(app, |d, st| Some(edit::type_char(d, st, c)));
+}
+
+fn sels(app: &mut App, f: impl FnOnce(&Document, &Settings) -> Option<Selections>) -> bool {
+    let st = app.settings.clone();
+    let i = app.active;
+    let Some(dv) = app.docs.get_mut(i) else { return false };
+    if let Some(s) = f(&dv.doc, &st) {
+        dv.doc.set_sels(s);
+        dv.view.follow = true;
+    }
+    dv.expand_stack.clear();
+    true
+}
+
+fn with_brackets(app: &mut App, f: impl FnOnce(&Document, &[(usize, char)]) -> Selections) -> bool {
+    let i = app.active;
+    let Some(dv) = app.docs.get_mut(i) else { return false };
+    let list = dv.bracket_list().to_vec();
+    let s = f(&dv.doc, &list);
+    dv.doc.set_sels(s);
+    dv.view.follow = true;
+    true
+}
+
+fn select_word(app: &mut App, grow: bool) -> bool {
+    let i = app.active;
+    let Some(dv) = app.docs.get_mut(i) else { return false };
+    if grow {
+        let list = dv.bracket_list().to_vec();
+        let new = dv.doc.sels().map(|s| expand::expand(&dv.doc, &list, s));
+        dv.expand_stack.push(dv.doc.sels().clone());
+        dv.doc.set_sels(new);
+    } else if let Some(prev) = dv.expand_stack.pop() {
+        dv.doc.set_sels(prev);
+    }
+    dv.view.follow = true;
+    true
+}
+
+fn page(app: &mut App, dir: isize, extend: bool) -> bool {
+    let st = app.settings.clone();
+    let i = app.active;
+    let Some(dv) = app.docs.get_mut(i) else { return false };
+    let h = dv.view.height.max(1) as isize;
+    let last = last_line(dv.doc.rope()) as isize;
+    dv.view.top = (dv.view.top as isize + dir * h).clamp(0, last) as usize;
+    let s = mv::vertical(&dv.doc, &st, extend, dir * h);
+    dv.doc.set_sels(s);
+    dv.view.follow = true;
+    true
+}
+
+fn page_edge(app: &mut App, top: bool, extend: bool) -> bool {
+    let st = app.settings.clone();
+    let i = app.active;
+    let Some(dv) = app.docs.get_mut(i) else { return false };
+    let line = if top { dv.view.top } else { dv.view.top + dv.view.height.saturating_sub(1) };
+    let s = mv::to_line(&dv.doc, &st, line, extend);
+    dv.doc.set_sels(s);
+    true
+}
+
+fn scroll(app: &mut App, delta: isize) -> bool {
+    let i = app.active;
+    let Some(dv) = app.docs.get_mut(i) else { return false };
+    dv.view.scroll(delta, dv.doc.rope());
+    true
+}
+
+fn center(app: &mut App) -> bool {
+    let i = app.active;
+    let Some(dv) = app.docs.get_mut(i) else { return false };
+    let line = dv.doc.rope().char_to_line(dv.doc.sels().primary().head);
+    dv.view.top = line.saturating_sub(dv.view.height / 2);
+    dv.view.follow = false;
+    true
+}
+
+fn undo_redo(app: &mut App, undo: bool) -> bool {
+    let i = app.active;
+    let Some(dv) = app.docs.get_mut(i) else { return false };
+    let ok = if undo { dv.doc.undo() } else { dv.doc.redo() };
+    if ok {
+        dv.view.follow = true;
+        dv.last_edit = Some(Instant::now());
+        dv.expand_stack.clear();
+    } else {
+        app.set_status(if undo { "Nichts rückgängig zu machen" } else { "Nichts wiederherzustellen" });
+    }
+    true
+}
+
+fn copy(app: &mut App) -> bool {
+    let Some(dv) = app.active_doc() else { return false };
+    let (text, whole) = edit::copy_text(&dv.doc);
+    app.clipboard.set(text, whole);
+    true
+}
+
+fn cut(app: &mut App) -> bool {
+    let st = app.settings.clone();
+    let Some(dv) = app.active_doc() else { return false };
+    let (e, text, whole) = lines::cut(&dv.doc, &st);
+    app.clipboard.set(text, whole);
+    edit_op(app, |_, _| Some(e))
+}
+
+fn paste(app: &mut App) -> bool {
+    let (text, whole) = app.clipboard.get();
+    edit_op(app, |d, _| Some(edit::paste(d, &text, whole)))
+}
+
+fn multi_line_selection(app: &App) -> bool {
+    app.active_doc().is_some_and(|dv| dv.doc.sels().ranges().iter().any(|s| edit::spans_lines(dv.doc.rope(), *s)))
+}
+
+/// Runs a JetBrains action. Returns false if it does not apply in the current context.
+pub fn dispatch(app: &mut App, id: &str) -> bool {
+    let (base, extend) = match id.strip_suffix("WithSelection") {
+        Some(b) => (b, true),
+        None => (id, false),
+    };
+    match base {
+        "EditorLeft" => sels(app, |d, _| Some(mv::left(d, extend))),
+        "EditorRight" => sels(app, |d, _| Some(mv::right(d, extend))),
+        "EditorUp" => sels(app, |d, st| Some(mv::vertical(d, st, extend, -1))),
+        "EditorDown" => sels(app, |d, st| Some(mv::vertical(d, st, extend, 1))),
+        "EditorPreviousWord" => sels(app, |d, _| Some(mv::word_left(d, extend))),
+        "EditorNextWord" => sels(app, |d, _| Some(mv::word_right(d, extend))),
+        "EditorLineStart" => sels(app, |d, _| Some(mv::line_start(d, extend))),
+        "EditorLineEnd" => sels(app, |d, _| Some(mv::line_end(d, extend))),
+        "EditorTextStart" => sels(app, |d, _| Some(mv::doc_start(d, extend))),
+        "EditorTextEnd" => sels(app, |d, _| Some(mv::doc_end(d, extend))),
+        "EditorPageUp" => page(app, -1, extend),
+        "EditorPageDown" => page(app, 1, extend),
+        "EditorMoveToPageTop" => page_edge(app, true, extend),
+        "EditorMoveToPageBottom" => page_edge(app, false, extend),
+        "EditorCodeBlockStart" => with_brackets(app, |d, l| brackets::code_block_start(d, l, extend)),
+        "EditorCodeBlockEnd" => with_brackets(app, |d, l| brackets::code_block_end(d, l, extend)),
+        _ => dispatch_other(app, id),
+    }
+}
+
+fn dispatch_other(app: &mut App, id: &str) -> bool {
+    match id {
+        "EditorScrollUp" => scroll(app, -1),
+        "EditorScrollDown" => scroll(app, 1),
+        "EditorScrollToCenter" => center(app),
+        "EditorMatchBrace" => with_brackets(app, brackets::match_brace),
+        "$SelectAll" => sels(app, |d, _| Some(mv::select_all(d))),
+        "EditorSelectWord" => select_word(app, true),
+        "EditorUnSelectWord" => select_word(app, false),
+        "EditorCloneCaretAbove" => sels(app, |d, st| carets::clone_caret(d, st, true)),
+        "EditorCloneCaretBelow" => sels(app, |d, st| carets::clone_caret(d, st, false)),
+        "SelectNextOccurrence" => sels(app, |d, _| carets::select_next_occurrence(d)),
+        "UnselectPreviousOccurrence" => sels(app, |d, _| carets::unselect_previous_occurrence(d)),
+        "SelectAllOccurrences" => sels(app, |d, _| carets::select_all_occurrences(d)),
+        "EditorAddCaretPerSelectedLine" => sels(app, |d, _| Some(carets::caret_per_line(d))),
+        "EditorEscape" => {
+            app.active_doc().and_then(|dv| carets::escape(&dv.doc)).is_some() && sels(app, |d, _| carets::escape(d))
+        }
+        "EditorBackSpace" => edit_op(app, |d, st| Some(edit::backspace(d, st))),
+        "$Delete" => edit_op(app, |d, _| Some(edit::delete(d))),
+        "EditorDeleteToWordStart" => edit_op(app, |d, _| Some(edit::delete_word_left(d))),
+        "EditorDeleteToWordEnd" => edit_op(app, |d, _| Some(edit::delete_word_right(d))),
+        "EditorEnter" => edit_op(app, |d, st| Some(edit::enter(d, st))),
+        "EditorStartNewLine" => edit_op(app, |d, st| Some(edit::start_new_line(d, st))),
+        "EditorStartNewLineBefore" => edit_op(app, |d, _| Some(edit::start_new_line_before(d))),
+        "EditorSplitLine" => edit_op(app, |d, st| Some(edit::split_line(d, st))),
+        "EditorTab" => edit_op(app, |d, st| Some(edit::tab(d, st))),
+        "EditorIndentSelection" => multi_line_selection(app) && edit_op(app, |d, st| Some(edit::indent_lines(d, st))),
+        "EditorUnindentSelection" => edit_op(app, |d, st| Some(edit::unindent_lines(d, st))),
+        "EditorDuplicate" => edit_op(app, |d, _| Some(lines::duplicate(d))),
+        "EditorDeleteLine" => edit_op(app, |d, st| Some(lines::delete_line(d, st))),
+        "MoveLineUp" | "MoveStatementUp" => edit_op(app, |d, _| lines::move_lines(d, true)),
+        "MoveLineDown" | "MoveStatementDown" => edit_op(app, |d, _| lines::move_lines(d, false)),
+        "EditorJoinLines" => edit_op(app, |d, _| lines::join_lines(d)),
+        "EditorToggleCase" => edit_op(app, |d, _| Some(lines::toggle_case(d))),
+        "CommentByLineComment" => edit_op(app, lines::comment_line),
+        "CommentByBlockComment" => edit_op(app, |d, _| lines::comment_block(d)),
+        "$Undo" => undo_redo(app, true),
+        "$Redo" => undo_redo(app, false),
+        "$Copy" => copy(app),
+        "$Cut" => cut(app),
+        "$Paste" | "EditorPasteSimple" => paste(app),
+        "SaveAll" => {
+            if app.save_all() {
+                app.set_status("Alle Dateien gespeichert");
+            }
+            true
+        }
+        "Exit" => {
+            app.request_quit();
+            true
+        }
+        "Find" | "Replace" => {
+            app.open_find(id == "Replace");
+            true
+        }
+        "FindNext" | "FindPrevious" => {
+            app.find_step(id == "FindNext");
+            true
+        }
+        "FindWordAtCaret" | "FindPrevWordAtCaret" => {
+            app.find_word_at_caret(id == "FindWordAtCaret");
+            true
+        }
+        "GotoLine" => {
+            app.open_goto_line();
+            true
+        }
+        "LocalHistory.ShowHistory" => {
+            app.open_history();
+            true
+        }
+        "CloseContent" | "CloseActiveTab" => {
+            app.close_active();
+            true
+        }
+        "NextTab" | "NextEditorTab" => {
+            app.cycle_tab(1);
+            true
+        }
+        "PreviousTab" | "PreviousEditorTab" => {
+            app.cycle_tab(-1);
+            true
+        }
+        "Switcher" => {
+            app.switch_recent();
+            true
+        }
+        _ => false,
+    }
+}

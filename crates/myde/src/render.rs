@@ -1,1 +1,165 @@
-//! render
+//! Draws the full frame: tabs, find bar, editor, status bar and dialogs.
+
+use crate::app::{App, age, now_ms};
+use crate::overlay::Overlay;
+use myde_core::text::visual_col;
+use myde_tui::chrome::{self, StatusInfo, TabInfo};
+use myde_tui::editor;
+use myde_tui::overlays::{self, FindBar, ListDialog};
+use ratatui::Frame;
+use ratatui::layout::Rect;
+use ratatui::style::Style;
+
+impl App {
+    pub fn render(&mut self, f: &mut Frame) {
+        if self.find_is_stale() {
+            self.refresh_find(false);
+        }
+        let area = f.area();
+        if area.height < 3 || area.width < 10 {
+            return;
+        }
+        let mut cursor = None;
+        {
+            let buf = f.buffer_mut();
+            let tabs = Rect::new(area.x, area.y, area.width, 1);
+            let status = Rect::new(area.x, area.bottom() - 1, area.width, 1);
+            let body_full = Rect::new(area.x, area.y + 1, area.width, area.height - 2);
+            let find_h = match &self.overlay {
+                Overlay::Find(fs) if fs.replace.is_some() => 2,
+                Overlay::Find(_) => 1,
+                _ => 0,
+            }
+            .min(body_full.height);
+            let find_area = Rect::new(body_full.x, body_full.y, body_full.width, find_h);
+            let body = Rect::new(body_full.x, body_full.y + find_h, body_full.width, body_full.height - find_h);
+
+            let infos: Vec<TabInfo> =
+                self.docs.iter().map(|d| TabInfo { title: d.title(), dirty: d.doc.is_dirty() }).collect();
+            self.layout.tab_hits = chrome::render_tabs(buf, tabs, &infos, self.active, &self.theme);
+            self.layout.tabs = tabs;
+            self.layout.editor = body;
+
+            let mut position = None;
+            if let Some(dv) = self.docs.get_mut(self.active) {
+                let brace = dv.brace_match();
+                let (matches, current) = match &self.overlay {
+                    Overlay::Find(fs) => (fs.matches.as_slice(), fs.current),
+                    _ => (&[][..], None),
+                };
+                let deco = editor::Deco { matches, current, brace };
+                self.layout.gutter = editor::gutter_width(dv.doc.rope());
+                cursor = editor::render_editor(
+                    buf,
+                    body,
+                    &dv.doc,
+                    &mut dv.view,
+                    &mut dv.hl,
+                    &deco,
+                    &self.theme,
+                    &self.settings,
+                );
+                let rope = dv.doc.rope();
+                let head = dv.doc.sels().primary().head;
+                position = Some((
+                    rope.char_to_line(head) + 1,
+                    visual_col(rope, head, self.settings.tab_width) + 1,
+                    dv.doc.line_ending.label(),
+                    dv.doc.read_only.is_some(),
+                ));
+            } else {
+                buf.set_style(body, Style::default().bg(self.theme.bg).fg(self.theme.fg));
+                overlays::render_message(
+                    buf,
+                    body,
+                    "myDE",
+                    "Keine Datei geöffnet.\n\nStart: myde <datei.c>\nBeenden: Ctrl+Shift+Q",
+                    &self.theme,
+                );
+            }
+
+            if let (Overlay::Find(fs), true) = (&self.overlay, find_h > 0) {
+                let fb = FindBar {
+                    query: &fs.query,
+                    replace: fs.replace.as_ref(),
+                    focus_replace: fs.focus_replace,
+                    case_sensitive: fs.opts.case_sensitive,
+                    whole_words: fs.opts.whole_words,
+                    regex: fs.opts.regex,
+                    current: fs.current,
+                    total: fs.matches.len(),
+                    error: fs.error.as_deref(),
+                };
+                cursor = Some(overlays::render_find_bar(buf, find_area, &fb, &self.theme));
+            }
+
+            let (message, error) = match (&self.status, &self.hint) {
+                (Some((m, e)), _) => (Some(m.as_str()), *e),
+                (None, Some(h)) => (Some(h.as_str()), false),
+                _ => (None, false),
+            };
+            let info = StatusInfo {
+                message,
+                error,
+                position: position.map(|p| (p.0, p.1)),
+                line_ending: position.map_or("", |p| p.2),
+                read_only: position.is_some_and(|p| p.3),
+            };
+            chrome::render_status(buf, status, &info, &self.theme);
+
+            match &self.overlay {
+                Overlay::GotoLine(field) => {
+                    cursor = Some(overlays::render_prompt(
+                        buf,
+                        area,
+                        "Gehe zu Zeile",
+                        " Zeile[:Spalte]: ",
+                        field,
+                        &self.theme,
+                    ));
+                }
+                Overlay::Message(m) => {
+                    overlays::render_message(buf, area, "myDE", m, &self.theme);
+                    cursor = None;
+                }
+                Overlay::ExternalChange(i) => {
+                    let name = self.docs.get(*i).map_or(String::new(), |d| d.doc.path.display().to_string());
+                    let text = format!(
+                        "{name}\nwurde außerhalb von myDE geändert; hier gibt es ungespeicherte Änderungen.\n\n[R] Neu laden (eigene Änderungen verwerfen)\n[K] Meine Version behalten (überschreibt die Datei)"
+                    );
+                    overlays::render_message(buf, area, "Datei extern geändert", &text, &self.theme);
+                    cursor = None;
+                }
+                Overlay::Recovery(r) => {
+                    let items: Vec<String> = r.items.iter().map(|x| x.doc_path.display().to_string()).collect();
+                    let d = ListDialog {
+                        title: "Ungespeicherte Änderungen wiederherstellen",
+                        items: &items,
+                        selected: r.selected,
+                        diff: &r.diff,
+                        help: " Enter wiederherstellen · A alle · Entf verwerfen · Esc später",
+                    };
+                    overlays::render_list_dialog(buf, area, &d, &self.theme);
+                    cursor = None;
+                }
+                Overlay::History(h) => {
+                    let now = now_ms();
+                    let items: Vec<String> = h.entries.iter().map(|t| age(*t, now)).collect();
+                    let d = ListDialog {
+                        title: "Local History",
+                        items: &items,
+                        selected: h.selected,
+                        diff: &h.diff,
+                        help: " ↑↓ Version · Enter wiederherstellen · Esc schließen   (- aktuell, + Version)",
+                    };
+                    overlays::render_list_dialog(buf, area, &d, &self.theme);
+                    cursor = None;
+                }
+                Overlay::None | Overlay::Find(_) => {}
+            }
+        }
+        if let Some((x, y)) = cursor {
+            f.set_cursor_position((x, y));
+        }
+    }
+}
