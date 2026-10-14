@@ -264,3 +264,28 @@ fn release_prepares_pdf_text() {
     assert_eq!(fs::read_to_string(&txt).unwrap(), "Text aus a b.pdf\n");
     assert!(!root.join("xdg/myde/notes/.text").exists(), "the user's notes folder is not changed");
 }
+
+#[test]
+fn install_copies_notes_without_overwriting() {
+    let root = checkout("install-notes");
+    let pkg = root.join("pkg");
+    script(&pkg.join("install.sh"), INSTALL);
+    script(&pkg.join("myde"), "#!/bin/sh\n");
+    script(&pkg.join("myde-kitty"), "#!/bin/sh\n");
+    fs::write(pkg.join("kitty.conf"), "neu\n").unwrap();
+    fs::create_dir_all(pkg.join("notes/sub")).unwrap();
+    fs::write(pkg.join("notes/a.md"), "neu\n").unwrap();
+    fs::write(pkg.join("notes/sub/b c.md"), "neu\n").unwrap();
+    let home = root.join("home");
+    fs::create_dir_all(home.join(".config/myde/notes")).unwrap();
+    fs::write(home.join(".config/myde/notes/a.md"), "alt\n").unwrap();
+    let out = output(
+        Command::new(pkg.join("install.sh"))
+            .env("HOME", &home)
+            .env_remove("XDG_CONFIG_HOME")
+            .env("PATH", "/usr/bin:/bin"),
+    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(fs::read_to_string(home.join(".config/myde/notes/a.md")).unwrap(), "alt\n");
+    assert_eq!(fs::read_to_string(home.join(".config/myde/notes/sub/b c.md")).unwrap(), "neu\n");
+}

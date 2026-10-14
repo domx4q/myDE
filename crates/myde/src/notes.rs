@@ -229,6 +229,10 @@ impl App {
                 true
             }
             Some(NoteLock::Editable) if is_markdown(&path.to_string_lossy()) => {
+                if self.docs[i].conflict {
+                    self.set_error("Konflikt mit der Datei auf der Platte offen – erst entscheiden (Ctrl+S)");
+                    return true;
+                }
                 if !self.save_doc(i) {
                     return true;
                 }
