@@ -31,6 +31,8 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 if [ -d "$user_cfg/notes" ]; then
     cp -R "$user_cfg/notes/." "$stage/"
+    # Text is always made fresh here; an old .text/ could belong to replaced PDFs.
+    rm -rf "$stage/.text"
 fi
 pdfs=0
 while IFS= read -r -d '' f; do

@@ -168,6 +168,9 @@ pub fn pdf_text(cmd: &[String], file: &Path, limit: Duration) -> Result<String, 
     let text = std::fs::read(&out).map(|b| String::from_utf8_lossy(&b).into_owned());
     let _ = std::fs::remove_file(&out);
     match text {
+        Ok(t) if status.success() && t.replace('\u{c}', "").trim().is_empty() => {
+            Err("die PDF enthält keinen Text (eingescannt?)".into())
+        }
         Ok(t) if status.success() => Ok(page_breaks(&t)),
         Ok(_) => Err(format!("{exe} meldet einen Fehler")),
         Err(e) => Err(e.to_string()),

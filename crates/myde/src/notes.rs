@@ -310,7 +310,7 @@ impl App {
     /// Text of a PDF note: prepared by release.sh, else from `[notes] pdf_text`, else an explanation.
     fn pdf_text(&self, rel: &str, bytes: &[u8]) -> String {
         let name = rel.rsplit('/').next().unwrap_or(rel);
-        if let Some(t) = self.notes.notes.prepared_text(rel) {
+        if let Some(t) = self.notes.notes.prepared_text(rel).filter(|t| !t.replace('\u{c}', "").trim().is_empty()) {
             return crate::media::page_breaks(&t);
         }
         let path = self.notes.notes.path(rel);

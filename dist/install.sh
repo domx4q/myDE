@@ -24,7 +24,8 @@ for f in "$here"/config/*; do
 done
 # Notes: every file that is not there yet (folders are created).
 if [ -d "$here/notes" ]; then
-    (cd "$here/notes" && find . -type f) | while IFS= read -r f; do
+    # .text/ (PDF text made by release.sh) is not installed: myDE reads PDFs with pdftotext here.
+    (cd "$here/notes" && find . -path ./.text -prune -o -type f -print) | while IFS= read -r f; do
         rel=${f#./}
         mkdir -p "$cfg/notes/$(dirname "$rel")"
         keep "$here/notes/$rel" "$cfg/notes/$rel"

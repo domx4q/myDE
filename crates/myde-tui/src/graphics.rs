@@ -23,16 +23,18 @@ fn base64(data: &[u8]) -> String {
 
 /// Cells for an image of `px` pixels inside `max` cells: shape kept, never larger than its pixels.
 pub fn fit_cells(px: (u32, u32), max: (u16, u16)) -> (u16, u16) {
-    let (w, h) = (px.0.max(1), px.1.max(1));
-    let native = (w.div_ceil(CELL.0), h.div_ceil(CELL.1));
-    let (mw, mh) = (u32::from(max.0.max(1)), u32::from(max.1.max(1)));
+    // u64: the sizes come from a file header and may be anything.
+    let (w, h) = (u64::from(px.0.max(1)), u64::from(px.1.max(1)));
+    let cell = (u64::from(CELL.0), u64::from(CELL.1));
+    let native = (w.div_ceil(cell.0), h.div_ceil(cell.1));
+    let (mw, mh) = (u64::from(max.0.max(1)), u64::from(max.1.max(1)));
     // Scale = min(1, mw/native.w, mh/native.h), in pixels of a cell grid.
     let (cols, rows) = if native.0 <= mw && native.1 <= mh {
         native
     } else if native.0 * mh >= native.1 * mw {
-        (mw, (h * mw * CELL.0).div_ceil(w * CELL.1).max(1))
+        (mw, (h * mw * cell.0).div_ceil(w * cell.1).max(1))
     } else {
-        ((w * mh * CELL.1).div_ceil(h * CELL.0).max(1), mh)
+        ((w * mh * cell.1).div_ceil(h * cell.0).max(1), mh)
     };
     (cols.min(mw) as u16, rows.min(mh) as u16)
 }
@@ -78,6 +80,8 @@ mod tests {
         assert_eq!(fit_cells((1600, 800), (100, 30)), (100, 25), "wide: full width");
         assert_eq!(fit_cells((800, 1600), (100, 30)), (30, 30), "tall: full height");
         assert_eq!(fit_cells((0, 0), (0, 0)), (1, 1));
+        let huge = fit_cells((u32::MAX, u32::MAX - 1), (100, 30));
+        assert!(huge.0 <= 100 && huge.1 <= 30, "a broken PNG header never overflows: {huge:?}");
     }
 
     #[test]
