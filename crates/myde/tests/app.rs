@@ -2531,3 +2531,20 @@ fn wheel_over_problems_moves_its_selection() {
     assert_eq!(a.problems.as_ref().unwrap().selected, 1);
     assert_eq!(a.docs[0].view.top, 0);
 }
+
+#[test]
+fn find_prefills_the_selection_selected() {
+    let (_, mut a) = file("find-prefill", "int total = 1;\n");
+    a.docs[0].doc.set_sels(Selections::single(myde_core::Selection::new(4, 9)));
+    ctrl(&mut a, 'f');
+    let Overlay::Find(fs) = &a.overlay else { panic!() };
+    assert_eq!((fs.query.text.as_str(), fs.query.selected), ("total", true));
+    ch(&mut a, 'x');
+    let Overlay::Find(fs) = &a.overlay else { panic!() };
+    assert_eq!(fs.query.text, "x", "typing replaces the prefilled text");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    a.docs[0].doc.set_sels(Selections::caret(0));
+    ctrl(&mut a, 'r');
+    let Overlay::Find(fs) = &a.overlay else { panic!() };
+    assert_eq!((fs.query.text.as_str(), fs.query.selected), ("x", true), "last query, selected");
+}

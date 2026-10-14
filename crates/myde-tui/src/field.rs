@@ -5,8 +5,10 @@ pub struct TextField {
     pub text: String,
     /// Cursor as char index.
     pub cursor: usize,
-    /// The whole text is selected: typing replaces it, an arrow key keeps it.
+    /// `sel_from..cursor` is selected: typing replaces it, an arrow key keeps it.
     pub selected: bool,
+    /// Start of the selection (char index); meaningful while `selected`.
+    pub sel_from: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,12 +25,19 @@ pub enum FieldKey {
 
 impl TextField {
     pub fn new(text: &str) -> Self {
-        Self { text: text.into(), cursor: text.chars().count(), selected: false }
+        Self { text: text.into(), cursor: text.chars().count(), selected: false, sel_from: 0 }
     }
 
     /// Like `new`, with the whole text selected.
     pub fn selected(text: &str) -> Self {
-        Self { selected: true, ..Self::new(text) }
+        Self::with_selection(text, 0, text.chars().count())
+    }
+
+    /// `from..to` (chars) selected, cursor at `to`.
+    pub fn with_selection(text: &str, from: usize, to: usize) -> Self {
+        let to = to.min(text.chars().count());
+        let from = from.min(to);
+        Self { text: text.into(), cursor: to, selected: from < to, sel_from: from }
     }
 
     fn byte(&self, ci: usize) -> usize {
@@ -38,13 +47,17 @@ impl TextField {
     /// Applies a key; returns true when the text changed.
     pub fn apply(&mut self, k: FieldKey) -> bool {
         if std::mem::take(&mut self.selected) {
+            let (a, b) = (self.sel_from, self.cursor);
             match k {
-                FieldKey::Left | FieldKey::Home => self.cursor = 0,
-                FieldKey::Right | FieldKey::End => self.cursor = self.text.chars().count(),
+                FieldKey::Home => self.cursor = 0,
+                FieldKey::Left => self.cursor = a,
+                FieldKey::Right => self.cursor = b,
+                FieldKey::End => self.cursor = self.text.chars().count(),
                 FieldKey::Backspace | FieldKey::Delete | FieldKey::WordBackspace | FieldKey::Char(_) => {
-                    let changed = !self.text.is_empty();
-                    self.text.clear();
-                    self.cursor = 0;
+                    let (ba, bb) = (self.byte(a), self.byte(b));
+                    let changed = ba < bb;
+                    self.text.replace_range(ba..bb, "");
+                    self.cursor = a;
                     return match k {
                         FieldKey::Char(_) => self.apply(k),
                         _ => changed,
@@ -150,5 +163,21 @@ mod tests {
         assert_eq!((f.cursor, f.selected), (0, false));
         f.apply(FieldKey::Char('_'));
         assert_eq!(f.text, "_total");
+    }
+
+    #[test]
+    fn partial_selection_replaces_only_the_selected_part() {
+        let mut f = TextField::with_selection("list.c", 0, 4);
+        assert!(f.apply(FieldKey::Char('q')));
+        assert_eq!((f.text.as_str(), f.cursor, f.selected), ("q.c", 1, false));
+        let mut f = TextField::with_selection("list.c", 0, 4);
+        f.apply(FieldKey::Left);
+        assert_eq!((f.cursor, f.selected), (0, false));
+        let mut f = TextField::with_selection("list.c", 0, 4);
+        f.apply(FieldKey::Right);
+        assert_eq!((f.cursor, f.selected), (4, false));
+        let mut f = TextField::with_selection("list.c", 0, 4);
+        assert!(f.apply(FieldKey::Backspace));
+        assert_eq!(f.text, ".c");
     }
 }

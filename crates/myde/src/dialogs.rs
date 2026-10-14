@@ -27,7 +27,7 @@ impl App {
             _ => None,
         };
         self.overlay = Overlay::Find(FindState {
-            query: TextField::new(&opts.text),
+            query: TextField::selected(&opts.text),
             replace: replace.then(|| old_replace.unwrap_or_default()),
             focus_replace: false,
             opts,
