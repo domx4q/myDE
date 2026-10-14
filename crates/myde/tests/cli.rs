@@ -18,6 +18,7 @@ fn version_help_and_unknown_option() {
     assert!(String::from_utf8_lossy(&out.stdout).starts_with("myde "));
     let out = Command::new(EXE).arg("--help").output().unwrap();
     assert!(String::from_utf8_lossy(&out.stdout).contains("--recover"));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("--check"));
     assert!(!Command::new(EXE).arg("--bogus").output().unwrap().status.success());
 }
 
@@ -77,4 +78,63 @@ fn config_beside_the_program_is_used() {
     assert!(!s.lines().any(|l| l.starts_with("Debug\t")), "{s}");
     let plain = Command::new(EXE).arg("--list-unbound").env("MYDE_CONFIG_DIR", d.join("none")).output().unwrap();
     assert!(String::from_utf8_lossy(&plain.stdout).lines().any(|l| l.starts_with("Debug\t")));
+}
+
+/// Runs `myde --check` in its own session: no controlling terminal, so the terminal point is skipped.
+fn check(path: &str, config: &std::path::Path, state: &std::path::Path) -> std::process::Output {
+    use std::os::unix::process::CommandExt;
+    let mut c = Command::new(EXE);
+    c.arg("--check").env("PATH", path).env("MYDE_CONFIG_DIR", config).env("MYDE_STATE_DIR", state);
+    // SAFETY: setsid is async-signal-safe.
+    unsafe {
+        c.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    c.output().unwrap()
+}
+
+#[test]
+fn check_names_missing_tools_with_their_apt_package() {
+    let d = tmp("check-missing");
+    fs::create_dir_all(d.join("empty")).unwrap();
+    let out = check(&d.join("empty").display().to_string(), &d.join("config"), &d.join("state"));
+    let s = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{s}");
+    assert!(s.contains("✗ gcc "), "{s}");
+    assert!(s.contains("kein Bauen und Ausführen (apt: gcc)"), "{s}");
+    assert!(!s.contains("Bau-Einstellungen"), "skipped without gcc: {s}");
+    assert!(s.contains("⚠ make "), "{s}");
+    assert!(s.contains("(apt: cmake)"), "{s}");
+    assert!(s.contains("(apt: kitty)"), "{s}");
+    assert!(s.contains("⚠ Terminal "), "{s}");
+    assert!(s.contains("nicht geprüft (kein Terminal)"), "{s}");
+    assert!(s.contains("✓ Sicherungen "), "{s}");
+    assert!(s.contains("✓ Einstellungen "), "{s}");
+    assert!(s.lines().last().unwrap().contains("Problem"), "{s}");
+}
+
+#[test]
+fn check_builds_and_runs_with_the_configured_flags() {
+    if Command::new("gcc").arg("--version").output().is_err() {
+        eprintln!("gcc fehlt – Test übersprungen");
+        return;
+    }
+    let d = tmp("check-gcc");
+    let out = check(&std::env::var("PATH").unwrap(), &d.join("config"), &d.join("state"));
+    let s = String::from_utf8_lossy(&out.stdout);
+    assert!(s.contains("✓ gcc "), "{s}");
+    assert!(s.lines().any(|l| l.starts_with("✓ Bau-Einstellungen") && l.ends_with("Speicherprüfung aktiv")), "{s}");
+}
+
+#[test]
+fn check_reports_a_broken_config() {
+    let d = tmp("check-config");
+    fs::create_dir_all(d.join("config")).unwrap();
+    fs::write(d.join("config/config.toml"), "[editor\n").unwrap();
+    let out = check("/usr/bin:/bin", &d.join("config"), &d.join("state"));
+    let s = String::from_utf8_lossy(&out.stdout);
+    assert!(s.contains("✗ Einstellungen "), "{s}");
+    assert!(s.contains("config.toml"), "{s}");
 }

@@ -11,10 +11,12 @@ Aufruf:
   myde [DATEI…]        Dateien öffnen
   myde --recover       ungespeicherte Änderungen als <datei>.recovered sichern
   myde --list-unbound  Keymap-Actions anzeigen, die myDE noch nicht umsetzt
+  myde --check         prüfen, ob dieser Rechner alles für myDE hat (vor der Klausur!)
   myde --version
 
-Alle JetBrains-Kürzel (auch Strg+Umschalt+…) in kitty: dist/myde-kitty [DATEI…]
-Konfiguration: ~/.config/myde/config.toml und ~/.config/myde/keymap.xml (JetBrains-Format)
+Alle JetBrains-Kürzel (auch Strg+Umschalt+…) in kitty: myde-kitty [DATEI…]
+Einstellungen: Ordner config/ neben dem Programm, sonst ~/.config/myde
+  (config.toml, keymap.xml im JetBrains-Format, templates.toml)
 ";
 
 /// Writes to `base`, `base.1`, … whichever does not exist yet. Never follows or replaces an
@@ -67,6 +69,7 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Some("--check") => return myde::check::main(),
         Some(a) if a.starts_with("--") => {
             eprint!("Unbekannte Option {a}\n\n{HELP}");
             return ExitCode::FAILURE;
