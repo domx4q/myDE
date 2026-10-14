@@ -16,6 +16,7 @@ pub mod movement;
 pub mod paths;
 pub mod search;
 pub mod selection;
+pub mod template;
 pub mod testutil;
 pub mod text;
 pub mod transaction;
