@@ -1,0 +1,9 @@
+#!/bin/sh
+# Starts myDE in its own kitty window with dist/kitty/myde.conf, so that
+# JetBrains shortcuts like Ctrl+Shift+Q/W/N/F reach the editor instead of kitty.
+here=$(dirname "$(readlink -f "$0")")
+conf="$here/kitty/myde.conf"
+[ -f "$conf" ] || conf="${XDG_CONFIG_HOME:-$HOME/.config}/myde/kitty.conf"
+editor="$here/myde"
+[ -x "$editor" ] || editor=myde
+exec kitty --config "$conf" --title myDE "$editor" "$@"

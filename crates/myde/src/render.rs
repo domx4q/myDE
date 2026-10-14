@@ -73,7 +73,7 @@ impl App {
                     buf,
                     body,
                     "myDE",
-                    "Keine Datei geöffnet.\n\nStart: myde <datei.c>\nBeenden: Ctrl+Shift+Q",
+                    "Keine Datei geöffnet.\n\nStart: myde <datei.c>\nBeenden: Ctrl+F4 oder Ctrl+Shift+Q",
                     &self.theme,
                 );
             }

@@ -99,7 +99,7 @@ pub fn run(opts: Options) -> io::Result<()> {
     let guard = TerminalGuard::enter()?;
     if !guard.kitty {
         app.hint = Some(
-            "Terminal ohne kitty-Tastaturprotokoll: Strg+Umschalt-Kürzel fehlen (kitty/foot empfohlen). Beenden: Terminal schließen, es wird gespeichert".into(),
+            "Terminal ohne kitty-Tastaturprotokoll: Strg+Umschalt-Kürzel fehlen (kitty/foot empfohlen). Beenden: Ctrl+F4 (Tabs schließen, dann myDE)".into(),
         );
     }
     let mut term = Terminal::new(CrosstermBackend::new(io::stdout()))?;
