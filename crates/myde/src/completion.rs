@@ -232,6 +232,11 @@ impl App {
     /// Completion and parameter-info reactions to a typed character.
     pub fn after_typed(&mut self, c: char) {
         let Some(dv) = self.active_doc() else { return };
+        if dv.rename.is_some() {
+            // A new name is typed, not code: Enter must commit the rename, not pick an entry.
+            self.completion = None;
+            return;
+        }
         let rope = dv.doc.rope();
         let head = dv.doc.sels().primary().head;
         let prev = head.checked_sub(2).map(|i| rope.char(i));

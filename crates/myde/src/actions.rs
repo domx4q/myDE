@@ -269,6 +269,10 @@ fn center(app: &mut App) -> bool {
 }
 
 fn undo_redo(app: &mut App, undo: bool) -> bool {
+    // Undo during an in-place rename cancels it as a whole.
+    if app.cancel_inplace_rename() {
+        return true;
+    }
     let i = app.active;
     let Some(dv) = app.docs.get_mut(i) else { return false };
     dv.template = None;
@@ -375,9 +379,13 @@ pub fn dispatch_popup(app: &mut App, id: &str) -> bool {
         return true;
     }
     match id {
+        "EditorEnter" if app.in_inplace_rename() => {
+            app.commit_inplace_rename(app.active);
+            true
+        }
         "NextTemplateVariable" => app.template_step(true),
         "PreviousTemplateVariable" => app.template_step(false),
-        "EditorEscape" => app.end_template(),
+        "EditorEscape" => app.cancel_inplace_rename() || app.end_template(),
         _ => false,
     }
 }

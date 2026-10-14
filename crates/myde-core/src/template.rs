@@ -133,6 +133,20 @@ impl Session {
         Some(Session { fields, end, current: 0 })
     }
 
+    /// One field linking `places` (e.g. all uses of a name being renamed); `places[primary]`
+    /// becomes the first occurrence and the session ends at its end.
+    pub fn linked(places: &[(usize, usize)], primary: usize) -> Session {
+        let mut field = places.to_vec();
+        let first = field.remove(primary);
+        field.insert(0, first);
+        Session { fields: vec![field], end: first.1, current: 0 }
+    }
+
+    /// The occurrences of the current field, the primary one first.
+    pub fn places(&self) -> &[(usize, usize)] {
+        &self.fields[self.current]
+    }
+
     /// One selection per occurrence of the current field; the first occurrence is primary.
     pub fn selections(&self) -> Selections {
         let ranges = self.fields[self.current].iter().map(|&(a, b)| Selection::new(a, b)).collect();
@@ -186,6 +200,17 @@ mod tests {
 
     fn ranges(s: &Selections) -> Vec<(usize, usize)> {
         s.ranges().iter().map(|r| (r.from(), r.to())).collect()
+    }
+
+    #[test]
+    fn linked_places_put_the_primary_first_and_end_there() {
+        let mut s = Session::linked(&[(4, 9), (30, 35), (50, 55)], 1);
+        assert_eq!(s.places(), &[(30, 35), (4, 9), (50, 55)]);
+        assert_eq!(ranges(&s.selections()), vec![(4, 9), (30, 35), (50, 55)]);
+        assert_eq!(s.selections().primary().from(), 30);
+        assert_eq!(s.end(), 35);
+        assert!(s.covers(5, 7) && s.covers(52, 55) && !s.covers(10, 11));
+        assert!(!s.step(true), "a single field: Tab ends the session");
     }
 
     #[test]

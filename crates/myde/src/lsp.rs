@@ -49,6 +49,12 @@ pub enum Pending {
         word: String,
         from: (PathBuf, usize),
     },
+    /// References for an in-place rename of `old`, asked at `from` in document `version`.
+    InplaceRename {
+        old: String,
+        from: (PathBuf, usize),
+        version: u64,
+    },
     /// Versions of all open documents when the rename was sent; any change makes the answer stale.
     Rename {
         versions: Vec<(PathBuf, u64)>,

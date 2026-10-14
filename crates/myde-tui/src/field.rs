@@ -5,6 +5,8 @@ pub struct TextField {
     pub text: String,
     /// Cursor as char index.
     pub cursor: usize,
+    /// The whole text is selected: typing replaces it, an arrow key keeps it.
+    pub selected: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,7 +23,12 @@ pub enum FieldKey {
 
 impl TextField {
     pub fn new(text: &str) -> Self {
-        Self { text: text.into(), cursor: text.chars().count() }
+        Self { text: text.into(), cursor: text.chars().count(), selected: false }
+    }
+
+    /// Like `new`, with the whole text selected.
+    pub fn selected(text: &str) -> Self {
+        Self { selected: true, ..Self::new(text) }
     }
 
     fn byte(&self, ci: usize) -> usize {
@@ -30,6 +37,22 @@ impl TextField {
 
     /// Applies a key; returns true when the text changed.
     pub fn apply(&mut self, k: FieldKey) -> bool {
+        if std::mem::take(&mut self.selected) {
+            match k {
+                FieldKey::Left | FieldKey::Home => self.cursor = 0,
+                FieldKey::Right | FieldKey::End => self.cursor = self.text.chars().count(),
+                FieldKey::Backspace | FieldKey::Delete | FieldKey::WordBackspace | FieldKey::Char(_) => {
+                    let changed = !self.text.is_empty();
+                    self.text.clear();
+                    self.cursor = 0;
+                    return match k {
+                        FieldKey::Char(_) => self.apply(k),
+                        _ => changed,
+                    };
+                }
+            }
+            return false;
+        }
         let n = self.text.chars().count();
         match k {
             FieldKey::Left => self.cursor = self.cursor.saturating_sub(1),
@@ -99,5 +122,33 @@ mod tests {
         f.apply(FieldKey::Char('x'));
         assert!(f.apply(FieldKey::WordBackspace));
         assert_eq!(f.text, "bc ");
+    }
+
+    #[test]
+    fn selected_text_is_replaced_by_typing() {
+        let mut f = TextField::selected("total");
+        assert!(f.selected);
+        assert!(f.apply(FieldKey::Char('s')));
+        assert_eq!((f.text.as_str(), f.cursor, f.selected), ("s", 1, false));
+        let mut f = TextField::selected("total");
+        assert!(f.apply(FieldKey::Backspace));
+        assert_eq!((f.text.as_str(), f.cursor, f.selected), ("", 0, false));
+        let mut f = TextField::selected("total");
+        assert!(f.apply(FieldKey::WordBackspace));
+        assert_eq!(f.text, "");
+    }
+
+    #[test]
+    fn arrows_end_the_selection_without_changing_the_text() {
+        let mut f = TextField::selected("total");
+        assert!(!f.apply(FieldKey::Right));
+        assert_eq!((f.text.as_str(), f.cursor, f.selected), ("total", 5, false));
+        f.apply(FieldKey::Char('2'));
+        assert_eq!(f.text, "total2");
+        let mut f = TextField::selected("total");
+        f.apply(FieldKey::Left);
+        assert_eq!((f.cursor, f.selected), (0, false));
+        f.apply(FieldKey::Char('_'));
+        assert_eq!(f.text, "_total");
     }
 }

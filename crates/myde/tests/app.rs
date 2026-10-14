@@ -1552,9 +1552,7 @@ fn rename_renames_everywhere() {
     key(&mut a, KeyCode::F(6), M::SHIFT);
     assert!(pump(&mut a, |a| rename_field(a).is_some()));
     assert_eq!(rename_field(&a).unwrap(), "total");
-    for _ in 0..5 {
-        key(&mut a, KeyCode::Backspace, M::NONE);
-    }
+    assert!(matches!(&a.overlay, Overlay::Rename(r) if r.field.selected), "typing replaces the old name");
     typ(&mut a, "sum");
     key(&mut a, KeyCode::Enter, M::NONE);
     assert!(pump(&mut a, |a| text(a).contains("sum")));
@@ -1591,6 +1589,7 @@ fn stale_rename_is_dropped() {
     let (_, _, mut a) = rename_app("rename-stale", json!({"range": lsp_range(0, 4, 9), "placeholder": "total"}));
     key(&mut a, KeyCode::F(6), M::SHIFT);
     assert!(pump(&mut a, |a| rename_field(a).is_some()));
+    key(&mut a, KeyCode::End, M::NONE);
     typ(&mut a, "2");
     key(&mut a, KeyCode::Enter, M::NONE);
     insert(&mut a, "/* edit */");
@@ -1603,6 +1602,121 @@ fn rename_without_server_says_so() {
     let (_, mut a) = file("rename-off", "int x;");
     key(&mut a, KeyCode::F(6), M::SHIFT);
     assert!(a.status().unwrap().contains("clangd"));
+}
+
+/// a.c with an in-place rename of `total` running (Shift+F6), b.c on disk.
+fn inplace_app(name: &str) -> (PathBuf, PathBuf, App) {
+    let d = tmp(name);
+    fs::write(d.join("a.c"), A_C).unwrap();
+    fs::write(d.join("b.c"), B_C).unwrap();
+    let (ua, ub) = (path_to_uri(&d.join("a.c")), path_to_uri(&d.join("b.c")));
+    let refs = json!([{"uri": ub, "range": lsp_range(0, 21, 26)}, {"uri": ua, "range": lsp_range(1, 21, 26)},
+                      {"uri": ua, "range": lsp_range(0, 4, 9)}]);
+    let completion = json!({"isIncomplete": false, "items": [{"label": "summary", "kind": 6}]});
+    let (rec, mut a) = lsp_app_at(
+        &d,
+        json!({"textDocument/prepareRename": {"range": lsp_range(0, 4, 9), "placeholder": "total"},
+               "textDocument/references": refs, "textDocument/completion": completion}),
+    );
+    a.docs[0].doc.set_sels(Selections::caret(5));
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    assert!(pump(&mut a, |a| a.docs[0].rename.is_some()));
+    (d, rec, a)
+}
+
+fn doc_text(a: &App, p: &Path) -> Option<String> {
+    a.docs.iter().find(|x| x.doc.path == p).map(|x| x.doc.rope().to_string())
+}
+
+#[test]
+fn inplace_rename_types_at_every_place_and_enter_renames_other_files() {
+    let (d, rec, mut a) = inplace_app("inplace");
+    let ranges: Vec<_> = a.docs[0].doc.sels().ranges().iter().map(|r| (r.from(), r.to())).collect();
+    assert_eq!(ranges, vec![(4, 9), (36, 41)], "the name is selected at both places in a.c");
+    assert_eq!(sel(&a), (4, 9));
+    typ(&mut a, "sum");
+    assert_eq!(text(&a), "int sum = 1;\nint f(void) { return sum; }\n");
+    assert_eq!(a.docs.len(), 1, "other files wait for Enter");
+    pump(&mut a, |_| true);
+    assert!(!recorded(&rec).contains("textDocument/completion"), "no completion popup while renaming");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), "int sum = 1;\nint f(void) { return sum; }\n", "Enter inserts no line break");
+    assert_eq!(doc_text(&a, &d.join("b.c")).as_deref(), Some("int g(void) { return sum; }\n"));
+    assert!(a.docs[0].rename.is_none() && a.docs[0].template.is_none());
+    assert_eq!(a.active_doc().unwrap().doc.path, d.join("a.c"));
+    assert_eq!(sel(&a), (7, 7));
+    assert!(a.status().unwrap().contains("3 Stellen in 2 Dateien"), "{:?}", a.status());
+}
+
+#[test]
+fn inplace_rename_esc_and_undo_restore_the_old_name() {
+    let (_, _, mut a) = inplace_app("inplace-esc");
+    typ(&mut a, "sum");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert_eq!(text(&a), A_C);
+    assert!(a.docs[0].rename.is_none() && a.docs[0].template.is_none());
+    assert_eq!(a.docs.len(), 1);
+    a.docs[0].doc.set_sels(Selections::caret(5));
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    assert!(pump(&mut a, |a| a.docs[0].rename.is_some()));
+    typ(&mut a, "x");
+    ctrl(&mut a, 'z');
+    assert_eq!(text(&a), A_C);
+    assert!(a.docs[0].rename.is_none() && a.docs[0].template.is_none());
+}
+
+#[test]
+fn inplace_rename_commits_when_the_caret_leaves() {
+    let (d, _, mut a) = inplace_app("inplace-leave");
+    typ(&mut a, "sum");
+    key(&mut a, KeyCode::Down, M::NONE);
+    a.after_event();
+    assert!(a.docs[0].rename.is_none());
+    assert_eq!(doc_text(&a, &d.join("b.c")).as_deref(), Some("int g(void) { return sum; }\n"));
+    assert_eq!(text(&a), "int sum = 1;\nint f(void) { return sum; }\n");
+}
+
+#[test]
+fn inplace_rename_refuses_when_another_file_changed() {
+    let (d, _, mut a) = inplace_app("inplace-stale");
+    typ(&mut a, "sum");
+    fs::write(d.join("b.c"), "int g(void) { return other; }\n").unwrap();
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), A_C, "this file is restored too");
+    assert!(a.status().unwrap().contains("b.c"), "{:?}", a.status());
+    assert_eq!(fs::read_to_string(d.join("b.c")).unwrap(), "int g(void) { return other; }\n");
+}
+
+#[test]
+fn inplace_rename_rejects_an_invalid_name() {
+    let (_, _, mut a) = inplace_app("inplace-invalid");
+    typ(&mut a, "1x");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), A_C);
+    assert!(a.status().unwrap().contains("kein gültiger C-Bezeichner"), "{:?}", a.status());
+    assert_eq!(a.docs.len(), 1);
+}
+
+#[test]
+fn shift_f6_again_opens_the_dialog_with_the_typed_name_selected() {
+    let (_, _, mut a) = inplace_app("inplace-dialog");
+    typ(&mut a, "sum");
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    assert_eq!(text(&a), A_C, "the dialog renames from the original text");
+    let Overlay::Rename(st) = &a.overlay else { panic!("no dialog") };
+    assert_eq!((st.field.text.as_str(), st.field.selected, st.pos), ("sum", true, 4));
+    key(&mut a, KeyCode::Right, M::NONE);
+    typ(&mut a, "2");
+    assert_eq!(rename_field(&a).as_deref(), Some("sum2"));
+}
+
+#[test]
+fn inplace_rename_hint_in_status_bar() {
+    let (_, _, mut a) = inplace_app("inplace-hint");
+    let mut term = Terminal::new(TestBackend::new(80, 6)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    let lines = myde_tui::buffer_lines(term.backend().buffer());
+    assert!(lines[5].contains("Enter übernehmen") && lines[5].contains("Esc abbrechen"), "{:?}", lines[5]);
 }
 
 const PRINTF_C: &str = "int main(void) {\n    printf(\"x\");\n}\n";
@@ -1787,15 +1901,13 @@ fn real_clangd_usages_rename_fix_and_colors() {
     assert_eq!(pick_rows(&a).len(), 3, "{:?}", pick_rows(&a));
     key(&mut a, KeyCode::Esc, M::NONE);
 
-    // Rename total → sum.
+    // Rename total → sum, in place.
     key(&mut a, KeyCode::F(6), M::SHIFT);
-    assert!(wait(&mut a, &|a| rename_field(a).is_some()));
-    for _ in 0..5 {
-        key(&mut a, KeyCode::Backspace, M::NONE);
-    }
+    assert!(wait(&mut a, &|a| a.docs[0].rename.is_some()));
+    assert_eq!(a.docs[0].doc.sels().len(), 3, "all three places are linked");
     typ(&mut a, "sum");
     key(&mut a, KeyCode::Enter, M::NONE);
-    assert!(wait(&mut a, &|a| text(a).contains("int sum = add(1, 2);")));
+    assert!(text(&a).contains("int sum = add(1, 2);"), "{}", text(&a));
     assert!(text(&a).contains("printf(\"%d\", sum);") && text(&a).contains("return sum;"));
 
     // Alt+Enter on the printf line: include fix.

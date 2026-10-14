@@ -1,14 +1,16 @@
 //! Language-server refactorings across files (impl App): workspace edits, usages, rename, code actions.
 
 use crate::app::App;
+use crate::docview::{DocView, InplaceRename};
 use crate::lsp::Pending;
 use crate::overlay::RenameState;
 use crate::overlay::{Overlay, PickKind, PickState};
+use myde_core::template::Session;
 use myde_core::text::{last_line, line_string, word_at};
-use myde_core::{Assoc, Edit, Selection, Transaction};
+use myde_core::{Assoc, Change, Edit, Rope, Selection, Selections, Transaction};
 use myde_lsp::protocol::{CodeAction, parse_code_actions};
 use myde_lsp::protocol::{FileEdits, edits_to_changes};
-use myde_lsp::protocol::{LspPos, from_lsp, parse_locations, path_to_uri, pos_json, to_lsp};
+use myde_lsp::protocol::{LspPos, LspRange, from_lsp, parse_locations, path_to_uri, pos_json, to_lsp};
 use myde_lsp::protocol::{parse_prepare_rename, parse_workspace_edit};
 use myde_lsp::serde_json::{Value, json};
 use myde_tui::field::TextField;
@@ -177,8 +179,13 @@ impl App {
 }
 
 impl App {
-    /// `RenameElement` (Shift+F6): asks the server whether and what can be renamed here.
+    /// `RenameElement` (Shift+F6): asks the server whether and what can be renamed here, then
+    /// renames in place. Pressed again during an in-place rename it opens the dialog.
     pub fn rename(&mut self) {
+        if self.in_inplace_rename() {
+            self.rename_dialog_from_inplace();
+            return;
+        }
         let Some(dv) = self.active_doc() else { return };
         let rope = dv.doc.rope();
         let head = dv.doc.sels().primary().head;
@@ -207,7 +214,135 @@ impl App {
             Some(rope.slice(a..b.max(a)).to_string())
         });
         let old = placeholder.or(in_range).filter(|s| !s.is_empty()).unwrap_or(word);
-        self.overlay = Overlay::Rename(RenameState { field: TextField::new(&old), doc: from.0, pos: from.1, old });
+        let Some(dv) = self.active_doc() else { return };
+        let params = json!({"textDocument": {"uri": path_to_uri(&from.0)}, "position": pos_json(to_lsp(dv.doc.rope(), from.1)),
+                            "context": {"includeDeclaration": true}});
+        let pending = Pending::InplaceRename { old: old.clone(), from: from.clone(), version: dv.doc.version() };
+        if self.lsp.request("textDocument/references", params, pending).is_none() {
+            self.open_rename_dialog(old.clone(), &old, from);
+        }
+    }
+
+    fn open_rename_dialog(&mut self, old: String, name: &str, (doc, pos): (PathBuf, usize)) {
+        self.overlay = Overlay::Rename(RenameState { field: TextField::selected(name), doc, pos, old });
+    }
+
+    /// The places of the name: those in this file become linked fields, the others wait for the
+    /// commit. Without a place at the caret the dialog takes over.
+    pub(crate) fn on_inplace_references(&mut self, result: Value, old: String, from: (PathBuf, usize), version: u64) {
+        if self.current_place().as_ref() != Some(&from) || !matches!(self.overlay, Overlay::None) {
+            return;
+        }
+        let i = self.active;
+        if self.docs[i].doc.version() != version {
+            return;
+        }
+        if self.docs[i].doc.read_only.is_some() {
+            return self.set_error(format!("{} ist schreibgeschützt", self.docs[i].title()));
+        }
+        let rope = self.docs[i].doc.rope();
+        let mut places = Vec::new();
+        let mut others: Vec<(PathBuf, Vec<LspRange>)> = Vec::new();
+        for (path, r) in parse_locations(&result) {
+            if path == from.0 {
+                let (a, b) = (from_lsp(rope, r.0), from_lsp(rope, r.1));
+                if a < b && rope.slice(a..b) == old.as_str() {
+                    places.push((a, b));
+                }
+            } else {
+                match others.iter_mut().find(|(p, _)| *p == path) {
+                    Some((_, v)) => v.push(r),
+                    None => others.push((path, vec![r])),
+                }
+            }
+        }
+        places.sort();
+        places.dedup();
+        let Some(primary) = places.iter().position(|&(a, b)| a <= from.1 && from.1 <= b) else {
+            return self.open_rename_dialog(old.clone(), &old, from);
+        };
+        let session = Session::linked(&places, primary);
+        let dv = &mut self.docs[i];
+        dv.doc.set_sels(session.selections());
+        dv.rename = Some(InplaceRename { name: old.clone(), old, places: session.places().to_vec(), others });
+        dv.template = Some(session);
+        dv.view.follow = true;
+        self.completion = None;
+        self.signature = None;
+    }
+
+    pub fn in_inplace_rename(&self) -> bool {
+        self.active_doc().is_some_and(|dv| dv.rename.is_some())
+    }
+
+    /// Esc / Ctrl+Z during an in-place rename: the old name returns everywhere in this file.
+    pub fn cancel_inplace_rename(&mut self) -> bool {
+        let Some(dv) = self.docs.get_mut(self.active) else { return false };
+        let Some(mut r) = dv.rename.take() else { return false };
+        if let Some(s) = dv.template.take() {
+            r.places = s.places().to_vec();
+        }
+        restore_old_name(dv, &r);
+        true
+    }
+
+    /// Shift+F6 during an in-place rename: back to the old name, then the dialog with the typed one.
+    fn rename_dialog_from_inplace(&mut self) {
+        let Some(dv) = self.active_doc() else { return };
+        let Some(r) = &dv.rename else { return };
+        let (old, path) = (r.old.clone(), dv.doc.path.clone());
+        let name = dv.template.as_ref().map_or(r.name.clone(), |s| place_text(dv.doc.rope(), s.places()[0]));
+        self.cancel_inplace_rename();
+        let Some(dv) = self.active_doc() else { return };
+        let pos = dv.doc.sels().primary().head;
+        self.open_rename_dialog(old, &name, (path, pos));
+    }
+
+    /// Enter, Tab or leaving the name: the other files follow. If the name is invalid or another
+    /// file no longer has the old name at a place, the old name returns and nothing else changes.
+    pub fn commit_inplace_rename(&mut self, i: usize) {
+        let Some(dv) = self.docs.get_mut(i) else { return };
+        let Some(mut r) = dv.rename.take() else { return };
+        if let Some(s) = dv.template.take() {
+            r.places = s.places().to_vec();
+            r.name = place_text(dv.doc.rope(), r.places[0]);
+            dv.doc.set_sels(Selections::caret(s.end()));
+        }
+        let path = dv.doc.path.clone();
+        let name = r.name.clone();
+        if name == r.old {
+            return;
+        }
+        let abort = |app: &mut App, r: &InplaceRename, msg: String| {
+            if let Some(dv) = app.docs.iter_mut().find(|d| d.doc.path == path) {
+                restore_old_name(dv, r);
+            }
+            app.set_error(msg);
+        };
+        if !is_c_identifier(&name) {
+            return abort(self, &r, format!("„{name}“ ist kein gültiger C-Bezeichner – Umbenennen abgebrochen"));
+        }
+        let mut edits: Vec<FileEdits> = Vec::new();
+        for (file, ranges) in &r.others {
+            let open = self.docs.iter().find(|d| d.doc.path == *file).map(|d| d.doc.rope().clone());
+            let rope = open.or_else(|| std::fs::read_to_string(file).ok().map(|s| Rope::from_str(&s)));
+            let fits = rope.is_some_and(|rope| {
+                ranges.iter().all(|&(a, b)| place_text(&rope, (from_lsp(&rope, a), from_lsp(&rope, b))) == r.old)
+            });
+            if !fits {
+                let shown =
+                    file.file_name().map_or_else(|| file.display().to_string(), |n| n.to_string_lossy().into_owned());
+                return abort(self, &r, format!("{shown} wurde inzwischen geändert – Umbenennen abgebrochen"));
+            }
+            edits.push((file.clone(), ranges.iter().map(|&range| (range, name.clone())).collect()));
+        }
+        match self.apply_workspace_edit(&edits) {
+            Ok(n) => {
+                let (count, files) = (n + r.places.len(), edits.len() + 1);
+                self.set_status(format!("{count} Stellen in {files} Dateien umbenannt"));
+            }
+            Err(e) => abort(self, &r, e),
+        }
     }
 
     pub(crate) fn rename_key(&mut self, k: &KeyEvent) -> bool {
@@ -233,9 +368,7 @@ impl App {
         if name == st.old {
             return;
         }
-        let valid = name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-        if !valid {
+        if !is_c_identifier(&name) {
             self.set_error(format!("„{name}“ ist kein gültiger C-Bezeichner"));
             return;
         }
@@ -265,6 +398,41 @@ impl App {
             Ok(n) => self.set_status(format!("{n} Stellen in {files} Dateien umbenannt")),
             Err(e) => self.set_error(e),
         }
+    }
+}
+
+fn is_c_identifier(name: &str) -> bool {
+    name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn place_text(rope: &Rope, (a, b): (usize, usize)) -> String {
+    let n = rope.len_chars();
+    rope.slice(a.min(n)..b.clamp(a.min(n), n)).to_string()
+}
+
+/// Puts the old name back at every place that still holds the typed one; the caret goes to the
+/// start of the primary place.
+fn restore_old_name(dv: &mut DocView, r: &InplaceRename) {
+    let Some(&primary) = r.places.first() else { return };
+    let rope = dv.doc.rope();
+    let typed = place_text(rope, primary);
+    let mut changes: Vec<Change> = r
+        .places
+        .iter()
+        .filter(|&&p| typed != r.old && place_text(rope, p) == typed)
+        .map(|&(from, to)| Change { from, to, text: r.old.clone() })
+        .collect();
+    changes.sort_by_key(|c| c.from);
+    if changes.is_empty() {
+        dv.doc.set_sels(Selections::caret(primary.0.min(rope.len_chars())));
+        return;
+    }
+    let tx = Transaction::new(rope, changes);
+    let caret = tx.map_pos(primary.0, Assoc::Before);
+    if dv.doc.apply(Edit::new(tx, Selections::caret(caret))).is_ok() {
+        dv.last_edit = Some(Instant::now());
+        dv.view.follow = true;
     }
 }
 
