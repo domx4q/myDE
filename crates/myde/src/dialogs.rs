@@ -1,1 +1,298 @@
-//! dialogs
+//! Find/replace bar, goto line, recovery and local history dialogs.
+
+use crate::actions;
+use crate::app::App;
+use crate::overlay::{FindState, Overlay};
+use myde_core::diff::diff_lines;
+use myde_core::search::{self, Query};
+use myde_core::text::{last_line, pos_at_col, word_at};
+use myde_core::{Selection, Selections};
+use myde_tui::field::TextField;
+use myde_tui::input;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use std::time::Instant;
+
+impl App {
+    pub fn open_find(&mut self, replace: bool) {
+        let Some(dv) = self.active_doc() else { return };
+        let p = dv.doc.sels().primary();
+        let rope = dv.doc.rope();
+        let mut opts = self.last_query.clone();
+        if !p.is_empty() && rope.char_to_line(p.from()) == rope.char_to_line(p.to()) {
+            opts.text = rope.slice(p.from()..p.to()).to_string();
+        }
+        let old_replace = match &self.overlay {
+            Overlay::Find(fs) => fs.replace.clone(),
+            _ => None,
+        };
+        self.overlay = Overlay::Find(FindState {
+            query: TextField::new(&opts.text),
+            replace: replace.then(|| old_replace.unwrap_or_default()),
+            focus_replace: false,
+            opts,
+            matches: Vec::new(),
+            current: None,
+            error: None,
+            computed_for: None,
+        });
+        self.refresh_find(false);
+    }
+
+    /// Recomputes matches; with `jump`, selects the first match at/after the selection start.
+    pub(crate) fn refresh_find(&mut self, jump: bool) {
+        let active = self.active;
+        let Overlay::Find(fs) = &mut self.overlay else { return };
+        fs.opts.text = fs.query.text.clone();
+        fs.matches.clear();
+        fs.current = None;
+        fs.error = None;
+        self.last_query = fs.opts.clone();
+        let Some(dv) = self.docs.get_mut(active) else { return };
+        match fs.opts.compile() {
+            Ok(Some(re)) => fs.matches = search::find_all(dv.doc.rope(), &re),
+            Ok(None) => {}
+            Err(e) => fs.error = Some(e),
+        }
+        fs.computed_for = Some((active, dv.doc.version()));
+        let p = dv.doc.sels().primary();
+        let target = if jump {
+            search::next_index(&fs.matches, p.from(), true)
+        } else {
+            fs.matches.iter().position(|m| m.0 == p.from() && m.1 == p.to())
+        };
+        if let Some(i) = target {
+            fs.current = Some(i);
+            if jump {
+                let (a, b) = fs.matches[i];
+                dv.doc.set_sels(Selections::single(Selection::new(a, b)));
+                dv.view.follow = true;
+            }
+        }
+    }
+
+    /// The find overlay's matches belong to another document or version.
+    pub(crate) fn find_is_stale(&self) -> bool {
+        let Overlay::Find(fs) = &self.overlay else { return false };
+        self.active_doc().is_some_and(|d| fs.computed_for != Some((self.active, d.doc.version())))
+    }
+
+    fn matches_now(&mut self) -> Vec<(usize, usize)> {
+        if self.active_doc().is_none() {
+            return Vec::new();
+        }
+        if self.find_is_stale() {
+            self.refresh_find(false);
+        }
+        if let Overlay::Find(fs) = &self.overlay {
+            return fs.matches.clone();
+        }
+        match self.last_query.compile() {
+            Ok(Some(re)) => search::find_all(self.docs[self.active].doc.rope(), &re),
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn find_step(&mut self, forward: bool) {
+        let matches = self.matches_now();
+        let Some(from) = self.active_doc().map(|d| d.doc.sels().primary().from()) else { return };
+        let pos = if forward { from + 1 } else { from };
+        let Some(i) = search::next_index(&matches, pos, forward) else {
+            self.set_status("Keine Treffer");
+            return;
+        };
+        let (a, b) = matches[i];
+        let dv = &mut self.docs[self.active];
+        dv.doc.set_sels(Selections::single(Selection::new(a, b)));
+        dv.view.follow = true;
+        if let Overlay::Find(fs) = &mut self.overlay {
+            fs.current = Some(i);
+        }
+    }
+
+    pub fn find_word_at_caret(&mut self, forward: bool) {
+        let i = self.active;
+        let Some(dv) = self.docs.get_mut(i) else { return };
+        let p = dv.doc.sels().primary();
+        let rope = dv.doc.rope();
+        let (a, b) = if p.is_empty() { word_at(rope, p.head) } else { (p.from(), p.to()) };
+        if a == b {
+            return;
+        }
+        let text = rope.slice(a..b).to_string();
+        dv.doc.set_sels(Selections::single(Selection::new(a, b)));
+        self.last_query = Query { text, case_sensitive: true, whole_words: p.is_empty(), regex: false };
+        if matches!(self.overlay, Overlay::Find(_)) {
+            self.overlay = Overlay::None;
+        }
+        self.find_step(forward);
+    }
+
+    fn replace_current(&mut self) {
+        let Overlay::Find(fs) = &self.overlay else { return };
+        let Ok(Some(re)) = fs.opts.compile() else { return };
+        let repl = fs.replace.as_ref().map(|r| r.text.clone()).unwrap_or_default();
+        let regex = fs.opts.regex;
+        let Some(p) = self.active_doc().map(|d| d.doc.sels().primary()) else { return };
+        if !fs.matches.iter().any(|m| m.0 == p.from() && m.1 == p.to()) {
+            self.find_step(true);
+            return;
+        }
+        let range = (p.from(), p.to());
+        actions::edit_op(self, |d, _| search::replace_one(d, range, &re, &repl, regex));
+        self.refresh_find(true);
+    }
+
+    fn replace_all(&mut self) {
+        let Overlay::Find(fs) = &self.overlay else { return };
+        let Ok(Some(re)) = fs.opts.compile() else { return };
+        let repl = fs.replace.as_ref().map(|r| r.text.clone()).unwrap_or_default();
+        let regex = fs.opts.regex;
+        let n = fs.matches.len();
+        actions::edit_op(self, |d, _| search::replace_all(d, &re, &repl, regex));
+        self.refresh_find(false);
+        self.set_status(format!("{n} Treffer ersetzt"));
+    }
+
+    pub(crate) fn find_key(&mut self, k: &KeyEvent) -> bool {
+        let alt = k.modifiers.contains(KeyModifiers::ALT);
+        let shift = k.modifiers.contains(KeyModifiers::SHIFT);
+        let Overlay::Find(fs) = &mut self.overlay else { return false };
+        match k.code {
+            KeyCode::Esc => {
+                self.overlay = Overlay::None;
+                return true;
+            }
+            KeyCode::Enter if fs.focus_replace => {
+                self.replace_current();
+                return true;
+            }
+            KeyCode::Enter => {
+                self.find_step(!shift);
+                return true;
+            }
+            KeyCode::Tab | KeyCode::BackTab => {
+                if fs.replace.is_some() {
+                    fs.focus_replace = !fs.focus_replace;
+                }
+                return true;
+            }
+            KeyCode::Char(c) if alt => {
+                match c.to_ascii_lowercase() {
+                    'c' => fs.opts.case_sensitive = !fs.opts.case_sensitive,
+                    'o' | 'w' => fs.opts.whole_words = !fs.opts.whole_words,
+                    'x' => fs.opts.regex = !fs.opts.regex,
+                    'p' => {
+                        self.replace_current();
+                        return true;
+                    }
+                    'a' => {
+                        self.replace_all();
+                        return true;
+                    }
+                    _ => return false,
+                }
+                self.refresh_find(true);
+                return true;
+            }
+            _ => {}
+        }
+        let Some(fk) = input::field_key(k) else { return false };
+        let in_replace = fs.focus_replace;
+        let field = if in_replace { fs.replace.get_or_insert_with(TextField::default) } else { &mut fs.query };
+        if field.apply(fk) && !in_replace {
+            self.refresh_find(true);
+        }
+        true
+    }
+
+    pub fn open_goto_line(&mut self) {
+        if !self.docs.is_empty() {
+            self.overlay = Overlay::GotoLine(TextField::default());
+        }
+    }
+
+    pub(crate) fn goto_key(&mut self, k: &KeyEvent) -> bool {
+        let Overlay::GotoLine(f) = &mut self.overlay else { return false };
+        match k.code {
+            KeyCode::Esc => self.overlay = Overlay::None,
+            KeyCode::Enter => {
+                let t = f.text.clone();
+                self.overlay = Overlay::None;
+                self.goto_line(&t);
+            }
+            _ => {
+                if let Some(fk) = input::field_key(k) {
+                    f.apply(fk);
+                }
+            }
+        }
+        true
+    }
+
+    /// `line[:column]`, both 1-based.
+    pub fn goto_line(&mut self, text: &str) {
+        let mut parts = text.trim().splitn(2, ':');
+        let line = parts.next().and_then(|s| s.trim().parse::<usize>().ok()).filter(|l| *l >= 1);
+        let col = parts.next().and_then(|s| s.trim().parse::<usize>().ok()).unwrap_or(1);
+        let Some(line) = line else {
+            self.set_error(format!("Ungültige Zeile: {text}"));
+            return;
+        };
+        let tab = self.settings.tab_width;
+        let i = self.active;
+        let Some(dv) = self.docs.get_mut(i) else { return };
+        let rope = dv.doc.rope();
+        let pos = pos_at_col(rope, (line - 1).min(last_line(rope)), col.saturating_sub(1), tab);
+        dv.doc.set_sels(Selections::caret(pos));
+        dv.view.follow = true;
+    }
+
+    pub(crate) fn recovery_key(&mut self, k: &KeyEvent) -> bool {
+        let Overlay::Recovery(st) = &mut self.overlay else { return false };
+        match k.code {
+            KeyCode::Up | KeyCode::Down => {
+                let last = st.items.len().saturating_sub(1);
+                st.selected =
+                    if k.code == KeyCode::Up { st.selected.saturating_sub(1) } else { (st.selected + 1).min(last) };
+                st.diff = diff_lines(&st.disk[st.selected], &st.items[st.selected].text);
+            }
+            KeyCode::Enter => self.resolve_recovery(true),
+            KeyCode::Char('a' | 'A') => {
+                while matches!(self.overlay, Overlay::Recovery(_)) {
+                    self.resolve_recovery(true);
+                }
+            }
+            KeyCode::Delete | KeyCode::Char('d' | 'D') => self.resolve_recovery(false),
+            KeyCode::Esc => self.overlay = Overlay::None,
+            _ => {}
+        }
+        true
+    }
+
+    pub(crate) fn history_key(&mut self, k: &KeyEvent) -> bool {
+        let Overlay::History(mut st) = std::mem::replace(&mut self.overlay, Overlay::None) else { return false };
+        match k.code {
+            KeyCode::Up | KeyCode::Down => {
+                let last = st.entries.len() - 1;
+                st.selected =
+                    if k.code == KeyCode::Up { st.selected.saturating_sub(1) } else { (st.selected + 1).min(last) };
+                self.load_history_entry(&mut st);
+                self.overlay = Overlay::History(st);
+            }
+            KeyCode::Enter => {
+                let Some(dv) = self.docs.get_mut(st.doc) else { return true };
+                match dv.doc.replace_all(&st.snapshot) {
+                    Ok(()) => {
+                        dv.last_edit = Some(Instant::now());
+                        dv.view.follow = true;
+                        self.set_status("Version aus der Local History wiederhergestellt");
+                    }
+                    Err(r) => self.set_error(format!("Schreibgeschützt: {}", r.0)),
+                }
+            }
+            KeyCode::Esc => {}
+            _ => self.overlay = Overlay::History(st),
+        }
+        true
+    }
+}
