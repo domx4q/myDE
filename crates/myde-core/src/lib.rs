@@ -7,6 +7,7 @@ pub mod document;
 pub mod edit;
 pub mod expand;
 pub mod fileio;
+pub mod fuzzy;
 pub mod history;
 pub mod journal;
 pub mod lexer;
