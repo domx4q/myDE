@@ -15,7 +15,7 @@ Diese Pakete vorher installieren lassen:
 | gcc | Bauen und Ausführen (Shift+F10), Speicherprüfung | kein Bauen |
 | clangd | Completion, Fehleranzeige, Navigation, Umbenennen | nur Texteditor |
 | clang-format | Formatieren (Ctrl+Alt+L) | kein Formatieren |
-| manpages-dev | Doku zu printf & Co. (Ctrl+Q) | Ctrl+Q nur mit clangd-Infos |
+| manpages-dev | Doku zu printf & Co. (Ctrl+Q; braucht `man`, Paket man-db, auf Desktop-Debian vorinstalliert) | Ctrl+Q nur mit clangd-Infos |
 | make, cmake | Projekte mit Makefile / CMakeLists.txt | nur automatischer Bau |
 | kitty | Terminal, das alle Tasten meldet (Ctrl+Shift+…, doppeltes Shift) | myDE läuft im vorhandenen Terminal, manche Tasten fehlen |
 

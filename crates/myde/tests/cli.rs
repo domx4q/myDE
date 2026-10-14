@@ -108,6 +108,7 @@ fn check_names_missing_tools_with_their_apt_package() {
     assert!(s.contains("⚠ make "), "{s}");
     assert!(s.contains("(apt: cmake)"), "{s}");
     assert!(s.contains("(apt: kitty)"), "{s}");
+    assert!(s.contains("Ctrl+Q ohne man-Seiten (apt: man-db manpages-dev)"), "{s}");
     assert!(s.contains("⚠ Terminal "), "{s}");
     assert!(s.contains("nicht geprüft (kein Terminal)"), "{s}");
     assert!(s.contains("✓ Sicherungen "), "{s}");

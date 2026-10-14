@@ -231,7 +231,11 @@ fn man_pages(dir: &Path) -> Item {
     match run(Command::new("man").args(["-w", "3", "printf"]), dir, LIMIT) {
         Ok(r) if r.status.success() => Item::ok("man-Seiten", first_line(&r.out)),
         Ok(_) => Item::warn("man-Seiten", "printf(3) fehlt", effect),
-        Err(e) => Item::warn("man-Seiten", format!("man {}", problem(&e)), effect),
+        Err(e) => Item::warn(
+            "man-Seiten",
+            format!("man {}", problem(&e)),
+            "Ctrl+Q ohne man-Seiten (apt: man-db manpages-dev)",
+        ),
     }
 }
 
