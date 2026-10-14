@@ -112,7 +112,11 @@ pub fn auto_command(
     files: &[PathBuf],
     root: &Path,
 ) -> (Vec<String>, PathBuf) {
-    let rel = |p: &Path| p.strip_prefix(root).unwrap_or(p).display().to_string();
+    // A file named `-fplugin=….c` must stay a file name, not become a compiler option.
+    let rel = |p: &Path| {
+        let r = p.strip_prefix(root).unwrap_or(p).display().to_string();
+        if r.starts_with('-') { format!("./{r}") } else { r }
+    };
     let stem =
         files.first().and_then(|f| f.file_stem()).map_or_else(|| "a.out".into(), |s| s.to_string_lossy().into_owned());
     let out = root.join("build").join(stem);
@@ -321,6 +325,10 @@ mod tests {
         let (argv, out) = auto_command("gcc", &["-Wall".into(), "-O3".into()], &["-lm".into()], &files, root);
         assert_eq!(argv.join(" "), "gcc -Wall -O3 aufgabe1.c lib/liste.c -o build/aufgabe1 -lm");
         assert_eq!(out, root.join("build/aufgabe1"));
+        let odd = [root.join("-fplugin=x.c"), root.join("-wrapper/y.c")];
+        let (argv, out) = auto_command("gcc", &[], &[], &odd, root);
+        assert_eq!(argv.join(" "), "gcc ./-fplugin=x.c ./-wrapper/y.c -o build/-fplugin=x", "no option injection");
+        assert_eq!(out, root.join("build/-fplugin=x"));
         assert_eq!(exit_text(Some(0), None), ("Prozess beendet mit Code 0".into(), false));
         assert_eq!(exit_text(Some(3), None), ("Prozess beendet mit Code 3".into(), true));
         assert_eq!(exit_text(None, Some(11)), ("Prozess beendet durch Signal 11 (Segmentation fault)".into(), true));
