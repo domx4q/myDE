@@ -157,6 +157,8 @@ pub const IMPLEMENTED: &[&str] = &[
     "ActivateProblemsViewToolWindow",
     "HideActiveWindow",
     "GotoFile",
+    "GotoClass",
+    "GotoSymbol",
 ];
 
 pub fn type_char(app: &mut App, c: char) {
@@ -515,6 +517,14 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         }
         "GotoFile" => {
             app.open_goto(crate::goto::GotoTab::Files);
+            true
+        }
+        "GotoClass" => {
+            app.open_goto(crate::goto::GotoTab::Types);
+            true
+        }
+        "GotoSymbol" => {
+            app.open_goto(crate::goto::GotoTab::Symbols);
             true
         }
         "Back" => {

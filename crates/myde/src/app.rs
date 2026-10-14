@@ -58,6 +58,7 @@ pub struct App {
     pub crash_log: PathBuf,
     /// Project root (Spec 4.1): search and file lists start here.
     pub root: PathBuf,
+    pub(crate) symbols: crate::symindex::SymbolIndex,
     pub(crate) mru: Vec<PathBuf>,
     pub(crate) pending: Option<KeyStroke>,
     pub(crate) status: Option<(String, bool)>,
@@ -147,6 +148,7 @@ impl App {
             layout: Layout::default(),
             mouse: Mouse::default(),
             root,
+            symbols: Default::default(),
         };
         for f in files.iter().filter(|f| !f.is_dir()) {
             app.open(f);

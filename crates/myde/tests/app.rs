@@ -2144,3 +2144,53 @@ fn goto_click_opens_the_hit() {
     }));
     assert_eq!(a.active_doc().unwrap().doc.path, d.join("src/fmc_old.txt"));
 }
+/// main.c (open), geo.h, geo.c and an unreadable file in a Makefile project.
+fn symbol_project(name: &str) -> (PathBuf, App) {
+    let d = tmp(name);
+    fs::write(d.join("Makefile"), "all:\n").unwrap();
+    fs::write(d.join(".gitignore"), "state/\nconfig/\n").unwrap();
+    fs::write(
+        d.join("geo.h"),
+        "typedef struct point { int x, y; } Point;\nint area(Point p);\n#define MAX_POINTS 64\n",
+    )
+    .unwrap();
+    fs::write(
+        d.join("geo.c"),
+        "#include \"geo.h\"\nint area(Point p) {\n    return p.x * p.y;\n}\nint points_used = 0;\n",
+    )
+    .unwrap();
+    fs::write(d.join("broken.c"), [0xff, 0xfe, b'{']).unwrap();
+    fs::write(d.join("main.c"), MAIN_C).unwrap();
+    let a = app_in(&d, &["main.c"]);
+    (d, a)
+}
+
+#[test]
+fn goto_class_lists_only_types() {
+    let (d, mut a) = symbol_project("goto-class");
+    ctrl(&mut a, 'n');
+    assert_eq!(goto_tab(&a), Some(GotoTab::Types));
+    assert_eq!(goto_names(&a), vec!["Point", "point"]);
+    typ(&mut a, "poi");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(a.active_doc().unwrap().doc.path, d.join("geo.h"));
+    assert_eq!(sel(&a), (35, 35), "at the name Point");
+}
+
+#[test]
+fn goto_symbol_finds_functions_macros_globals_and_unsaved_code() {
+    let (d, mut a) = symbol_project("goto-symbol");
+    insert(&mut a, "int fresh_helper(void) { return 1; }\n");
+    key(&mut a, KeyCode::Char('n'), M::CONTROL | M::SHIFT | M::ALT);
+    assert_eq!(goto_tab(&a), Some(GotoTab::Symbols));
+    let all = goto_names(&a);
+    for n in ["MAX_POINTS", "Point", "area", "fresh_helper", "main", "points_used"] {
+        assert!(all.contains(&n.to_string()), "{n} missing in {all:?}");
+    }
+    assert_eq!(all.iter().filter(|n| *n == "area").count(), 1, "prototype dropped: {all:?}");
+    typ(&mut a, "ptsu");
+    assert_eq!(goto_names(&a), vec!["points_used"]);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(a.active_doc().unwrap().doc.path, d.join("geo.c"));
+    assert_eq!(a.active_doc().unwrap().doc.rope().char_to_line(sel(&a).0), 4);
+}
