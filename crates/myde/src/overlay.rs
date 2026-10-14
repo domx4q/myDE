@@ -54,6 +54,7 @@ pub enum Overlay {
     Rename(RenameState),
     Goto(crate::goto::GotoState),
     FileOp(FileOpState),
+    Confirm(ConfirmState),
 }
 
 pub enum PickKind {
@@ -106,4 +107,14 @@ pub enum FileOpKind {
 pub struct FileOpState {
     pub kind: FileOpKind,
     pub field: TextField,
+}
+
+pub enum ConfirmKind {
+    Trash(PathBuf),
+    Delete(PathBuf),
+}
+
+pub struct ConfirmState {
+    pub text: String,
+    pub kind: ConfirmKind,
 }

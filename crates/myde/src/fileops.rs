@@ -1,7 +1,7 @@
 //! File operations of the project tree and Ctrl+N (impl App): dialogs, open tabs follow, undo.
 
 use crate::app::App;
-use crate::overlay::{FileOpKind, FileOpState, Overlay};
+use crate::overlay::{ConfirmKind, ConfirmState, FileOpKind, FileOpState, Overlay};
 use myde_core::fileops::{self, Trashed};
 use myde_tui::field::TextField;
 use myde_tui::input;
@@ -261,6 +261,115 @@ impl App {
         match r {
             Ok(m) => self.set_status(m),
             Err(e) => self.set_error(format!("Rückgängig nicht möglich: {e}")),
+        }
+    }
+
+    /// `$Delete` in the tree: asks first; too big for the trash: asks for a permanent delete.
+    pub fn ask_delete(&mut self, p: PathBuf) {
+        if p == self.root {
+            return self.set_error("Die Projektwurzel kann nicht gelöscht werden");
+        }
+        let name = self.rel_text(&p);
+        let (text, kind) = if self.trash.fits(&p) {
+            (
+                format!(
+                    "{name} löschen?\n\nEs wandert in den myDE-Papierkorb;\nCtrl+Z im Projektbaum holt es zurück.\n\nEnter löschen · Esc abbrechen"
+                ),
+                ConfirmKind::Trash(p),
+            )
+        } else {
+            (
+                format!(
+                    "{name} ist größer als 50 MB und passt nicht in den Papierkorb.\n\nENDGÜLTIG löschen?\n\nEnter endgültig löschen · Esc abbrechen"
+                ),
+                ConfirmKind::Delete(p),
+            )
+        };
+        self.overlay = Overlay::Confirm(ConfirmState { text, kind });
+    }
+
+    pub(crate) fn confirm_key(&mut self, k: &KeyEvent) -> bool {
+        match k.code {
+            KeyCode::Enter => {
+                if let Overlay::Confirm(c) = std::mem::replace(&mut self.overlay, Overlay::None) {
+                    self.confirmed(c.kind);
+                }
+            }
+            KeyCode::Esc => self.overlay = Overlay::None,
+            _ => {}
+        }
+        true
+    }
+
+    fn confirmed(&mut self, kind: ConfirmKind) {
+        match kind {
+            ConfirmKind::Trash(p) => {
+                if !self.save_under(&p) {
+                    return self.set_error("Offene Dateien konnten nicht gespeichert werden – nichts gelöscht");
+                }
+                match self.trash.put(&p, crate::app::now_ms()) {
+                    Ok(t) => {
+                        self.close_docs_under(&p);
+                        self.set_status(format!(
+                            "{} in den Papierkorb verschoben (Ctrl+Z holt es zurück)",
+                            self.rel_text(&p).trim_end_matches('/')
+                        ));
+                        self.push_undo(FileUndo::Trashed(t));
+                    }
+                    Err(e) => self.set_error(format!("Löschen fehlgeschlagen: {e}")),
+                }
+                self.refresh_tree();
+            }
+            ConfirmKind::Delete(p) => {
+                if !self.save_under(&p) {
+                    return self.set_error("Offene Dateien konnten nicht gespeichert werden – nichts gelöscht");
+                }
+                let r = if p.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+                    std::fs::remove_dir_all(&p)
+                } else {
+                    std::fs::remove_file(&p)
+                };
+                match r {
+                    Ok(()) => self.close_docs_under(&p),
+                    Err(e) => self.set_error(format!("Löschen fehlgeschlagen: {e}")),
+                }
+                self.refresh_tree();
+            }
+        }
+    }
+
+    /// `CopyPaths` (Ctrl+Shift+C): tree selection or current file as absolute path.
+    pub fn copy_path(&mut self) {
+        let p =
+            if self.tree_focused() { self.tree_selected_path() } else { self.active_doc().map(|d| d.doc.path.clone()) };
+        let Some(p) = p else { return };
+        let s = p.display().to_string();
+        self.clipboard.set(s.clone(), false);
+        self.set_status(format!("Pfad kopiert: {s}"));
+    }
+
+    /// Ctrl+V in the tree: copies/moves the remembered entry into the target folder.
+    pub(crate) fn tree_paste(&mut self) {
+        let Some((src, cut)) = self.tree_clip.clone() else { return self.set_status("Nichts zum Einfügen") };
+        if src.symlink_metadata().is_err() {
+            self.tree_clip = None;
+            return self.set_error(format!("{} gibt es nicht mehr", src.display()));
+        }
+        let dir = self.target_dir();
+        let name = src.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+        let dest = dir.join(&name);
+        let dir_rel = self.rel_text(&dir);
+        if dest.symlink_metadata().is_ok() {
+            let text = format!("{dir_rel}{}", fileops::second_name(&name));
+            let kind = if cut { FileOpKind::Move(src) } else { FileOpKind::Copy(src) };
+            self.overlay = Overlay::FileOp(FileOpState { kind, field: TextField::new(&text) });
+            return;
+        }
+        let text = format!("{dir_rel}{name}");
+        match self.relocate(&src, &text, !cut) {
+            Ok(()) if cut => self.tree_clip = None,
+            Ok(()) => {}
+            Err(e) => self.set_error(e),
         }
     }
 }
