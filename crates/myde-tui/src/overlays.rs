@@ -27,12 +27,14 @@ fn dialog(theme: &Theme) -> Style {
 fn field(buf: &mut Buffer, x: u16, y: u16, w: u16, label: &str, f: &TextField, style: Style) -> u16 {
     buf.set_stringn(x, y, label, w as usize, style);
     let lw = label.chars().count() as u16;
-    let text = if f.selected {
-        style.add_modifier(Modifier::BOLD | Modifier::REVERSED)
-    } else {
-        style.add_modifier(Modifier::BOLD)
-    };
-    buf.set_stringn(x + lw, y, &f.text, w.saturating_sub(lw) as usize, text);
+    let bold = style.add_modifier(Modifier::BOLD);
+    let room = w.saturating_sub(lw) as usize;
+    buf.set_stringn(x + lw, y, &f.text, room, bold);
+    if f.selected && f.sel_from < room {
+        let sel: String = f.text.chars().skip(f.sel_from).take(f.cursor.saturating_sub(f.sel_from)).collect();
+        let sx = x + lw + f.sel_from as u16;
+        buf.set_stringn(sx, y, &sel, room - f.sel_from, bold.add_modifier(Modifier::REVERSED));
+    }
     x + lw + (f.cursor as u16).min(w.saturating_sub(lw + 1))
 }
 
