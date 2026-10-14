@@ -25,9 +25,28 @@ if [ "$embed" = 1 ] && [ ! -d "$user_cfg/notes" ]; then
     echo "FEHLER: kein Notizordner $user_cfg/notes" >&2
     exit 1
 fi
+# Notes are staged in a temporary copy: PDFs get prepared text in .text/ (Spec 7.6) without
+# touching the user's notes folder.
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+if [ -d "$user_cfg/notes" ]; then
+    cp -R "$user_cfg/notes/." "$stage/"
+fi
+pdfs=0
+while IFS= read -r -d '' f; do
+    pdfs=$((pdfs + 1))
+    rel=${f#"$stage"/}
+    if command -v pdftotext >/dev/null 2>&1; then
+        mkdir -p "$stage/.text/$(dirname "$rel")"
+        pdftotext -layout "$f" "$stage/.text/$rel.txt" 2>/dev/null || echo "Hinweis: kein Text aus $rel"
+    fi
+done < <(find "$stage" -name '.*' -prune -o -type f -iname '*.pdf' -print0)
+if [ "$pdfs" -gt 0 ] && ! command -v pdftotext >/dev/null 2>&1; then
+    echo "Hinweis: pdftotext fehlt – PDFs ohne vorbereiteten Text (apt: poppler-utils)"
+fi
 if [ -z "$bin" ]; then
     if [ "$embed" = 1 ]; then
-        MYDE_EMBED_NOTES="$user_cfg/notes" cargo build --release --target x86_64-unknown-linux-musl -p myde -q \
+        MYDE_EMBED_NOTES="$stage" cargo build --release --target x86_64-unknown-linux-musl -p myde -q \
             --features embedded-notes --manifest-path "$repo/Cargo.toml"
     else
         cargo build --release --target x86_64-unknown-linux-musl -p myde -q --manifest-path "$repo/Cargo.toml"
@@ -49,8 +68,8 @@ for f in config.toml keymap.xml templates.toml; do
     fi
 done
 if [ "$embed" = 0 ] && [ -d "$user_cfg/notes" ]; then
-    cp -R "$user_cfg/notes/." "$pkg/notes/"
-    echo "Notizen übernommen: $user_cfg/notes"
+    cp -R "$stage/." "$pkg/notes/"
+    echo "Notizen übernommen: $user_cfg/notes ($pdfs PDFs)"
 fi
 if [ ! -f "$pkg/config/config.toml" ]; then
     install -m 644 "$repo/dist/config.toml" "$pkg/config/config.toml"

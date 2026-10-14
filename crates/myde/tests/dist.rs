@@ -238,3 +238,29 @@ fn release_embed_notes_builds_itself() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("--embed-notes"));
 }
+
+#[test]
+fn release_prepares_pdf_text() {
+    if Command::new("zip").arg("-v").output().is_err() {
+        eprintln!("zip fehlt – Test übersprungen");
+        return;
+    }
+    let root = checkout("pdftext");
+    let bin = root.join("fake-myde");
+    script(&bin, "#!/bin/sh\n");
+    // Fake pdftotext: `-layout in out` writes a line naming the input.
+    script(&root.join("bin/pdftotext"), "#!/bin/sh\nprintf 'Text aus %s\\n' \"$(basename \"$2\")\" > \"$3\"\n");
+    fs::create_dir_all(root.join("xdg/myde/notes/sub")).unwrap();
+    fs::write(root.join("xdg/myde/notes/sub/a b.pdf"), "%PDF").unwrap();
+    let out = output(
+        Command::new(format!("{REPO}/scripts/release.sh"))
+            .env("MYDE_BIN", &bin)
+            .env("MYDE_PKG_OUT", root.join("out"))
+            .env("XDG_CONFIG_HOME", root.join("xdg"))
+            .env("PATH", format!("{}:/usr/bin:/bin", root.join("bin").display())),
+    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let txt = root.join("out/myde/notes/.text/sub/a b.pdf.txt");
+    assert_eq!(fs::read_to_string(&txt).unwrap(), "Text aus a b.pdf\n");
+    assert!(!root.join("xdg/myde/notes/.text").exists(), "the user's notes folder is not changed");
+}
