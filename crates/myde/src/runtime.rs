@@ -1,1 +1,150 @@
-//! runtime
+//! Terminal setup, event loop, panic safety and signals.
+
+use crate::app::{App, Options, now_ms};
+use ratatui::Terminal;
+use ratatui::backend::CrosstermBackend;
+use ratatui::crossterm::cursor::{SetCursorStyle, Show};
+use ratatui::crossterm::event::{
+    self, DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste, EnableFocusChange,
+    EnableMouseCapture, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+};
+use ratatui::crossterm::execute;
+use ratatui::crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen};
+use std::io::{self, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::panic::{self, AssertUnwindSafe};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
+
+/// Restores the terminal on every exit path, including panics that unwind out of `run`.
+struct TerminalGuard {
+    kitty: bool,
+}
+
+impl TerminalGuard {
+    fn enter() -> io::Result<Self> {
+        terminal::enable_raw_mode()?;
+        let kitty = terminal::supports_keyboard_enhancement().unwrap_or(false);
+        let mut out = io::stdout();
+        execute!(
+            out,
+            EnterAlternateScreen,
+            EnableMouseCapture,
+            EnableBracketedPaste,
+            EnableFocusChange,
+            SetCursorStyle::SteadyBar
+        )?;
+        if kitty {
+            execute!(
+                out,
+                PushKeyboardEnhancementFlags(
+                    KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
+                        | KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS
+                )
+            )?;
+        }
+        Ok(Self { kitty })
+    }
+}
+
+impl Drop for TerminalGuard {
+    fn drop(&mut self) {
+        let mut out = io::stdout();
+        if self.kitty {
+            let _ = execute!(out, PopKeyboardEnhancementFlags);
+        }
+        let _ = execute!(
+            out,
+            SetCursorStyle::DefaultUserShape,
+            DisableFocusChange,
+            DisableBracketedPaste,
+            DisableMouseCapture,
+            LeaveAlternateScreen,
+            Show
+        );
+        let _ = terminal::disable_raw_mode();
+        let _ = out.flush();
+    }
+}
+
+fn install_panic_hook(log: PathBuf) {
+    panic::set_hook(Box::new(move |info| {
+        let bt = std::backtrace::Backtrace::force_capture();
+        if let Some(dir) = log.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(&log) {
+            let _ = writeln!(f, "[{}] {info}\n{bt}\n", now_ms());
+        }
+    }));
+}
+
+/// Runs `f`; a panic becomes a status message instead of a crash (state stays intact).
+fn guarded(app: &mut App, f: impl FnOnce(&mut App)) {
+    if panic::catch_unwind(AssertUnwindSafe(|| f(app))).is_err() {
+        let log = app.crash_log.display().to_string();
+        app.set_error(format!("Interner Fehler – Zustand erhalten, Details in {log}"));
+    }
+}
+
+pub fn run(opts: Options) -> io::Result<()> {
+    let mut app = App::new(opts);
+    install_panic_hook(app.crash_log.clone());
+    let stop = Arc::new(AtomicBool::new(false));
+    for sig in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGHUP] {
+        signal_hook::flag::register(sig, Arc::clone(&stop))?;
+    }
+    let guard = TerminalGuard::enter()?;
+    if !guard.kitty {
+        app.hint = Some(
+            "Terminal ohne kitty-Tastaturprotokoll: Strg+Umschalt-Kürzel fehlen (kitty/foot empfohlen). Beenden: Terminal schließen, es wird gespeichert".into(),
+        );
+    }
+    let mut term = Terminal::new(CrosstermBackend::new(io::stdout()))?;
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        while let Ok(ev) = event::read() {
+            if tx.send(ev).is_err() {
+                break;
+            }
+        }
+    });
+    loop {
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(ev) => {
+                guarded(&mut app, |a| a.handle_event(ev));
+                guarded(&mut app, App::after_event);
+                while let Ok(ev) = rx.try_recv() {
+                    guarded(&mut app, |a| a.handle_event(ev));
+                    guarded(&mut app, App::after_event);
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => app.force_quit(),
+        }
+        if stop.load(Ordering::Relaxed) {
+            app.force_quit();
+        }
+        guarded(&mut app, |a| a.tick(Instant::now()));
+        guarded(&mut app, App::after_event);
+        if app.should_exit() {
+            break;
+        }
+        match panic::catch_unwind(AssertUnwindSafe(|| term.draw(|f| app.render(f)).map(|_| ()))) {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                app.force_quit();
+                return Err(e);
+            }
+            Err(_) => {
+                app.set_error("Darstellungsfehler – Details im crash.log");
+                let _ = term.clear();
+            }
+        }
+    }
+    drop(term);
+    drop(guard);
+    Ok(())
+}

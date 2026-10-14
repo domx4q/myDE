@@ -1,0 +1,43 @@
+use myde_core::Change;
+use myde_core::journal::Journal;
+use std::fs;
+use std::process::Command;
+
+const EXE: &str = env!("CARGO_BIN_EXE_myde");
+
+fn tmp(name: &str) -> std::path::PathBuf {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let d = std::env::temp_dir().join(format!("myde-cli-{name}-{}-{nanos}", std::process::id()));
+    fs::create_dir_all(&d).unwrap();
+    d
+}
+
+#[test]
+fn version_help_and_unknown_option() {
+    let out = Command::new(EXE).arg("--version").output().unwrap();
+    assert!(String::from_utf8_lossy(&out.stdout).starts_with("myde "));
+    let out = Command::new(EXE).arg("--help").output().unwrap();
+    assert!(String::from_utf8_lossy(&out.stdout).contains("--recover"));
+    assert!(!Command::new(EXE).arg("--bogus").output().unwrap().status.success());
+}
+
+#[test]
+fn recover_writes_recovered_files() {
+    let d = tmp("recover");
+    let state = d.join("state");
+    let mut j = Journal::create(&state.join("journal"), &d.join("x.c"), "hello").unwrap();
+    j.append(&[Change { from: 5, to: 5, text: "!".into() }]).unwrap();
+    drop(j);
+    let out = Command::new(EXE).arg("--recover").env("MYDE_STATE_DIR", &state).output().unwrap();
+    assert!(out.status.success());
+    assert_eq!(fs::read_to_string(d.join("x.c.recovered")).unwrap(), "hello!");
+}
+
+#[test]
+fn list_unbound_shows_unimplemented_actions() {
+    let d = tmp("unbound");
+    let out = Command::new(EXE).arg("--list-unbound").env("MYDE_CONFIG_DIR", &d).output().unwrap();
+    let s = String::from_utf8_lossy(&out.stdout);
+    assert!(s.contains("CodeCompletion\tCtrl+Space"));
+    assert!(!s.lines().any(|l| l.starts_with("EditorDuplicate\t")));
+}
