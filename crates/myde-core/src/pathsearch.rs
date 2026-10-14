@@ -54,6 +54,24 @@ pub fn search_text(path: &Path, text: &str, re: &Regex, limit: usize) -> Vec<Hit
     out
 }
 
+/// The replacement text of hit `h`: with regex groups expanded at the match's real place in its
+/// line (so `\B`, `^` and look-around see their context). `None` when it no longer matches there.
+fn replacement(rope: &ropey::Rope, h: &Hit, re: &Regex, repl: &str, regex: bool) -> Option<String> {
+    if !regex {
+        return Some(repl.to_string());
+    }
+    let line = rope.line(h.line).to_string();
+    let start = line.char_indices().nth(h.col).map_or(line.len(), |(b, _)| b);
+    let caps = re.captures_at(&line, start)?;
+    let m = caps.get(0)?;
+    if m.start() != start || m.as_str() != h.matched {
+        return None;
+    }
+    let mut out = String::new();
+    caps.expand(repl, &mut out);
+    Some(out)
+}
+
 /// One edit replacing every hit whose text is still there; returns it and the number skipped.
 pub fn replacement_edit(doc: &Document, hits: &[Hit], re: &Regex, repl: &str, regex: bool) -> (Option<Edit>, usize) {
     let rope = doc.rope();
@@ -71,7 +89,11 @@ pub fn replacement_edit(doc: &Document, hits: &[Hit], re: &Regex, repl: &str, re
         }
         let from = rope.line_to_char(h.line) + h.col;
         let to = from + h.matched.chars().count();
-        changes.push(Change { from, to, text: expand(re, &h.matched, repl, regex) });
+        let Some(text) = replacement(rope, h, re, repl, regex) else {
+            skipped += 1;
+            continue;
+        };
+        changes.push(Change { from, to, text });
     }
     changes.sort_by_key(|c| c.from);
     changes.dedup_by(|b, a| b.from < a.to);
@@ -138,5 +160,16 @@ mod tests {
         let r = re("count");
         let h = &search_text(Path::new("a"), "int count = 1;\n", &r, 1)[0];
         assert_eq!(replaced_line(h, &r, "total", false), "int total = 1;");
+    }
+
+    #[test]
+    fn regex_replacement_uses_the_context_of_the_match() {
+        let r = Query { text: r"\Bfoo".into(), regex: true, ..Default::default() }.compile().unwrap().unwrap();
+        let doc = Document::new(PathBuf::from("/p/a.c"), "xfoo\n");
+        let hits = search_text(Path::new("/p/a.c"), "xfoo\n", &r, 10);
+        let (e, skipped) = replacement_edit(&doc, &hits, &r, "bar", true);
+        let mut doc = doc;
+        doc.apply(e.unwrap()).unwrap();
+        assert_eq!((doc.rope().to_string().as_str(), skipped), ("xbar\n", 0));
     }
 }

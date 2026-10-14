@@ -2856,7 +2856,9 @@ fn undo_of_new_and_copy_moves_them_to_the_trash() {
     assert!(!d.join("tmp.c").exists());
     assert!(!a.docs.iter().any(|dv| dv.doc.path == d.join("tmp.c")));
     ctrl(&mut a, 'z');
-    assert!(a.status().unwrap().contains("Nichts"), "{:?}", a.status());
+    assert!(d.join("tmp.c").exists(), "a second Ctrl+Z brings the file back");
+    ctrl(&mut a, 'z');
+    assert!(d.join("tmp.c").exists() && a.status().unwrap().contains("Nichts"), "{:?}", a.status());
 }
 
 #[test]
@@ -3060,4 +3062,83 @@ fn replace_preview_shows_the_line_before_and_after() {
     let t = myde_tui::buffer_lines(term.backend().buffer()).join("\n");
     assert!(t.contains("int count2 = count;") && t.contains("int total = count;"), "{t}");
     assert!(t.contains("Ctrl+Alt+Enter alle ersetzen"), "{t}");
+}
+
+// ---- M3b: review fixes ----
+
+#[test]
+fn undo_of_a_new_file_keeps_its_content_restorable() {
+    let (d, mut a) = project("undo-content");
+    ctrl(&mut a, 'n');
+    typ(&mut a, "sol.c");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    insert(&mut a, "int answer = 42;\n");
+    alt(&mut a, '1');
+    ctrl(&mut a, 'z');
+    assert!(!d.join("sol.c").exists());
+    ctrl(&mut a, 'z');
+    assert_eq!(fs::read_to_string(d.join("sol.c")).unwrap(), "int answer = 42;\n");
+}
+
+#[test]
+fn rename_and_delete_save_a_dirty_tab_while_the_tree_has_the_focus() {
+    let (d, mut a) = project("dirty-really");
+    a.open(&d.join("src/free_my_cache.c"));
+    alt(&mut a, '1');
+    insert(&mut a, "/* typed */");
+    assert!(a.docs[a.active].doc.is_dirty());
+    select_tree(&mut a, "src/free_my_cache.c");
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    typ(&mut a, "x");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(fs::read_to_string(d.join("src/x.c")).unwrap().starts_with("/* typed */"));
+    insert(&mut a, "/* more */");
+    select_tree(&mut a, "src/x.c");
+    key(&mut a, KeyCode::Delete, M::NONE);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(!d.join("src/x.c").exists());
+    ctrl(&mut a, 'z');
+    assert!(
+        fs::read_to_string(d.join("src/x.c")).unwrap().contains("/* more */"),
+        "edits typed after the rename were saved before the delete"
+    );
+}
+
+#[test]
+fn rename_is_refused_when_the_dirty_tab_cannot_be_saved() {
+    let (d, mut a) = project("dirty-conflict");
+    a.open(&d.join("src/free_my_cache.c"));
+    alt(&mut a, '1');
+    insert(&mut a, "/* mine */");
+    std::thread::sleep(Duration::from_millis(20));
+    fs::write(d.join("src/free_my_cache.c"), "external\n").unwrap();
+    select_tree(&mut a, "src/free_my_cache.c");
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    typ(&mut a, "y");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(d.join("src/free_my_cache.c").exists() && !d.join("src/y.c").exists());
+    assert!(a.docs.iter().any(|dv| dv.doc.is_dirty() && dv.doc.rope().to_string().starts_with("/* mine */")));
+}
+
+#[test]
+fn altgr_characters_reach_the_find_in_path_fields() {
+    let (_, mut a) = project("fip-altgr");
+    ctrl_shift(&mut a, 'f');
+    for c in ['a', 'r', 'r', '[', 'i', ']', '\\', '@'] {
+        if c.is_ascii_alphanumeric() { ch(&mut a, c) } else { key(&mut a, KeyCode::Char(c), M::CONTROL | M::ALT) }
+    }
+    let Overlay::FindPath(st) = &a.overlay else { panic!() };
+    assert_eq!(st.query.text, "arr[i]\\@");
+}
+
+#[test]
+fn replace_all_waits_for_the_search_of_the_current_text() {
+    let (_, mut a) = two_files("rip-stale");
+    ctrl_shift(&mut a, 'r');
+    typ(&mut a, "coun");
+    wait_find(&mut a);
+    ch(&mut a, 't'); // search for "count" not started yet
+    key(&mut a, KeyCode::Enter, M::CONTROL | M::ALT);
+    assert!(matches!(a.overlay, Overlay::FindPath(_)), "no confirmation for hits of an older query");
+    assert!(a.status().unwrap_or("").contains("Suche läuft"), "{:?}", a.status());
 }

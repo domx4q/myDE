@@ -75,8 +75,14 @@ fn copy_rec(from: &Path, to: &Path) -> io::Result<()> {
             copy_rec(&e.path(), &to.join(e.file_name()))?;
         }
         Ok(())
-    } else {
+    } else if ft.is_file() {
         std::fs::copy(from, to).map(|_| ())
+    } else {
+        // Pipes, sockets and devices: opening a pipe would block until someone writes to it.
+        Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{} ist keine normale Datei (Pipe/Gerät) und kann nicht kopiert werden", from.display()),
+        ))
     }
 }
 
@@ -159,8 +165,9 @@ impl Trash {
         size(p) <= self.max
     }
 
-    /// Moves `p` into the trash (`<dir>/<time>-<name>/<name>`), then drops the oldest entries above the limit.
-    pub fn put(&self, p: &Path, now_ms: u64) -> io::Result<Trashed> {
+    /// Moves `p` into the trash (`<dir>/<time>-<name>/<name>`), then drops the oldest entries above the
+    /// limit, except those in `keep` (stored paths an undo step still needs).
+    pub fn put(&self, p: &Path, now_ms: u64, keep: &[PathBuf]) -> io::Result<Trashed> {
         crate::paths::create_private_dir(&self.dir)?;
         let name = p.file_name().ok_or(io::ErrorKind::InvalidInput)?;
         let mut entry = self.dir.join(format!("{now_ms:013}-{}", name.to_string_lossy()));
@@ -175,7 +182,7 @@ impl Trash {
             let _ = std::fs::remove_dir(&entry);
             return Err(e);
         }
-        self.prune(&entry);
+        self.prune(&entry, keep);
         Ok(Trashed { original: p.to_path_buf(), stored })
     }
 
@@ -188,7 +195,7 @@ impl Trash {
         Ok(())
     }
 
-    fn prune(&self, keep: &Path) {
+    fn prune(&self, new: &Path, keep: &[PathBuf]) {
         let Ok(rd) = std::fs::read_dir(&self.dir) else { return };
         let mut entries: Vec<(PathBuf, u64)> = rd.flatten().map(|e| (e.path(), size(&e.path()))).collect();
         entries.sort();
@@ -197,7 +204,7 @@ impl Trash {
             if total <= self.max {
                 break;
             }
-            if p != keep {
+            if p != new && !keep.iter().any(|k| k.starts_with(&p)) {
                 let _ = std::fs::remove_dir_all(&p);
                 total -= s;
             }
@@ -267,13 +274,13 @@ mod tests {
         let d = tmp("trash");
         let t = Trash::new(d.join("trash"), 10);
         fs::write(d.join("a.c"), "12345").unwrap();
-        let x = t.put(&d.join("a.c"), 1).unwrap();
+        let x = t.put(&d.join("a.c"), 1, &[]).unwrap();
         assert!(!d.join("a.c").exists() && x.stored.is_file());
         t.restore(&x).unwrap();
         assert_eq!(fs::read_to_string(d.join("a.c")).unwrap(), "12345");
-        let a = t.put(&d.join("a.c"), 2).unwrap();
+        let a = t.put(&d.join("a.c"), 2, &[]).unwrap();
         fs::write(d.join("b.c"), "123456789").unwrap();
-        let b = t.put(&d.join("b.c"), 3).unwrap();
+        let b = t.put(&d.join("b.c"), 3, &[]).unwrap();
         assert!(!a.stored.exists(), "oldest dropped above the limit");
         assert!(b.stored.exists());
         fs::write(d.join("b.c"), "new").unwrap();
@@ -296,5 +303,27 @@ mod tests {
         assert_eq!(second_name("list.c"), "list_2.c");
         assert_eq!(second_name("Makefile"), "Makefile_2");
         assert_eq!(second_name(".gitignore"), ".gitignore_2");
+    }
+
+    #[test]
+    fn trash_keeps_entries_that_undo_still_needs() {
+        let d = tmp("trash-keep");
+        let t = Trash::new(d.join("trash"), 10);
+        fs::write(d.join("a.c"), "12345").unwrap();
+        let a = t.put(&d.join("a.c"), 1, &[]).unwrap();
+        fs::write(d.join("b.c"), "123456789").unwrap();
+        t.put(&d.join("b.c"), 2, std::slice::from_ref(&a.stored)).unwrap();
+        assert!(a.stored.exists(), "still on the undo stack");
+        t.restore(&a).unwrap();
+    }
+
+    #[test]
+    fn special_files_are_refused_instead_of_blocking() {
+        let d = tmp("fifo");
+        fs::create_dir_all(d.join("src")).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(d.join("src/pipe")).status().unwrap().success());
+        let e = copy(&d.join("src"), &d.join("bak")).unwrap_err();
+        assert!(e.to_string().contains("Pipe"), "{e}");
+        assert!(copy(&d.join("src/pipe"), &d.join("p2")).is_err());
     }
 }
