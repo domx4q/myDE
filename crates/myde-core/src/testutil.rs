@@ -59,3 +59,36 @@ pub fn render(rope: &Rope, sels: &Selections) -> String {
     }
     out
 }
+use crate::document::{Document, Edit};
+use crate::Settings;
+use std::path::PathBuf;
+
+pub fn doc(marked: &str) -> Document {
+    let (t, s) = parse(marked);
+    let mut d = Document::new(PathBuf::from("test.c"), &t);
+    d.set_sels(s);
+    d
+}
+
+pub fn show(d: &Document) -> String {
+    render(d.rope(), d.sels())
+}
+
+pub fn st() -> Settings {
+    Settings::default()
+}
+
+pub fn run(marked: &str, f: impl Fn(&Document) -> Option<Edit>) -> String {
+    let mut d = doc(marked);
+    if let Some(e) = f(&d) {
+        d.apply(e).unwrap();
+    }
+    show(&d)
+}
+
+pub fn run_sels(marked: &str, f: impl Fn(&Document) -> Selections) -> String {
+    let mut d = doc(marked);
+    let s = f(&d);
+    d.set_sels(s);
+    show(&d)
+}
