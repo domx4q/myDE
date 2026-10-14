@@ -15,6 +15,11 @@ pub struct FileList {
 const MAX_DEPTH: usize = 20;
 const SKIP_DIRS: [&str; 3] = ["build", "target", "node_modules"];
 
+/// Folders the file listing skips and the tree dims: hidden, build output, dependencies.
+pub fn skipped_dir(name: &str) -> bool {
+    name.starts_with('.') || name.starts_with("cmake-build-") || SKIP_DIRS.contains(&name)
+}
+
 #[derive(Debug)]
 struct Rule {
     base: PathBuf,
@@ -138,7 +143,7 @@ fn walk(root: &Path, rel: &Path, depth: usize, limit: usize, ignore: &mut Ignore
         let name_s = name.to_string_lossy();
         let child = rel.join(&name);
         if ft.is_dir() {
-            let skip = name_s.starts_with('.') || name_s.starts_with("cmake-build-") || SKIP_DIRS.contains(&&*name_s);
+            let skip = skipped_dir(&name_s);
             if !skip && !ignore.ignored(&child, true) {
                 walk(root, &child, depth + 1, limit, ignore, out);
             }
