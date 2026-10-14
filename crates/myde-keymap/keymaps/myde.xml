@@ -16,4 +16,7 @@
     <keyboard-shortcut first-keystroke="control DIVIDE" />
     <keyboard-shortcut first-keystroke="control NUMBER_SIGN" />
   </action>
+  <action id="GotoClass">
+    <keyboard-shortcut first-keystroke="control T" />
+  </action>
 </keymap>

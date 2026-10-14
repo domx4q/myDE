@@ -2168,7 +2168,7 @@ fn symbol_project(name: &str) -> (PathBuf, App) {
 #[test]
 fn goto_class_lists_only_types() {
     let (d, mut a) = symbol_project("goto-class");
-    ctrl(&mut a, 'n');
+    ctrl(&mut a, 't');
     assert_eq!(goto_tab(&a), Some(GotoTab::Types));
     assert_eq!(goto_names(&a), vec!["Point", "point"]);
     typ(&mut a, "poi");
