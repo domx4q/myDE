@@ -161,6 +161,11 @@ impl Session {
         a <= pos && pos <= b
     }
 
+    /// Whether an edit of `from..to` stays inside an occurrence of the current field.
+    pub fn covers(&self, from: usize, to: usize) -> bool {
+        self.fields[self.current].iter().any(|&(a, b)| a <= from && to <= b)
+    }
+
     /// Follows document edits; text typed at a field's edges belongs to the field.
     pub fn map(&mut self, log: &[Vec<Change>]) {
         for occ in &mut self.fields {
@@ -254,5 +259,13 @@ mod tests {
     #[test]
     fn templates_without_fields_have_no_session() {
         assert!(Session::new(&parse("int main(void) {\n\t$END$\n}").unwrap(), 0).is_none());
+    }
+
+    #[test]
+    fn covers_only_edits_inside_the_current_field() {
+        let s = Session::new(&parse(FORI).unwrap(), 0).unwrap();
+        assert!(s.covers(9, 10) && s.covers(16, 16) && s.covers(24, 24));
+        assert!(!s.covers(8, 9), "Backspace at the field start");
+        assert!(!s.covers(20, 21), "another field");
     }
 }

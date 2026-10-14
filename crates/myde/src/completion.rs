@@ -5,7 +5,7 @@ use crate::app::App;
 use crate::lsp::Pending;
 use myde_core::lexer::Tok;
 use myde_core::text::{is_word_char, line_start, line_string};
-use myde_core::{Change, Edit, Selections, Transaction};
+use myde_core::{Change, Edit, Selection, Selections, Transaction};
 use myde_lsp::protocol::{
     CompletionItem, Signature, from_lsp, parse_completion, parse_signature_help, path_to_uri, pos_json, strip_snippet,
     to_lsp,
@@ -197,6 +197,8 @@ impl App {
         let (text, caret) =
             if item.snippet { strip_snippet(&item.text) } else { (item.text.clone(), item.text.chars().count()) };
         let opens_call = text.chars().nth(caret.wrapping_sub(1)) == Some('(');
+        // In a linked template field every caret gets the same replacement.
+        let linked = self.in_template();
         actions::edit_op(self, |d, _| {
             let rope = d.rope();
             let head = d.sels().primary().head;
@@ -207,8 +209,19 @@ impl App {
                     end += 1;
                 }
             }
-            let tx = Transaction::new(rope, vec![Change { from: start, to: end, text }]);
-            Some(Edit::new(tx, Selections::caret(start + caret)))
+            let (back, fwd) = (head - start, end - head);
+            let heads: Vec<usize> =
+                if linked { d.sels().ranges().iter().map(|s| s.head).collect() } else { vec![head] };
+            let n = text.chars().count() as isize;
+            let (mut changes, mut sels, mut delta) = (Vec::new(), Vec::new(), 0isize);
+            for h in heads {
+                let (from, to) = (h.saturating_sub(back), (h + fwd).min(rope.len_chars()));
+                sels.push(Selection::caret((from as isize + delta) as usize + caret));
+                delta += n - (to - from) as isize;
+                changes.push(Change { from, to, text: text.clone() });
+            }
+            let primary = if linked { d.sels().primary_index() } else { 0 };
+            Some(Edit::new(Transaction::new(rope, changes), Selections::new(sels, primary)))
         });
         if opens_call {
             self.request_signature();

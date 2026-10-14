@@ -6,13 +6,31 @@ use myde_core::{Document, Edit, ReadOnly, Settings};
 use std::time::Instant;
 
 /// Applies an edit to the active document. Returns false when no document is open.
-pub fn edit_op(app: &mut App, f: impl FnOnce(&Document, &Settings) -> Option<Edit>) -> bool {
+///
+/// During a template session an edit that reaches outside the current field ends the session
+/// first and is then recomputed for the primary caret alone, so linked carets never eat code.
+pub fn edit_op(app: &mut App, mut f: impl FnMut(&Document, &Settings) -> Option<Edit>) -> bool {
     let st = app.settings.clone();
     let i = app.active;
     let Some(dv) = app.docs.get_mut(i) else { return false };
-    let Some(e) = f(&dv.doc, &st) else { return true };
+    let Some(mut e) = f(&dv.doc, &st) else { return true };
+    if let Some(s) = &dv.template
+        && !e.tx.changes().iter().all(|c| s.covers(c.from, c.to))
+    {
+        dv.template = None;
+        let p = dv.doc.sels().primary();
+        dv.doc.set_sels(Selections::single(p));
+        match f(&dv.doc, &st) {
+            Some(again) => e = again,
+            None => return true,
+        }
+    }
+    let changes = dv.template.as_ref().map(|_| e.tx.changes().to_vec());
     match dv.doc.apply(e) {
         Ok(()) => {
+            if let (Some(s), Some(c)) = (dv.template.as_mut(), changes) {
+                s.map(&[c]);
+            }
             dv.view.follow = true;
             dv.last_edit = Some(Instant::now());
             dv.expand_stack.clear();
@@ -250,7 +268,8 @@ fn cut(app: &mut App) -> bool {
     let Some(dv) = app.active_doc() else { return false };
     let (e, text, whole) = lines::cut(&dv.doc, &st);
     app.clipboard.set(text, whole);
-    edit_op(app, |_, _| Some(e))
+    let mut e = Some(e);
+    edit_op(app, |_, _| e.take())
 }
 
 fn paste(app: &mut App) -> bool {
@@ -309,7 +328,11 @@ pub fn dispatch_popup(app: &mut App, id: &str) -> bool {
         match id {
             "EditorChooseLookupItem" => return app.accept_completion(false),
             // An exact template abbreviation wins over the selected entry (`fori` + Tab).
-            "EditorChooseLookupItemReplace" => return app.expand_template_at_caret() || app.accept_completion(true),
+            // An entry picked with the arrow keys wins, though.
+            "EditorChooseLookupItemReplace" => {
+                let first = app.completion.as_ref().is_some_and(|c| c.selected == 0);
+                return (first && app.expand_template_at_caret()) || app.accept_completion(true);
+            }
             "EditorUp" | "EditorLookupUp" => step(app.completion.as_mut().expect("open"), -1),
             "EditorDown" | "EditorLookupDown" => step(app.completion.as_mut().expect("open"), 1),
             "EditorPageUp" => step(app.completion.as_mut().expect("open"), -8),
