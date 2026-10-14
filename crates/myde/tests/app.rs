@@ -2332,3 +2332,58 @@ fn real_clangd_file_structure() {
         assert!(names.contains(&n.to_string()), "{n} missing in {names:?}");
     }
 }
+
+use ratatui::crossterm::event::{KeyEventKind, ModifierKeyCode};
+
+fn modifier(a: &mut App, m: ModifierKeyCode, kind: KeyEventKind) {
+    let mut ev = KeyEvent::new(KeyCode::Modifier(m), M::SHIFT);
+    ev.kind = kind;
+    a.handle_event(Event::Key(ev));
+}
+
+fn shift_tap(a: &mut App) {
+    modifier(a, ModifierKeyCode::LeftShift, KeyEventKind::Press);
+    modifier(a, ModifierKeyCode::LeftShift, KeyEventKind::Release);
+}
+
+#[test]
+fn double_shift_opens_search_everywhere() {
+    let (_, mut a) = project("double-shift");
+    shift_tap(&mut a);
+    assert!(goto_tab(&a).is_none());
+    shift_tap(&mut a);
+    assert_eq!(goto_tab(&a), Some(GotoTab::All));
+}
+
+#[test]
+fn shift_with_a_key_between_or_too_slow_is_no_double_shift() {
+    let (_, mut a) = project("double-shift-no");
+    shift_tap(&mut a);
+    key(&mut a, KeyCode::Char('A'), M::SHIFT);
+    shift_tap(&mut a);
+    assert!(goto_tab(&a).is_none(), "a key in between");
+    assert!(text(&a).starts_with('A'));
+    a.last_shift = Some(Instant::now() - Duration::from_millis(400));
+    shift_tap(&mut a);
+    assert!(goto_tab(&a).is_none(), "too slow");
+    modifier(&mut a, ModifierKeyCode::LeftControl, KeyEventKind::Press);
+    shift_tap(&mut a);
+    assert!(goto_tab(&a).is_none(), "another modifier in between");
+}
+
+#[test]
+fn lone_modifiers_change_nothing() {
+    let (_, mut a) = project("modifiers");
+    a.set_status("Hallo");
+    shift_tap(&mut a);
+    modifier(&mut a, ModifierKeyCode::LeftAlt, KeyEventKind::Press);
+    assert_eq!(a.status(), Some("Hallo"), "status kept");
+    key(&mut a, KeyCode::Char('6'), M::ALT | M::SHIFT);
+    let prefix = a.status().map(str::to_string);
+    shift_tap(&mut a);
+    assert_eq!(a.status().map(str::to_string), prefix, "a chord prefix stays armed");
+    a.overlay = Overlay::Message("Text".into());
+    shift_tap(&mut a);
+    assert!(matches!(a.overlay, Overlay::Message(_)), "dialogs stay open");
+    assert_eq!(text(&a), MAIN_C, "nothing typed");
+}

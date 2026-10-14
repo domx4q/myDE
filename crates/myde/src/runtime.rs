@@ -47,6 +47,9 @@ impl TerminalGuard {
                 PushKeyboardEnhancementFlags(
                     KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
                         | KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS
+                        // Lone Shift presses for Double-Shift (Spec 7.1); checked in kitty with a German layout.
+                        | KeyboardEnhancementFlags::REPORT_EVENT_TYPES
+                        | KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES
                 )
             )?;
         }

@@ -61,6 +61,8 @@ pub struct App {
     pub(crate) symbols: crate::symindex::SymbolIndex,
     pub(crate) recent: Vec<PathBuf>,
     pub(crate) recent_file: PathBuf,
+    /// Time of a lone Shift press: a second one within 300 ms opens Search Everywhere.
+    pub last_shift: Option<Instant>,
     pub(crate) mru: Vec<PathBuf>,
     pub(crate) pending: Option<KeyStroke>,
     pub(crate) status: Option<(String, bool)>,
@@ -154,6 +156,7 @@ impl App {
             symbols: Default::default(),
             recent: crate::goto::load_recent(&recent_file),
             recent_file,
+            last_shift: None,
         };
         for f in files.iter().filter(|f| !f.is_dir()) {
             app.open(f);
