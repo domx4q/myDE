@@ -26,7 +26,7 @@ impl SymbolIndex {
             let syms = match open(f) {
                 Some(text) if text.len() as u64 <= MAX_BYTES => scan(&text),
                 Some(_) => continue,
-                None => match self.from_disk(f) {
+                None => match self.scan_disk(f) {
                     Some(s) => s,
                     None => continue,
                 },
@@ -40,7 +40,7 @@ impl SymbolIndex {
     }
 
     /// Unreadable, non-UTF-8 and oversized files have no symbols.
-    fn from_disk(&mut self, f: &Path) -> Option<Vec<Symbol>> {
+    fn scan_disk(&mut self, f: &Path) -> Option<Vec<Symbol>> {
         let meta = std::fs::metadata(f).ok()?;
         if !meta.is_file() || meta.len() > MAX_BYTES {
             return None;
