@@ -6,6 +6,32 @@ pub fn safe_rel(rel: &str) -> bool {
     !rel.is_empty() && !rel.contains('\\') && rel.split('/').all(|c| !c.is_empty() && c != "." && c != "..")
 }
 
+/// Files of a notes folder for embedding, sorted: hidden entries are skipped, except the prepared
+/// PDF texts in the top-level `.text/` (Spec 7.6). Symlinks are not followed.
+pub fn collect_dir(dir: &std::path::Path) -> std::io::Result<Vec<(String, Vec<u8>)>> {
+    fn walk(dir: &std::path::Path, rel: &str, out: &mut Vec<(String, Vec<u8>)>) -> std::io::Result<()> {
+        for e in std::fs::read_dir(dir)? {
+            let e = e?;
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') && !(rel.is_empty() && name == ".text") {
+                continue;
+            }
+            let child = if rel.is_empty() { name } else { format!("{rel}/{name}") };
+            let t = e.file_type()?;
+            if t.is_dir() {
+                walk(&e.path(), &child, out)?;
+            } else if t.is_file() && safe_rel(&child) {
+                out.push((child, std::fs::read(e.path())?));
+            }
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    walk(dir, "", &mut out)?;
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(out)
+}
+
 pub fn pack(files: &[(String, Vec<u8>)]) -> Vec<u8> {
     let mut sorted: Vec<&(String, Vec<u8>)> = files.iter().collect();
     sorted.sort_by(|a, b| a.0.cmp(&b.0));
@@ -71,5 +97,22 @@ mod tests {
         let mut extra = good.clone();
         extra.push(0);
         assert!(unpack(&extra).is_err(), "trailing garbage");
+    }
+
+    #[test]
+    fn collect_keeps_prepared_text_and_skips_other_hidden_entries() {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let d = std::env::temp_dir().join(format!("myde-collect-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(d.join(".text/sub")).unwrap();
+        std::fs::create_dir_all(d.join(".git")).unwrap();
+        std::fs::create_dir_all(d.join("sub/.cache")).unwrap();
+        std::fs::write(d.join("a.md"), "A").unwrap();
+        std::fs::write(d.join(".hidden.md"), "x").unwrap();
+        std::fs::write(d.join(".git/config"), "x").unwrap();
+        std::fs::write(d.join("sub/.cache/x"), "x").unwrap();
+        std::fs::write(d.join("sub/s.pdf"), "%PDF").unwrap();
+        std::fs::write(d.join(".text/sub/s.pdf.txt"), "Text").unwrap();
+        let rels: Vec<String> = collect_dir(&d).unwrap().into_iter().map(|(r, _)| r).collect();
+        assert_eq!(rels, [".text/sub/s.pdf.txt", "a.md", "sub/s.pdf"]);
     }
 }
