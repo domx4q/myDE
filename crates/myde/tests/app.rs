@@ -678,3 +678,119 @@ fn diagnostic_message_in_status_bar() {
     term.draw(|f| a.render(f)).unwrap();
     assert!(myde_tui::buffer_lines(term.backend().buffer())[3].contains("use of undeclared identifier"));
 }
+
+fn completion_script() -> Value {
+    json!({
+        "textDocument/completion": {"isIncomplete": false, "items": [
+            {"label": "printf(const char *restrict format, ...)", "filterText": "printf", "insertText": "printf($0)",
+             "insertTextFormat": 2, "kind": 3, "detail": "int", "sortText": "1"},
+            {"label": "print_point", "filterText": "print_point", "insertText": "print_point", "kind": 3, "detail": "void", "sortText": "2"},
+            {"label": "x", "filterText": "x", "insertText": "x", "kind": 5, "detail": "int", "sortText": "3"}]}
+    })
+}
+
+fn lsp_app(name: &str, content: &str, script: Value) -> (PathBuf, PathBuf, App) {
+    let d = tmp(name);
+    fs::write(d.join("a.c"), content).unwrap();
+    let rec = fake_lsp(&d, &script);
+    let mut a = App::new(Options {
+        files: vec![d.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    assert!(pump(&mut a, |a| a.lsp.is_ready()));
+    let end = a.docs[0].doc.rope().len_chars();
+    a.docs[0].doc.set_sels(Selections::caret(end));
+    (d, rec, a)
+}
+
+fn shown(a: &App) -> Vec<String> {
+    a.completion.as_ref().map_or_else(Vec::new, |c| c.shown.iter().map(|&i| c.items[i].label.clone()).collect())
+}
+
+#[test]
+fn typing_opens_filtered_popup_and_enter_accepts() {
+    let (_, _, mut a) = lsp_app("compl", "", completion_script());
+    typ(&mut a, "pr");
+    assert!(pump(&mut a, |a| !shown(a).is_empty()));
+    assert_eq!(shown(&a), vec!["printf(const char *restrict format, ...)", "print_point"]);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), "print_point");
+    assert!(a.completion.is_none());
+}
+
+#[test]
+fn function_snippet_inserts_call_with_caret_inside() {
+    let (_, _, mut a) = lsp_app("compl-fn", "", completion_script());
+    typ(&mut a, "prin");
+    assert!(pump(&mut a, |a| !shown(a).is_empty()));
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), "printf()");
+    assert_eq!(sel(&a), (7, 7));
+}
+
+#[test]
+fn tab_replaces_rest_of_identifier() {
+    let (_, _, mut a) = lsp_app("compl-tab", "fooo", completion_script());
+    a.docs[0].doc.set_sels(Selections::caret(0));
+    typ(&mut a, "x");
+    assert!(pump(&mut a, |a| shown(a) == vec!["x"]));
+    key(&mut a, KeyCode::Tab, M::NONE);
+    assert_eq!(text(&a), "x");
+}
+
+#[test]
+fn enter_accepts_only_when_popup_open() {
+    let (_, _, mut a) = lsp_app("compl-enter", "", completion_script());
+    typ(&mut a, "zz");
+    assert!(pump(&mut a, |a| a.completion.is_none()), "no match closes the popup");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), "zz\n", "no matching items: Enter inserts a newline");
+}
+
+#[test]
+fn typing_space_and_esc_close_popup() {
+    let (_, _, mut a) = lsp_app("compl-close", "", completion_script());
+    typ(&mut a, "pr");
+    assert!(pump(&mut a, |a| !shown(a).is_empty()));
+    ch(&mut a, ' ');
+    assert!(a.completion.is_none());
+    typ(&mut a, "pr");
+    assert!(pump(&mut a, |a| !shown(a).is_empty()));
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(a.completion.is_none());
+    assert_eq!(text(&a), "pr pr");
+}
+
+#[test]
+fn member_access_triggers_completion_but_comments_do_not() {
+    let (_, rec, mut a) = lsp_app("compl-trigger", "", completion_script());
+    typ(&mut a, "// pr");
+    pump(&mut a, |_| false);
+    assert!(!recorded(&rec).contains("textDocument/completion"));
+    key(&mut a, KeyCode::Enter, M::NONE);
+    typ(&mut a, "p.");
+    assert!(pump(&mut a, |_| recorded(&rec).contains("textDocument/completion")));
+}
+
+#[test]
+fn late_completion_uses_current_prefix() {
+    let (_, _, mut a) = lsp_app("compl-late", "", completion_script());
+    a.handle_event(Event::Key(KeyEvent::new(KeyCode::Char('p'), M::NONE)));
+    a.handle_event(Event::Key(KeyEvent::new(KeyCode::Char('r'), M::NONE)));
+    a.handle_event(Event::Key(KeyEvent::new(KeyCode::Char('i'), M::NONE)));
+    a.handle_event(Event::Key(KeyEvent::new(KeyCode::Char('n'), M::NONE)));
+    a.handle_event(Event::Key(KeyEvent::new(KeyCode::Char('t'), M::NONE)));
+    a.handle_event(Event::Key(KeyEvent::new(KeyCode::Char('_'), M::NONE)));
+    assert!(pump(&mut a, |a| a.completion.as_ref().is_some_and(|c| c.waiting.is_none())));
+    assert_eq!(shown(&a), vec!["print_point"]);
+}
+
+#[test]
+fn ctrl_space_without_server_says_so() {
+    let (_, mut a) = file("compl-off", "x");
+    key(&mut a, KeyCode::Char(' '), M::CONTROL);
+    assert!(a.status().unwrap().contains("clangd"));
+}

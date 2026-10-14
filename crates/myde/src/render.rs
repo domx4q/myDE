@@ -6,6 +6,7 @@ use myde_core::text::visual_col;
 use myde_tui::chrome::{self, StatusInfo, TabInfo};
 use myde_tui::editor;
 use myde_tui::overlays::{self, FindBar, ListDialog};
+use myde_tui::popups::{self, LookupRow, kind_char};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
@@ -80,6 +81,15 @@ impl App {
                 );
             }
 
+            if let (Some(c), Some(pos), Overlay::None | Overlay::Find(_)) = (&self.completion, cursor, &self.overlay) {
+                let rows: Vec<LookupRow> = c
+                    .shown
+                    .iter()
+                    .map(|&i| &c.items[i])
+                    .map(|it| LookupRow { kind: kind_char(it.kind), label: &it.label, detail: &it.detail })
+                    .collect();
+                popups::render_lookup(buf, body, pos, &rows, c.selected, &self.theme);
+            }
             if let (Overlay::Find(fs), true) = (&self.overlay, find_h > 0) {
                 let fb = FindBar {
                     query: &fs.query,
