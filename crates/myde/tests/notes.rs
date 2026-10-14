@@ -311,3 +311,57 @@ fn ctrl_f12_lists_headings_and_jumps() {
     key(&mut a, KeyCode::Enter, M::NONE);
     assert_eq!(cursor(&a), 4);
 }
+
+// ---- F4 (Task 6) ----
+
+#[test]
+fn f4_unlocks_a_folder_note_and_back() {
+    let (d, mut a) = reading_app("f4-folder", LESEN);
+    key(&mut a, KeyCode::F(4), M::NONE);
+    let dv = &a.docs[a.active];
+    assert!(dv.reading.is_none() && dv.doc.read_only.is_none(), "editable source");
+    assert_eq!(dv.title(), "Notiz: lesen.md");
+    key(&mut a, KeyCode::Home, M::CONTROL);
+    key(&mut a, KeyCode::Char('x'), M::NONE);
+    assert!(text(&a).starts_with("x# Titel"));
+    key(&mut a, KeyCode::F(4), M::NONE);
+    assert!(a.docs[a.active].reading.is_some(), "back to the reading view");
+    assert!(a.docs[a.active].doc.read_only.is_some());
+    assert!(fs::read_to_string(d.join("config/notes/lesen.md")).unwrap().starts_with("x# Titel"), "saved");
+    let (_, mut b) = notes_app("f4-c");
+    assert!(b.open_note("sub/b.c"));
+    key(&mut b, KeyCode::F(4), M::NONE);
+    assert!(b.docs[b.active].doc.read_only.is_none(), "C notes unlock too");
+    key(&mut b, KeyCode::F(4), M::NONE);
+    assert!(b.docs[b.active].doc.read_only.is_none(), "F4 does not lock a C note again");
+}
+
+#[test]
+fn f4_copies_an_embedded_note_into_the_folder() {
+    let d = tmp("f4-embedded");
+    fs::create_dir_all(d.join("config")).unwrap();
+    fs::write(d.join("config/config.toml"), "[lsp]\ncommand = []\n").unwrap();
+    let mut a = App::new(Options {
+        files: vec![],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    a.set_embedded_notes(vec![("sub/e.md".into(), b"# Eingebettet\n".to_vec())]);
+    assert!(a.open_note("sub/e.md"));
+    key(&mut a, KeyCode::F(4), M::NONE);
+    let copy = d.join("config/notes/sub/e.md");
+    assert_eq!(fs::read_to_string(&copy).unwrap(), "# Eingebettet\n");
+    assert!(a.status().unwrap().contains("kopiert"), "{:?}", a.status());
+    assert!(a.docs[a.active].doc.read_only.is_none());
+    assert_eq!(a.docs[a.active].doc.path, copy);
+}
+
+#[test]
+fn f4_never_writes_outside_the_notes_folder() {
+    let (d, mut a) = notes_app("f4-escape");
+    a.set_embedded_notes(vec![("../boese.md".into(), b"x".to_vec()), ("/abs.md".into(), b"x".to_vec())]);
+    assert!(!a.notes.list.iter().any(|n| n.rel.contains("boese") || n.rel.contains("abs")));
+    assert!(!a.open_note("../boese.md"));
+    assert!(!d.join("config/boese.md").exists());
+}
