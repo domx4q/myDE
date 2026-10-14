@@ -72,6 +72,11 @@ pub enum Pending {
         version: u64,
         pos: usize,
     },
+    /// `textDocument/documentSymbol` for Ctrl+F12, asked in document `version`.
+    Structure {
+        doc: PathBuf,
+        version: u64,
+    },
 }
 
 const STALL: Duration = Duration::from_secs(20);

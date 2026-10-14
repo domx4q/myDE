@@ -162,6 +162,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "GotoAction",
     "SearchEverywhere",
     "RecentFiles",
+    "FileStructurePopup",
 ];
 
 pub fn type_char(app: &mut App, c: char) {
@@ -540,6 +541,10 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         }
         "RecentFiles" => {
             app.open_goto(crate::goto::GotoTab::Recent);
+            true
+        }
+        "FileStructurePopup" => {
+            app.file_structure();
             true
         }
         "Back" => {

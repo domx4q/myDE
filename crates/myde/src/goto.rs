@@ -2,10 +2,13 @@
 //! File Structure and Find Action share one list that is re-ranked on every key.
 
 use crate::app::App;
+use crate::lsp::Pending;
 use crate::overlay::Overlay;
 use myde_core::fuzzy;
 use myde_core::project::{self, MAX_FILES};
 use myde_core::symbols::{SymKind, Symbol};
+use myde_lsp::protocol::{parse_document_symbols, path_to_uri};
+use myde_lsp::serde_json::{Value, json};
 use myde_tui::field::TextField;
 use myde_tui::input;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -188,6 +191,16 @@ fn save_private_atomic(file: &Path, text: &str) -> std::io::Result<()> {
     let tmp = file.with_extension("tmp");
     myde_core::paths::write_private(&tmp, text.as_bytes())?;
     std::fs::rename(&tmp, file)
+}
+
+/// LSP `SymbolKind` → kind letter of the popup.
+fn lsp_kind_char(kind: u32) -> char {
+    match kind {
+        5 | 10 | 11 | 23 | 26 => 'T',
+        6 | 9 | 12 => 'f',
+        22 => 'e',
+        _ => 'v',
+    }
 }
 
 impl App {
@@ -400,6 +413,76 @@ impl App {
             .filter(|p| p.is_file())
             .map(|p| file_item(p.strip_prefix(&self.root).unwrap_or(p), p.clone()))
             .collect()
+    }
+}
+
+impl App {
+    /// `FileStructurePopup` (Ctrl+F12): clangd's outline of the file, without clangd the scanner's.
+    pub fn file_structure(&mut self) {
+        let Some(dv) = self.active_doc() else { return };
+        if crate::lsp::lsp_doc(dv) && self.lsp.is_ready() {
+            let params = json!({"textDocument": {"uri": path_to_uri(&dv.doc.path)}});
+            let pending = Pending::Structure { doc: dv.doc.path.clone(), version: dv.doc.version() };
+            self.lsp.sync(&self.docs);
+            if self.lsp.request("textDocument/documentSymbol", params, pending).is_some() {
+                return;
+            }
+        }
+        let items = self.scanned_structure();
+        self.show_structure(items);
+    }
+
+    /// clangd's answer (`Null` after an error: the scanner instead). Dropped when the user went on.
+    pub(crate) fn on_structure(&mut self, result: Value, doc: PathBuf, version: u64) {
+        let Some(dv) = self.active_doc() else { return };
+        if dv.doc.path != doc || dv.doc.version() != version || !matches!(self.overlay, Overlay::None) {
+            return;
+        }
+        let syms = parse_document_symbols(&result);
+        let items = if syms.is_empty() {
+            self.scanned_structure()
+        } else {
+            syms.into_iter()
+                .map(|s| GotoItem {
+                    kind: lsp_kind_char(s.kind),
+                    name: format!("{}{}", "  ".repeat(s.depth), s.name),
+                    detail: s.detail,
+                    key: String::new(),
+                    target: Target::Place(doc.clone(), s.pos.0 as usize, s.pos.1 as usize),
+                })
+                .collect()
+        };
+        self.show_structure(items);
+    }
+
+    fn scanned_structure(&self) -> Vec<GotoItem> {
+        let Some(dv) = self.active_doc() else { return Vec::new() };
+        myde_core::symbols::scan(&dv.doc.rope().to_string())
+            .into_iter()
+            .map(|s| GotoItem {
+                kind: kind_char(s.kind),
+                detail: format!("Zeile {}", s.line + 1),
+                name: s.name,
+                key: String::new(),
+                target: Target::Place(dv.doc.path.clone(), s.line, s.col),
+            })
+            .collect()
+    }
+
+    /// Shows the outline with the last entry at or before the caret selected.
+    fn show_structure(&mut self, items: Vec<GotoItem>) {
+        let Some(dv) = self.active_doc() else { return };
+        let rope = dv.doc.rope();
+        let head = dv.doc.sels().primary().head;
+        let line = rope.char_to_line(head);
+        let caret = (line, head - rope.line_to_char(line));
+        let mut st = GotoState::new(GotoTab::Structure, items, false);
+        st.selected = st
+            .shown
+            .iter()
+            .rposition(|&i| matches!(&st.items[i].target, Target::Place(_, l, c) if (*l, *c) <= caret))
+            .unwrap_or(0);
+        self.overlay = Overlay::Goto(st);
     }
 }
 
