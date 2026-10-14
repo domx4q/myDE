@@ -4,6 +4,7 @@ pub mod edit;
 pub mod fileio;
 pub mod history;
 pub mod lexer;
+pub mod lines;
 pub mod movement;
 pub mod selection;
 pub mod testutil;
