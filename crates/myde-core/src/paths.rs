@@ -53,9 +53,24 @@ pub fn exe_dir() -> Option<PathBuf> {
     exe.parent().map(Path::to_path_buf)
 }
 
+/// `dir` and its parent belong to this user (or root) and nobody else may write them; a sticky
+/// parent like /tmp is fine, others cannot replace entries there. Folders beside the program
+/// must pass this: planted settings choose the commands myDE runs.
+fn only_mine(dir: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: geteuid has no preconditions.
+    let me = unsafe { libc::geteuid() };
+    let safe = |p: &Path, sticky_ok: bool| {
+        std::fs::metadata(p).is_ok_and(|m| {
+            (m.uid() == me || m.uid() == 0) && (m.mode() & 0o022 == 0 || sticky_ok && m.mode() & 0o1000 != 0)
+        })
+    };
+    safe(dir, false) && dir.parent().is_none_or(|p| safe(p, true))
+}
+
 /// `config/` beside the program: an unpacked release archive brings its own settings (Spec 7.4).
 pub fn bundled_config(exe_dir: Option<&Path>) -> Option<PathBuf> {
-    exe_dir.map(|d| d.join("config")).filter(|c| c.is_dir())
+    exe_dir.map(|d| d.join("config")).filter(|c| c.is_dir() && only_mine(c))
 }
 
 /// Creates `dir` if needed and proves that a file can be written there.
@@ -92,7 +107,7 @@ pub fn pick_state_dir(home: PathBuf, beside: Option<PathBuf>) -> StateDir {
         return StateDir::Home(home);
     }
     match beside {
-        Some(b) if writable(&b) => StateDir::Beside(b),
+        Some(b) if b.parent().is_some_and(only_mine) && writable(&b) => StateDir::Beside(b),
         _ => StateDir::Unwritable(home),
     }
 }
@@ -174,5 +189,23 @@ mod tests {
         assert_eq!(pick_state_dir(home.clone(), Some(locked.join("state"))), StateDir::Unwritable(home.clone()));
         assert_eq!(pick_state_dir(home.clone(), None).path(), home.as_path());
         assert!(!d.join("ok").read_dir().unwrap().any(|_| true), "the probe file is removed");
+    }
+
+    #[test]
+    fn bundled_folders_others_can_write_are_ignored() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmp("shared");
+        std::fs::create_dir(d.join("config")).unwrap();
+        std::fs::set_permissions(d.join("config"), std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert_eq!(bundled_config(Some(&d)), None, "a planted config could run any command");
+        std::fs::set_permissions(d.join("config"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert_eq!(bundled_config(Some(&d)), None, "others could swap the folder");
+        let locked = tmp("shared-locked");
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let home = locked.join("myde");
+        assert_eq!(pick_state_dir(home.clone(), Some(d.join("state"))), StateDir::Unwritable(home));
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(bundled_config(Some(&d)), Some(d.join("config")));
     }
 }
