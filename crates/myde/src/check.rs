@@ -345,6 +345,102 @@ pub fn clangd(cfg: &Config, dir: &Path, limit: Duration) -> Item {
     }
 }
 
+/// What the terminal answered to XTVERSION, the kitty keyboard query and DA1.
+#[derive(Debug, Default, PartialEq)]
+pub struct Replies {
+    pub name: Option<String>,
+    pub kitty_keys: bool,
+    /// DA1 arrived; it is answered last, so nothing else is coming.
+    pub complete: bool,
+}
+
+pub fn parse_replies(bytes: &[u8]) -> Replies {
+    let s = String::from_utf8_lossy(bytes);
+    let mut r = Replies::default();
+    if let Some(start) = s.find("\x1bP>|") {
+        let rest = &s[start + 4..];
+        r.name = rest.find("\x1b\\").map(|end| rest[..end].to_string());
+    }
+    let csi_q: Vec<&str> = s.split("\x1b[?").skip(1).collect();
+    r.kitty_keys = csi_q.iter().any(|t| t.trim_start_matches(|c: char| c.is_ascii_digit()).starts_with('u'));
+    r.complete = csi_q.iter().any(|t| t.trim_start_matches(|c: char| c.is_ascii_digit() || c == ';').starts_with('c'));
+    r
+}
+
+pub fn terminal_item(replies: Option<Replies>, term: Option<String>, colorterm: Option<String>) -> Item {
+    let Some(r) = replies else {
+        return Item::warn("Terminal", "nicht geprüft (kein Terminal)", "");
+    };
+    let term = term.unwrap_or_else(|| "?".into());
+    let name = match (&r.name, r.complete) {
+        (Some(n), _) => n.clone(),
+        (None, true) => "unbekannt".into(),
+        (None, false) => "antwortet nicht".into(),
+    };
+    let mut effects = Vec::new();
+    if !r.kitty_keys {
+        effects.push("Ctrl+Shift-Tasten und doppeltes Shift fehlen");
+    }
+    if !matches!(colorterm.as_deref(), Some("truecolor" | "24bit")) {
+        effects.push("Farben vereinfacht");
+    }
+    let result = format!("{name}, TERM={term}");
+    if effects.is_empty() { Item::ok("Terminal", result) } else { Item::warn("Terminal", result, effects.join("; ")) }
+}
+
+/// Raw mode on the terminal; restored when dropped, also on early return.
+struct RawTty {
+    fd: std::os::fd::RawFd,
+    saved: libc::termios,
+}
+
+impl Drop for RawTty {
+    fn drop(&mut self) {
+        // SAFETY: fd is the open /dev/tty, saved came from tcgetattr on it.
+        unsafe { libc::tcsetattr(self.fd, libc::TCSANOW, &self.saved) };
+    }
+}
+
+/// Asks the controlling terminal (also when stdout is a pipe); None without one.
+fn query_tty() -> Option<Replies> {
+    use std::io::{Read, Write};
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut tty =
+        std::fs::OpenOptions::new().read(true).write(true).custom_flags(libc::O_NOCTTY).open("/dev/tty").ok()?;
+    let fd = tty.as_raw_fd();
+    // SAFETY: plain termios calls on an open descriptor with valid pointers.
+    let _raw = unsafe {
+        let mut saved: libc::termios = std::mem::zeroed();
+        if libc::tcgetattr(fd, &mut saved) != 0 {
+            return None;
+        }
+        let mut raw = saved;
+        libc::cfmakeraw(&mut raw);
+        libc::tcsetattr(fd, libc::TCSANOW, &raw);
+        RawTty { fd, saved }
+    };
+    tty.write_all(b"\x1b[>q\x1b[?u\x1b[c").ok()?;
+    let end = Instant::now() + Duration::from_secs(1);
+    let mut got = Vec::new();
+    while let Some(left) = end.checked_duration_since(Instant::now()) {
+        let mut p = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+        // SAFETY: one valid pollfd.
+        if unsafe { libc::poll(&mut p, 1, left.as_millis().max(1) as i32) } <= 0 {
+            break;
+        }
+        let mut buf = [0u8; 256];
+        match tty.read(&mut buf) {
+            Ok(n) if n > 0 => got.extend_from_slice(&buf[..n]),
+            _ => break,
+        }
+        if parse_replies(&got).complete {
+            break;
+        }
+    }
+    Some(parse_replies(&got))
+}
+
 pub fn run_all(cfg: &Config, config_dir: &Path, dir: &Path) -> Vec<Item> {
     let mut items = vec![gcc(cfg, dir)];
     if items[0].level == Level::Ok {
@@ -356,7 +452,7 @@ pub fn run_all(cfg: &Config, config_dir: &Path, dir: &Path) -> Vec<Item> {
     items.push(version("make", "make", "Makefile-Projekte lassen sich nicht bauen (apt: make)", dir));
     items.push(version("cmake", "cmake", "CMake-Projekte lassen sich nicht bauen (apt: cmake)", dir));
     items.push(version("kitty", "kitty", "myDE läuft im vorhandenen Terminal; manche Tasten fehlen (apt: kitty)", dir));
-    items.push(Item::warn("Terminal", "nicht geprüft (kein Terminal)", ""));
+    items.push(terminal_item(query_tty(), std::env::var("TERM").ok(), std::env::var("COLORTERM").ok()));
     items.push(utf8());
     items.push(backups());
     items.push(settings(config_dir));
@@ -476,5 +572,35 @@ mod tests {
         let item = clangd(&Config::default(), &d, CLANGD_LIMIT);
         assert_eq!(item.level, Level::Ok, "{item:?}");
         assert!(item.result.contains("clangd"), "{item:?}");
+    }
+
+    #[test]
+    fn replies_from_kitty_and_from_a_plain_terminal() {
+        let kitty = parse_replies(b"\x1bP>|kitty(0.42.1)\x1b\\\x1b[?0u\x1b[?62;c");
+        assert_eq!(kitty, Replies { name: Some("kitty(0.42.1)".into()), kitty_keys: true, complete: true });
+        let vte = parse_replies(b"\x1b[?65;1;9c");
+        assert_eq!(vte, Replies { name: None, kitty_keys: false, complete: true });
+    }
+
+    #[test]
+    fn incomplete_replies_are_not_complete() {
+        assert!(!parse_replies(b"\x1bP>|xterm(390)\x1b\\").complete);
+        assert!(!parse_replies(b"").complete);
+    }
+
+    #[test]
+    fn terminal_item_texts() {
+        let s = |v: &str| Some(v.to_string());
+        let full = Replies { name: s("kitty(0.42.1)"), kitty_keys: true, complete: true };
+        let item = terminal_item(Some(full), s("xterm-kitty"), s("truecolor"));
+        assert_eq!((item.level, item.result.as_str()), (Level::Ok, "kitty(0.42.1), TERM=xterm-kitty"));
+        let plain = Replies { name: None, kitty_keys: false, complete: true };
+        let item = terminal_item(Some(plain), s("xterm-256color"), None);
+        assert_eq!(item.level, Level::Warn);
+        assert_eq!(item.result, "unbekannt, TERM=xterm-256color");
+        assert_eq!(item.effect, "Ctrl+Shift-Tasten und doppeltes Shift fehlen; Farben vereinfacht");
+        let silent = terminal_item(Some(Replies::default()), None, s("24bit"));
+        assert_eq!(silent.result, "antwortet nicht, TERM=?");
+        assert_eq!(terminal_item(None, None, None).result, "nicht geprüft (kein Terminal)");
     }
 }
