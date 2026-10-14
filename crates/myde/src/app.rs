@@ -34,6 +34,8 @@ pub(crate) struct Layout {
     pub tab_hits: Vec<(u16, u16, usize)>,
     /// Hit rows of the search popup and the index shown in its first row.
     pub goto_rows: Option<(Rect, usize)>,
+    /// Hit rows of Find in Path and the index shown in its first row.
+    pub find_rows: Option<(Rect, usize)>,
     /// Problems panel (mouse wheel under the pointer).
     pub problems: Rect,
     /// Project tree panel.
@@ -45,6 +47,8 @@ pub(crate) struct Mouse {
     pub last_click: Option<(Instant, u16, u16)>,
     pub clicks: u8,
     pub drag_anchor: Option<usize>,
+    /// Last click on a Find in Path row (double click opens it).
+    pub last_find_click: Option<(Instant, usize)>,
 }
 
 pub struct App {
@@ -58,6 +62,7 @@ pub struct App {
     pub overlay: Overlay,
     pub clipboard: Clipboard,
     pub last_query: Query,
+    pub last_path_query: Query,
     pub hint: Option<String>,
     pub crash_log: PathBuf,
     /// Project root (Spec 4.1): search and file lists start here.
@@ -145,6 +150,7 @@ impl App {
             overlay: Overlay::None,
             clipboard: Clipboard::new(opts.system_clipboard),
             last_query: Query::default(),
+            last_path_query: Query::default(),
             hint: None,
             crash_log: opts.state_dir.join("crash.log"),
             mru: Vec::new(),
@@ -448,6 +454,7 @@ impl App {
             self.check_external();
         }
         self.tick_tree(now);
+        self.poll_find_path(now);
     }
 
     fn check_external(&mut self) {

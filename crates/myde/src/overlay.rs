@@ -55,6 +55,7 @@ pub enum Overlay {
     Goto(crate::goto::GotoState),
     FileOp(FileOpState),
     Confirm(ConfirmState),
+    FindPath(FindPathState),
 }
 
 pub enum PickKind {
@@ -117,4 +118,25 @@ pub enum ConfirmKind {
 pub struct ConfirmState {
     pub text: String,
     pub kind: ConfirmKind,
+}
+
+pub struct FindPathState {
+    pub query: TextField,
+    pub replace: Option<TextField>,
+    pub focus_replace: bool,
+    pub opts: Query,
+    /// Folder (relative to the root) the search is limited to.
+    pub scope: Option<PathBuf>,
+    pub error: Option<String>,
+    pub hits: Vec<myde_core::pathsearch::Hit>,
+    pub selected: usize,
+    pub more: bool,
+    pub done: bool,
+    pub running: Option<crate::findpath::Running>,
+    /// The field changed: search again at this time (debounce).
+    pub due: Option<std::time::Instant>,
+    pub first: usize,
+    /// (0-based line, text) around the selected hit.
+    pub preview: Vec<(usize, String)>,
+    pub preview_for: Option<(PathBuf, usize)>,
 }

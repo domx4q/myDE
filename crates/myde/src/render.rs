@@ -6,6 +6,7 @@ use crate::overlay::{FileOpKind, Overlay};
 use myde_core::text::visual_col;
 use myde_tui::chrome::{self, StatusInfo, TabInfo};
 use myde_tui::editor;
+use myde_tui::findpath::{FindPathView, PathRow, PreviewKind, PreviewLine, render_find_path};
 use myde_tui::goto::{GotoView, render_goto};
 use myde_tui::overlays::{self, FindBar, ListDialog};
 use myde_tui::popups::{self, LookupRow, kind_char};
@@ -38,8 +39,10 @@ impl App {
         if area.height < 3 || area.width < 10 {
             return;
         }
+        self.update_find_preview();
         let mut cursor = None;
         let mut goto_rows = None;
+        let mut find_rows = None;
         {
             let buf = f.buffer_mut();
             let tw = if self.tree.open && area.width >= 20 { 30.min(area.width / 3) } else { 0 };
@@ -315,10 +318,78 @@ impl App {
                     overlays::render_message(buf, area, "Bitte bestätigen", &c.text, &self.theme);
                     cursor = None;
                 }
+                Overlay::FindPath(st) => {
+                    let places: Vec<String> = st
+                        .hits
+                        .iter()
+                        .map(|h| {
+                            format!("{}:{}", h.path.strip_prefix(&self.root).unwrap_or(&h.path).display(), h.line + 1)
+                        })
+                        .collect();
+                    let rows: Vec<PathRow> = st
+                        .hits
+                        .iter()
+                        .zip(&places)
+                        .map(|(h, p)| {
+                            let indent = h.text.chars().take_while(|c| c.is_whitespace()).count();
+                            PathRow {
+                                text: &h.text[h.text.char_indices().nth(indent).map_or(h.text.len(), |x| x.0)..],
+                                hl: (h.col.saturating_sub(indent), h.col.saturating_sub(indent) + h.len),
+                                place: p,
+                            }
+                        })
+                        .collect();
+                    let lang = st.hits.get(st.selected).map_or(myde_core::Lang::from_path(Path::new("x.txt")), |h| {
+                        myde_core::Lang::from_path(&h.path)
+                    });
+                    let preview: Vec<PreviewLine> = st
+                        .preview
+                        .iter()
+                        .map(|(n, t)| {
+                            let hit = st.hits.get(st.selected).filter(|h| h.line == *n);
+                            PreviewLine {
+                                number: n + 1,
+                                text: t,
+                                spans: myde_core::lexer::lex_line(lang, t, Default::default()).0,
+                                hl: hit.map(|h| (h.col, h.col + h.len)),
+                                kind: if hit.is_some() { PreviewKind::Hit } else { PreviewKind::Context },
+                            }
+                        })
+                        .collect();
+                    let count = if st.more { "2000+".to_string() } else { st.hits.len().to_string() };
+                    let footer = format!(
+                        " {count} Treffer{} · ↑↓ wählen · Enter öffnen · Alt+C/W/X Optionen · Esc schließen",
+                        if st.done { "" } else { " …" }
+                    );
+                    let scope = st.scope.as_ref().map(|s| format!("In: {}/", s.display())).unwrap_or_default();
+                    let v = FindPathView {
+                        replace_mode: st.replace.is_some(),
+                        scope: &scope,
+                        query: &st.query,
+                        replace: st.replace.as_ref(),
+                        focus_replace: st.focus_replace,
+                        case_sensitive: st.opts.case_sensitive,
+                        whole_words: st.opts.whole_words,
+                        regex: st.opts.regex,
+                        error: st.error.as_deref(),
+                        rows: &rows,
+                        selected: st.selected,
+                        first: st.first,
+                        preview: &preview,
+                        footer: &footer,
+                    };
+                    let hits = render_find_path(buf, area, &v, &self.theme);
+                    cursor = Some(hits.cursor);
+                    find_rows = Some((hits.rows, hits.first));
+                }
                 Overlay::None | Overlay::Find(_) => {}
             }
         }
         self.layout.goto_rows = goto_rows;
+        self.layout.find_rows = find_rows;
+        if let (Overlay::FindPath(st), Some((_, first))) = (&mut self.overlay, find_rows) {
+            st.first = first;
+        }
         if let Some((x, y)) = cursor {
             f.set_cursor_position((x, y));
         }

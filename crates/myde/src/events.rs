@@ -69,6 +69,7 @@ impl App {
                     actions::edit_op(self, |d, _| Some(edit::insert_text(d, &text)));
                 }
                 Overlay::Find(_) => self.paste_into_find(&text),
+                Overlay::FindPath(_) => self.paste_into_find_path(&text),
                 Overlay::FileOp(ref mut st) => {
                     for c in text.lines().next().unwrap_or("").chars() {
                         st.field.apply(myde_tui::field::FieldKey::Char(c));
@@ -160,6 +161,7 @@ impl App {
             Overlay::Goto(_) => self.goto_popup_key(k),
             Overlay::FileOp(_) => self.fileop_key(k),
             Overlay::Confirm(_) => self.confirm_key(k),
+            Overlay::FindPath(_) => self.find_path_key(k),
             Overlay::ExternalChange(i) => {
                 match k.code {
                     KeyCode::Char('r' | 'R') => {
@@ -231,6 +233,21 @@ impl App {
                 && rows.contains(Position::new(m.column, m.row))
             {
                 self.goto_click(first + (m.row - rows.y) as usize);
+            }
+            return;
+        }
+        if matches!(self.overlay, Overlay::FindPath(_)) {
+            if let (MouseEventKind::Down(MouseButton::Left), Some((rows, first))) = (m.kind, self.layout.find_rows)
+                && rows.contains(Position::new(x, y))
+            {
+                let i = first + (y - rows.y) as usize;
+                let now = Instant::now();
+                let double = self
+                    .mouse
+                    .last_find_click
+                    .is_some_and(|(t, j)| j == i && now.duration_since(t) <= Duration::from_millis(400));
+                self.mouse.last_find_click = Some((now, i));
+                self.find_path_click(i, double);
             }
             return;
         }
@@ -327,6 +344,7 @@ impl App {
             Overlay::Pick(p) => Some((p.selected, p.rows.len())),
             Overlay::Recovery(r) => Some((r.selected, r.items.len())),
             Overlay::History(h) => Some((h.selected, h.entries.len())),
+            Overlay::FindPath(st) => Some((st.selected, st.hits.len())),
             _ => None,
         }
     }

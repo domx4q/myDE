@@ -2890,3 +2890,95 @@ fn copy_paths_in_editor_and_tree() {
     ctrl_shift(&mut a, 'c');
     assert_eq!(a.clipboard.get().0, d.join("src").display().to_string());
 }
+
+// ---- M3b: find in path ----
+
+fn wait_find(a: &mut App) {
+    let t0 = Instant::now();
+    loop {
+        a.tick(Instant::now() + Duration::from_secs(1));
+        if let Overlay::FindPath(st) = &a.overlay
+            && st.done
+            && st.due.is_none()
+        {
+            return;
+        }
+        assert!(t0.elapsed() < Duration::from_secs(10), "search did not finish");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn find_hits(a: &App) -> Vec<String> {
+    match &a.overlay {
+        Overlay::FindPath(st) => st
+            .hits
+            .iter()
+            .map(|h| format!("{}:{}", h.path.file_name().unwrap().to_string_lossy(), h.line + 1))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+#[test]
+fn find_in_path_searches_live_skips_ignored_and_opens_the_hit() {
+    let (d, mut a) = project("fip");
+    fs::write(d.join("src/free_my_cache.c"), "void free_my_cache(void) {}\nint main_count;\n").unwrap();
+    fs::write(d.join("debug.log"), "main\n").unwrap();
+    fs::write(d.join("build/x.c"), "main\n").unwrap();
+    ctrl_shift(&mut a, 'f');
+    assert!(matches!(&a.overlay, Overlay::FindPath(st) if st.query.text.is_empty()), "nothing to prefill");
+    typ(&mut a, "main");
+    wait_find(&mut a);
+    assert_eq!(find_hits(&a), vec!["main.c:1", "free_my_cache.c:2"]);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(matches!(a.overlay, Overlay::None));
+    assert_eq!(a.docs[a.active].doc.path, d.join("src/free_my_cache.c"));
+    let p = a.docs[a.active].doc.sels().primary();
+    let line_start = a.docs[a.active].doc.rope().line_to_char(1);
+    assert_eq!((p.from(), p.to()), (line_start + 4, line_start + 8), "match selected");
+    ctrl_alt(&mut a, KeyCode::Left);
+    assert_eq!(a.docs[a.active].doc.path, d.join("main.c"), "Back returns");
+}
+
+fn ctrl_alt(a: &mut App, code: KeyCode) {
+    key(a, code, M::CONTROL | M::ALT);
+}
+
+#[test]
+fn find_in_path_uses_unsaved_text_selection_and_tree_scope() {
+    let (d, mut a) = project("fip-scope");
+    insert(&mut a, "// cache_me\n");
+    a.docs[0].doc.set_sels(Selections::single(myde_core::Selection::new(3, 11)));
+    ctrl_shift(&mut a, 'f');
+    wait_find(&mut a);
+    assert_eq!(find_hits(&a), vec!["main.c:1"], "unsaved buffer searched; selection prefilled");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    alt(&mut a, '1');
+    select_tree(&mut a, "src/free_my_cache.c");
+    ctrl_shift(&mut a, 'f');
+    typ(&mut a, "void");
+    wait_find(&mut a);
+    let Overlay::FindPath(st) = &a.overlay else { panic!() };
+    assert_eq!(st.scope.as_deref(), Some(Path::new("src")));
+    assert!(st.hits.iter().all(|h| h.path.starts_with(d.join("src"))));
+}
+
+#[test]
+fn find_in_path_options_regex_errors_and_restart() {
+    let (_, mut a) = project("fip-opts");
+    ctrl_shift(&mut a, 'f');
+    typ(&mut a, "MAIN");
+    wait_find(&mut a);
+    assert_eq!(find_hits(&a).len(), 1, "case-insensitive by default");
+    alt(&mut a, 'c');
+    wait_find(&mut a);
+    assert!(find_hits(&a).is_empty());
+    alt(&mut a, 'c');
+    alt(&mut a, 'x');
+    key(&mut a, KeyCode::Backspace, M::NONE);
+    typ(&mut a, "N(");
+    a.tick(Instant::now() + Duration::from_secs(1));
+    let Overlay::FindPath(st) = &a.overlay else { panic!() };
+    assert!(st.error.is_some());
+}
