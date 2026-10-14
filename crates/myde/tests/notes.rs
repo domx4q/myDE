@@ -153,3 +153,121 @@ fn empty_notes_window_explains_where_notes_go() {
     let lines = screen(&mut a, 120, 10);
     assert!(lines.iter().any(|l| l.contains("Keine Notizen")), "{lines:#?}");
 }
+
+// ---- reading view (Task 4) ----
+
+use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+
+const LESEN: &str =
+    "# Titel\n\nEin Absatz mit **fett**.\n\n- eins\n- zwei\n\n```c\nint x = 1;\nint y = 2;\n```\n\nEnde.\n";
+
+fn reading_app(name: &str, md: &str) -> (PathBuf, App) {
+    let (d, mut a) = notes_app(name);
+    fs::write(d.join("config/notes/lesen.md"), md).unwrap();
+    assert!(a.open_note("lesen.md"));
+    screen(&mut a, 100, 20);
+    (d, a)
+}
+
+fn cursor(a: &App) -> usize {
+    a.docs[a.active].reading.as_ref().expect("reading view").cursor
+}
+
+fn mouse(a: &mut App, kind: MouseEventKind, x: u16, y: u16) {
+    a.handle_event(Event::Mouse(MouseEvent { kind, column: x, row: y, modifiers: M::NONE }));
+    a.after_event();
+}
+
+#[test]
+fn md_note_opens_in_the_reading_view() {
+    let (_, mut a) = reading_app("read-open", LESEN);
+    let lines = screen(&mut a, 100, 20);
+    assert!(a.docs[a.active].reading.is_some());
+    assert!(lines.iter().any(|l| l.trim_end() == "Titel"), "{lines:#?}");
+    assert!(!lines.iter().any(|l| l.contains("# Titel")), "{lines:#?}");
+    assert!(lines.iter().any(|l| l.starts_with("• eins")), "{lines:#?}");
+    assert!(lines.iter().any(|l| l.starts_with(" int x = 1;")), "{lines:#?}");
+    assert_eq!(a.docs[a.active].title(), "Notiz: lesen.md");
+}
+
+#[test]
+fn reading_keys_move_select_and_copy() {
+    let (_, mut a) = reading_app("read-keys", LESEN);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Down, M::NONE);
+    assert_eq!(cursor(&a), 2);
+    key(&mut a, KeyCode::Home, M::CONTROL);
+    assert_eq!(cursor(&a), 0);
+    key(&mut a, KeyCode::Down, M::SHIFT);
+    key(&mut a, KeyCode::Down, M::SHIFT);
+    key(&mut a, KeyCode::Char('c'), M::CONTROL);
+    assert_eq!(a.clipboard.get().0, "Titel\n\nEin Absatz mit fett.");
+    key(&mut a, KeyCode::End, M::CONTROL);
+    assert_eq!(cursor(&a), 10);
+    key(&mut a, KeyCode::Esc, M::NONE);
+    key(&mut a, KeyCode::Char('c'), M::CONTROL);
+    assert_eq!(a.clipboard.get().0, "Ende.", "no selection: the current line");
+}
+
+#[test]
+fn ctrl_c_in_a_code_block_copies_the_whole_block() {
+    let (_, mut a) = reading_app("read-block", LESEN);
+    for _ in 0..8 {
+        key(&mut a, KeyCode::Down, M::NONE);
+    }
+    key(&mut a, KeyCode::Char('c'), M::CONTROL);
+    assert_eq!(a.clipboard.get().0, "int x = 1;\nint y = 2;");
+    assert_eq!(a.status(), Some("Codeblock kopiert (2 Zeilen)"));
+}
+
+#[test]
+fn reading_view_ignores_edits() {
+    let (d, mut a) = reading_app("read-edit", LESEN);
+    a.clipboard.set("eingefügt".into(), false);
+    for (code, mods) in [
+        (KeyCode::Char('x'), M::NONE),
+        (KeyCode::Char('v'), M::CONTROL),
+        (KeyCode::Char('z'), M::CONTROL),
+        (KeyCode::Char('x'), M::CONTROL),
+        (KeyCode::Enter, M::NONE),
+        (KeyCode::Backspace, M::NONE),
+    ] {
+        key(&mut a, code, mods);
+        assert!(a.status().is_some_and(|s| s.contains("F4 zum Bearbeiten")), "{code:?}: {:?}", a.status());
+    }
+    a.handle_event(Event::Paste("drin".into()));
+    assert_eq!(text(&a), LESEN);
+    assert_eq!(fs::read_to_string(d.join("config/notes/lesen.md")).unwrap(), LESEN);
+}
+
+#[test]
+fn reading_view_rewraps_on_resize() {
+    let long = format!("{}\n", "Wort ".repeat(60));
+    let (_, mut a) = reading_app("read-wrap", &long);
+    screen(&mut a, 100, 20);
+    let wide = a.docs[a.active].reading.as_ref().unwrap().out.lines.len();
+    screen(&mut a, 40, 20);
+    let narrow = a.docs[a.active].reading.as_ref().unwrap().out.lines.len();
+    assert!(narrow > wide, "{wide} → {narrow}");
+}
+
+#[test]
+fn reading_mouse_click_drag_and_wheel() {
+    let (_, mut a) = reading_app("read-mouse", LESEN);
+    let ed = a.layout_editor();
+    mouse(&mut a, MouseEventKind::Down(MouseButton::Left), ed.x + 2, ed.y + 10);
+    mouse(&mut a, MouseEventKind::Up(MouseButton::Left), ed.x + 2, ed.y + 10);
+    assert_eq!(cursor(&a), 10);
+    assert!(a.docs[a.active].reading.as_ref().unwrap().anchor.is_none(), "a click selects nothing");
+    mouse(&mut a, MouseEventKind::Down(MouseButton::Left), ed.x + 2, ed.y + 2);
+    mouse(&mut a, MouseEventKind::Drag(MouseButton::Left), ed.x + 2, ed.y + 4);
+    key(&mut a, KeyCode::Char('c'), M::CONTROL);
+    assert_eq!(a.clipboard.get().0, "Ein Absatz mit fett.\n\n• eins".replace("• ", ""));
+    let many: String = (0..40).map(|i| format!("Zeile {i}\n\n")).collect();
+    let (_, mut b) = reading_app("read-wheel", &many);
+    let ed = b.layout_editor();
+    mouse(&mut b, MouseEventKind::ScrollDown, ed.x + 2, ed.y + 2);
+    let r = b.docs[b.active].reading.as_ref().unwrap();
+    assert_eq!(r.top, 3);
+    assert!(r.cursor >= r.top, "the cursor stays visible");
+}

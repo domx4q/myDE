@@ -81,7 +81,30 @@ impl App {
             self.layout.editor = body;
 
             let mut position = None;
-            if let Some(dv) = self.docs.get_mut(self.active) {
+            let editor_focused = !(self.tree.focused
+                || self.notes.focused
+                || self.term.focused
+                || self.run.focused
+                || self.problems.as_ref().is_some_and(|p| p.focused));
+            if let Some(dv) = self.docs.get_mut(self.active)
+                && let Some(r) = &mut dv.reading
+            {
+                r.sync(&dv.doc, body.width as usize);
+                r.height = body.height as usize;
+                let v = myde_tui::reading::ReadingView {
+                    lines: &r.out.lines,
+                    cursor: r.cursor,
+                    sel: r.sel(),
+                    top: r.top,
+                    hits: &[],
+                    current: None,
+                    focused: editor_focused,
+                };
+                r.top = myde_tui::reading::render_reading(buf, body, &v, &self.theme);
+                self.layout.gutter = 0;
+                cursor = None;
+                position = Some((r.cursor + 1, 1, dv.doc.line_ending.label(), true));
+            } else if let Some(dv) = self.docs.get_mut(self.active) {
                 let brace = dv.brace_match();
                 let (matches, current) = match &self.overlay {
                     Overlay::Find(fs) => (fs.matches.as_slice(), fs.current),

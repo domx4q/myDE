@@ -18,6 +18,7 @@ pub mod lsp;
 pub mod notes;
 pub mod overlay;
 pub mod problems;
+pub mod reading;
 pub mod refactor;
 pub mod render;
 pub mod run;

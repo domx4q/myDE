@@ -106,6 +106,11 @@ fn displayable(bytes: &[u8]) -> Option<String> {
     (!text.contains('\0')).then_some(text)
 }
 
+pub fn is_markdown(rel: &str) -> bool {
+    let lower = rel.to_lowercase();
+    lower.ends_with(".md") || lower.ends_with(".markdown")
+}
+
 impl App {
     pub fn notes_focused(&self) -> bool {
         self.notes.open && self.notes.focused
@@ -169,6 +174,9 @@ impl App {
         let mut dv = DocView::new(doc);
         dv.doc.read_only = Some(NOTE_RO.to_string());
         dv.note = Some(NoteLock::Locked);
+        if is_markdown(rel) {
+            dv.reading = Some(crate::reading::Reading::new());
+        }
         self.docs.push(dv);
         self.activate(self.docs.len() - 1);
         true

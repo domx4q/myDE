@@ -56,6 +56,10 @@ impl App {
         self.tree.open && self.tree.focused
     }
 
+    pub fn layout_editor(&self) -> Rect {
+        self.layout.editor
+    }
+
     pub fn layout_tree(&self) -> Rect {
         self.layout.tree
     }
