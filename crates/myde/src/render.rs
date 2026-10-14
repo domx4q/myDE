@@ -342,25 +342,49 @@ impl App {
                     let lang = st.hits.get(st.selected).map_or(myde_core::Lang::from_path(Path::new("x.txt")), |h| {
                         myde_core::Lang::from_path(&h.path)
                     });
-                    let preview: Vec<PreviewLine> = st
-                        .preview
-                        .iter()
-                        .map(|(n, t)| {
-                            let hit = st.hits.get(st.selected).filter(|h| h.line == *n);
-                            PreviewLine {
-                                number: n + 1,
-                                text: t,
-                                spans: myde_core::lexer::lex_line(lang, t, Default::default()).0,
-                                hl: hit.map(|h| (h.col, h.col + h.len)),
-                                kind: if hit.is_some() { PreviewKind::Hit } else { PreviewKind::Context },
+                    let re = st.replace.as_ref().and_then(|_| st.opts.compile().ok().flatten());
+                    let repl = st.replace.as_ref().map_or("", |f| f.text.as_str());
+                    let mut preview: Vec<PreviewLine> = Vec::new();
+                    let mut replaced = String::new();
+                    for (n, t) in &st.preview {
+                        let hit = st.hits.get(st.selected).filter(|h| h.line == *n);
+                        let spans = myde_core::lexer::lex_line(lang, t, Default::default()).0;
+                        let kind = match (hit, &re) {
+                            (Some(h), Some(re)) => {
+                                replaced = myde_core::pathsearch::replaced_line(h, re, repl, st.opts.regex);
+                                PreviewKind::Old
                             }
-                        })
-                        .collect();
+                            (Some(_), None) => PreviewKind::Hit,
+                            _ => PreviewKind::Context,
+                        };
+                        preview.push(PreviewLine {
+                            number: n + 1,
+                            text: t,
+                            spans,
+                            hl: hit.map(|h| (h.col, h.col + h.len)),
+                            kind,
+                        });
+                    }
+                    if let Some(i) = preview.iter().position(|l| l.kind == PreviewKind::Old) {
+                        let number = preview[i].number;
+                        preview.insert(
+                            i + 1,
+                            PreviewLine {
+                                number,
+                                text: &replaced,
+                                spans: myde_core::lexer::lex_line(lang, &replaced, Default::default()).0,
+                                hl: None,
+                                kind: PreviewKind::New,
+                            },
+                        );
+                    }
                     let count = if st.more { "2000+".to_string() } else { st.hits.len().to_string() };
-                    let footer = format!(
-                        " {count} Treffer{} · ↑↓ wählen · Enter öffnen · Alt+C/W/X Optionen · Esc schließen",
-                        if st.done { "" } else { " …" }
-                    );
+                    let keys = if st.replace.is_some() {
+                        "Tab Feld · Enter ersetzen · Ctrl+Alt+Enter alle ersetzen · Alt+C/W/X Optionen · Esc schließen"
+                    } else {
+                        "↑↓ wählen · Enter öffnen · Alt+C/W/X Optionen · Esc schließen"
+                    };
+                    let footer = format!(" {count} Treffer{} · {keys}", if st.done { "" } else { " …" });
                     let scope = st.scope.as_ref().map(|s| format!("In: {}/", s.display())).unwrap_or_default();
                     let v = FindPathView {
                         replace_mode: st.replace.is_some(),

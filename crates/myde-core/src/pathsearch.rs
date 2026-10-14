@@ -83,6 +83,13 @@ pub fn replacement_edit(doc: &Document, hits: &[Hit], re: &Regex, repl: &str, re
     (Some(Edit::new(tx, sels)), skipped)
 }
 
+/// The hit's line after replacing this hit.
+pub fn replaced_line(h: &Hit, re: &Regex, repl: &str, regex: bool) -> String {
+    let before: String = h.text.chars().take(h.col).collect();
+    let after: String = h.text.chars().skip(h.col + h.len).collect();
+    format!("{before}{}{after}", expand(re, &h.matched, repl, regex))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -124,5 +131,12 @@ mod tests {
         let mut doc = doc;
         doc.apply(e.unwrap()).unwrap();
         assert_eq!(doc.rope().to_string(), "f<oo>\n");
+    }
+
+    #[test]
+    fn replaced_line_preview() {
+        let r = re("count");
+        let h = &search_text(Path::new("a"), "int count = 1;\n", &r, 1)[0];
+        assert_eq!(replaced_line(h, &r, "total", false), "int total = 1;");
     }
 }

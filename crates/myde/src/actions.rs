@@ -171,6 +171,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "Move",
     "CopyPaths",
     "FindInPath",
+    "ReplaceInPath",
 ];
 
 pub fn type_char(app: &mut App, c: char) {
@@ -615,8 +616,8 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
             app.toggle_tree();
             true
         }
-        "FindInPath" => {
-            app.open_find_path(false);
+        "FindInPath" | "ReplaceInPath" => {
+            app.open_find_path(id == "ReplaceInPath");
             true
         }
         "CopyPaths" => {

@@ -113,6 +113,8 @@ pub struct FileOpState {
 pub enum ConfirmKind {
     Trash(PathBuf),
     Delete(PathBuf),
+    /// Replace in Path: the popup comes back on Esc.
+    ReplaceAll(Box<FindPathState>),
 }
 
 pub struct ConfirmState {

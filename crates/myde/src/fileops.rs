@@ -295,7 +295,13 @@ impl App {
                     self.confirmed(c.kind);
                 }
             }
-            KeyCode::Esc => self.overlay = Overlay::None,
+            KeyCode::Esc => {
+                if let Overlay::Confirm(c) = std::mem::replace(&mut self.overlay, Overlay::None)
+                    && let ConfirmKind::ReplaceAll(st) = c.kind
+                {
+                    self.overlay = Overlay::FindPath(*st);
+                }
+            }
             _ => {}
         }
         true
@@ -303,6 +309,7 @@ impl App {
 
     fn confirmed(&mut self, kind: ConfirmKind) {
         match kind {
+            ConfirmKind::ReplaceAll(st) => self.replace_all_confirmed(*st),
             ConfirmKind::Trash(p) => {
                 if !self.save_under(&p) {
                     return self.set_error("Offene Dateien konnten nicht gespeichert werden – nichts gelöscht");

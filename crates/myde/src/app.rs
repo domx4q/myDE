@@ -223,6 +223,24 @@ impl App {
         }
     }
 
+    /// Loads `path` as a tab without switching to it (Replace in Path); returns its index.
+    pub fn open_background(&mut self, path: &Path) -> Option<usize> {
+        if let Some(i) = self.docs.iter().position(|d| d.doc.path == path) {
+            return Some(i);
+        }
+        match fileio::load(path) {
+            Ok(l) => {
+                self.docs.push(DocView::new(Document::from_loaded(path.to_path_buf(), l)));
+                self.lsp.ensure_started(&self.docs);
+                Some(self.docs.len() - 1)
+            }
+            Err(e) => {
+                self.set_error(format!("{}: {e}", path.display()));
+                None
+            }
+        }
+    }
+
     pub fn activate(&mut self, i: usize) {
         if i >= self.docs.len() {
             return;
