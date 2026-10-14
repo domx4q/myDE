@@ -65,6 +65,7 @@ pub struct App {
     pub(crate) mouse: Mouse,
     pub lsp: Lsp,
     pub completion: Option<crate::completion::CompletionState>,
+    pub signature: Option<crate::completion::SignatureState>,
 }
 
 pub fn now_ms() -> u64 {
@@ -121,6 +122,7 @@ impl App {
             history,
             lsp,
             completion: None,
+            signature: None,
             quit: false,
             quit_armed: false,
             last_sync: now,
@@ -169,6 +171,7 @@ impl App {
         }
         if i != self.active {
             self.completion = None;
+            self.signature = None;
         }
         self.active = i;
         let p = self.docs[i].doc.path.clone();
@@ -188,6 +191,7 @@ impl App {
         }
         self.overlay = Overlay::None;
         self.completion = None;
+        self.signature = None;
         self.active = self.mru.first().and_then(|p| self.docs.iter().position(|d| d.doc.path == *p)).unwrap_or(0);
         if let Some(dv) = self.docs.get_mut(self.active) {
             dv.view.follow = true;

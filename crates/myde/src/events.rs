@@ -49,7 +49,7 @@ impl App {
                         if actions::dispatch(self, id) {
                             match id.as_str() {
                                 "EditorBackSpace" => self.refilter_completion(),
-                                "CodeCompletion" | "SmartTypeCompletion" => {}
+                                "CodeCompletion" | "SmartTypeCompletion" | "ParameterInfo" => {}
                                 _ => self.completion = None,
                             }
                             return;
@@ -79,6 +79,7 @@ impl App {
             Overlay::GotoLine(_) => self.goto_key(k),
             Overlay::Recovery(_) => self.recovery_key(k),
             Overlay::History(_) => self.history_key(k),
+            Overlay::Doc(_) => self.doc_key(k),
             Overlay::ExternalChange(i) => {
                 match k.code {
                     KeyCode::Char('r' | 'R') => {
@@ -107,6 +108,26 @@ impl App {
                 false
             }
         }
+    }
+
+    fn doc_key(&mut self, k: &KeyEvent) -> bool {
+        let Overlay::Doc(d) = &mut self.overlay else { return false };
+        let max = d.lines.len().saturating_sub(1);
+        match k.code {
+            KeyCode::Up => d.scroll = d.scroll.saturating_sub(1),
+            KeyCode::Down => d.scroll = (d.scroll + 1).min(max),
+            KeyCode::PageUp => d.scroll = d.scroll.saturating_sub(15),
+            KeyCode::PageDown => d.scroll = (d.scroll + 15).min(max),
+            KeyCode::Home => d.scroll = 0,
+            KeyCode::End => d.scroll = max,
+            KeyCode::Esc | KeyCode::Enter => self.overlay = Overlay::None,
+            KeyCode::Char('q') if k.modifiers.contains(KeyModifiers::CONTROL) => self.overlay = Overlay::None,
+            _ => {
+                self.overlay = Overlay::None;
+                return false;
+            }
+        }
+        true
     }
 
     fn handle_mouse(&mut self, m: MouseEvent) {

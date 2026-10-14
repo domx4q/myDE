@@ -794,3 +794,58 @@ fn ctrl_space_without_server_says_so() {
     key(&mut a, KeyCode::Char(' '), M::CONTROL);
     assert!(a.status().unwrap().contains("clangd"));
 }
+
+fn sig_script() -> Value {
+    json!({"textDocument/signatureHelp": {"activeParameter": 0, "signatures": [
+        {"label": "add(int a, int b) -> int", "parameters": [{"label": [4, 9]}, {"label": [11, 16]}]}]}})
+}
+
+#[test]
+fn parameter_info_opens_on_paren_and_closes_on_close_paren() {
+    let (_, _, mut a) = lsp_app("sig", "", sig_script());
+    typ(&mut a, "add(");
+    assert!(pump(&mut a, |a| a.signature.as_ref().is_some_and(|s| s.sig.is_some())));
+    assert_eq!(a.signature.as_ref().unwrap().sig.as_ref().unwrap().label, "add(int a, int b) -> int");
+    ch(&mut a, ')');
+    assert!(a.signature.is_none());
+}
+
+#[test]
+fn ctrl_p_shows_parameter_info() {
+    let (_, _, mut a) = lsp_app("sig-ctrlp", "add(1, 2)", sig_script());
+    a.docs[0].doc.set_sels(Selections::caret(5));
+    key(&mut a, KeyCode::Char('p'), M::CONTROL);
+    assert!(pump(&mut a, |a| a.signature.as_ref().is_some_and(|s| s.sig.is_some())));
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(a.signature.is_none());
+}
+
+#[test]
+fn quick_doc_shows_hover_and_scrolls() {
+    let hover = json!({"textDocument/hover": {"contents": {"kind": "plaintext", "value": "function add\n\n→ int\n\nParameters:\n- int a\n- int b"}}});
+    let (_, _, mut a) = lsp_app("doc", "add(1, 2);", hover);
+    a.docs[0].doc.set_sels(Selections::caret(1));
+    key(&mut a, KeyCode::Char('q'), M::CONTROL);
+    assert!(pump(&mut a, |a| matches!(a.overlay, Overlay::Doc(_))));
+    let Overlay::Doc(d) = &a.overlay else { unreachable!() };
+    assert_eq!(d.title, "add");
+    assert_eq!(d.lines[0], "function add");
+    key(&mut a, KeyCode::Down, M::NONE);
+    let Overlay::Doc(d) = &a.overlay else { panic!("still open") };
+    assert_eq!(d.scroll, 1);
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(matches!(a.overlay, Overlay::None));
+}
+
+#[test]
+fn quick_doc_without_server_uses_man() {
+    if std::process::Command::new("man").arg("-w").arg("3").arg("printf").output().map_or(true, |o| !o.status.success())
+    {
+        return;
+    }
+    let (_, mut a) = file("doc-man", "printf");
+    a.docs[0].doc.set_sels(Selections::caret(2));
+    key(&mut a, KeyCode::Char('q'), M::CONTROL);
+    let Overlay::Doc(d) = &a.overlay else { panic!("man page expected") };
+    assert!(d.lines.iter().any(|l| l.contains("man 3 printf")));
+}

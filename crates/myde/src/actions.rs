@@ -119,6 +119,8 @@ pub const IMPLEMENTED: &[&str] = &[
     "GotoPreviousError",
     "CodeCompletion",
     "SmartTypeCompletion",
+    "ParameterInfo",
+    "QuickJavaDoc",
 ];
 
 pub fn type_char(app: &mut App, c: char) {
@@ -293,6 +295,10 @@ pub fn dispatch_popup(app: &mut App, id: &str) -> bool {
         }
         return true;
     }
+    if id == "EditorEscape" && app.signature.is_some() {
+        app.signature = None;
+        return true;
+    }
     false
 }
 
@@ -412,6 +418,14 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         }
         "PreviousTab" | "PreviousEditorTab" => {
             app.cycle_tab(-1);
+            true
+        }
+        "ParameterInfo" => {
+            app.request_signature();
+            true
+        }
+        "QuickJavaDoc" => {
+            app.quick_doc();
             true
         }
         "CodeCompletion" | "SmartTypeCompletion" => {

@@ -33,6 +33,12 @@ pub struct HistoryState {
     pub diff: Vec<DiffLine>,
 }
 
+pub struct DocState {
+    pub title: String,
+    pub lines: Vec<String>,
+    pub scroll: usize,
+}
+
 pub enum Overlay {
     None,
     Find(FindState),
@@ -41,4 +47,5 @@ pub enum Overlay {
     History(HistoryState),
     ExternalChange(usize),
     Message(String),
+    Doc(DocState),
 }
