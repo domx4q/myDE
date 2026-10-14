@@ -16,8 +16,23 @@ pub fn hash_path(p: &Path) -> String {
     format!("{:016x}", fnv64(p.as_os_str().as_bytes()))
 }
 
+// Falls back to the passwd entry when $HOME is unset; never to a shared directory like /tmp.
 fn home() -> PathBuf {
-    std::env::var_os("HOME").map_or_else(|| PathBuf::from("/tmp"), PathBuf::from)
+    std::env::home_dir().unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// Creates `dir` (and missing parents) readable only by the user: it holds source code.
+pub fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)
+}
+
+/// Writes a file readable only by the user.
+pub fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?;
+    f.write_all(data)
 }
 
 fn dir_from(override_var: &str, xdg_var: &str, fallback: &str) -> PathBuf {

@@ -1,11 +1,12 @@
 //! Append-only crash journal: base text plus every applied transaction.
 
 use crate::crc32::crc32;
-use crate::paths::hash_path;
+use crate::paths::{create_private_dir, hash_path};
 use crate::transaction::{Change, Transaction};
 use ropey::Rope;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 const KIND_BASE: u8 = 0;
@@ -38,9 +39,9 @@ fn put_str(buf: &mut Vec<u8>, s: &str) {
 
 impl Journal {
     pub fn create(dir: &Path, doc_path: &Path, base: &str) -> io::Result<Self> {
-        fs::create_dir_all(dir)?;
+        create_private_dir(dir)?;
         let path = journal_path(dir, doc_path);
-        let file = OpenOptions::new().create(true).write(true).truncate(true).open(&path)?;
+        let file = OpenOptions::new().create(true).write(true).truncate(true).mode(0o600).open(&path)?;
         let mut j = Self { file, path, unsynced: false };
         let mut p = vec![KIND_BASE];
         put_str(&mut p, &doc_path.to_string_lossy());
@@ -236,6 +237,15 @@ mod tests {
         let mut j = Journal::create(&d, Path::new("/p/d.c"), "x").unwrap();
         j.append(&[ch(5, 9, "zz")]).unwrap();
         assert_eq!(read(j.path()).unwrap().unwrap().text, "x");
+    }
+
+    #[test]
+    fn journal_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = dir("private");
+        let j = Journal::create(&d, Path::new("/p/s.c"), "secret").unwrap();
+        assert_eq!(fs::metadata(j.path()).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(fs::metadata(&d).unwrap().permissions().mode() & 0o777, 0o700);
     }
 
     #[test]

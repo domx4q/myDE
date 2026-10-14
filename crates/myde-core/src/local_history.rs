@@ -1,6 +1,6 @@
 //! Local History: compressed snapshots per file with count and size limits.
 
-use crate::paths::hash_path;
+use crate::paths::{create_private_dir, hash_path, write_private};
 use ruzstd::decoding::StreamingDecoder;
 use ruzstd::encoding::{CompressionLevel, compress_to_vec};
 use std::fs;
@@ -34,13 +34,13 @@ impl LocalHistory {
             return Ok(false);
         }
         let dir = self.file_dir(doc);
-        fs::create_dir_all(&dir)?;
-        fs::write(dir.join("path"), doc.as_os_str().as_bytes())?;
+        create_private_dir(&dir)?;
+        write_private(&dir.join("path"), doc.as_os_str().as_bytes())?;
         let mut ts = now_ms;
         while dir.join(format!("{ts}.zst")).exists() {
             ts += 1;
         }
-        fs::write(dir.join(format!("{ts}.zst")), compress_to_vec(content.as_bytes(), CompressionLevel::Fastest))?;
+        write_private(&dir.join(format!("{ts}.zst")), &compress_to_vec(content.as_bytes(), CompressionLevel::Fastest))?;
         self.prune(doc)?;
         Ok(true)
     }
@@ -113,6 +113,18 @@ mod tests {
         assert_eq!(h.list(p).unwrap(), vec![3000, 1000]);
         assert_eq!(h.load(p, 3000).unwrap(), "v2 ünïcödé");
         assert!(h.list(Path::new("/other.c")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn snapshots_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let r = root("private");
+        let h = LocalHistory::new(r.clone(), 50, 1 << 20);
+        let p = Path::new("/x/s.c");
+        h.snapshot(p, "secret", 1).unwrap();
+        let file_dir = r.join(crate::paths::hash_path(p));
+        assert_eq!(fs::metadata(&r).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(fs::metadata(file_dir.join("1.zst")).unwrap().permissions().mode() & 0o777, 0o600);
     }
 
     #[test]
