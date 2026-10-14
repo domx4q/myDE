@@ -91,13 +91,17 @@ impl App {
             {
                 r.sync(&dv.doc, body.width as usize);
                 r.height = body.height as usize;
+                let (hits, current) = match &self.overlay {
+                    Overlay::Find(fs) if fs.reading_width == Some(r.width) => (r.hits(&fs.matches), fs.current),
+                    _ => (Vec::new(), None),
+                };
                 let v = myde_tui::reading::ReadingView {
                     lines: &r.out.lines,
                     cursor: r.cursor,
                     sel: r.sel(),
                     top: r.top,
-                    hits: &[],
-                    current: None,
+                    hits: &hits,
+                    current,
                     focused: editor_focused,
                 };
                 r.top = myde_tui::reading::render_reading(buf, body, &v, &self.theme);
