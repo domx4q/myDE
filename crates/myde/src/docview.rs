@@ -41,6 +41,8 @@ pub struct DocView {
     pub sem_version: Option<u64>,
     /// Version and time of the outstanding request.
     pub sem_asked: Option<(u64, Instant)>,
+    /// Selection ranges from the language server for Ctrl+W, with the document version.
+    pub lsp_ranges: Option<(u64, Vec<(usize, usize)>)>,
     brackets: Option<(u64, Vec<(usize, char)>)>,
 }
 
@@ -60,6 +62,7 @@ impl DocView {
             sem: Vec::new(),
             sem_version: None,
             sem_asked: None,
+            lsp_ranges: None,
             brackets: None,
         }
     }

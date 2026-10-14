@@ -9,6 +9,7 @@ use myde_core::Selections;
 use myde_core::text::word_at;
 use myde_core::{Assoc, Edit, Selection, Transaction};
 use myde_lsp::LspEvent;
+use myde_lsp::protocol::parse_selection_ranges;
 use myde_lsp::protocol::{edits_to_changes, parse_locations, parse_text_edits, parse_workspace_edit};
 use myde_lsp::protocol::{from_lsp, parse_diagnostics, parse_hover, path_to_uri, pos_json, to_lsp};
 use myde_lsp::serde_json::Value;
@@ -301,6 +302,32 @@ impl App {
         }
     }
 
+    /// Asks clangd for the syntax ranges around the primary caret (answer is used by the next Ctrl+W).
+    pub fn request_selection_ranges(&mut self) {
+        let Some(dv) = self.active_doc() else { return };
+        if !crate::lsp::lsp_doc(dv) {
+            return;
+        }
+        let rope = dv.doc.rope();
+        let head = dv.doc.sels().primary().head;
+        let params =
+            json!({"textDocument": {"uri": path_to_uri(&dv.doc.path)}, "positions": [pos_json(to_lsp(rope, head))]});
+        let pending = Pending::SelectionRange { doc: dv.doc.path.clone(), version: dv.doc.version() };
+        self.lsp.sync(&self.docs);
+        let _ = self.lsp.request("textDocument/selectionRange", params, pending);
+    }
+
+    pub(crate) fn on_selection_range(&mut self, result: Value, doc: PathBuf, version: u64) {
+        let Some(dv) = self.docs.iter_mut().find(|d| d.doc.path == doc) else { return };
+        if dv.doc.version() != version {
+            return;
+        }
+        let rope = dv.doc.rope();
+        let ranges =
+            parse_selection_ranges(&result).into_iter().map(|r| (from_lsp(rope, r.0), from_lsp(rope, r.1))).collect();
+        dv.lsp_ranges = Some((version, ranges));
+    }
+
     fn on_response(&mut self, id: u64, p: Pending, r: Result<Value, String>) {
         let v = match r {
             Ok(v) => v,
@@ -333,6 +360,7 @@ impl App {
             Pending::Rename { versions } => self.on_rename(v, versions),
             Pending::CodeActions { from, version } => self.on_code_actions(v, from, version),
             Pending::Semantic { doc, version } => self.on_semantic(v, doc, version),
+            Pending::SelectionRange { doc, version } => self.on_selection_range(v, doc, version),
             Pending::Command | Pending::Initialize => {}
         }
     }
