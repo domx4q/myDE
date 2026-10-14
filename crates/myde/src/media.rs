@@ -1,6 +1,7 @@
 //! PDFs and images in the notes (Spec 7.6): text of a PDF, private copies, the external viewer.
 
 use std::io::Write;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -107,6 +108,27 @@ pub fn private_copy(name: &str, data: &[u8]) -> std::io::Result<PathBuf> {
 /// `./name` for a name that starts with `-`, so programs never read it as an option.
 fn arg(path: &Path) -> PathBuf {
     if path.to_string_lossy().starts_with('-') { Path::new(".").join(path) } else { path.to_path_buf() }
+}
+
+/// Starts the viewer on `file` in the background; it is reaped by a thread when it ends.
+pub fn open_in_viewer(cmd: &[String], file: &Path) -> Result<(), String> {
+    let (exe, extra) = cmd.split_first().ok_or("kein Betrachter eingestellt ([notes] viewer)")?;
+    let spawned = Command::new(exe)
+        .args(extra)
+        .arg(arg(file))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn();
+    match spawned {
+        Ok(mut child) => {
+            std::thread::spawn(move || child.wait());
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(format!("{exe} nicht gefunden (apt: xdg-utils)")),
+        Err(e) => Err(format!("{exe}: {e}")),
+    }
 }
 
 /// Text of a PDF via `cmd file -`; gives up after `limit`.

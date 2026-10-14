@@ -187,3 +187,52 @@ fn graphics_only_on_change_and_deleted_on_leave() {
     draw(&mut b);
     assert_eq!(b.graphics_update(), None, "graphics off: never anything");
 }
+
+// ---- F4: the original in the viewer (Task 3) ----
+
+fn wait_file(p: &Path) -> String {
+    let t0 = Instant::now();
+    loop {
+        if let Ok(s) = fs::read_to_string(p)
+            && !s.is_empty()
+        {
+            return s;
+        }
+        assert!(t0.elapsed() < Duration::from_secs(5), "{} not written", p.display());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn f4_opens_the_original_in_the_viewer() {
+    let d0 = tmp("viewer-scripts");
+    let cmd = fake(&d0, "viewer", "");
+    let (d, mut a) = media_app("viewer", &format!("pdf_text = [\"myde-gibt-es-nicht\"]\nviewer = {cmd}"));
+    assert!(a.open_note("doc.pdf"));
+    key(&mut a, KeyCode::F(4), M::NONE);
+    assert_eq!(wait_file(&d0.join("viewer.args")), format!("{}\n", d.join("config/notes/doc.pdf").display()));
+    assert!(a.status().unwrap().contains("Betrachter"), "{:?}", a.status());
+    assert!(a.docs[a.active].doc.read_only.is_some(), "the text tab stays as it is");
+}
+
+#[test]
+fn embedded_media_is_copied_privately() {
+    let d0 = tmp("viewer-embedded");
+    let cmd = fake(&d0, "viewer", "");
+    let (_, mut a) = media_app("viewer-emb", &format!("pdf_text = [\"myde-gibt-es-nicht\"]\nviewer = {cmd}"));
+    a.set_embedded_notes(vec![("folien.pdf".into(), PDF.to_vec())]);
+    assert!(a.open_note("folien.pdf"));
+    key(&mut a, KeyCode::F(4), M::NONE);
+    let copy = PathBuf::from(wait_file(&d0.join("viewer.args")).trim_end());
+    assert_eq!(copy.file_name().unwrap(), "folien.pdf");
+    assert!(copy.starts_with(std::env::temp_dir()), "{}", copy.display());
+    assert_eq!(fs::read(&copy).unwrap(), PDF);
+}
+
+#[test]
+fn missing_viewer_says_which_package() {
+    let (_, mut a) = media_app("noviewer", "pdf_text = [\"myde-gibt-es-nicht\"]\nviewer = [\"myde-kein-betrachter\"]");
+    assert!(a.open_note("doc.pdf"));
+    key(&mut a, KeyCode::F(4), M::NONE);
+    assert!(a.status().unwrap().contains("apt: xdg-utils"), "{:?}", a.status());
+}
