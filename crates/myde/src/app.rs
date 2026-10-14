@@ -34,6 +34,8 @@ pub(crate) struct Layout {
     pub tab_hits: Vec<(u16, u16, usize)>,
     /// Hit rows of the search popup and the index shown in its first row.
     pub goto_rows: Option<(Rect, usize)>,
+    /// Problems panel (mouse wheel under the pointer).
+    pub problems: Rect,
 }
 
 #[derive(Default)]

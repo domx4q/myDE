@@ -54,6 +54,7 @@ impl App {
             let panel_h = if self.problems.is_some() && rest.height >= 8 { (rest.height / 3).clamp(3, 12) } else { 0 };
             let body = Rect::new(rest.x, rest.y, rest.width, rest.height - panel_h);
             let panel = Rect::new(rest.x, body.bottom(), rest.width, panel_h);
+            self.layout.problems = if panel_h > 0 { panel } else { Rect::default() };
 
             let infos: Vec<TabInfo> =
                 self.docs.iter().map(|d| TabInfo { title: d.title(), dirty: d.doc.is_dirty() }).collect();

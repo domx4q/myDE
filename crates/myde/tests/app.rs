@@ -2426,3 +2426,108 @@ fn lock_and_media_keys_change_nothing() {
     assert!(matches!(a.overlay, Overlay::Message(_)), "the quit warning stays open");
     assert_eq!(text(&a), MAIN_C);
 }
+
+// ---- M3b: mouse wheel ----
+
+fn wheel(a: &mut App, down: bool, col: u16, row: u16) {
+    let kind = if down { MouseEventKind::ScrollDown } else { MouseEventKind::ScrollUp };
+    a.handle_event(Event::Mouse(MouseEvent { kind, column: col, row, modifiers: M::NONE }));
+    a.after_event();
+}
+
+fn goto_selected(a: &App) -> usize {
+    match &a.overlay {
+        Overlay::Goto(st) => st.selected,
+        _ => usize::MAX,
+    }
+}
+
+#[test]
+fn wheel_moves_the_popup_selection_and_stops_at_the_ends() {
+    let (_, mut a) = project("wheel-goto");
+    ctrl_shift(&mut a, 'n');
+    let n = goto_names(&a).len();
+    assert!(n >= 3, "{:?}", goto_names(&a));
+    wheel(&mut a, true, 0, 0); // anywhere: the popup takes the wheel
+    assert_eq!(goto_selected(&a), 1);
+    wheel(&mut a, false, 0, 0);
+    wheel(&mut a, false, 0, 0);
+    assert_eq!(goto_selected(&a), 0, "no wrap at the top");
+    for _ in 0..n + 3 {
+        wheel(&mut a, true, 0, 0);
+    }
+    assert_eq!(goto_selected(&a), n - 1, "no wrap at the end");
+    assert_eq!(a.docs[0].view.top, 0, "the editor did not scroll");
+}
+
+#[test]
+fn wheel_in_pick_and_completion_lists() {
+    use myde::overlay::{PickKind, PickState};
+    let (d, mut a) = file("wheel-pick", "int x;\n");
+    a.overlay = Overlay::Pick(PickState {
+        title: "Usages".into(),
+        rows: vec!["a".into(), "b".into(), "c".into()],
+        selected: 0,
+        kind: PickKind::Usages(vec![]),
+    });
+    wheel(&mut a, true, 0, 0);
+    wheel(&mut a, true, 0, 0);
+    wheel(&mut a, true, 0, 0);
+    assert!(matches!(&a.overlay, Overlay::Pick(p) if p.selected == 2));
+    a.overlay = Overlay::None;
+    let item = |l: &str| myde_lsp::protocol::CompletionItem { label: l.into(), ..Default::default() };
+    a.completion = Some(myde::completion::CompletionState {
+        doc: d.join("a.c"),
+        anchor: 0,
+        items: vec![item("one"), item("two")],
+        shown: vec![0, 1],
+        selected: 0,
+        waiting: None,
+        incomplete: false,
+    });
+    wheel(&mut a, true, 5, 2);
+    wheel(&mut a, true, 5, 2);
+    assert_eq!(a.completion.as_ref().unwrap().selected, 1);
+}
+
+#[test]
+fn wheel_scrolls_quick_doc_and_is_swallowed_by_dialogs() {
+    let (_, mut a) = file("wheel-doc", &"x\n".repeat(100));
+    a.overlay = Overlay::Doc(myde::overlay::DocState {
+        title: "doc".into(),
+        lines: (0..50).map(|i| i.to_string()).collect(),
+        scroll: 0,
+    });
+    wheel(&mut a, true, 5, 2);
+    assert!(matches!(&a.overlay, Overlay::Doc(d) if d.scroll == 3));
+    a.overlay = Overlay::Message("x".into());
+    wheel(&mut a, true, 5, 2);
+    assert_eq!(a.docs[0].view.top, 0);
+    a.overlay = Overlay::None;
+    let mut term = Terminal::new(TestBackend::new(40, 10)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    wheel(&mut a, true, 5, 2);
+    assert_eq!(a.docs[0].view.top, 3, "without popup the editor scrolls as before");
+}
+
+#[test]
+fn wheel_over_problems_moves_its_selection() {
+    let (_, mut a) = file("wheel-problems", "a\nb\nc\nd\n");
+    for (i, from) in [0usize, 2, 4].into_iter().enumerate() {
+        a.docs[0].diags.push(myde::docview::Diag {
+            from,
+            to: from + 1,
+            severity: 1,
+            message: format!("m{i}"),
+            lsp: Value::Null,
+        });
+    }
+    a.toggle_problems();
+    a.problems.as_mut().unwrap().focused = false; // open, not focused: the wheel works under the pointer
+    let mut term = Terminal::new(TestBackend::new(60, 20)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    let row = (0..20u16).find(|&y| myde_tui::buffer_lines(term.backend().buffer())[y as usize].contains("m0")).unwrap();
+    wheel(&mut a, true, 10, row);
+    assert_eq!(a.problems.as_ref().unwrap().selected, 1);
+    assert_eq!(a.docs[0].view.top, 0);
+}

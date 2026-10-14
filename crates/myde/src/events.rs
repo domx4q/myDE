@@ -212,6 +212,9 @@ impl App {
         let (x, y) = (m.column, m.row);
         let ed = self.layout.editor;
         let text_x = ed.x + self.layout.gutter;
+        if matches!(m.kind, MouseEventKind::ScrollDown | MouseEventKind::ScrollUp) {
+            return self.wheel(m.kind == MouseEventKind::ScrollDown, x, y);
+        }
         if matches!(self.overlay, Overlay::Goto(_)) {
             // The popup is modal: a click on a hit opens it, everything else is ignored.
             if let (MouseEventKind::Down(MouseButton::Left), Some((rows, first))) = (m.kind, self.layout.goto_rows)
@@ -294,14 +297,66 @@ impl App {
                 dv.view.follow = true;
             }
             MouseEventKind::Up(_) => self.mouse.drag_anchor = None,
-            MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
-                let d = if m.kind == MouseEventKind::ScrollDown { 3 } else { -3 };
-                let i = self.active;
-                if let Some(dv) = self.docs.get_mut(i) {
-                    dv.view.scroll(d, dv.doc.rope());
-                }
-            }
             _ => {}
+        }
+    }
+}
+
+impl App {
+    /// Selection and length of the open popup list (the wheel moves it like ↑/↓).
+    pub(crate) fn popup_list(&self) -> Option<(usize, usize)> {
+        match &self.overlay {
+            Overlay::Goto(st) => Some((st.selected, st.shown.len())),
+            Overlay::Pick(p) => Some((p.selected, p.rows.len())),
+            Overlay::Recovery(r) => Some((r.selected, r.items.len())),
+            Overlay::History(h) => Some((h.selected, h.entries.len())),
+            _ => None,
+        }
+    }
+
+    /// Mouse wheel: an open popup takes it like ↑/↓ and stops at the ends; Quick-Doc scrolls
+    /// 3 lines; other dialogs swallow it. Without popup it acts on the area under the pointer.
+    fn wheel(&mut self, down: bool, x: u16, y: u16) {
+        let step = |sel: usize, n: usize| if down { sel + 1 < n } else { sel > 0 };
+        let arrow = KeyEvent::new(if down { KeyCode::Down } else { KeyCode::Up }, KeyModifiers::NONE);
+        match &self.overlay {
+            Overlay::None | Overlay::Find(_) => {}
+            Overlay::Doc(_) => {
+                for _ in 0..3 {
+                    self.doc_key(&arrow);
+                }
+                return;
+            }
+            _ => {
+                if let Some((sel, n)) = self.popup_list()
+                    && step(sel, n)
+                {
+                    self.overlay_key(&arrow);
+                }
+                return;
+            }
+        }
+        if let Some(c) = &self.completion
+            && !c.shown.is_empty()
+        {
+            if step(c.selected, c.shown.len()) {
+                actions::dispatch_popup(self, if down { "EditorDown" } else { "EditorUp" });
+            }
+            return;
+        }
+        let pos = Position::new(x, y);
+        if self.layout.problems.contains(pos) {
+            let n = self.problem_list().len();
+            if let Some(p) = &mut self.problems
+                && step(p.selected, n)
+            {
+                p.selected = if down { p.selected + 1 } else { p.selected - 1 };
+            }
+            return;
+        }
+        let i = self.active;
+        if let Some(dv) = self.docs.get_mut(i) {
+            dv.view.scroll(if down { 3 } else { -3 }, dv.doc.rope());
         }
     }
 }
