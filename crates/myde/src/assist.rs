@@ -9,7 +9,7 @@ use myde_core::Selections;
 use myde_core::text::word_at;
 use myde_core::{Assoc, Edit, Selection, Transaction};
 use myde_lsp::LspEvent;
-use myde_lsp::protocol::{edits_to_changes, parse_locations, parse_text_edits};
+use myde_lsp::protocol::{edits_to_changes, parse_locations, parse_text_edits, parse_workspace_edit};
 use myde_lsp::protocol::{from_lsp, parse_diagnostics, parse_hover, path_to_uri, pos_json, to_lsp};
 use myde_lsp::serde_json::Value;
 use myde_lsp::serde_json::json;
@@ -78,6 +78,13 @@ impl App {
         while let Some(ev) = self.lsp.poll() {
             match ev {
                 LspEvent::Notification { method, params } => self.on_notification(&method, &params),
+                LspEvent::Request { id, method, params } if method == "workspace/applyEdit" => {
+                    let result = self.apply_workspace_edit(&parse_workspace_edit(&params["edit"]));
+                    if let Err(e) = &result {
+                        self.set_error(e.clone());
+                    }
+                    self.lsp.respond(id, json!({"applied": result.is_ok()}));
+                }
                 other => {
                     if let Some((id, p, r)) = self.lsp.handle(other, &self.docs) {
                         self.on_response(id, p, r);
@@ -296,7 +303,7 @@ impl App {
             Pending::Hover { word, doc, head, version } => self.on_hover(v, word, (doc, head, version)),
             Pending::Definition { from } => self.on_definition(v, from),
             Pending::Formatting { doc, version } => self.on_formatting(v, doc, version),
-            Pending::Initialize => {}
+            Pending::Command | Pending::Initialize => {}
         }
     }
 }
