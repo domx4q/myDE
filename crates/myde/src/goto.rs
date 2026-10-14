@@ -172,13 +172,35 @@ pub fn action_name(id: &str) -> String {
     out
 }
 
+const MAX_RECENT: usize = 50;
+
+/// Paths from the recent-files list; missing or unreadable list: empty.
+pub fn load_recent(file: &Path) -> Vec<PathBuf> {
+    std::fs::read_to_string(file)
+        .map(|t| t.lines().filter(|l| !l.is_empty()).take(MAX_RECENT).map(PathBuf::from).collect())
+        .unwrap_or_default()
+}
+
+/// Writes `text` readable only by the user, via a temporary file and rename.
+fn save_private_atomic(file: &Path, text: &str) -> std::io::Result<()> {
+    let dir = file.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    myde_core::paths::create_private_dir(dir)?;
+    let tmp = file.with_extension("tmp");
+    myde_core::paths::write_private(&tmp, text.as_bytes())?;
+    std::fs::rename(&tmp, file)
+}
+
 impl App {
     /// Opens the search popup on `tab`.
     pub fn open_goto(&mut self, tab: GotoTab) {
         self.completion = None;
         self.signature = None;
         let (items, truncated) = self.goto_items(tab);
-        self.overlay = Overlay::Goto(GotoState::new(tab, items, truncated));
+        let mut st = GotoState::new(tab, items, truncated);
+        if tab == GotoTab::Recent && st.shown.len() > 1 {
+            st.selected = 1; // Ctrl+E Enter: back to the previous file
+        }
+        self.overlay = Overlay::Goto(st);
     }
 
     /// The entries of a tab and whether the file listing was cut.
@@ -188,6 +210,7 @@ impl App {
             GotoTab::Types => (self.symbol_items(true), false),
             GotoTab::Symbols => (self.symbol_items(false), false),
             GotoTab::Actions => (self.action_items(), false),
+            GotoTab::Recent => (self.recent_items(), false),
             GotoTab::All => {
                 let (mut items, truncated) = self.file_items();
                 items.extend(self.symbol_items(false));
@@ -219,7 +242,7 @@ impl App {
         let list = project::list_files(&self.root, MAX_FILES);
         let mut items: Vec<GotoItem> = list.files.iter().map(|rel| file_item(rel, self.root.join(rel))).collect();
         items.sort_by_key(|it| match &it.target {
-            Target::File(p) => self.mru.iter().position(|m| m == p).unwrap_or(usize::MAX),
+            Target::File(p) => self.recent.iter().position(|m| m == p).unwrap_or(usize::MAX),
             _ => usize::MAX,
         });
         (items, list.truncated)
@@ -348,6 +371,35 @@ impl App {
             key: String::new(),
             target: Target::Place(path, s.line, s.col),
         }
+    }
+}
+
+impl App {
+    /// `p` becomes the most recent file; the list is written right away (a crash keeps it).
+    pub(crate) fn note_recent(&mut self, p: PathBuf) {
+        if self.recent.first() == Some(&p) {
+            return;
+        }
+        self.recent.retain(|x| *x != p);
+        self.recent.insert(0, p);
+        self.recent.truncate(MAX_RECENT);
+        let text: String = self
+            .recent
+            .iter()
+            .map(|p| p.to_string_lossy())
+            .filter(|s| !s.contains('\n'))
+            .map(|s| format!("{s}\n"))
+            .collect();
+        let _ = save_private_atomic(&self.recent_file, &text);
+    }
+
+    /// Recent files that still exist, most recent first.
+    fn recent_items(&self) -> Vec<GotoItem> {
+        self.recent
+            .iter()
+            .filter(|p| p.is_file())
+            .map(|p| file_item(p.strip_prefix(&self.root).unwrap_or(p), p.clone()))
+            .collect()
     }
 }
 

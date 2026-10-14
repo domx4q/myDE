@@ -2234,3 +2234,24 @@ fn search_everywhere_tabs_and_all() {
     typ(&mut a, "geo.c");
     assert_eq!(goto_names(&a)[0], "geo.c", "files are in All too");
 }
+
+#[test]
+fn recent_files_preselect_the_previous_file_and_survive_a_restart() {
+    let d = tmp("recent");
+    for f in ["a.c", "b.c", "c.c"] {
+        fs::write(d.join(f), "").unwrap();
+    }
+    let mut a = app_in(&d, &["a.c"]);
+    a.open(&d.join("b.c"));
+    a.open(&d.join("c.c"));
+    ctrl(&mut a, 'e');
+    assert_eq!(goto_tab(&a), Some(GotoTab::Recent));
+    assert_eq!(goto_names(&a), vec!["c.c", "b.c", "a.c"]);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(a.active_doc().unwrap().doc.path, d.join("b.c"), "Ctrl+E Enter goes back to the previous file");
+    drop(a);
+    fs::remove_file(d.join("a.c")).unwrap();
+    let mut b = app_in(&d, &["c.c"]);
+    ctrl(&mut b, 'e');
+    assert_eq!(goto_names(&b), vec!["c.c", "b.c"], "kept across restarts, missing files left out");
+}
