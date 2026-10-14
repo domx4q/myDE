@@ -6,6 +6,7 @@ use crate::overlay::RenameState;
 use crate::overlay::{Overlay, PickKind, PickState};
 use myde_core::text::{last_line, line_string, word_at};
 use myde_core::{Assoc, Edit, Selection, Transaction};
+use myde_lsp::protocol::{CodeAction, parse_code_actions};
 use myde_lsp::protocol::{FileEdits, edits_to_changes};
 use myde_lsp::protocol::{LspPos, from_lsp, parse_locations, path_to_uri, pos_json, to_lsp};
 use myde_lsp::protocol::{parse_prepare_rename, parse_workspace_edit};
@@ -166,6 +167,11 @@ impl App {
                     self.go_to_lsp_place(path, pos);
                 }
             }
+            PickKind::Actions(list) => {
+                if let Some(a) = list.get(p.selected).cloned() {
+                    self.run_code_action(a);
+                }
+            }
         }
     }
 }
@@ -258,6 +264,62 @@ impl App {
         match self.apply_workspace_edit(&edit) {
             Ok(n) => self.set_status(format!("{n} Stellen in {files} Dateien umbenannt")),
             Err(e) => self.set_error(e),
+        }
+    }
+}
+
+impl App {
+    /// `ShowIntentionActions` (Alt+Enter): fixes for diagnostics on the caret line and refactorings.
+    pub fn show_intentions(&mut self) {
+        let Some(dv) = self.active_doc() else { return };
+        let rope = dv.doc.rope();
+        let p = dv.doc.sels().primary();
+        let len = rope.len_chars();
+        let line = rope.char_to_line(p.head);
+        let diags: Vec<Value> = dv
+            .diags
+            .iter()
+            .filter(|d| rope.char_to_line(d.from.min(len)) <= line && line <= rope.char_to_line(d.to.min(len)))
+            .map(|d| d.lsp.clone())
+            .collect();
+        let range = json!({"start": pos_json(to_lsp(rope, p.from())), "end": pos_json(to_lsp(rope, p.to()))});
+        let params = json!({"textDocument": {"uri": path_to_uri(&dv.doc.path)}, "range": range, "context": {"diagnostics": diags}});
+        let pending = Pending::CodeActions { from: (dv.doc.path.clone(), p.head), version: dv.doc.version() };
+        self.lsp.sync(&self.docs);
+        if self.lsp.request("textDocument/codeAction", params, pending).is_none() {
+            self.set_status("clangd nicht bereit");
+        }
+    }
+
+    pub(crate) fn on_code_actions(&mut self, result: Value, from: (PathBuf, usize), version: u64) {
+        let here = self.active_doc().map(|d| (d.doc.path.clone(), d.doc.sels().primary().head, d.doc.version()));
+        if here != Some((from.0, from.1, version)) || !matches!(self.overlay, Overlay::None) {
+            return; // the user moved on or typed
+        }
+        let actions = parse_code_actions(&result);
+        if actions.is_empty() {
+            self.set_status("Keine Aktionen verfügbar");
+            return;
+        }
+        let rows = actions.iter().map(|a| a.title.clone()).collect();
+        self.overlay =
+            Overlay::Pick(PickState { title: "Aktionen".into(), rows, selected: 0, kind: PickKind::Actions(actions) });
+    }
+
+    /// Applies the action's edit, then runs its command on the server (whose edits come back as applyEdit).
+    pub fn run_code_action(&mut self, a: CodeAction) {
+        if !a.edit.is_empty() {
+            if let Err(e) = self.apply_workspace_edit(&a.edit) {
+                self.set_error(e);
+                return;
+            }
+            self.set_status(a.title.clone());
+        }
+        if let Some(cmd) = a.command {
+            self.lsp.sync(&self.docs);
+            if self.lsp.request("workspace/executeCommand", cmd, Pending::Command).is_none() {
+                self.set_status("clangd nicht bereit");
+            }
         }
     }
 }

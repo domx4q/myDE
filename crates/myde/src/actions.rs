@@ -153,6 +153,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "FindUsages",
     "ShowUsages",
     "RenameElement",
+    "ShowIntentionActions",
 ];
 
 pub fn type_char(app: &mut App, c: char) {
@@ -524,6 +525,10 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         }
         "RenameElement" => {
             app.rename();
+            true
+        }
+        "ShowIntentionActions" => {
+            app.show_intentions();
             true
         }
         _ => false,

@@ -16,6 +16,8 @@ pub struct Diag {
     pub to: usize,
     pub severity: u8,
     pub message: String,
+    /// The diagnostic as the server published it (sent back with code action requests).
+    pub lsp: myde_lsp::serde_json::Value,
 }
 
 pub struct DocView {

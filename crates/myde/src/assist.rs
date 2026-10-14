@@ -108,7 +108,13 @@ impl App {
             .into_iter()
             .map(|d| {
                 let from = from_lsp(rope, d.range.0);
-                Diag { from, to: from_lsp(rope, d.range.1).max(from), severity: d.severity, message: d.message }
+                Diag {
+                    from,
+                    to: from_lsp(rope, d.range.1).max(from),
+                    severity: d.severity,
+                    message: d.message,
+                    lsp: d.raw,
+                }
             })
             .collect();
         diags.sort_by_key(|d| (d.from, d.severity));
@@ -299,8 +305,14 @@ impl App {
         let v = match r {
             Ok(v) => v,
             Err(e) => {
-                if matches!(p, Pending::PrepareRename { .. } | Pending::Rename { .. }) {
-                    self.set_error(format!("Umbenennen nicht möglich: {e}"));
+                match p {
+                    Pending::PrepareRename { .. } | Pending::Rename { .. } => {
+                        self.set_error(format!("Umbenennen nicht möglich: {e}"))
+                    }
+                    Pending::CodeActions { .. } | Pending::Command => {
+                        self.set_error(format!("Aktion fehlgeschlagen: {e}"))
+                    }
+                    _ => {}
                 }
                 return;
             }
@@ -314,6 +326,7 @@ impl App {
             Pending::References { word, from } => self.on_references(v, word, from),
             Pending::PrepareRename { word, from } => self.on_prepare_rename(v, word, from),
             Pending::Rename { versions } => self.on_rename(v, versions),
+            Pending::CodeActions { from, version } => self.on_code_actions(v, from, version),
             Pending::Command | Pending::Initialize => {}
         }
     }

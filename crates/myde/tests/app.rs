@@ -1528,3 +1528,69 @@ fn rename_without_server_says_so() {
     key(&mut a, KeyCode::F(6), M::SHIFT);
     assert!(a.status().unwrap().contains("clangd"));
 }
+
+const PRINTF_C: &str = "int main(void) {\n    printf(\"x\");\n}\n";
+
+fn actions_app(name: &str, actions: Value, then: Value) -> (PathBuf, PathBuf, App) {
+    let d = tmp(name);
+    fs::write(d.join("a.c"), PRINTF_C).unwrap();
+    let uri = path_to_uri(&d.join("a.c"));
+    // The file URI is only known at run time: fill the `$URI` placeholder of the scripts.
+    let actions = serde_json_from(&actions.to_string().replace("$URI", &uri));
+    let then = serde_json_from(&then.to_string().replace("$URI", &uri));
+    let diag = json!([{"range": lsp_range(1, 4, 10), "severity": 1, "code": "-Wimplicit-function-declaration",
+                       "message": "Call to undeclared library function 'printf'"}]);
+    let (rec, mut a) = lsp_app_at(&d, json!({"diagnostics": diag, "textDocument/codeAction": actions, "then": then}));
+    assert!(pump(&mut a, |a| !a.docs[0].diags.is_empty()));
+    a.docs[0].doc.set_sels(Selections::caret(22));
+    (d, rec, a)
+}
+
+fn serde_json_from(s: &str) -> Value {
+    myde_lsp::serde_json::from_str(s).unwrap()
+}
+
+fn include_fix() -> Value {
+    json!({"title": "Include <stdio.h> for symbol printf", "kind": "quickfix", "isPreferred": true,
+           "edit": {"changes": {"$URI": [{"range": lsp_range(0, 0, 0), "newText": "#include <stdio.h>\n"}]}}})
+}
+
+#[test]
+fn alt_enter_lists_fixes_and_applies_the_chosen_edit() {
+    let swap = json!({"title": "Swap operands", "kind": "refactor", "command": {"title": "Swap", "command": "clangd.applyTweak", "arguments": []}});
+    let (_, _, mut a) = actions_app("actions", json!([swap, include_fix()]), json!({}));
+    key(&mut a, KeyCode::Enter, M::ALT);
+    assert!(pump(&mut a, |a| matches!(a.overlay, Overlay::Pick(_))));
+    assert_eq!(pick_rows(&a), vec!["Include <stdio.h> for symbol printf", "Swap operands"]);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), format!("#include <stdio.h>\n{PRINTF_C}"));
+    ctrl(&mut a, 'z');
+    assert_eq!(text(&a), PRINTF_C, "a fix is one undo step");
+}
+
+#[test]
+fn code_action_command_runs_on_the_server() {
+    let tweak = json!({"title": "Extract", "kind": "refactor",
+                       "command": {"title": "Extract", "command": "clangd.applyTweak", "arguments": [{"tweakID": "X"}]}});
+    let then = json!({"workspace/executeCommand": {"method": "workspace/applyEdit",
+        "params": {"edit": {"changes": {"$URI": [{"range": lsp_range(1, 11, 14), "newText": "msg"}]}}}}});
+    let (_, rec, mut a) = actions_app("actions-cmd", json!([tweak]), then);
+    key(&mut a, KeyCode::Enter, M::ALT);
+    assert!(pump(&mut a, |a| matches!(a.overlay, Overlay::Pick(_))));
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(pump(&mut a, |a| text(a).contains("printf(msg);")), "{:?}", text(&a));
+    assert!(recorded(&rec).contains("workspace/executeCommand"));
+}
+
+#[test]
+fn stale_code_actions_are_dropped_and_empty_lists_say_so() {
+    let (_, _, mut a) = actions_app("actions-stale", json!([include_fix()]), json!({}));
+    key(&mut a, KeyCode::Enter, M::ALT);
+    insert(&mut a, " ");
+    pump(&mut a, |_| false);
+    assert!(matches!(a.overlay, Overlay::None), "the caret moved: no list");
+
+    let (_, _, mut b) = actions_app("actions-none", json!([]), json!({}));
+    key(&mut b, KeyCode::Enter, M::ALT);
+    assert!(pump(&mut b, |a| a.status().is_some_and(|s| s.contains("Keine Aktionen"))));
+}

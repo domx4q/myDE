@@ -57,6 +57,10 @@ pub enum Pending {
     Rename {
         versions: Vec<(PathBuf, u64)>,
     },
+    CodeActions {
+        from: (PathBuf, usize),
+        version: u64,
+    },
 }
 
 const STALL: Duration = Duration::from_secs(20);
