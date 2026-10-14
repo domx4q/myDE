@@ -1,0 +1,209 @@
+//! Loading with format detection and crash-safe saving.
+
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+pub const MAX_EDITABLE: u64 = 10 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum LineEnding {
+    #[default]
+    Lf,
+    CrLf,
+}
+
+impl LineEnding {
+    pub fn apply(&self, text: &str) -> String {
+        match self {
+            LineEnding::Lf => text.to_string(),
+            LineEnding::CrLf => text.replace('\n', "\r\n"),
+        }
+    }
+    pub fn label(&self) -> &'static str {
+        match self {
+            LineEnding::Lf => "LF",
+            LineEnding::CrLf => "CRLF",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    pub mtime: SystemTime,
+    pub len: u64,
+}
+
+impl Stamp {
+    fn of(meta: &fs::Metadata) -> Self {
+        Self { mtime: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), len: meta.len() }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Loaded {
+    pub text: String,
+    pub line_ending: LineEnding,
+    pub read_only: Option<String>,
+    pub stamp: Option<Stamp>,
+}
+
+pub fn stamp(path: &Path) -> io::Result<Stamp> {
+    Ok(Stamp::of(&fs::metadata(path)?))
+}
+
+pub fn load(path: &Path) -> io::Result<Loaded> {
+    let meta = match fs::metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return Ok(Loaded { text: String::new(), line_ending: LineEnding::Lf, read_only: None, stamp: None });
+        }
+        Err(e) => return Err(e),
+    };
+    if meta.is_dir() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "ist ein Verzeichnis"));
+    }
+    let mut read_only = None;
+    let mut bytes = Vec::new();
+    File::open(path)?.take(MAX_EDITABLE).read_to_end(&mut bytes)?;
+    if meta.len() > MAX_EDITABLE {
+        read_only = Some("Datei größer als 10 MB (gekürzt angezeigt)".to_string());
+    }
+    if bytes[..bytes.len().min(8192)].contains(&0) {
+        read_only.get_or_insert_with(|| "Binärdatei".to_string());
+    }
+    let text = match String::from_utf8(bytes) {
+        Ok(s) => s,
+        Err(e) => {
+            read_only.get_or_insert_with(|| "kein gültiges UTF-8".to_string());
+            String::from_utf8_lossy(e.as_bytes()).into_owned()
+        }
+    };
+    if meta.permissions().readonly() {
+        read_only.get_or_insert_with(|| "Datei ist schreibgeschützt".to_string());
+    }
+    let crlf = text.matches("\r\n").count();
+    let lf = text.matches('\n').count() - crlf;
+    let line_ending = if crlf > lf { LineEnding::CrLf } else { LineEnding::Lf };
+    let text = if crlf > 0 { text.replace("\r\n", "\n") } else { text };
+    Ok(Loaded { text, line_ending, read_only, stamp: Some(Stamp::of(&meta)) })
+}
+
+/// Writes via temp file + fsync + rename. Falls back to in-place write only
+/// when the directory forbids creating the temp file but the file itself is writable.
+pub fn save_atomic(path: &Path, data: &[u8]) -> io::Result<Stamp> {
+    let target: PathBuf = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let dir = target.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let name = target.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "kein Dateiname"))?;
+    let tmp = dir.join(format!(".{}.myde-tmp", name.to_string_lossy()));
+    let perms = fs::metadata(&target).ok().map(|m| m.permissions());
+    let write_tmp = || -> io::Result<()> {
+        let mut f = File::create(&tmp)?;
+        f.write_all(data)?;
+        f.sync_all()?;
+        if let Some(p) = &perms {
+            fs::set_permissions(&tmp, p.clone())?;
+        }
+        fs::rename(&tmp, &target)?;
+        if let Ok(d) = File::open(dir) {
+            let _ = d.sync_all();
+        }
+        Ok(())
+    };
+    match write_tmp() {
+        Ok(()) => {}
+        Err(e) => {
+            let _ = fs::remove_file(&tmp);
+            let writable = perms.as_ref().is_some_and(|p| !p.readonly());
+            if e.kind() == io::ErrorKind::PermissionDenied && writable {
+                let mut f = fs::OpenOptions::new().write(true).truncate(true).open(&target)?;
+                f.write_all(data)?;
+                f.sync_all()?;
+            } else {
+                return Err(e);
+            }
+        }
+    }
+    stamp(&target)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn tmp(name: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let d = std::env::temp_dir().join(format!("myde-io-{name}-{}-{nanos}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn crlf_roundtrip() {
+        let d = tmp("crlf");
+        let p = d.join("a.c");
+        fs::write(&p, "a\r\nb\r\n").unwrap();
+        let l = load(&p).unwrap();
+        assert_eq!(l.text, "a\nb\n");
+        assert_eq!(l.line_ending, LineEnding::CrLf);
+        save_atomic(&p, l.line_ending.apply(&l.text).as_bytes()).unwrap();
+        assert_eq!(fs::read_to_string(&p).unwrap(), "a\r\nb\r\n");
+    }
+
+    #[test]
+    fn missing_file_is_empty_new() {
+        let l = load(&tmp("missing").join("neu.c")).unwrap();
+        assert_eq!(l.text, "");
+        assert!(l.stamp.is_none());
+        assert!(l.read_only.is_none());
+    }
+
+    #[test]
+    fn binary_and_invalid_utf8_read_only() {
+        let d = tmp("bin");
+        fs::write(d.join("b"), [0u8, 1, 2]).unwrap();
+        assert!(load(&d.join("b")).unwrap().read_only.is_some());
+        fs::write(d.join("u"), [b'a', 0xff, b'b']).unwrap();
+        let l = load(&d.join("u")).unwrap();
+        assert!(l.read_only.is_some());
+        assert_eq!(l.text, "a\u{fffd}b");
+    }
+
+    #[test]
+    fn atomic_save_keeps_permissions_and_no_temp() {
+        let d = tmp("perm");
+        let p = d.join("run.sh");
+        fs::write(&p, "old").unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+        let st = save_atomic(&p, b"new content").unwrap();
+        assert_eq!(fs::read_to_string(&p).unwrap(), "new content");
+        assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o755);
+        assert_eq!(st.len, 11);
+        assert_eq!(fs::read_dir(&d).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn save_failure_keeps_original() {
+        let d = tmp("ro");
+        let p = d.join("a.c");
+        fs::write(&p, "original").unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o444)).unwrap();
+        fs::set_permissions(&d, fs::Permissions::from_mode(0o555)).unwrap();
+        let r = save_atomic(&p, b"zerstoert");
+        fs::set_permissions(&d, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(r.is_err());
+        assert_eq!(fs::read_to_string(&p).unwrap(), "original");
+    }
+
+    #[test]
+    fn save_follows_symlink() {
+        let d = tmp("link");
+        fs::write(d.join("real.c"), "x").unwrap();
+        std::os::unix::fs::symlink(d.join("real.c"), d.join("link.c")).unwrap();
+        save_atomic(&d.join("link.c"), b"y").unwrap();
+        assert!(fs::symlink_metadata(d.join("link.c")).unwrap().file_type().is_symlink());
+        assert_eq!(fs::read_to_string(d.join("real.c")).unwrap(), "y");
+    }
+}
