@@ -31,26 +31,38 @@ pub struct Ignore {
     rules: Vec<Rule>,
 }
 
+/// Wildcard match without exponential backtracking: on a mismatch only the most recent star
+/// takes one more item. `star` tells which pattern items are stars, `eq` compares the others.
+fn wildcard<P, S>(p: &[P], s: &[S], star: impl Fn(&P) -> bool, eq: impl Fn(&P, &S) -> bool) -> bool {
+    let (mut pi, mut si) = (0, 0);
+    let mut back: Option<(usize, usize)> = None;
+    while si < s.len() {
+        if pi < p.len() && star(&p[pi]) {
+            back = Some((pi, si));
+            pi += 1;
+        } else if pi < p.len() && eq(&p[pi], &s[si]) {
+            pi += 1;
+            si += 1;
+        } else if let Some((bp, bs)) = back {
+            back = Some((bp, bs + 1));
+            pi = bp + 1;
+            si = bs + 1;
+        } else {
+            return false;
+        }
+    }
+    p[pi..].iter().all(star)
+}
+
 /// `*` (any run without `/`), `?` (one character); everything else literal.
-fn glob(p: &[char], s: &[char]) -> bool {
-    match p.split_first() {
-        None => s.is_empty(),
-        Some(('*', rest)) => (0..=s.len()).any(|i| glob(rest, &s[i..])),
-        Some(('?', rest)) => !s.is_empty() && glob(rest, &s[1..]),
-        Some((c, rest)) => s.first() == Some(c) && glob(rest, &s[1..]),
-    }
-}
-
 fn glob_str(p: &str, s: &str) -> bool {
-    glob(&p.chars().collect::<Vec<_>>(), &s.chars().collect::<Vec<_>>())
+    let (p, s): (Vec<char>, Vec<char>) = (p.chars().collect(), s.chars().collect());
+    wildcard(&p, &s, |c| *c == '*', |a, b| *a == '?' || a == b)
 }
 
+/// Path segments; a `**` segment matches any number of segments.
 fn match_segs(p: &[String], s: &[String]) -> bool {
-    match p.split_first() {
-        None => s.is_empty(),
-        Some((first, rest)) if first == "**" => (0..=s.len()).any(|i| match_segs(rest, &s[i..])),
-        Some((first, rest)) => !s.is_empty() && glob_str(first, &s[0]) && match_segs(rest, &s[1..]),
-    }
+    wildcard(p, s, |x| x == "**", |pat, seg| glob_str(pat, seg))
 }
 
 impl Ignore {
@@ -178,6 +190,18 @@ mod tests {
         assert!(yes("docs/a/b/c.tmp", false) && yes("docs/c.tmp", false) && !yes("c.tmp", false));
         assert!(yes("secret1.txt", false) && !yes("secret12.txt", false));
         assert!(yes("sub/local.c", false) && yes("sub/deeper/local.c", false) && !yes("local.c", false));
+    }
+
+    #[test]
+    fn hostile_patterns_finish_quickly() {
+        // A planted .gitignore must not hang the editor (exponential backtracking).
+        let mut ig = Ignore::default();
+        ig.add(Path::new(""), &format!("{}b\n{}x\n", "*a".repeat(30), "**/".repeat(30)));
+        let start = std::time::Instant::now();
+        assert!(!ig.ignored(Path::new(&"a".repeat(60)), false));
+        let deep: PathBuf = (0..40).map(|_| "d").collect();
+        assert!(!ig.ignored(&deep, false));
+        assert!(start.elapsed() < std::time::Duration::from_secs(1), "{:?}", start.elapsed());
     }
 
     #[test]
