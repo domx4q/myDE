@@ -163,5 +163,6 @@ pub fn run(opts: Options) -> io::Result<()> {
     }
     drop(term);
     drop(guard);
+    crate::media::cleanup();
     Ok(())
 }
