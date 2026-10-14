@@ -194,6 +194,7 @@ impl App {
     }
 
     pub fn close_active(&mut self) {
+        self.finish_inplace_renames();
         if self.docs.is_empty() || !self.save_doc(self.active) {
             return;
         }
@@ -308,17 +309,13 @@ impl App {
             let log = dv.doc.drain_log();
             // An in-place rename follows its session; once that ended (another tab, the caret left
             // the name, a click, an edit elsewhere) it is committed below.
-            let live = if let (Some(r), Some(s)) = (dv.rename.as_mut(), &dv.template) {
+            if let (Some(r), Some(s)) = (dv.rename.as_mut(), &dv.template) {
                 r.places = s.places().to_vec();
-                let (a, b) = r.places[0];
-                r.name = dv.doc.rope().slice(a..b).to_string();
+                r.name = crate::refactor::place_text(dv.doc.rope(), r.places[0]);
                 if i != self.active {
                     dv.template = None;
                 }
-                true
-            } else {
-                false
-            };
+            }
             // `actions::edit_op` maps the session per edit; other edits (undo, reload, formatting) end it.
             if let Some(s) = &dv.template {
                 let p = dv.doc.sels().primary();
@@ -328,16 +325,8 @@ impl App {
                     dv.doc.set_sels(Selections::single(p));
                 }
             }
-            if let Some(r) = dv.rename.as_mut() {
-                if !live {
-                    for p in &mut r.places {
-                        let a = map_through(&log, p.0, Assoc::Before);
-                        *p = (a, map_through(&log, p.1, Assoc::After).max(a));
-                    }
-                }
-                if dv.template.is_none() {
-                    renamed.push(i);
-                }
+            if dv.rename.is_some() && dv.template.is_none() {
+                renamed.push(i);
             }
             if log.is_empty() {
                 continue;
@@ -443,7 +432,7 @@ impl App {
             let _ = self.history.snapshot(&dv.doc.path, &dv.doc.contents(), now_ms());
         }
         dv.conflict = false;
-        dv.template = None;
+        dv.end_sessions();
         let result = match fileio::load(&dv.doc.path) {
             Ok(l) => {
                 dv.doc.read_only = None;
@@ -483,6 +472,7 @@ impl App {
     // ---- quitting ----
 
     pub fn request_quit(&mut self) {
+        self.finish_inplace_renames();
         // Always try to save again: an earlier failure may be fixed by now.
         if self.save_all() || self.quit_armed {
             self.quit = true;
@@ -504,6 +494,7 @@ impl App {
 
     /// Signal or lost terminal: save what we can, flush journals, exit.
     pub fn force_quit(&mut self) {
+        self.finish_inplace_renames();
         self.after_event();
         self.save_all();
         for dv in &mut self.docs {
@@ -565,6 +556,7 @@ impl App {
             self.set_error(format!("{name} konnte nicht geöffnet werden – Journal bleibt erhalten"));
             return;
         };
+        self.docs[i].end_sessions();
         if let Err(r) = self.docs[i].doc.replace_all(&item.text) {
             self.set_error(format!("Wiederherstellen nicht möglich ({}) – Journal bleibt erhalten", r.0));
             return;

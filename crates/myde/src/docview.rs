@@ -63,6 +63,12 @@ pub struct DocView {
 }
 
 impl DocView {
+    /// The whole text is about to be replaced: field and rename places would point anywhere.
+    pub fn end_sessions(&mut self) {
+        self.template = None;
+        self.rename = None;
+    }
+
     pub fn new(doc: Document) -> Self {
         Self {
             hl: Highlighter::new(doc.lang),
