@@ -9,21 +9,53 @@ use myde_core::{Selection, Selections, edit};
 use myde_keymap::Lookup;
 use myde_tui::input;
 use ratatui::crossterm::event::{
-    Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode, MouseButton, MouseEvent, MouseEventKind,
+    Event, KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers, ModifierKeyCode, MouseButton, MouseEvent,
+    MouseEventKind,
 };
 use ratatui::layout::Position;
 use std::time::{Duration, Instant};
 
 const DOUBLE_SHIFT: Duration = Duration::from_millis(300);
 
+/// Lock, print and media keys (kitty reports them too): no action in an editor.
+fn inert(code: KeyCode) -> bool {
+    matches!(
+        code,
+        KeyCode::CapsLock
+            | KeyCode::NumLock
+            | KeyCode::ScrollLock
+            | KeyCode::PrintScreen
+            | KeyCode::Pause
+            | KeyCode::Media(_)
+    )
+}
+
+/// With all keys as escape codes kitty sends the unshifted letter plus the Caps Lock state:
+/// typed letters get their case swapped; shortcuts (Ctrl/Alt) stay as they are.
+fn with_caps_lock(mut k: KeyEvent) -> KeyEvent {
+    let typing = (k.modifiers & !KeyModifiers::SHIFT).is_empty();
+    if let KeyCode::Char(c) = k.code
+        && typing
+        && k.state.contains(KeyEventState::CAPS_LOCK)
+        && c.is_alphabetic()
+    {
+        let swapped: Vec<char> = if c.is_lowercase() { c.to_uppercase().collect() } else { c.to_lowercase().collect() };
+        if let [s] = swapped[..] {
+            k.code = KeyCode::Char(s);
+        }
+    }
+    k
+}
+
 impl App {
     pub fn handle_event(&mut self, ev: Event) {
         match ev {
             // kitty reports lone modifier keys: they never type, close dialogs or clear the status.
             Event::Key(k) if matches!(k.code, KeyCode::Modifier(_)) => self.modifier_key(k),
+            Event::Key(k) if inert(k.code) => {}
             Event::Key(k) if k.kind != KeyEventKind::Release => {
                 self.last_shift = None;
-                self.handle_key(k)
+                self.handle_key(with_caps_lock(k))
             }
             Event::Mouse(m) => self.handle_mouse(m),
             Event::Paste(text) => match self.overlay {
