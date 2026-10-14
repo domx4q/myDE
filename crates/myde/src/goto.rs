@@ -5,6 +5,7 @@ use crate::app::App;
 use crate::overlay::Overlay;
 use myde_core::fuzzy;
 use myde_core::project::{self, MAX_FILES};
+use myde_core::symbols::{SymKind, Symbol};
 use myde_tui::field::TextField;
 use myde_tui::input;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -141,6 +142,16 @@ fn file_item(rel: &Path, abs: PathBuf) -> GotoItem {
     GotoItem { kind: 'F', name, detail, key: rel.display().to_string(), target: Target::File(abs) }
 }
 
+pub fn kind_char(k: SymKind) -> char {
+    match k {
+        SymKind::Function | SymKind::Prototype => 'f',
+        SymKind::Type => 'T',
+        SymKind::Macro => 'M',
+        SymKind::Global => 'v',
+        SymKind::EnumConst => 'e',
+    }
+}
+
 impl App {
     /// Opens the search popup on `tab`.
     pub fn open_goto(&mut self, tab: GotoTab) {
@@ -154,6 +165,8 @@ impl App {
     fn goto_items(&mut self, tab: GotoTab) -> (Vec<GotoItem>, bool) {
         match tab {
             GotoTab::Files => self.file_items(),
+            GotoTab::Types => (self.symbol_items(true), false),
+            GotoTab::Symbols => (self.symbol_items(false), false),
             _ => (Vec::new(), false),
         }
     }
@@ -256,6 +269,42 @@ impl App {
             return self.set_error(format!("{} gibt es nicht mehr", path.display()));
         }
         self.go_to_lsp_place(path.to_path_buf(), (line as u32, col as u32));
+    }
+}
+
+impl App {
+    /// Types (`types_only`) or all symbols of the project's C files and the open documents,
+    /// alphabetically; open documents are scanned from the buffer, so unsaved code counts.
+    fn symbol_items(&mut self, types_only: bool) -> Vec<GotoItem> {
+        let list = project::list_files(&self.root, MAX_FILES);
+        let mut files: Vec<PathBuf> = list.files.iter().map(|r| self.root.join(r)).collect();
+        for d in &self.docs {
+            if !files.contains(&d.doc.path) {
+                files.push(d.doc.path.clone());
+            }
+        }
+        let docs = &self.docs;
+        let open = |p: &Path| docs.iter().find(|d| d.doc.path == p).map(|d| d.doc.rope().to_string());
+        let syms = self.symbols.collect(&files, &open);
+        let mut items: Vec<GotoItem> = syms
+            .into_iter()
+            .filter(|(_, s)| !types_only || s.kind == SymKind::Type)
+            .map(|(p, s)| self.symbol_item(p, s))
+            .collect();
+        items.sort_by(|a, b| a.name.cmp(&b.name).then(a.detail.cmp(&b.detail)));
+        items
+    }
+
+    /// `area` → detail `geo.c:2`.
+    fn symbol_item(&self, path: PathBuf, s: Symbol) -> GotoItem {
+        let shown = path.strip_prefix(&self.root).unwrap_or(&path).display().to_string();
+        GotoItem {
+            kind: kind_char(s.kind),
+            detail: format!("{shown}:{}", s.line + 1),
+            name: s.name,
+            key: String::new(),
+            target: Target::Place(path, s.line, s.col),
+        }
     }
 }
 
