@@ -123,3 +123,59 @@ fn install_never_overwrites_settings() {
     assert!(s.contains("übersprungen"), "{s}");
     assert!(s.contains("nicht im PATH"), "{s}");
 }
+
+const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+
+fn release(name: &str, bin_size: usize) -> (PathBuf, std::process::Output) {
+    let root = checkout(name);
+    let bin = root.join("fake-myde");
+    fs::write(&bin, vec![b'x'; bin_size]).unwrap();
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::create_dir_all(root.join("xdg/myde")).unwrap();
+    fs::write(root.join("xdg/myde/keymap.xml"), "<keymap/>\n").unwrap();
+    let out = Command::new(format!("{REPO}/scripts/release.sh"))
+        .env("MYDE_BIN", &bin)
+        .env("MYDE_PKG_OUT", root.join("out"))
+        .env("XDG_CONFIG_HOME", root.join("xdg"))
+        .output()
+        .unwrap();
+    (root.join("out"), out)
+}
+
+#[test]
+fn release_packs_everything_with_execute_bits() {
+    if Command::new("zip").arg("-v").output().is_err() {
+        eprintln!("zip fehlt – Test übersprungen");
+        return;
+    }
+    let (out_dir, out) = release("pkg", 1000);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let list = Command::new("unzip").arg("-Z").arg(out_dir.join("myde.zip")).output().unwrap();
+    let list = String::from_utf8_lossy(&list.stdout);
+    for f in [
+        "myde/myde",
+        "myde/myde-kitty",
+        "myde/install.sh",
+        "myde/kitty.conf",
+        "myde/README.md",
+        "myde/config/config.toml",
+        "myde/config/keymap.xml",
+        "myde/notes/",
+    ] {
+        assert!(list.lines().any(|l| l.ends_with(f)), "{f} fehlt:\n{list}");
+    }
+    for f in ["myde/myde", "myde/myde-kitty", "myde/install.sh"] {
+        assert!(list.lines().any(|l| l.starts_with("-rwx") && l.ends_with(f)), "{f} nicht ausführbar:\n{list}");
+    }
+    let tar = Command::new("tar").arg("-tzf").arg(out_dir.join("myde.tar.gz")).output().unwrap();
+    assert!(String::from_utf8_lossy(&tar.stdout).lines().any(|l| l == "myde/config/keymap.xml"));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("entpackt:"));
+}
+
+#[test]
+fn release_refuses_more_than_ten_megabytes() {
+    let (out_dir, out) = release("big", 10_000_001);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("zu groß"));
+    assert!(!out_dir.join("myde.zip").exists());
+}
