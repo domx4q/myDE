@@ -1,0 +1,13 @@
+[package]
+name = "myde-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ropey.workspace = true
+unicode-width.workspace = true
+regex.workspace = true
+ruzstd.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

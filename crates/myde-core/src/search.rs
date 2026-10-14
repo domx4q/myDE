@@ -1,0 +1,166 @@
+//! Find/replace inside one document.
+
+use crate::document::{Document, Edit};
+use crate::selection::{Selection, Selections};
+use crate::transaction::{Assoc, Change, Transaction};
+use regex::{Regex, RegexBuilder};
+use ropey::Rope;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Query {
+    pub text: String,
+    pub case_sensitive: bool,
+    pub whole_words: bool,
+    pub regex: bool,
+}
+
+impl Query {
+    pub fn compile(&self) -> Result<Option<Regex>, String> {
+        if self.text.is_empty() {
+            return Ok(None);
+        }
+        let mut pat = if self.regex { self.text.clone() } else { regex::escape(&self.text) };
+        if self.whole_words {
+            pat = format!(r"\b(?:{pat})\b");
+        }
+        RegexBuilder::new(&pat)
+            .case_insensitive(!self.case_sensitive)
+            .multi_line(true)
+            .build()
+            .map(Some)
+            .map_err(|e| e.to_string())
+    }
+}
+
+const MAX_MATCHES: usize = 10_000;
+
+pub fn find_all(rope: &Rope, re: &Regex) -> Vec<(usize, usize)> {
+    let text = rope.to_string();
+    re.find_iter(&text)
+        .filter(|m| !m.is_empty())
+        .take(MAX_MATCHES)
+        .map(|m| (rope.byte_to_char(m.start()), rope.byte_to_char(m.end())))
+        .collect()
+}
+
+pub fn next_index(matches: &[(usize, usize)], pos: usize, forward: bool) -> Option<usize> {
+    if matches.is_empty() {
+        return None;
+    }
+    if forward {
+        matches.iter().position(|m| m.0 >= pos).or(Some(0))
+    } else {
+        matches.iter().rposition(|m| m.0 < pos).or(Some(matches.len() - 1))
+    }
+}
+
+fn expand(re: &Regex, hay: &str, replacement: &str, regex: bool) -> String {
+    if !regex {
+        return replacement.to_string();
+    }
+    let mut dst = String::new();
+    if let Some(caps) = re.captures(hay) {
+        caps.expand(replacement, &mut dst);
+    }
+    dst
+}
+
+pub fn replace_one(doc: &Document, range: (usize, usize), re: &Regex, replacement: &str, regex: bool) -> Option<Edit> {
+    let rope = doc.rope();
+    if range.1 > rope.len_chars() || range.0 >= range.1 {
+        return None;
+    }
+    let hay = rope.slice(range.0..range.1).to_string();
+    let text = expand(re, &hay, replacement, regex);
+    let end = range.0 + text.chars().count();
+    let tx = Transaction::new(rope, vec![Change { from: range.0, to: range.1, text }]);
+    Some(Edit::new(tx, Selections::caret(end)))
+}
+
+pub fn replace_all(doc: &Document, re: &Regex, replacement: &str, regex: bool) -> Option<Edit> {
+    let rope = doc.rope();
+    let text = rope.to_string();
+    let changes: Vec<Change> = re
+        .captures_iter(&text)
+        .filter_map(|caps| {
+            let m = caps.get(0)?;
+            if m.is_empty() {
+                return None;
+            }
+            let mut dst = String::new();
+            if regex {
+                caps.expand(replacement, &mut dst);
+            } else {
+                dst = replacement.to_string();
+            }
+            Some(Change { from: rope.byte_to_char(m.start()), to: rope.byte_to_char(m.end()), text: dst })
+        })
+        .collect();
+    if changes.is_empty() {
+        return None;
+    }
+    let tx = Transaction::new(rope, changes);
+    let sels = doc.sels().map(|s| Selection::caret(tx.map_pos(s.head, Assoc::After)));
+    Some(Edit::new(tx, sels))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::{doc, run};
+
+    fn q(text: &str) -> Query {
+        Query { text: text.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn case_and_words() {
+        let r = Rope::from_str("Foo foo foobar");
+        assert_eq!(find_all(&r, &q("foo").compile().unwrap().unwrap()).len(), 3);
+        let cs = Query { case_sensitive: true, ..q("foo") };
+        assert_eq!(find_all(&r, &cs.compile().unwrap().unwrap()), vec![(4, 7), (8, 11)]);
+        let ww = Query { whole_words: true, ..q("foo") };
+        assert_eq!(find_all(&r, &ww.compile().unwrap().unwrap()), vec![(0, 3), (4, 7)]);
+    }
+
+    #[test]
+    fn literal_escapes_and_invalid_regex() {
+        let r = Rope::from_str("a.b axb");
+        assert_eq!(find_all(&r, &q("a.b").compile().unwrap().unwrap()), vec![(0, 3)]);
+        assert!(Query { regex: true, ..q("(") }.compile().is_err());
+        assert!(q("").compile().unwrap().is_none());
+    }
+
+    #[test]
+    fn unicode_positions_are_chars() {
+        let r = Rope::from_str("äöü x");
+        assert_eq!(find_all(&r, &q("x").compile().unwrap().unwrap()), vec![(4, 5)]);
+    }
+
+    #[test]
+    fn next_index_wraps() {
+        let m = [(2, 3), (8, 9)];
+        assert_eq!(next_index(&m, 0, true), Some(0));
+        assert_eq!(next_index(&m, 3, true), Some(1));
+        assert_eq!(next_index(&m, 9, true), Some(0));
+        assert_eq!(next_index(&m, 2, false), Some(1));
+        assert_eq!(next_index(&[], 0, true), None);
+    }
+
+    #[test]
+    fn replace_all_with_groups() {
+        let re = Query { regex: true, ..q("f(o+)") }.compile().unwrap().unwrap();
+        assert_eq!(run("foo fooo|", |d| replace_all(d, &re, "$1", true)), "oo ooo|");
+        let re = q("$").compile().unwrap().unwrap();
+        assert_eq!(run("a$b|", |d| replace_all(d, &re, "$1", false)), "a$1b|");
+    }
+
+    #[test]
+    fn replace_one_puts_caret_after() {
+        let re = q("ab").compile().unwrap().unwrap();
+        let d = doc("|ab ab");
+        let mut d2 = doc("|ab ab");
+        d2.apply(replace_one(&d, (3, 5), &re, "XYZ", false).unwrap()).unwrap();
+        assert_eq!(crate::testutil::show(&d2), "ab XYZ|");
+    }
+}

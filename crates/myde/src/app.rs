@@ -1,0 +1,516 @@
+//! Application state: open documents, overlays, saving, journal and recovery.
+
+use crate::clipboard::Clipboard;
+use crate::config::Config;
+use crate::docview::DocView;
+use crate::overlay::{HistoryState, Overlay, RecoveryState};
+use myde_core::diff::diff_lines;
+use myde_core::journal::{self, Journal};
+use myde_core::local_history::LocalHistory;
+use myde_core::paths::{hash_path, project_root};
+use myde_core::search::Query;
+use myde_core::{Document, Settings, fileio};
+use myde_keymap::{KeyStroke, Keymap};
+use myde_tui::theme::Theme;
+use ratatui::layout::Rect;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+pub struct Options {
+    pub files: Vec<PathBuf>,
+    pub state_dir: PathBuf,
+    pub config_dir: PathBuf,
+    pub system_clipboard: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct Layout {
+    pub tabs: Rect,
+    pub editor: Rect,
+    pub gutter: u16,
+    pub tab_hits: Vec<(u16, u16, usize)>,
+}
+
+#[derive(Default)]
+pub(crate) struct Mouse {
+    pub last_click: Option<(Instant, u16, u16)>,
+    pub clicks: u8,
+    pub drag_anchor: Option<usize>,
+}
+
+pub struct App {
+    pub docs: Vec<DocView>,
+    pub active: usize,
+    pub keymap: Keymap,
+    pub settings: Settings,
+    pub config: Config,
+    pub theme: Theme,
+    pub overlay: Overlay,
+    pub clipboard: Clipboard,
+    pub last_query: Query,
+    pub hint: Option<String>,
+    pub crash_log: PathBuf,
+    pub(crate) mru: Vec<PathBuf>,
+    pub(crate) pending: Option<KeyStroke>,
+    pub(crate) status: Option<(String, bool)>,
+    pub(crate) journal_dir: PathBuf,
+    pub(crate) history: LocalHistory,
+    pub(crate) quit: bool,
+    pub(crate) quit_armed: bool,
+    pub(crate) last_sync: Instant,
+    pub(crate) last_stamp_check: Instant,
+    pub(crate) layout: Layout,
+    pub(crate) mouse: Mouse,
+}
+
+pub fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+pub fn age(ms: u64, now: u64) -> String {
+    let s = now.saturating_sub(ms) / 1000;
+    match s {
+        0..60 => format!("vor {s} s"),
+        60..3600 => format!("vor {} min", s / 60),
+        3600..86400 => format!("vor {} h", s / 3600),
+        _ => format!("vor {} Tagen", s / 86400),
+    }
+}
+
+const JOURNAL_SYNC: Duration = Duration::from_millis(200);
+const STAMP_CHECK: Duration = Duration::from_secs(1);
+
+impl App {
+    pub fn new(opts: Options) -> Self {
+        let (config, cfg_err) = Config::load(&opts.config_dir);
+        let user_keymap = std::fs::read_to_string(opts.config_dir.join("keymap.xml")).ok();
+        let (keymap, km_err) = Keymap::load(user_keymap.as_deref());
+        let files: Vec<PathBuf> =
+            opts.files.iter().map(|f| std::path::absolute(f).unwrap_or_else(|_| f.clone())).collect();
+        let root = match files.first() {
+            Some(f) => project_root(f),
+            None => std::env::current_dir().unwrap_or_default(),
+        };
+        let history = LocalHistory::new(
+            opts.state_dir.join("history").join(hash_path(&root)),
+            config.history.max_versions,
+            config.history.max_mb.saturating_mul(1024 * 1024),
+        );
+        let now = Instant::now();
+        let mut app = App {
+            docs: Vec::new(),
+            active: 0,
+            keymap,
+            settings: config.settings(),
+            config,
+            theme: Theme::darcula(),
+            overlay: Overlay::None,
+            clipboard: Clipboard::new(opts.system_clipboard),
+            last_query: Query::default(),
+            hint: None,
+            crash_log: opts.state_dir.join("crash.log"),
+            mru: Vec::new(),
+            pending: None,
+            status: None,
+            journal_dir: opts.state_dir.join("journal"),
+            history,
+            quit: false,
+            quit_armed: false,
+            last_sync: now,
+            last_stamp_check: now,
+            layout: Layout::default(),
+            mouse: Mouse::default(),
+        };
+        for f in files.iter().filter(|f| !f.is_dir()) {
+            app.open(f);
+        }
+        if let Some(e) = cfg_err.or(km_err) {
+            app.set_error(e);
+        }
+        app.check_recovery();
+        app
+    }
+
+    // ---- documents ----
+
+    pub fn open(&mut self, path: &Path) {
+        if let Some(i) = self.docs.iter().position(|d| d.doc.path == path) {
+            self.activate(i);
+            return;
+        }
+        match fileio::load(path) {
+            Ok(l) => {
+                let doc = Document::from_loaded(path.to_path_buf(), l);
+                if let Some(r) = &doc.read_only {
+                    self.set_status(format!("{}: {r}", path.display()));
+                }
+                self.docs.push(DocView::new(doc));
+                self.activate(self.docs.len() - 1);
+            }
+            Err(e) => self.set_error(format!("{}: {e}", path.display())),
+        }
+    }
+
+    pub fn activate(&mut self, i: usize) {
+        if i >= self.docs.len() {
+            return;
+        }
+        if i != self.active {
+            self.save_doc(self.active);
+        }
+        self.active = i;
+        let p = self.docs[i].doc.path.clone();
+        self.mru.retain(|x| *x != p);
+        self.mru.insert(0, p);
+        self.docs[i].view.follow = true;
+    }
+
+    pub fn close_active(&mut self) {
+        if self.docs.is_empty() || !self.save_doc(self.active) {
+            return;
+        }
+        let dv = self.docs.remove(self.active);
+        self.mru.retain(|p| *p != dv.doc.path);
+        if let Some(j) = dv.journal {
+            let _ = j.discard();
+        }
+        self.overlay = Overlay::None;
+        self.active = self.mru.first().and_then(|p| self.docs.iter().position(|d| d.doc.path == *p)).unwrap_or(0);
+        if let Some(dv) = self.docs.get_mut(self.active) {
+            dv.view.follow = true;
+        }
+    }
+
+    pub fn cycle_tab(&mut self, delta: isize) {
+        let n = self.docs.len() as isize;
+        if n > 0 {
+            self.activate((self.active as isize + delta).rem_euclid(n) as usize);
+        }
+    }
+
+    pub fn switch_recent(&mut self) {
+        let target = self.mru.get(1).and_then(|p| self.docs.iter().position(|d| d.doc.path == *p));
+        if let Some(i) = target {
+            self.activate(i);
+        }
+    }
+
+    pub fn active_doc(&self) -> Option<&DocView> {
+        self.docs.get(self.active)
+    }
+
+    // ---- status ----
+
+    pub fn set_status(&mut self, msg: impl Into<String>) {
+        self.status = Some((msg.into().replace('\n', " "), false));
+    }
+
+    pub fn set_error(&mut self, msg: impl Into<String>) {
+        self.status = Some((msg.into().replace('\n', " "), true));
+    }
+
+    pub fn status(&self) -> Option<&str> {
+        self.status.as_ref().map(|s| s.0.as_str())
+    }
+
+    // ---- saving, journal, external changes ----
+
+    /// Saves document `i` if dirty. Returns false on failure or conflict.
+    pub fn save_doc(&mut self, i: usize) -> bool {
+        let Some(dv) = self.docs.get_mut(i) else { return true };
+        if !dv.doc.is_dirty() || dv.doc.read_only.is_some() {
+            return true;
+        }
+        if dv.conflict {
+            return false;
+        }
+        if fileio::stamp(&dv.doc.path).ok() != dv.doc.stamp {
+            dv.conflict = true;
+            self.raise_conflict(i);
+            return false;
+        }
+        let content = dv.doc.contents();
+        let path = dv.doc.path.clone();
+        match fileio::save_atomic(&path, content.as_bytes()) {
+            Ok(stamp) => {
+                dv.doc.mark_saved(stamp);
+                if let Some(j) = dv.journal.take() {
+                    let _ = j.discard();
+                }
+                for p in dv.orphans.drain(..) {
+                    let _ = std::fs::remove_file(p);
+                }
+                if let Err(e) = self.history.snapshot(&path, &content, now_ms()) {
+                    self.set_error(format!("Local History: {e}"));
+                }
+                true
+            }
+            Err(e) => {
+                self.set_error(format!("Speichern fehlgeschlagen ({}): {e}", path.display()));
+                false
+            }
+        }
+    }
+
+    /// Asks how to resolve an external change, unless another dialog is open.
+    pub fn raise_conflict(&mut self, i: usize) {
+        if matches!(self.overlay, Overlay::None | Overlay::Find(_)) {
+            self.overlay = Overlay::ExternalChange(i);
+        } else if let Some(dv) = self.docs.get(i) {
+            let msg = format!("{} wurde extern geändert – Ctrl+S entscheidet", dv.title());
+            self.set_error(msg);
+        }
+    }
+
+    pub fn save_all(&mut self) -> bool {
+        let mut ok = true;
+        for i in 0..self.docs.len() {
+            ok &= self.save_doc(i);
+        }
+        ok
+    }
+
+    /// Writes pending changes to the journals and invalidates highlighting. Call after every event.
+    pub fn after_event(&mut self) {
+        let mut errors = Vec::new();
+        for dv in &mut self.docs {
+            let log = dv.doc.drain_log();
+            if log.is_empty() {
+                continue;
+            }
+            let min_from = log.iter().flatten().map(|c| c.from).min().unwrap_or(0);
+            let rope = dv.doc.rope();
+            dv.hl.invalidate_from(rope.char_to_line(min_from.min(rope.len_chars())));
+            if !dv.doc.is_dirty() {
+                continue;
+            }
+            let failed = match dv.journal.as_mut() {
+                Some(j) => log.iter().try_for_each(|c| j.append(c)).err(),
+                // A new journal starts from the current text, so it already contains `log`.
+                None => match Journal::create(&self.journal_dir, &dv.doc.path, &dv.doc.rope().to_string()) {
+                    Ok(j) => {
+                        dv.journal = Some(j);
+                        for p in dv.orphans.drain(..) {
+                            let _ = std::fs::remove_file(p);
+                        }
+                        None
+                    }
+                    Err(e) => Some(e),
+                },
+            };
+            if let Some(e) = failed {
+                // Keep the old file: its valid prefix is still the best recovery we have.
+                if let Some(j) = dv.journal.take() {
+                    dv.orphans.push(j.path().to_path_buf());
+                }
+                errors.push(e.to_string());
+            }
+        }
+        if let Some(e) = errors.pop() {
+            self.set_error(format!("Journal: {e}"));
+        }
+    }
+
+    pub fn tick(&mut self, now: Instant) {
+        let idle = Duration::from_millis(self.config.editor.autosave_idle_ms);
+        for i in 0..self.docs.len() {
+            let due = self.docs[i].last_edit.is_some_and(|t| now.saturating_duration_since(t) >= idle);
+            if due {
+                let ok = self.save_doc(i);
+                self.docs[i].last_edit = if ok { None } else { Some(now) };
+            }
+        }
+        if now.saturating_duration_since(self.last_sync) >= JOURNAL_SYNC {
+            for dv in &mut self.docs {
+                if let Some(j) = &mut dv.journal {
+                    let _ = j.sync();
+                }
+            }
+            self.last_sync = now;
+        }
+        if now.saturating_duration_since(self.last_stamp_check) >= STAMP_CHECK {
+            self.last_stamp_check = now;
+            self.check_external();
+        }
+    }
+
+    fn check_external(&mut self) {
+        for i in 0..self.docs.len() {
+            let dv = &mut self.docs[i];
+            if dv.conflict {
+                continue;
+            }
+            let Ok(disk) = fileio::stamp(&dv.doc.path) else { continue };
+            if Some(disk) == dv.doc.stamp {
+                continue;
+            }
+            if dv.doc.is_dirty() {
+                dv.conflict = true;
+                self.raise_conflict(i);
+                return;
+            }
+            self.reload(i);
+        }
+    }
+
+    /// Replaces the buffer with the disk version; unsaved edits go to Local History first.
+    pub fn reload(&mut self, i: usize) {
+        let Some(dv) = self.docs.get_mut(i) else { return };
+        if dv.doc.is_dirty() {
+            let _ = self.history.snapshot(&dv.doc.path, &dv.doc.contents(), now_ms());
+        }
+        dv.conflict = false;
+        let result = match fileio::load(&dv.doc.path) {
+            Ok(l) => {
+                dv.doc.read_only = None;
+                let _ = dv.doc.replace_all(&l.text);
+                dv.doc.line_ending = l.line_ending;
+                dv.doc.read_only = l.read_only;
+                if let Some(s) = l.stamp {
+                    dv.doc.mark_saved(s);
+                }
+                if let Some(j) = dv.journal.take() {
+                    let _ = j.discard();
+                }
+                dv.last_edit = None;
+                Ok(format!("{} wurde extern geändert und neu geladen", dv.title()))
+            }
+            Err(e) => Err(format!("Neu laden fehlgeschlagen: {e}")),
+        };
+        match result {
+            Ok(m) => self.set_status(m),
+            Err(e) => self.set_error(e),
+        }
+    }
+
+    /// Conflict resolved in favour of the buffer: overwrite the file.
+    pub fn keep_mine(&mut self, i: usize) {
+        if let Some(dv) = self.docs.get_mut(i) {
+            // The external version goes to Local History before it is overwritten.
+            if let Ok(l) = fileio::load(&dv.doc.path) {
+                let _ = self.history.snapshot(&dv.doc.path, &l.line_ending.apply(&l.text), now_ms());
+            }
+            dv.conflict = false;
+            dv.doc.stamp = fileio::stamp(&dv.doc.path).ok();
+        }
+        self.save_doc(i);
+    }
+
+    // ---- quitting ----
+
+    pub fn request_quit(&mut self) {
+        // Always try to save again: an earlier failure may be fixed by now.
+        if self.save_all() || self.quit_armed {
+            self.quit = true;
+            return;
+        }
+        self.quit_armed = true;
+        let unprotected: Vec<String> =
+            self.docs.iter().filter(|d| d.doc.is_dirty() && d.journal.is_none()).map(DocView::title).collect();
+        let text = if unprotected.is_empty() {
+            "Nicht alle Dateien konnten gespeichert werden.\nDie Änderungen bleiben im Journal und werden beim\nnächsten Start zur Wiederherstellung angeboten.\n\nErneut Ctrl+Shift+Q: trotzdem beenden · Esc: zurück".to_string()
+        } else {
+            format!(
+                "ACHTUNG: Änderungen an {} sind NUR im Speicher\n(Speichern und Journal sind fehlgeschlagen, z. B. Platte voll).\nBitte nicht beenden: Ursache beheben und erneut speichern.\n\nErneut Ctrl+Shift+Q: trotzdem beenden (Änderungen gehen verloren) · Esc: zurück",
+                unprotected.join(", ")
+            )
+        };
+        self.overlay = Overlay::Message(text);
+    }
+
+    /// Signal or lost terminal: save what we can, flush journals, exit.
+    pub fn force_quit(&mut self) {
+        self.after_event();
+        self.save_all();
+        for dv in &mut self.docs {
+            if let Some(j) = &mut dv.journal {
+                let _ = j.sync();
+            }
+        }
+        self.quit = true;
+    }
+
+    pub fn should_exit(&self) -> bool {
+        self.quit
+    }
+
+    // ---- recovery and local history ----
+
+    fn check_recovery(&mut self) {
+        let mut st = RecoveryState { items: Vec::new(), disk: Vec::new(), selected: 0, diff: Vec::new() };
+        for r in journal::scan(&self.journal_dir) {
+            let current = fileio::load(&r.doc_path).map(|l| l.text).unwrap_or_default();
+            if current == r.text {
+                let _ = std::fs::remove_file(&r.journal);
+                continue;
+            }
+            st.disk.push(current);
+            st.items.push(r);
+        }
+        if !st.items.is_empty() {
+            st.diff = diff_lines(&st.disk[0], &st.items[0].text);
+            self.overlay = Overlay::Recovery(st);
+        }
+    }
+
+    /// Restores (`true`) or discards (`false`) the selected recovery entry.
+    pub fn resolve_recovery(&mut self, restore: bool) {
+        let Overlay::Recovery(st) = &mut self.overlay else { return };
+        if st.items.is_empty() {
+            self.overlay = Overlay::None;
+            return;
+        }
+        let item = st.items.remove(st.selected);
+        st.disk.remove(st.selected);
+        st.selected = st.selected.min(st.items.len().saturating_sub(1));
+        st.diff = match (st.disk.get(st.selected), st.items.get(st.selected)) {
+            (Some(d), Some(r)) => diff_lines(d, &r.text),
+            _ => Vec::new(),
+        };
+        if st.items.is_empty() {
+            self.overlay = Overlay::None;
+        }
+        if !restore {
+            let _ = std::fs::remove_file(&item.journal);
+            return;
+        }
+        // The old journal is deleted only once the text is back in a buffer with its own journal.
+        let name = item.doc_path.display().to_string();
+        self.open(&item.doc_path);
+        let Some(i) = self.docs.iter().position(|d| d.doc.path == item.doc_path) else {
+            self.set_error(format!("{name} konnte nicht geöffnet werden – Journal bleibt erhalten"));
+            return;
+        };
+        if let Err(r) = self.docs[i].doc.replace_all(&item.text) {
+            self.set_error(format!("Wiederherstellen nicht möglich ({}) – Journal bleibt erhalten", r.0));
+            return;
+        }
+        self.docs[i].last_edit = Some(Instant::now());
+        self.after_event();
+        if self.docs[i].journal.is_some() {
+            let _ = std::fs::remove_file(&item.journal);
+        }
+        self.set_status(format!("{name} wiederhergestellt"));
+    }
+
+    pub fn open_history(&mut self) {
+        let i = self.active;
+        let Some(path) = self.docs.get(i).map(|d| d.doc.path.clone()) else { return };
+        self.save_doc(i);
+        match self.history.list(&path) {
+            Ok(entries) if !entries.is_empty() => {
+                let mut st = HistoryState { doc: i, entries, selected: 0, snapshot: String::new(), diff: Vec::new() };
+                self.load_history_entry(&mut st);
+                self.overlay = Overlay::History(st);
+            }
+            Ok(_) => self.set_status("Noch keine Local History für diese Datei"),
+            Err(e) => self.set_error(format!("Local History: {e}")),
+        }
+    }
+
+    pub(crate) fn load_history_entry(&self, st: &mut HistoryState) {
+        let Some(dv) = self.docs.get(st.doc) else { return };
+        st.snapshot = self.history.load(&dv.doc.path, st.entries[st.selected]).unwrap_or_default();
+        st.diff = diff_lines(&dv.doc.rope().to_string(), &st.snapshot);
+    }
+}

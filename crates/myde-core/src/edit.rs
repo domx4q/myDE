@@ -1,0 +1,452 @@
+//! Text-changing commands: typing, deleting, newlines, indentation, clipboard.
+
+use crate::Settings;
+use crate::document::{Document, Edit};
+use crate::history::EditKind;
+use crate::movement::{next_word_end, prev_word_start};
+use crate::selection::{Selection, Selections};
+use crate::text::{indent_of, is_word_char, line_end, line_start, line_string, visual_col};
+use crate::transaction::{Assoc, Change, Transaction};
+use ropey::Rope;
+
+const PAIRS: [(char, char); 5] = [('(', ')'), ('[', ']'), ('{', '}'), ('"', '"'), ('\'', '\'')];
+
+fn closing_of(c: char) -> Option<char> {
+    PAIRS.iter().find(|p| p.0 == c).map(|p| p.1)
+}
+
+fn is_closer(c: char) -> bool {
+    PAIRS.iter().any(|p| p.1 == c)
+}
+
+fn del(from: usize, to: usize) -> (Change, isize, isize) {
+    (Change { from, to, text: String::new() }, 0, 0)
+}
+
+fn len_of(s: &str) -> isize {
+    s.chars().count() as isize
+}
+
+/// One change per selection. Offsets are relative to the change start in the new text.
+pub(crate) fn per_sel(doc: &Document, mut f: impl FnMut(&Rope, Selection) -> (Change, isize, isize)) -> Edit {
+    let rope = doc.rope();
+    let mut changes: Vec<Change> = Vec::new();
+    let mut offs = Vec::new();
+    let mut last_to = 0usize;
+    for s in doc.sels().ranges() {
+        let (mut c, a, h) = f(rope, *s);
+        // Neighbouring carets may produce overlapping deletions: clip them.
+        c.from = c.from.max(last_to);
+        c.to = c.to.max(c.from);
+        last_to = c.to;
+        offs.push((c.from, a, h, len_of(&c.text) - (c.to - c.from) as isize));
+        changes.push(c);
+    }
+    let mut delta = 0isize;
+    let mut sels = Vec::with_capacity(offs.len());
+    for (from, a, h, d) in offs {
+        let base = from as isize + delta;
+        sels.push(Selection::new((base + a).max(0) as usize, (base + h).max(0) as usize));
+        delta += d;
+    }
+    let tx = Transaction::new(rope, changes);
+    Edit::new(tx, Selections::new(sels, doc.sels().primary_index()))
+}
+
+fn unindent_str(indent: &str, st: &Settings) -> String {
+    if let Some(s) = indent.strip_suffix('\t') {
+        return s.to_string();
+    }
+    let n = indent.chars().rev().take_while(|c| *c == ' ').count();
+    if n == 0 {
+        return indent.to_string();
+    }
+    let remove = (n - 1) % st.indent_width() + 1;
+    indent[..indent.len() - remove].to_string()
+}
+
+pub fn type_char(doc: &Document, st: &Settings, c: char) -> Edit {
+    let mut e = per_sel(doc, |rope, s| {
+        let (from, to) = (s.from(), s.to());
+        let prev = from.checked_sub(1).map(|i| rope.char(i));
+        let next = rope.get_char(to);
+        if let (Some(close), false) = (closing_of(c), s.is_empty()) {
+            let inner = rope.slice(from..to).to_string();
+            let n = len_of(&inner);
+            return (Change { from, to, text: format!("{c}{inner}{close}") }, 1, 1 + n);
+        }
+        if s.is_empty() && next == Some(c) && is_closer(c) {
+            return (Change { from, to, text: String::new() }, 1, 1);
+        }
+        if s.is_empty() {
+            if let Some(close) = closing_of(c) {
+                let next_ok = next.is_none_or(|n| n.is_whitespace() || ")]};,".contains(n));
+                let quote = c == '"' || c == '\'';
+                let prev_ok = !quote || prev.is_none_or(|p| !is_word_char(p) && p != '\\');
+                if next_ok && prev_ok {
+                    return (Change { from, to, text: format!("{c}{close}") }, 1, 1);
+                }
+            }
+            if c == '}' {
+                let ls = line_start(rope, rope.char_to_line(from));
+                let before = rope.slice(ls..from).to_string();
+                if before.chars().all(|ch| ch == ' ' || ch == '\t') {
+                    let new_indent = unindent_str(&before, st);
+                    let n = len_of(&new_indent) + 1;
+                    return (Change { from: ls, to: from, text: format!("{new_indent}}}") }, n, n);
+                }
+            }
+        }
+        (Change { from, to, text: c.to_string() }, 1, 1)
+    });
+    e.kind = EditKind::Typing;
+    e.typed = Some(c);
+    e
+}
+
+pub fn insert_text(doc: &Document, text: &str) -> Edit {
+    let text = text.replace("\r\n", "\n");
+    let n = len_of(&text);
+    per_sel(doc, |_, s| (Change { from: s.from(), to: s.to(), text: text.clone() }, n, n))
+}
+
+pub fn backspace(doc: &Document, st: &Settings) -> Edit {
+    per_sel(doc, |rope, s| {
+        if !s.is_empty() {
+            return del(s.from(), s.to());
+        }
+        let pos = s.head;
+        if pos == 0 {
+            return del(0, 0);
+        }
+        let prev = rope.char(pos - 1);
+        if closing_of(prev).is_some() && rope.get_char(pos) == closing_of(prev) {
+            return del(pos - 1, pos + 1);
+        }
+        let ls = line_start(rope, rope.char_to_line(pos));
+        let before = rope.slice(ls..pos).to_string();
+        if !before.is_empty() && before.chars().all(|c| c == ' ') {
+            let remove = (before.len() - 1) % st.indent_width() + 1;
+            return del(pos - remove, pos);
+        }
+        del(pos - 1, pos)
+    })
+}
+
+pub fn delete(doc: &Document) -> Edit {
+    per_sel(
+        doc,
+        |rope, s| {
+            if s.is_empty() { del(s.head, (s.head + 1).min(rope.len_chars())) } else { del(s.from(), s.to()) }
+        },
+    )
+}
+
+pub fn delete_word_left(doc: &Document) -> Edit {
+    per_sel(
+        doc,
+        |rope, s| if s.is_empty() { del(prev_word_start(rope, s.head), s.head) } else { del(s.from(), s.to()) },
+    )
+}
+
+pub fn delete_word_right(doc: &Document) -> Edit {
+    per_sel(doc, |rope, s| if s.is_empty() { del(s.head, next_word_end(rope, s.head)) } else { del(s.from(), s.to()) })
+}
+
+fn newline_change(rope: &Rope, st: &Settings, from: usize, to: usize) -> (Change, isize, isize) {
+    let ls = line_start(rope, rope.char_to_line(from));
+    let before = rope.slice(ls..from).to_string();
+    let indent: String = before.chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+    let prev = before.chars().rev().find(|c| !c.is_whitespace());
+    let next = rope.get_char(to);
+    let inner = format!("{indent}{}", st.indent_unit);
+    match prev {
+        Some('{') if next == Some('}') => {
+            let off = 1 + len_of(&inner);
+            (Change { from, to, text: format!("\n{inner}\n{indent}") }, off, off)
+        }
+        Some('{') => {
+            let off = 1 + len_of(&inner);
+            (Change { from, to, text: format!("\n{inner}") }, off, off)
+        }
+        _ => {
+            let off = 1 + len_of(&indent);
+            (Change { from, to, text: format!("\n{indent}") }, off, off)
+        }
+    }
+}
+
+pub fn enter(doc: &Document, st: &Settings) -> Edit {
+    per_sel(doc, |rope, s| newline_change(rope, st, s.from(), s.to()))
+}
+
+pub fn start_new_line(doc: &Document, st: &Settings) -> Edit {
+    per_sel(doc, |rope, s| {
+        let e = line_end(rope, rope.char_to_line(s.head));
+        newline_change(rope, st, e, e)
+    })
+}
+
+pub fn start_new_line_before(doc: &Document) -> Edit {
+    per_sel(doc, |rope, s| {
+        let line = rope.char_to_line(s.head);
+        let ls = line_start(rope, line);
+        let indent = indent_of(rope, line);
+        let n = len_of(&indent);
+        (Change { from: ls, to: ls, text: format!("{indent}\n") }, n, n)
+    })
+}
+
+pub fn split_line(doc: &Document, st: &Settings) -> Edit {
+    per_sel(doc, |rope, s| {
+        let (c, _, _) = newline_change(rope, st, s.from(), s.to());
+        (c, 0, 0)
+    })
+}
+
+pub fn spans_lines(rope: &Rope, s: Selection) -> bool {
+    rope.char_to_line(s.from()) != rope.char_to_line(s.to())
+}
+
+/// Lines touched by the selections; a selection ending at column 0 excludes that line.
+pub fn selected_lines(rope: &Rope, sels: &Selections) -> Vec<usize> {
+    let mut v = Vec::new();
+    for s in sels.ranges() {
+        let a = rope.char_to_line(s.from());
+        let mut b = rope.char_to_line(s.to());
+        if b > a && s.to() == line_start(rope, b) {
+            b -= 1;
+        }
+        v.extend(a..=b);
+    }
+    v.sort_unstable();
+    v.dedup();
+    v
+}
+
+pub fn tab(doc: &Document, st: &Settings) -> Edit {
+    if doc.sels().ranges().iter().any(|s| spans_lines(doc.rope(), *s)) {
+        return indent_lines(doc, st);
+    }
+    per_sel(doc, |rope, s| {
+        let text = if st.indent_unit == "\t" {
+            "\t".to_string()
+        } else {
+            let w = st.indent_width();
+            " ".repeat(w - visual_col(rope, s.from(), st.tab_width) % w)
+        };
+        let n = len_of(&text);
+        (Change { from: s.from(), to: s.to(), text }, n, n)
+    })
+}
+
+fn map_sels(doc: &Document, tx: &Transaction) -> Selections {
+    doc.sels().map(|s| Selection::new(tx.map_pos(s.anchor, Assoc::Before), tx.map_pos(s.head, Assoc::Before)))
+}
+
+pub fn indent_lines(doc: &Document, st: &Settings) -> Edit {
+    let rope = doc.rope();
+    let lines = selected_lines(rope, doc.sels());
+    let skip_blank = lines.len() > 1;
+    let changes = lines
+        .iter()
+        .filter(|&&l| !(skip_blank && line_string(rope, l).trim().is_empty()))
+        .map(|&l| {
+            let ls = line_start(rope, l);
+            Change { from: ls, to: ls, text: st.indent_unit.clone() }
+        })
+        .collect();
+    let tx = Transaction::new(rope, changes);
+    let sels = map_sels(doc, &tx);
+    Edit::new(tx, sels)
+}
+
+pub fn unindent_lines(doc: &Document, st: &Settings) -> Edit {
+    let rope = doc.rope();
+    let changes = selected_lines(rope, doc.sels())
+        .into_iter()
+        .filter_map(|l| {
+            let ls = line_start(rope, l);
+            let indent = indent_of(rope, l);
+            let n = if indent.starts_with('\t') {
+                1
+            } else {
+                indent.chars().take_while(|c| *c == ' ').count().min(st.indent_width())
+            };
+            (n > 0).then(|| Change { from: ls, to: ls + n, text: String::new() })
+        })
+        .collect();
+    let tx = Transaction::new(rope, changes);
+    let sels = map_sels(doc, &tx);
+    Edit::new(tx, sels)
+}
+
+pub fn paste(doc: &Document, text: &str, whole_line: bool) -> Edit {
+    let text = text.replace("\r\n", "\n");
+    let parts: Vec<String> = text.split('\n').map(str::to_string).collect();
+    let distribute = doc.sels().len() > 1 && !whole_line && parts.len() == doc.sels().len();
+    let mut i = 0;
+    per_sel(doc, |rope, s| {
+        let piece = if distribute { parts[i].clone() } else { text.clone() };
+        i += 1;
+        let n = len_of(&piece);
+        if whole_line && s.is_empty() {
+            let ls = line_start(rope, rope.char_to_line(s.head));
+            let off = (s.head - ls) as isize + n;
+            (Change { from: ls, to: ls, text: piece }, off, off)
+        } else {
+            (Change { from: s.from(), to: s.to(), text: piece }, n, n)
+        }
+    })
+}
+
+pub fn copy_text(doc: &Document) -> (String, bool) {
+    let rope = doc.rope();
+    if doc.sels().ranges().iter().all(|s| s.is_empty()) {
+        let mut out = String::new();
+        for l in selected_lines(rope, doc.sels()) {
+            out.push_str(&line_string(rope, l));
+            out.push('\n');
+        }
+        (out, true)
+    } else {
+        let parts: Vec<String> = doc
+            .sels()
+            .ranges()
+            .iter()
+            .filter(|s| !s.is_empty())
+            .map(|s| rope.slice(s.from()..s.to()).to_string())
+            .collect();
+        (parts.join("\n"), false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Document;
+    use crate::testutil::{doc, run, st};
+    use proptest::prelude::*;
+
+    fn typed(s: &str, c: char) -> String {
+        run(s, |d| Some(type_char(d, &st(), c)))
+    }
+
+    #[test]
+    fn typing_basic_and_multi_caret() {
+        assert_eq!(typed("fo|o", 'a'), "foa|o");
+        assert_eq!(typed("|a\n|b", 'x'), "x|a\nx|b");
+    }
+
+    #[test]
+    fn auto_pairs() {
+        assert_eq!(typed("foo|", '('), "foo(|)");
+        assert_eq!(typed("|foo", '('), "(|foo");
+        assert_eq!(typed("foo(|)", ')'), "foo()|");
+        assert_eq!(typed("«foo»", '('), "(«foo»)");
+        assert_eq!(typed("x = |;", '"'), "x = \"|\";");
+        assert_eq!(typed("\"abc|\"", '"'), "\"abc\"|");
+        assert_eq!(typed("don|", '\''), "don'|");
+    }
+
+    #[test]
+    fn closing_brace_dedents() {
+        assert_eq!(typed("{\n    foo;\n    |", '}'), "{\n    foo;\n}|");
+        assert_eq!(typed("{\n        |", '}'), "{\n    }|");
+    }
+
+    #[test]
+    fn backspace_cases() {
+        let bs = |s: &str| run(s, |d| Some(backspace(d, &st())));
+        assert_eq!(bs("(|)"), "|");
+        assert_eq!(bs("        |x"), "    |x");
+        assert_eq!(bs("      |x"), "    |x");
+        assert_eq!(bs("ab|c"), "a|c");
+        assert_eq!(bs("a«bc»d"), "a|d");
+        assert_eq!(bs("|a"), "|a");
+    }
+
+    #[test]
+    fn delete_cases() {
+        assert_eq!(run("a|bc", |d| Some(delete(d))), "a|c");
+        assert_eq!(run("ab|", |d| Some(delete(d))), "ab|");
+        assert_eq!(run("foo bar|", |d| Some(delete_word_left(d))), "foo |");
+        assert_eq!(run("|foo bar", |d| Some(delete_word_right(d))), "| bar");
+    }
+
+    #[test]
+    fn overlapping_word_deletes_do_not_panic() {
+        assert_eq!(run("f|o|o bar", |d| Some(delete_word_right(d))), "f| bar");
+        assert_eq!(run("fo|o|o bar", |d| Some(delete_word_left(d))), "|o bar");
+    }
+
+    #[test]
+    fn enter_cases() {
+        let en = |s: &str| run(s, |d| Some(enter(d, &st())));
+        assert_eq!(en("    foo|"), "    foo\n    |");
+        assert_eq!(en("int main() {|}"), "int main() {\n    |\n}");
+        assert_eq!(en("if (x) {|"), "if (x) {\n    |");
+        assert_eq!(en("f(|)"), "f(\n|)");
+        assert_eq!(run("fo|o", |d| Some(start_new_line(d, &st()))), "foo\n|");
+        assert_eq!(run("    fo|o", |d| Some(start_new_line(d, &st()))), "    foo\n    |");
+        assert_eq!(run("    fo|o", |d| Some(start_new_line_before(d))), "    |\n    foo");
+        assert_eq!(run("foo|bar", |d| Some(split_line(d, &st()))), "foo|\nbar");
+    }
+
+    #[test]
+    fn tab_and_unindent() {
+        let tb = |s: &str| run(s, |d| Some(tab(d, &st())));
+        assert_eq!(tb("|x"), "    |x");
+        assert_eq!(tb("ab|"), "ab  |");
+        assert_eq!(tb("«a\nb»"), "«    a\n    b»");
+        assert_eq!(tb("«a\n\nb»"), "«    a\n\n    b»");
+        let un = |s: &str| run(s, |d| Some(unindent_lines(d, &st())));
+        assert_eq!(un("    a|"), "a|");
+        assert_eq!(un("  «a\n    b»"), "«a\nb»");
+        assert_eq!(un("\t\ta|"), "\ta|");
+    }
+
+    #[test]
+    fn paste_cases() {
+        assert_eq!(run("a|b", |d| Some(paste(d, "XY", false))), "aXY|b");
+        assert_eq!(run("a|b\nc", |d| Some(paste(d, "line\n", true))), "line\na|b\nc");
+        assert_eq!(run("|a\n|b", |d| Some(paste(d, "1\n2", false))), "1|a\n2|b");
+        assert_eq!(run("|", |d| Some(paste(d, "a\r\nb", false))), "a\nb|");
+        assert_eq!(run("«x»", |d| Some(paste(d, "line\n", true))), "line\n|");
+    }
+
+    #[test]
+    fn copy_cases() {
+        assert_eq!(copy_text(&doc("a«bc»d")), ("bc".to_string(), false));
+        assert_eq!(copy_text(&doc("fo|o\nbar")), ("foo\n".to_string(), true));
+        assert_eq!(copy_text(&doc("foo\nba|r")), ("bar\n".to_string(), true));
+    }
+
+    proptest! {
+        #[test]
+        fn undo_all_restores_original(text in "[a-c {}\n]{0,20}", ops in prop::collection::vec((0u8..8, 0usize..30), 0..25)) {
+            let mut d = Document::new("t.c".into(), &text);
+            let s = Settings::default();
+            for (op, pos) in ops {
+                let len = d.rope().len_chars();
+                d.set_sels(Selections::caret(pos.min(len)));
+                let e = match op {
+                    0 => type_char(&d, &s, 'x'),
+                    1 => type_char(&d, &s, '{'),
+                    2 => type_char(&d, &s, '"'),
+                    3 => backspace(&d, &s),
+                    4 => delete(&d),
+                    5 => enter(&d, &s),
+                    6 => delete_word_left(&d),
+                    _ => paste(&d, "p\nq", false),
+                };
+                d.apply(e).unwrap();
+            }
+            let fin = d.rope().to_string();
+            while d.undo() {}
+            prop_assert_eq!(d.rope().to_string(), text);
+            while d.redo() {}
+            prop_assert_eq!(d.rope().to_string(), fin);
+        }
+    }
+}

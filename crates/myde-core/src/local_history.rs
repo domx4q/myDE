@@ -1,0 +1,166 @@
+//! Local History: compressed snapshots per file with count and size limits.
+
+use crate::paths::{create_private_dir, hash_path, write_private};
+use ruzstd::decoding::StreamingDecoder;
+use ruzstd::encoding::{CompressionLevel, compress_to_vec};
+use std::fs;
+use std::io::{self, Read};
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+
+pub struct LocalHistory {
+    root: PathBuf,
+    max_per_file: usize,
+    max_bytes: u64,
+}
+
+fn io_err(e: impl std::fmt::Display) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, e.to_string())
+}
+
+impl LocalHistory {
+    pub fn new(root: PathBuf, max_per_file: usize, max_bytes: u64) -> Self {
+        Self { root, max_per_file, max_bytes }
+    }
+
+    fn file_dir(&self, doc: &Path) -> PathBuf {
+        self.root.join(hash_path(doc))
+    }
+
+    pub fn snapshot(&self, doc: &Path, content: &str, now_ms: u64) -> io::Result<bool> {
+        if let Some(&last) = self.list(doc)?.first()
+            && self.load(doc, last)? == content
+        {
+            return Ok(false);
+        }
+        let dir = self.file_dir(doc);
+        create_private_dir(&dir)?;
+        write_private(&dir.join("path"), doc.as_os_str().as_bytes())?;
+        let mut ts = now_ms;
+        while dir.join(format!("{ts}.zst")).exists() {
+            ts += 1;
+        }
+        write_private(&dir.join(format!("{ts}.zst")), &compress_to_vec(content.as_bytes(), CompressionLevel::Fastest))?;
+        self.prune(doc)?;
+        Ok(true)
+    }
+
+    pub fn list(&self, doc: &Path) -> io::Result<Vec<u64>> {
+        let entries = match fs::read_dir(self.file_dir(doc)) {
+            Ok(e) => e,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e),
+        };
+        let mut v: Vec<u64> =
+            entries.flatten().filter_map(|e| e.file_name().to_str()?.strip_suffix(".zst")?.parse().ok()).collect();
+        v.sort_unstable_by(|a, b| b.cmp(a));
+        Ok(v)
+    }
+
+    pub fn load(&self, doc: &Path, ts: u64) -> io::Result<String> {
+        let data = fs::read(self.file_dir(doc).join(format!("{ts}.zst")))?;
+        let mut dec = StreamingDecoder::new(&data[..]).map_err(io_err)?;
+        let mut out = Vec::new();
+        dec.read_to_end(&mut out)?;
+        String::from_utf8(out).map_err(io_err)
+    }
+
+    fn prune(&self, doc: &Path) -> io::Result<()> {
+        let dir = self.file_dir(doc);
+        for ts in self.list(doc)?.into_iter().skip(self.max_per_file) {
+            let _ = fs::remove_file(dir.join(format!("{ts}.zst")));
+        }
+        let mut all: Vec<(u64, PathBuf, u64)> = Vec::new();
+        for d in fs::read_dir(&self.root)?.flatten() {
+            for f in fs::read_dir(d.path())?.flatten() {
+                let name = f.file_name();
+                let Some(ts) = name.to_str().and_then(|n| n.strip_suffix(".zst")).and_then(|n| n.parse().ok()) else {
+                    continue;
+                };
+                all.push((ts, f.path(), f.metadata()?.len()));
+            }
+        }
+        let mut total: u64 = all.iter().map(|x| x.2).sum();
+        all.sort_unstable_by_key(|x| x.0);
+        all.pop(); // never delete the snapshot just written
+        for (_, path, size) in all {
+            if total <= self.max_bytes {
+                break;
+            }
+            let _ = fs::remove_file(path);
+            total -= size;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn root(name: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        std::env::temp_dir().join(format!("myde-lh-{name}-{}-{nanos}", std::process::id()))
+    }
+
+    #[test]
+    fn snapshot_list_load_dedupe() {
+        let h = LocalHistory::new(root("basic"), 50, 1 << 20);
+        let p = Path::new("/x/a.c");
+        assert!(h.snapshot(p, "v1", 1000).unwrap());
+        assert!(!h.snapshot(p, "v1", 2000).unwrap());
+        assert!(h.snapshot(p, "v2 ünïcödé", 3000).unwrap());
+        assert_eq!(h.list(p).unwrap(), vec![3000, 1000]);
+        assert_eq!(h.load(p, 3000).unwrap(), "v2 ünïcödé");
+        assert!(h.list(Path::new("/other.c")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn snapshots_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let r = root("private");
+        let h = LocalHistory::new(r.clone(), 50, 1 << 20);
+        let p = Path::new("/x/s.c");
+        h.snapshot(p, "secret", 1).unwrap();
+        let file_dir = r.join(crate::paths::hash_path(p));
+        assert_eq!(fs::metadata(&r).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(fs::metadata(file_dir.join("1.zst")).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    #[test]
+    fn same_millisecond_does_not_overwrite() {
+        let h = LocalHistory::new(root("ms"), 50, 1 << 20);
+        let p = Path::new("/x/a.c");
+        h.snapshot(p, "a", 5).unwrap();
+        h.snapshot(p, "b", 5).unwrap();
+        assert_eq!(h.list(p).unwrap(), vec![6, 5]);
+    }
+
+    #[test]
+    fn prunes_per_file_and_total() {
+        let h = LocalHistory::new(root("prune"), 3, 1 << 20);
+        let p = Path::new("/x/a.c");
+        for i in 0..5 {
+            h.snapshot(p, &format!("v{i}"), i).unwrap();
+        }
+        assert_eq!(h.list(p).unwrap(), vec![4, 3, 2]);
+
+        // Incompressible content so the byte budget is hit regardless of compression ratio.
+        let noise = |seed: u64| -> String {
+            let mut x = seed;
+            (0..2000)
+                .map(|_| {
+                    x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                    char::from(b'!' + (x >> 58) as u8)
+                })
+                .collect()
+        };
+        let tiny = LocalHistory::new(root("total"), 50, 3000);
+        tiny.snapshot(Path::new("/a"), &noise(1), 1).unwrap();
+        tiny.snapshot(Path::new("/b"), &noise(2), 2).unwrap();
+        tiny.snapshot(Path::new("/c"), &noise(3), 3).unwrap();
+        let remaining: usize = ["/a", "/b", "/c"].iter().map(|f| tiny.list(Path::new(f)).unwrap().len()).sum();
+        assert!(remaining < 3, "oldest snapshots must be pruned when over budget");
+        assert_eq!(tiny.list(Path::new("/c")).unwrap(), vec![3]);
+    }
+}

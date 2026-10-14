@@ -1,0 +1,19 @@
+<keymap version="1" name="myDE" parent="$default">
+  <action id="Exit">
+    <keyboard-shortcut first-keystroke="control shift Q" />
+  </action>
+  <action id="LocalHistory.ShowHistory">
+    <keyboard-shortcut first-keystroke="alt shift H" />
+  </action>
+  <action id="EditorCloneCaretAbove">
+    <keyboard-shortcut first-keystroke="alt PAGE_UP" />
+  </action>
+  <action id="EditorCloneCaretBelow">
+    <keyboard-shortcut first-keystroke="alt PAGE_DOWN" />
+  </action>
+  <action id="CommentByLineComment">
+    <keyboard-shortcut first-keystroke="control SLASH" />
+    <keyboard-shortcut first-keystroke="control DIVIDE" />
+    <keyboard-shortcut first-keystroke="control NUMBER_SIGN" />
+  </action>
+</keymap>
