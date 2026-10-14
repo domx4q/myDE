@@ -459,6 +459,15 @@ fn query_tty() -> Option<Replies> {
     Some(parse_replies(&got))
 }
 
+fn notes(config_dir: &Path) -> Item {
+    let n = crate::notes::load_notes(config_dir);
+    let (folder, embedded) = (n.folder_count(), n.embedded_count());
+    if folder + embedded == 0 {
+        return Item::ok("Notizen", "keine");
+    }
+    Item::ok("Notizen", format!("{folder} Dateien in {}, {embedded} eingebettet", n.dir.display()))
+}
+
 pub fn run_all(cfg: &Config, config_dir: &Path, dir: &Path) -> Vec<Item> {
     let mut items = vec![gcc(cfg, dir)];
     if items[0].level == Level::Ok {
@@ -474,6 +483,7 @@ pub fn run_all(cfg: &Config, config_dir: &Path, dir: &Path) -> Vec<Item> {
     items.push(utf8());
     items.push(backups());
     items.push(settings(config_dir));
+    items.push(notes(config_dir));
     items
 }
 

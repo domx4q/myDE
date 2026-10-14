@@ -17,6 +17,8 @@ pub struct FindState {
     pub error: Option<String>,
     /// (document index, document version) the matches belong to.
     pub computed_for: Option<(usize, u64)>,
+    /// Width of the reading view the matches belong to (Markdown notes).
+    pub reading_width: Option<usize>,
 }
 
 pub struct RecoveryState {
@@ -135,6 +137,8 @@ pub struct FindPathState {
     pub opts: Query,
     /// Folder (relative to the root) the search is limited to.
     pub scope: Option<PathBuf>,
+    /// Search the notes instead of the project (Alt+N; Spec 7.5).
+    pub notes: bool,
     pub error: Option<String>,
     pub hits: Vec<myde_core::pathsearch::Hit>,
     pub selected: usize,

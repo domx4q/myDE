@@ -57,6 +57,10 @@ pub enum Target {
     /// 0-based line and character column.
     Place(PathBuf, usize, usize),
     Action(String),
+    /// A note by its relative path (folder or embedded).
+    Note(String),
+    /// Line of the reading view of the active note (its headings).
+    Line(usize),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -208,6 +212,9 @@ impl App {
     pub fn open_goto(&mut self, tab: GotoTab) {
         self.completion = None;
         self.signature = None;
+        if matches!(tab, GotoTab::All | GotoTab::Files) {
+            self.notes.refresh();
+        }
         let (items, truncated) = self.goto_items(tab);
         let mut st = GotoState::new(tab, items, truncated);
         if tab == GotoTab::Recent && st.shown.len() > 1 {
@@ -254,6 +261,13 @@ impl App {
     fn file_items(&self) -> (Vec<GotoItem>, bool) {
         let list = project::list_files(&self.root, MAX_FILES);
         let mut items: Vec<GotoItem> = list.files.iter().map(|rel| file_item(rel, self.root.join(rel))).collect();
+        items.extend(self.notes.list.iter().map(|n| GotoItem {
+            kind: 'F',
+            name: n.rel.rsplit('/').next().unwrap_or(&n.rel).to_string(),
+            detail: format!("Notiz: {}", n.rel),
+            key: format!("notes/{}", n.rel),
+            target: Target::Note(n.rel.clone()),
+        }));
         items.sort_by_key(|it| match &it.target {
             Target::File(p) => self.recent.iter().position(|m| m == p).unwrap_or(usize::MAX),
             _ => usize::MAX,
@@ -315,6 +329,20 @@ impl App {
         match item.target {
             Target::File(p) => self.goto_file(&p, st.line),
             Target::Place(p, line, col) => self.goto_place(&p, line, col),
+            Target::Note(rel) => {
+                let here = self.current_place();
+                if self.open_note(&rel)
+                    && let Some(here) = here
+                {
+                    self.back.push(here);
+                    self.forward.clear();
+                }
+            }
+            Target::Line(line) => {
+                if let Some(r) = self.docs.get_mut(self.active).and_then(|d| d.reading.as_mut()) {
+                    r.move_to(line, false);
+                }
+            }
             Target::Action(id) => {
                 if !crate::actions::dispatch(self, &id) {
                     self.set_status(format!("„{}“ ist hier gerade nicht möglich", item.name));
@@ -420,6 +448,29 @@ impl App {
     /// `FileStructurePopup` (Ctrl+F12): clangd's outline of the file, without clangd the scanner's.
     pub fn file_structure(&mut self) {
         let Some(dv) = self.active_doc() else { return };
+        if let Some(r) = &dv.reading {
+            let items: Vec<GotoItem> = r
+                .out
+                .headings
+                .iter()
+                .map(|(level, text, line)| GotoItem {
+                    kind: 'H',
+                    name: format!("{}{text}", "  ".repeat(usize::from(*level).saturating_sub(1))),
+                    detail: String::new(),
+                    key: text.clone(),
+                    target: Target::Line(*line),
+                })
+                .collect();
+            let cursor = r.cursor;
+            let mut st = GotoState::new(GotoTab::Structure, items, false);
+            st.selected = st
+                .shown
+                .iter()
+                .rposition(|&i| matches!(st.items[i].target, Target::Line(l) if l <= cursor))
+                .unwrap_or(0);
+            self.overlay = Overlay::Goto(st);
+            return;
+        }
         if crate::lsp::lsp_doc(dv) && self.lsp.is_ready() {
             let params = json!({"textDocument": {"uri": path_to_uri(&dv.doc.path)}});
             let pending = Pending::Structure { doc: dv.doc.path.clone(), version: dv.doc.version() };

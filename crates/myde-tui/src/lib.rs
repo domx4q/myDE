@@ -9,6 +9,7 @@ pub mod goto;
 pub mod input;
 pub mod overlays;
 pub mod popups;
+pub mod reading;
 pub mod termkeys;
 pub mod theme;
 pub mod toolwin;

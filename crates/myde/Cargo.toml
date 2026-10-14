@@ -15,5 +15,12 @@ toml.workspace = true
 signal-hook.workspace = true
 libc.workspace = true
 
+[features]
+# Notes from the folder in MYDE_EMBED_NOTES are compressed into the program (Spec 7.5).
+embedded-notes = ["dep:zstd"]
+
+[build-dependencies]
+zstd = { version = "0.13", optional = true }
+
 [dev-dependencies]
 toml = { workspace = true, features = ["display"] }

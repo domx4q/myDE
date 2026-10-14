@@ -1,15 +1,39 @@
 #!/usr/bin/env bash
-# Builds the release archive (Spec 7.4): myde.zip and myde.tar.gz with the same content.
+# Builds the release archive (Spec 7.4, 7.5): myde.zip and myde.tar.gz with the same content.
+# Notes from <settings>/notes go into myde/notes/, or with --embed-notes into the program.
 # MYDE_BIN: use this binary instead of building; MYDE_PKG_OUT: output folder.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 out=${MYDE_PKG_OUT:-$repo/target/release-pkg}
+user_cfg=${XDG_CONFIG_HOME:-$HOME/.config}/myde
+embed=0
+for arg in "$@"; do
+    case $arg in
+    --embed-notes) embed=1 ;;
+    *)
+        echo "Aufruf: scripts/release.sh [--embed-notes]" >&2
+        exit 2
+        ;;
+    esac
+done
 bin=${MYDE_BIN:-}
+if [ "$embed" = 1 ] && [ -n "$bin" ]; then
+    echo "FEHLER: --embed-notes baut selbst; MYDE_BIN passt nicht dazu" >&2
+    exit 2
+fi
+if [ "$embed" = 1 ] && [ ! -d "$user_cfg/notes" ]; then
+    echo "FEHLER: kein Notizordner $user_cfg/notes" >&2
+    exit 1
+fi
 if [ -z "$bin" ]; then
-    cargo build --release --target x86_64-unknown-linux-musl -p myde -q --manifest-path "$repo/Cargo.toml"
+    if [ "$embed" = 1 ]; then
+        MYDE_EMBED_NOTES="$user_cfg/notes" cargo build --release --target x86_64-unknown-linux-musl -p myde -q \
+            --features embedded-notes --manifest-path "$repo/Cargo.toml"
+    else
+        cargo build --release --target x86_64-unknown-linux-musl -p myde -q --manifest-path "$repo/Cargo.toml"
+    fi
     bin=$repo/target/x86_64-unknown-linux-musl/release/myde
 fi
-user_cfg=${XDG_CONFIG_HOME:-$HOME/.config}/myde
 pkg=$out/myde
 rm -rf "$out"
 mkdir -p "$pkg/config" "$pkg/notes"
@@ -24,6 +48,10 @@ for f in config.toml keymap.xml templates.toml; do
         echo "Einstellung übernommen: $user_cfg/$f"
     fi
 done
+if [ "$embed" = 0 ] && [ -d "$user_cfg/notes" ]; then
+    cp -R "$user_cfg/notes/." "$pkg/notes/"
+    echo "Notizen übernommen: $user_cfg/notes"
+fi
 if [ ! -f "$pkg/config/config.toml" ]; then
     install -m 644 "$repo/dist/config.toml" "$pkg/config/config.toml"
 fi

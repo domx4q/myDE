@@ -60,6 +60,10 @@ pub struct DocView {
     /// Selection ranges from the language server for Ctrl+W: document version, caret position, ranges.
     pub lsp_ranges: Option<SelectionRanges>,
     brackets: Option<(u64, Vec<(usize, char)>)>,
+    /// A note (Spec 7.5): locked until F4, or unlocked.
+    pub note: Option<crate::notes::NoteLock>,
+    /// Markdown note shown rendered instead of the text (Spec 7.5).
+    pub reading: Option<crate::reading::Reading>,
 }
 
 impl DocView {
@@ -87,14 +91,18 @@ impl DocView {
             sem_asked: None,
             lsp_ranges: None,
             brackets: None,
+            note: None,
+            reading: None,
         }
     }
 
     pub fn title(&self) -> String {
-        self.doc
+        let name = self
+            .doc
             .path
             .file_name()
-            .map_or_else(|| self.doc.path.display().to_string(), |n| n.to_string_lossy().into_owned())
+            .map_or_else(|| self.doc.path.display().to_string(), |n| n.to_string_lossy().into_owned());
+        if self.note.is_some() { format!("Notiz: {name}") } else { name }
     }
 
     pub fn bracket_list(&mut self) -> &[(usize, char)] {
