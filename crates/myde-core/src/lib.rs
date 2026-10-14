@@ -1,14 +1,17 @@
 //! myDE core: editor logic without UI.
 pub mod brackets;
 pub mod carets;
+pub mod crc32;
 pub mod document;
 pub mod edit;
 pub mod expand;
 pub mod fileio;
 pub mod history;
+pub mod journal;
 pub mod lexer;
 pub mod lines;
 pub mod movement;
+pub mod paths;
 pub mod search;
 pub mod selection;
 pub mod testutil;
