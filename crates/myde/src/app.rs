@@ -59,6 +59,8 @@ pub struct App {
     /// Project root (Spec 4.1): search and file lists start here.
     pub root: PathBuf,
     pub(crate) symbols: crate::symindex::SymbolIndex,
+    pub(crate) recent: Vec<PathBuf>,
+    pub(crate) recent_file: PathBuf,
     pub(crate) mru: Vec<PathBuf>,
     pub(crate) pending: Option<KeyStroke>,
     pub(crate) status: Option<(String, bool)>,
@@ -116,6 +118,7 @@ impl App {
             config.history.max_mb.saturating_mul(1024 * 1024),
         );
         let now = Instant::now();
+        let recent_file = opts.state_dir.join("recent").join(format!("{}.txt", hash_path(&root)));
         let mut app = App {
             docs: Vec::new(),
             active: 0,
@@ -149,6 +152,8 @@ impl App {
             mouse: Mouse::default(),
             root,
             symbols: Default::default(),
+            recent: crate::goto::load_recent(&recent_file),
+            recent_file,
         };
         for f in files.iter().filter(|f| !f.is_dir()) {
             app.open(f);
@@ -197,6 +202,7 @@ impl App {
         let p = self.docs[i].doc.path.clone();
         self.mru.retain(|x| *x != p);
         self.mru.insert(0, p);
+        self.note_recent(self.docs[i].doc.path.clone());
         self.docs[i].view.follow = true;
     }
 
