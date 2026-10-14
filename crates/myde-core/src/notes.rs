@@ -111,8 +111,9 @@ impl Notes {
         self.embedded().iter().any(|(r, _)| r == rel)
     }
 
+    /// Embedded notes, without the prepared PDF texts.
     pub fn embedded_count(&self) -> usize {
-        self.embedded().len()
+        self.embedded().iter().filter(|(r, _)| !r.split('/').any(|c| c.starts_with('.'))).count()
     }
 
     pub fn folder_count(&self) -> usize {
