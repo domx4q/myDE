@@ -53,24 +53,33 @@ pub fn exe_dir() -> Option<PathBuf> {
     exe.parent().map(Path::to_path_buf)
 }
 
-/// `dir` and its parent belong to this user (or root) and nobody else may write them; a sticky
-/// parent like /tmp is fine, others cannot replace entries there. Folders beside the program
-/// must pass this: planted settings choose the commands myDE runs.
-fn only_mine(dir: &Path) -> bool {
+/// Owned by this user or root, and nobody else may write it (a sticky folder like /tmp is
+/// fine where `sticky_ok`: others cannot rename or replace entries there).
+fn safe_meta(m: &std::fs::Metadata, sticky_ok: bool) -> bool {
     use std::os::unix::fs::MetadataExt;
     // SAFETY: geteuid has no preconditions.
     let me = unsafe { libc::geteuid() };
-    let safe = |p: &Path, sticky_ok: bool| {
-        std::fs::metadata(p).is_ok_and(|m| {
-            (m.uid() == me || m.uid() == 0) && (m.mode() & 0o022 == 0 || sticky_ok && m.mode() & 0o1000 != 0)
-        })
-    };
-    safe(dir, false) && dir.parent().is_none_or(|p| safe(p, true))
+    (m.uid() == me || m.uid() == 0) && (m.mode() & 0o022 == 0 || sticky_ok && m.mode() & 0o1000 != 0)
+}
+
+/// `dir` is a real folder (no symlink) that only this user can change, and no folder above it
+/// lets others swap it. Folders beside the program must pass this: planted settings choose the
+/// commands myDE runs.
+fn safe_chain(dir: &Path) -> bool {
+    let Ok(dir) = std::path::absolute(dir) else { return false };
+    std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir() && safe_meta(&m, false))
+        && dir.ancestors().skip(1).all(|a| std::fs::metadata(a).is_ok_and(|m| safe_meta(&m, true)))
 }
 
 /// `config/` beside the program: an unpacked release archive brings its own settings (Spec 7.4).
 pub fn bundled_config(exe_dir: Option<&Path>) -> Option<PathBuf> {
-    exe_dir.map(|d| d.join("config")).filter(|c| c.is_dir() && only_mine(c))
+    let dir = exe_dir?.join("config");
+    let files_safe = |d: &Path| {
+        std::fs::read_dir(d).is_ok_and(|rd| {
+            rd.flatten().all(|e| e.path().symlink_metadata().is_ok_and(|m| !m.is_symlink() && safe_meta(&m, false)))
+        })
+    };
+    (safe_chain(&dir) && files_safe(&dir)).then_some(dir)
 }
 
 /// Creates `dir` if needed and proves that a file can be written there.
@@ -107,7 +116,13 @@ pub fn pick_state_dir(home: PathBuf, beside: Option<PathBuf>) -> StateDir {
         return StateDir::Home(home);
     }
     match beside {
-        Some(b) if b.parent().is_some_and(only_mine) && writable(&b) => StateDir::Beside(b),
+        Some(b)
+            if b.parent().is_some_and(safe_chain)
+                && (b.symlink_metadata().is_err() || safe_chain(&b))
+                && writable(&b) =>
+        {
+            StateDir::Beside(b)
+        }
         _ => StateDir::Unwritable(home),
     }
 }
@@ -207,5 +222,34 @@ mod tests {
         assert_eq!(pick_state_dir(home.clone(), Some(d.join("state"))), StateDir::Unwritable(home));
         std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(bundled_config(Some(&d)), Some(d.join("config")));
+    }
+
+    #[test]
+    fn bundled_config_rejects_symlinks_shared_ancestors_and_shared_files() {
+        use std::os::unix::fs::PermissionsExt;
+        let set = |p: &Path, m: u32| std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap();
+        let d = tmp("chain");
+        set(&d, 0o755);
+        let exe = d.join("a/b/myde");
+        std::fs::create_dir_all(exe.join("config")).unwrap();
+        std::fs::write(exe.join("config/config.toml"), "").unwrap();
+        set(&exe.join("config/config.toml"), 0o644);
+        assert_eq!(bundled_config(Some(&exe)), Some(exe.join("config")));
+        set(&d.join("a"), 0o777);
+        assert_eq!(bundled_config(Some(&exe)), None, "others could rename a/b and plant their own tree");
+        set(&d.join("a"), 0o755);
+        set(&exe.join("config/config.toml"), 0o666);
+        assert_eq!(bundled_config(Some(&exe)), None, "others could edit the settings file");
+        set(&exe.join("config/config.toml"), 0o644);
+        let other = d.join("elsewhere");
+        std::fs::rename(exe.join("config"), &other).unwrap();
+        std::os::unix::fs::symlink(&other, exe.join("config")).unwrap();
+        assert_eq!(bundled_config(Some(&exe)), None, "a symlink can be swapped after the check");
+        std::fs::remove_file(exe.join("config")).unwrap();
+        set(&d.join("a"), 0o777);
+        let locked = tmp("chain-locked");
+        set(&locked, 0o500);
+        let home = locked.join("myde");
+        assert_eq!(pick_state_dir(home.clone(), Some(exe.join("state"))), StateDir::Unwritable(home));
     }
 }
