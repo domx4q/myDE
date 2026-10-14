@@ -2,7 +2,7 @@
 
 use crate::theme::Theme;
 use crate::view::ViewState;
-use myde_core::lexer::{Highlighter, Tok};
+use myde_core::lexer::{Highlighter, Sem, Tok};
 use myde_core::text::{char_cols, last_line, line_end, line_start, visual_col};
 use myde_core::{Document, Rope, Settings};
 use ratatui::buffer::Buffer;
@@ -15,6 +15,8 @@ pub struct Deco<'a> {
     pub brace: Option<(usize, usize)>,
     /// (from, to, severity) of diagnostics; 1 = error, 2 = warning.
     pub diags: &'a [(usize, usize, u8)],
+    /// Semantic token colors (sorted, non-overlapping).
+    pub sem: &'a [(usize, usize, Sem)],
 }
 
 pub fn gutter_width(rope: &Rope) -> u16 {
@@ -62,6 +64,10 @@ pub fn render_editor(
     let digits = gw.saturating_sub(2) as usize;
     let x0 = area.x + gw;
     let mut cursor = None;
+    let sem_at = |pos: usize| {
+        let i = deco.sem.partition_point(|s| s.1 <= pos);
+        deco.sem.get(i).filter(|s| s.0 <= pos).map(|s| s.2)
+    };
     for row in 0..area.height as usize {
         let line = view.top + row;
         if line > last_line(rope) {
@@ -93,6 +99,15 @@ pub fn render_editor(
             }
             let tok = spans.get(span_i).filter(|s| s.start <= i).map_or(Tok::Text, |s| s.tok);
             let mut style = Style::default().fg(theme.tok(tok)).bg(cell_bg(ls + i, doc, deco, theme, line_bg));
+            if let Some(k) = sem_at(ls + i)
+                && (k == Sem::Inactive || !matches!(tok, Tok::Comment | Tok::String))
+            {
+                let (color, italic) = theme.sem(k);
+                style = style.fg(color);
+                if italic {
+                    style = style.add_modifier(Modifier::ITALIC);
+                }
+            }
             if let Some(c) = diag_color(ls + i) {
                 style = style.add_modifier(Modifier::UNDERLINED).underline_color(c);
             }
@@ -157,7 +172,7 @@ mod tests {
         let mut buf = Buffer::empty(Rect::new(0, 0, w, h));
         let mut view = ViewState::default();
         let mut hl = Highlighter::new(d.lang);
-        let deco = Deco { matches: &[], current: None, brace: None, diags: &[] };
+        let deco = Deco { matches: &[], current: None, brace: None, diags: &[], sem: &[] };
         let cur = render_editor(
             &mut buf,
             Rect::new(0, 0, w, h),
@@ -214,7 +229,7 @@ mod tests {
         let mut buf = Buffer::empty(Rect::new(0, 0, 12, 1));
         let mut view = ViewState::default();
         let mut hl = Highlighter::new(d.lang);
-        let deco = Deco { matches: &[], current: None, brace: None, diags: &[(4, 5, 1), (0, 0, 2)] };
+        let deco = Deco { matches: &[], current: None, brace: None, diags: &[(4, 5, 1), (0, 0, 2)], sem: &[] };
         render_editor(
             &mut buf,
             Rect::new(0, 0, 12, 1),
@@ -230,5 +245,29 @@ mod tests {
         assert_eq!(buf[(7, 0)].underline_color, t.error);
         assert_eq!(buf[(3, 0)].underline_color, t.warning, "empty range marks one char");
         assert!(!buf[(5, 0)].modifier.contains(Modifier::UNDERLINED));
+    }
+
+    #[test]
+    fn semantic_tokens_override_lexer_colors() {
+        let d = doc("|int foo; // foo");
+        let mut buf = Buffer::empty(Rect::new(0, 0, 20, 1));
+        let mut view = ViewState::default();
+        let mut hl = Highlighter::new(d.lang);
+        let sem = [(4, 7, Sem::GlobalVar), (13, 16, Sem::Field)];
+        let deco = Deco { matches: &[], current: None, brace: None, diags: &[], sem: &sem };
+        render_editor(
+            &mut buf,
+            Rect::new(0, 0, 20, 1),
+            &d,
+            &mut view,
+            &mut hl,
+            &deco,
+            &Theme::darcula(),
+            &Settings::default(),
+        );
+        let t = Theme::darcula();
+        assert_eq!(buf[(3 + 4, 0)].fg, t.sem(Sem::GlobalVar).0);
+        assert!(buf[(3 + 4, 0)].modifier.contains(Modifier::ITALIC));
+        assert_eq!(buf[(3 + 14, 0)].fg, t.comment, "comments keep their color");
     }
 }

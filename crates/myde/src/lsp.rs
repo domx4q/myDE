@@ -61,6 +61,10 @@ pub enum Pending {
         from: (PathBuf, usize),
         version: u64,
     },
+    Semantic {
+        doc: PathBuf,
+        version: u64,
+    },
 }
 
 const STALL: Duration = Duration::from_secs(20);

@@ -2,7 +2,7 @@
 
 use myde_core::brackets;
 use myde_core::journal::Journal;
-use myde_core::lexer::Highlighter;
+use myde_core::lexer::{Highlighter, Sem};
 use myde_core::template::Session;
 use myde_core::text::last_line;
 use myde_core::{Document, Selections};
@@ -35,6 +35,12 @@ pub struct DocView {
     pub diags: Vec<Diag>,
     /// Active live-template field session.
     pub template: Option<Session>,
+    /// Semantic token colors (sorted, non-overlapping), mapped through edits.
+    pub sem: Vec<(usize, usize, Sem)>,
+    /// Document version the tokens were computed for.
+    pub sem_version: Option<u64>,
+    /// Version and time of the outstanding request.
+    pub sem_asked: Option<(u64, Instant)>,
     brackets: Option<(u64, Vec<(usize, char)>)>,
 }
 
@@ -51,6 +57,9 @@ impl DocView {
             orphans: Vec::new(),
             diags: Vec::new(),
             template: None,
+            sem: Vec::new(),
+            sem_version: None,
+            sem_asked: None,
             brackets: None,
         }
     }

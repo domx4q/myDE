@@ -61,7 +61,8 @@ impl App {
                     _ => (&[][..], None),
                 };
                 let diags: Vec<(usize, usize, u8)> = dv.diags.iter().map(|d| (d.from, d.to, d.severity)).collect();
-                let deco = editor::Deco { matches, current, brace, diags: &diags };
+                let sem = std::mem::take(&mut dv.sem);
+                let deco = editor::Deco { matches, current, brace, diags: &diags, sem: &sem };
                 self.layout.gutter = editor::gutter_width(dv.doc.rope());
                 cursor = editor::render_editor(
                     buf,
@@ -73,6 +74,7 @@ impl App {
                     &self.theme,
                     &self.settings,
                 );
+                dv.sem = sem;
                 let rope = dv.doc.rope();
                 let head = dv.doc.sels().primary().head;
                 position = Some((

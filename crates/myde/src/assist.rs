@@ -312,6 +312,11 @@ impl App {
                     Pending::CodeActions { .. } | Pending::Command => {
                         self.set_error(format!("Aktion fehlgeschlagen: {e}"))
                     }
+                    Pending::Semantic { doc, .. } => {
+                        if let Some(dv) = self.docs.iter_mut().find(|d| d.doc.path == doc) {
+                            dv.sem_asked = None;
+                        }
+                    }
                     _ => {}
                 }
                 return;
@@ -327,6 +332,7 @@ impl App {
             Pending::PrepareRename { word, from } => self.on_prepare_rename(v, word, from),
             Pending::Rename { versions } => self.on_rename(v, versions),
             Pending::CodeActions { from, version } => self.on_code_actions(v, from, version),
+            Pending::Semantic { doc, version } => self.on_semantic(v, doc, version),
             Pending::Command | Pending::Initialize => {}
         }
     }

@@ -1,6 +1,6 @@
 //! Darcula-like colors.
 
-use myde_core::lexer::Tok;
+use myde_core::lexer::{Sem, Tok};
 use ratatui::style::Color;
 
 #[derive(Clone, Debug)]
@@ -78,6 +78,18 @@ impl Theme {
             's' | 'k' => self.keyword,
             '#' => self.preproc,
             _ => self.fg,
+        }
+    }
+
+    /// Color and italic flag of a semantic token category (CLion Darcula).
+    pub fn sem(&self, s: Sem) -> (Color, bool) {
+        match s {
+            Sem::Function => (self.function, false),
+            Sem::Macro => (rgb(144, 139, 37), false),
+            Sem::Type => (rgb(181, 182, 227), false),
+            Sem::Field => (rgb(152, 118, 170), false),
+            Sem::EnumMember | Sem::GlobalVar => (rgb(152, 118, 170), true),
+            Sem::Inactive => (self.comment, false),
         }
     }
 
