@@ -72,6 +72,7 @@ pub fn initialize_params(root: &Path) -> Value {
         "rootUri": path_to_uri(root),
         "capabilities": {
             "general": { "positionEncodings": ["utf-32"] },
+            "workspace": { "applyEdit": true, "workspaceEdit": { "documentChanges": true } },
             "textDocument": {
                 "synchronization": { "didSave": false },
                 "completion": { "completionItem": { "snippetSupport": true } },
@@ -79,8 +80,20 @@ pub fn initialize_params(root: &Path) -> Value {
                 "signatureHelp": { "signatureInformation": { "parameterInformation": { "labelOffsetSupport": true } } },
                 "publishDiagnostics": { "versionSupport": true },
                 "definition": {},
+                "references": {},
                 "formatting": {},
-                "rangeFormatting": {}
+                "rangeFormatting": {},
+                "rename": { "prepareSupport": true },
+                "codeAction": {
+                    "isPreferredSupport": true,
+                    "codeActionLiteralSupport": { "codeActionKind": { "valueSet":
+                        ["", "quickfix", "refactor", "refactor.extract", "refactor.inline", "refactor.rewrite", "source"] } }
+                },
+                "selectionRange": {},
+                "semanticTokens": {
+                    "requests": { "full": true },
+                    "tokenTypes": [], "tokenModifiers": [], "formats": ["relative"]
+                }
             }
         },
         "clientInfo": { "name": "myDE", "version": env!("CARGO_PKG_VERSION") }
@@ -243,6 +256,8 @@ pub struct Diagnostic {
     pub range: LspRange,
     pub severity: u8,
     pub message: String,
+    /// The diagnostic as published; code action requests send it back unchanged.
+    pub raw: Value,
 }
 
 pub fn parse_diagnostics(params: &Value) -> Option<(PathBuf, Vec<Diagnostic>)> {
@@ -256,6 +271,7 @@ pub fn parse_diagnostics(params: &Value) -> Option<(PathBuf, Vec<Diagnostic>)> {
                 range: parse_range(d.get("range")?)?,
                 severity: d.get("severity").and_then(Value::as_u64).unwrap_or(1) as u8,
                 message: str_of(d, "message")?.to_string(),
+                raw: d.clone(),
             })
         })
         .collect();
@@ -301,6 +317,130 @@ pub fn edits_to_changes(rope: &Rope, edits: &[(LspRange, String)]) -> Vec<Change
         out.push(c);
     }
     out
+}
+
+/// Edits of one file inside a `WorkspaceEdit`.
+pub type FileEdits = (PathBuf, Vec<(LspRange, String)>);
+
+/// Text edits of a `WorkspaceEdit` (`changes` and `documentChanges`); file operations are skipped.
+pub fn parse_workspace_edit(v: &Value) -> Vec<FileEdits> {
+    let mut out: Vec<FileEdits> = Vec::new();
+    if let Some(map) = v.get("changes").and_then(Value::as_object) {
+        for (uri, edits) in map {
+            if let Some(p) = uri_to_path(uri) {
+                out.push((p, parse_text_edits(edits)));
+            }
+        }
+    }
+    for dc in v.get("documentChanges").and_then(Value::as_array).map_or(&[][..], Vec::as_slice) {
+        let Some(uri) = dc.get("textDocument").and_then(|t| str_of(t, "uri")) else { continue };
+        if let (Some(p), Some(e)) = (uri_to_path(uri), dc.get("edits")) {
+            out.push((p, parse_text_edits(e)));
+        }
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CodeAction {
+    pub title: String,
+    pub edit: Vec<FileEdits>,
+    /// `ExecuteCommandParams` to send after applying `edit`.
+    pub command: Option<Value>,
+    pub preferred: bool,
+}
+
+/// `codeAction` result: `CodeAction` literals and bare `Command`s; preferred fixes first.
+pub fn parse_code_actions(v: &Value) -> Vec<CodeAction> {
+    let exec =
+        |c: &Value| json!({"command": c["command"], "arguments": c.get("arguments").cloned().unwrap_or(json!([]))});
+    let mut list: Vec<CodeAction> = v
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .filter_map(|a| {
+            let command = match a.get("command") {
+                Some(Value::String(_)) => Some(exec(a)),
+                Some(c @ Value::Object(_)) => Some(exec(c)),
+                _ => None,
+            };
+            Some(CodeAction {
+                title: str_of(a, "title")?.to_string(),
+                edit: a.get("edit").map(parse_workspace_edit).unwrap_or_default(),
+                command,
+                preferred: a.get("isPreferred").and_then(Value::as_bool).unwrap_or(false),
+            })
+        })
+        .collect();
+    list.sort_by_key(|a| !a.preferred);
+    list
+}
+
+/// `prepareRename` result: optional range and suggested name; `None` when nothing can be renamed.
+pub fn parse_prepare_rename(v: &Value) -> Option<(Option<LspRange>, Option<String>)> {
+    if v.is_null() {
+        return None;
+    }
+    if let Some(r) = parse_range(v) {
+        return Some((Some(r), None));
+    }
+    Some((v.get("range").and_then(parse_range), str_of(v, "placeholder").map(str::to_string)))
+}
+
+/// Ranges of the first position of a `selectionRange` result, innermost first.
+pub fn parse_selection_ranges(v: &Value) -> Vec<LspRange> {
+    let mut out = Vec::new();
+    let mut cur = v.as_array().and_then(|a| a.first());
+    while let Some(n) = cur {
+        if let Some(r) = n.get("range").and_then(parse_range) {
+            out.push(r);
+        }
+        cur = n.get("parent");
+    }
+    out
+}
+
+/// Token type and modifier names from the `initialize` result.
+pub fn semantic_legend(init_result: &Value) -> (Vec<String>, Vec<String>) {
+    let names = |key: &str| {
+        init_result
+            .pointer(&format!("/capabilities/semanticTokensProvider/legend/{key}"))
+            .and_then(Value::as_array)
+            .map(|a| a.iter().map(|t| t.as_str().unwrap_or("").to_string()).collect())
+            .unwrap_or_default()
+    };
+    (names("tokenTypes"), names("tokenModifiers"))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SemToken {
+    pub line: u32,
+    pub start: u32,
+    pub len: u32,
+    pub kind: u32,
+    pub mods: u32,
+}
+
+/// Decodes the relative `data` array of `semanticTokens/full`.
+pub fn decode_semantic_tokens(v: &Value) -> Vec<SemToken> {
+    let data: Vec<u32> = v
+        .get("data")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().map(|x| x.as_u64().unwrap_or(0) as u32).collect())
+        .unwrap_or_default();
+    let (mut line, mut start) = (0u32, 0u32);
+    data.chunks_exact(5)
+        .map(|c| {
+            if c[0] > 0 {
+                line += c[0];
+                start = c[1];
+            } else {
+                start += c[1];
+            }
+            SemToken { line, start, len: c[2], kind: c[3], mods: c[4] }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -389,7 +529,8 @@ mod tests {
             {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}, "message": "no severity"}]});
         let (path, d) = parse_diagnostics(&p).unwrap();
         assert_eq!(path, PathBuf::from("/p/a.c"));
-        assert_eq!(d[0], Diagnostic { range: ((1, 2), (1, 5)), severity: 1, message: "boom".into() });
+        assert_eq!((d[0].range, d[0].severity, d[0].message.as_str()), (((1, 2), (1, 5)), 1, "boom"));
+        assert_eq!(d[0].raw["message"], json!("boom"), "raw JSON is kept for codeAction requests");
         assert_eq!(d[1].severity, 1);
 
         let r = serde_json::json!({"start": {"line": 3, "character": 4}, "end": {"line": 3, "character": 7}});
@@ -410,5 +551,102 @@ mod tests {
         let mut out = rope.clone();
         myde_core::Transaction::new(&rope, changes).apply(&mut out);
         assert_eq!(out.to_string(), "int x = 1;");
+    }
+
+    #[test]
+    fn initialize_announces_refactoring_features() {
+        let p = initialize_params(Path::new("/p"));
+        let td = &p["capabilities"]["textDocument"];
+        assert_eq!(td["rename"]["prepareSupport"], json!(true));
+        assert!(td["codeAction"]["codeActionLiteralSupport"]["codeActionKind"]["valueSet"].is_array());
+        assert_eq!(td["semanticTokens"]["requests"]["full"], json!(true));
+        assert!(td["references"].is_object() && td["selectionRange"].is_object());
+        assert_eq!(p["capabilities"]["workspace"]["applyEdit"], json!(true));
+    }
+
+    #[test]
+    fn workspace_edits_from_changes_and_document_changes() {
+        let r =
+            |l: u32, a: u32, b: u32| json!({"start": {"line": l, "character": a}, "end": {"line": l, "character": b}});
+        let v = json!({"changes": {"file:///p/b.c": [{"range": r(0, 1, 2), "newText": "x"}],
+                                   "file:///p/a.c": [{"range": r(1, 0, 3), "newText": "sum"}]}});
+        assert_eq!(
+            parse_workspace_edit(&v),
+            vec![
+                (PathBuf::from("/p/a.c"), vec![(((1, 0), (1, 3)), "sum".to_string())]),
+                (PathBuf::from("/p/b.c"), vec![(((0, 1), (0, 2)), "x".to_string())]),
+            ]
+        );
+        let v = json!({"documentChanges": [
+            {"textDocument": {"uri": "file:///p/c.c", "version": 3}, "edits": [{"range": r(0, 0, 0), "newText": "#include <stdio.h>\n"}]},
+            {"kind": "create", "uri": "file:///p/new.c"}]});
+        assert_eq!(
+            parse_workspace_edit(&v),
+            vec![(PathBuf::from("/p/c.c"), vec![(((0, 0), (0, 0)), "#include <stdio.h>\n".to_string())])]
+        );
+        assert!(parse_workspace_edit(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn code_actions_and_commands() {
+        let v = json!([
+            {"title": "Swap operands", "kind": "refactor",
+             "command": {"title": "Swap operands", "command": "clangd.applyTweak", "arguments": [{"tweakID": "Swap"}]}},
+            {"title": "Include <stdio.h> for symbol printf", "kind": "quickfix", "isPreferred": true,
+             "edit": {"changes": {"file:///p/a.c": [{"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}, "newText": "#include <stdio.h>\n"}]}}},
+            {"title": "Bare command", "command": "clangd.applyFix", "arguments": [1]}]);
+        let a = parse_code_actions(&v);
+        assert_eq!(
+            a.iter().map(|x| x.title.as_str()).collect::<Vec<_>>(),
+            vec!["Include <stdio.h> for symbol printf", "Swap operands", "Bare command"]
+        );
+        assert!(a[0].preferred && a[0].command.is_none() && a[0].edit.len() == 1);
+        assert_eq!(a[1].command, Some(json!({"command": "clangd.applyTweak", "arguments": [{"tweakID": "Swap"}]})));
+        assert_eq!(a[2].command, Some(json!({"command": "clangd.applyFix", "arguments": [1]})));
+        assert!(parse_code_actions(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn prepare_rename_variants() {
+        let r = json!({"start": {"line": 2, "character": 8}, "end": {"line": 2, "character": 13}});
+        assert_eq!(parse_prepare_rename(&r), Some((Some(((2, 8), (2, 13))), None)));
+        assert_eq!(
+            parse_prepare_rename(&json!({"range": r, "placeholder": "total"})),
+            Some((Some(((2, 8), (2, 13))), Some("total".to_string())))
+        );
+        assert_eq!(parse_prepare_rename(&json!({"defaultBehavior": true})), Some((None, None)));
+        assert_eq!(parse_prepare_rename(&Value::Null), None);
+    }
+
+    #[test]
+    fn selection_ranges_innermost_first() {
+        let r = |a: u32, b: u32| json!({"start": {"line": 0, "character": a}, "end": {"line": 0, "character": b}});
+        let v = json!([{"range": r(4, 13), "parent": {"range": r(4, 17), "parent": {"range": r(0, 18)}}}]);
+        assert_eq!(parse_selection_ranges(&v), vec![((0, 4), (0, 13)), ((0, 4), (0, 17)), ((0, 0), (0, 18))]);
+        assert!(parse_selection_ranges(&json!([])).is_empty());
+    }
+
+    #[test]
+    fn semantic_legend_and_relative_tokens() {
+        let init = json!({"capabilities": {"semanticTokensProvider": {"legend": {
+            "tokenTypes": ["variable", "parameter", "function"], "tokenModifiers": ["declaration", "globalScope"]}}}});
+        assert_eq!(
+            semantic_legend(&init),
+            (
+                vec!["variable".into(), "parameter".into(), "function".into()],
+                vec!["declaration".into(), "globalScope".into()]
+            )
+        );
+        assert_eq!(semantic_legend(&json!({})), (Vec::new(), Vec::new()));
+        let t = decode_semantic_tokens(&json!({"data": [0, 4, 3, 2, 1, 0, 8, 1, 1, 0, 2, 4, 5, 0, 2]}));
+        assert_eq!(
+            t,
+            vec![
+                SemToken { line: 0, start: 4, len: 3, kind: 2, mods: 1 },
+                SemToken { line: 0, start: 12, len: 1, kind: 1, mods: 0 },
+                SemToken { line: 2, start: 4, len: 5, kind: 0, mods: 2 },
+            ]
+        );
+        assert!(decode_semantic_tokens(&json!({"data": [1, 2]})).is_empty());
     }
 }

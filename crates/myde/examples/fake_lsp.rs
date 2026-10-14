@@ -3,6 +3,9 @@
 //! Usage: `fake_lsp <script.json>`. Script keys: a method name maps to the result returned for
 //! that request; `diagnostics` is published after every didOpen/didChange; `record` names a file
 //! that gets one line `method<TAB>text` per received message; `exit_on` ends the server.
+//! `capabilities` replaces the initialize capabilities; a result `{"__error": msg}` becomes an error
+//! response; `then` maps a method to a request the server sends after answering it; client responses
+//! are recorded as `response<TAB>result`.
 
 use myde_lsp::rpc::{encode, read_message};
 use myde_lsp::serde_json::{self, Value, json};
@@ -17,7 +20,17 @@ fn main() {
     let mut out = io::stdout();
     while let Ok(Some(msg)) = read_message(&mut input) {
         let method = msg.get("method").and_then(Value::as_str).unwrap_or("").to_string();
-        if let Some(rec) = script.get("record").and_then(Value::as_str) {
+        let rec = script.get("record").and_then(Value::as_str);
+        if method.is_empty() {
+            // A response to one of our requests (e.g. workspace/applyEdit): record it, never answer it.
+            if let Some(rec) = rec
+                && let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(rec)
+            {
+                let _ = writeln!(f, "response\t{}", msg["result"]);
+            }
+            continue;
+        }
+        if let Some(rec) = rec {
             let text = msg["params"]["textDocument"]["text"]
                 .as_str()
                 .or(msg["params"]["contentChanges"][0]["text"].as_str())
@@ -31,11 +44,14 @@ fn main() {
         }
         let reply = if let Some(id) = msg.get("id") {
             let result = if method == "initialize" {
-                json!({"capabilities": {"positionEncoding": "utf-32"}})
+                json!({"capabilities": script.get("capabilities").cloned().unwrap_or(json!({"positionEncoding": "utf-32"}))})
             } else {
                 script.get(&method).cloned().unwrap_or(Value::Null)
             };
-            Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))
+            Some(match result.get("__error").and_then(Value::as_str) {
+                Some(e) => json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32001, "message": e}}),
+                None => json!({"jsonrpc": "2.0", "id": id, "result": result}),
+            })
         } else if method == "textDocument/didOpen" || method == "textDocument/didChange" {
             script.get("diagnostics").map(|d| {
                 let td = &msg["params"]["textDocument"];
@@ -47,6 +63,11 @@ fn main() {
         };
         if let Some(r) = reply {
             let _ = out.write_all(&encode(&r));
+            let _ = out.flush();
+        }
+        if let Some(then) = script.get("then").and_then(|t| t.get(&method)) {
+            let req = json!({"jsonrpc": "2.0", "id": 9000, "method": then["method"], "params": then["params"]});
+            let _ = out.write_all(&encode(&req));
             let _ = out.flush();
         }
     }

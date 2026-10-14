@@ -2,7 +2,7 @@
 
 use crate::docview::DocView;
 use myde_core::Lang;
-use myde_lsp::protocol::{initialize_params, path_to_uri};
+use myde_lsp::protocol::{initialize_params, path_to_uri, semantic_legend};
 use myde_lsp::serde_json::{Value, json};
 use myde_lsp::{LspClient, LspEvent};
 use std::collections::HashMap;
@@ -53,6 +53,8 @@ pub fn lsp_doc(dv: &DocView) -> bool {
 
 pub struct Lsp {
     pub state: LspState,
+    /// Semantic token type and modifier names announced by the server.
+    pub legend: (Vec<String>, Vec<String>),
     client: Option<LspClient>,
     cmd: Vec<String>,
     root: PathBuf,
@@ -72,6 +74,7 @@ impl Lsp {
         let state = if cmd.is_empty() { LspState::Disabled } else { LspState::Off };
         Self {
             state,
+            legend: (Vec::new(), Vec::new()),
             client: None,
             cmd,
             root,
@@ -153,9 +156,12 @@ impl Lsp {
                 if p != Pending::Initialize {
                     return Some((id, p, result));
                 }
-                if result.is_err() {
-                    self.schedule_restart(Instant::now());
-                    return None;
+                match &result {
+                    Ok(v) => self.legend = semantic_legend(v),
+                    Err(_) => {
+                        self.schedule_restart(Instant::now());
+                        return None;
+                    }
                 }
                 if let Some(c) = &self.client {
                     c.notify("initialized", json!({}));
@@ -196,6 +202,13 @@ impl Lsp {
     pub fn notify(&self, method: &str, params: Value) {
         if let Some(c) = &self.client {
             c.notify(method, params);
+        }
+    }
+
+    /// Answers a request the server sent.
+    pub fn respond(&self, id: Value, result: Value) {
+        if let Some(c) = &self.client {
+            c.respond(id, result);
         }
     }
 
