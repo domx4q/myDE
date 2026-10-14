@@ -303,8 +303,22 @@ impl App {
     /// Writes pending changes to the journals and invalidates highlighting. Call after every event.
     pub fn after_event(&mut self) {
         let mut errors = Vec::new();
-        for dv in &mut self.docs {
+        let mut renamed = Vec::new();
+        for (i, dv) in self.docs.iter_mut().enumerate() {
             let log = dv.doc.drain_log();
+            // An in-place rename follows its session; once that ended (another tab, the caret left
+            // the name, a click, an edit elsewhere) it is committed below.
+            let live = if let (Some(r), Some(s)) = (dv.rename.as_mut(), &dv.template) {
+                r.places = s.places().to_vec();
+                let (a, b) = r.places[0];
+                r.name = dv.doc.rope().slice(a..b).to_string();
+                if i != self.active {
+                    dv.template = None;
+                }
+                true
+            } else {
+                false
+            };
             // `actions::edit_op` maps the session per edit; other edits (undo, reload, formatting) end it.
             if let Some(s) = &dv.template {
                 let p = dv.doc.sels().primary();
@@ -312,6 +326,17 @@ impl App {
                     // The caret left the field: end the session and drop its extra carets.
                     dv.template = None;
                     dv.doc.set_sels(Selections::single(p));
+                }
+            }
+            if let Some(r) = dv.rename.as_mut() {
+                if !live {
+                    for p in &mut r.places {
+                        let a = map_through(&log, p.0, Assoc::Before);
+                        *p = (a, map_through(&log, p.1, Assoc::After).max(a));
+                    }
+                }
+                if dv.template.is_none() {
+                    renamed.push(i);
                 }
             }
             if log.is_empty() {
@@ -356,6 +381,12 @@ impl App {
         }
         if let Some(e) = errors.pop() {
             self.set_error(format!("Journal: {e}"));
+        }
+        if !renamed.is_empty() {
+            for i in renamed {
+                self.commit_inplace_rename(i);
+            }
+            return self.after_event();
         }
         self.lsp.sync(&self.docs);
     }

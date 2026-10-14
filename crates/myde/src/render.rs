@@ -13,6 +13,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 
 const TEMPLATE_HINT: &str = "Vorlage: Tab nächstes Feld · Shift+Tab zurück · Esc fertig";
+const RENAME_HINT: &str = "Umbenennen: Enter übernehmen · Esc abbrechen · Shift+F6 Dialog";
 
 impl App {
     pub fn render(&mut self, f: &mut Frame) {
@@ -24,7 +25,11 @@ impl App {
             self.refresh_find(false);
         }
         let diag = self.diag_at_caret().map(|d| (d.message.clone(), d.severity == 1));
-        let in_template = self.active_doc().is_some_and(|d| d.template.is_some());
+        let hint = self.active_doc().and_then(|d| match (&d.rename, &d.template) {
+            (Some(_), _) => Some(RENAME_HINT),
+            (None, Some(_)) => Some(TEMPLATE_HINT),
+            _ => None,
+        });
         let area = f.area();
         if area.height < 3 || area.width < 10 {
             return;
@@ -157,7 +162,7 @@ impl App {
             let (message, error) = match (&self.status, &diag, &self.hint) {
                 (Some((m, e)), _, _) => (Some(m.as_str()), *e),
                 (None, Some((m, e)), _) => (Some(m.as_str()), *e),
-                (None, None, _) if in_template => (Some(TEMPLATE_HINT), false),
+                (None, None, _) if hint.is_some() => (hint, false),
                 (None, None, Some(h)) => (Some(h.as_str()), false),
                 _ => (None, false),
             };

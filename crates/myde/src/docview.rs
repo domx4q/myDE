@@ -11,6 +11,17 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct InplaceRename {
+    pub old: String,
+    /// The name as typed so far.
+    pub name: String,
+    /// The places in this file, the primary one first; kept mapped after the session ended.
+    pub places: Vec<(usize, usize)>,
+    /// Places in other files; renamed when the rename is committed.
+    pub others: Vec<(PathBuf, Vec<myde_lsp::protocol::LspRange>)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Diag {
     pub from: usize,
     pub to: usize,
@@ -38,6 +49,8 @@ pub struct DocView {
     pub diags: Vec<Diag>,
     /// Active live-template field session.
     pub template: Option<Session>,
+    /// In-place rename (Shift+F6); `template` links its places in this file while it runs.
+    pub rename: Option<InplaceRename>,
     /// Semantic token colors (sorted, non-overlapping), mapped through edits.
     pub sem: Vec<(usize, usize, Sem)>,
     /// Document version the tokens were computed for.
@@ -62,6 +75,7 @@ impl DocView {
             orphans: Vec::new(),
             diags: Vec::new(),
             template: None,
+            rename: None,
             sem: Vec::new(),
             sem_version: None,
             sem_asked: None,

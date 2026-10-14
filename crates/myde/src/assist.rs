@@ -350,6 +350,10 @@ impl App {
                     Pending::PrepareRename { .. } | Pending::Rename { .. } => {
                         self.set_error(format!("Umbenennen nicht möglich: {e}"))
                     }
+                    // No places: the dialog asks clangd's rename directly.
+                    Pending::InplaceRename { old, from, version } => {
+                        self.on_inplace_references(Value::Null, old, from, version)
+                    }
                     Pending::CodeActions { .. } => self.set_error(format!("Aktion fehlgeschlagen: {e}")),
                     Pending::Command => self.set_error(format!("Aktion fehlgeschlagen: {e}")),
                     Pending::Semantic { doc, .. } => {
@@ -369,6 +373,7 @@ impl App {
             Pending::Definition { from } => self.on_definition(v, from),
             Pending::References { word, from } => self.on_references(v, word, from),
             Pending::PrepareRename { word, from } => self.on_prepare_rename(v, word, from),
+            Pending::InplaceRename { old, from, version } => self.on_inplace_references(v, old, from, version),
             Pending::Rename { versions } => self.on_rename(v, versions),
             Pending::CodeActions { from, version } => self.on_code_actions(v, from, version),
             Pending::Semantic { doc, version } => self.on_semantic(v, doc, version),
