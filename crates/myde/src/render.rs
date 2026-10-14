@@ -47,9 +47,14 @@ impl App {
             let buf = f.buffer_mut();
             let tw = if self.tree.open && area.width >= 20 { 30.min(area.width / 3) } else { 0 };
             let tree_area = Rect::new(area.x, area.y, tw, area.height - 1);
-            let main = Rect::new(area.x + tw, area.y, area.width - tw, area.height);
+            // Notes on the right, only while the editor keeps 20 columns.
+            let nw = 30.min(area.width / 3);
+            let nw = if self.notes.open && area.width.saturating_sub(tw + nw) >= 20 { nw } else { 0 };
+            let notes_area = Rect::new(area.right() - nw, area.y, nw, area.height - 1);
+            let main = Rect::new(area.x + tw, area.y, area.width - tw - nw, area.height);
             let tabs = Rect::new(main.x, main.y, main.width, 1);
             let status = Rect::new(area.x, area.bottom() - 1, area.width, 1);
+            self.layout.notes = notes_area;
             let body_full = Rect::new(main.x, main.y + 1, main.width, main.height - 2);
             let find_h = match &self.overlay {
                 Overlay::Find(fs) if fs.replace.is_some() => 2,
@@ -136,6 +141,8 @@ impl App {
                     })
                     .collect();
                 let v = TreeView {
+                    title: "Projekt",
+                    border_left: false,
                     rows: &rows,
                     selected: self.tree.selected,
                     focused: self.tree.focused,
@@ -147,6 +154,42 @@ impl App {
                 drop(rows);
                 self.tree.first = first;
                 if self.tree.focused {
+                    cursor = None;
+                }
+            }
+            if nw > 0 {
+                let active = self
+                    .active_doc()
+                    .and_then(|d| self.notes.notes.rel_of(&d.doc.path))
+                    .and_then(|r| self.notes.rows.iter().position(|e| e.rel == Path::new(&r)));
+                let rows: Vec<TreeRow> = self
+                    .notes
+                    .rows
+                    .iter()
+                    .map(|e| TreeRow { depth: e.depth, name: &e.name, dir: e.dir, expanded: e.expanded, dimmed: false })
+                    .collect();
+                let v = TreeView {
+                    title: "Notizen",
+                    border_left: true,
+                    rows: &rows,
+                    selected: self.notes.selected,
+                    focused: self.notes.focused,
+                    active,
+                    speed: &self.notes.speed,
+                    first: self.notes.first,
+                };
+                let first = render_tree(buf, notes_area, &v, &self.theme);
+                drop(rows);
+                self.notes.first = first;
+                if self.notes.rows.is_empty() {
+                    let hint = ["Keine Notizen.", "Ordner notes/ neben myde", "oder ~/.config/myde/notes", "anlegen."];
+                    let style = ratatui::style::Style::default().fg(self.theme.gutter_fg).bg(self.theme.gutter_bg);
+                    for (i, h) in hint.iter().enumerate().take(notes_area.height.saturating_sub(1) as usize) {
+                        let w = notes_area.width.saturating_sub(2) as usize;
+                        buf.set_stringn(notes_area.x + 2, notes_area.y + 1 + i as u16, h, w, style);
+                    }
+                }
+                if self.notes.focused {
                     cursor = None;
                 }
             }

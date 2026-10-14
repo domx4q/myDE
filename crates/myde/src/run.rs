@@ -604,6 +604,7 @@ impl App {
     /// Clicked console row `y` (screen): focus, and a place opens.
     pub(crate) fn run_click(&mut self, y: u16) {
         self.tree.focused = false;
+        self.notes.focused = false;
         self.run.focused = true;
         let area = self.layout.console;
         if y <= area.y {
