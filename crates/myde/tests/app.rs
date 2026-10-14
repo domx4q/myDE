@@ -7,8 +7,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-#[allow(unused_imports)]
-use myde_lsp::serde_json::{self, Value, json};
+use myde_lsp::serde_json::{Value, json};
 
 /// Disables language features unless the test configured a server.
 fn no_lsp(d: &Path) {
@@ -20,7 +19,7 @@ fn no_lsp(d: &Path) {
 }
 
 /// Uses `examples/fake_lsp` with `script`; returns the record file path.
-#[allow(dead_code)]
+
 fn fake_lsp(d: &Path, script: &Value) -> PathBuf {
     let exe = std::env::current_exe().unwrap();
     let bin = exe.parent().unwrap().parent().unwrap().join("examples/fake_lsp");
@@ -41,7 +40,6 @@ fn fake_lsp(d: &Path, script: &Value) -> PathBuf {
     record
 }
 
-#[allow(dead_code)]
 fn recorded(record: &Path) -> String {
     fs::read_to_string(record).unwrap_or_default()
 }
@@ -533,4 +531,86 @@ fn close_tab_twice_quits_without_terminal_shortcuts() {
     key(&mut a, KeyCode::F(4), M::CONTROL);
     assert!(a.should_exit());
     assert_eq!(fs::read_to_string(d.join("a.c")).unwrap(), "yx");
+}
+
+/// Processes language server messages until `cond` holds (max. 5 s).
+fn pump(a: &mut App, cond: impl Fn(&App) -> bool) -> bool {
+    for _ in 0..500 {
+        a.poll_lsp();
+        a.after_event();
+        if cond(a) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    false
+}
+
+#[test]
+fn lsp_open_and_change_are_synced() {
+    let d = tmp("lsp-sync");
+    fs::write(d.join("a.c"), "int x;").unwrap();
+    let rec = fake_lsp(&d, &json!({}));
+    let mut a = App::new(Options {
+        files: vec![d.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    assert!(pump(&mut a, |a| a.lsp.is_ready()));
+    assert!(pump(&mut a, |_| recorded(&rec).contains("textDocument/didOpen\tint x;")));
+    ch(&mut a, 'y');
+    assert!(pump(&mut a, |_| recorded(&rec).contains("textDocument/didChange\tyint x;")));
+    assert_eq!(a.lsp.label(), Some("clangd"));
+}
+
+#[test]
+fn crashed_server_restarts() {
+    let d = tmp("lsp-crash");
+    fs::write(d.join("a.c"), "int x;").unwrap();
+    let rec = fake_lsp(&d, &json!({"exit_on": "textDocument/didChange"}));
+    let mut a = App::new(Options {
+        files: vec![d.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    assert!(pump(&mut a, |a| a.lsp.is_ready()));
+    ch(&mut a, 'y');
+    assert!(pump(&mut a, |a| !a.lsp.is_ready()));
+    assert_eq!(text(&a), "yint x;", "editing continues while the server is down");
+    a.tick(Instant::now() + Duration::from_secs(31));
+    assert!(pump(&mut a, |a| a.lsp.is_ready()));
+    assert!(pump(&mut a, |_| recorded(&rec).matches("textDocument/didOpen").count() == 2));
+}
+
+#[test]
+fn missing_server_reported() {
+    let d = tmp("lsp-missing");
+    fs::write(d.join("a.c"), "int x;").unwrap();
+    fs::create_dir_all(d.join("config")).unwrap();
+    fs::write(d.join("config/config.toml"), "[lsp]\ncommand = [\"myde-no-such-server\"]\n").unwrap();
+    let a = App::new(Options {
+        files: vec![d.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    assert!(a.lsp.label().unwrap().contains("fehlt"));
+}
+
+#[test]
+fn plain_text_files_start_no_server() {
+    let d = tmp("lsp-plain");
+    fs::write(d.join("notes.md"), "x").unwrap();
+    let rec = fake_lsp(&d, &json!({}));
+    let mut a = App::new(Options {
+        files: vec![d.join("notes.md")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    pump(&mut a, |_| false);
+    assert_eq!(recorded(&rec), "");
+    assert_eq!(a.lsp.label(), None);
 }
