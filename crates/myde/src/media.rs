@@ -21,6 +21,25 @@ pub fn is_image(rel: &str) -> bool {
     matches!(ext(rel).as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg")
 }
 
+/// Pixel size from a PNG header (IHDR).
+pub fn png_size(data: &[u8]) -> Option<(u32, u32)> {
+    if data.len() < 24 || &data[..8] != b"\x89PNG\r\n\x1a\n" || &data[12..16] != b"IHDR" {
+        return None;
+    }
+    let be = |r: std::ops::Range<usize>| u32::from_be_bytes(data[r].try_into().expect("4 bytes"));
+    Some((be(16..20), be(20..24)))
+}
+
+/// Tab text of an image note; the picture itself is drawn below it in kitty.
+pub fn image_info(name: &str, data: &[u8]) -> String {
+    let kind = ext(name).to_uppercase();
+    let size = match png_size(data) {
+        Some((w, h)) => format!(" · {w}×{h} Pixel"),
+        None => String::new(),
+    };
+    format!("Bild: {name}\n{kind} · {} KB{size}\nF4 öffnet das Bild im Betrachter.\n", data.len().div_ceil(1024))
+}
+
 /// pdftotext ends every page with a form feed: pages get a `── Seite N ──` line instead.
 pub fn page_breaks(text: &str) -> String {
     let mut pages: Vec<&str> = text.split('\u{c}').collect();
@@ -136,6 +155,16 @@ pub fn pdf_text(cmd: &[String], file: &Path, limit: Duration) -> Result<String, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn png_size_from_header() {
+        let mut v = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+        v.extend_from_slice(&800u32.to_be_bytes());
+        v.extend_from_slice(&600u32.to_be_bytes());
+        assert_eq!(png_size(&v), Some((800, 600)));
+        assert_eq!(png_size(b"\xff\xd8\xff"), None);
+        assert_eq!(png_size(&v[..20]), None);
+    }
 
     #[test]
     fn page_lines_replace_form_feeds() {

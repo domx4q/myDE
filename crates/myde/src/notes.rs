@@ -178,13 +178,18 @@ impl App {
             self.set_error(format!("{rel} gibt es nicht mehr"));
             return false;
         };
+        if crate::media::is_image(rel) {
+            let text = crate::media::image_info(&name, &bytes);
+            self.push_derived(path, &text, crate::media::IMAGE_RO);
+            return true;
+        }
         if crate::media::is_pdf(rel) {
             let text = self.pdf_text(rel, &bytes);
             self.push_derived(path, &text, crate::media::PDF_RO);
             return true;
         }
         let Some(text) = displayable(&bytes) else {
-            self.set_status(format!("{name} kann noch nicht angezeigt werden (PDFs und Bilder: M5d)"));
+            self.set_status(format!("{name} ist keine Textdatei und kann nicht angezeigt werden"));
             return false;
         };
         let doc = match myde_core::fileio::load(&path) {
@@ -235,6 +240,47 @@ impl App {
             }
             _ => false,
         }
+    }
+
+    /// kitty escapes when the picture to show changed (new, moved, gone); None when nothing changed.
+    pub fn graphics_update(&mut self) -> Option<Vec<u8>> {
+        if self.image_want == self.image_shown {
+            return None;
+        }
+        let mut out = Vec::new();
+        if self.image_shown.take().is_some() {
+            out.extend(myde_tui::graphics::kitty_delete());
+        }
+        if let Some((path, area)) = self.image_want.clone() {
+            let data = match self.note_rel(&path) {
+                Some(rel) => self.notes.notes.read(&rel),
+                None => std::fs::read(&path).ok(),
+            };
+            if let Some(size) = data.as_deref().and_then(crate::media::png_size) {
+                let (cols, rows) = myde_tui::graphics::fit_cells(size, (area.width, area.height));
+                let data = data.unwrap_or_default();
+                out.extend(myde_tui::graphics::kitty_place(1, &data, area.x, area.y, cols, rows));
+            }
+            self.image_shown = Some((path, area));
+        }
+        Some(out)
+    }
+
+    /// Where the active tab wants its picture: a PNG note, kitty, nothing over the editor.
+    pub(crate) fn wanted_image(&self, body: Rect) -> Option<(PathBuf, Rect)> {
+        let dv = self.active_doc()?;
+        let path = &dv.doc.path;
+        let png = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png"));
+        if !self.graphics
+            || !png
+            || dv.note != Some(NoteLock::Derived)
+            || !matches!(self.overlay, crate::overlay::Overlay::None)
+        {
+            return None;
+        }
+        // Below the three info lines and a blank one.
+        (body.height > 6)
+            .then(|| (path.clone(), Rect::new(body.x + 1, body.y + 4, body.width.saturating_sub(2), body.height - 5)))
     }
 
     /// Text of a PDF note: prepared by release.sh, else from `[notes] pdf_text`, else an explanation.

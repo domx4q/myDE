@@ -106,8 +106,9 @@ fn opening_notes_locks_them() {
     assert_eq!(a.status(), Some("Schreibgeschützt: Notiz – F4 zum Bearbeiten"));
     assert!(a.open_note("e.md"));
     assert_eq!(text(&a), "# Eingebettet\n");
-    assert!(!a.open_note("bild.png"));
-    assert!(a.status().unwrap().contains("kann noch nicht angezeigt werden"), "{:?}", a.status());
+    fs::write(d.join("config/notes/daten.bin"), [0u8, 159, 146, 150]).unwrap();
+    assert!(!a.open_note("daten.bin"));
+    assert!(a.status().unwrap().contains("keine Textdatei"), "{:?}", a.status());
     let n = a.docs.len();
     assert!(a.open_note("sub/b.c"));
     assert_eq!(a.docs.len(), n, "an open note is only activated");

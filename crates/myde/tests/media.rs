@@ -127,3 +127,63 @@ fn notes_search_finds_pdf_text() {
     let dv = &a.docs[a.active];
     assert_eq!(dv.doc.rope().char_to_line(dv.doc.sels().primary().from()), 2);
 }
+
+// ---- images (Task 2) ----
+
+/// A PNG header claiming `w`×`h` pixels (enough for the info line and kitty, which decodes it).
+fn png(w: u32, h: u32) -> Vec<u8> {
+    let mut v = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+    v.extend_from_slice(&w.to_be_bytes());
+    v.extend_from_slice(&h.to_be_bytes());
+    v.extend_from_slice(&[8, 6, 0, 0, 0]);
+    v.extend(std::iter::repeat_n(0u8, 3000));
+    v
+}
+
+fn draw(a: &mut App) {
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+}
+
+#[test]
+fn image_note_info_line() {
+    let (d, mut a) = media_app("img-info", "");
+    fs::write(d.join("config/notes/bild.png"), png(800, 600)).unwrap();
+    fs::write(d.join("config/notes/foto.jpg"), b"\xff\xd8\xff\xe0 jpeg").unwrap();
+    assert!(a.open_note("bild.png"));
+    assert_eq!(a.docs[a.active].title(), "Notiz: bild.png");
+    let t = text(&a);
+    assert!(t.contains("PNG") && t.contains("800×600 Pixel") && t.contains("F4"), "{t}");
+    assert!(a.open_note("foto.jpg"));
+    assert!(text(&a).contains("JPG"), "{}", text(&a));
+}
+
+#[test]
+fn graphics_only_on_change_and_deleted_on_leave() {
+    let (d, mut a) = media_app("img-kitty", "");
+    fs::write(d.join("config/notes/bild.png"), png(80, 40)).unwrap();
+    fs::write(d.join("config/notes/foto.jpg"), b"\xff\xd8\xff\xe0 jpeg").unwrap();
+    fs::write(d.join("config/notes/text.md"), "# T\n").unwrap();
+    a.graphics = true;
+    assert!(a.open_note("bild.png"));
+    draw(&mut a);
+    let first = String::from_utf8(a.graphics_update().expect("image sent")).unwrap();
+    assert!(first.contains("\x1b_Ga=T,f=100"), "{first:?}");
+    draw(&mut a);
+    assert_eq!(a.graphics_update(), None, "unchanged: nothing sent");
+    assert!(a.open_note("foto.jpg"));
+    draw(&mut a);
+    let gone = String::from_utf8(a.graphics_update().expect("deleted")).unwrap();
+    assert!(gone.contains("a=d") && !gone.contains("a=T"), "JPEG: no image, old one deleted: {gone:?}");
+    assert!(a.open_note("bild.png"));
+    draw(&mut a);
+    assert!(a.graphics_update().is_some());
+    key(&mut a, KeyCode::Char('n'), M::CONTROL | M::SHIFT);
+    draw(&mut a);
+    assert!(String::from_utf8(a.graphics_update().expect("popup hides the image")).unwrap().contains("a=d"));
+    let mut b = media_app("img-nokitty", "").1;
+    fs::write(d.join("config/notes/bild.png"), png(80, 40)).unwrap();
+    b.open_note("doc.pdf");
+    draw(&mut b);
+    assert_eq!(b.graphics_update(), None, "graphics off: never anything");
+}
