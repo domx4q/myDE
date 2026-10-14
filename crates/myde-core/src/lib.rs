@@ -2,6 +2,7 @@
 pub mod brackets;
 pub mod carets;
 pub mod crc32;
+pub mod diff;
 pub mod document;
 pub mod edit;
 pub mod expand;
@@ -10,6 +11,7 @@ pub mod history;
 pub mod journal;
 pub mod lexer;
 pub mod lines;
+pub mod local_history;
 pub mod movement;
 pub mod paths;
 pub mod search;
