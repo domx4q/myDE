@@ -1,0 +1,214 @@
+//! Notes: a folder plus notes embedded in the program; the folder wins (Spec 7.5).
+
+use crate::notes_pack::{safe_rel, unpack};
+use crate::tree::Entry;
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
+
+/// More notes than this are not listed (a mistaken folder must not freeze the window).
+const MAX_NOTES: usize = 5000;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Note {
+    /// Relative path with `/`.
+    pub rel: String,
+    /// Only in the program, not in the folder.
+    pub embedded: bool,
+}
+
+pub struct Notes {
+    pub dir: PathBuf,
+    embedded: Vec<(String, Vec<u8>)>,
+}
+
+impl Notes {
+    /// Embedded entries with unsafe paths are dropped: they are written to disk on F4.
+    pub fn new(dir: PathBuf, mut embedded: Vec<(String, Vec<u8>)>) -> Notes {
+        embedded.retain(|(rel, _)| safe_rel(rel));
+        Notes { dir, embedded }
+    }
+
+    fn folder_files(&self) -> Vec<String> {
+        fn walk(dir: &Path, rel: &str, out: &mut Vec<String>) {
+            let Ok(rd) = std::fs::read_dir(dir) else { return };
+            for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if name.starts_with('.') || out.len() >= MAX_NOTES {
+                    continue;
+                }
+                let child = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
+                match e.file_type() {
+                    Ok(t) if t.is_dir() => walk(&e.path(), &child, out),
+                    Ok(t) if t.is_file() => out.push(child),
+                    _ => {}
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(&self.dir, "", &mut out);
+        out
+    }
+
+    pub fn list(&self) -> Vec<Note> {
+        let mut all: BTreeMap<(String, String), Note> = BTreeMap::new();
+        let key = |rel: &str| (rel.to_lowercase(), rel.to_string());
+        for (rel, _) in &self.embedded {
+            all.insert(key(rel), Note { rel: rel.clone(), embedded: true });
+        }
+        for rel in self.folder_files() {
+            all.insert(key(&rel), Note { rel, embedded: false });
+        }
+        all.into_values().take(MAX_NOTES).collect()
+    }
+
+    pub fn read(&self, rel: &str) -> Option<Vec<u8>> {
+        if safe_rel(rel)
+            && let Ok(data) = std::fs::read(self.path(rel))
+        {
+            return Some(data);
+        }
+        self.embedded.iter().find(|(r, _)| r == rel).map(|(_, d)| d.clone())
+    }
+
+    pub fn path(&self, rel: &str) -> PathBuf {
+        self.dir.join(rel)
+    }
+
+    pub fn rel_of(&self, path: &Path) -> Option<String> {
+        let rel = path.strip_prefix(&self.dir).ok()?;
+        let parts: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+        let rel = parts.join("/");
+        safe_rel(&rel).then_some(rel)
+    }
+
+    pub fn is_embedded(&self, rel: &str) -> bool {
+        self.embedded.iter().any(|(r, _)| r == rel)
+    }
+
+    pub fn embedded_count(&self) -> usize {
+        self.embedded.len()
+    }
+
+    pub fn folder_count(&self) -> usize {
+        self.folder_files().len()
+    }
+}
+
+/// zstd-compressed pack (see `notes_pack`); anything broken gives no notes.
+pub fn decode_embedded(blob: &[u8]) -> Vec<(String, Vec<u8>)> {
+    use std::io::Read;
+    if blob.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let ok = ruzstd::decoding::StreamingDecoder::new(blob).is_ok_and(|mut d| d.read_to_end(&mut out).is_ok());
+    if ok { unpack(&out).unwrap_or_default() } else { Vec::new() }
+}
+
+/// Tree rows: folders (from the paths) first, then files; children of collapsed folders hidden.
+pub fn tree_rows(notes: &[Note], expanded: &HashSet<String>) -> Vec<Entry> {
+    #[derive(Default)]
+    struct Dir {
+        dirs: BTreeMap<(String, String), Dir>,
+        files: Vec<(String, String, bool)>,
+    }
+    let mut root = Dir::default();
+    for n in notes {
+        let parts: Vec<&str> = n.rel.split('/').collect();
+        let (file, dirs) = parts.split_last().expect("split gives one part");
+        let mut d = &mut root;
+        for p in dirs {
+            d = d.dirs.entry((p.to_lowercase(), p.to_string())).or_default();
+        }
+        d.files.push((file.to_lowercase(), n.rel.clone(), n.embedded));
+    }
+    fn emit(d: &Dir, prefix: &str, depth: usize, expanded: &HashSet<String>, out: &mut Vec<Entry>) {
+        for ((_, name), sub) in &d.dirs {
+            let rel = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
+            let open = expanded.contains(&rel);
+            out.push(Entry {
+                rel: PathBuf::from(&rel),
+                name: name.clone(),
+                depth,
+                dir: true,
+                expanded: open,
+                dimmed: false,
+            });
+            if open {
+                emit(sub, &rel, depth + 1, expanded, out);
+            }
+        }
+        let mut files: Vec<&(String, String, bool)> = d.files.iter().collect();
+        files.sort();
+        for (_, rel, embedded) in files {
+            let base = rel.rsplit('/').next().unwrap_or(rel);
+            let name = if *embedded { format!("{base} (eingebettet)") } else { base.to_string() };
+            out.push(Entry { rel: PathBuf::from(rel), name, depth, dir: false, expanded: false, dimmed: false });
+        }
+    }
+    let mut out = Vec::new();
+    emit(&root, "", 0, expanded, &mut out);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn tmp(name: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let d = std::env::temp_dir().join(format!("myde-notes-{name}-{}-{nanos}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn f(p: &str, d: &str) -> (String, Vec<u8>) {
+        (p.to_string(), d.as_bytes().to_vec())
+    }
+
+    #[test]
+    fn folder_wins_over_embedded_and_hidden_files_are_skipped() {
+        let d = tmp("merge");
+        fs::create_dir_all(d.join("sub")).unwrap();
+        fs::write(d.join("a.md"), "Ordner").unwrap();
+        fs::write(d.join(".hidden.md"), "x").unwrap();
+        fs::write(d.join("sub/b.c"), "int b;").unwrap();
+        let n = Notes::new(d.clone(), vec![f("a.md", "eingebettet"), f("c.md", "C")]);
+        let list: Vec<(String, bool)> = n.list().into_iter().map(|n| (n.rel, n.embedded)).collect();
+        assert_eq!(list, [("a.md".into(), false), ("c.md".into(), true), ("sub/b.c".into(), false)]);
+        assert_eq!(n.read("a.md").unwrap(), b"Ordner");
+        assert_eq!(n.read("c.md").unwrap(), b"C");
+        assert_eq!(n.read("fehlt.md"), None);
+        assert_eq!((n.folder_count(), n.embedded_count()), (2, 2));
+        assert_eq!(n.rel_of(&d.join("sub/b.c")).as_deref(), Some("sub/b.c"));
+        assert_eq!(n.rel_of(Path::new("/elsewhere/x.md")), None);
+        assert_eq!(n.path("sub/b.c"), d.join("sub/b.c"));
+        let missing = Notes::new(d.join("gibt-es-nicht"), vec![]);
+        assert!(missing.list().is_empty());
+    }
+
+    #[test]
+    fn tree_rows_build_folders_from_paths() {
+        let notes = [Note { rel: "x.md".into(), embedded: false }, Note { rel: "sub/b.c".into(), embedded: true }];
+        let shown = |rows: Vec<crate::tree::Entry>| -> Vec<String> {
+            rows.iter().map(|e| format!("{}{}{}", "  ".repeat(e.depth), e.name, if e.dir { "/" } else { "" })).collect()
+        };
+        assert_eq!(shown(tree_rows(&notes, &HashSet::new())), ["sub/", "x.md"]);
+        let open: HashSet<String> = ["sub".to_string()].into();
+        assert_eq!(shown(tree_rows(&notes, &open)), ["sub/", "  b.c (eingebettet)", "x.md"]);
+        let rows = tree_rows(&notes, &open);
+        assert_eq!(rows[1].rel, PathBuf::from("sub/b.c"));
+        assert!(rows[0].expanded && rows[0].dir);
+    }
+
+    #[test]
+    fn decode_embedded_round_trip_and_garbage() {
+        let files = vec![f("a.md", "# A"), f("sub/b.c", "int b;")];
+        let packed = crate::notes_pack::pack(&files);
+        let blob = ruzstd::encoding::compress_to_vec(&packed[..], ruzstd::encoding::CompressionLevel::Fastest);
+        assert_eq!(decode_embedded(&blob), files);
+        assert!(decode_embedded(b"kein zstd").is_empty());
+        assert!(decode_embedded(&[]).is_empty());
+    }
+}
