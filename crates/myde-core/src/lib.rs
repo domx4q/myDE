@@ -1,12 +1,34 @@
 //! myDE core: editor logic without UI.
+pub mod document;
 pub mod fileio;
+pub mod history;
 pub mod lexer;
 pub mod selection;
 pub mod testutil;
 pub mod text;
+pub mod transaction;
 
+pub use document::{Document, Edit, ReadOnly};
 pub use lexer::Lang;
 pub use ropey::Rope;
 pub use selection::{Selection, Selections};
-pub mod transaction;
 pub use transaction::{Assoc, Change, Transaction};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Settings {
+    pub tab_width: usize,
+    /// Four spaces or "\t".
+    pub indent_unit: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { tab_width: 4, indent_unit: "    ".into() }
+    }
+}
+
+impl Settings {
+    pub fn indent_width(&self) -> usize {
+        if self.indent_unit == "\t" { self.tab_width } else { self.indent_unit.chars().count() }
+    }
+}

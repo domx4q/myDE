@@ -1,0 +1,88 @@
+//! Undo/redo groups. Consecutive typing within 1 s merges until whitespace ends a word.
+
+use crate::selection::Selections;
+use crate::transaction::Transaction;
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditKind {
+    Typing,
+    Other,
+}
+
+const MERGE_WINDOW: Duration = Duration::from_secs(1);
+const MAX_GROUPS: usize = 1000;
+
+struct Group {
+    steps: Vec<(Transaction, Transaction)>,
+    before: Selections,
+    after: Selections,
+    kind: EditKind,
+    last: Instant,
+    last_char: Option<char>,
+    open: bool,
+}
+
+#[derive(Default)]
+pub struct History {
+    undo: Vec<Group>,
+    redo: Vec<Group>,
+}
+
+impl History {
+    #[allow(clippy::too_many_arguments)]
+    pub fn record(
+        &mut self,
+        tx: Transaction,
+        inverse: Transaction,
+        before: Selections,
+        after: Selections,
+        kind: EditKind,
+        typed: Option<char>,
+        now: Instant,
+    ) {
+        self.redo.clear();
+        if let Some(g) = self.undo.last_mut() {
+            let word_break = matches!((g.last_char, typed), (Some(a), Some(b)) if a.is_whitespace() && !b.is_whitespace());
+            if g.open
+                && kind == EditKind::Typing
+                && g.kind == EditKind::Typing
+                && now.duration_since(g.last) < MERGE_WINDOW
+                && !word_break
+            {
+                g.steps.push((tx, inverse));
+                g.after = after;
+                g.last = now;
+                g.last_char = typed;
+                return;
+            }
+        }
+        self.undo.push(Group { steps: vec![(tx, inverse)], before, after, kind, last: now, last_char: typed, open: true });
+        if self.undo.len() > MAX_GROUPS {
+            self.undo.remove(0);
+        }
+    }
+
+    pub fn break_group(&mut self) {
+        if let Some(g) = self.undo.last_mut() {
+            g.open = false;
+        }
+    }
+
+    pub fn undo(&mut self) -> Option<(Vec<Transaction>, Selections)> {
+        let mut g = self.undo.pop()?;
+        g.open = false;
+        let txs = g.steps.iter().rev().map(|(_, inv)| inv.clone()).collect();
+        let sels = g.before.clone();
+        self.redo.push(g);
+        Some((txs, sels))
+    }
+
+    pub fn redo(&mut self) -> Option<(Vec<Transaction>, Selections)> {
+        let g = self.redo.pop()?;
+        let txs = g.steps.iter().map(|(tx, _)| tx.clone()).collect();
+        let sels = g.after.clone();
+        self.undo.push(g);
+        Some((txs, sels))
+    }
+}
