@@ -511,7 +511,8 @@ impl App {
     fn check_external(&mut self) {
         for i in 0..self.docs.len() {
             let dv = &mut self.docs[i];
-            if dv.conflict {
+            // A PDF or image tab shows derived text: the file itself is never loaded into it.
+            if dv.conflict || dv.note == Some(crate::notes::NoteLock::Derived) {
                 continue;
             }
             let Ok(disk) = fileio::stamp(&dv.doc.path) else { continue };

@@ -14,6 +14,23 @@ pub struct Config {
     pub format: FormatConfig,
     pub terminal: TerminalConfig,
     pub build: BuildConfig,
+    pub notes: NotesConfig,
+}
+
+#[cfg_attr(test, derive(serde::Serialize))]
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct NotesConfig {
+    /// Turns a PDF into text: called with the file and `-` (text on stdout).
+    pub pdf_text: Vec<String>,
+    /// Opens PDFs and images (F4 on such a note).
+    pub viewer: Vec<String>,
+}
+
+impl Default for NotesConfig {
+    fn default() -> Self {
+        Self { pdf_text: vec!["pdftotext".into(), "-layout".into()], viewer: vec!["xdg-open".into()] }
+    }
 }
 
 #[cfg_attr(test, derive(serde::Serialize))]

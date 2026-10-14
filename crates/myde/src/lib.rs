@@ -15,6 +15,7 @@ pub mod findpath;
 pub mod format;
 pub mod goto;
 pub mod lsp;
+pub mod media;
 pub mod notes;
 pub mod overlay;
 pub mod problems;
