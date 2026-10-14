@@ -1,0 +1,165 @@
+# Eingebaute Live Templates von myDE.
+# Eigene Vorlagen: ~/.config/myde/templates.toml im selben Format; gleiche Kürzel ersetzen diese hier.
+#   $name$        Feld mit Startwert "name"; gleiche Namen ändern sich gemeinsam
+#   $name:wert$   Feld mit Startwert "wert"
+#   $END$         Cursor nach dem letzten Feld
+#   $$            ein Dollarzeichen
+# Ein Tab am Zeilenanfang ist eine Einrückungsebene (wird zu 4 Leerzeichen bzw. Tab laut config.toml).
+
+[[template]]
+abbr = "main"
+description = "int main(void)"
+text = """
+int main(void) {
+\t$END$
+\treturn 0;
+}"""
+
+[[template]]
+abbr = "maina"
+description = "main mit argc/argv"
+text = """
+int main(int argc, char *argv[]) {
+\t$END$
+\treturn 0;
+}"""
+
+[[template]]
+abbr = "prog"
+description = "Programmgerüst mit Includes"
+text = """
+#include <stdio.h>
+#include <stdlib.h>
+
+int main(void) {
+\t$END$
+\treturn 0;
+}"""
+
+[[template]]
+abbr = "fori"
+description = "for-Schleife aufwärts"
+text = """
+for (int $i$ = 0; $i$ < $n$; $i$++) {
+\t$END$
+}"""
+
+[[template]]
+abbr = "forr"
+description = "for-Schleife rückwärts"
+text = """
+for (int $i$ = $n$ - 1; $i$ >= 0; $i$--) {
+\t$END$
+}"""
+
+[[template]]
+abbr = "while"
+description = "while-Schleife"
+text = """
+while ($condition$) {
+\t$END$
+}"""
+
+[[template]]
+abbr = "do"
+description = "do-while-Schleife"
+text = """
+do {
+\t$END$
+} while ($condition$);"""
+
+[[template]]
+abbr = "if"
+description = "if"
+text = """
+if ($condition$) {
+\t$END$
+}"""
+
+[[template]]
+abbr = "ife"
+description = "if-else"
+text = """
+if ($condition$) {
+\t$END$
+} else {
+\t
+}"""
+
+[[template]]
+abbr = "sw"
+description = "switch mit case und default"
+text = """
+switch ($expr$) {
+case $value:0$:
+\t$END$
+\tbreak;
+default:
+\tbreak;
+}"""
+
+[[template]]
+abbr = "pf"
+description = "printf"
+text = """printf("$format:%d\\n$", $value$);$END$"""
+
+[[template]]
+abbr = "sf"
+description = "scanf mit &"
+text = """scanf("$format:%d$", &$variable:x$);$END$"""
+
+[[template]]
+abbr = "inc"
+description = "#include <…>"
+text = """#include <$header:stdio.h$>$END$"""
+
+[[template]]
+abbr = "incl"
+description = '#include "…"'
+text = """#include "$header:header.h$"$END$"""
+
+[[template]]
+abbr = "def"
+description = "#define"
+text = """#define $NAME$ $value:0$$END$"""
+
+[[template]]
+abbr = "guard"
+description = "Include-Guard"
+text = """
+#ifndef $GUARD:HEADER_H$
+#define $GUARD$
+
+$END$
+
+#endif /* $GUARD$ */"""
+
+[[template]]
+abbr = "st"
+description = "typedef struct"
+text = """
+typedef struct $Name$ {
+\t$END$
+} $Name$;"""
+
+[[template]]
+abbr = "mal"
+description = "malloc mit NULL-Prüfung"
+text = """
+$type:int$ *$name:p$ = malloc($count:n$ * sizeof *$name$);
+if ($name$ == NULL) {
+\tperror("malloc");
+\treturn 1;
+}
+$END$"""
+
+[[template]]
+abbr = "fop"
+description = "fopen mit Prüfung"
+text = """
+FILE *$file:f$ = fopen("$path:datei.txt$", "$mode:r$");
+if ($file$ == NULL) {
+\tperror("fopen");
+\treturn 1;
+}
+$END$"""

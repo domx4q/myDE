@@ -3,7 +3,9 @@
 use myde_core::diff::DiffLine;
 use myde_core::journal::Recovered;
 use myde_core::search::Query;
+use myde_lsp::protocol::{CodeAction, LspPos};
 use myde_tui::field::TextField;
+use std::path::PathBuf;
 
 pub struct FindState {
     pub query: TextField,
@@ -33,6 +35,12 @@ pub struct HistoryState {
     pub diff: Vec<DiffLine>,
 }
 
+pub struct DocState {
+    pub title: String,
+    pub lines: Vec<String>,
+    pub scroll: usize,
+}
+
 pub enum Overlay {
     None,
     Find(FindState),
@@ -41,4 +49,33 @@ pub enum Overlay {
     History(HistoryState),
     ExternalChange(usize),
     Message(String),
+    Doc(DocState),
+    Pick(PickState),
+    Rename(RenameState),
+}
+
+pub enum PickKind {
+    /// Places in LSP coordinates (the file may not be open yet).
+    Usages(Vec<(PathBuf, LspPos)>),
+    Actions(Vec<CodeAction>),
+}
+
+pub struct PickState {
+    pub title: String,
+    pub rows: Vec<String>,
+    pub selected: usize,
+    pub kind: PickKind,
+}
+
+pub struct RenameState {
+    pub field: TextField,
+    pub doc: PathBuf,
+    pub pos: usize,
+    pub old: String,
+}
+
+pub struct ProblemsState {
+    pub selected: usize,
+    /// Keys go to the panel instead of the editor.
+    pub focused: bool,
 }

@@ -13,8 +13,29 @@ Aufruf:
   myde --list-unbound  Keymap-Actions anzeigen, die myDE noch nicht umsetzt
   myde --version
 
+Alle JetBrains-Kürzel (auch Strg+Umschalt+…) in kitty: dist/myde-kitty [DATEI…]
 Konfiguration: ~/.config/myde/config.toml und ~/.config/myde/keymap.xml (JetBrains-Format)
 ";
+
+/// Writes to `base`, `base.1`, … whichever does not exist yet. Never follows or replaces an
+/// existing entry (O_EXCL) and keeps the recovered source readable only by the user.
+fn write_new_private(base: &str, text: &str) -> std::io::Result<PathBuf> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    for n in 0..100 {
+        let path = PathBuf::from(if n == 0 { base.to_string() } else { format!("{base}.{n}") });
+        match std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path) {
+            Ok(mut f) => {
+                f.write_all(text.as_bytes())?;
+                f.sync_all()?;
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::other("zu viele .recovered-Dateien"))
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -36,12 +57,14 @@ fn main() -> ExitCode {
                 println!("Keine ungespeicherten Änderungen gefunden.");
             }
             for r in found {
-                let out = PathBuf::from(format!("{}.recovered", r.doc_path.display()));
-                if let Err(e) = std::fs::write(&out, &r.text) {
-                    eprintln!("{}: {e}", out.display());
-                    return ExitCode::FAILURE;
+                let base = format!("{}.recovered", r.doc_path.display());
+                match write_new_private(&base, &r.text) {
+                    Ok(out) => println!("{} -> {}", r.doc_path.display(), out.display()),
+                    Err(e) => {
+                        eprintln!("{base}: {e}");
+                        return ExitCode::FAILURE;
+                    }
                 }
-                println!("{} -> {}", r.doc_path.display(), out.display());
             }
         }
         Some(a) if a.starts_with("--") => {

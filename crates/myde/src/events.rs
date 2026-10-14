@@ -19,6 +19,12 @@ impl App {
             Event::Key(k) if k.kind != KeyEventKind::Release => self.handle_key(k),
             Event::Mouse(m) => self.handle_mouse(m),
             Event::Paste(text) => match self.overlay {
+                Overlay::None if self.problems_focused() => {}
+                Overlay::None if self.completion.is_some() || self.signature.is_some() => {
+                    self.completion = None;
+                    self.signature = None;
+                    actions::edit_op(self, |d, _| Some(edit::insert_text(d, &text)));
+                }
                 Overlay::None => {
                     actions::edit_op(self, |d, _| Some(edit::insert_text(d, &text)));
                 }
@@ -38,12 +44,25 @@ impl App {
         if self.overlay_key(&k) {
             return;
         }
+        if self.problems_key(&k) {
+            return;
+        }
         let pending = self.pending.take();
         for ks in input::candidates(&k) {
             match self.keymap.lookup(pending, ks) {
                 Lookup::Actions(ids) => {
-                    if ids.iter().any(|id| actions::dispatch(self, id)) {
+                    if ids.iter().any(|id| actions::dispatch_popup(self, id)) {
                         return;
+                    }
+                    for id in &ids {
+                        if actions::dispatch(self, id) {
+                            match id.as_str() {
+                                "EditorBackSpace" => self.refilter_completion(),
+                                "CodeCompletion" | "SmartTypeCompletion" | "ParameterInfo" | "InsertLiveTemplate" => {}
+                                _ => self.completion = None,
+                            }
+                            return;
+                        }
                     }
                 }
                 Lookup::Prefix => {
@@ -69,6 +88,9 @@ impl App {
             Overlay::GotoLine(_) => self.goto_key(k),
             Overlay::Recovery(_) => self.recovery_key(k),
             Overlay::History(_) => self.history_key(k),
+            Overlay::Doc(_) => self.doc_key(k),
+            Overlay::Pick(_) => self.pick_key(k),
+            Overlay::Rename(_) => self.rename_key(k),
             Overlay::ExternalChange(i) => {
                 match k.code {
                     KeyCode::Char('r' | 'R') => {
@@ -99,7 +121,35 @@ impl App {
         }
     }
 
+    fn doc_key(&mut self, k: &KeyEvent) -> bool {
+        let Overlay::Doc(d) = &mut self.overlay else { return false };
+        let max = d.lines.len().saturating_sub(1);
+        match k.code {
+            KeyCode::Up => d.scroll = d.scroll.saturating_sub(1),
+            KeyCode::Down => d.scroll = (d.scroll + 1).min(max),
+            KeyCode::PageUp => d.scroll = d.scroll.saturating_sub(15),
+            KeyCode::PageDown => d.scroll = (d.scroll + 15).min(max),
+            KeyCode::Home => d.scroll = 0,
+            KeyCode::End => d.scroll = max,
+            KeyCode::Esc | KeyCode::Enter => self.overlay = Overlay::None,
+            KeyCode::Char('q') if k.modifiers.contains(KeyModifiers::CONTROL) => self.overlay = Overlay::None,
+            _ => {
+                self.overlay = Overlay::None;
+                return false;
+            }
+        }
+        true
+    }
+
     fn handle_mouse(&mut self, m: MouseEvent) {
+        if matches!(m.kind, MouseEventKind::Down(_)) {
+            // A click moves the caret without an action: popups and template fields would refer to the old place.
+            self.completion = None;
+            self.signature = None;
+            if let Some(dv) = self.docs.get_mut(self.active) {
+                dv.template = None;
+            }
+        }
         let (x, y) = (m.column, m.row);
         let ed = self.layout.editor;
         let text_x = ed.x + self.layout.gutter;
@@ -115,6 +165,9 @@ impl App {
                 if !ed.contains(Position::new(x, y)) || x < text_x {
                     return;
                 }
+                if let Some(p) = &mut self.problems {
+                    p.focused = false;
+                }
                 let now = Instant::now();
                 self.mouse.clicks = match self.mouse.last_click {
                     Some((t, lx, ly)) if now.duration_since(t) < Duration::from_millis(400) && (lx, ly) == (x, y) => {
@@ -129,6 +182,12 @@ impl App {
                 let Some(dv) = self.docs.get_mut(i) else { return };
                 let rope = dv.doc.rope();
                 let pos = dv.view.pos_at(rope, (x - text_x) as usize, (y - ed.y) as usize, tab);
+                if m.modifiers.contains(KeyModifiers::CONTROL) {
+                    dv.doc.set_sels(Selections::caret(pos));
+                    self.mouse.drag_anchor = None;
+                    self.goto_declaration();
+                    return;
+                }
                 let cur = dv.doc.sels().clone();
                 let new = if m.modifiers.contains(KeyModifiers::ALT) {
                     match cur.ranges().iter().position(|s| s.is_empty() && s.head == pos) {

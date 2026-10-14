@@ -1,6 +1,6 @@
 //! Darcula-like colors.
 
-use myde_core::lexer::Tok;
+use myde_core::lexer::{Sem, Tok};
 use ratatui::style::Color;
 
 #[derive(Clone, Debug)]
@@ -27,6 +27,7 @@ pub struct Theme {
     pub status_bg: Color,
     pub status_fg: Color,
     pub error: Color,
+    pub warning: Color,
     pub dialog_bg: Color,
     pub dialog_border: Color,
     pub diff_insert: Color,
@@ -62,10 +63,33 @@ impl Theme {
             status_bg: rgb(60, 63, 65),
             status_fg: rgb(187, 187, 187),
             error: rgb(255, 107, 104),
+            warning: rgb(190, 145, 23),
             dialog_bg: rgb(60, 63, 65),
             dialog_border: rgb(97, 97, 97),
             diff_insert: rgb(41, 68, 54),
             diff_delete: rgb(92, 61, 61),
+        }
+    }
+
+    pub fn kind(&self, k: char) -> Color {
+        match k {
+            'f' => self.function,
+            'm' | 'c' | 'e' => rgb(152, 118, 170),
+            's' | 'k' => self.keyword,
+            '#' => self.preproc,
+            _ => self.fg,
+        }
+    }
+
+    /// Color and italic flag of a semantic token category (CLion Darcula).
+    pub fn sem(&self, s: Sem) -> (Color, bool) {
+        match s {
+            Sem::Function => (self.function, false),
+            Sem::Macro => (rgb(144, 139, 37), false),
+            Sem::Type => (rgb(181, 182, 227), false),
+            Sem::Field => (rgb(152, 118, 170), false),
+            Sem::EnumMember | Sem::GlobalVar => (rgb(152, 118, 170), true),
+            Sem::Inactive => (self.comment, false),
         }
     }
 

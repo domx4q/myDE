@@ -51,16 +51,20 @@ pub struct StatusInfo<'a> {
     pub position: Option<(usize, usize)>,
     pub line_ending: &'a str,
     pub read_only: bool,
+    pub lsp: Option<&'a str>,
 }
 
 pub fn render_status(buf: &mut Buffer, area: Rect, info: &StatusInfo, theme: &Theme) {
     let base = Style::default().bg(theme.status_bg).fg(theme.status_fg);
     buf.set_style(area, base);
+    let lsp = info.lsp.map(|l| format!("{l}  ")).unwrap_or_default();
     let right = match info.position {
-        Some((l, c)) => {
-            format!("{l}:{c}  {}  UTF-8{} ", info.line_ending, if info.read_only { "  [schreibgeschützt]" } else { "" })
-        }
-        None => String::new(),
+        Some((l, c)) => format!(
+            "{lsp}{l}:{c}  {}  UTF-8{} ",
+            info.line_ending,
+            if info.read_only { "  [schreibgeschützt]" } else { "" }
+        ),
+        None => lsp,
     };
     let rw = right.chars().count() as u16;
     if let Some(m) = info.message {
@@ -97,10 +101,27 @@ mod tests {
             position: Some((3, 7)),
             line_ending: "LF",
             read_only: false,
+            lsp: None,
         };
         render_status(&mut buf, area, &info, &Theme::darcula());
         let line = &buffer_lines(&buf)[0];
         assert!(line.contains("Gespeichert"));
         assert!(line.contains("3:7  LF  UTF-8"));
+    }
+
+    #[test]
+    fn status_shows_lsp_label() {
+        let area = Rect::new(0, 0, 60, 1);
+        let mut buf = Buffer::empty(area);
+        let info = StatusInfo {
+            message: None,
+            error: false,
+            position: Some((1, 1)),
+            line_ending: "LF",
+            read_only: false,
+            lsp: Some("clangd"),
+        };
+        render_status(&mut buf, area, &info, &Theme::darcula());
+        assert!(buffer_lines(&buf)[0].contains("clangd  1:1  LF"));
     }
 }

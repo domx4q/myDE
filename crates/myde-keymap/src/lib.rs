@@ -56,24 +56,16 @@ impl Keymap {
         Ok(km)
     }
 
+    /// JetBrains' Linux keymap: "Default for XWin" moves the Ctrl+Alt+F-keys, which switch the
+    /// virtual console, to Ctrl+Alt+digits.
     pub fn builtin() -> Self {
-        Self::from_layers(&[DEFAULT, MYDE]).expect("built-in keymap is valid")
+        Self::from_layers(&[DEFAULT, XWIN, MYDE]).expect("built-in keymap is valid")
     }
 
     /// Built-in layers plus the user's JetBrains keymap. On error: built-in keymap and message.
     pub fn load(user_xml: Option<&str>) -> (Self, Option<String>) {
         let Some(user) = user_xml else { return (Self::builtin(), None) };
-        let layer = match parse_layer(user) {
-            Ok(l) => l,
-            Err(e) => return (Self::builtin(), Some(format!("keymap.xml: {e}"))),
-        };
-        let mut layers = vec![DEFAULT];
-        if layer.parent.as_deref() == Some("Default for XWin") {
-            layers.push(XWIN);
-        }
-        layers.push(MYDE);
-        layers.push(user);
-        match Self::from_layers(&layers) {
+        match Self::from_layers(&[DEFAULT, XWIN, MYDE, user]) {
             Ok(km) => (km, None),
             Err(e) => (Self::builtin(), Some(format!("keymap.xml: {e}"))),
         }
@@ -167,6 +159,24 @@ mod tests {
         assert!(acts(&km, "control shift Q").contains(&"Exit".into()));
         assert!(acts(&km, "control NUMBER_SIGN").contains(&"CommentByLineComment".into()));
         assert_eq!(km.label("SaveAll").as_deref(), Some("Ctrl+S"));
+    }
+
+    #[test]
+    fn linux_layer_keeps_ctrl_alt_function_keys_free() {
+        // Ctrl+Alt+F1..F12 switch the virtual console on Linux and never reach the editor.
+        for km in [
+            Keymap::builtin(),
+            Keymap::load(Some(include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../docs/reference/jetbrains-keymaps/user-windows-copy.xml"
+            ))))
+            .0,
+        ] {
+            for n in 1..=12 {
+                assert_eq!(acts(&km, &format!("control alt F{n}")), Vec::<String>::new(), "Ctrl+Alt+F{n}");
+            }
+            assert!(acts(&km, "control alt 7").contains(&"ShowUsages".into()));
+        }
     }
 
     #[test]

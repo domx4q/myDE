@@ -1,0 +1,8 @@
+[package]
+name = "myde-lsp"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+myde-core.workspace = true
+serde_json.workspace = true

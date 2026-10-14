@@ -311,6 +311,7 @@ impl App {
             }
             KeyCode::Enter => {
                 let Some(dv) = self.docs.get_mut(st.doc) else { return true };
+                dv.end_sessions();
                 match dv.doc.replace_all(&st.snapshot) {
                     Ok(()) => {
                         dv.last_edit = Some(Instant::now());

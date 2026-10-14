@@ -27,7 +27,12 @@ fn dialog(theme: &Theme) -> Style {
 fn field(buf: &mut Buffer, x: u16, y: u16, w: u16, label: &str, f: &TextField, style: Style) -> u16 {
     buf.set_stringn(x, y, label, w as usize, style);
     let lw = label.chars().count() as u16;
-    buf.set_stringn(x + lw, y, &f.text, w.saturating_sub(lw) as usize, style.add_modifier(Modifier::BOLD));
+    let text = if f.selected {
+        style.add_modifier(Modifier::BOLD | Modifier::REVERSED)
+    } else {
+        style.add_modifier(Modifier::BOLD)
+    };
+    buf.set_stringn(x + lw, y, &f.text, w.saturating_sub(lw) as usize, text);
     x + lw + (f.cursor as u16).min(w.saturating_sub(lw + 1))
 }
 
@@ -77,7 +82,7 @@ pub fn centered(area: Rect, w: u16, h: u16) -> Rect {
 }
 
 /// Draws a bordered box with title; returns the inner area.
-fn draw_box(buf: &mut Buffer, r: Rect, title: &str, theme: &Theme) -> Rect {
+pub(crate) fn draw_box(buf: &mut Buffer, r: Rect, title: &str, theme: &Theme) -> Rect {
     let style = dialog(theme);
     buf.set_style(r, style);
     if r.width < 2 || r.height < 2 {
@@ -215,5 +220,19 @@ mod tests {
         assert!(text.contains("/x/b.c"));
         assert!(text.contains("- b"));
         assert!(text.contains("+ c"));
+    }
+
+    #[test]
+    fn a_selected_field_is_shown_reversed() {
+        let area = Rect::new(0, 0, 60, 5);
+        for (field, reversed) in [(TextField::selected("total"), true), (TextField::new("total"), false)] {
+            let mut buf = Buffer::empty(area);
+            render_prompt(&mut buf, area, "Umbenennen", " Neuer Name: ", &field, &Theme::darcula());
+            let lines = buffer_lines(&buf);
+            let line = lines.iter().position(|l| l.contains("total")).unwrap();
+            let x = lines[line][..lines[line].find("total").unwrap()].chars().count() as u16;
+            let cell = &buf[(x, line as u16)];
+            assert_eq!(cell.modifier.contains(Modifier::REVERSED), reversed);
+        }
     }
 }

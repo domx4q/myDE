@@ -6,15 +6,30 @@ use myde_core::text::visual_col;
 use myde_tui::chrome::{self, StatusInfo, TabInfo};
 use myde_tui::editor;
 use myde_tui::overlays::{self, FindBar, ListDialog};
+use myde_tui::popups::{self, LookupRow, kind_char};
+use myde_tui::toolwin::{self, ProblemRow};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 
+const TEMPLATE_HINT: &str = "Vorlage: Tab nächstes Feld · Shift+Tab zurück · Esc fertig";
+const RENAME_HINT: &str = "Umbenennen: Enter übernehmen · Esc abbrechen · Shift+F6 Dialog";
+
 impl App {
     pub fn render(&mut self, f: &mut Frame) {
+        let caret_line = self.active_doc().map(|d| d.doc.rope().char_to_line(d.doc.sels().primary().head));
+        if self.signature.as_ref().is_some_and(|s| Some(s.line) != caret_line) {
+            self.signature = None;
+        }
         if self.find_is_stale() {
             self.refresh_find(false);
         }
+        let diag = self.diag_at_caret().map(|d| (d.message.clone(), d.severity == 1));
+        let hint = self.active_doc().and_then(|d| match (&d.rename, &d.template) {
+            (Some(_), _) => Some(RENAME_HINT),
+            (None, Some(_)) => Some(TEMPLATE_HINT),
+            _ => None,
+        });
         let area = f.area();
         if area.height < 3 || area.width < 10 {
             return;
@@ -32,7 +47,10 @@ impl App {
             }
             .min(body_full.height);
             let find_area = Rect::new(body_full.x, body_full.y, body_full.width, find_h);
-            let body = Rect::new(body_full.x, body_full.y + find_h, body_full.width, body_full.height - find_h);
+            let rest = Rect::new(body_full.x, body_full.y + find_h, body_full.width, body_full.height - find_h);
+            let panel_h = if self.problems.is_some() && rest.height >= 8 { (rest.height / 3).clamp(3, 12) } else { 0 };
+            let body = Rect::new(rest.x, rest.y, rest.width, rest.height - panel_h);
+            let panel = Rect::new(rest.x, body.bottom(), rest.width, panel_h);
 
             let infos: Vec<TabInfo> =
                 self.docs.iter().map(|d| TabInfo { title: d.title(), dirty: d.doc.is_dirty() }).collect();
@@ -47,7 +65,9 @@ impl App {
                     Overlay::Find(fs) => (fs.matches.as_slice(), fs.current),
                     _ => (&[][..], None),
                 };
-                let deco = editor::Deco { matches, current, brace };
+                let diags: Vec<(usize, usize, u8)> = dv.diags.iter().map(|d| (d.from, d.to, d.severity)).collect();
+                let sem = std::mem::take(&mut dv.sem);
+                let deco = editor::Deco { matches, current, brace, diags: &diags, sem: &sem };
                 self.layout.gutter = editor::gutter_width(dv.doc.rope());
                 cursor = editor::render_editor(
                     buf,
@@ -59,6 +79,7 @@ impl App {
                     &self.theme,
                     &self.settings,
                 );
+                dv.sem = sem;
                 let rope = dv.doc.rope();
                 let head = dv.doc.sels().primary().head;
                 position = Some((
@@ -73,11 +94,25 @@ impl App {
                     buf,
                     body,
                     "myDE",
-                    "Keine Datei geöffnet.\n\nStart: myde <datei.c>\nBeenden: Ctrl+Shift+Q",
+                    "Keine Datei geöffnet.\n\nStart: myde <datei.c>\nBeenden: Ctrl+F4 oder Ctrl+Shift+Q",
                     &self.theme,
                 );
             }
 
+            if let (Some(c), Some(pos), Overlay::None | Overlay::Find(_)) = (&self.completion, cursor, &self.overlay) {
+                let rows: Vec<LookupRow> = c
+                    .shown
+                    .iter()
+                    .map(|&i| &c.items[i])
+                    .map(|it| LookupRow { kind: kind_char(it.kind), label: &it.label, detail: &it.detail })
+                    .collect();
+                popups::render_lookup(buf, body, pos, &rows, c.selected, &self.theme);
+            }
+            if let (Some(s), Some(pos)) = (&self.signature, cursor)
+                && let Some(sig) = &s.sig
+            {
+                popups::render_signature(buf, body, pos, &sig.label, sig.active, &self.theme);
+            }
             if let (Overlay::Find(fs), true) = (&self.overlay, find_h > 0) {
                 let fb = FindBar {
                     query: &fs.query,
@@ -93,9 +128,42 @@ impl App {
                 cursor = Some(overlays::render_find_bar(buf, find_area, &fb, &self.theme));
             }
 
-            let (message, error) = match (&self.status, &self.hint) {
-                (Some((m, e)), _) => (Some(m.as_str()), *e),
-                (None, Some(h)) => (Some(h.as_str()), false),
+            if let Some(p) = &self.problems
+                && panel_h > 0
+            {
+                let list = self.problem_list();
+                let rope = self.active_doc().map(|d| d.doc.rope());
+                let rows: Vec<ProblemRow> = list
+                    .iter()
+                    .map(|(from, sev, msg)| {
+                        let (line, col) = rope.map_or((0, 0), |r| {
+                            let f = (*from).min(r.len_chars());
+                            let l = r.char_to_line(f);
+                            (l, f - r.line_to_char(l))
+                        });
+                        ProblemRow { severity: *sev, line: line + 1, col: col + 1, message: msg }
+                    })
+                    .collect();
+                let file = self.active_doc().map(|d| d.title()).unwrap_or_default();
+                toolwin::render_problems(
+                    buf,
+                    panel,
+                    &file,
+                    &rows,
+                    p.selected.min(rows.len().saturating_sub(1)),
+                    p.focused,
+                    &self.theme,
+                );
+                if p.focused {
+                    cursor = None;
+                }
+            }
+
+            let (message, error) = match (&self.status, &diag, &self.hint) {
+                (Some((m, e)), _, _) => (Some(m.as_str()), *e),
+                (None, Some((m, e)), _) => (Some(m.as_str()), *e),
+                (None, None, _) if hint.is_some() => (hint, false),
+                (None, None, Some(h)) => (Some(h.as_str()), false),
                 _ => (None, false),
             };
             let info = StatusInfo {
@@ -104,6 +172,7 @@ impl App {
                 position: position.map(|p| (p.0, p.1)),
                 line_ending: position.map_or("", |p| p.2),
                 read_only: position.is_some_and(|p| p.3),
+                lsp: self.lsp.label(),
             };
             chrome::render_status(buf, status, &info, &self.theme);
 
@@ -154,6 +223,22 @@ impl App {
                     };
                     overlays::render_list_dialog(buf, area, &d, &self.theme);
                     cursor = None;
+                }
+                Overlay::Doc(d) => {
+                    popups::render_doc(buf, area, &d.title, &d.lines, d.scroll, &self.theme);
+                    cursor = None;
+                }
+                Overlay::Pick(p) => {
+                    let help = match p.kind {
+                        crate::overlay::PickKind::Usages(_) => " ↑↓ wählen · Enter springen · Esc schließen",
+                        crate::overlay::PickKind::Actions(_) => " ↑↓ wählen · Enter ausführen · Esc schließen",
+                    };
+                    popups::render_pick(buf, area, &p.title, &p.rows, p.selected, help, &self.theme);
+                    cursor = None;
+                }
+                Overlay::Rename(st) => {
+                    cursor =
+                        Some(overlays::render_prompt(buf, area, "Umbenennen", " Neuer Name: ", &st.field, &self.theme));
                 }
                 Overlay::None | Overlay::Find(_) => {}
             }

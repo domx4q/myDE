@@ -2,12 +2,37 @@
 
 use myde_core::brackets;
 use myde_core::journal::Journal;
-use myde_core::lexer::Highlighter;
+use myde_core::lexer::{Highlighter, Sem};
+use myde_core::template::Session;
 use myde_core::text::last_line;
 use myde_core::{Document, Selections};
 use myde_tui::view::ViewState;
 use std::path::PathBuf;
 use std::time::Instant;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct InplaceRename {
+    pub old: String,
+    /// The name as typed so far.
+    pub name: String,
+    /// The places in this file, the primary one first; kept mapped after the session ended.
+    pub places: Vec<(usize, usize)>,
+    /// Places in other files; renamed when the rename is committed.
+    pub others: Vec<(PathBuf, Vec<myde_lsp::protocol::LspRange>)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Diag {
+    pub from: usize,
+    pub to: usize,
+    pub severity: u8,
+    pub message: String,
+    /// The diagnostic as the server published it (sent back with code action requests).
+    pub lsp: myde_lsp::serde_json::Value,
+}
+
+/// Ctrl+W ranges from the language server: document version, caret position, ranges (innermost first).
+pub type SelectionRanges = (u64, usize, Vec<(usize, usize)>);
 
 pub struct DocView {
     pub doc: Document,
@@ -20,10 +45,30 @@ pub struct DocView {
     pub conflict: bool,
     /// Journals of this session whose writing failed; removed once a new journal works.
     pub orphans: Vec<PathBuf>,
+    /// Diagnostics from the language server, sorted by `from`.
+    pub diags: Vec<Diag>,
+    /// Active live-template field session.
+    pub template: Option<Session>,
+    /// In-place rename (Shift+F6); `template` links its places in this file while it runs.
+    pub rename: Option<InplaceRename>,
+    /// Semantic token colors (sorted, non-overlapping), mapped through edits.
+    pub sem: Vec<(usize, usize, Sem)>,
+    /// Document version the tokens were computed for.
+    pub sem_version: Option<u64>,
+    /// Version and time of the outstanding request.
+    pub sem_asked: Option<(u64, Instant)>,
+    /// Selection ranges from the language server for Ctrl+W: document version, caret position, ranges.
+    pub lsp_ranges: Option<SelectionRanges>,
     brackets: Option<(u64, Vec<(usize, char)>)>,
 }
 
 impl DocView {
+    /// The whole text is about to be replaced: field and rename places would point anywhere.
+    pub fn end_sessions(&mut self) {
+        self.template = None;
+        self.rename = None;
+    }
+
     pub fn new(doc: Document) -> Self {
         Self {
             hl: Highlighter::new(doc.lang),
@@ -34,6 +79,13 @@ impl DocView {
             last_edit: None,
             conflict: false,
             orphans: Vec::new(),
+            diags: Vec::new(),
+            template: None,
+            rename: None,
+            sem: Vec::new(),
+            sem_version: None,
+            sem_asked: None,
+            lsp_ranges: None,
             brackets: None,
         }
     }

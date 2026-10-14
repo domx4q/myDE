@@ -3,13 +3,16 @@
 use crate::clipboard::Clipboard;
 use crate::config::Config;
 use crate::docview::DocView;
+use crate::lsp::Lsp;
 use crate::overlay::{HistoryState, Overlay, RecoveryState};
+use crate::templates::Templates;
 use myde_core::diff::diff_lines;
 use myde_core::journal::{self, Journal};
 use myde_core::local_history::LocalHistory;
 use myde_core::paths::{hash_path, project_root};
 use myde_core::search::Query;
-use myde_core::{Document, Settings, fileio};
+use myde_core::{Assoc, map_through};
+use myde_core::{Document, Selections, Settings, fileio};
 use myde_keymap::{KeyStroke, Keymap};
 use myde_tui::theme::Theme;
 use ratatui::layout::Rect;
@@ -44,6 +47,7 @@ pub struct App {
     pub keymap: Keymap,
     pub settings: Settings,
     pub config: Config,
+    pub templates: Templates,
     pub theme: Theme,
     pub overlay: Overlay,
     pub clipboard: Clipboard,
@@ -61,6 +65,14 @@ pub struct App {
     pub(crate) last_stamp_check: Instant,
     pub(crate) layout: Layout,
     pub(crate) mouse: Mouse,
+    pub lsp: Lsp,
+    pub completion: Option<crate::completion::CompletionState>,
+    pub signature: Option<crate::completion::SignatureState>,
+    pub problems: Option<crate::overlay::ProblemsState>,
+    /// Document versions when a server command (code action) was sent; its edits must match them.
+    pub(crate) command_versions: Option<Vec<(PathBuf, u64)>>,
+    pub(crate) back: Vec<(PathBuf, usize)>,
+    pub(crate) forward: Vec<(PathBuf, usize)>,
 }
 
 pub fn now_ms() -> u64 {
@@ -85,12 +97,14 @@ impl App {
         let (config, cfg_err) = Config::load(&opts.config_dir);
         let user_keymap = std::fs::read_to_string(opts.config_dir.join("keymap.xml")).ok();
         let (keymap, km_err) = Keymap::load(user_keymap.as_deref());
+        let (templates, tpl_err) = Templates::load(&opts.config_dir);
         let files: Vec<PathBuf> =
             opts.files.iter().map(|f| std::path::absolute(f).unwrap_or_else(|_| f.clone())).collect();
         let root = match files.first() {
             Some(f) => project_root(f),
             None => std::env::current_dir().unwrap_or_default(),
         };
+        let lsp = Lsp::new(config.lsp.command.clone(), root.clone());
         let history = LocalHistory::new(
             opts.state_dir.join("history").join(hash_path(&root)),
             config.history.max_versions,
@@ -103,6 +117,7 @@ impl App {
             keymap,
             settings: config.settings(),
             config,
+            templates,
             theme: Theme::darcula(),
             overlay: Overlay::None,
             clipboard: Clipboard::new(opts.system_clipboard),
@@ -114,6 +129,13 @@ impl App {
             status: None,
             journal_dir: opts.state_dir.join("journal"),
             history,
+            lsp,
+            completion: None,
+            signature: None,
+            problems: None,
+            command_versions: None,
+            back: Vec::new(),
+            forward: Vec::new(),
             quit: false,
             quit_armed: false,
             last_sync: now,
@@ -124,9 +146,10 @@ impl App {
         for f in files.iter().filter(|f| !f.is_dir()) {
             app.open(f);
         }
-        if let Some(e) = cfg_err.or(km_err) {
+        if let Some(e) = cfg_err.or(km_err).or(tpl_err) {
             app.set_error(e);
         }
+        app.lsp.ensure_started(&app.docs);
         app.check_recovery();
         app
     }
@@ -145,6 +168,7 @@ impl App {
                     self.set_status(format!("{}: {r}", path.display()));
                 }
                 self.docs.push(DocView::new(doc));
+                self.lsp.ensure_started(&self.docs);
                 self.activate(self.docs.len() - 1);
             }
             Err(e) => self.set_error(format!("{}: {e}", path.display())),
@@ -158,6 +182,10 @@ impl App {
         if i != self.active {
             self.save_doc(self.active);
         }
+        if i != self.active {
+            self.completion = None;
+            self.signature = None;
+        }
         self.active = i;
         let p = self.docs[i].doc.path.clone();
         self.mru.retain(|x| *x != p);
@@ -166,6 +194,7 @@ impl App {
     }
 
     pub fn close_active(&mut self) {
+        self.finish_inplace_renames();
         if self.docs.is_empty() || !self.save_doc(self.active) {
             return;
         }
@@ -175,6 +204,8 @@ impl App {
             let _ = j.discard();
         }
         self.overlay = Overlay::None;
+        self.completion = None;
+        self.signature = None;
         self.active = self.mru.first().and_then(|p| self.docs.iter().position(|d| d.doc.path == *p)).unwrap_or(0);
         if let Some(dv) = self.docs.get_mut(self.active) {
             dv.view.follow = true;
@@ -273,14 +304,45 @@ impl App {
     /// Writes pending changes to the journals and invalidates highlighting. Call after every event.
     pub fn after_event(&mut self) {
         let mut errors = Vec::new();
-        for dv in &mut self.docs {
+        let mut renamed = Vec::new();
+        for (i, dv) in self.docs.iter_mut().enumerate() {
             let log = dv.doc.drain_log();
+            // An in-place rename follows its session; once that ended (another tab, the caret left
+            // the name, a click, an edit elsewhere) it is committed below.
+            if let (Some(r), Some(s)) = (dv.rename.as_mut(), &dv.template) {
+                r.places = s.places().to_vec();
+                r.name = crate::refactor::place_text(dv.doc.rope(), r.places[0]);
+                if i != self.active {
+                    dv.template = None;
+                }
+            }
+            // `actions::edit_op` maps the session per edit; other edits (undo, reload, formatting) end it.
+            if let Some(s) = &dv.template {
+                let p = dv.doc.sels().primary();
+                if !s.contains(p.from()) || !s.contains(p.to()) {
+                    // The caret left the field: end the session and drop its extra carets.
+                    dv.template = None;
+                    dv.doc.set_sels(Selections::single(p));
+                }
+            }
+            if dv.rename.is_some() && dv.template.is_none() {
+                renamed.push(i);
+            }
             if log.is_empty() {
                 continue;
             }
             let min_from = log.iter().flatten().map(|c| c.from).min().unwrap_or(0);
             let rope = dv.doc.rope();
             dv.hl.invalidate_from(rope.char_to_line(min_from.min(rope.len_chars())));
+            for d in &mut dv.diags {
+                d.from = map_through(&log, d.from, Assoc::After);
+                d.to = map_through(&log, d.to, Assoc::Before).max(d.from);
+            }
+            for s in &mut dv.sem {
+                s.0 = map_through(&log, s.0, Assoc::After);
+                s.1 = map_through(&log, s.1, Assoc::Before).max(s.0);
+            }
+            dv.sem.retain(|s| s.1 > s.0);
             if !dv.doc.is_dirty() {
                 continue;
             }
@@ -309,9 +371,19 @@ impl App {
         if let Some(e) = errors.pop() {
             self.set_error(format!("Journal: {e}"));
         }
+        if !renamed.is_empty() {
+            for i in renamed {
+                self.commit_inplace_rename(i);
+            }
+            return self.after_event();
+        }
+        self.lsp.sync(&self.docs);
     }
 
     pub fn tick(&mut self, now: Instant) {
+        self.lsp.tick(now);
+        self.lsp.ensure_started(&self.docs);
+        self.request_semantic(now);
         let idle = Duration::from_millis(self.config.editor.autosave_idle_ms);
         for i in 0..self.docs.len() {
             let due = self.docs[i].last_edit.is_some_and(|t| now.saturating_duration_since(t) >= idle);
@@ -360,6 +432,7 @@ impl App {
             let _ = self.history.snapshot(&dv.doc.path, &dv.doc.contents(), now_ms());
         }
         dv.conflict = false;
+        dv.end_sessions();
         let result = match fileio::load(&dv.doc.path) {
             Ok(l) => {
                 dv.doc.read_only = None;
@@ -399,6 +472,7 @@ impl App {
     // ---- quitting ----
 
     pub fn request_quit(&mut self) {
+        self.finish_inplace_renames();
         // Always try to save again: an earlier failure may be fixed by now.
         if self.save_all() || self.quit_armed {
             self.quit = true;
@@ -420,6 +494,7 @@ impl App {
 
     /// Signal or lost terminal: save what we can, flush journals, exit.
     pub fn force_quit(&mut self) {
+        self.finish_inplace_renames();
         self.after_event();
         self.save_all();
         for dv in &mut self.docs {
@@ -481,6 +556,7 @@ impl App {
             self.set_error(format!("{name} konnte nicht geöffnet werden – Journal bleibt erhalten"));
             return;
         };
+        self.docs[i].end_sessions();
         if let Err(r) = self.docs[i].doc.replace_all(&item.text) {
             self.set_error(format!("Wiederherstellen nicht möglich ({}) – Journal bleibt erhalten", r.0));
             return;
