@@ -479,3 +479,15 @@ fn quit_saves_again_after_earlier_failure() {
     assert!(a.should_exit());
     assert_eq!(fs::read_to_string(proj.join("a.c")).unwrap(), text(&a));
 }
+
+#[test]
+fn close_tab_twice_quits_without_terminal_shortcuts() {
+    let (d, mut a) = file("closequit", "x");
+    ch(&mut a, 'y');
+    key(&mut a, KeyCode::F(4), M::CONTROL);
+    assert!(a.docs.is_empty());
+    assert!(!a.should_exit());
+    key(&mut a, KeyCode::F(4), M::CONTROL);
+    assert!(a.should_exit());
+    assert_eq!(fs::read_to_string(d.join("a.c")).unwrap(), "yx");
+}

@@ -370,7 +370,12 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
             true
         }
         "CloseContent" | "CloseActiveTab" => {
-            app.close_active();
+            // Closing with no tab left quits: works in every terminal, unlike Ctrl+Shift+Q.
+            if app.docs.is_empty() {
+                app.request_quit();
+            } else {
+                app.close_active();
+            }
             true
         }
         "NextTab" | "NextEditorTab" => {
