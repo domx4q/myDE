@@ -16,6 +16,7 @@ pub mod lexer;
 pub mod lines;
 pub mod local_history;
 pub mod locations;
+pub mod markdown;
 pub mod movement;
 pub mod notes;
 pub mod notes_pack;
