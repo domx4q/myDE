@@ -7,6 +7,42 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use myde_lsp::serde_json::{Value, json};
+
+/// Disables language features unless the test configured a server.
+fn no_lsp(d: &Path) {
+    let cfg = d.join("config/config.toml");
+    if !cfg.exists() {
+        fs::create_dir_all(d.join("config")).unwrap();
+        fs::write(cfg, "[lsp]\ncommand = []\n").unwrap();
+    }
+}
+
+/// Uses `examples/fake_lsp` with `script`; returns the record file path.
+fn fake_lsp(d: &Path, script: &Value) -> PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    let bin = exe.parent().unwrap().parent().unwrap().join("examples/fake_lsp");
+    let record = d.join("record.txt");
+    let mut script = script.clone();
+    script["record"] = json!(record.display().to_string());
+    fs::write(d.join("script.json"), script.to_string()).unwrap();
+    fs::create_dir_all(d.join("config")).unwrap();
+    fs::write(
+        d.join("config/config.toml"),
+        format!(
+            "[lsp]\ncommand = [{:?}, {:?}]\n",
+            bin.display().to_string(),
+            d.join("script.json").display().to_string()
+        ),
+    )
+    .unwrap();
+    record
+}
+
+fn recorded(record: &Path) -> String {
+    fs::read_to_string(record).unwrap_or_default()
+}
+
 fn tmp(name: &str) -> PathBuf {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
     let d = std::env::temp_dir().join(format!("myde-app-{name}-{}-{nanos}", std::process::id()));
@@ -15,6 +51,7 @@ fn tmp(name: &str) -> PathBuf {
 }
 
 fn app_in(dir: &Path, files: &[&str]) -> App {
+    no_lsp(dir);
     App::new(Options {
         files: files.iter().map(|f| dir.join(f)).collect(),
         state_dir: dir.join("state"),
@@ -129,6 +166,7 @@ fn quit_with_failed_save_needs_confirmation() {
     let proj = d.join("proj");
     fs::create_dir_all(&proj).unwrap();
     fs::write(proj.join("a.c"), "a").unwrap();
+    no_lsp(&d);
     let mut a = App::new(Options {
         files: vec![proj.join("a.c")],
         state_dir: d.join("state"),
@@ -157,6 +195,16 @@ fn invalid_config_is_reported() {
     let a = app_in(&d, &[]);
     assert!(a.status().unwrap().contains("config.toml"));
     assert_eq!(a.settings.tab_width, 4);
+}
+
+#[test]
+fn invalid_templates_file_is_reported() {
+    let d = tmp("tpl-invalid");
+    fs::create_dir_all(d.join("config")).unwrap();
+    fs::write(d.join("config/templates.toml"), "[[template]]\nabbr = \"x\"\ntext = \"$oops\"\n").unwrap();
+    let a = app_in(&d, &[]);
+    assert!(a.status().unwrap().contains("templates.toml"));
+    assert!(a.templates.get("main").is_some());
 }
 use myde::actions::{IMPLEMENTED, dispatch};
 use ratatui::Terminal;
@@ -379,6 +427,7 @@ fn failed_journal_makes_quit_warning_honest() {
     fs::write(proj.join("a.c"), "a").unwrap();
     fs::create_dir_all(d.join("state")).unwrap();
     fs::write(d.join("state/journal"), "not a directory").unwrap();
+    no_lsp(&d);
     let mut a = App::new(Options {
         files: vec![proj.join("a.c")],
         state_dir: d.join("state"),
@@ -462,6 +511,7 @@ fn quit_saves_again_after_earlier_failure() {
     let proj = d.join("proj");
     fs::create_dir_all(&proj).unwrap();
     fs::write(proj.join("a.c"), "a").unwrap();
+    no_lsp(&d);
     let mut a = App::new(Options {
         files: vec![proj.join("a.c")],
         state_dir: d.join("state"),
@@ -478,4 +528,1503 @@ fn quit_saves_again_after_earlier_failure() {
     a.request_quit();
     assert!(a.should_exit());
     assert_eq!(fs::read_to_string(proj.join("a.c")).unwrap(), text(&a));
+}
+
+#[test]
+fn close_tab_twice_quits_without_terminal_shortcuts() {
+    let (d, mut a) = file("closequit", "x");
+    ch(&mut a, 'y');
+    key(&mut a, KeyCode::F(4), M::CONTROL);
+    assert!(a.docs.is_empty());
+    assert!(!a.should_exit());
+    key(&mut a, KeyCode::F(4), M::CONTROL);
+    assert!(a.should_exit());
+    assert_eq!(fs::read_to_string(d.join("a.c")).unwrap(), "yx");
+}
+
+/// Processes language server messages until `cond` holds (max. 5 s).
+fn pump(a: &mut App, cond: impl Fn(&App) -> bool) -> bool {
+    for _ in 0..500 {
+        a.poll_lsp();
+        a.after_event();
+        if cond(a) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    false
+}
+
+#[test]
+fn lsp_open_and_change_are_synced() {
+    let d = tmp("lsp-sync");
+    fs::write(d.join("a.c"), "int x;").unwrap();
+    let rec = fake_lsp(&d, &json!({}));
+    let mut a = App::new(Options {
+        files: vec![d.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    assert!(pump(&mut a, |a| a.lsp.is_ready()));
+    assert!(pump(&mut a, |_| recorded(&rec).contains("textDocument/didOpen\tint x;")));
+    ch(&mut a, 'y');
+    assert!(pump(&mut a, |_| recorded(&rec).contains("textDocument/didChange\tyint x;")));
+    assert_eq!(a.lsp.label(), Some("clangd"));
+}
+
+#[test]
+fn crashed_server_restarts() {
+    let d = tmp("lsp-crash");
+    fs::write(d.join("a.c"), "int x;").unwrap();
+    let rec = fake_lsp(&d, &json!({"exit_on": "textDocument/didChange"}));
+    let mut a = App::new(Options {
+        files: vec![d.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    assert!(pump(&mut a, |a| a.lsp.is_ready()));
+    ch(&mut a, 'y');
+    assert!(pump(&mut a, |a| !a.lsp.is_ready()));
+    assert_eq!(text(&a), "yint x;", "editing continues while the server is down");
+    a.tick(Instant::now() + Duration::from_secs(31));
+    assert!(pump(&mut a, |a| a.lsp.is_ready()));
+    assert!(pump(&mut a, |_| recorded(&rec).matches("textDocument/didOpen").count() == 2));
+}
+
+#[test]
+fn missing_server_reported() {
+    let d = tmp("lsp-missing");
+    fs::write(d.join("a.c"), "int x;").unwrap();
+    fs::create_dir_all(d.join("config")).unwrap();
+    fs::write(d.join("config/config.toml"), "[lsp]\ncommand = [\"myde-no-such-server\"]\n").unwrap();
+    let a = App::new(Options {
+        files: vec![d.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    assert!(a.lsp.label().unwrap().contains("fehlt"));
+}
+
+#[test]
+fn plain_text_files_start_no_server() {
+    let d = tmp("lsp-plain");
+    fs::write(d.join("notes.md"), "x").unwrap();
+    let rec = fake_lsp(&d, &json!({}));
+    let mut a = App::new(Options {
+        files: vec![d.join("notes.md")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    pump(&mut a, |_| false);
+    assert_eq!(recorded(&rec), "");
+    assert_eq!(a.lsp.label(), None);
+}
+
+fn diag_script() -> Value {
+    json!({"diagnostics": [{"range": {"start": {"line": 0, "character": 4}, "end": {"line": 0, "character": 5}},
+                            "severity": 1, "message": "use of undeclared identifier 'x'"}]})
+}
+
+#[test]
+fn diagnostics_shown_mapped_and_navigable() {
+    let d = tmp("diag");
+    fs::write(d.join("a.c"), "int x;\nint y;").unwrap();
+    fake_lsp(&d, &diag_script());
+    let mut a = App::new(Options {
+        files: vec![d.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    assert!(pump(&mut a, |a| !a.docs[0].diags.is_empty()));
+    assert_eq!((a.docs[0].diags[0].from, a.docs[0].diags[0].to), (4, 5));
+    a.docs[0].doc.set_sels(Selections::caret(10));
+    key(&mut a, KeyCode::F(2), M::NONE);
+    assert_eq!(sel(&a), (4, 4));
+    assert!(a.status().unwrap().contains("undeclared"));
+    a.handle_event(Event::Key(KeyEvent::new(KeyCode::Home, M::NONE)));
+    a.handle_event(Event::Key(KeyEvent::new(KeyCode::Char('z'), M::NONE)));
+    a.after_event();
+    assert_eq!((a.docs[0].diags[0].from, a.docs[0].diags[0].to), (5, 6), "shifted with the edit");
+}
+
+#[test]
+fn diagnostic_after_umlaut_is_placed_correctly() {
+    let d = tmp("diag-umlaut");
+    fs::write(d.join("a.c"), "/*ä*/x;").unwrap();
+    fake_lsp(
+        &d,
+        &json!({"diagnostics": [{"range": {"start": {"line": 0, "character": 5}, "end": {"line": 0, "character": 6}}, "severity": 1, "message": "m"}]}),
+    );
+    let mut a = App::new(Options {
+        files: vec![d.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    assert!(pump(&mut a, |a| !a.docs[0].diags.is_empty()));
+    let dg = &a.docs[0].diags[0];
+    assert_eq!(a.docs[0].doc.rope().slice(dg.from..dg.to).to_string(), "x");
+}
+
+#[test]
+fn diagnostic_message_in_status_bar() {
+    let d = tmp("diag-status");
+    fs::write(d.join("a.c"), "int x;").unwrap();
+    fake_lsp(&d, &diag_script());
+    let mut a = App::new(Options {
+        files: vec![d.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    assert!(pump(&mut a, |a| !a.docs[0].diags.is_empty()));
+    a.docs[0].doc.set_sels(Selections::caret(4));
+    let mut term = Terminal::new(TestBackend::new(70, 4)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    assert!(myde_tui::buffer_lines(term.backend().buffer())[3].contains("use of undeclared identifier"));
+}
+
+fn completion_script() -> Value {
+    json!({
+        "textDocument/completion": {"isIncomplete": false, "items": [
+            {"label": "printf(const char *restrict format, ...)", "filterText": "printf", "insertText": "printf($0)",
+             "insertTextFormat": 2, "kind": 3, "detail": "int", "sortText": "1"},
+            {"label": "print_point", "filterText": "print_point", "insertText": "print_point", "kind": 3, "detail": "void", "sortText": "2"},
+            {"label": "x", "filterText": "x", "insertText": "x", "kind": 5, "detail": "int", "sortText": "3"}]}
+    })
+}
+
+/// App on `d/a.c` (already written) with the fake server; caret at the end.
+fn lsp_app_at(d: &Path, script: Value) -> (PathBuf, App) {
+    let rec = fake_lsp(d, &script);
+    let mut a = App::new(Options {
+        files: vec![d.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    assert!(pump(&mut a, |a| a.lsp.is_ready()));
+    let end = a.docs[0].doc.rope().len_chars();
+    a.docs[0].doc.set_sels(Selections::caret(end));
+    (rec, a)
+}
+
+fn lsp_app(name: &str, content: &str, script: Value) -> (PathBuf, PathBuf, App) {
+    let d = tmp(name);
+    fs::write(d.join("a.c"), content).unwrap();
+    let (rec, a) = lsp_app_at(&d, script);
+    (d, rec, a)
+}
+
+fn shown(a: &App) -> Vec<String> {
+    a.completion.as_ref().map_or_else(Vec::new, |c| c.shown.iter().map(|&i| c.items[i].label.clone()).collect())
+}
+
+#[test]
+fn typing_opens_filtered_popup_and_enter_accepts() {
+    let (_, _, mut a) = lsp_app("compl", "", completion_script());
+    typ(&mut a, "pr");
+    assert!(pump(&mut a, |a| a.completion.as_ref().is_some_and(|c| c.waiting.is_none())));
+    assert_eq!(shown(&a), vec!["printf(const char *restrict format, ...)", "print_point", "prog"]);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), "print_point");
+    assert!(a.completion.is_none());
+}
+
+#[test]
+fn function_snippet_inserts_call_with_caret_inside() {
+    let (_, _, mut a) = lsp_app("compl-fn", "", completion_script());
+    typ(&mut a, "prin");
+    assert!(pump(&mut a, |a| !shown(a).is_empty()));
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), "printf()");
+    assert_eq!(sel(&a), (7, 7));
+}
+
+#[test]
+fn tab_replaces_rest_of_identifier() {
+    let (_, _, mut a) = lsp_app("compl-tab", "fooo", completion_script());
+    a.docs[0].doc.set_sels(Selections::caret(0));
+    typ(&mut a, "x");
+    assert!(pump(&mut a, |a| shown(a) == vec!["x"]));
+    key(&mut a, KeyCode::Tab, M::NONE);
+    assert_eq!(text(&a), "x");
+}
+
+#[test]
+fn enter_accepts_only_when_popup_open() {
+    let (_, _, mut a) = lsp_app("compl-enter", "", completion_script());
+    typ(&mut a, "zz");
+    assert!(pump(&mut a, |a| a.completion.is_none()), "no match closes the popup");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), "zz\n", "no matching items: Enter inserts a newline");
+}
+
+#[test]
+fn typing_space_and_esc_close_popup() {
+    let (_, _, mut a) = lsp_app("compl-close", "", completion_script());
+    typ(&mut a, "pr");
+    assert!(pump(&mut a, |a| !shown(a).is_empty()));
+    ch(&mut a, ' ');
+    assert!(a.completion.is_none());
+    typ(&mut a, "pr");
+    assert!(pump(&mut a, |a| !shown(a).is_empty()));
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(a.completion.is_none());
+    assert_eq!(text(&a), "pr pr");
+}
+
+#[test]
+fn member_access_triggers_completion_but_comments_do_not() {
+    let (_, rec, mut a) = lsp_app("compl-trigger", "", completion_script());
+    typ(&mut a, "// pr");
+    pump(&mut a, |_| false);
+    assert!(!recorded(&rec).contains("textDocument/completion"));
+    key(&mut a, KeyCode::Enter, M::NONE);
+    typ(&mut a, "p.");
+    assert!(pump(&mut a, |_| recorded(&rec).contains("textDocument/completion")));
+}
+
+#[test]
+fn late_completion_uses_current_prefix() {
+    let (_, _, mut a) = lsp_app("compl-late", "", completion_script());
+    a.handle_event(Event::Key(KeyEvent::new(KeyCode::Char('p'), M::NONE)));
+    a.handle_event(Event::Key(KeyEvent::new(KeyCode::Char('r'), M::NONE)));
+    a.handle_event(Event::Key(KeyEvent::new(KeyCode::Char('i'), M::NONE)));
+    a.handle_event(Event::Key(KeyEvent::new(KeyCode::Char('n'), M::NONE)));
+    a.handle_event(Event::Key(KeyEvent::new(KeyCode::Char('t'), M::NONE)));
+    a.handle_event(Event::Key(KeyEvent::new(KeyCode::Char('_'), M::NONE)));
+    assert!(pump(&mut a, |a| a.completion.as_ref().is_some_and(|c| c.waiting.is_none())));
+    assert_eq!(shown(&a), vec!["print_point"]);
+}
+
+#[test]
+fn ctrl_space_without_server_says_so() {
+    let (_, mut a) = file("compl-off", "x");
+    a.docs[0].doc.set_sels(Selections::caret(1));
+    key(&mut a, KeyCode::Char(' '), M::CONTROL);
+    assert!(a.status().unwrap().contains("clangd"));
+}
+
+fn sig_script() -> Value {
+    json!({"textDocument/signatureHelp": {"activeParameter": 0, "signatures": [
+        {"label": "add(int a, int b) -> int", "parameters": [{"label": [4, 9]}, {"label": [11, 16]}]}]}})
+}
+
+#[test]
+fn parameter_info_opens_on_paren_and_closes_on_close_paren() {
+    let (_, _, mut a) = lsp_app("sig", "", sig_script());
+    typ(&mut a, "add(");
+    assert!(pump(&mut a, |a| a.signature.as_ref().is_some_and(|s| s.sig.is_some())));
+    assert_eq!(a.signature.as_ref().unwrap().sig.as_ref().unwrap().label, "add(int a, int b) -> int");
+    ch(&mut a, ')');
+    assert!(a.signature.is_none());
+}
+
+#[test]
+fn ctrl_p_shows_parameter_info() {
+    let (_, _, mut a) = lsp_app("sig-ctrlp", "add(1, 2)", sig_script());
+    a.docs[0].doc.set_sels(Selections::caret(5));
+    key(&mut a, KeyCode::Char('p'), M::CONTROL);
+    assert!(pump(&mut a, |a| a.signature.as_ref().is_some_and(|s| s.sig.is_some())));
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(a.signature.is_none());
+}
+
+#[test]
+fn quick_doc_shows_hover_and_scrolls() {
+    let hover = json!({"textDocument/hover": {"contents": {"kind": "plaintext", "value": "function add\n\n→ int\n\nParameters:\n- int a\n- int b"}}});
+    let (_, _, mut a) = lsp_app("doc", "add(1, 2);", hover);
+    a.docs[0].doc.set_sels(Selections::caret(1));
+    key(&mut a, KeyCode::Char('q'), M::CONTROL);
+    assert!(pump(&mut a, |a| matches!(a.overlay, Overlay::Doc(_))));
+    let Overlay::Doc(d) = &a.overlay else { unreachable!() };
+    assert_eq!(d.title, "add");
+    assert_eq!(d.lines[0], "function add");
+    key(&mut a, KeyCode::Down, M::NONE);
+    let Overlay::Doc(d) = &a.overlay else { panic!("still open") };
+    assert_eq!(d.scroll, 1);
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(matches!(a.overlay, Overlay::None));
+}
+
+#[test]
+fn quick_doc_without_server_uses_man() {
+    if std::process::Command::new("man").arg("-w").arg("3").arg("printf").output().map_or(true, |o| !o.status.success())
+    {
+        return;
+    }
+    let (_, mut a) = file("doc-man", "printf");
+    a.docs[0].doc.set_sels(Selections::caret(2));
+    key(&mut a, KeyCode::Char('q'), M::CONTROL);
+    let Overlay::Doc(d) = &a.overlay else { panic!("man page expected") };
+    assert!(d.lines.iter().any(|l| l.contains("man 3 printf")));
+}
+
+#[test]
+fn goto_declaration_and_back_forward() {
+    let d = tmp("goto");
+    fs::write(d.join("a.c"), "int main(void) {\n    helper();\n}\n").unwrap();
+    fs::write(d.join("b.c"), "\nvoid helper(void) {}\n").unwrap();
+    let target = myde_lsp::protocol::path_to_uri(&d.join("b.c"));
+    let script = json!({"textDocument/definition": [{"uri": target, "range": {"start": {"line": 1, "character": 5}, "end": {"line": 1, "character": 11}}}]});
+    fake_lsp(&d, &script);
+    let mut a = App::new(Options {
+        files: vec![d.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    assert!(pump(&mut a, |a| a.lsp.is_ready()));
+    a.docs[0].doc.set_sels(Selections::caret(22));
+    key(&mut a, KeyCode::Char('b'), M::CONTROL);
+    assert!(pump(&mut a, |a| a.docs.len() == 2 && a.active == 1));
+    assert_eq!(sel(&a), (6, 6));
+    key(&mut a, KeyCode::Left, M::CONTROL | M::ALT);
+    assert_eq!((a.active, sel(&a)), (0, (22, 22)));
+    key(&mut a, KeyCode::Right, M::CONTROL | M::ALT);
+    assert_eq!((a.active, sel(&a)), (1, (6, 6)));
+}
+
+#[test]
+fn ctrl_click_goes_to_declaration() {
+    let d = tmp("ctrlclick");
+    fs::write(d.join("a.c"), "int x;\nint y = x;\n").unwrap();
+    let uri = myde_lsp::protocol::path_to_uri(&d.join("a.c"));
+    fake_lsp(
+        &d,
+        &json!({"textDocument/definition": {"uri": uri, "range": {"start": {"line": 0, "character": 4}, "end": {"line": 0, "character": 5}}}}),
+    );
+    let mut a = App::new(Options {
+        files: vec![d.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    assert!(pump(&mut a, |a| a.lsp.is_ready()));
+    let mut term = Terminal::new(TestBackend::new(40, 6)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    a.handle_event(Event::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 11,
+        row: 2,
+        modifiers: M::CONTROL,
+    }));
+    assert!(pump(&mut a, |a| sel(a) == (4, 4)));
+}
+
+/// A stand-in for clang-format that records its arguments and input and prints `xml`.
+fn fake_format(d: &Path, xml: &str) -> String {
+    let exe = d.join("clang-format");
+    fs::write(d.join("fmt-out.xml"), xml).unwrap();
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{0}/fmt-args.txt'\ncat > '{0}/fmt-stdin.txt'\ncat '{0}/fmt-out.xml'\n",
+        d.display()
+    );
+    fs::write(&exe, script).unwrap();
+    fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
+    format!("[format]\ncommand = [{:?}]\n", exe.display().to_string())
+}
+
+/// An app on `a.c` with a silent language server and `format_toml` appended to the config.
+fn format_app(name: &str, content: &str, format_toml: &str) -> (PathBuf, App) {
+    let d = tmp(name);
+    fs::write(d.join("a.c"), content).unwrap();
+    fake_lsp(&d, &json!({}));
+    let mut cfg = fs::read_to_string(d.join("config/config.toml")).unwrap();
+    cfg.push_str(format_toml);
+    fs::write(d.join("config/config.toml"), cfg).unwrap();
+    let a = App::new(Options {
+        files: vec![d.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    (d, a)
+}
+
+fn xml(repls: &[(usize, usize, &str)]) -> String {
+    let body: String =
+        repls.iter().map(|(o, l, t)| format!("<replacement offset='{o}' length='{l}'>{t}</replacement>\n")).collect();
+    format!(
+        "<?xml version='1.0'?>\n<replacements xml:space='preserve' incomplete_format='false'>\n{body}</replacements>\n"
+    )
+}
+
+#[test]
+fn reformat_runs_clang_format_with_the_configured_indent_as_one_undo_step() {
+    let d = tmp("fmt-dir");
+    let fmt = fake_format(&d, &xml(&[(3, 2, " "), (6, 1, " = ")]));
+    let (d, mut a) = format_app("fmt", "int  x=1;", &format!("[editor]\nindent_size = 3\n{fmt}"));
+    key(&mut a, KeyCode::Char('l'), M::CONTROL | M::ALT);
+    assert_eq!(text(&a), "int x = 1;");
+    let fd = fmt.split('"').nth(1).map(|p| Path::new(p).parent().unwrap().to_path_buf()).unwrap();
+    let args = fs::read_to_string(fd.join("fmt-args.txt")).unwrap();
+    assert!(args.lines().any(|l| l == format!("--assume-filename={}", d.join("a.c").display())), "{args}");
+    assert!(args.lines().any(|l| l.starts_with("--style={BasedOnStyle: LLVM, IndentWidth: 3,")), "{args}");
+    assert!(args.lines().any(|l| l == "--output-replacements-xml"), "{args}");
+    assert_eq!(fs::read_to_string(fd.join("fmt-stdin.txt")).unwrap(), "int  x=1;");
+    ctrl(&mut a, 'z');
+    assert_eq!(text(&a), "int  x=1;");
+}
+
+#[test]
+fn reformat_selection_passes_byte_offsets() {
+    let d = tmp("fmt-sel-dir");
+    let fmt = fake_format(&d, &xml(&[(12, 2, " ")]));
+    let (_, mut a) = format_app("fmt-sel", "/* \u{e4} */ int  x=1;", &fmt);
+    a.docs[0].doc.set_sels(Selections::single(myde_core::Selection::new(8, 17)));
+    key(&mut a, KeyCode::Char('l'), M::CONTROL | M::ALT);
+    assert_eq!(text(&a), "/* \u{e4} */ int x=1;");
+    let args = fs::read_to_string(d.join("fmt-args.txt")).unwrap();
+    assert!(args.lines().any(|l| l == "--offset=9") && args.lines().any(|l| l == "--length=9"), "{args}");
+}
+
+#[test]
+fn missing_clang_format_says_how_to_install_it() {
+    let (_, mut a) = format_app("fmt-missing", "int  x=1;", "[format]\ncommand = [\"/nonexistent/clang-format\"]\n");
+    key(&mut a, KeyCode::Char('l'), M::CONTROL | M::ALT);
+    assert_eq!(text(&a), "int  x=1;");
+    assert!(a.status().unwrap().contains("apt install clang-format"), "{:?}", a.status());
+}
+
+#[test]
+fn clang_format_errors_are_shown_and_change_nothing() {
+    let d = tmp("fmt-err-dir");
+    let exe = d.join("clang-format");
+    fs::write(&exe, "#!/bin/sh\ncat >/dev/null\necho 'Invalid value for -style' >&2\nexit 1\n").unwrap();
+    fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
+    let (_, mut a) =
+        format_app("fmt-err", "int  x=1;", &format!("[format]\ncommand = [{:?}]\n", exe.display().to_string()));
+    key(&mut a, KeyCode::Char('l'), M::CONTROL | M::ALT);
+    assert_eq!(text(&a), "int  x=1;");
+    assert!(a.status().unwrap().contains("Invalid value for -style"), "{:?}", a.status());
+}
+
+#[test]
+fn real_clang_format_indents_with_four_spaces() {
+    if !std::process::Command::new("clang-format").arg("--version").output().is_ok_and(|o| o.status.success()) {
+        eprintln!("clang-format missing, skipped");
+        return;
+    }
+    let (_, mut a) = format_app("fmt-real", "int main(void){\nif(1){return 0;}\n}\n", "");
+    key(&mut a, KeyCode::Char('l'), M::CONTROL | M::ALT);
+    assert_eq!(text(&a), "int main(void) {\n    if (1) {\n        return 0;\n    }\n}\n");
+}
+fn clangd_available() -> bool {
+    std::process::Command::new("clangd").arg("--version").output().is_ok_and(|o| o.status.success())
+}
+
+#[test]
+fn real_clangd_completes_members_and_reports_errors() {
+    if !clangd_available() {
+        eprintln!("clangd fehlt – Test übersprungen");
+        return;
+    }
+    let d = tmp("real-clangd");
+    fs::write(
+        d.join("main.c"),
+        "struct point { int x; int y; };\nint main(void) {\n    struct point p;\n    \n    return undefined_var;\n}\n",
+    )
+    .unwrap();
+    let mut a = App::new(Options {
+        files: vec![d.join("main.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    let ready = |a: &App| a.lsp.is_ready() && a.docs[0].diags.iter().any(|g| g.message.contains("undefined_var"));
+    for _ in 0..30 {
+        if pump(&mut a, ready) {
+            break;
+        }
+    }
+    assert!(ready(&a), "clangd liefert Diagnosen");
+    let line3 = a.docs[0].doc.rope().line_to_char(3) + 4;
+    a.docs[0].doc.set_sels(Selections::caret(line3));
+    typ(&mut a, "p.");
+    let mut ok = false;
+    for _ in 0..30 {
+        if pump(&mut a, |a| shown(a).contains(&"x".to_string())) {
+            ok = true;
+            break;
+        }
+    }
+    assert!(ok, "Member-Completion: {:?}", shown(&a));
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(text(&a).contains("    p.x\n"));
+}
+
+// ---- M2a review findings ----
+
+#[test]
+fn click_and_paste_close_completion_so_enter_cannot_delete_text() {
+    let (_, _, mut a) = lsp_app("compl-click", "\nint keep_me = 1;", completion_script());
+    a.docs[0].doc.set_sels(Selections::caret(0));
+    typ(&mut a, "pr");
+    assert!(pump(&mut a, |a| !shown(a).is_empty()));
+    let mut term = Terminal::new(TestBackend::new(40, 6)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    a.handle_event(Event::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 20,
+        row: 2,
+        modifiers: M::NONE,
+    }));
+    assert!(a.completion.is_none());
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(text(&a).contains("int keep_me = 1;"), "got {:?}", text(&a));
+
+    typ(&mut a, "pr");
+    assert!(pump(&mut a, |a| !shown(a).is_empty()));
+    a.handle_event(Event::Paste("intf(\"x\");\nint important = 42;".into()));
+    a.after_event();
+    assert!(a.completion.is_none());
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(text(&a).contains("int important = 42;"));
+}
+
+#[test]
+fn accepting_a_stale_popup_does_nothing() {
+    let (_, _, mut a) = lsp_app("compl-stale", "\nkeep", completion_script());
+    a.docs[0].doc.set_sels(Selections::caret(0));
+    typ(&mut a, "pr");
+    assert!(pump(&mut a, |a| !shown(a).is_empty()));
+    a.docs[0].doc.set_sels(Selections::caret(7));
+    assert!(!a.accept_completion(false));
+    assert_eq!(text(&a), "pr\nkeep");
+}
+
+#[test]
+fn include_completion_triggers_and_filters_paths() {
+    let script = json!({"textDocument/completion": {"isIncomplete": false, "items": [
+        {"label": "stdio.h>", "filterText": "stdio.h", "insertText": "stdio.h>", "kind": 17},
+        {"label": "sys/", "filterText": "sys/", "insertText": "sys/", "kind": 19}]}});
+    let (_, rec, mut a) = lsp_app("compl-include", "", script);
+    typ(&mut a, "#include <");
+    assert!(pump(&mut a, |_| recorded(&rec).contains("textDocument/completion")));
+    typ(&mut a, "st");
+    assert!(pump(&mut a, |a| shown(a) == vec!["stdio.h>"]));
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), "#include <stdio.h>");
+}
+
+#[test]
+fn late_hover_never_replaces_a_dialog_or_steals_keys() {
+    let hover = json!({"textDocument/hover": {"contents": {"kind": "plaintext", "value": "function add"}}});
+    let (_, _, mut a) = lsp_app("hover-late", "add(1, 2);", hover);
+    a.docs[0].doc.set_sels(Selections::caret(1));
+    a.handle_event(Event::Key(KeyEvent::new(KeyCode::Char('q'), M::CONTROL)));
+    a.handle_event(Event::Key(KeyEvent::new(KeyCode::Char('x'), M::NONE)));
+    pump(&mut a, |_| false);
+    assert!(matches!(a.overlay, Overlay::None), "answer for an old caret position is dropped");
+
+    a.docs[0].doc.set_sels(Selections::caret(1));
+    a.handle_event(Event::Key(KeyEvent::new(KeyCode::Char('q'), M::CONTROL)));
+    a.overlay = Overlay::Message("wichtig".into());
+    pump(&mut a, |_| false);
+    assert!(matches!(a.overlay, Overlay::Message(_)), "an open dialog stays");
+}
+
+// ---- live templates ----
+
+fn ranges(a: &App) -> Vec<(usize, usize)> {
+    a.docs[a.active].doc.sels().ranges().iter().map(|s| (s.from(), s.to())).collect()
+}
+
+#[test]
+fn tab_expands_template_with_linked_fields() {
+    let (_, mut a) = file("tpl-fori", "");
+    typ(&mut a, "fori");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    assert_eq!(text(&a), "for (int i = 0; i < n; i++) {\n    \n}");
+    assert_eq!(ranges(&a), vec![(9, 10), (16, 17), (23, 24)]);
+    typ(&mut a, "k");
+    assert_eq!(text(&a), "for (int k = 0; k < n; k++) {\n    \n}");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    assert_eq!(sel(&a), (20, 21));
+    typ(&mut a, "len");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), "for (int k = 0; k < len; k++) {\n    \n}");
+    assert_eq!(ranges(&a), vec![(36, 36)], "after the last field the caret is at $END$");
+    assert!(a.docs[0].template.is_none());
+}
+
+#[test]
+fn shift_tab_goes_back_to_the_previous_field() {
+    let (_, mut a) = file("tpl-back", "");
+    typ(&mut a, "pf");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    assert_eq!(text(&a), "printf(\"%d\\n\", value);");
+    assert_eq!(sel(&a), (8, 12));
+    key(&mut a, KeyCode::Tab, M::NONE);
+    assert_eq!(sel(&a), (15, 20));
+    key(&mut a, KeyCode::BackTab, M::SHIFT);
+    assert_eq!(sel(&a), (8, 12));
+    assert_eq!(text(&a), "printf(\"%d\\n\", value);", "Shift+Tab must not unindent");
+}
+
+#[test]
+fn template_keeps_indentation() {
+    let (_, mut a) = file("tpl-indent", "int main(void) {\n    \n}");
+    a.docs[0].doc.set_sels(Selections::caret(21));
+    typ(&mut a, "if");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    assert_eq!(text(&a), "int main(void) {\n    if (condition) {\n        \n    }\n}");
+    assert_eq!(sel(&a), (25, 34));
+}
+
+#[test]
+fn undo_ends_session_and_restores_abbreviation() {
+    let (_, mut a) = file("tpl-undo", "int main(void) {\n    \n}");
+    a.docs[0].doc.set_sels(Selections::caret(21));
+    typ(&mut a, "if");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    ctrl(&mut a, 'z');
+    assert_eq!(text(&a), "int main(void) {\n    if\n}", "expansion is one undo step");
+    assert!(a.docs[0].template.is_none());
+}
+
+#[test]
+fn first_key_replaces_field_value_and_brackets_still_pair() {
+    let (_, mut a) = file("tpl-replace", "");
+    typ(&mut a, "while");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    assert_eq!(sel(&a), (7, 16));
+    ch(&mut a, '(');
+    assert_eq!(text(&a), "while (()) {\n    \n}", "no wrapping of the selected start value");
+    ctrl(&mut a, 'z');
+    assert_eq!(text(&a), "while (condition) {\n    \n}", "replacing the value is one undo step");
+}
+
+#[test]
+fn esc_and_leaving_the_field_end_the_session() {
+    let (_, mut a) = file("tpl-esc", "");
+    typ(&mut a, "pf");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(a.docs[0].template.is_none());
+    assert_eq!(sel(&a), (12, 12));
+
+    let (_, mut b) = file("tpl-leave", "");
+    typ(&mut b, "fori");
+    key(&mut b, KeyCode::Tab, M::NONE);
+    key(&mut b, KeyCode::Down, M::NONE);
+    assert!(b.docs[0].template.is_none());
+    assert_eq!(b.docs[0].doc.sels().len(), 1, "field carets are dropped");
+}
+
+#[test]
+fn mouse_click_ends_session() {
+    let (_, mut a) = file("tpl-click", "");
+    typ(&mut a, "fori");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    a.handle_event(Event::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 5,
+        row: 2,
+        modifiers: M::NONE,
+    }));
+    a.after_event();
+    assert!(a.docs[0].template.is_none());
+}
+
+#[test]
+fn tab_without_template_still_indents() {
+    let (_, mut a) = file("tpl-none", "");
+    typ(&mut a, "foo");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    assert_eq!(text(&a), "foo ", "Tab indents to the next tab stop");
+
+    let (_, mut b) = file("tpl-comment", "// fori");
+    b.docs[0].doc.set_sels(Selections::caret(7));
+    key(&mut b, KeyCode::Tab, M::NONE);
+    assert!(!text(&b).contains("for ("), "no templates in comments: {:?}", text(&b));
+
+    let d = tmp("tpl-plain");
+    fs::write(d.join("notes.txt"), "fori").unwrap();
+    let mut c = app_in(&d, &["notes.txt"]);
+    c.docs[0].doc.set_sels(Selections::caret(4));
+    key(&mut c, KeyCode::Tab, M::NONE);
+    assert!(!text(&c).contains("for ("), "templates are for C files only");
+}
+
+#[test]
+fn read_only_file_gets_no_template_session() {
+    let (_, mut a) = file("tpl-ro", "fori\0");
+    a.docs[0].doc.set_sels(Selections::caret(4));
+    key(&mut a, KeyCode::Tab, M::NONE);
+    assert_eq!(text(&a), "fori\0");
+    assert!(a.docs[0].template.is_none());
+    assert!(a.status().unwrap().contains("Schreibgeschützt"));
+}
+
+#[test]
+fn typing_shows_templates_without_server_and_enter_expands() {
+    let (_, mut a) = file("tpl-popup", "");
+    typ(&mut a, "mai");
+    assert_eq!(shown(&a), vec!["main", "maina"]);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), "int main(void) {\n    \n    return 0;\n}");
+    assert_eq!(sel(&a), (21, 21));
+}
+
+#[test]
+fn templates_join_clangd_items_but_not_member_access() {
+    let (_, _, mut a) = lsp_app("tpl-merge", "", completion_script());
+    typ(&mut a, "pr");
+    assert!(pump(&mut a, |a| a.completion.as_ref().is_some_and(|c| c.waiting.is_none())));
+    assert_eq!(shown(&a), vec!["printf(const char *restrict format, ...)", "print_point", "prog"]);
+    key(&mut a, KeyCode::Esc, M::NONE);
+    typ(&mut a, " p.");
+    assert!(pump(&mut a, |a| a.completion.as_ref().is_some_and(|c| c.waiting.is_none())));
+    assert!(!shown(&a).is_empty());
+    assert!(!shown(&a).iter().any(|s| s == "prog" || s == "main"), "{:?}", shown(&a));
+}
+
+#[test]
+fn ctrl_j_lists_templates_and_filters() {
+    let (_, mut a) = file("tpl-ctrlj", "");
+    ctrl(&mut a, 'j');
+    assert_eq!(shown(&a).len(), 19);
+    typ(&mut a, "wh");
+    assert_eq!(shown(&a), vec!["while"]);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), "while (condition) {\n    \n}");
+    assert_eq!(sel(&a), (7, 16));
+}
+
+#[test]
+fn no_template_popup_in_comments_or_plain_text() {
+    let (_, mut a) = file("tpl-nocomment", "// ");
+    a.docs[0].doc.set_sels(Selections::caret(3));
+    typ(&mut a, "ma");
+    assert!(a.completion.is_none());
+
+    let d = tmp("tpl-noplain");
+    let mut b = app_in(&d, &["notes.txt"]);
+    typ(&mut b, "ma");
+    assert!(b.completion.is_none());
+}
+
+#[test]
+fn template_session_hint_in_status_bar() {
+    let (_, mut a) = file("tpl-hint", "");
+    typ(&mut a, "fori");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    let mut term = Terminal::new(TestBackend::new(70, 6)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    let lines = myde_tui::buffer_lines(term.backend().buffer());
+    assert!(lines[5].contains("Tab nächstes Feld"), "{:?}", lines[5]);
+}
+
+// ---- live templates review findings ----
+
+#[test]
+fn field_values_that_start_like_a_template_stay_plain_text() {
+    let (_, mut a) = file("tpl-c1-pf", "");
+    typ(&mut a, "pf");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    key(&mut a, KeyCode::Tab, M::NONE);
+    typ(&mut a, "i");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    assert_eq!(text(&a), "printf(\"%d\\n\", i);");
+    assert_eq!(sel(&a), (18, 18));
+
+    let (_, mut b) = file("tpl-c1-m", "");
+    typ(&mut b, "fori");
+    key(&mut b, KeyCode::Tab, M::NONE);
+    key(&mut b, KeyCode::Tab, M::NONE);
+    typ(&mut b, "m");
+    key(&mut b, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&b), "for (int i = 0; i < m; i++) {\n    \n}");
+
+    let (_, mut c) = file("tpl-c1-f", "");
+    typ(&mut c, "fori");
+    key(&mut c, KeyCode::Tab, M::NONE);
+    typ(&mut c, "f");
+    key(&mut c, KeyCode::Tab, M::NONE);
+    assert_eq!(text(&c), "for (int f = 0; f < n; f++) {\n    \n}");
+    assert_eq!(sel(&c), (20, 21));
+}
+
+#[test]
+fn tab_in_a_field_never_expands_a_nested_template() {
+    let (_, mut a) = file("tpl-i1", "");
+    typ(&mut a, "pf");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    key(&mut a, KeyCode::Tab, M::NONE);
+    typ(&mut a, "inc");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    assert_eq!(text(&a), "printf(\"%d\\n\", inc);");
+    assert!(a.docs[0].template.is_none());
+}
+
+#[test]
+fn tab_takes_the_entry_chosen_with_arrow_keys() {
+    let (_, mut a) = file("tpl-i2", "");
+    typ(&mut a, "if");
+    assert_eq!(shown(&a), vec!["if", "ife"]);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Tab, M::NONE);
+    assert_eq!(text(&a), "if (condition) {\n    \n} else {\n    \n}");
+}
+
+#[test]
+fn accepting_completion_in_a_linked_field_updates_every_occurrence() {
+    let (_, _, mut a) = lsp_app("tpl-i3", "", completion_script());
+    typ(&mut a, "fori");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    assert_eq!(text(&a), "for (int i = 0; i < n; i++) {\n    \n}");
+    typ(&mut a, "print_p");
+    assert!(pump(&mut a, |a| shown(a) == vec!["print_point"]));
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), "for (int print_point = 0; print_point < n; print_point++) {\n    \n}");
+    assert!(a.docs[0].template.is_some());
+}
+
+#[test]
+fn deleting_past_the_field_edge_ends_the_session_first() {
+    let (_, mut a) = file("tpl-i4", "");
+    typ(&mut a, "fori");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    for _ in 0..3 {
+        key(&mut a, KeyCode::Backspace, M::NONE);
+    }
+    assert_eq!(text(&a), "for (in = 0;  < n; ++) {\n    \n}");
+    assert!(a.docs[0].template.is_none());
+    assert_eq!(a.docs[0].doc.sels().len(), 1);
+}
+
+// ---- M2b-2: refactoring ----
+
+use myde_lsp::protocol::{FileEdits, path_to_uri};
+
+fn lsp_range(l: u32, a: u32, b: u32) -> Value {
+    json!({"start": {"line": l, "character": a}, "end": {"line": l, "character": b}})
+}
+
+/// `total` → `sum` in a.c (line 0 col 4, line 1 col 21) and b.c (line 0 col 21).
+fn rename_edits(d: &Path) -> Vec<FileEdits> {
+    vec![
+        (d.join("a.c"), vec![(((0, 4), (0, 9)), "sum".into()), (((1, 21), (1, 26)), "sum".into())]),
+        (d.join("b.c"), vec![(((0, 21), (0, 26)), "sum".into())]),
+    ]
+}
+
+const A_C: &str = "int total = 1;\nint f(void) { return total; }\n";
+const B_C: &str = "int g(void) { return total; }\n";
+
+#[test]
+fn workspace_edit_changes_open_and_closed_files_with_one_undo_each() {
+    let d = tmp("wsedit");
+    fs::write(d.join("a.c"), A_C).unwrap();
+    fs::write(d.join("b.c"), B_C).unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    a.docs[0].doc.set_sels(Selections::caret(6));
+    assert_eq!(a.apply_workspace_edit(&rename_edits(&d)), Ok(3));
+    assert_eq!(a.docs.len(), 2, "b.c was opened as a tab");
+    assert_eq!(a.active_doc().unwrap().doc.path, d.join("a.c"), "the user stays in a.c");
+    assert_eq!(text(&a), "int sum = 1;\nint f(void) { return sum; }\n");
+    assert_eq!(sel(&a), (4, 4), "caret inside the renamed word moves to its start");
+    let b = a.docs.iter().position(|x| x.doc.path == d.join("b.c")).unwrap();
+    assert_eq!(a.docs[b].doc.rope().to_string(), "int g(void) { return sum; }\n");
+    ctrl(&mut a, 'z');
+    assert_eq!(text(&a), A_C, "one undo step per file");
+    assert_eq!(a.docs[b].doc.rope().to_string(), "int g(void) { return sum; }\n");
+    later(&mut a);
+    assert_eq!(fs::read_to_string(d.join("b.c")).unwrap(), "int g(void) { return sum; }\n", "autosave writes b.c");
+}
+
+#[test]
+fn workspace_edit_refuses_all_when_one_file_is_read_only() {
+    let d = tmp("wsedit-ro");
+    fs::write(d.join("a.c"), A_C).unwrap();
+    fs::write(d.join("b.c"), "int g(void) { return total; }\0\n").unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    let err = a.apply_workspace_edit(&rename_edits(&d)).unwrap_err();
+    assert!(err.contains("b.c"), "{err}");
+    assert_eq!(text(&a), A_C, "nothing changed");
+}
+
+#[test]
+fn server_apply_edit_request_is_applied_and_answered() {
+    let d = tmp("applyedit");
+    fs::write(d.join("a.c"), "int x = 1;\n").unwrap();
+    let uri = path_to_uri(&d.join("a.c"));
+    let edit = json!({"changes": {uri: [{"range": lsp_range(0, 4, 5), "newText": "y"}]}});
+    let (rec, mut a) = lsp_app_at(
+        &d,
+        json!({"then": {"workspace/executeCommand": {"method": "workspace/applyEdit", "params": {"edit": edit}}}}),
+    );
+    a.lsp.request("workspace/executeCommand", json!({"command": "x"}), myde::lsp::Pending::Command);
+    assert!(pump(&mut a, |a| text(a) == "int y = 1;\n"));
+    assert!(pump(&mut a, |_| recorded(&rec).contains("response\t{\"applied\":true}")), "{}", recorded(&rec));
+}
+
+fn usages_app(name: &str) -> (PathBuf, PathBuf, App) {
+    let d = tmp(name);
+    fs::write(d.join("a.c"), A_C).unwrap();
+    fs::write(d.join("b.c"), B_C).unwrap();
+    let (ua, ub) = (path_to_uri(&d.join("a.c")), path_to_uri(&d.join("b.c")));
+    let refs = json!([{"uri": ub, "range": lsp_range(0, 21, 26)}, {"uri": ua, "range": lsp_range(1, 21, 26)},
+                      {"uri": ua, "range": lsp_range(0, 4, 9)}]);
+    let (rec, mut a) = lsp_app_at(&d, json!({"textDocument/references": refs}));
+    a.docs[0].doc.set_sels(Selections::caret(5));
+    (d, rec, a)
+}
+
+fn pick_rows(a: &App) -> Vec<String> {
+    match &a.overlay {
+        Overlay::Pick(p) => p.rows.clone(),
+        _ => Vec::new(),
+    }
+}
+
+#[test]
+fn find_usages_lists_places_and_enter_jumps() {
+    let (d, _, mut a) = usages_app("usages");
+    key(&mut a, KeyCode::F(7), M::ALT);
+    assert!(pump(&mut a, |a| matches!(a.overlay, Overlay::Pick(_))));
+    assert_eq!(
+        pick_rows(&a),
+        vec!["a.c:1  int total = 1;", "a.c:2  int f(void) { return total; }", "b.c:1  int g(void) { return total; }"]
+    );
+    typ(&mut a, "x");
+    assert_eq!(text(&a), A_C, "typing in the list does not edit");
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(matches!(a.overlay, Overlay::None));
+    assert_eq!(a.active_doc().unwrap().doc.path, d.join("b.c"));
+    assert_eq!(sel(&a), (21, 21));
+    key(&mut a, KeyCode::Left, M::CONTROL | M::ALT);
+    assert_eq!(a.active_doc().unwrap().doc.path, d.join("a.c"), "Back returns to the start");
+    assert_eq!(sel(&a), (5, 5));
+}
+
+#[test]
+fn show_usages_and_esc() {
+    let (_, _, mut a) = usages_app("usages-esc");
+    key(&mut a, KeyCode::Char('7'), M::CONTROL | M::ALT);
+    assert!(pump(&mut a, |a| matches!(a.overlay, Overlay::Pick(_))));
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(matches!(a.overlay, Overlay::None));
+    assert_eq!(sel(&a), (5, 5));
+}
+
+#[test]
+fn usages_without_server_say_so() {
+    let (_, mut a) = file("usages-off", "int x;");
+    key(&mut a, KeyCode::F(7), M::ALT);
+    assert!(a.status().unwrap().contains("clangd"));
+}
+
+fn rename_app(name: &str, prepare: Value) -> (PathBuf, PathBuf, App) {
+    let d = tmp(name);
+    fs::write(d.join("a.c"), A_C).unwrap();
+    fs::write(d.join("b.c"), B_C).unwrap();
+    let (ua, ub) = (path_to_uri(&d.join("a.c")), path_to_uri(&d.join("b.c")));
+    let edit = json!({"changes": {
+        ua: [{"range": lsp_range(0, 4, 9), "newText": "sum"}, {"range": lsp_range(1, 21, 26), "newText": "sum"}],
+        ub: [{"range": lsp_range(0, 21, 26), "newText": "sum"}]}});
+    let (rec, mut a) = lsp_app_at(&d, json!({"textDocument/prepareRename": prepare, "textDocument/rename": edit}));
+    a.docs[0].doc.set_sels(Selections::caret(5));
+    (d, rec, a)
+}
+
+fn rename_field(a: &App) -> Option<String> {
+    match &a.overlay {
+        Overlay::Rename(r) => Some(r.field.text.clone()),
+        _ => None,
+    }
+}
+
+#[test]
+fn rename_renames_everywhere() {
+    let (d, _, mut a) = rename_app("rename", json!({"range": lsp_range(0, 4, 9), "placeholder": "total"}));
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    assert!(pump(&mut a, |a| rename_field(a).is_some()));
+    assert_eq!(rename_field(&a).unwrap(), "total");
+    assert!(matches!(&a.overlay, Overlay::Rename(r) if r.field.selected), "typing replaces the old name");
+    typ(&mut a, "sum");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(pump(&mut a, |a| text(a).contains("sum")));
+    assert_eq!(text(&a), "int sum = 1;\nint f(void) { return sum; }\n");
+    let b = a.docs.iter().position(|x| x.doc.path == d.join("b.c")).unwrap();
+    assert_eq!(a.docs[b].doc.rope().to_string(), "int g(void) { return sum; }\n");
+    assert!(a.status().unwrap().contains("3 Stellen in 2 Dateien"), "{:?}", a.status());
+}
+
+#[test]
+fn rename_rejects_invalid_names_and_reports_server_errors() {
+    let (_, rec, mut a) = rename_app("rename-bad", json!({"range": lsp_range(0, 4, 9), "placeholder": "total"}));
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    assert!(pump(&mut a, |a| rename_field(a).is_some()));
+    typ(&mut a, "!");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(a.status().unwrap().contains("kein gültiger C-Bezeichner"));
+    pump(&mut a, |_| false);
+    assert!(!recorded(&rec).contains("textDocument/rename"));
+
+    let (_, _, mut b) = rename_app("rename-err", json!({"__error": "Cannot rename symbol: it is a keyword"}));
+    key(&mut b, KeyCode::F(6), M::SHIFT);
+    assert!(pump(&mut b, |a| a.status().is_some_and(|s| s.contains("keyword"))));
+    assert!(rename_field(&b).is_none());
+    assert_eq!(text(&b), A_C);
+
+    let (_, _, mut c) = rename_app("rename-null", Value::Null);
+    key(&mut c, KeyCode::F(6), M::SHIFT);
+    assert!(pump(&mut c, |a| a.status().is_some_and(|s| s.contains("nichts umzubenennen"))));
+}
+
+#[test]
+fn stale_rename_is_dropped() {
+    let (_, _, mut a) = rename_app("rename-stale", json!({"range": lsp_range(0, 4, 9), "placeholder": "total"}));
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    assert!(pump(&mut a, |a| rename_field(a).is_some()));
+    key(&mut a, KeyCode::End, M::NONE);
+    typ(&mut a, "2");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    insert(&mut a, "/* edit */");
+    assert!(pump(&mut a, |a| a.status().is_some_and(|s| s.contains("inzwischen geändert"))));
+    assert!(!text(&a).contains("sum"), "the stale rename was not applied");
+}
+
+#[test]
+fn rename_without_server_says_so() {
+    let (_, mut a) = file("rename-off", "int x;");
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    assert!(a.status().unwrap().contains("clangd"));
+}
+
+/// a.c with an in-place rename of `total` running (Shift+F6), b.c on disk.
+fn inplace_app(name: &str) -> (PathBuf, PathBuf, App) {
+    let d = tmp(name);
+    fs::write(d.join("a.c"), A_C).unwrap();
+    fs::write(d.join("b.c"), B_C).unwrap();
+    let (ua, ub) = (path_to_uri(&d.join("a.c")), path_to_uri(&d.join("b.c")));
+    let refs = json!([{"uri": ub, "range": lsp_range(0, 21, 26)}, {"uri": ua, "range": lsp_range(1, 21, 26)},
+                      {"uri": ua, "range": lsp_range(0, 4, 9)}]);
+    let completion = json!({"isIncomplete": false, "items": [{"label": "summary", "kind": 6}]});
+    let (rec, mut a) = lsp_app_at(
+        &d,
+        json!({"textDocument/prepareRename": {"range": lsp_range(0, 4, 9), "placeholder": "total"},
+               "textDocument/references": refs, "textDocument/completion": completion}),
+    );
+    a.docs[0].doc.set_sels(Selections::caret(5));
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    assert!(pump(&mut a, |a| a.docs[0].rename.is_some()));
+    (d, rec, a)
+}
+
+fn doc_text(a: &App, p: &Path) -> Option<String> {
+    a.docs.iter().find(|x| x.doc.path == p).map(|x| x.doc.rope().to_string())
+}
+
+#[test]
+fn inplace_rename_types_at_every_place_and_enter_renames_other_files() {
+    let (d, rec, mut a) = inplace_app("inplace");
+    let ranges: Vec<_> = a.docs[0].doc.sels().ranges().iter().map(|r| (r.from(), r.to())).collect();
+    assert_eq!(ranges, vec![(4, 9), (36, 41)], "the name is selected at both places in a.c");
+    assert_eq!(sel(&a), (4, 9));
+    typ(&mut a, "sum");
+    assert_eq!(text(&a), "int sum = 1;\nint f(void) { return sum; }\n");
+    assert_eq!(a.docs.len(), 1, "other files wait for Enter");
+    pump(&mut a, |_| true);
+    assert!(!recorded(&rec).contains("textDocument/completion"), "no completion popup while renaming");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), "int sum = 1;\nint f(void) { return sum; }\n", "Enter inserts no line break");
+    assert_eq!(doc_text(&a, &d.join("b.c")).as_deref(), Some("int g(void) { return sum; }\n"));
+    assert!(a.docs[0].rename.is_none() && a.docs[0].template.is_none());
+    assert_eq!(a.active_doc().unwrap().doc.path, d.join("a.c"));
+    assert_eq!(sel(&a), (7, 7));
+    assert!(a.status().unwrap().contains("3 Stellen in 2 Dateien"), "{:?}", a.status());
+}
+
+#[test]
+fn inplace_rename_esc_and_undo_restore_the_old_name() {
+    let (_, _, mut a) = inplace_app("inplace-esc");
+    typ(&mut a, "sum");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert_eq!(text(&a), A_C);
+    assert!(a.docs[0].rename.is_none() && a.docs[0].template.is_none());
+    assert_eq!(a.docs.len(), 1);
+    a.docs[0].doc.set_sels(Selections::caret(5));
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    assert!(pump(&mut a, |a| a.docs[0].rename.is_some()));
+    typ(&mut a, "x");
+    ctrl(&mut a, 'z');
+    assert_eq!(text(&a), A_C);
+    assert!(a.docs[0].rename.is_none() && a.docs[0].template.is_none());
+}
+
+#[test]
+fn inplace_rename_commits_when_the_caret_leaves() {
+    let (d, _, mut a) = inplace_app("inplace-leave");
+    typ(&mut a, "sum");
+    key(&mut a, KeyCode::Down, M::NONE);
+    a.after_event();
+    assert!(a.docs[0].rename.is_none());
+    assert_eq!(doc_text(&a, &d.join("b.c")).as_deref(), Some("int g(void) { return sum; }\n"));
+    assert_eq!(text(&a), "int sum = 1;\nint f(void) { return sum; }\n");
+}
+
+#[test]
+fn inplace_rename_refuses_when_another_file_changed() {
+    let (d, _, mut a) = inplace_app("inplace-stale");
+    typ(&mut a, "sum");
+    fs::write(d.join("b.c"), "int g(void) { return other; }\n").unwrap();
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), A_C, "this file is restored too");
+    assert!(a.status().unwrap().contains("b.c"), "{:?}", a.status());
+    assert_eq!(fs::read_to_string(d.join("b.c")).unwrap(), "int g(void) { return other; }\n");
+}
+
+#[test]
+fn inplace_rename_rejects_an_invalid_name() {
+    let (_, _, mut a) = inplace_app("inplace-invalid");
+    typ(&mut a, "1x");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), A_C);
+    assert!(a.status().unwrap().contains("kein gültiger C-Bezeichner"), "{:?}", a.status());
+    assert_eq!(a.docs.len(), 1);
+}
+
+#[test]
+fn shift_f6_again_opens_the_dialog_with_the_typed_name_selected() {
+    let (_, _, mut a) = inplace_app("inplace-dialog");
+    typ(&mut a, "sum");
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    assert_eq!(text(&a), A_C, "the dialog renames from the original text");
+    let Overlay::Rename(st) = &a.overlay else { panic!("no dialog") };
+    assert_eq!((st.field.text.as_str(), st.field.selected, st.pos), ("sum", true, 4));
+    key(&mut a, KeyCode::Right, M::NONE);
+    typ(&mut a, "2");
+    assert_eq!(rename_field(&a).as_deref(), Some("sum2"));
+}
+
+#[test]
+fn inplace_rename_hint_in_status_bar() {
+    let (_, _, mut a) = inplace_app("inplace-hint");
+    let mut term = Terminal::new(TestBackend::new(80, 6)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    let lines = myde_tui::buffer_lines(term.backend().buffer());
+    assert!(lines[5].contains("Enter übernehmen") && lines[5].contains("Esc abbrechen"), "{:?}", lines[5]);
+}
+
+#[test]
+fn inplace_rename_ended_by_an_edit_elsewhere_never_damages_text() {
+    let (_, _, mut a) = inplace_app("inplace-ctrl-y");
+    typ(&mut a, "1x");
+    ctrl(&mut a, 'y');
+    a.after_event();
+    assert_eq!(text(&a), "int f(void) { return 1x; }\n", "the deleted line stays deleted, nothing is inserted");
+    assert!(a.status().unwrap().contains("kein gültiger C-Bezeichner"), "{:?}", a.status());
+    assert!(a.docs[0].rename.is_none());
+}
+
+#[test]
+fn reloading_during_an_inplace_rename_ends_it_without_renaming() {
+    let (d, _, mut a) = inplace_app("inplace-reload");
+    typ(&mut a, "summary");
+    fs::write(d.join("a.c"), "int t;\n").unwrap();
+    a.reload(0);
+    a.after_event();
+    assert_eq!(text(&a), "int t;\n");
+    assert!(a.docs[0].rename.is_none() && a.docs[0].template.is_none());
+    assert_eq!(a.docs.len(), 1, "b.c is not renamed");
+}
+
+#[test]
+fn closing_the_tab_during_an_inplace_rename_finishes_it() {
+    let (d, _, mut a) = inplace_app("inplace-close");
+    typ(&mut a, "sum");
+    a.close_active();
+    assert!(a.docs.iter().all(|x| x.doc.path != d.join("a.c")));
+    assert_eq!(fs::read_to_string(d.join("a.c")).unwrap(), "int sum = 1;\nint f(void) { return sum; }\n");
+    assert_eq!(doc_text(&a, &d.join("b.c")).as_deref(), Some("int g(void) { return sum; }\n"));
+}
+
+#[test]
+fn overlapping_or_crlf_format_replacements_are_handled() {
+    let d = tmp("fmt-overlap-dir");
+    let fmt = fake_format(&d, &xml(&[(0, 5, "a"), (3, 4, "b")]));
+    let (_, mut a) = format_app("fmt-overlap", "int  x=1;", &fmt);
+    key(&mut a, KeyCode::Char('l'), M::CONTROL | M::ALT);
+    assert_eq!(text(&a), "int  x=1;");
+    assert!(a.status().unwrap().contains("passt nicht"), "{:?}", a.status());
+    let d = tmp("fmt-crlf-dir");
+    let fmt = fake_format(&d, &xml(&[(9, 0, "&#13;&#10;")]));
+    let (_, mut a) = format_app("fmt-crlf", "int  x=1;", &fmt);
+    key(&mut a, KeyCode::Char('l'), M::CONTROL | M::ALT);
+    assert_eq!(text(&a), "int  x=1;\n", "documents keep LF inside");
+}
+
+const PRINTF_C: &str = "int main(void) {\n    printf(\"x\");\n}\n";
+
+fn actions_app(name: &str, actions: Value, then: Value) -> (PathBuf, PathBuf, App) {
+    let d = tmp(name);
+    fs::write(d.join("a.c"), PRINTF_C).unwrap();
+    let uri = path_to_uri(&d.join("a.c"));
+    // The file URI is only known at run time: fill the `$URI` placeholder of the scripts.
+    let actions = serde_json_from(&actions.to_string().replace("$URI", &uri));
+    let then = serde_json_from(&then.to_string().replace("$URI", &uri));
+    let diag = json!([{"range": lsp_range(1, 4, 10), "severity": 1, "code": "-Wimplicit-function-declaration",
+                       "message": "Call to undeclared library function 'printf'"}]);
+    let (rec, mut a) = lsp_app_at(&d, json!({"diagnostics": diag, "textDocument/codeAction": actions, "then": then}));
+    assert!(pump(&mut a, |a| !a.docs[0].diags.is_empty()));
+    a.docs[0].doc.set_sels(Selections::caret(22));
+    (d, rec, a)
+}
+
+fn serde_json_from(s: &str) -> Value {
+    myde_lsp::serde_json::from_str(s).unwrap()
+}
+
+fn include_fix() -> Value {
+    json!({"title": "Include <stdio.h> for symbol printf", "kind": "quickfix", "isPreferred": true,
+           "edit": {"changes": {"$URI": [{"range": lsp_range(0, 0, 0), "newText": "#include <stdio.h>\n"}]}}})
+}
+
+#[test]
+fn alt_enter_lists_fixes_and_applies_the_chosen_edit() {
+    let swap = json!({"title": "Swap operands", "kind": "refactor", "command": {"title": "Swap", "command": "clangd.applyTweak", "arguments": []}});
+    let (_, _, mut a) = actions_app("actions", json!([swap, include_fix()]), json!({}));
+    key(&mut a, KeyCode::Enter, M::ALT);
+    assert!(pump(&mut a, |a| matches!(a.overlay, Overlay::Pick(_))));
+    assert_eq!(pick_rows(&a), vec!["Include <stdio.h> for symbol printf", "Swap operands"]);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), format!("#include <stdio.h>\n{PRINTF_C}"));
+    ctrl(&mut a, 'z');
+    assert_eq!(text(&a), PRINTF_C, "a fix is one undo step");
+}
+
+#[test]
+fn code_action_command_runs_on_the_server() {
+    let tweak = json!({"title": "Extract", "kind": "refactor",
+                       "command": {"title": "Extract", "command": "clangd.applyTweak", "arguments": [{"tweakID": "X"}]}});
+    let then = json!({"workspace/executeCommand": {"method": "workspace/applyEdit",
+        "params": {"edit": {"changes": {"$URI": [{"range": lsp_range(1, 11, 14), "newText": "msg"}]}}}}});
+    let (_, rec, mut a) = actions_app("actions-cmd", json!([tweak]), then);
+    key(&mut a, KeyCode::Enter, M::ALT);
+    assert!(pump(&mut a, |a| matches!(a.overlay, Overlay::Pick(_))));
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(pump(&mut a, |a| text(a).contains("printf(msg);")), "{:?}", text(&a));
+    assert!(recorded(&rec).contains("workspace/executeCommand"));
+}
+
+#[test]
+fn stale_code_actions_are_dropped_and_empty_lists_say_so() {
+    let (_, _, mut a) = actions_app("actions-stale", json!([include_fix()]), json!({}));
+    key(&mut a, KeyCode::Enter, M::ALT);
+    insert(&mut a, " ");
+    pump(&mut a, |_| false);
+    assert!(matches!(a.overlay, Overlay::None), "the caret moved: no list");
+
+    let (_, _, mut b) = actions_app("actions-none", json!([]), json!({}));
+    key(&mut b, KeyCode::Enter, M::ALT);
+    assert!(pump(&mut b, |a| a.status().is_some_and(|s| s.contains("Keine Aktionen"))));
+}
+
+#[test]
+fn problems_window_lists_diagnostics_and_jumps() {
+    let d = tmp("problems");
+    fs::write(d.join("a.c"), "int x;\nint y;").unwrap();
+    let diags = json!({"diagnostics": [
+        {"range": lsp_range(1, 4, 5), "severity": 2, "message": "unused variable 'y'"},
+        {"range": lsp_range(0, 4, 5), "severity": 1, "message": "use of undeclared identifier 'x'"}]});
+    let (_, mut a) = lsp_app_at(&d, diags);
+    assert!(pump(&mut a, |a| a.docs[0].diags.len() == 2));
+    a.docs[0].doc.set_sels(Selections::caret(0));
+    key(&mut a, KeyCode::Char('6'), M::ALT);
+    assert!(a.problems.as_ref().is_some_and(|p| p.focused));
+    let mut term = Terminal::new(TestBackend::new(60, 12)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    let screen = myde_tui::buffer_lines(term.backend().buffer()).join("\n");
+    assert!(screen.contains("Problems: a.c") && screen.contains("1:5  use of undeclared identifier 'x'"), "{screen}");
+
+    typ(&mut a, "zz");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    a.handle_event(Event::Paste("pasted".into()));
+    a.after_event();
+    assert_eq!(text(&a), "int x;\nint y;", "the focused panel never edits");
+
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(sel(&a), (11, 11), "jumped to the warning in line 2");
+    assert!(a.problems.as_ref().is_some_and(|p| !p.focused), "focus back in the editor, panel stays");
+    ch(&mut a, 'q');
+    assert!(text(&a).contains('q'), "editor has the focus again");
+
+    key(&mut a, KeyCode::Char('6'), M::ALT);
+    assert!(a.problems.as_ref().is_some_and(|p| p.focused));
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(a.problems.as_ref().is_some_and(|p| !p.focused));
+    key(&mut a, KeyCode::Char('6'), M::ALT);
+    key(&mut a, KeyCode::Char('6'), M::ALT);
+    assert!(a.problems.is_none(), "Alt+6 on the focused panel closes it");
+    key(&mut a, KeyCode::Char('6'), M::ALT);
+    key(&mut a, KeyCode::Esc, M::SHIFT);
+    assert!(a.problems.is_none(), "Shift+Esc closes");
+}
+
+fn sem_legend_caps() -> Value {
+    json!({"positionEncoding": "utf-32", "semanticTokensProvider": {"full": true, "legend": {
+        "tokenTypes": ["variable", "function", "macro"], "tokenModifiers": ["declaration", "globalScope"]}}})
+}
+
+#[test]
+fn semantic_tokens_color_and_follow_edits() {
+    let d = tmp("semantic");
+    fs::write(d.join("a.c"), "int total;\nint f(void);\n").unwrap();
+    // total: global variable (0,4,5); f: function (1,4,1); a bogus token beyond the line end is clamped.
+    let data = json!({"data": [0, 4, 5, 0, 2, 1, 4, 1, 1, 1, 0, 20, 9, 2, 0]});
+    let (_, mut a) =
+        lsp_app_at(&d, json!({"capabilities": sem_legend_caps(), "textDocument/semanticTokens/full": data}));
+    assert_eq!(a.lsp.legend.0.len(), 3);
+    a.tick(Instant::now() + Duration::from_secs(1));
+    assert!(pump(&mut a, |a| !a.docs[0].sem.is_empty()));
+    assert_eq!(a.docs[0].sem[0], (4, 9, myde_core::lexer::Sem::GlobalVar));
+    assert_eq!(a.docs[0].sem[1], (15, 16, myde_core::lexer::Sem::Function));
+    assert_eq!(a.docs[0].sem.len(), 2, "unknown kinds and empty ranges are skipped");
+    a.docs[0].doc.set_sels(Selections::caret(0));
+    insert(&mut a, "//\n");
+    assert_eq!(a.docs[0].sem[0], (7, 12, myde_core::lexer::Sem::GlobalVar), "shifted with the edit");
+    let mut term = Terminal::new(TestBackend::new(30, 6)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    let t = myde_tui::theme::Theme::darcula();
+    assert_eq!(term.backend().buffer()[(3 + 4, 2)].fg, t.sem(myde_core::lexer::Sem::GlobalVar).0);
+}
+
+#[test]
+fn ctrl_w_uses_clangd_selection_ranges() {
+    let d = tmp("selrange");
+    fs::write(d.join("a.c"), "x = add(1, 2) * 3;").unwrap();
+    let ranges = json!([{"range": lsp_range(0, 4, 7), "parent": {"range": lsp_range(0, 4, 13),
+                         "parent": {"range": lsp_range(0, 4, 17), "parent": {"range": lsp_range(0, 0, 18)}}}}]);
+    let (_, mut a) = lsp_app_at(&d, json!({"textDocument/selectionRange": ranges}));
+    a.docs[0].doc.set_sels(Selections::caret(5));
+    ctrl(&mut a, 'w');
+    assert_eq!(sel(&a), (4, 7), "first press: word, immediately");
+    assert!(pump(&mut a, |a| a.docs[0].lsp_ranges.is_some()));
+    ctrl(&mut a, 'w');
+    assert_eq!(sel(&a), (4, 13));
+    ctrl(&mut a, 'w');
+    assert_eq!(sel(&a), (4, 17));
+    key(&mut a, KeyCode::Char('w'), M::CONTROL | M::SHIFT);
+    assert_eq!(sel(&a), (4, 13), "Ctrl+Shift+W goes back");
+}
+
+#[test]
+fn real_clangd_usages_rename_fix_and_colors() {
+    if !clangd_available() {
+        eprintln!("clangd fehlt – Test übersprungen");
+        return;
+    }
+    let d = tmp("real-m2b");
+    let src = "int add(int a, int b) { return a + b; }\nint main(void) {\n    int total = add(1, 2);\n    printf(\"%d\", total);\n    return total;\n}\n";
+    fs::write(d.join("main.c"), src).unwrap();
+    let mut a = App::new(Options {
+        files: vec![d.join("main.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    let ready = |a: &App| a.lsp.is_ready() && a.docs[0].diags.iter().any(|g| g.message.contains("printf"));
+    let wait = |a: &mut App, cond: &dyn Fn(&App) -> bool| (0..30).any(|_| pump(a, cond));
+    assert!(wait(&mut a, &ready), "clangd liefert Diagnosen");
+
+    // Usages of `total`.
+    let total = a.docs[0].doc.rope().line_to_char(2) + 9;
+    a.docs[0].doc.set_sels(Selections::caret(total));
+    key(&mut a, KeyCode::F(7), M::ALT);
+    assert!(wait(&mut a, &|a| matches!(a.overlay, Overlay::Pick(_))));
+    assert_eq!(pick_rows(&a).len(), 3, "{:?}", pick_rows(&a));
+    key(&mut a, KeyCode::Esc, M::NONE);
+
+    // Rename total → sum, in place.
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    assert!(wait(&mut a, &|a| a.docs[0].rename.is_some()));
+    assert_eq!(a.docs[0].doc.sels().len(), 3, "all three places are linked");
+    typ(&mut a, "sum");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(text(&a).contains("int sum = add(1, 2);"), "{}", text(&a));
+    assert!(text(&a).contains("printf(\"%d\", sum);") && text(&a).contains("return sum;"));
+
+    // Alt+Enter on the printf line: include fix.
+    let line3 = a.docs[0].doc.rope().line_to_char(3) + 6;
+    a.docs[0].doc.set_sels(Selections::caret(line3));
+    assert!(wait(&mut a, &|a| a.docs[0].diags.iter().any(|g| g.message.contains("printf"))));
+    key(&mut a, KeyCode::Enter, M::ALT);
+    assert!(wait(&mut a, &|a| pick_rows(a).iter().any(|r| r.contains("stdio.h"))), "{:?}", pick_rows(&a));
+    let idx = pick_rows(&a).iter().position(|r| r.contains("stdio.h")).unwrap();
+    for _ in 0..idx {
+        key(&mut a, KeyCode::Down, M::NONE);
+    }
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(text(&a).starts_with("#include <stdio.h>\n"), "{}", text(&a));
+
+    // Semantic tokens: `add` is a function.
+    let mut colored = false;
+    for _ in 0..30 {
+        a.tick(Instant::now() + Duration::from_secs(1));
+        if pump(&mut a, |a| a.docs[0].sem.iter().any(|s| s.2 == myde_core::lexer::Sem::Function)) {
+            colored = true;
+            break;
+        }
+    }
+    assert!(colored, "semantic tokens arrive");
+}
+
+// ---- M2b-2 review findings ----
+
+#[test]
+fn server_edit_after_further_typing_is_refused() {
+    let tweak = json!({"title": "Extract", "kind": "refactor",
+                       "command": {"title": "Extract", "command": "clangd.applyTweak", "arguments": [{"tweakID": "X"}]}});
+    let then = json!({"workspace/executeCommand": {"method": "workspace/applyEdit",
+        "params": {"edit": {"changes": {"$URI": [{"range": lsp_range(1, 11, 14), "newText": "msg"}]}}}}});
+    let (_, rec, mut a) = actions_app("actions-cmd-stale", json!([tweak]), then);
+    key(&mut a, KeyCode::Enter, M::ALT);
+    assert!(pump(&mut a, |a| matches!(a.overlay, Overlay::Pick(_))));
+    key(&mut a, KeyCode::Enter, M::NONE);
+    typ(&mut a, "ab");
+    assert!(pump(&mut a, |_| recorded(&rec).contains("response\t")));
+    assert_eq!(text(&a), "int main(void) {\n    pabrintf(\"x\");\n}\n", "the late edit is not applied");
+    assert!(recorded(&rec).contains("\"applied\":false"), "{}", recorded(&rec));
+    assert!(a.status().unwrap().contains("geändert"));
+}
+
+#[test]
+fn focused_problems_panel_blocks_reformat() {
+    let d = tmp("problems-format-dir");
+    let fmt = fake_format(&d, &xml(&[(0, 0, "// formatted&#10;")]));
+    let (_, mut a) = format_app("problems-format", "int x;\n", &fmt);
+    key(&mut a, KeyCode::Char('l'), M::CONTROL | M::ALT);
+    assert_eq!(text(&a), "// formatted\nint x;\n", "the stand-in formats outside the panel");
+    ctrl(&mut a, 'z');
+    key(&mut a, KeyCode::Char('6'), M::ALT);
+    key(&mut a, KeyCode::Char('l'), M::CONTROL | M::ALT);
+    assert_eq!(text(&a), "int x;\n");
+}
+
+#[test]
+fn ctrl_w_asks_clangd_again_at_a_new_place() {
+    let d = tmp("selrange-2");
+    fs::write(d.join("a.c"), "x = add(1, 2) * 3;\ny = add(3, 4);").unwrap();
+    let ranges = json!([{"range": lsp_range(0, 4, 7), "parent": {"range": lsp_range(0, 4, 13)}}]);
+    let (rec, mut a) = lsp_app_at(&d, json!({"textDocument/selectionRange": ranges}));
+    a.docs[0].doc.set_sels(Selections::caret(5));
+    ctrl(&mut a, 'w');
+    assert!(pump(&mut a, |a| a.docs[0].lsp_ranges.is_some()));
+    key(&mut a, KeyCode::Down, M::NONE);
+    ctrl(&mut a, 'w');
+    assert!(pump(&mut a, |_| recorded(&rec).matches("textDocument/selectionRange").count() == 2), "{}", recorded(&rec));
 }

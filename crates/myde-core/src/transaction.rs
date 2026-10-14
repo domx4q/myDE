@@ -68,26 +68,35 @@ impl Transaction {
 
     /// Maps a position in the old document to the new document.
     pub fn map_pos(&self, pos: usize, assoc: Assoc) -> usize {
-        let mut delta: isize = 0;
-        for c in &self.changes {
-            let len = c.text.chars().count() as isize;
-            let shift = |p: usize| (p as isize + delta) as usize;
-            if pos < c.from {
-                break;
-            }
-            if c.from == c.to && pos == c.from {
-                return if assoc == Assoc::After { shift(c.from) + len as usize } else { shift(pos) };
-            }
-            if pos < c.to {
-                return if assoc == Assoc::After { shift(c.from) + len as usize } else { shift(c.from) };
-            }
-            if pos == c.to {
-                return shift(c.from) + len as usize;
-            }
-            delta += len - (c.to - c.from) as isize;
-        }
-        (pos as isize + delta) as usize
+        map_changes(&self.changes, pos, assoc)
     }
+}
+
+fn map_changes(changes: &[Change], pos: usize, assoc: Assoc) -> usize {
+    let mut delta: isize = 0;
+    for c in changes {
+        let len = c.text.chars().count() as isize;
+        let shift = |p: usize| (p as isize + delta) as usize;
+        if pos < c.from {
+            break;
+        }
+        if c.from == c.to && pos == c.from {
+            return if assoc == Assoc::After { shift(c.from) + len as usize } else { shift(pos) };
+        }
+        if pos < c.to {
+            return if assoc == Assoc::After { shift(c.from) + len as usize } else { shift(c.from) };
+        }
+        if pos == c.to {
+            return shift(c.from) + len as usize;
+        }
+        delta += len - (c.to - c.from) as isize;
+    }
+    (pos as isize + delta) as usize
+}
+
+/// Maps a position through change sets applied one after another (see `Document::drain_log`).
+pub fn map_through(log: &[Vec<Change>], pos: usize, assoc: Assoc) -> usize {
+    log.iter().fold(pos, |p, changes| map_changes(changes, p, assoc))
 }
 
 #[cfg(test)]
@@ -166,5 +175,18 @@ mod tests {
             tx.invert().apply(&mut r);
             prop_assert_eq!(r.to_string(), text);
         }
+    }
+
+    #[test]
+    fn map_through_log() {
+        let log = vec![
+            vec![ch(0, 0, "ab")],  // insert before
+            vec![ch(5, 7, "")],    // delete after
+            vec![ch(2, 4, "XYZ")], // replace around position 3
+        ];
+        assert_eq!(map_through(&log, 1, Assoc::Before), 2);
+        assert_eq!(map_through(&log[..2], 3, Assoc::Before), 5);
+        assert_eq!(map_through(&log, 0, Assoc::After), 5);
+        assert_eq!(map_through(&[], 9, Assoc::After), 9);
     }
 }

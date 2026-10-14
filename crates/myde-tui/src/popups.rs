@@ -1,0 +1,239 @@
+//! Popups next to the caret: completion list, parameter info, documentation.
+
+use crate::overlays::{centered, draw_box};
+use crate::theme::Theme;
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
+
+pub struct LookupRow<'a> {
+    pub kind: char,
+    pub label: &'a str,
+    pub detail: &'a str,
+}
+
+/// LSP CompletionItemKind → one-letter marker.
+/// Completion kind used for live templates (outside the LSP kind range).
+pub const TEMPLATE_KIND: u32 = 1000;
+
+pub fn kind_char(kind: u32) -> char {
+    match kind {
+        TEMPLATE_KIND => 'T',
+        2..=4 => 'f',
+        5 | 10 => 'm',
+        6 => 'v',
+        7 | 8 | 22 | 25 => 's',
+        13 => 'e',
+        20 | 21 => 'c',
+        14 => 'k',
+        1 | 15 => '#',
+        _ => '•',
+    }
+}
+
+const MAX_ROWS: usize = 10;
+
+pub fn render_lookup(
+    buf: &mut Buffer,
+    bounds: Rect,
+    caret: (u16, u16),
+    rows: &[LookupRow],
+    selected: usize,
+    theme: &Theme,
+) {
+    if rows.is_empty() || bounds.width < 10 {
+        return;
+    }
+    let label_w = rows.iter().map(|r| r.label.chars().count()).max().unwrap_or(0);
+    let detail_w = rows.iter().map(|r| r.detail.chars().count()).max().unwrap_or(0).min(25);
+    let width = ((label_w + detail_w + 6) as u16).clamp(20, 70).min(bounds.width);
+    let below = bounds.bottom().saturating_sub(caret.1 + 1);
+    let above = caret.1.saturating_sub(bounds.y);
+    let want = rows.len().min(MAX_ROWS) as u16;
+    let (y0, height) = if below >= want || below >= above {
+        (caret.1 + 1, want.min(below))
+    } else {
+        (caret.1 - want.min(above), want.min(above))
+    };
+    if height == 0 {
+        return;
+    }
+    let x0 = caret.0.min(bounds.right().saturating_sub(width)).max(bounds.x);
+    let first = selected.saturating_sub(height as usize - 1);
+    for (row, (i, r)) in rows.iter().enumerate().skip(first).take(height as usize).enumerate() {
+        let y = y0 + row as u16;
+        let bg = if i == selected { theme.selection } else { theme.dialog_bg };
+        let base = Style::default().bg(bg).fg(theme.fg);
+        buf.set_stringn(x0, y, " ".repeat(width as usize), width as usize, base);
+        buf.set_stringn(x0 + 1, y, r.kind.to_string(), 1, base.fg(theme.kind(r.kind)));
+        let detail: String = r.detail.chars().take(detail_w).collect();
+        let dw = detail.chars().count() as u16;
+        let label_room = width.saturating_sub(dw + 5) as usize;
+        buf.set_stringn(x0 + 3, y, r.label, label_room, base);
+        buf.set_stringn(x0 + width - dw - 1, y, &detail, dw as usize, base.fg(theme.gutter_fg));
+    }
+}
+
+pub fn render_signature(
+    buf: &mut Buffer,
+    bounds: Rect,
+    caret: (u16, u16),
+    label: &str,
+    active: Option<(usize, usize)>,
+    theme: &Theme,
+) {
+    let width = (label.chars().count() as u16 + 2).min(bounds.width);
+    if width < 3 {
+        return;
+    }
+    let y = if caret.1 > bounds.y { caret.1 - 1 } else { (caret.1 + 1).min(bounds.bottom().saturating_sub(1)) };
+    let x0 = caret.0.min(bounds.right().saturating_sub(width)).max(bounds.x);
+    let base = Style::default().bg(theme.dialog_bg).fg(theme.fg);
+    buf.set_stringn(x0, y, " ".repeat(width as usize), width as usize, base);
+    for (i, c) in label.chars().enumerate().take(width as usize - 2) {
+        let hot = active.is_some_and(|(a, b)| i >= a && i < b);
+        let style = if hot { base.fg(theme.keyword).add_modifier(Modifier::BOLD) } else { base };
+        buf.set_stringn(x0 + 1 + i as u16, y, c.to_string(), 1, style);
+    }
+}
+
+pub fn render_doc(buf: &mut Buffer, area: Rect, title: &str, lines: &[String], scroll: usize, theme: &Theme) {
+    let r = centered(area, area.width * 8 / 10, area.height * 7 / 10);
+    let inner = draw_box(buf, r, title, theme);
+    if inner.height < 2 || inner.width < 4 {
+        return;
+    }
+    let style = Style::default().bg(theme.dialog_bg).fg(theme.fg);
+    let body = (inner.height - 1) as usize;
+    for (row, l) in lines.iter().skip(scroll).take(body).enumerate() {
+        buf.set_stringn(inner.x + 1, inner.y + row as u16, l.replace('\t', "    "), inner.width as usize - 1, style);
+    }
+    let footer = format!(" ↑↓ blättern · Esc schließen  ({}/{})", (scroll + 1).min(lines.len()), lines.len());
+    buf.set_stringn(inner.x, inner.bottom() - 1, footer, inner.width as usize, style.fg(theme.gutter_fg));
+}
+
+/// Centered choice list (usages, code actions); the selected row is highlighted, `help` is the last line.
+pub fn render_pick(
+    buf: &mut Buffer,
+    area: Rect,
+    title: &str,
+    rows: &[String],
+    selected: usize,
+    help: &str,
+    theme: &Theme,
+) {
+    let content = rows.iter().map(|r| r.chars().count()).max().unwrap_or(0);
+    let want = content.max(title.chars().count() + 4).max(help.chars().count()) as u16 + 4;
+    let w = want.min(area.width * 9 / 10).max(20.min(area.width));
+    let h = (rows.len() as u16 + 3).min(area.height * 7 / 10).max(4.min(area.height));
+    let inner = draw_box(buf, centered(area, w, h), title, theme);
+    if inner.height < 2 || inner.width < 4 {
+        return;
+    }
+    let style = Style::default().bg(theme.dialog_bg).fg(theme.fg);
+    let body = (inner.height - 1) as usize;
+    let first = selected.saturating_sub(body - 1);
+    for (row, (i, r)) in rows.iter().enumerate().skip(first).take(body).enumerate() {
+        let s = if i == selected { style.bg(theme.selection) } else { style };
+        let y = inner.y + row as u16;
+        buf.set_stringn(inner.x, y, " ".repeat(inner.width as usize), inner.width as usize, s);
+        buf.set_stringn(inner.x + 1, y, r.replace('\t', "    "), inner.width as usize - 1, s);
+    }
+    buf.set_stringn(inner.x, inner.bottom() - 1, help, inner.width as usize, style.fg(theme.gutter_fg));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::buffer_lines;
+
+    fn rows() -> Vec<LookupRow<'static>> {
+        vec![
+            LookupRow { kind: 'f', label: "printf", detail: "int" },
+            LookupRow { kind: 'f', label: "print_point", detail: "void" },
+            LookupRow { kind: 'v', label: "x", detail: "int" },
+        ]
+    }
+
+    #[test]
+    fn lookup_below_caret_with_selection() {
+        let area = Rect::new(0, 0, 40, 10);
+        let mut buf = Buffer::empty(area);
+        render_lookup(&mut buf, area, (5, 2), &rows(), 1, &Theme::darcula());
+        let lines = buffer_lines(&buf);
+        assert!(lines[3].contains("f printf"));
+        assert!(lines[4].contains("f print_point"));
+        assert!(lines[3].contains("int"));
+        let t = Theme::darcula();
+        assert_eq!(buf[(6, 4)].bg, t.selection);
+        assert_ne!(buf[(6, 3)].bg, t.selection);
+    }
+
+    #[test]
+    fn lookup_flips_above_near_bottom_and_scrolls() {
+        let area = Rect::new(0, 0, 40, 6);
+        let mut buf = Buffer::empty(area);
+        let many: Vec<LookupRow> = (0..30).map(|_| LookupRow { kind: 'v', label: "item", detail: "" }).collect();
+        render_lookup(&mut buf, area, (0, 5), &many, 25, &Theme::darcula());
+        let t = Theme::darcula();
+        assert!((0..5).any(|y| buf[(1, y)].bg == t.selection), "selected row is visible above the caret");
+        assert!(buffer_lines(&buf)[5].trim().is_empty());
+    }
+
+    #[test]
+    fn signature_highlights_active_parameter() {
+        let area = Rect::new(0, 0, 40, 5);
+        let mut buf = Buffer::empty(area);
+        render_signature(&mut buf, area, (4, 2), "add(int a, int b)", Some((11, 16)), &Theme::darcula());
+        assert!(buffer_lines(&buf)[1].contains("add(int a, int b)"));
+        let x = buffer_lines(&buf)[1].find("int b").unwrap() as u16;
+        assert!(buf[(x, 1)].modifier.contains(Modifier::BOLD));
+        assert!(!buf[(x - 3, 1)].modifier.contains(Modifier::BOLD));
+    }
+
+    #[test]
+    fn doc_box_scrolls() {
+        let area = Rect::new(0, 0, 50, 20);
+        let mut buf = Buffer::empty(area);
+        let lines: Vec<String> = (0..40).map(|i| format!("Zeile {i}")).collect();
+        render_doc(&mut buf, area, "printf", &lines, 10, &Theme::darcula());
+        let text = buffer_lines(&buf).join("\n");
+        assert!(text.contains("printf"));
+        assert!(text.contains("Zeile 10"));
+        assert!(!text.contains("Zeile 9\n") && !text.contains("Zeile 9 "));
+        assert!(text.contains("Esc schließen"));
+    }
+
+    #[test]
+    fn kinds() {
+        assert_eq!(kind_char(3), 'f');
+        assert_eq!(kind_char(5), 'm');
+        assert_eq!(kind_char(22), 's');
+        assert_eq!(kind_char(14), 'k');
+        assert_eq!(kind_char(99), '•');
+    }
+
+    #[test]
+    fn templates_are_marked_with_t() {
+        assert_eq!(kind_char(TEMPLATE_KIND), 'T');
+        assert_eq!(kind_char(3), 'f');
+    }
+
+    #[test]
+    fn pick_list_shows_rows_selection_and_help() {
+        let area = Rect::new(0, 0, 60, 12);
+        let mut buf = Buffer::empty(area);
+        let rows = vec!["a.c:1  int total = 1;".to_string(), "b.c:3  return total;".to_string()];
+        render_pick(&mut buf, area, "Verwendungen", &rows, 1, " Enter springen", &Theme::darcula());
+        let lines = buffer_lines(&buf);
+        let text = lines.join("\n");
+        assert!(
+            text.contains("Verwendungen") && text.contains("a.c:1  int total = 1;") && text.contains("Enter springen")
+        );
+        let y = lines.iter().position(|l| l.contains("b.c:3")).unwrap() as u16;
+        let x = lines[y as usize].find("b.c").unwrap() as u16;
+        assert_eq!(buf[(x, y)].bg, Theme::darcula().selection);
+        let mut tiny = Buffer::empty(Rect::new(0, 0, 6, 3));
+        render_pick(&mut tiny, Rect::new(0, 0, 6, 3), "T", &rows, 0, "h", &Theme::darcula());
+    }
+}

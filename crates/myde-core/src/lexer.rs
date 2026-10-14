@@ -45,6 +45,19 @@ pub enum Tok {
     Text,
 }
 
+/// Color categories from semantic tokens (language server) on top of the lexer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sem {
+    Function,
+    Macro,
+    Type,
+    Field,
+    EnumMember,
+    GlobalVar,
+    /// Code disabled by the preprocessor (`#if 0`).
+    Inactive,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Span {
     pub start: usize,

@@ -1,17 +1,36 @@
 //! JetBrains action IDs → editor operations.
 
 use crate::app::App;
+use myde_core::history::EditKind;
 use myde_core::{Document, Edit, ReadOnly, Settings};
 use std::time::Instant;
 
 /// Applies an edit to the active document. Returns false when no document is open.
-pub fn edit_op(app: &mut App, f: impl FnOnce(&Document, &Settings) -> Option<Edit>) -> bool {
+///
+/// During a template session an edit that reaches outside the current field ends the session
+/// first and is then recomputed for the primary caret alone, so linked carets never eat code.
+pub fn edit_op(app: &mut App, mut f: impl FnMut(&Document, &Settings) -> Option<Edit>) -> bool {
     let st = app.settings.clone();
     let i = app.active;
     let Some(dv) = app.docs.get_mut(i) else { return false };
-    let Some(e) = f(&dv.doc, &st) else { return true };
+    let Some(mut e) = f(&dv.doc, &st) else { return true };
+    if let Some(s) = &dv.template
+        && !e.tx.changes().iter().all(|c| s.covers(c.from, c.to))
+    {
+        dv.template = None;
+        let p = dv.doc.sels().primary();
+        dv.doc.set_sels(Selections::single(p));
+        match f(&dv.doc, &st) {
+            Some(again) => e = again,
+            None => return true,
+        }
+    }
+    let changes = dv.template.as_ref().map(|_| e.tx.changes().to_vec());
     match dv.doc.apply(e) {
         Ok(()) => {
+            if let (Some(s), Some(c)) = (dv.template.as_mut(), changes) {
+                s.map(&[c]);
+            }
             dv.view.follow = true;
             dv.last_edit = Some(Instant::now());
             dv.expand_stack.clear();
@@ -115,10 +134,41 @@ pub const IMPLEMENTED: &[&str] = &[
     "NextEditorTab",
     "PreviousEditorTab",
     "Switcher",
+    "GotoNextError",
+    "GotoPreviousError",
+    "CodeCompletion",
+    "SmartTypeCompletion",
+    "ParameterInfo",
+    "QuickJavaDoc",
+    "GotoDeclaration",
+    "GotoImplementation",
+    "GotoTypeDeclaration",
+    "Back",
+    "Forward",
+    "ReformatCode",
+    "ExpandLiveTemplateByTab",
+    "NextTemplateVariable",
+    "PreviousTemplateVariable",
+    "InsertLiveTemplate",
+    "FindUsages",
+    "ShowUsages",
+    "RenameElement",
+    "ShowIntentionActions",
+    "ActivateProblemsViewToolWindow",
+    "HideActiveWindow",
 ];
 
 pub fn type_char(app: &mut App, c: char) {
+    if app.field_selected() {
+        // The first key in a template field replaces its start value; brackets then pair as usual.
+        edit_op(app, |d, st| {
+            let mut e = edit::backspace(d, st);
+            e.kind = EditKind::Typing;
+            Some(e)
+        });
+    }
     edit_op(app, |d, st| Some(edit::type_char(d, st, c)));
+    app.after_typed(c);
 }
 
 fn sels(app: &mut App, f: impl FnOnce(&Document, &Settings) -> Option<Selections>) -> bool {
@@ -147,14 +197,35 @@ fn select_word(app: &mut App, grow: bool) -> bool {
     let i = app.active;
     let Some(dv) = app.docs.get_mut(i) else { return false };
     if grow {
+        let first = dv.expand_stack.is_empty();
+        let v = dv.doc.version();
+        let head = dv.doc.sels().primary().head;
+        // Ranges of another place in the same version still help: `expand` keeps only enclosing ones.
+        let extra = dv.lsp_ranges.as_ref().filter(|r| r.0 == v).map(|r| r.2.clone()).unwrap_or_default();
+        let ask = first && dv.lsp_ranges.as_ref().is_none_or(|r| (r.0, r.1) != (v, head));
         let list = dv.bracket_list().to_vec();
-        let new = dv.doc.sels().map(|s| expand::expand(&dv.doc, &list, s));
+        let primary = dv.doc.sels().primary_index();
+        let new = Selections::new(
+            dv.doc
+                .sels()
+                .ranges()
+                .iter()
+                .enumerate()
+                .map(|(k, s)| expand::expand(&dv.doc, &list, if k == primary { &extra } else { &[] }, *s))
+                .collect(),
+            primary,
+        );
         dv.expand_stack.push(dv.doc.sels().clone());
         dv.doc.set_sels(new);
+        if ask {
+            app.request_selection_ranges(head);
+        }
     } else if let Some(prev) = dv.expand_stack.pop() {
         dv.doc.set_sels(prev);
     }
-    dv.view.follow = true;
+    if let Some(dv) = app.docs.get_mut(i) {
+        dv.view.follow = true;
+    }
     true
 }
 
@@ -198,8 +269,13 @@ fn center(app: &mut App) -> bool {
 }
 
 fn undo_redo(app: &mut App, undo: bool) -> bool {
+    // Undo during an in-place rename cancels it as a whole.
+    if app.cancel_inplace_rename() {
+        return true;
+    }
     let i = app.active;
     let Some(dv) = app.docs.get_mut(i) else { return false };
+    dv.template = None;
     let ok = if undo { dv.doc.undo() } else { dv.doc.redo() };
     if ok {
         dv.view.follow = true;
@@ -223,7 +299,8 @@ fn cut(app: &mut App) -> bool {
     let Some(dv) = app.active_doc() else { return false };
     let (e, text, whole) = lines::cut(&dv.doc, &st);
     app.clipboard.set(text, whole);
-    edit_op(app, |_, _| Some(e))
+    let mut e = Some(e);
+    edit_op(app, |_, _| e.take())
 }
 
 fn paste(app: &mut App) -> bool {
@@ -265,7 +342,52 @@ pub fn is_mutating(id: &str) -> bool {
             | "$Cut"
             | "$Paste"
             | "EditorPasteSimple"
+            | "ReformatCode"
     )
+}
+
+/// Keys of the completion popup, parameter info and template fields; tried before the normal keymap.
+pub fn dispatch_popup(app: &mut App, id: &str) -> bool {
+    if id == "ExpandLiveTemplateByTab" {
+        return app.expand_template_at_caret();
+    }
+    let open = app.completion.as_ref().is_some_and(|c| !c.shown.is_empty());
+    if open {
+        let n = app.completion.as_ref().map_or(0, |c| c.shown.len());
+        let step = |c: &mut crate::completion::CompletionState, d: isize| {
+            c.selected = (c.selected as isize + d).rem_euclid(n as isize) as usize;
+        };
+        match id {
+            "EditorChooseLookupItem" => return app.accept_completion(false),
+            // An exact template abbreviation wins over the selected entry (`fori` + Tab).
+            // An entry picked with the arrow keys wins, though.
+            "EditorChooseLookupItemReplace" => {
+                let first = app.completion.as_ref().is_some_and(|c| c.selected == 0);
+                return (first && app.expand_template_at_caret()) || app.accept_completion(true);
+            }
+            "EditorUp" | "EditorLookupUp" => step(app.completion.as_mut().expect("open"), -1),
+            "EditorDown" | "EditorLookupDown" => step(app.completion.as_mut().expect("open"), 1),
+            "EditorPageUp" => step(app.completion.as_mut().expect("open"), -8),
+            "EditorPageDown" => step(app.completion.as_mut().expect("open"), 8),
+            "EditorEscape" => app.completion = None,
+            _ => return false,
+        }
+        return true;
+    }
+    if id == "EditorEscape" && app.signature.is_some() {
+        app.signature = None;
+        return true;
+    }
+    match id {
+        "EditorEnter" if app.in_inplace_rename() => {
+            app.commit_inplace_rename(app.active);
+            true
+        }
+        "NextTemplateVariable" => app.template_step(true),
+        "PreviousTemplateVariable" => app.template_step(false),
+        "EditorEscape" => app.cancel_inplace_rename() || app.end_template(),
+        _ => false,
+    }
 }
 
 /// Runs a JetBrains action. Returns false if it does not apply in the current context.
@@ -370,7 +492,12 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
             true
         }
         "CloseContent" | "CloseActiveTab" => {
-            app.close_active();
+            // Closing with no tab left quits: works in every terminal, unlike Ctrl+Shift+Q.
+            if app.docs.is_empty() {
+                app.request_quit();
+            } else {
+                app.close_active();
+            }
             true
         }
         "NextTab" | "NextEditorTab" => {
@@ -381,10 +508,66 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
             app.cycle_tab(-1);
             true
         }
+        "GotoDeclaration" | "GotoImplementation" | "GotoTypeDeclaration" => {
+            app.goto_declaration();
+            true
+        }
+        "Back" => {
+            app.nav_back();
+            true
+        }
+        "Forward" => {
+            app.nav_forward();
+            true
+        }
+        "ReformatCode" => {
+            app.reformat();
+            true
+        }
+        "ParameterInfo" => {
+            app.request_signature();
+            true
+        }
+        "QuickJavaDoc" => {
+            app.quick_doc();
+            true
+        }
+        "CodeCompletion" | "SmartTypeCompletion" => {
+            app.request_completion(None, true);
+            true
+        }
+        "GotoNextError" | "GotoPreviousError" => {
+            app.goto_error(id == "GotoNextError");
+            true
+        }
         "Switcher" => {
             app.switch_recent();
             true
         }
+        "ExpandLiveTemplateByTab" => app.expand_template_at_caret(),
+        "NextTemplateVariable" => app.template_step(true),
+        "PreviousTemplateVariable" => app.template_step(false),
+        "InsertLiveTemplate" => {
+            app.show_templates();
+            true
+        }
+        "FindUsages" | "ShowUsages" => {
+            app.find_usages();
+            true
+        }
+        "RenameElement" => {
+            app.rename();
+            true
+        }
+        "ShowIntentionActions" => {
+            app.show_intentions();
+            true
+        }
+        "ActivateProblemsViewToolWindow" => {
+            app.toggle_problems();
+            true
+        }
+        "HideActiveWindow" => app.hide_tool_window(),
         _ => false,
     }
 }

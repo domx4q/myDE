@@ -38,6 +38,26 @@ fn list_unbound_shows_unimplemented_actions() {
     let d = tmp("unbound");
     let out = Command::new(EXE).arg("--list-unbound").env("MYDE_CONFIG_DIR", &d).output().unwrap();
     let s = String::from_utf8_lossy(&out.stdout);
-    assert!(s.contains("CodeCompletion\tCtrl+Space"));
+    assert!(s.contains("ActivateTerminalToolWindow\tAlt+F12"));
+    assert!(!s.lines().any(|l| l.starts_with("FindUsages\t")));
+    assert!(!s.lines().any(|l| l.starts_with("CodeCompletion\t")));
     assert!(!s.lines().any(|l| l.starts_with("EditorDuplicate\t")));
+}
+
+#[test]
+fn recover_never_follows_planted_files() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = tmp("recover-plant");
+    let state = d.join("state");
+    let mut j = Journal::create(&state.join("journal"), &d.join("x.c"), "secret").unwrap();
+    j.append(&[Change { from: 0, to: 0, text: "!".into() }]).unwrap();
+    drop(j);
+    fs::write(d.join("victim"), "keep").unwrap();
+    std::os::unix::fs::symlink(d.join("victim"), d.join("x.c.recovered")).unwrap();
+    let out = Command::new(EXE).arg("--recover").env("MYDE_STATE_DIR", &state).output().unwrap();
+    assert!(out.status.success());
+    assert_eq!(fs::read_to_string(d.join("victim")).unwrap(), "keep");
+    let written = d.join("x.c.recovered.1");
+    assert_eq!(fs::read_to_string(&written).unwrap(), "!secret");
+    assert_eq!(fs::metadata(&written).unwrap().permissions().mode() & 0o777, 0o600);
 }

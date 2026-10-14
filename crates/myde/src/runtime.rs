@@ -18,6 +18,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
+enum Msg {
+    Term(event::Event),
+    Wake,
+}
+
 /// Restores the terminal on every exit path, including panics that unwind out of `run`.
 struct TerminalGuard {
     kitty: bool,
@@ -99,26 +104,30 @@ pub fn run(opts: Options) -> io::Result<()> {
     let guard = TerminalGuard::enter()?;
     if !guard.kitty {
         app.hint = Some(
-            "Terminal ohne kitty-Tastaturprotokoll: Strg+Umschalt-Kürzel fehlen (kitty/foot empfohlen). Beenden: Terminal schließen, es wird gespeichert".into(),
+            "Terminal ohne kitty-Tastaturprotokoll: Strg+Umschalt-Kürzel fehlen (kitty/foot empfohlen). Beenden: Ctrl+F4 (Tabs schließen, dann myDE)".into(),
         );
     }
     let mut term = Terminal::new(CrosstermBackend::new(io::stdout()))?;
     let (tx, rx) = mpsc::channel();
+    let wake_tx = tx.clone();
+    app.lsp.set_waker(Arc::new(move || {
+        let _ = wake_tx.send(Msg::Wake);
+    }));
     std::thread::spawn(move || {
         while let Ok(ev) = event::read() {
-            if tx.send(ev).is_err() {
+            if tx.send(Msg::Term(ev)).is_err() {
                 break;
             }
         }
     });
     loop {
         match rx.recv_timeout(Duration::from_millis(100)) {
-            Ok(ev) => {
-                guarded(&mut app, |a| a.handle_event(ev));
-                guarded(&mut app, App::after_event);
-                while let Ok(ev) = rx.try_recv() {
-                    guarded(&mut app, |a| a.handle_event(ev));
-                    guarded(&mut app, App::after_event);
+            Ok(msg) => {
+                for msg in std::iter::once(msg).chain(std::iter::from_fn(|| rx.try_recv().ok())) {
+                    if let Msg::Term(ev) = msg {
+                        guarded(&mut app, |a| a.handle_event(ev));
+                        guarded(&mut app, App::after_event);
+                    }
                 }
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -127,6 +136,7 @@ pub fn run(opts: Options) -> io::Result<()> {
         if stop.load(Ordering::Relaxed) {
             app.force_quit();
         }
+        guarded(&mut app, App::poll_lsp);
         guarded(&mut app, |a| a.tick(Instant::now()));
         guarded(&mut app, App::after_event);
         if app.should_exit() {

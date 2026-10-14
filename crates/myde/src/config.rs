@@ -9,6 +9,8 @@ use std::path::Path;
 pub struct Config {
     pub editor: EditorConfig,
     pub history: HistoryConfig,
+    pub lsp: LspConfig,
+    pub format: FormatConfig,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -36,6 +38,42 @@ pub struct HistoryConfig {
 impl Default for HistoryConfig {
     fn default() -> Self {
         Self { max_versions: 50, max_mb: 20 }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct FormatConfig {
+    /// clang-format command; Ctrl+Alt+L formats with it.
+    pub command: Vec<String>,
+    /// clang-format style (`Google` or `{BasedOnStyle: LLVM, ...}`); empty: LLVM with the editor's indent.
+    /// A `.clang-format` in the project always wins.
+    pub style: String,
+}
+
+impl Default for FormatConfig {
+    fn default() -> Self {
+        Self { command: vec!["clang-format".into()], style: String::new() }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct LspConfig {
+    /// Server command for C files; an empty list disables language features.
+    pub command: Vec<String>,
+}
+
+impl Default for LspConfig {
+    fn default() -> Self {
+        let args = [
+            "clangd",
+            "--header-insertion=never",
+            "--header-insertion-decorators=0",
+            "--function-arg-placeholders=0",
+            "--log=error",
+        ];
+        Self { command: args.map(String::from).to_vec() }
     }
 }
 
@@ -77,5 +115,13 @@ mod tests {
         let (c, e) = Config::load(&d);
         assert_eq!(c, Config::default());
         assert!(e.unwrap().starts_with("config.toml"));
+    }
+
+    #[test]
+    fn lsp_command_default_and_override() {
+        assert_eq!(Config::default().lsp.command[0], "clangd");
+        assert!(Config::default().lsp.command.iter().any(|a| a == "--function-arg-placeholders=0"));
+        let c: Config = toml::from_str("[lsp]\ncommand = []\n").unwrap();
+        assert!(c.lsp.command.is_empty());
     }
 }
