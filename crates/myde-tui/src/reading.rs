@@ -63,12 +63,13 @@ pub fn render_reading(buf: &mut Buffer, area: Rect, v: &ReadingView, theme: &The
     for (row, (i, line)) in v.lines.iter().enumerate().skip(top).take(h).enumerate() {
         let y = area.y + row as u16;
         let selected = v.sel.is_some_and(|(a, b)| (a..=b).contains(&i));
+        // The cursor line is brighter than the code-block grey, so it shows everywhere.
         let row_bg = if selected {
             theme.selection
+        } else if i == v.cursor && v.focused && v.sel.is_none() {
+            theme.tab_active_bg
         } else if line.fill {
             theme.gutter_bg
-        } else if i == v.cursor && v.focused && v.sel.is_none() {
-            theme.current_line
         } else {
             theme.bg
         };
@@ -131,7 +132,11 @@ mod tests {
         assert_eq!(l[4].trim_end(), " int x;");
         assert_eq!(buf[(0, 0)].fg, theme.function, "heading color");
         assert!(buf[(0, 0)].modifier.contains(Modifier::UNDERLINED));
-        assert_eq!(buf[(3, 2)].bg, theme.current_line, "cursor line");
+        assert_eq!(buf[(3, 2)].bg, theme.tab_active_bg, "cursor line");
+        let v4 = ReadingView { cursor: 4, ..v };
+        render_reading(&mut buf, area, &v4, &theme);
+        assert_eq!(buf[(19, 4)].bg, theme.tab_active_bg, "the cursor is visible in a code block too");
+        render_reading(&mut buf, area, &v, &theme);
         assert_eq!(buf[(0, 2)].bg, theme.search_current, "current hit");
         assert_eq!(buf[(19, 4)].bg, theme.gutter_bg, "code block over the whole width");
         assert_eq!(buf[(1, 4)].fg, theme.keyword, "C colors");
