@@ -23,6 +23,7 @@ pub mod template;
 pub mod testutil;
 pub mod text;
 pub mod transaction;
+pub mod tree;
 
 pub use document::{Document, Edit, ReadOnly};
 pub use lexer::Lang;
