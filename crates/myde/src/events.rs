@@ -59,6 +59,11 @@ impl App {
             }
             Event::Mouse(m) => self.handle_mouse(m),
             Event::Paste(text) => match self.overlay {
+                Overlay::None if self.terminal_focused() => {
+                    if let Some(c) = &mut self.term.console {
+                        c.paste(&text)
+                    }
+                }
                 Overlay::None if self.problems_focused() || self.tree_focused() => {}
                 Overlay::None if self.completion.is_some() || self.signature.is_some() => {
                     self.completion = None;
@@ -106,6 +111,9 @@ impl App {
     pub fn handle_key(&mut self, k: KeyEvent) {
         self.status = None;
         if self.overlay_key(&k) {
+            return;
+        }
+        if self.term_key(&k) {
             return;
         }
         if self.tree_key(&k) {
@@ -258,6 +266,12 @@ impl App {
             }
             return;
         }
+        if !modal && self.layout.console.contains(Position::new(x, y)) {
+            if let MouseEventKind::Down(MouseButton::Left) = m.kind {
+                self.console_click(y);
+            }
+            return;
+        }
         match m.kind {
             MouseEventKind::Down(MouseButton::Left) if !modal => {
                 if self.layout.tabs.height > 0 && y == self.layout.tabs.y {
@@ -273,6 +287,7 @@ impl App {
                     p.focused = false;
                 }
                 self.tree.focused = false;
+                self.term.focused = false;
                 let now = Instant::now();
                 self.mouse.clicks = match self.mouse.last_click {
                     Some((t, lx, ly)) if now.duration_since(t) < Duration::from_millis(400) && (lx, ly) == (x, y) => {
@@ -382,6 +397,13 @@ impl App {
         let pos = Position::new(x, y);
         if self.tree.open && self.layout.tree.contains(pos) {
             return self.tree_wheel(down);
+        }
+        if self.layout.console.contains(pos) {
+            let delta = if down { -3 } else { 3 };
+            if let Some(c) = self.term.console.as_mut().filter(|_| self.term.open) {
+                c.scroll(delta);
+            }
+            return;
         }
         if self.layout.problems.contains(pos) {
             let n = self.problem_list().len();

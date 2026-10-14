@@ -172,6 +172,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "CopyPaths",
     "FindInPath",
     "ReplaceInPath",
+    "ActivateTerminalToolWindow",
 ];
 
 pub fn type_char(app: &mut App, c: char) {
@@ -630,6 +631,10 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         }
         "SelectIn" => {
             app.select_in_tree();
+            true
+        }
+        "ActivateTerminalToolWindow" => {
+            app.toggle_terminal();
             true
         }
         _ => false,

@@ -40,6 +40,7 @@ pub const TREE_GLOBAL: &[&str] = &[
     "NewFile",
     "SelectIn",
     "CopyPaths",
+    "ActivateTerminalToolWindow",
 ];
 
 impl App {
