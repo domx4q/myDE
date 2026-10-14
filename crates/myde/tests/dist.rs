@@ -193,3 +193,48 @@ fn release_refuses_more_than_ten_megabytes() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("zu groß"));
     assert!(!out_dir.join("myde.zip").exists());
 }
+
+#[test]
+fn release_copies_notes() {
+    if Command::new("zip").arg("-v").output().is_err() {
+        eprintln!("zip fehlt – Test übersprungen");
+        return;
+    }
+    let root = checkout("notes");
+    let bin = root.join("fake-myde");
+    script(&bin, "#!/bin/sh\n");
+    fs::create_dir_all(root.join("xdg/myde/notes/sub")).unwrap();
+    fs::write(root.join("xdg/myde/notes/a.md"), "# A\n").unwrap();
+    fs::write(root.join("xdg/myde/notes/sub/b.c"), "int b;\n").unwrap();
+    let out = output(
+        Command::new(format!("{REPO}/scripts/release.sh"))
+            .env("MYDE_BIN", &bin)
+            .env("MYDE_PKG_OUT", root.join("out"))
+            .env("XDG_CONFIG_HOME", root.join("xdg")),
+    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let list = Command::new("unzip").arg("-Z1").arg(root.join("out/myde.zip")).output().unwrap();
+    let list = String::from_utf8_lossy(&list.stdout);
+    assert!(list.lines().any(|l| l == "myde/notes/a.md"), "{list}");
+    assert!(list.lines().any(|l| l == "myde/notes/sub/b.c"), "{list}");
+}
+
+#[test]
+fn release_embed_notes_builds_itself() {
+    let root = checkout("embed");
+    let bin = root.join("fake-myde");
+    script(&bin, "#!/bin/sh\n");
+    let out = output(
+        Command::new(format!("{REPO}/scripts/release.sh"))
+            .arg("--embed-notes")
+            .env("MYDE_BIN", &bin)
+            .env("MYDE_PKG_OUT", root.join("out")),
+    );
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("MYDE_BIN"), "{}", String::from_utf8_lossy(&out.stderr));
+    let out = output(
+        Command::new(format!("{REPO}/scripts/release.sh")).arg("--falsch").env("MYDE_PKG_OUT", root.join("out")),
+    );
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--embed-notes"));
+}

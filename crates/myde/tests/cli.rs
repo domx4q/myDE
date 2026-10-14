@@ -215,3 +215,21 @@ fn check_works_without_a_usable_temp_folder() {
         !d.join("state").read_dir().unwrap().any(|e| e.unwrap().file_name().to_string_lossy().starts_with("check-"))
     );
 }
+
+#[test]
+fn check_counts_notes() {
+    let d = tmp("check-notes");
+    fs::create_dir_all(d.join("config/notes/sub")).unwrap();
+    fs::write(d.join("config/notes/a.md"), "# A").unwrap();
+    fs::write(d.join("config/notes/sub/b.c"), "int b;").unwrap();
+    let out = check("/usr/bin:/bin", &d.join("config"), &d.join("state"));
+    let s = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        s.lines().any(|l| l.starts_with("✓ Notizen") && l.contains("2 Dateien in") && l.ends_with("0 eingebettet")),
+        "{s}"
+    );
+    let empty = tmp("check-nonotes");
+    let out = check("/usr/bin:/bin", &empty.join("config"), &empty.join("state"));
+    let s = String::from_utf8_lossy(&out.stdout);
+    assert!(s.lines().any(|l| l.starts_with("✓ Notizen") && l.ends_with("keine")), "{s}");
+}

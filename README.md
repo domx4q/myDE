@@ -37,6 +37,21 @@ Sicherungen (Absturz-Journal, Local History, Papierkorb) liegen in `~/.local/sta
 ist der Ordner nicht beschreibbar, in `state/` neben dem Programm.
 Nach einem Absturz: myDE neu starten, es bietet die Wiederherstellung an (oder `./myde --recover`).
 
+## Notizen
+
+Eigene Notizen (Markdown `.md`, C-Beispiele `.c`/`.h`, Text) liegen in `notes/` neben dem Programm,
+sonst in `~/.config/myde/notes/`; Unterordner sind erlaubt.
+
+- `Alt+2` öffnet das Notizfenster rechts (der Projektbaum `Alt+1` bleibt links sichtbar).
+- `.md`-Notizen erscheinen als Leseansicht: Überschriften, Listen, Tabellen und Codeblöcke formatiert.
+  `Ctrl+C` in einem Codeblock kopiert den ganzen Block; `Shift+↑/↓` markiert Zeilen;
+  `Ctrl+F` sucht, `Ctrl+F12` springt zu Überschriften.
+- Notizen sind schreibgeschützt. `F4` gibt eine Notiz zum Bearbeiten frei, `F4` im Markdown-Text
+  zeigt wieder die Leseansicht.
+- `Ctrl+Shift+N` und doppeltes Shift finden auch Notizen. `Ctrl+Shift+F` aus dem Notizfenster sucht in
+  den Notizen; `Alt+N` wechselt zwischen Projekt und Notizen.
+- PDFs und Bilder kommen später (M5d).
+
 ## Wichtige Tasten
 
 | Taste | Funktion |
@@ -58,6 +73,8 @@ Nach einem Absturz: myDE neu starten, es bietet die Wiederherstellung an (oder `
 | Ctrl+F / Ctrl+R | Suchen / Ersetzen |
 | Ctrl+Shift+F / Ctrl+Shift+R | in Dateien suchen / ersetzen |
 | Alt+1 | Projektbaum |
+| Alt+2 | Notizen |
+| F4 | Notiz bearbeiten / Leseansicht |
 | Alt+6 | Probleme |
 | Shift+F10 | Bauen und Starten |
 | Ctrl+F9 | Bauen |
@@ -77,4 +94,6 @@ Nach einem Absturz: myDE neu starten, es bietet die Wiederherstellung an (oder `
 Archiv selbst bauen (Rust mit Target `x86_64-unknown-linux-musl`, `zip`):
 
     scripts/release.sh       # target/release-pkg/myde.zip und myde.tar.gz, übernimmt ~/.config/myde
+                             # (Einstellungen und Notizen)
+    scripts/release.sh --embed-notes   # Notizen komprimiert ins Programm statt in notes/
     scripts/rehearsal.sh     # Generalprobe in Docker (debian:stable)
