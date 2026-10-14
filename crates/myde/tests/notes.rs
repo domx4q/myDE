@@ -531,3 +531,15 @@ fn search_sees_notes_added_after_the_start() {
     key(&mut a, KeyCode::Enter, M::NONE);
     assert_eq!(a.docs[a.active].title(), "Notiz: neu.md");
 }
+
+#[test]
+fn f4_with_an_open_conflict_explains() {
+    let (_, mut a) = reading_app("f4-conflict", LESEN);
+    key(&mut a, KeyCode::F(4), M::NONE);
+    key(&mut a, KeyCode::Char('x'), M::NONE);
+    let i = a.active;
+    a.docs[i].conflict = true;
+    key(&mut a, KeyCode::F(4), M::NONE);
+    assert!(a.status().is_some_and(|s| s.contains("Konflikt")), "{:?}", a.status());
+    assert!(a.docs[i].reading.is_none(), "stays editable until the conflict is decided");
+}
