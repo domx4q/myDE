@@ -81,6 +81,12 @@ pub fn render_reading(buf: &mut Buffer, area: Rect, v: &ReadingView, theme: &The
                 s = s.bg(row_bg);
             }
             for c in text.chars() {
+                // Control characters (ESC, BEL, C1 …) would be sent to the terminal as commands.
+                let c = match c {
+                    '\t' => ' ',
+                    c if c.is_control() => '\u{fffd}',
+                    c => c,
+                };
                 let w = c.width().unwrap_or(0) as u16;
                 if x + w > area.right() {
                     break;
@@ -134,5 +140,21 @@ mod tests {
         assert_eq!(buf[(10, 1)].bg, theme.selection);
         let v = ReadingView { cursor: 4, top: 0, ..v };
         assert_eq!(render_reading(&mut buf, Rect::new(0, 0, 20, 2), &v, &theme), 3, "cursor kept visible");
+    }
+
+    #[test]
+    fn control_characters_never_reach_the_terminal() {
+        let out = render("Text \x1b]52;c;aGFsbG8=\x07 und \x1b[2J\tTab\u{9b}31m\n\n```\ncode\x1b[31m\n```\n", 60);
+        let area = Rect::new(0, 0, 60, 4);
+        let mut buf = Buffer::empty(area);
+        let v =
+            ReadingView { lines: &out.lines, cursor: 0, sel: None, top: 0, hits: &[], current: None, focused: true };
+        render_reading(&mut buf, area, &v, &Theme::darcula());
+        for y in 0..4 {
+            for x in 0..60 {
+                let sym = buf[(x, y)].symbol();
+                assert!(!sym.chars().any(char::is_control), "({x},{y}): {sym:?}");
+            }
+        }
     }
 }

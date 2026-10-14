@@ -181,4 +181,28 @@ mod tests {
         assert_eq!(l[0][10..].trim_end(), "│ Notizen");
         assert!(l[1][10..].starts_with("│ ▾ proj"), "{l:?}");
     }
+
+    #[test]
+    fn control_characters_in_names_never_reach_the_terminal() {
+        let area = Rect::new(0, 0, 30, 3);
+        let mut buf = Buffer::empty(area);
+        let r =
+            vec![TreeRow { depth: 0, name: "a\x1b]0;x\x07b\u{9b}c.md", dir: false, expanded: false, dimmed: false }];
+        let v = TreeView {
+            title: "Notizen\x1b[2J",
+            border_left: true,
+            rows: &r,
+            selected: 0,
+            focused: true,
+            active: None,
+            speed: "",
+            first: 0,
+        };
+        render_tree(&mut buf, area, &v, &Theme::darcula());
+        for y in 0..3 {
+            for x in 0..30 {
+                assert!(!buf[(x, y)].symbol().chars().any(char::is_control), "({x},{y})");
+            }
+        }
+    }
 }
