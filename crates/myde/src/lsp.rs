@@ -132,6 +132,17 @@ impl Lsp {
         self.state == LspState::Ready
     }
 
+    /// Starts the server again on the next tick (e.g. after compile_flags.txt appeared).
+    pub fn restart(&mut self) {
+        if matches!(self.state, LspState::Disabled | LspState::Missing) {
+            return;
+        }
+        self.client = None;
+        self.pending.clear();
+        self.synced.clear();
+        self.state = LspState::Off;
+    }
+
     pub fn ensure_started(&mut self, docs: &[DocView]) {
         if self.state == LspState::Off && docs.iter().any(lsp_doc) {
             self.start();

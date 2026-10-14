@@ -3472,3 +3472,125 @@ fn run_window_renders_header_and_underlines_places() {
     let x = rows[y].find("main.c").unwrap() as u16;
     assert!(buf[(x, y as u16)].modifier.contains(Modifier::UNDERLINED));
 }
+
+const EINS: &str = "#include <stdio.h>\nint main(void) { puts(\"eins\"); return 0; }\n";
+const ZWEI: &str = "#include <stdio.h>\nint main(void) { puts(\"zwei\"); return 0; }\n";
+
+#[test]
+fn make_project_runs_the_program_named_like_the_file() {
+    if !has("gcc") || !has("make") {
+        return;
+    }
+    let (_d, mut a) = c_project(
+        "run-make",
+        &[("aufgabe2.c", ZWEI), ("aufgabe1.c", EINS), ("Makefile", "all: aufgabe1 aufgabe2\n")],
+        FAST,
+    );
+    shift_f10(&mut a);
+    wait_for(&mut a, "end", |a| run_text(a).contains("Prozess beendet"));
+    let text = run_text(&mut a);
+    assert!(text.contains("$ make") && text.contains("zwei") && !text.contains("eins"), "{text}");
+}
+
+#[test]
+fn make_with_several_programs_asks_once() {
+    if !has("gcc") || !has("make") {
+        return;
+    }
+    let (_d, mut a) = c_project(
+        "run-pick",
+        &[("hilfe.h", "\n"), ("aufgabe1.c", EINS), ("aufgabe2.c", ZWEI), ("Makefile", "all: aufgabe1 aufgabe2\n")],
+        FAST,
+    );
+    shift_f10(&mut a);
+    wait_for(&mut a, "question", |a| matches!(a.overlay, Overlay::Pick(_)));
+    let Overlay::Pick(p) = &mut a.overlay else { unreachable!() };
+    p.selected = p.rows.iter().position(|r| r == "aufgabe1").expect("listed");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    wait_for(&mut a, "eins", |a| a.run.phase == Phase::Idle && run_text(a).contains("eins"));
+    shift_f10(&mut a);
+    wait_for(&mut a, "again", |a| a.run.phase == Phase::Idle && run_text(a).contains("eins"));
+    assert!(matches!(a.overlay, Overlay::None), "asked only once");
+}
+
+#[test]
+fn cmake_project_configures_once_and_runs() {
+    if !has("gcc") || !has("cmake") {
+        return;
+    }
+    let (d, mut a) = c_project(
+        "run-cmake",
+        &[
+            ("hallo.c", "#include <stdio.h>\nint main(void) { puts(\"hallo welt\"); return 0; }\n"),
+            ("CMakeLists.txt", "cmake_minimum_required(VERSION 3.10)\nproject(p C)\nadd_executable(hallo hallo.c)\n"),
+        ],
+        FAST,
+    );
+    shift_f10(&mut a);
+    wait_for(&mut a, "end", |a| run_text(a).contains("Prozess beendet"));
+    let text = run_text(&mut a);
+    assert!(text.contains("$ cmake -S . -B build") && text.contains("hallo welt"), "{text}");
+    assert!(d.join("build/compile_commands.json").is_file());
+    shift_f10(&mut a);
+    wait_for(&mut a, "again", |a| a.run.phase == Phase::Idle && run_text(a).contains("hallo welt"));
+    assert!(!run_text(&mut a).contains("cmake -S"), "configured once");
+}
+
+#[test]
+fn undefined_reference_names_the_file_not_built() {
+    if !has("gcc") {
+        return;
+    }
+    let (_d, mut a) = c_project(
+        "run-undef",
+        &[
+            ("main.c", "int hilfe(void);\nint main(void) { return hilfe(); }\n"),
+            ("werkzeug.c", "int hilfe(void) { return 0; }\n"),
+        ],
+        FAST,
+    );
+    shift_f10(&mut a);
+    wait_for(&mut a, "build end", |a| a.run.phase == Phase::Idle);
+    let text = run_text(&mut a);
+    assert!(
+        text.contains("`hilfe` steht in werkzeug.c, die nicht mitgebaut wurde – fehlt #include \"werkzeug.h\"?"),
+        "{text}"
+    );
+    assert!(text.contains("Bauen fehlgeschlagen: 1 Fehler"), "{text}");
+}
+
+fn flags_project(name: &str) -> (PathBuf, App) {
+    let d = tmp(name);
+    config(&d, &format!("[build]\n{FAST}"));
+    fs::write(d.join("main.c"), "int main(void) { return 0; }\n").unwrap();
+    let a = app_in(&d, &["main.c"]);
+    (d, a)
+}
+
+#[test]
+fn compile_flags_are_offered_and_written() {
+    if !has("gcc") {
+        return;
+    }
+    let (d, mut a) = flags_project("run-flags-yes");
+    shift_f10(&mut a);
+    assert!(matches!(a.overlay, Overlay::Confirm(_)));
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(fs::read_to_string(d.join("compile_flags.txt")).unwrap(), "-Wall\n-Wextra\n-I.\n");
+    wait_for(&mut a, "run", |a| run_text(a).contains("Prozess beendet mit Code 0"));
+}
+
+#[test]
+fn declined_compile_flags_still_build_and_are_not_asked_again() {
+    if !has("gcc") {
+        return;
+    }
+    let (d, mut a) = flags_project("run-flags-no");
+    shift_f10(&mut a);
+    assert!(matches!(a.overlay, Overlay::Confirm(_)), "asked first");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(!d.join("compile_flags.txt").exists());
+    wait_for(&mut a, "run", |a| run_text(a).contains("Prozess beendet mit Code 0"));
+    shift_f10(&mut a);
+    assert!(matches!(a.overlay, Overlay::None), "asked once per session");
+}

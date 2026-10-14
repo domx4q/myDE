@@ -62,6 +62,8 @@ pub enum PickKind {
     /// Places in LSP coordinates (the file may not be open yet).
     Usages(Vec<(PathBuf, LspPos)>),
     Actions(Vec<CodeAction>),
+    /// Programs after a make/CMake build.
+    Program(Vec<PathBuf>),
 }
 
 pub struct PickState {
@@ -115,6 +117,10 @@ pub enum ConfirmKind {
     Delete(PathBuf),
     /// Replace in Path: the popup comes back on Esc.
     ReplaceAll(Box<FindPathState>),
+    /// Create compile_flags.txt, then build (and run).
+    CompileFlags {
+        run: bool,
+    },
 }
 
 pub struct ConfirmState {
