@@ -9,6 +9,7 @@ pub mod config;
 pub mod dialogs;
 pub mod docview;
 pub mod events;
+pub mod format;
 pub mod lsp;
 pub mod overlay;
 pub mod problems;

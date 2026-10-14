@@ -919,27 +919,103 @@ fn ctrl_click_goes_to_declaration() {
     assert!(pump(&mut a, |a| sel(a) == (4, 4)));
 }
 
+/// A stand-in for clang-format that records its arguments and input and prints `xml`.
+fn fake_format(d: &Path, xml: &str) -> String {
+    let exe = d.join("clang-format");
+    fs::write(d.join("fmt-out.xml"), xml).unwrap();
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{0}/fmt-args.txt'\ncat > '{0}/fmt-stdin.txt'\ncat '{0}/fmt-out.xml'\n",
+        d.display()
+    );
+    fs::write(&exe, script).unwrap();
+    fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
+    format!("[format]\ncommand = [{:?}]\n", exe.display().to_string())
+}
+
+/// An app on `a.c` with a silent language server and `format_toml` appended to the config.
+fn format_app(name: &str, content: &str, format_toml: &str) -> (PathBuf, App) {
+    let d = tmp(name);
+    fs::write(d.join("a.c"), content).unwrap();
+    fake_lsp(&d, &json!({}));
+    let mut cfg = fs::read_to_string(d.join("config/config.toml")).unwrap();
+    cfg.push_str(format_toml);
+    fs::write(d.join("config/config.toml"), cfg).unwrap();
+    let a = App::new(Options {
+        files: vec![d.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    (d, a)
+}
+
+fn xml(repls: &[(usize, usize, &str)]) -> String {
+    let body: String =
+        repls.iter().map(|(o, l, t)| format!("<replacement offset='{o}' length='{l}'>{t}</replacement>\n")).collect();
+    format!(
+        "<?xml version='1.0'?>\n<replacements xml:space='preserve' incomplete_format='false'>\n{body}</replacements>\n"
+    )
+}
+
 #[test]
-fn reformat_applies_edits_as_one_undo_step() {
-    let script = json!({"textDocument/formatting": [
-        {"range": {"start": {"line": 0, "character": 3}, "end": {"line": 0, "character": 5}}, "newText": " "},
-        {"range": {"start": {"line": 0, "character": 6}, "end": {"line": 0, "character": 7}}, "newText": " = "}]});
-    let (_, _, mut a) = lsp_app("fmt", "int  x=1;", script);
+fn reformat_runs_clang_format_with_the_configured_indent_as_one_undo_step() {
+    let d = tmp("fmt-dir");
+    let fmt = fake_format(&d, &xml(&[(3, 2, " "), (6, 1, " = ")]));
+    let (d, mut a) = format_app("fmt", "int  x=1;", &format!("[editor]\nindent_size = 3\n{fmt}"));
     key(&mut a, KeyCode::Char('l'), M::CONTROL | M::ALT);
-    assert!(pump(&mut a, |a| text(a) == "int x = 1;"));
+    assert_eq!(text(&a), "int x = 1;");
+    let fd = fmt.split('"').nth(1).map(|p| Path::new(p).parent().unwrap().to_path_buf()).unwrap();
+    let args = fs::read_to_string(fd.join("fmt-args.txt")).unwrap();
+    assert!(args.lines().any(|l| l == format!("--assume-filename={}", d.join("a.c").display())), "{args}");
+    assert!(args.lines().any(|l| l.starts_with("--style={BasedOnStyle: LLVM, IndentWidth: 3,")), "{args}");
+    assert!(args.lines().any(|l| l == "--output-replacements-xml"), "{args}");
+    assert_eq!(fs::read_to_string(fd.join("fmt-stdin.txt")).unwrap(), "int  x=1;");
     ctrl(&mut a, 'z');
     assert_eq!(text(&a), "int  x=1;");
 }
 
 #[test]
-fn stale_formatting_is_dropped() {
-    let script = json!({"textDocument/formatting": [
-        {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 9}}, "newText": "WRONG"}]});
-    let (_, _, mut a) = lsp_app("fmt-stale", "int  x=1;", script);
-    a.reformat();
-    ch(&mut a, 'y');
-    pump(&mut a, |a| a.status().is_some_and(|s| s.contains("erneut formatieren")));
-    assert_eq!(text(&a), "int  x=1;y");
+fn reformat_selection_passes_byte_offsets() {
+    let d = tmp("fmt-sel-dir");
+    let fmt = fake_format(&d, &xml(&[(12, 2, " ")]));
+    let (_, mut a) = format_app("fmt-sel", "/* \u{e4} */ int  x=1;", &fmt);
+    a.docs[0].doc.set_sels(Selections::single(myde_core::Selection::new(8, 17)));
+    key(&mut a, KeyCode::Char('l'), M::CONTROL | M::ALT);
+    assert_eq!(text(&a), "/* \u{e4} */ int x=1;");
+    let args = fs::read_to_string(d.join("fmt-args.txt")).unwrap();
+    assert!(args.lines().any(|l| l == "--offset=9") && args.lines().any(|l| l == "--length=9"), "{args}");
+}
+
+#[test]
+fn missing_clang_format_says_how_to_install_it() {
+    let (_, mut a) = format_app("fmt-missing", "int  x=1;", "[format]\ncommand = [\"/nonexistent/clang-format\"]\n");
+    key(&mut a, KeyCode::Char('l'), M::CONTROL | M::ALT);
+    assert_eq!(text(&a), "int  x=1;");
+    assert!(a.status().unwrap().contains("apt install clang-format"), "{:?}", a.status());
+}
+
+#[test]
+fn clang_format_errors_are_shown_and_change_nothing() {
+    let d = tmp("fmt-err-dir");
+    let exe = d.join("clang-format");
+    fs::write(&exe, "#!/bin/sh\ncat >/dev/null\necho 'Invalid value for -style' >&2\nexit 1\n").unwrap();
+    fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
+    let (_, mut a) =
+        format_app("fmt-err", "int  x=1;", &format!("[format]\ncommand = [{:?}]\n", exe.display().to_string()));
+    key(&mut a, KeyCode::Char('l'), M::CONTROL | M::ALT);
+    assert_eq!(text(&a), "int  x=1;");
+    assert!(a.status().unwrap().contains("Invalid value for -style"), "{:?}", a.status());
+}
+
+#[test]
+fn real_clang_format_indents_with_four_spaces() {
+    if !std::process::Command::new("clang-format").arg("--version").output().is_ok_and(|o| o.status.success()) {
+        eprintln!("clang-format missing, skipped");
+        return;
+    }
+    let (_, mut a) = format_app("fmt-real", "int main(void){\nif(1){return 0;}\n}\n", "");
+    key(&mut a, KeyCode::Char('l'), M::CONTROL | M::ALT);
+    assert_eq!(text(&a), "int main(void) {\n    if (1) {\n        return 0;\n    }\n}\n");
 }
 fn clangd_available() -> bool {
     std::process::Command::new("clangd").arg("--version").output().is_ok_and(|o| o.status.success())
@@ -1768,13 +1844,14 @@ fn server_edit_after_further_typing_is_refused() {
 
 #[test]
 fn focused_problems_panel_blocks_reformat() {
-    let d = tmp("problems-format");
-    fs::write(d.join("a.c"), "int x;\n").unwrap();
-    let fmt = json!([{"range": lsp_range(0, 0, 0), "newText": "// formatted\n"}]);
-    let (_, mut a) = lsp_app_at(&d, json!({"textDocument/formatting": fmt}));
+    let d = tmp("problems-format-dir");
+    let fmt = fake_format(&d, &xml(&[(0, 0, "// formatted&#10;")]));
+    let (_, mut a) = format_app("problems-format", "int x;\n", &fmt);
+    key(&mut a, KeyCode::Char('l'), M::CONTROL | M::ALT);
+    assert_eq!(text(&a), "// formatted\nint x;\n", "the stand-in formats outside the panel");
+    ctrl(&mut a, 'z');
     key(&mut a, KeyCode::Char('6'), M::ALT);
     key(&mut a, KeyCode::Char('l'), M::CONTROL | M::ALT);
-    pump(&mut a, |_| false);
     assert_eq!(text(&a), "int x;\n");
 }
 

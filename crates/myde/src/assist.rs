@@ -7,11 +7,11 @@ use crate::lsp::Pending;
 use crate::overlay::{DocState, Overlay};
 use myde_core::Selections;
 use myde_core::text::word_at;
-use myde_core::{Assoc, Edit, Selection, Transaction};
+use myde_core::{Assoc, Change, Edit, Selection, Transaction};
 use myde_lsp::LspEvent;
 use myde_lsp::protocol::parse_selection_ranges;
-use myde_lsp::protocol::{edits_to_changes, parse_locations, parse_text_edits, parse_workspace_edit};
 use myde_lsp::protocol::{from_lsp, parse_diagnostics, parse_hover, path_to_uri, pos_json, to_lsp};
+use myde_lsp::protocol::{parse_locations, parse_workspace_edit};
 use myde_lsp::serde_json::Value;
 use myde_lsp::serde_json::json;
 use std::io::Read;
@@ -71,6 +71,20 @@ pub fn man_page(word: &str) -> Option<Vec<String>> {
     let text = strip_overstrike(&reader.join().ok()?);
     let lines: Vec<String> = text.lines().take(500).map(str::to_string).collect();
     (!lines.is_empty()).then_some(lines)
+}
+
+/// clang-format's byte replacements as char changes; `None` when one does not fit the text.
+fn replacement_changes(rope: &myde_core::Rope, repls: Vec<crate::format::Repl>) -> Option<Vec<Change>> {
+    let mut changes = Vec::new();
+    for r in repls {
+        let end = r.offset.checked_add(r.len).filter(|&e| e <= rope.len_bytes())?;
+        let (from, to) = (rope.byte_to_char(r.offset), rope.byte_to_char(end));
+        if rope.char_to_byte(from) != r.offset || rope.char_to_byte(to) != end {
+            return None;
+        }
+        changes.push(Change { from, to, text: r.text });
+    }
+    Some(changes)
 }
 
 impl App {
@@ -263,39 +277,30 @@ impl App {
         self.go_to_place(target);
     }
 
+    /// Ctrl+Alt+L: clang-format on the file or the selected lines, applied as one undo step.
     pub fn reformat(&mut self) {
         let Some(dv) = self.active_doc() else { return };
-        let path = dv.doc.path.clone();
-        let version = dv.doc.version();
-        let rope = dv.doc.rope();
-        let p = dv.doc.sels().primary();
-        let options = json!({"tabSize": self.settings.tab_width, "insertSpaces": self.settings.indent_unit != "\t"});
-        let doc = json!({"uri": path_to_uri(&path)});
-        let (method, params) = if p.is_empty() {
-            ("textDocument/formatting", json!({"textDocument": doc, "options": options}))
-        } else {
-            let range = json!({"start": pos_json(to_lsp(rope, p.from())), "end": pos_json(to_lsp(rope, p.to()))});
-            ("textDocument/rangeFormatting", json!({"textDocument": doc, "range": range, "options": options}))
-        };
-        self.lsp.sync(&self.docs);
-        if self.lsp.request(method, params, Pending::Formatting { doc: path, version }).is_none() {
-            self.set_status("clangd nicht bereit");
-        }
-    }
-
-    pub(crate) fn on_formatting(&mut self, result: Value, doc: PathBuf, version: u64) {
-        let Some(i) = self.docs.iter().position(|d| d.doc.path == doc) else { return };
-        if self.docs[i].doc.version() != version {
-            self.set_status("Datei wurde inzwischen geändert – bitte erneut formatieren");
+        if !crate::lsp::lsp_doc(dv) {
+            self.set_status("Formatieren gibt es nur für C-Dateien");
             return;
         }
-        let edits = parse_text_edits(&result);
-        let dv = &mut self.docs[i];
-        let changes = edits_to_changes(dv.doc.rope(), &edits);
+        let rope = dv.doc.rope();
+        let p = dv.doc.sels().primary();
+        let range = (!p.is_empty()).then(|| (rope.char_to_byte(p.from()), rope.char_to_byte(p.to())));
+        let style = crate::format::style_arg(&dv.doc.path, &self.config.format.style, &self.settings);
+        let result = crate::format::run(&self.config.format.command, &style, &dv.doc.path, &rope.to_string(), range);
+        let repls = match result {
+            Ok(r) => r,
+            Err(e) => return self.set_error(e),
+        };
+        let Some(changes) = self.active_doc().and_then(|dv| replacement_changes(dv.doc.rope(), repls)) else {
+            return self.set_error("clang-format: Antwort passt nicht zur Datei");
+        };
         if changes.is_empty() {
             self.set_status("Bereits formatiert");
             return;
         }
+        let Some(dv) = self.docs.get_mut(self.active) else { return };
         let tx = Transaction::new(dv.doc.rope(), changes);
         let sels = dv
             .doc
@@ -362,7 +367,6 @@ impl App {
             Pending::Signature => self.on_signature(id, v),
             Pending::Hover { word, doc, head, version } => self.on_hover(v, word, (doc, head, version)),
             Pending::Definition { from } => self.on_definition(v, from),
-            Pending::Formatting { doc, version } => self.on_formatting(v, doc, version),
             Pending::References { word, from } => self.on_references(v, word, from),
             Pending::PrepareRename { word, from } => self.on_prepare_rename(v, word, from),
             Pending::Rename { versions } => self.on_rename(v, versions),
