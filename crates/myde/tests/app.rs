@@ -3152,7 +3152,7 @@ fn config(d: &Path, extra: &str) {
 fn wait_for(a: &mut App, what: &str, f: impl Fn(&mut App) -> bool) {
     let end = Instant::now() + Duration::from_secs(30);
     while !f(a) {
-        assert!(Instant::now() < end, "timeout: {what}");
+        assert!(Instant::now() < end, "timeout: {what}\nRun:\n{}", a.run.console.text());
         std::thread::sleep(Duration::from_millis(10));
         a.tick(Instant::now());
         a.after_event();
@@ -3230,4 +3230,245 @@ fn terminal_panel_renders_and_mouse_moves_the_focus() {
     assert!(!a.term.focused, "editor click");
     click(&mut a, head as u16 + 2);
     assert!(a.term.focused, "terminal click");
+}
+
+use myde::run::Phase;
+use ratatui::style::Modifier;
+
+fn has(cmd: &str) -> bool {
+    std::process::Command::new(cmd).arg("--version").output().is_ok()
+}
+
+fn run_text(a: &mut App) -> String {
+    a.run.console.text()
+}
+
+fn shift_f10(a: &mut App) {
+    key(a, KeyCode::F(10), M::SHIFT);
+}
+
+fn ctrl_f(a: &mut App, n: u8) {
+    key(a, KeyCode::F(n), M::CONTROL);
+}
+
+fn caret_line(a: &App) -> usize {
+    let dv = &a.docs[a.active];
+    dv.doc.rope().char_to_line(dv.doc.sels().primary().head)
+}
+
+const FAST: &str = "cflags = [\"-Wall\"]\n";
+
+/// A C project; `compile_flags.txt` exists, so Shift+F10 builds without asking. Opens `files[0]`.
+fn c_project(name: &str, files: &[(&str, &str)], build: &str) -> (PathBuf, App) {
+    let d = tmp(name);
+    config(&d, &format!("[build]\n{build}"));
+    fs::write(d.join("compile_flags.txt"), "-Wall\n").unwrap();
+    for (f, text) in files {
+        if let Some(p) = Path::new(f).parent() {
+            fs::create_dir_all(d.join(p)).unwrap();
+        }
+        fs::write(d.join(f), text).unwrap();
+    }
+    let a = app_in(&d, &[files[0].0]);
+    (d, a)
+}
+
+#[test]
+fn shift_f10_builds_with_included_sources_and_runs_with_input() {
+    if !has("gcc") {
+        return;
+    }
+    let (d, mut a) = c_project(
+        "run-auto",
+        &[
+            (
+                "main.c",
+                "#include <stdio.h>\n#include \"liste.h\"\n\nint main(void)\n{\n    int x;\n    printf(\"Zahl: \");\n    if (scanf(\"%d\", &x) != 1)\n        return 1;\n    printf(\"doppelt %d\\n\", doppelt(x));\n    return 0;\n}\n",
+            ),
+            ("liste.h", "int doppelt(int x);\n"),
+            ("liste.c", "#include \"liste.h\"\nint doppelt(int x) { return 2 * x; }\n"),
+            ("anders.c", "int main(void) { return 7; }\n"),
+        ],
+        FAST,
+    );
+    shift_f10(&mut a);
+    assert!(a.run.open && a.run.focused);
+    wait_for(&mut a, "prompt without newline", |a| run_text(a).ends_with("Zahl:"));
+    let text = run_text(&mut a);
+    assert!(text.contains("$ gcc -Wall main.c liste.c -o build/main -lm"), "{text}");
+    assert!(!text.contains("anders.c"));
+    typ(&mut a, "21\n");
+    wait_for(&mut a, "end", |a| run_text(a).contains("Prozess beendet mit Code 0"));
+    assert!(run_text(&mut a).contains("doppelt 42"));
+    assert!(d.join("build/main").is_file());
+    assert!(!a.docs[0].doc.is_dirty(), "input went to the program");
+}
+
+#[test]
+fn build_errors_are_counted_selected_and_open_on_enter() {
+    if !has("gcc") {
+        return;
+    }
+    let (_d, mut a) = c_project("run-error", &[("main.c", "int main(void)\n{\n    return 0;\n}\n")], FAST);
+    // An unsaved edit: Ctrl+F9 saves before building.
+    let at = a.docs[0].doc.rope().line_to_char(2);
+    a.docs[0].doc.set_sels(Selections::caret(at));
+    typ(&mut a, "    int y = ;\n");
+    ctrl_f(&mut a, 9);
+    wait_for(&mut a, "build end", |a| a.run.phase == Phase::Idle);
+    let text = run_text(&mut a);
+    assert!(text.contains("Bauen fehlgeschlagen: 1 Fehler"), "{text}");
+    assert!(a.run.open && a.run.focused, "errors take the focus");
+    let row = a.run.selected.expect("first error selected");
+    assert!(a.run.console.lines()[row].contains("main.c:3:"), "{text}");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(!a.run.focused);
+    assert_eq!(caret_line(&a), 2);
+}
+
+#[test]
+fn ctrl_alt_down_walks_the_places_from_the_editor() {
+    if !has("gcc") {
+        return;
+    }
+    let (_d, mut a) =
+        c_project("run-next", &[("main.c", "int main(void)\n{\n    int a;\n    int b;\n    return 0;\n}\n")], FAST);
+    ctrl_f(&mut a, 9);
+    wait_for(&mut a, "build end", |a| a.run.phase == Phase::Idle);
+    let text = run_text(&mut a);
+    assert!(text.contains("Gebaut: 2 Warnungen"), "{text}");
+    assert!(a.run.open && !a.run.focused, "a successful build leaves the focus in the editor");
+    ctrl_alt(&mut a, KeyCode::Down);
+    let first = caret_line(&a);
+    ctrl_alt(&mut a, KeyCode::Down);
+    let second = caret_line(&a);
+    let mut both = [first, second];
+    both.sort();
+    assert_eq!(both, [2, 3]);
+    ctrl_alt(&mut a, KeyCode::Up);
+    assert_eq!(caret_line(&a), first);
+}
+
+#[test]
+fn ctrl_f2_stops_endless_output() {
+    if !has("gcc") {
+        return;
+    }
+    let (_d, mut a) = c_project(
+        "run-endless",
+        &[("main.c", "#include <stdio.h>\nint main(void)\n{\n    for (;;)\n        printf(\"x\");\n}\n")],
+        FAST,
+    );
+    shift_f10(&mut a);
+    wait_for(&mut a, "running", |a| a.run.phase == Phase::Running);
+    for _ in 0..20 {
+        a.tick(Instant::now());
+    }
+    let t = Instant::now();
+    ctrl_f(&mut a, 2);
+    wait_for(&mut a, "stopped", |a| a.run.phase == Phase::Idle);
+    assert!(t.elapsed() < Duration::from_secs(3));
+    assert!(run_text(&mut a).contains("Prozess beendet durch Signal 15 (Terminated)"));
+}
+
+#[test]
+fn shift_f10_while_running_restarts() {
+    if !has("gcc") {
+        return;
+    }
+    let (_d, mut a) = c_project(
+        "run-again",
+        &[(
+            "main.c",
+            "#include <stdio.h>\n#include <unistd.h>\nint main(void)\n{\n    puts(\"start\");\n    fflush(stdout);\n    pause();\n}\n",
+        )],
+        FAST,
+    );
+    shift_f10(&mut a);
+    wait_for(&mut a, "first run", |a| run_text(a).contains("start"));
+    let first = a.run.console.pid().expect("running");
+    shift_f10(&mut a);
+    wait_for(&mut a, "second run", |a| run_text(a).contains("start"));
+    assert_ne!(a.run.console.pid(), Some(first));
+    assert_eq!(run_text(&mut a).matches("$ gcc").count(), 1, "fresh output");
+    let end = Instant::now() + Duration::from_secs(5);
+    // SAFETY: probing with signal 0.
+    while unsafe { libc::kill(first as i32, 0) } == 0 {
+        assert!(Instant::now() < end, "old program still alive");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn shift_f10_without_main_runs_the_last_program() {
+    if !has("gcc") {
+        return;
+    }
+    let (d, mut a) = c_project(
+        "run-last",
+        &[
+            ("liste.h", "int f(void);\n"),
+            ("main.c", "#include <stdio.h>\nint main(void) { puts(\"hallo\"); return 0; }\n"),
+        ],
+        FAST,
+    );
+    shift_f10(&mut a);
+    assert_eq!(a.status(), Some("Keine main()-Funktion in dieser Datei"));
+    a.open(&d.join("main.c"));
+    shift_f10(&mut a);
+    wait_for(&mut a, "first run", |a| a.run.phase == Phase::Idle && run_text(a).contains("Code 0"));
+    a.open(&d.join("liste.h"));
+    shift_f10(&mut a);
+    wait_for(&mut a, "last program again", |a| a.run.phase == Phase::Idle && run_text(a).contains("hallo"));
+    assert!(run_text(&mut a).contains("build/main"));
+}
+
+#[test]
+fn missing_compiler_names_the_apt_package() {
+    let (_d, mut a) =
+        c_project("run-nocc", &[("main.c", "int main(void) { return 0; }\n")], "cc = \"myde-gcc-fehlt\"\n");
+    shift_f10(&mut a);
+    let text = run_text(&mut a);
+    assert!(text.contains("myde-gcc-fehlt nicht gefunden (sudo apt install myde-gcc-fehlt)"), "{text}");
+    assert!(text.contains("Bauen fehlgeschlagen"));
+    assert_eq!(a.run.phase, Phase::Idle);
+}
+
+#[test]
+fn sanitizer_report_selects_the_project_line() {
+    if !has("gcc") {
+        return;
+    }
+    let (_d, mut a) = c_project(
+        "run-asan",
+        &[(
+            "main.c",
+            "#include <stdio.h>\n#include <stdlib.h>\nint main(int argc, char **argv)\n{\n    int *p = malloc(3 * sizeof *p);\n    p[argc + 2] = 7;\n    printf(\"%d %s\\n\", p[argc + 2], argv[0]);\n    free(p);\n    return 0;\n}\n",
+        )],
+        "cflags = [\"-g\", \"-fsanitize=address,undefined\"]\n",
+    );
+    shift_f10(&mut a);
+    wait_for(&mut a, "program end", |a| run_text(a).contains("Prozess beendet mit Code"));
+    let text = run_text(&mut a);
+    assert!(text.contains("heap-buffer-overflow"), "{text}");
+    let row = a.run.selected.expect("place selected");
+    assert!(a.run.console.lines()[row].contains("main.c:6"), "{text}");
+}
+
+#[test]
+fn run_window_renders_header_and_underlines_places() {
+    if !has("gcc") {
+        return;
+    }
+    let (_d, mut a) = c_project("run-render", &[("main.c", "int main(void)\n{\n    int y = ;\n}\n")], FAST);
+    ctrl_f(&mut a, 9);
+    wait_for(&mut a, "build end", |a| a.run.phase == Phase::Idle);
+    let mut t = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    t.draw(|f| a.render(f)).unwrap();
+    let buf = t.backend().buffer().clone();
+    let rows = myde_tui::buffer_lines(&buf);
+    assert!(rows.iter().any(|r| r.contains("Run: ") && r.contains("Ctrl+F2")));
+    let y = rows.iter().position(|r| r.contains("main.c:3:")).expect("place row");
+    let x = rows[y].find("main.c").unwrap() as u16;
+    assert!(buf[(x, y as u16)].modifier.contains(Modifier::UNDERLINED));
 }

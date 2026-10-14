@@ -27,6 +27,8 @@ impl App {
             None => {
                 self.term.open = false;
                 self.term.focused = false;
+                self.run.open = false;
+                self.run.focused = false;
                 Some(ProblemsState { selected: 0, focused: true })
             }
         };
@@ -37,6 +39,11 @@ impl App {
         if self.tree_focused() {
             self.tree.open = false;
             self.tree.focused = false;
+            return true;
+        }
+        if self.run.open {
+            self.run.open = false;
+            self.run.focused = false;
             return true;
         }
         if self.term.open {

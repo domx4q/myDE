@@ -41,6 +41,13 @@ pub const TREE_GLOBAL: &[&str] = &[
     "SelectIn",
     "CopyPaths",
     "ActivateTerminalToolWindow",
+    "ActivateRunToolWindow",
+    "CompileDirty",
+    "Run",
+    "Rerun",
+    "Stop",
+    "NextOccurence",
+    "PreviousOccurence",
 ];
 
 impl App {
