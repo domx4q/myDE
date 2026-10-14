@@ -62,3 +62,19 @@ fn recover_never_follows_planted_files() {
     assert_eq!(fs::read_to_string(&written).unwrap(), "!secret");
     assert_eq!(fs::metadata(&written).unwrap().permissions().mode() & 0o777, 0o600);
 }
+
+#[test]
+fn config_beside_the_program_is_used() {
+    let d = tmp("beside");
+    fs::create_dir_all(d.join("config")).unwrap();
+    fs::copy(EXE, d.join("myde")).unwrap();
+    // An empty action entry removes the shortcut, so Debug is no longer listed.
+    fs::write(d.join("config/keymap.xml"), r#"<keymap name="k" parent="$default"><action id="Debug"/></keymap>"#)
+        .unwrap();
+    let out = Command::new(d.join("myde")).arg("--list-unbound").env_remove("MYDE_CONFIG_DIR").output().unwrap();
+    let s = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success());
+    assert!(!s.lines().any(|l| l.starts_with("Debug\t")), "{s}");
+    let plain = Command::new(EXE).arg("--list-unbound").env("MYDE_CONFIG_DIR", d.join("none")).output().unwrap();
+    assert!(String::from_utf8_lossy(&plain.stdout).lines().any(|l| l.starts_with("Debug\t")));
+}
