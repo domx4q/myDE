@@ -1,0 +1,44 @@
+//! Modal and non-modal UI states on top of the editor.
+
+use myde_core::diff::DiffLine;
+use myde_core::journal::Recovered;
+use myde_core::search::Query;
+use myde_tui::field::TextField;
+
+pub struct FindState {
+    pub query: TextField,
+    pub replace: Option<TextField>,
+    pub focus_replace: bool,
+    pub opts: Query,
+    pub matches: Vec<(usize, usize)>,
+    pub current: Option<usize>,
+    pub error: Option<String>,
+    /// (document index, document version) the matches belong to.
+    pub computed_for: Option<(usize, u64)>,
+}
+
+pub struct RecoveryState {
+    pub items: Vec<Recovered>,
+    /// Current disk content per item.
+    pub disk: Vec<String>,
+    pub selected: usize,
+    pub diff: Vec<DiffLine>,
+}
+
+pub struct HistoryState {
+    pub doc: usize,
+    pub entries: Vec<u64>,
+    pub selected: usize,
+    pub snapshot: String,
+    pub diff: Vec<DiffLine>,
+}
+
+pub enum Overlay {
+    None,
+    Find(FindState),
+    GotoLine(TextField),
+    Recovery(RecoveryState),
+    History(HistoryState),
+    ExternalChange(usize),
+    Message(String),
+}

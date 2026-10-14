@@ -1,0 +1,81 @@
+//! User configuration (`config.toml`). Invalid files fall back to defaults with a message.
+
+use myde_core::Settings;
+use serde::Deserialize;
+use std::path::Path;
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Config {
+    pub editor: EditorConfig,
+    pub history: HistoryConfig,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct EditorConfig {
+    pub tab_width: usize,
+    pub indent_size: usize,
+    pub use_tabs: bool,
+    pub autosave_idle_ms: u64,
+}
+
+impl Default for EditorConfig {
+    fn default() -> Self {
+        Self { tab_width: 4, indent_size: 4, use_tabs: false, autosave_idle_ms: 2000 }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct HistoryConfig {
+    pub max_versions: usize,
+    pub max_mb: u64,
+}
+
+impl Default for HistoryConfig {
+    fn default() -> Self {
+        Self { max_versions: 50, max_mb: 20 }
+    }
+}
+
+impl Config {
+    pub fn load(dir: &Path) -> (Config, Option<String>) {
+        match std::fs::read_to_string(dir.join("config.toml")) {
+            Ok(s) => match toml::from_str(&s) {
+                Ok(c) => (c, None),
+                Err(e) => (Config::default(), Some(format!("config.toml: {e}"))),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Config::default(), None),
+            Err(e) => (Config::default(), Some(format!("config.toml: {e}"))),
+        }
+    }
+
+    pub fn settings(&self) -> Settings {
+        let indent_unit =
+            if self.editor.use_tabs { "\t".to_string() } else { " ".repeat(self.editor.indent_size.clamp(1, 16)) };
+        Settings { tab_width: self.editor.tab_width.clamp(1, 16), indent_unit }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_partial_and_invalid() {
+        let d = std::env::temp_dir().join(format!("myde-cfg-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let _ = std::fs::remove_file(d.join("config.toml"));
+        assert_eq!(Config::load(&d), (Config::default(), None));
+        std::fs::write(d.join("config.toml"), "[editor]\ntab_width = 8\nuse_tabs = true\n").unwrap();
+        let (c, e) = Config::load(&d);
+        assert!(e.is_none());
+        assert_eq!((c.editor.tab_width, c.editor.autosave_idle_ms), (8, 2000));
+        assert_eq!(c.settings(), Settings { tab_width: 8, indent_unit: "\t".into() });
+        std::fs::write(d.join("config.toml"), "[editor\n").unwrap();
+        let (c, e) = Config::load(&d);
+        assert_eq!(c, Config::default());
+        assert!(e.unwrap().starts_with("config.toml"));
+    }
+}
