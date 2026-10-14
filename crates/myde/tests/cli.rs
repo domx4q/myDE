@@ -38,7 +38,8 @@ fn list_unbound_shows_unimplemented_actions() {
     let d = tmp("unbound");
     let out = Command::new(EXE).arg("--list-unbound").env("MYDE_CONFIG_DIR", &d).output().unwrap();
     let s = String::from_utf8_lossy(&out.stdout);
-    assert!(s.contains("FindUsages\tAlt+F7"));
+    assert!(s.contains("ActivateTerminalToolWindow\tAlt+F12"));
+    assert!(!s.lines().any(|l| l.starts_with("FindUsages\t")));
     assert!(!s.lines().any(|l| l.starts_with("CodeCompletion\t")));
     assert!(!s.lines().any(|l| l.starts_with("EditorDuplicate\t")));
 }

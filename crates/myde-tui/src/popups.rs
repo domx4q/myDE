@@ -112,6 +112,36 @@ pub fn render_doc(buf: &mut Buffer, area: Rect, title: &str, lines: &[String], s
     buf.set_stringn(inner.x, inner.bottom() - 1, footer, inner.width as usize, style.fg(theme.gutter_fg));
 }
 
+/// Centered choice list (usages, code actions); the selected row is highlighted, `help` is the last line.
+pub fn render_pick(
+    buf: &mut Buffer,
+    area: Rect,
+    title: &str,
+    rows: &[String],
+    selected: usize,
+    help: &str,
+    theme: &Theme,
+) {
+    let content = rows.iter().map(|r| r.chars().count()).max().unwrap_or(0);
+    let want = content.max(title.chars().count() + 4).max(help.chars().count()) as u16 + 4;
+    let w = want.min(area.width * 9 / 10).max(20.min(area.width));
+    let h = (rows.len() as u16 + 3).min(area.height * 7 / 10).max(4.min(area.height));
+    let inner = draw_box(buf, centered(area, w, h), title, theme);
+    if inner.height < 2 || inner.width < 4 {
+        return;
+    }
+    let style = Style::default().bg(theme.dialog_bg).fg(theme.fg);
+    let body = (inner.height - 1) as usize;
+    let first = selected.saturating_sub(body - 1);
+    for (row, (i, r)) in rows.iter().enumerate().skip(first).take(body).enumerate() {
+        let s = if i == selected { style.bg(theme.selection) } else { style };
+        let y = inner.y + row as u16;
+        buf.set_stringn(inner.x, y, " ".repeat(inner.width as usize), inner.width as usize, s);
+        buf.set_stringn(inner.x + 1, y, r.replace('\t', "    "), inner.width as usize - 1, s);
+    }
+    buf.set_stringn(inner.x, inner.bottom() - 1, help, inner.width as usize, style.fg(theme.gutter_fg));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,5 +217,23 @@ mod tests {
     fn templates_are_marked_with_t() {
         assert_eq!(kind_char(TEMPLATE_KIND), 'T');
         assert_eq!(kind_char(3), 'f');
+    }
+
+    #[test]
+    fn pick_list_shows_rows_selection_and_help() {
+        let area = Rect::new(0, 0, 60, 12);
+        let mut buf = Buffer::empty(area);
+        let rows = vec!["a.c:1  int total = 1;".to_string(), "b.c:3  return total;".to_string()];
+        render_pick(&mut buf, area, "Verwendungen", &rows, 1, " Enter springen", &Theme::darcula());
+        let lines = buffer_lines(&buf);
+        let text = lines.join("\n");
+        assert!(
+            text.contains("Verwendungen") && text.contains("a.c:1  int total = 1;") && text.contains("Enter springen")
+        );
+        let y = lines.iter().position(|l| l.contains("b.c:3")).unwrap() as u16;
+        let x = lines[y as usize].find("b.c").unwrap() as u16;
+        assert_eq!(buf[(x, y)].bg, Theme::darcula().selection);
+        let mut tiny = Buffer::empty(Rect::new(0, 0, 6, 3));
+        render_pick(&mut tiny, Rect::new(0, 0, 6, 3), "T", &rows, 0, "h", &Theme::darcula());
     }
 }

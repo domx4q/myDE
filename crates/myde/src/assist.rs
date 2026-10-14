@@ -211,7 +211,7 @@ impl App {
         self.jump(i, pos);
     }
 
-    fn jump(&mut self, i: usize, pos: usize) {
+    pub(crate) fn jump(&mut self, i: usize, pos: usize) {
         self.activate(i);
         let dv = &mut self.docs[i];
         let pos = pos.min(dv.doc.rope().len_chars());
@@ -219,7 +219,7 @@ impl App {
         dv.view.follow = true;
     }
 
-    fn current_place(&self) -> Option<(PathBuf, usize)> {
+    pub(crate) fn current_place(&self) -> Option<(PathBuf, usize)> {
         self.active_doc().map(|d| (d.doc.path.clone(), d.doc.sels().primary().head))
     }
 
@@ -303,6 +303,7 @@ impl App {
             Pending::Hover { word, doc, head, version } => self.on_hover(v, word, (doc, head, version)),
             Pending::Definition { from } => self.on_definition(v, from),
             Pending::Formatting { doc, version } => self.on_formatting(v, doc, version),
+            Pending::References { word, from } => self.on_references(v, word, from),
             Pending::Command | Pending::Initialize => {}
         }
     }

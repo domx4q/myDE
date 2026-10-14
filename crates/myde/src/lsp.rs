@@ -45,6 +45,10 @@ pub enum Pending {
     },
     /// `workspace/executeCommand`; edits arrive as `workspace/applyEdit`.
     Command,
+    References {
+        word: String,
+        from: (PathBuf, usize),
+    },
 }
 
 const STALL: Duration = Duration::from_secs(20);
