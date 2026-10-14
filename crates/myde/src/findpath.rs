@@ -1,0 +1,510 @@
+//! Find/Replace in Path: background search (worker) and the popup (impl App, Task 11).
+
+use crate::app::App;
+use crate::overlay::{ConfirmKind, ConfirmState, FindPathState, Overlay};
+use myde_core::pathsearch::{self, Hit, MAX_BYTES, MAX_HITS};
+use myde_core::project::{self, MAX_FILES};
+use myde_core::search::Regex;
+use myde_keymap::Lookup;
+use myde_tui::field::{FieldKey, TextField};
+use myde_tui::input;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+pub type Waker = Arc<dyn Fn() + Send + Sync>;
+
+pub struct SearchJob {
+    pub root: PathBuf,
+    /// Folder (relative to the root) the search is limited to.
+    pub scope: Option<PathBuf>,
+    /// Open documents: searched instead of the disk version.
+    pub buffers: Vec<(PathBuf, String)>,
+    pub re: Regex,
+}
+
+#[derive(Debug, Default)]
+pub struct Progress {
+    pub hits: Vec<Hit>,
+    pub done: bool,
+    pub more: bool,
+}
+
+pub struct Running {
+    pub progress: Arc<Mutex<Progress>>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+pub fn start(job: SearchJob, wake: Option<Waker>) -> Running {
+    let progress = Arc::new(Mutex::new(Progress::default()));
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (p, c) = (Arc::clone(&progress), Arc::clone(&cancel));
+    std::thread::spawn(move || run(&job, &c, &p, &wake));
+    Running { progress, cancel }
+}
+
+fn read_text(path: &Path) -> Option<String> {
+    if std::fs::metadata(path).ok()?.len() > MAX_BYTES {
+        return None;
+    }
+    let data = std::fs::read(path).ok()?;
+    (!pathsearch::is_binary(&data)).then(|| String::from_utf8_lossy(&data).into_owned())
+}
+
+pub fn run(job: &SearchJob, cancel: &AtomicBool, progress: &Mutex<Progress>, wake: &Option<Waker>) {
+    let in_scope = |rel: &Path| job.scope.as_ref().is_none_or(|s| rel.starts_with(s));
+    let mut files: Vec<PathBuf> = if cancel.load(Ordering::Relaxed) {
+        Vec::new()
+    } else {
+        project::list_files(&job.root, MAX_FILES)
+            .files
+            .into_iter()
+            .filter(|r| in_scope(r))
+            .map(|r| job.root.join(r))
+            .collect()
+    };
+    for (p, _) in &job.buffers {
+        let rel = p.strip_prefix(&job.root).unwrap_or(p);
+        if p.starts_with(&job.root) && in_scope(rel) && !files.contains(p) {
+            files.push(p.clone());
+        }
+    }
+    files.sort();
+    let mut total = 0;
+    for f in files {
+        if cancel.load(Ordering::Relaxed) {
+            return;
+        }
+        let text = match job.buffers.iter().find(|(p, _)| *p == f) {
+            Some((_, t)) => Some(t.clone()),
+            None => read_text(&f),
+        };
+        let Some(text) = text else { continue };
+        let mut hits = pathsearch::search_text(&f, &text, &job.re, MAX_HITS + 1 - total);
+        if hits.is_empty() {
+            continue;
+        }
+        total += hits.len();
+        let mut p = progress.lock().unwrap_or_else(|e| e.into_inner());
+        if total > MAX_HITS {
+            hits.truncate(hits.len() - (total - MAX_HITS));
+            p.hits.extend(hits);
+            p.more = true;
+            break;
+        }
+        p.hits.extend(hits);
+        drop(p);
+        if let Some(w) = wake {
+            w();
+        }
+    }
+    progress.lock().unwrap_or_else(|e| e.into_inner()).done = true;
+    if let Some(w) = wake {
+        w();
+    }
+}
+
+const DEBOUNCE: Duration = Duration::from_millis(150);
+
+impl App {
+    /// `FindInPath` (Ctrl+Shift+F) / `ReplaceInPath` (Ctrl+Shift+R).
+    pub fn open_find_path(&mut self, replace: bool) {
+        self.completion = None;
+        self.signature = None;
+        let mut opts = self.last_path_query.clone();
+        if let Some(dv) = self.active_doc().filter(|_| !self.tree_focused()) {
+            let p = dv.doc.sels().primary();
+            let rope = dv.doc.rope();
+            if !p.is_empty() && rope.char_to_line(p.from()) == rope.char_to_line(p.to()) {
+                opts.text = rope.slice(p.from()..p.to()).to_string();
+            }
+        }
+        let scope = if self.tree_focused() {
+            self.tree_selected_path()
+                .map(|p| if p.is_dir() { p } else { p.parent().map(Path::to_path_buf).unwrap_or(p) })
+                .and_then(|p| p.strip_prefix(&self.root).ok().map(Path::to_path_buf))
+                .filter(|r| !r.as_os_str().is_empty())
+        } else {
+            None
+        };
+        self.overlay = Overlay::FindPath(FindPathState {
+            query: TextField::selected(&opts.text),
+            replace: replace.then(TextField::default),
+            focus_replace: false,
+            opts,
+            scope,
+            error: None,
+            hits: Vec::new(),
+            selected: 0,
+            more: false,
+            done: false,
+            running: None,
+            due: None,
+            first: 0,
+            preview: Vec::new(),
+            preview_for: None,
+        });
+        self.start_find_path();
+    }
+
+    /// Starts a new search for the current field text; the old one is cancelled.
+    fn start_find_path(&mut self) {
+        let buffers: Vec<(PathBuf, String)> =
+            self.docs.iter().map(|d| (d.doc.path.clone(), d.doc.rope().to_string())).collect();
+        let root = self.root.clone();
+        let wake = self.waker.clone();
+        let Overlay::FindPath(st) = &mut self.overlay else { return };
+        st.due = None;
+        st.opts.text = st.query.text.clone();
+        st.running = None;
+        st.hits.clear();
+        st.more = false;
+        st.error = None;
+        st.selected = 0;
+        st.first = 0;
+        st.preview_for = None;
+        self.last_path_query = st.opts.clone();
+        match st.opts.compile() {
+            Ok(Some(re)) => {
+                st.done = false;
+                st.running = Some(start(SearchJob { root, scope: st.scope.clone(), buffers, re }, wake));
+            }
+            Ok(None) => st.done = true,
+            Err(e) => {
+                st.error = Some(e);
+                st.done = true;
+            }
+        }
+    }
+
+    /// Debounce and progress: called from `tick`.
+    pub(crate) fn poll_find_path(&mut self, now: Instant) {
+        let Overlay::FindPath(st) = &mut self.overlay else { return };
+        if st.due.is_some_and(|d| now >= d) {
+            return self.start_find_path();
+        }
+        if let Some(r) = &st.running {
+            let p = r.progress.lock().unwrap_or_else(|e| e.into_inner());
+            if p.hits.len() != st.hits.len() || p.done != st.done {
+                st.hits = p.hits.clone();
+                st.more = p.more;
+                st.done = p.done;
+            }
+        }
+    }
+
+    fn find_path_changed(&mut self) {
+        if let Overlay::FindPath(st) = &mut self.overlay {
+            st.due = Some(Instant::now() + DEBOUNCE);
+        }
+    }
+
+    pub(crate) fn find_path_key(&mut self, k: &KeyEvent) -> bool {
+        let alt = k.modifiers.contains(KeyModifiers::ALT);
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+        let Overlay::FindPath(st) = &mut self.overlay else { return false };
+        let n = st.hits.len();
+        let last = n.saturating_sub(1);
+        match k.code {
+            KeyCode::Esc => self.overlay = Overlay::None,
+            KeyCode::Up => st.selected = st.selected.saturating_sub(1),
+            KeyCode::Down => st.selected = (st.selected + 1).min(last),
+            KeyCode::PageUp => st.selected = st.selected.saturating_sub(10),
+            KeyCode::PageDown => st.selected = (st.selected + 10).min(last),
+            KeyCode::Tab | KeyCode::BackTab if st.replace.is_some() => st.focus_replace = !st.focus_replace,
+            KeyCode::Enter if ctrl && alt => self.ask_replace_all(),
+            KeyCode::Enter if st.focus_replace => self.replace_selected_hit(),
+            KeyCode::Enter => {
+                if let Some(h) = st.hits.get(st.selected).cloned() {
+                    self.overlay = Overlay::None;
+                    self.open_hit(&h);
+                }
+            }
+            // AltGr arrives as Ctrl+Alt and types `[ ] { } \\ @ ~ |`.
+            KeyCode::Char(c) if alt && !ctrl => {
+                match c.to_ascii_lowercase() {
+                    'c' => st.opts.case_sensitive = !st.opts.case_sensitive,
+                    'o' | 'w' => st.opts.whole_words = !st.opts.whole_words,
+                    'x' => st.opts.regex = !st.opts.regex,
+                    _ => return true,
+                }
+                st.due = Some(Instant::now());
+            }
+            _ => {
+                let Some(fk) = input::field_key(k) else {
+                    let paste = input::candidates(k).into_iter().any(|ks| {
+                        matches!(self.keymap.lookup(None, ks), Lookup::Actions(v) if v.iter().any(|id| id == "$Paste" || id == "EditorPasteSimple"))
+                    });
+                    if paste {
+                        let (text, _) = self.clipboard.get();
+                        self.paste_into_find_path(&text);
+                    }
+                    return true;
+                };
+                let in_replace = st.focus_replace;
+                let field = if in_replace { st.replace.get_or_insert_with(TextField::default) } else { &mut st.query };
+                if field.apply(fk) && !in_replace {
+                    self.find_path_changed();
+                }
+            }
+        }
+        true
+    }
+
+    pub(crate) fn paste_into_find_path(&mut self, text: &str) {
+        let Overlay::FindPath(st) = &mut self.overlay else { return };
+        let in_replace = st.focus_replace;
+        let field = if in_replace { st.replace.get_or_insert_with(TextField::default) } else { &mut st.query };
+        for c in text.lines().next().unwrap_or("").chars() {
+            field.apply(FieldKey::Char(c));
+        }
+        if !in_replace {
+            self.find_path_changed();
+        }
+    }
+
+    /// Opens the hit's file with the match selected; the current place goes on the Back stack.
+    fn open_hit(&mut self, h: &Hit) {
+        if !h.path.is_file() && !self.docs.iter().any(|d| d.doc.path == h.path) {
+            return self.set_error(format!("{} gibt es nicht mehr", h.path.display()));
+        }
+        let here = self.current_place();
+        self.open(&h.path);
+        let i = self.active;
+        let Some(dv) = self.docs.get_mut(i).filter(|d| d.doc.path == h.path) else { return };
+        let rope = dv.doc.rope();
+        let line = h.line.min(rope.len_lines().saturating_sub(1));
+        let a = (rope.line_to_char(line) + h.col).min(rope.len_chars());
+        let b = (a + h.len).min(rope.len_chars());
+        dv.doc.set_sels(myde_core::Selections::single(myde_core::Selection::new(a, b)));
+        dv.view.follow = true;
+        if let Some(here) = here
+            && here.0 != h.path
+        {
+            self.back.push(here);
+            self.forward.clear();
+        }
+    }
+
+    pub(crate) fn find_path_click(&mut self, i: usize, double: bool) {
+        let Overlay::FindPath(st) = &mut self.overlay else { return };
+        if i >= st.hits.len() {
+            return;
+        }
+        st.selected = i;
+        if double {
+            let h = st.hits[i].clone();
+            self.overlay = Overlay::None;
+            self.open_hit(&h);
+        }
+    }
+
+    /// ±3 lines around the selected hit (open buffer or disk), cached per hit.
+    pub(crate) fn update_find_preview(&mut self) {
+        let Overlay::FindPath(st) = &self.overlay else { return };
+        let Some(h) = st.hits.get(st.selected) else { return };
+        let key = (h.path.clone(), h.line);
+        if st.preview_for.as_ref() == Some(&key) {
+            return;
+        }
+        let text = self
+            .docs
+            .iter()
+            .find(|d| d.doc.path == h.path)
+            .map(|d| d.doc.rope().to_string())
+            .or_else(|| std::fs::read_to_string(&h.path).ok())
+            .unwrap_or_default();
+        let from = h.line.saturating_sub(3);
+        let lines: Vec<(usize, String)> = text
+            .lines()
+            .enumerate()
+            .skip(from)
+            .take(7)
+            .map(|(i, l)| (i, l.trim_end_matches('\r').to_string()))
+            .collect();
+        if let Overlay::FindPath(st) = &mut self.overlay {
+            st.preview = lines;
+            st.preview_for = Some(key);
+        }
+    }
+}
+
+impl App {
+    /// Replaces the given hits file by file as normal edits (journal, autosave, Ctrl+Z per file).
+    /// Returns (replaced, skipped, files).
+    fn replace_hits(&mut self, hits: &[Hit]) -> (usize, usize, usize) {
+        let Overlay::FindPath(st) = &self.overlay else { return (0, 0, 0) };
+        let Ok(Some(re)) = st.opts.compile() else { return (0, 0, 0) };
+        let repl = st.replace.as_ref().map(|f| f.text.clone()).unwrap_or_default();
+        let regex = st.opts.regex;
+        let mut paths: Vec<PathBuf> = hits.iter().map(|h| h.path.clone()).collect();
+        paths.dedup();
+        let (mut done, mut skipped, mut files) = (0, 0, 0);
+        for p in paths {
+            let group: Vec<Hit> = hits.iter().filter(|h| h.path == p).cloned().collect();
+            let Some(i) = self.open_background(&p) else {
+                skipped += group.len();
+                continue;
+            };
+            let dv = &mut self.docs[i];
+            dv.end_sessions();
+            let (edit, s) = myde_core::pathsearch::replacement_edit(&dv.doc, &group, &re, &repl, regex);
+            skipped += s;
+            let Some(e) = edit else { continue };
+            let n = e.tx.changes().len();
+            match dv.doc.apply(e) {
+                Ok(()) => {
+                    dv.last_edit = Some(Instant::now());
+                    done += n;
+                    files += 1;
+                }
+                Err(r) => {
+                    skipped += n;
+                    self.set_error(format!("Schreibgeschützt: {}", r.0));
+                }
+            }
+        }
+        self.after_event();
+        (done, skipped, files)
+    }
+
+    fn replace_selected_hit(&mut self) {
+        let Overlay::FindPath(st) = &self.overlay else { return };
+        if st.due.is_some() {
+            return self.set_status("Die Suche läuft noch – gleich nochmal versuchen");
+        }
+        let Some(h) = st.hits.get(st.selected).cloned() else { return };
+        let (_, skipped, _) = self.replace_hits(&[h]);
+        if skipped > 0 {
+            self.set_error("Treffer übersprungen (inzwischen geändert)");
+        }
+        let keep = match &self.overlay {
+            Overlay::FindPath(st) => st.selected,
+            _ => 0,
+        };
+        self.start_find_path();
+        if let Overlay::FindPath(st) = &mut self.overlay {
+            st.selected = keep;
+        }
+    }
+
+    fn ask_replace_all(&mut self) {
+        let Overlay::FindPath(st) = &self.overlay else { return };
+        if !st.done || st.due.is_some() {
+            return self.set_status("Die Suche läuft noch – gleich nochmal versuchen");
+        }
+        if st.more {
+            return self.set_error("Mehr als 2000 Treffer – bitte die Suche einschränken");
+        }
+        if st.hits.is_empty() {
+            return;
+        }
+        let mut files: Vec<&Path> = st.hits.iter().map(|h| h.path.as_path()).collect();
+        files.dedup();
+        let text = format!(
+            "{} Treffer in {} {} ersetzen?\n\nJede Datei wird als Tab geöffnet; Ctrl+Z macht es dort rückgängig.\n\nEnter ersetzen · Esc zurück",
+            st.hits.len(),
+            files.len(),
+            if files.len() == 1 { "Datei" } else { "Dateien" }
+        );
+        if let Overlay::FindPath(st) = std::mem::replace(&mut self.overlay, Overlay::None) {
+            self.overlay = Overlay::Confirm(ConfirmState { text, kind: ConfirmKind::ReplaceAll(Box::new(st)) });
+        }
+    }
+
+    pub(crate) fn replace_all_confirmed(&mut self, st: FindPathState) {
+        let hits = st.hits.clone();
+        self.overlay = Overlay::FindPath(st);
+        let (done, skipped, files) = self.replace_hits(&hits);
+        let mut msg = format!("{done} Treffer in {files} {} ersetzt", if files == 1 { "Datei" } else { "Dateien" });
+        if skipped > 0 {
+            msg.push_str(&format!(", {skipped} übersprungen (inzwischen geändert)"));
+        }
+        self.set_status(msg);
+        self.start_find_path();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use myde_core::search::Query;
+    use std::fs;
+
+    fn tmp(name: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let d = std::env::temp_dir().join(format!("myde-findpath-{name}-{}-{nanos}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn job(root: &Path, text: &str) -> SearchJob {
+        SearchJob {
+            root: root.into(),
+            scope: None,
+            buffers: Vec::new(),
+            re: Query { text: text.into(), ..Default::default() }.compile().unwrap().unwrap(),
+        }
+    }
+
+    fn run_sync(j: &SearchJob) -> Progress {
+        let p = Mutex::new(Progress::default());
+        run(j, &AtomicBool::new(false), &p, &None);
+        p.into_inner().unwrap()
+    }
+
+    #[test]
+    fn searches_project_files_buffers_first_skipping_binary_big_and_ignored() {
+        let d = tmp("files");
+        fs::create_dir_all(d.join("src")).unwrap();
+        fs::create_dir_all(d.join("build")).unwrap();
+        fs::write(d.join("src/a.c"), "malloc on disk\n").unwrap();
+        fs::write(d.join("b.c"), "x = malloc(1);\n").unwrap();
+        fs::write(d.join("build/o.c"), "malloc\n").unwrap();
+        fs::write(d.join("bin.dat"), b"malloc\0").unwrap();
+        fs::write(d.join("big.c"), format!("malloc\n{}", "x".repeat(1 << 20))).unwrap();
+        let mut j = job(&d, "malloc");
+        j.buffers.push((d.join("src/a.c"), "no hit here\nmalloc unsaved\n".into()));
+        let p = run_sync(&j);
+        let v: Vec<(String, usize)> =
+            p.hits.iter().map(|h| (h.path.strip_prefix(&d).unwrap().display().to_string(), h.line)).collect();
+        assert_eq!(v, vec![("b.c".into(), 0), ("src/a.c".into(), 1)]);
+        assert!(p.done && !p.more);
+        j.scope = Some(PathBuf::from("src"));
+        assert_eq!(run_sync(&j).hits.len(), 1);
+    }
+
+    #[test]
+    fn stops_at_the_hit_limit() {
+        let d = tmp("limit");
+        fs::write(d.join("a.c"), "x\n".repeat(MAX_HITS + 5)).unwrap();
+        let p = run_sync(&job(&d, "x"));
+        assert_eq!((p.hits.len(), p.more), (MAX_HITS, true));
+    }
+
+    #[test]
+    fn cancelled_search_reports_nothing() {
+        let d = tmp("cancel");
+        for i in 0..50 {
+            fs::write(d.join(format!("f{i}.c")), "hit\n").unwrap();
+        }
+        let p = Mutex::new(Progress::default());
+        run(&job(&d, "hit"), &AtomicBool::new(true), &p, &None);
+        assert!(p.lock().unwrap().hits.is_empty());
+        let r = start(job(&d, "hit"), None);
+        let t0 = std::time::Instant::now();
+        while !r.progress.lock().unwrap().done {
+            assert!(t0.elapsed().as_secs() < 5);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(r.progress.lock().unwrap().hits.len(), 50);
+    }
+}

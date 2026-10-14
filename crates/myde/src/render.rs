@@ -1,16 +1,21 @@
 //! Draws the full frame: tabs, find bar, editor, status bar and dialogs.
 
 use crate::app::{App, age, now_ms};
-use crate::overlay::Overlay;
+use crate::goto::GotoTab;
+use crate::overlay::{FileOpKind, Overlay};
 use myde_core::text::visual_col;
 use myde_tui::chrome::{self, StatusInfo, TabInfo};
 use myde_tui::editor;
+use myde_tui::findpath::{FindPathView, PathRow, PreviewKind, PreviewLine, render_find_path};
+use myde_tui::goto::{GotoView, render_goto};
 use myde_tui::overlays::{self, FindBar, ListDialog};
 use myde_tui::popups::{self, LookupRow, kind_char};
 use myde_tui::toolwin::{self, ProblemRow};
+use myde_tui::tree::{TreeRow, TreeView, render_tree};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
+use std::path::Path;
 
 const TEMPLATE_HINT: &str = "Vorlage: Tab nächstes Feld · Shift+Tab zurück · Esc fertig";
 const RENAME_HINT: &str = "Umbenennen: Enter übernehmen · Esc abbrechen · Shift+F6 Dialog";
@@ -34,12 +39,18 @@ impl App {
         if area.height < 3 || area.width < 10 {
             return;
         }
+        self.update_find_preview();
         let mut cursor = None;
+        let mut goto_rows = None;
+        let mut find_rows = None;
         {
             let buf = f.buffer_mut();
-            let tabs = Rect::new(area.x, area.y, area.width, 1);
+            let tw = if self.tree.open && area.width >= 20 { 30.min(area.width / 3) } else { 0 };
+            let tree_area = Rect::new(area.x, area.y, tw, area.height - 1);
+            let main = Rect::new(area.x + tw, area.y, area.width - tw, area.height);
+            let tabs = Rect::new(main.x, main.y, main.width, 1);
             let status = Rect::new(area.x, area.bottom() - 1, area.width, 1);
-            let body_full = Rect::new(area.x, area.y + 1, area.width, area.height - 2);
+            let body_full = Rect::new(main.x, main.y + 1, main.width, main.height - 2);
             let find_h = match &self.overlay {
                 Overlay::Find(fs) if fs.replace.is_some() => 2,
                 Overlay::Find(_) => 1,
@@ -48,9 +59,15 @@ impl App {
             .min(body_full.height);
             let find_area = Rect::new(body_full.x, body_full.y, body_full.width, find_h);
             let rest = Rect::new(body_full.x, body_full.y + find_h, body_full.width, body_full.height - find_h);
-            let panel_h = if self.problems.is_some() && rest.height >= 8 { (rest.height / 3).clamp(3, 12) } else { 0 };
+            // Problems, Run and Terminal share one slot: a third of the height, at least 6 rows.
+            let slot_h = (rest.height / 3).max(6).min(rest.height.saturating_sub(2));
+            self.layout.console_size = Some((slot_h.saturating_sub(1).max(1), rest.width.max(1)));
+            let bottom = self.problems.is_some() || self.term.open || self.run.open;
+            let panel_h = if bottom && rest.height >= 8 { slot_h } else { 0 };
             let body = Rect::new(rest.x, rest.y, rest.width, rest.height - panel_h);
             let panel = Rect::new(rest.x, body.bottom(), rest.width, panel_h);
+            self.layout.problems = if panel_h > 0 && self.problems.is_some() { panel } else { Rect::default() };
+            self.layout.console = if panel_h > 0 && self.problems.is_none() { panel } else { Rect::default() };
 
             let infos: Vec<TabInfo> =
                 self.docs.iter().map(|d| TabInfo { title: d.title(), dirty: d.doc.is_dirty() }).collect();
@@ -97,6 +114,41 @@ impl App {
                     "Keine Datei geöffnet.\n\nStart: myde <datei.c>\nBeenden: Ctrl+F4 oder Ctrl+Shift+Q",
                     &self.theme,
                 );
+            }
+
+            self.layout.tree = tree_area;
+            if tw > 0 {
+                let active = self
+                    .active_doc()
+                    .and_then(|d| d.doc.path.strip_prefix(&self.root).ok().map(Path::to_path_buf))
+                    .and_then(|r| self.tree.tree.index_of(&r));
+                let rows: Vec<TreeRow> = self
+                    .tree
+                    .tree
+                    .rows
+                    .iter()
+                    .map(|e| TreeRow {
+                        depth: e.depth,
+                        name: &e.name,
+                        dir: e.dir,
+                        expanded: e.expanded,
+                        dimmed: e.dimmed,
+                    })
+                    .collect();
+                let v = TreeView {
+                    rows: &rows,
+                    selected: self.tree.selected,
+                    focused: self.tree.focused,
+                    active,
+                    speed: &self.tree.speed,
+                    first: self.tree.first,
+                };
+                let first = render_tree(buf, tree_area, &v, &self.theme);
+                drop(rows);
+                self.tree.first = first;
+                if self.tree.focused {
+                    cursor = None;
+                }
             }
 
             if let (Some(c), Some(pos), Overlay::None | Overlay::Find(_)) = (&self.completion, cursor, &self.overlay) {
@@ -156,6 +208,42 @@ impl App {
                 );
                 if p.focused {
                     cursor = None;
+                }
+            }
+            if self.term.open
+                && panel_h > 0
+                && self.problems.is_none()
+                && let Some(c) = &mut self.term.console
+            {
+                c.resize(panel_h - 1, panel.width);
+                let at = myde_tui::console::render_console(
+                    buf,
+                    panel,
+                    " Terminal   (Alt+F12 verstecken · Esc geht an die Shell)",
+                    c.screen(),
+                    &[],
+                    self.term.focused,
+                    &self.theme,
+                );
+                if self.term.focused {
+                    cursor = at;
+                }
+            }
+            if self.run.open && !self.term.open && panel_h > 0 && self.problems.is_none() {
+                self.run.console.resize(panel_h - 1, panel.width);
+                let marks = self.run_marks();
+                let title = self.run_title();
+                let at = myde_tui::console::render_console(
+                    buf,
+                    panel,
+                    &title,
+                    self.run.console.screen(),
+                    &marks,
+                    self.run.focused,
+                    &self.theme,
+                );
+                if self.run.focused {
+                    cursor = if self.run.phase == crate::run::Phase::Running { at } else { None };
                 }
             }
 
@@ -232,6 +320,7 @@ impl App {
                     let help = match p.kind {
                         crate::overlay::PickKind::Usages(_) => " ↑↓ wählen · Enter springen · Esc schließen",
                         crate::overlay::PickKind::Actions(_) => " ↑↓ wählen · Enter ausführen · Esc schließen",
+                        crate::overlay::PickKind::Program(_) => " ↑↓ wählen · Enter starten · Esc abbrechen",
                     };
                     popups::render_pick(buf, area, &p.title, &p.rows, p.selected, help, &self.theme);
                     cursor = None;
@@ -240,8 +329,132 @@ impl App {
                     cursor =
                         Some(overlays::render_prompt(buf, area, "Umbenennen", " Neuer Name: ", &st.field, &self.theme));
                 }
+                Overlay::Goto(st) => {
+                    let tabs: Vec<(&str, bool)> = if GotoTab::CYCLE.contains(&st.tab) {
+                        GotoTab::CYCLE.iter().map(|&t| (t.title(), t == st.tab)).collect()
+                    } else {
+                        vec![(st.tab.title(), true)]
+                    };
+                    let rows: Vec<(char, &str, &str)> = st
+                        .shown
+                        .iter()
+                        .map(|&i| (st.items[i].kind, st.items[i].name.as_str(), st.items[i].detail.as_str()))
+                        .collect();
+                    let footer = st.footer();
+                    let view =
+                        GotoView { tabs: &tabs, field: &st.field, rows: &rows, selected: st.selected, footer: &footer };
+                    let hits = render_goto(buf, area, &view, &self.theme);
+                    cursor = Some(hits.cursor);
+                    goto_rows = Some((hits.rows, hits.first));
+                }
+                Overlay::FileOp(st) => {
+                    let (title, label) = match st.kind {
+                        FileOpKind::New => ("Neu – Ordner mit / beenden, Tab ergänzt", " Pfad: "),
+                        FileOpKind::Rename(_) => ("Umbenennen", " Name: "),
+                        FileOpKind::Copy(_) => ("Kopieren – Tab ergänzt", " Ziel: "),
+                        FileOpKind::Move(_) => ("Verschieben – Tab ergänzt", " Ziel: "),
+                    };
+                    cursor = Some(overlays::render_prompt(buf, area, title, label, &st.field, &self.theme));
+                }
+                Overlay::Confirm(c) => {
+                    overlays::render_message(buf, area, "Bitte bestätigen", &c.text, &self.theme);
+                    cursor = None;
+                }
+                Overlay::FindPath(st) => {
+                    let places: Vec<String> = st
+                        .hits
+                        .iter()
+                        .map(|h| {
+                            format!("{}:{}", h.path.strip_prefix(&self.root).unwrap_or(&h.path).display(), h.line + 1)
+                        })
+                        .collect();
+                    let rows: Vec<PathRow> = st
+                        .hits
+                        .iter()
+                        .zip(&places)
+                        .map(|(h, p)| {
+                            let indent = h.text.chars().take_while(|c| c.is_whitespace()).count();
+                            PathRow {
+                                text: &h.text[h.text.char_indices().nth(indent).map_or(h.text.len(), |x| x.0)..],
+                                hl: (h.col.saturating_sub(indent), h.col.saturating_sub(indent) + h.len),
+                                place: p,
+                            }
+                        })
+                        .collect();
+                    let lang = st.hits.get(st.selected).map_or(myde_core::Lang::from_path(Path::new("x.txt")), |h| {
+                        myde_core::Lang::from_path(&h.path)
+                    });
+                    let re = st.replace.as_ref().and_then(|_| st.opts.compile().ok().flatten());
+                    let repl = st.replace.as_ref().map_or("", |f| f.text.as_str());
+                    let mut preview: Vec<PreviewLine> = Vec::new();
+                    let mut replaced = String::new();
+                    for (n, t) in &st.preview {
+                        let hit = st.hits.get(st.selected).filter(|h| h.line == *n);
+                        let spans = myde_core::lexer::lex_line(lang, t, Default::default()).0;
+                        let kind = match (hit, &re) {
+                            (Some(h), Some(re)) => {
+                                replaced = myde_core::pathsearch::replaced_line(h, re, repl, st.opts.regex);
+                                PreviewKind::Old
+                            }
+                            (Some(_), None) => PreviewKind::Hit,
+                            _ => PreviewKind::Context,
+                        };
+                        preview.push(PreviewLine {
+                            number: n + 1,
+                            text: t,
+                            spans,
+                            hl: hit.map(|h| (h.col, h.col + h.len)),
+                            kind,
+                        });
+                    }
+                    if let Some(i) = preview.iter().position(|l| l.kind == PreviewKind::Old) {
+                        let number = preview[i].number;
+                        preview.insert(
+                            i + 1,
+                            PreviewLine {
+                                number,
+                                text: &replaced,
+                                spans: myde_core::lexer::lex_line(lang, &replaced, Default::default()).0,
+                                hl: None,
+                                kind: PreviewKind::New,
+                            },
+                        );
+                    }
+                    let count = if st.more { "2000+".to_string() } else { st.hits.len().to_string() };
+                    let keys = if st.replace.is_some() {
+                        "Tab Feld · Enter ersetzen · Ctrl+Alt+Enter alle ersetzen · Alt+C/W/X Optionen · Esc schließen"
+                    } else {
+                        "↑↓ wählen · Enter öffnen · Alt+C/W/X Optionen · Esc schließen"
+                    };
+                    let footer = format!(" {count} Treffer{} · {keys}", if st.done { "" } else { " …" });
+                    let scope = st.scope.as_ref().map(|s| format!("In: {}/", s.display())).unwrap_or_default();
+                    let v = FindPathView {
+                        replace_mode: st.replace.is_some(),
+                        scope: &scope,
+                        query: &st.query,
+                        replace: st.replace.as_ref(),
+                        focus_replace: st.focus_replace,
+                        case_sensitive: st.opts.case_sensitive,
+                        whole_words: st.opts.whole_words,
+                        regex: st.opts.regex,
+                        error: st.error.as_deref(),
+                        rows: &rows,
+                        selected: st.selected,
+                        first: st.first,
+                        preview: &preview,
+                        footer: &footer,
+                    };
+                    let hits = render_find_path(buf, area, &v, &self.theme);
+                    cursor = Some(hits.cursor);
+                    find_rows = Some((hits.rows, hits.first));
+                }
                 Overlay::None | Overlay::Find(_) => {}
             }
+        }
+        self.layout.goto_rows = goto_rows;
+        self.layout.find_rows = find_rows;
+        if let (Overlay::FindPath(st), Some((_, first))) = (&mut self.overlay, find_rows) {
+            st.first = first;
         }
         if let Some((x, y)) = cursor {
             f.set_cursor_position((x, y));

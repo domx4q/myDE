@@ -27,12 +27,14 @@ fn dialog(theme: &Theme) -> Style {
 fn field(buf: &mut Buffer, x: u16, y: u16, w: u16, label: &str, f: &TextField, style: Style) -> u16 {
     buf.set_stringn(x, y, label, w as usize, style);
     let lw = label.chars().count() as u16;
-    let text = if f.selected {
-        style.add_modifier(Modifier::BOLD | Modifier::REVERSED)
-    } else {
-        style.add_modifier(Modifier::BOLD)
-    };
-    buf.set_stringn(x + lw, y, &f.text, w.saturating_sub(lw) as usize, text);
+    let bold = style.add_modifier(Modifier::BOLD);
+    let room = w.saturating_sub(lw) as usize;
+    buf.set_stringn(x + lw, y, &f.text, room, bold);
+    if f.selected && f.sel_from < room {
+        let sel: String = f.text.chars().skip(f.sel_from).take(f.cursor.saturating_sub(f.sel_from)).collect();
+        let sx = x + lw + f.sel_from as u16;
+        buf.set_stringn(sx, y, &sel, room - f.sel_from, bold.add_modifier(Modifier::REVERSED));
+    }
     x + lw + (f.cursor as u16).min(w.saturating_sub(lw + 1))
 }
 
@@ -84,7 +86,10 @@ pub fn centered(area: Rect, w: u16, h: u16) -> Rect {
 /// Draws a bordered box with title; returns the inner area.
 pub(crate) fn draw_box(buf: &mut Buffer, r: Rect, title: &str, theme: &Theme) -> Rect {
     let style = dialog(theme);
-    buf.set_style(r, style);
+    // Clear the cells: text below would otherwise shine through empty parts of the dialog.
+    for y in r.y..r.bottom() {
+        buf.set_stringn(r.x, y, " ".repeat(r.width as usize), r.width as usize, style);
+    }
     if r.width < 2 || r.height < 2 {
         return Rect::new(r.x, r.y, 0, 0);
     }
@@ -234,5 +239,23 @@ mod tests {
             let cell = &buf[(x, line as u16)];
             assert_eq!(cell.modifier.contains(Modifier::REVERSED), reversed);
         }
+    }
+
+    #[test]
+    fn dialogs_hide_what_is_underneath() {
+        let area = Rect::new(0, 0, 40, 10);
+        let mut buf = Buffer::empty(area);
+        for y in 0..10 {
+            buf.set_string(0, y, "X".repeat(40), Style::default());
+        }
+        render_message(&mut buf, area, "t", "hi", &Theme::darcula());
+        let lines = buffer_lines(&buf);
+        let inner: String =
+            lines.iter().map(|l| l.chars().filter(|c| *c == 'X').count().to_string()).collect::<Vec<_>>().join(",");
+        assert!(lines.iter().any(|l| l.contains("hi")));
+        assert!(
+            !lines[lines.iter().position(|l| l.contains("hi")).unwrap()].trim_matches('X').contains('X'),
+            "{inner}"
+        );
     }
 }

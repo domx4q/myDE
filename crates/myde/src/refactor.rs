@@ -174,6 +174,11 @@ impl App {
                     self.run_code_action(a);
                 }
             }
+            PickKind::Program(list) => {
+                if let Some(p) = list.get(p.selected).cloned() {
+                    self.program_chosen(p);
+                }
+            }
         }
     }
 }

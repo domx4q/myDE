@@ -2,24 +2,74 @@
 
 use crate::actions;
 use crate::app::App;
+use crate::goto::GotoTab;
 use crate::overlay::Overlay;
 use myde_core::text::{last_line, line_start, word_at};
 use myde_core::{Selection, Selections, edit};
 use myde_keymap::Lookup;
 use myde_tui::input;
 use ratatui::crossterm::event::{
-    Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+    Event, KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers, ModifierKeyCode, MouseButton, MouseEvent,
+    MouseEventKind,
 };
 use ratatui::layout::Position;
 use std::time::{Duration, Instant};
 
+const DOUBLE_SHIFT: Duration = Duration::from_millis(300);
+
+/// Lock, print and media keys (kitty reports them too): no action in an editor.
+fn inert(code: KeyCode) -> bool {
+    matches!(
+        code,
+        KeyCode::CapsLock
+            | KeyCode::NumLock
+            | KeyCode::ScrollLock
+            | KeyCode::PrintScreen
+            | KeyCode::Pause
+            | KeyCode::Media(_)
+    )
+}
+
+/// With all keys as escape codes kitty sends the unshifted letter plus the Caps Lock state:
+/// typed letters get their case swapped; shortcuts (Ctrl/Alt) stay as they are.
+fn with_caps_lock(mut k: KeyEvent) -> KeyEvent {
+    let typing = (k.modifiers & !KeyModifiers::SHIFT).is_empty();
+    if let KeyCode::Char(c) = k.code
+        && typing
+        && k.state.contains(KeyEventState::CAPS_LOCK)
+        && c.is_alphabetic()
+    {
+        let swapped: Vec<char> = if c.is_lowercase() { c.to_uppercase().collect() } else { c.to_lowercase().collect() };
+        if let [s] = swapped[..] {
+            k.code = KeyCode::Char(s);
+        }
+    }
+    k
+}
+
 impl App {
     pub fn handle_event(&mut self, ev: Event) {
         match ev {
-            Event::Key(k) if k.kind != KeyEventKind::Release => self.handle_key(k),
+            // kitty reports lone modifier keys: they never type, close dialogs or clear the status.
+            Event::Key(k) if matches!(k.code, KeyCode::Modifier(_)) => self.modifier_key(k),
+            Event::Key(k) if inert(k.code) => {}
+            Event::Key(k) if k.kind != KeyEventKind::Release => {
+                self.last_shift = None;
+                self.handle_key(with_caps_lock(k))
+            }
             Event::Mouse(m) => self.handle_mouse(m),
             Event::Paste(text) => match self.overlay {
-                Overlay::None if self.problems_focused() => {}
+                Overlay::None if self.terminal_focused() => {
+                    if let Some(c) = &mut self.term.console {
+                        c.paste(&text)
+                    }
+                }
+                Overlay::None if self.run_focused() => {
+                    if self.run.phase == crate::run::Phase::Running {
+                        self.run.console.paste(&text)
+                    }
+                }
+                Overlay::None if self.problems_focused() || self.tree_focused() => {}
                 Overlay::None if self.completion.is_some() || self.signature.is_some() => {
                     self.completion = None;
                     self.signature = None;
@@ -29,6 +79,12 @@ impl App {
                     actions::edit_op(self, |d, _| Some(edit::insert_text(d, &text)));
                 }
                 Overlay::Find(_) => self.paste_into_find(&text),
+                Overlay::FindPath(_) => self.paste_into_find_path(&text),
+                Overlay::FileOp(ref mut st) => {
+                    for c in text.lines().next().unwrap_or("").chars() {
+                        st.field.apply(myde_tui::field::FieldKey::Char(c));
+                    }
+                }
                 // Modal dialogs ignore pasted text so it never lands in a hidden buffer.
                 _ => {}
             },
@@ -39,9 +95,36 @@ impl App {
         }
     }
 
+    /// Two Shift presses within 300 ms with no other key between: Search Everywhere.
+    fn modifier_key(&mut self, k: KeyEvent) {
+        if k.kind != KeyEventKind::Press {
+            return;
+        }
+        if !matches!(k.code, KeyCode::Modifier(ModifierKeyCode::LeftShift | ModifierKeyCode::RightShift)) {
+            self.last_shift = None;
+            return;
+        }
+        let now = Instant::now();
+        match self.last_shift.take() {
+            Some(t) if now.duration_since(t) <= DOUBLE_SHIFT && matches!(self.overlay, Overlay::None) => {
+                self.open_goto(GotoTab::All)
+            }
+            _ => self.last_shift = Some(now),
+        }
+    }
+
     pub fn handle_key(&mut self, k: KeyEvent) {
         self.status = None;
         if self.overlay_key(&k) {
+            return;
+        }
+        if self.term_key(&k) {
+            return;
+        }
+        if self.run_key(&k) {
+            return;
+        }
+        if self.tree_key(&k) {
             return;
         }
         if self.problems_key(&k) {
@@ -91,6 +174,10 @@ impl App {
             Overlay::Doc(_) => self.doc_key(k),
             Overlay::Pick(_) => self.pick_key(k),
             Overlay::Rename(_) => self.rename_key(k),
+            Overlay::Goto(_) => self.goto_popup_key(k),
+            Overlay::FileOp(_) => self.fileop_key(k),
+            Overlay::Confirm(_) => self.confirm_key(k),
+            Overlay::FindPath(_) => self.find_path_key(k),
             Overlay::ExternalChange(i) => {
                 match k.code {
                     KeyCode::Char('r' | 'R') => {
@@ -153,7 +240,46 @@ impl App {
         let (x, y) = (m.column, m.row);
         let ed = self.layout.editor;
         let text_x = ed.x + self.layout.gutter;
+        if matches!(m.kind, MouseEventKind::ScrollDown | MouseEventKind::ScrollUp) {
+            return self.wheel(m.kind == MouseEventKind::ScrollDown, x, y);
+        }
+        if matches!(self.overlay, Overlay::Goto(_)) {
+            // The popup is modal: a click on a hit opens it, everything else is ignored.
+            if let (MouseEventKind::Down(MouseButton::Left), Some((rows, first))) = (m.kind, self.layout.goto_rows)
+                && rows.contains(Position::new(m.column, m.row))
+            {
+                self.goto_click(first + (m.row - rows.y) as usize);
+            }
+            return;
+        }
+        if matches!(self.overlay, Overlay::FindPath(_)) {
+            if let (MouseEventKind::Down(MouseButton::Left), Some((rows, first))) = (m.kind, self.layout.find_rows)
+                && rows.contains(Position::new(x, y))
+            {
+                let i = first + (y - rows.y) as usize;
+                let now = Instant::now();
+                let double = self
+                    .mouse
+                    .last_find_click
+                    .is_some_and(|(t, j)| j == i && now.duration_since(t) <= Duration::from_millis(400));
+                self.mouse.last_find_click = Some((now, i));
+                self.find_path_click(i, double);
+            }
+            return;
+        }
         let modal = !matches!(self.overlay, Overlay::None | Overlay::Find(_));
+        if !modal && self.tree.open && self.layout.tree.contains(Position::new(x, y)) {
+            if let MouseEventKind::Down(MouseButton::Left) = m.kind {
+                self.tree_click(x, y);
+            }
+            return;
+        }
+        if !modal && self.layout.console.contains(Position::new(x, y)) {
+            if let MouseEventKind::Down(MouseButton::Left) = m.kind {
+                self.console_click(y);
+            }
+            return;
+        }
         match m.kind {
             MouseEventKind::Down(MouseButton::Left) if !modal => {
                 if self.layout.tabs.height > 0 && y == self.layout.tabs.y {
@@ -168,6 +294,9 @@ impl App {
                 if let Some(p) = &mut self.problems {
                     p.focused = false;
                 }
+                self.tree.focused = false;
+                self.term.focused = false;
+                self.run.focused = false;
                 let now = Instant::now();
                 self.mouse.clicks = match self.mouse.last_click {
                     Some((t, lx, ly)) if now.duration_since(t) < Duration::from_millis(400) && (lx, ly) == (x, y) => {
@@ -226,14 +355,79 @@ impl App {
                 dv.view.follow = true;
             }
             MouseEventKind::Up(_) => self.mouse.drag_anchor = None,
-            MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
-                let d = if m.kind == MouseEventKind::ScrollDown { 3 } else { -3 };
-                let i = self.active;
-                if let Some(dv) = self.docs.get_mut(i) {
-                    dv.view.scroll(d, dv.doc.rope());
-                }
-            }
             _ => {}
+        }
+    }
+}
+
+impl App {
+    /// Selection and length of the open popup list (the wheel moves it like ↑/↓).
+    pub(crate) fn popup_list(&self) -> Option<(usize, usize)> {
+        match &self.overlay {
+            Overlay::Goto(st) => Some((st.selected, st.shown.len())),
+            Overlay::Pick(p) => Some((p.selected, p.rows.len())),
+            Overlay::Recovery(r) => Some((r.selected, r.items.len())),
+            Overlay::History(h) => Some((h.selected, h.entries.len())),
+            Overlay::FindPath(st) => Some((st.selected, st.hits.len())),
+            _ => None,
+        }
+    }
+
+    /// Mouse wheel: an open popup takes it like ↑/↓ and stops at the ends; Quick-Doc scrolls
+    /// 3 lines; other dialogs swallow it. Without popup it acts on the area under the pointer.
+    fn wheel(&mut self, down: bool, x: u16, y: u16) {
+        let step = |sel: usize, n: usize| if down { sel + 1 < n } else { sel > 0 };
+        let arrow = KeyEvent::new(if down { KeyCode::Down } else { KeyCode::Up }, KeyModifiers::NONE);
+        match &self.overlay {
+            Overlay::None | Overlay::Find(_) => {}
+            Overlay::Doc(_) => {
+                for _ in 0..3 {
+                    self.doc_key(&arrow);
+                }
+                return;
+            }
+            _ => {
+                if let Some((sel, n)) = self.popup_list()
+                    && step(sel, n)
+                {
+                    self.overlay_key(&arrow);
+                }
+                return;
+            }
+        }
+        if let Some(c) = &self.completion
+            && !c.shown.is_empty()
+        {
+            if step(c.selected, c.shown.len()) {
+                actions::dispatch_popup(self, if down { "EditorDown" } else { "EditorUp" });
+            }
+            return;
+        }
+        let pos = Position::new(x, y);
+        if self.tree.open && self.layout.tree.contains(pos) {
+            return self.tree_wheel(down);
+        }
+        if self.layout.console.contains(pos) {
+            let delta = if down { -3 } else { 3 };
+            if let Some(c) = self.term.console.as_mut().filter(|_| self.term.open) {
+                c.scroll(delta);
+            } else if self.run.open {
+                self.run.console.scroll(delta);
+            }
+            return;
+        }
+        if self.layout.problems.contains(pos) {
+            let n = self.problem_list().len();
+            if let Some(p) = &mut self.problems
+                && step(p.selected, n)
+            {
+                p.selected = if down { p.selected + 1 } else { p.selected - 1 };
+            }
+            return;
+        }
+        let i = self.active;
+        if let Some(dv) = self.docs.get_mut(i) {
+            dv.view.scroll(if down { 3 } else { -3 }, dv.doc.rope());
         }
     }
 }

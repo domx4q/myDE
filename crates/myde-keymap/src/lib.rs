@@ -210,4 +210,14 @@ mod tests {
         assert!(err.is_some());
         assert!(acts(&km, "control D").contains(&"EditorDuplicate".into()));
     }
+
+    #[test]
+    fn goto_class_moves_to_ctrl_t() {
+        let km = Keymap::builtin();
+        assert_eq!(km.label("GotoClass").as_deref(), Some("Ctrl+T"));
+        match km.lookup(None, ks("control T")) {
+            Lookup::Actions(v) => assert!(v.contains(&"GotoClass".to_string())),
+            _ => panic!("Ctrl+T unbound"),
+        }
+    }
 }

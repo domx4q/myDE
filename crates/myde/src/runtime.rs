@@ -47,6 +47,9 @@ impl TerminalGuard {
                 PushKeyboardEnhancementFlags(
                     KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
                         | KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS
+                        // Lone Shift presses for Double-Shift (Spec 7.1); checked in kitty with a German layout.
+                        | KeyboardEnhancementFlags::REPORT_EVENT_TYPES
+                        | KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES
                 )
             )?;
         }
@@ -112,6 +115,10 @@ pub fn run(opts: Options) -> io::Result<()> {
     let wake_tx = tx.clone();
     app.lsp.set_waker(Arc::new(move || {
         let _ = wake_tx.send(Msg::Wake);
+    }));
+    let wake_tx2 = tx.clone();
+    app.waker = Some(Arc::new(move || {
+        let _ = wake_tx2.send(Msg::Wake);
     }));
     std::thread::spawn(move || {
         while let Ok(ev) = event::read() {

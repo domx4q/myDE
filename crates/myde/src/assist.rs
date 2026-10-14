@@ -361,6 +361,7 @@ impl App {
                     }
                     Pending::CodeActions { .. } => self.set_error(format!("Aktion fehlgeschlagen: {e}")),
                     Pending::Command => self.set_error(format!("Aktion fehlgeschlagen: {e}")),
+                    Pending::Structure { doc, version } => self.on_structure(Value::Null, doc, version),
                     Pending::Semantic { doc, .. } => {
                         if let Some(dv) = self.docs.iter_mut().find(|d| d.doc.path == doc) {
                             dv.sem_asked = None;
@@ -383,6 +384,7 @@ impl App {
             Pending::CodeActions { from, version } => self.on_code_actions(v, from, version),
             Pending::Semantic { doc, version } => self.on_semantic(v, doc, version),
             Pending::SelectionRange { doc, version, pos } => self.on_selection_range(v, doc, version, pos),
+            Pending::Structure { doc, version } => self.on_structure(v, doc, version),
             Pending::Command | Pending::Initialize => {}
         }
     }
