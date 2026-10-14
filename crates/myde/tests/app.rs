@@ -1683,3 +1683,66 @@ fn ctrl_w_uses_clangd_selection_ranges() {
     key(&mut a, KeyCode::Char('w'), M::CONTROL | M::SHIFT);
     assert_eq!(sel(&a), (4, 13), "Ctrl+Shift+W goes back");
 }
+
+#[test]
+fn real_clangd_usages_rename_fix_and_colors() {
+    if !clangd_available() {
+        eprintln!("clangd fehlt – Test übersprungen");
+        return;
+    }
+    let d = tmp("real-m2b");
+    let src = "int add(int a, int b) { return a + b; }\nint main(void) {\n    int total = add(1, 2);\n    printf(\"%d\", total);\n    return total;\n}\n";
+    fs::write(d.join("main.c"), src).unwrap();
+    let mut a = App::new(Options {
+        files: vec![d.join("main.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    let ready = |a: &App| a.lsp.is_ready() && a.docs[0].diags.iter().any(|g| g.message.contains("printf"));
+    let wait = |a: &mut App, cond: &dyn Fn(&App) -> bool| (0..30).any(|_| pump(a, cond));
+    assert!(wait(&mut a, &ready), "clangd liefert Diagnosen");
+
+    // Usages of `total`.
+    let total = a.docs[0].doc.rope().line_to_char(2) + 9;
+    a.docs[0].doc.set_sels(Selections::caret(total));
+    key(&mut a, KeyCode::F(7), M::ALT);
+    assert!(wait(&mut a, &|a| matches!(a.overlay, Overlay::Pick(_))));
+    assert_eq!(pick_rows(&a).len(), 3, "{:?}", pick_rows(&a));
+    key(&mut a, KeyCode::Esc, M::NONE);
+
+    // Rename total → sum.
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    assert!(wait(&mut a, &|a| rename_field(a).is_some()));
+    for _ in 0..5 {
+        key(&mut a, KeyCode::Backspace, M::NONE);
+    }
+    typ(&mut a, "sum");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(wait(&mut a, &|a| text(a).contains("int sum = add(1, 2);")));
+    assert!(text(&a).contains("printf(\"%d\", sum);") && text(&a).contains("return sum;"));
+
+    // Alt+Enter on the printf line: include fix.
+    let line3 = a.docs[0].doc.rope().line_to_char(3) + 6;
+    a.docs[0].doc.set_sels(Selections::caret(line3));
+    assert!(wait(&mut a, &|a| a.docs[0].diags.iter().any(|g| g.message.contains("printf"))));
+    key(&mut a, KeyCode::Enter, M::ALT);
+    assert!(wait(&mut a, &|a| pick_rows(a).iter().any(|r| r.contains("stdio.h"))), "{:?}", pick_rows(&a));
+    let idx = pick_rows(&a).iter().position(|r| r.contains("stdio.h")).unwrap();
+    for _ in 0..idx {
+        key(&mut a, KeyCode::Down, M::NONE);
+    }
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(text(&a).starts_with("#include <stdio.h>\n"), "{}", text(&a));
+
+    // Semantic tokens: `add` is a function.
+    let mut colored = false;
+    for _ in 0..30 {
+        a.tick(Instant::now() + Duration::from_secs(1));
+        if pump(&mut a, |a| a.docs[0].sem.iter().any(|s| s.2 == myde_core::lexer::Sem::Function)) {
+            colored = true;
+            break;
+        }
+    }
+    assert!(colored, "semantic tokens arrive");
+}
