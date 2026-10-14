@@ -1,0 +1,8 @@
+[package]
+name = "myde-term"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+libc.workspace = true
+vt100.workspace = true

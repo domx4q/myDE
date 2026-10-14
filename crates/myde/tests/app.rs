@@ -2028,3 +2028,1615 @@ fn ctrl_w_asks_clangd_again_at_a_new_place() {
     ctrl(&mut a, 'w');
     assert!(pump(&mut a, |_| recorded(&rec).matches("textDocument/selectionRange").count() == 2), "{}", recorded(&rec));
 }
+// ---- M3a: search popup ----
+
+use myde::goto::GotoTab;
+
+fn goto_names(a: &App) -> Vec<String> {
+    match &a.overlay {
+        Overlay::Goto(st) => st.shown.iter().map(|&i| st.items[i].name.clone()).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn goto_tab(a: &App) -> Option<GotoTab> {
+    match &a.overlay {
+        Overlay::Goto(st) => Some(st.tab),
+        _ => None,
+    }
+}
+
+const MAIN_C: &str = "int main(void) {\n    return 0;\n}\n";
+
+/// A Makefile project: main.c (open), src/free_my_cache.c, src/fmc_old.txt, build output, ignored files.
+fn project(name: &str) -> (PathBuf, App) {
+    let d = tmp(name);
+    fs::write(d.join("Makefile"), "all:\n").unwrap();
+    fs::write(d.join("main.c"), MAIN_C).unwrap();
+    fs::create_dir_all(d.join("src")).unwrap();
+    fs::create_dir_all(d.join("build")).unwrap();
+    fs::write(d.join("src/free_my_cache.c"), "void free_my_cache(void) {}\n").unwrap();
+    fs::write(d.join("src/fmc_old.txt"), "old\n").unwrap();
+    fs::write(d.join("build/free_my_cache.o"), "obj").unwrap();
+    fs::write(d.join(".gitignore"), "*.log\nstate/\nconfig/\n").unwrap();
+    fs::write(d.join("debug.log"), "log").unwrap();
+    let a = app_in(&d, &["main.c"]);
+    (d, a)
+}
+
+fn ctrl_shift(a: &mut App, c: char) {
+    key(a, KeyCode::Char(c), M::CONTROL | M::SHIFT);
+}
+
+#[test]
+fn goto_file_ranks_initials_and_opens_with_back() {
+    let (d, mut a) = project("goto-file");
+    ctrl_shift(&mut a, 'n');
+    assert_eq!(goto_tab(&a), Some(GotoTab::Files));
+    assert_eq!(goto_names(&a)[0], "main.c", "open files first");
+    assert!(!goto_names(&a).iter().any(|n| n.ends_with(".o") || n.ends_with(".log")), "{:?}", goto_names(&a));
+    typ(&mut a, "fmc");
+    assert_eq!(goto_names(&a), vec!["free_my_cache.c", "fmc_old.txt"]);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(matches!(a.overlay, Overlay::None));
+    assert_eq!(a.active_doc().unwrap().doc.path, d.join("src/free_my_cache.c"));
+    key(&mut a, KeyCode::Left, M::CONTROL | M::ALT);
+    assert_eq!(a.active_doc().unwrap().doc.path, d.join("main.c"), "Back returns");
+}
+
+#[test]
+fn goto_file_with_path_query_and_line() {
+    let (d, mut a) = project("goto-line");
+    ctrl_shift(&mut a, 'n');
+    typ(&mut a, "src/");
+    assert_eq!(goto_names(&a), vec!["fmc_old.txt", "free_my_cache.c"]);
+    for _ in 0..4 {
+        key(&mut a, KeyCode::Backspace, M::NONE);
+    }
+    typ(&mut a, "main.c:3");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(a.active_doc().unwrap().doc.path, d.join("main.c"));
+    assert_eq!(sel(&a), (31, 31), "start of line 3");
+}
+
+#[test]
+fn goto_file_that_vanished_says_so() {
+    let (d, mut a) = project("goto-gone");
+    ctrl_shift(&mut a, 'n');
+    typ(&mut a, "free");
+    fs::remove_file(d.join("src/free_my_cache.c")).unwrap();
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(a.docs.len(), 1);
+    assert!(a.status().unwrap().contains("gibt es nicht mehr"), "{:?}", a.status());
+}
+
+#[test]
+fn goto_without_hits_and_esc_change_nothing() {
+    let (_, mut a) = project("goto-empty");
+    ctrl_shift(&mut a, 'n');
+    typ(&mut a, "zzzz");
+    assert!(goto_names(&a).is_empty());
+    for k in [KeyCode::Up, KeyCode::Down, KeyCode::PageDown, KeyCode::PageUp, KeyCode::Enter] {
+        key(&mut a, k, M::NONE);
+    }
+    assert!(matches!(a.overlay, Overlay::None), "Enter without a hit closes the popup");
+    ctrl_shift(&mut a, 'n');
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(matches!(a.overlay, Overlay::None));
+    assert_eq!(text(&a), MAIN_C, "nothing was typed into the file");
+}
+
+#[test]
+fn goto_click_opens_the_hit() {
+    let (d, mut a) = project("goto-click");
+    ctrl_shift(&mut a, 'n');
+    typ(&mut a, "fmc");
+    let mut term = Terminal::new(TestBackend::new(80, 20)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    let lines = myde_tui::buffer_lines(term.backend().buffer());
+    let y = lines.iter().position(|l| l.contains("fmc_old.txt")).unwrap();
+    let x = lines[y][..lines[y].find("fmc_old").unwrap()].chars().count() as u16;
+    a.handle_event(Event::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: x,
+        row: y as u16,
+        modifiers: M::NONE,
+    }));
+    assert_eq!(a.active_doc().unwrap().doc.path, d.join("src/fmc_old.txt"));
+}
+/// main.c (open), geo.h, geo.c and an unreadable file in a Makefile project.
+fn symbol_project(name: &str) -> (PathBuf, App) {
+    let d = tmp(name);
+    fs::write(d.join("Makefile"), "all:\n").unwrap();
+    fs::write(d.join(".gitignore"), "state/\nconfig/\n").unwrap();
+    fs::write(
+        d.join("geo.h"),
+        "typedef struct point { int x, y; } Point;\nint area(Point p);\n#define MAX_POINTS 64\n",
+    )
+    .unwrap();
+    fs::write(
+        d.join("geo.c"),
+        "#include \"geo.h\"\nint area(Point p) {\n    return p.x * p.y;\n}\nint points_used = 0;\n",
+    )
+    .unwrap();
+    fs::write(d.join("broken.c"), [0xff, 0xfe, b'{']).unwrap();
+    fs::write(d.join("main.c"), MAIN_C).unwrap();
+    let a = app_in(&d, &["main.c"]);
+    (d, a)
+}
+
+#[test]
+fn goto_class_lists_only_types() {
+    let (d, mut a) = symbol_project("goto-class");
+    ctrl(&mut a, 't');
+    assert_eq!(goto_tab(&a), Some(GotoTab::Types));
+    assert_eq!(goto_names(&a), vec!["Point", "point"]);
+    typ(&mut a, "poi");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(a.active_doc().unwrap().doc.path, d.join("geo.h"));
+    assert_eq!(sel(&a), (35, 35), "at the name Point");
+}
+
+#[test]
+fn goto_symbol_finds_functions_macros_globals_and_unsaved_code() {
+    let (d, mut a) = symbol_project("goto-symbol");
+    insert(&mut a, "int fresh_helper(void) { return 1; }\n");
+    key(&mut a, KeyCode::Char('n'), M::CONTROL | M::SHIFT | M::ALT);
+    assert_eq!(goto_tab(&a), Some(GotoTab::Symbols));
+    let all = goto_names(&a);
+    for n in ["MAX_POINTS", "Point", "area", "fresh_helper", "main", "points_used"] {
+        assert!(all.contains(&n.to_string()), "{n} missing in {all:?}");
+    }
+    assert_eq!(all.iter().filter(|n| *n == "area").count(), 1, "prototype dropped: {all:?}");
+    typ(&mut a, "ptsu");
+    assert_eq!(goto_names(&a), vec!["points_used"]);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(a.active_doc().unwrap().doc.path, d.join("geo.c"));
+    assert_eq!(a.active_doc().unwrap().doc.rope().char_to_line(sel(&a).0), 4);
+}
+
+#[test]
+fn find_action_shows_shortcuts_and_runs_the_action() {
+    let (_, mut a) = project("goto-action");
+    ctrl_shift(&mut a, 'a');
+    assert_eq!(goto_tab(&a), Some(GotoTab::Actions));
+    typ(&mut a, "reformat code");
+    let Overlay::Goto(st) = &a.overlay else { panic!("no popup") };
+    let first = st.current().unwrap();
+    assert_eq!((first.name.as_str(), first.detail.as_str()), ("Reformat Code", "Ctrl+Alt+L"));
+    for _ in 0.."reformat code".len() {
+        key(&mut a, KeyCode::Backspace, M::NONE);
+    }
+    typ(&mut a, "goto line");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(matches!(a.overlay, Overlay::GotoLine(_)), "the action ran after the popup closed");
+}
+
+#[test]
+fn search_everywhere_tabs_and_all() {
+    let (_, mut a) = symbol_project("goto-all");
+    ctrl_shift(&mut a, 'a');
+    key(&mut a, KeyCode::Tab, M::NONE);
+    assert_eq!(goto_tab(&a), Some(GotoTab::All), "Actions → All (wraps)");
+    typ(&mut a, "area");
+    let names = goto_names(&a);
+    assert!(names.contains(&"area".to_string()), "{names:?}");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    assert_eq!(goto_tab(&a), Some(GotoTab::Types));
+    assert!(matches!(&a.overlay, Overlay::Goto(st) if st.field.text == "area"), "the query is kept");
+    key(&mut a, KeyCode::BackTab, M::SHIFT);
+    assert_eq!(goto_tab(&a), Some(GotoTab::All));
+    ctrl_shift(&mut a, 'a');
+    assert_eq!(goto_tab(&a), Some(GotoTab::All), "keys go to the popup, not to the keymap");
+    for _ in 0..4 {
+        key(&mut a, KeyCode::Backspace, M::NONE);
+    }
+    typ(&mut a, "geo.c");
+    assert_eq!(goto_names(&a)[0], "geo.c", "files are in All too");
+}
+
+#[test]
+fn recent_files_preselect_the_previous_file_and_survive_a_restart() {
+    let d = tmp("recent");
+    for f in ["a.c", "b.c", "c.c"] {
+        fs::write(d.join(f), "").unwrap();
+    }
+    let mut a = app_in(&d, &["a.c"]);
+    a.open(&d.join("b.c"));
+    a.open(&d.join("c.c"));
+    ctrl(&mut a, 'e');
+    assert_eq!(goto_tab(&a), Some(GotoTab::Recent));
+    assert_eq!(goto_names(&a), vec!["c.c", "b.c", "a.c"]);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(a.active_doc().unwrap().doc.path, d.join("b.c"), "Ctrl+E Enter goes back to the previous file");
+    drop(a);
+    fs::remove_file(d.join("a.c")).unwrap();
+    let mut b = app_in(&d, &["c.c"]);
+    ctrl(&mut b, 'e');
+    assert_eq!(goto_names(&b), vec!["c.c", "b.c"], "kept across restarts, missing files left out");
+}
+
+const GEO_C: &str = "struct point {\n    int x;\n    int y;\n};\nint add(int a, int b) {\n    return a + b;\n}\nint main(void) {\n    return add(1, 2);\n}\n";
+
+fn structure_script() -> Value {
+    json!({"textDocument/documentSymbol": [
+        {"name": "point", "kind": 23, "range": lsp_range(0, 0, 1), "selectionRange": lsp_range(0, 7, 12),
+         "children": [{"name": "x", "kind": 8, "range": lsp_range(1, 4, 10), "selectionRange": lsp_range(1, 8, 9)},
+                      {"name": "y", "kind": 8, "range": lsp_range(2, 4, 10), "selectionRange": lsp_range(2, 8, 9)}]},
+        {"name": "add", "detail": "int (int, int)", "kind": 12, "range": lsp_range(4, 0, 1), "selectionRange": lsp_range(4, 4, 7)},
+        {"name": "main", "detail": "int (void)", "kind": 12, "range": lsp_range(7, 0, 1), "selectionRange": lsp_range(7, 4, 8)}]})
+}
+
+#[test]
+fn file_structure_from_clangd_preselects_the_symbol_at_the_caret() {
+    let d = tmp("structure");
+    fs::write(d.join("a.c"), GEO_C).unwrap();
+    let (_, mut a) = lsp_app_at(&d, structure_script());
+    let caret = a.docs[0].doc.rope().line_to_char(8) + 6;
+    a.docs[0].doc.set_sels(Selections::caret(caret));
+    key(&mut a, KeyCode::F(12), M::CONTROL);
+    assert!(pump(&mut a, |a| goto_tab(a) == Some(GotoTab::Structure)));
+    assert_eq!(goto_names(&a), vec!["point", "  x", "  y", "add", "main"]);
+    let Overlay::Goto(st) = &a.overlay else { panic!("no popup") };
+    let cur = st.current().unwrap();
+    assert_eq!((cur.name.as_str(), cur.detail.as_str()), ("main", "int (void)"), "the symbol around the caret");
+    typ(&mut a, "ad");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    let add = a.docs[0].doc.rope().line_to_char(4) + 4;
+    assert_eq!(sel(&a), (add, add));
+}
+
+#[test]
+fn late_file_structure_is_dropped() {
+    let d = tmp("structure-late");
+    fs::write(d.join("a.c"), GEO_C).unwrap();
+    let (_, mut a) = lsp_app_at(&d, structure_script());
+    key(&mut a, KeyCode::F(12), M::CONTROL);
+    ch(&mut a, 'x');
+    pump(&mut a, |_| false);
+    assert!(goto_tab(&a).is_none(), "the user typed meanwhile");
+}
+
+#[test]
+fn file_structure_without_clangd_uses_the_scanner() {
+    let (_, mut a) = file("structure-off", GEO_C);
+    let caret = a.docs[0].doc.rope().line_to_char(5);
+    a.docs[0].doc.set_sels(Selections::caret(caret));
+    key(&mut a, KeyCode::F(12), M::CONTROL);
+    assert_eq!(goto_names(&a), vec!["point", "add", "main"]);
+    let Overlay::Goto(st) = &a.overlay else { panic!("no popup") };
+    assert_eq!(st.current().unwrap().name, "add");
+    assert!(!GotoTab::CYCLE.contains(&st.tab), "no tabs here");
+}
+
+#[test]
+fn real_clangd_file_structure() {
+    if !clangd_available() {
+        eprintln!("clangd fehlt – Test übersprungen");
+        return;
+    }
+    let d = tmp("real-structure");
+    fs::write(d.join("geo.c"), GEO_C).unwrap();
+    let mut a = App::new(Options {
+        files: vec![d.join("geo.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    let wait = |a: &mut App, cond: &dyn Fn(&App) -> bool| (0..30).any(|_| pump(a, cond));
+    assert!(wait(&mut a, &|a| a.lsp.is_ready()));
+    key(&mut a, KeyCode::F(12), M::CONTROL);
+    assert!(wait(&mut a, &|a| goto_tab(a) == Some(GotoTab::Structure)));
+    let names = goto_names(&a);
+    for n in ["point", "  x", "add", "main"] {
+        assert!(names.contains(&n.to_string()), "{n} missing in {names:?}");
+    }
+}
+
+use ratatui::crossterm::event::{KeyEventKind, ModifierKeyCode};
+
+fn modifier(a: &mut App, m: ModifierKeyCode, kind: KeyEventKind) {
+    let mut ev = KeyEvent::new(KeyCode::Modifier(m), M::SHIFT);
+    ev.kind = kind;
+    a.handle_event(Event::Key(ev));
+}
+
+fn shift_tap(a: &mut App) {
+    modifier(a, ModifierKeyCode::LeftShift, KeyEventKind::Press);
+    modifier(a, ModifierKeyCode::LeftShift, KeyEventKind::Release);
+}
+
+#[test]
+fn double_shift_opens_search_everywhere() {
+    let (_, mut a) = project("double-shift");
+    shift_tap(&mut a);
+    assert!(goto_tab(&a).is_none());
+    shift_tap(&mut a);
+    assert_eq!(goto_tab(&a), Some(GotoTab::All));
+}
+
+#[test]
+fn shift_with_a_key_between_or_too_slow_is_no_double_shift() {
+    let (_, mut a) = project("double-shift-no");
+    shift_tap(&mut a);
+    key(&mut a, KeyCode::Char('A'), M::SHIFT);
+    shift_tap(&mut a);
+    assert!(goto_tab(&a).is_none(), "a key in between");
+    assert!(text(&a).starts_with('A'));
+    a.last_shift = Some(Instant::now() - Duration::from_millis(400));
+    shift_tap(&mut a);
+    assert!(goto_tab(&a).is_none(), "too slow");
+    modifier(&mut a, ModifierKeyCode::LeftControl, KeyEventKind::Press);
+    shift_tap(&mut a);
+    assert!(goto_tab(&a).is_none(), "another modifier in between");
+}
+
+#[test]
+fn lone_modifiers_change_nothing() {
+    let (_, mut a) = project("modifiers");
+    a.set_status("Hallo");
+    shift_tap(&mut a);
+    modifier(&mut a, ModifierKeyCode::LeftAlt, KeyEventKind::Press);
+    assert_eq!(a.status(), Some("Hallo"), "status kept");
+    key(&mut a, KeyCode::Char('6'), M::ALT | M::SHIFT);
+    let prefix = a.status().map(str::to_string);
+    shift_tap(&mut a);
+    assert_eq!(a.status().map(str::to_string), prefix, "a chord prefix stays armed");
+    a.overlay = Overlay::Message("Text".into());
+    shift_tap(&mut a);
+    assert!(matches!(a.overlay, Overlay::Message(_)), "dialogs stay open");
+    assert_eq!(text(&a), MAIN_C, "nothing typed");
+}
+
+use ratatui::crossterm::event::KeyEventState;
+
+fn caps(a: &mut App, code: KeyCode, mods: M) {
+    let mut ev = KeyEvent::new(code, mods);
+    ev.state = KeyEventState::CAPS_LOCK;
+    a.handle_event(Event::Key(ev));
+    a.after_event();
+}
+
+#[test]
+fn caps_lock_types_capitals_but_keeps_shortcuts() {
+    let (_, mut a) = file("capslock", "");
+    // kitty with all keys as escape codes sends the unshifted key plus the Caps Lock state.
+    for c in "max".chars() {
+        caps(&mut a, KeyCode::Char(c), M::NONE);
+    }
+    caps(&mut a, KeyCode::Char('_'), M::NONE);
+    caps(&mut a, KeyCode::Char('ä'), M::NONE);
+    assert_eq!(text(&a), "MAX_Ä");
+    caps(&mut a, KeyCode::Char('a'), M::CONTROL);
+    assert!(goto_tab(&a).is_none(), "Ctrl+A stays Ctrl+A, not Ctrl+Shift+A");
+    assert_eq!(sel(&a), (0, 5), "select all");
+}
+
+#[test]
+fn lock_and_media_keys_change_nothing() {
+    let (_, mut a) = project("lock-keys");
+    a.set_status("Hallo");
+    for code in [KeyCode::CapsLock, KeyCode::NumLock, KeyCode::ScrollLock, KeyCode::PrintScreen, KeyCode::Pause] {
+        key(&mut a, code, M::NONE);
+    }
+    key(&mut a, KeyCode::Media(ratatui::crossterm::event::MediaKeyCode::RaiseVolume), M::NONE);
+    assert_eq!(a.status(), Some("Hallo"));
+    a.overlay = Overlay::Message("Achtung".into());
+    key(&mut a, KeyCode::CapsLock, M::NONE);
+    assert!(matches!(a.overlay, Overlay::Message(_)), "the quit warning stays open");
+    assert_eq!(text(&a), MAIN_C);
+}
+
+// ---- M3b: mouse wheel ----
+
+fn wheel(a: &mut App, down: bool, col: u16, row: u16) {
+    let kind = if down { MouseEventKind::ScrollDown } else { MouseEventKind::ScrollUp };
+    a.handle_event(Event::Mouse(MouseEvent { kind, column: col, row, modifiers: M::NONE }));
+    a.after_event();
+}
+
+fn goto_selected(a: &App) -> usize {
+    match &a.overlay {
+        Overlay::Goto(st) => st.selected,
+        _ => usize::MAX,
+    }
+}
+
+#[test]
+fn wheel_moves_the_popup_selection_and_stops_at_the_ends() {
+    let (_, mut a) = project("wheel-goto");
+    ctrl_shift(&mut a, 'n');
+    let n = goto_names(&a).len();
+    assert!(n >= 3, "{:?}", goto_names(&a));
+    wheel(&mut a, true, 0, 0); // anywhere: the popup takes the wheel
+    assert_eq!(goto_selected(&a), 1);
+    wheel(&mut a, false, 0, 0);
+    wheel(&mut a, false, 0, 0);
+    assert_eq!(goto_selected(&a), 0, "no wrap at the top");
+    for _ in 0..n + 3 {
+        wheel(&mut a, true, 0, 0);
+    }
+    assert_eq!(goto_selected(&a), n - 1, "no wrap at the end");
+    assert_eq!(a.docs[0].view.top, 0, "the editor did not scroll");
+}
+
+#[test]
+fn wheel_in_pick_and_completion_lists() {
+    use myde::overlay::{PickKind, PickState};
+    let (d, mut a) = file("wheel-pick", "int x;\n");
+    a.overlay = Overlay::Pick(PickState {
+        title: "Usages".into(),
+        rows: vec!["a".into(), "b".into(), "c".into()],
+        selected: 0,
+        kind: PickKind::Usages(vec![]),
+    });
+    wheel(&mut a, true, 0, 0);
+    wheel(&mut a, true, 0, 0);
+    wheel(&mut a, true, 0, 0);
+    assert!(matches!(&a.overlay, Overlay::Pick(p) if p.selected == 2));
+    a.overlay = Overlay::None;
+    let item = |l: &str| myde_lsp::protocol::CompletionItem { label: l.into(), ..Default::default() };
+    a.completion = Some(myde::completion::CompletionState {
+        doc: d.join("a.c"),
+        anchor: 0,
+        items: vec![item("one"), item("two")],
+        shown: vec![0, 1],
+        selected: 0,
+        waiting: None,
+        incomplete: false,
+    });
+    wheel(&mut a, true, 5, 2);
+    wheel(&mut a, true, 5, 2);
+    assert_eq!(a.completion.as_ref().unwrap().selected, 1);
+}
+
+#[test]
+fn wheel_scrolls_quick_doc_and_is_swallowed_by_dialogs() {
+    let (_, mut a) = file("wheel-doc", &"x\n".repeat(100));
+    a.overlay = Overlay::Doc(myde::overlay::DocState {
+        title: "doc".into(),
+        lines: (0..50).map(|i| i.to_string()).collect(),
+        scroll: 0,
+    });
+    wheel(&mut a, true, 5, 2);
+    assert!(matches!(&a.overlay, Overlay::Doc(d) if d.scroll == 3));
+    a.overlay = Overlay::Message("x".into());
+    wheel(&mut a, true, 5, 2);
+    assert_eq!(a.docs[0].view.top, 0);
+    a.overlay = Overlay::None;
+    let mut term = Terminal::new(TestBackend::new(40, 10)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    wheel(&mut a, true, 5, 2);
+    assert_eq!(a.docs[0].view.top, 3, "without popup the editor scrolls as before");
+}
+
+#[test]
+fn wheel_over_problems_moves_its_selection() {
+    let (_, mut a) = file("wheel-problems", "a\nb\nc\nd\n");
+    for (i, from) in [0usize, 2, 4].into_iter().enumerate() {
+        a.docs[0].diags.push(myde::docview::Diag {
+            from,
+            to: from + 1,
+            severity: 1,
+            message: format!("m{i}"),
+            lsp: Value::Null,
+        });
+    }
+    a.toggle_problems();
+    a.problems.as_mut().unwrap().focused = false; // open, not focused: the wheel works under the pointer
+    let mut term = Terminal::new(TestBackend::new(60, 20)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    let row = (0..20u16).find(|&y| myde_tui::buffer_lines(term.backend().buffer())[y as usize].contains("m0")).unwrap();
+    wheel(&mut a, true, 10, row);
+    assert_eq!(a.problems.as_ref().unwrap().selected, 1);
+    assert_eq!(a.docs[0].view.top, 0);
+}
+
+#[test]
+fn find_prefills_the_selection_selected() {
+    let (_, mut a) = file("find-prefill", "int total = 1;\n");
+    a.docs[0].doc.set_sels(Selections::single(myde_core::Selection::new(4, 9)));
+    ctrl(&mut a, 'f');
+    let Overlay::Find(fs) = &a.overlay else { panic!() };
+    assert_eq!((fs.query.text.as_str(), fs.query.selected), ("total", true));
+    ch(&mut a, 'x');
+    let Overlay::Find(fs) = &a.overlay else { panic!() };
+    assert_eq!(fs.query.text, "x", "typing replaces the prefilled text");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    a.docs[0].doc.set_sels(Selections::caret(0));
+    ctrl(&mut a, 'r');
+    let Overlay::Find(fs) = &a.overlay else { panic!() };
+    assert_eq!((fs.query.text.as_str(), fs.query.selected), ("x", true), "last query, selected");
+}
+
+// ---- M3b: project tree ----
+
+fn alt(a: &mut App, c: char) {
+    key(a, KeyCode::Char(c), M::ALT);
+}
+
+fn tree_sel(a: &App) -> String {
+    a.tree.tree.rows[a.tree.selected].rel.display().to_string()
+}
+
+fn select_tree(a: &mut App, rel: &str) {
+    a.tree.tree.reveal(Path::new(rel));
+    a.tree.selected = a.tree.tree.index_of(Path::new(rel)).unwrap();
+}
+
+#[test]
+fn alt1_opens_focuses_and_closes_the_tree() {
+    let (_, mut a) = project("tree-alt1");
+    assert!(!a.tree.open, "started with a file: closed");
+    alt(&mut a, '1');
+    assert!(a.tree.open && a.tree.focused);
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(a.tree.open && !a.tree.focused);
+    alt(&mut a, '1');
+    assert!(a.tree.focused);
+    alt(&mut a, '1');
+    assert!(!a.tree.open);
+    let d = tmp("tree-dir");
+    no_lsp(&d);
+    let b = App::new(Options {
+        files: vec![d.clone()],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    assert!(b.tree.open, "started with a folder: open");
+}
+
+#[test]
+fn tree_keys_expand_open_and_never_edit() {
+    let (d, mut a) = project("tree-keys");
+    alt(&mut a, '1');
+    select_tree(&mut a, "src");
+    a.tree.tree.set_expanded(Path::new("src"), false);
+    key(&mut a, KeyCode::Right, M::NONE);
+    assert!(a.tree.tree.rows[a.tree.selected].expanded);
+    key(&mut a, KeyCode::Right, M::NONE);
+    assert_eq!(tree_sel(&a), "src/fmc_old.txt");
+    key(&mut a, KeyCode::Left, M::NONE);
+    assert_eq!(tree_sel(&a), "src");
+    key(&mut a, KeyCode::Left, M::NONE);
+    assert!(!a.tree.tree.rows[a.tree.selected].expanded);
+    ch(&mut a, 'x');
+    ctrl(&mut a, 'd');
+    assert_eq!(text(&a), MAIN_C, "typing in the tree never edits the file");
+    select_tree(&mut a, "src/free_my_cache.c");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(a.docs[a.active].doc.path, d.join("src/free_my_cache.c"));
+    assert!(!a.tree.focused, "Enter on a file moves the focus to the editor");
+}
+
+#[test]
+fn speed_search_jumps_and_esc_twice_leaves() {
+    let (_, mut a) = project("tree-speed");
+    alt(&mut a, '1');
+    select_tree(&mut a, "src/fmc_old.txt");
+    a.tree.selected = 0;
+    typ(&mut a, "free");
+    assert_eq!(tree_sel(&a), "src/free_my_cache.c");
+    assert_eq!(a.tree.speed, "free");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(a.tree.speed.is_empty() && a.tree.focused);
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(!a.tree.focused);
+}
+
+#[test]
+fn select_in_reveals_the_current_file() {
+    let (d, mut a) = project("tree-selectin");
+    a.open(&d.join("src/free_my_cache.c"));
+    key(&mut a, KeyCode::F(1), M::ALT);
+    assert!(a.tree.open && a.tree.focused);
+    assert_eq!(tree_sel(&a), "src/free_my_cache.c");
+}
+
+#[test]
+fn tree_mouse_click_double_click_wheel_and_layout() {
+    let (d, mut a) = project("tree-mouse");
+    alt(&mut a, '1');
+    let mut term = Terminal::new(TestBackend::new(90, 12)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    let lines = myde_tui::buffer_lines(term.backend().buffer());
+    assert!(lines[2].contains("▸ src") || lines.iter().any(|l| l.contains("▸ src")), "{lines:?}");
+    assert!(
+        lines.iter().any(|l| l.contains("│ 1 int main")) || lines.iter().any(|l| l.contains("1 int main")),
+        "{lines:?}"
+    );
+    let t = a.layout_tree();
+    assert!(t.width == 30 && t.x == 0, "{t:?}");
+    let row = lines.iter().position(|l| l.contains("▸ src")).unwrap() as u16;
+    let click = |a: &mut App, col: u16, row: u16| {
+        a.handle_event(Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: col,
+            row,
+            modifiers: M::NONE,
+        }));
+        a.after_event();
+    };
+    click(&mut a, 3, row); // marker column: toggles
+    assert!(a.tree.tree.rows[a.tree.selected].expanded);
+    term.draw(|f| a.render(f)).unwrap();
+    let lines = myde_tui::buffer_lines(term.backend().buffer());
+    let frow = lines.iter().position(|l| l.contains("free_my_cache.c")).unwrap() as u16;
+    click(&mut a, 10, frow);
+    click(&mut a, 10, frow);
+    assert_eq!(a.docs[a.active].doc.path, d.join("src/free_my_cache.c"), "double click opens");
+    let before = a.tree.selected;
+    wheel(&mut a, false, 5, 3);
+    assert_eq!(a.tree.selected, before - 1);
+}
+
+#[test]
+fn tree_refreshes_every_two_seconds_while_open() {
+    let (d, mut a) = project("tree-refresh");
+    alt(&mut a, '1');
+    fs::write(d.join("neu.c"), "").unwrap();
+    assert!(a.tree.tree.index_of(Path::new("neu.c")).is_none());
+    a.tick(Instant::now() + Duration::from_secs(3));
+    assert!(a.tree.tree.index_of(Path::new("neu.c")).is_some());
+}
+
+#[test]
+fn tree_survives_unreadable_and_vanished_entries() {
+    let (d, mut a) = project("tree-robust");
+    fs::create_dir_all(d.join("locked")).unwrap();
+    fs::set_permissions(d.join("locked"), fs::Permissions::from_mode(0o000)).unwrap();
+    alt(&mut a, '1');
+    select_tree(&mut a, "locked");
+    key(&mut a, KeyCode::Right, M::NONE);
+    fs::set_permissions(d.join("locked"), fs::Permissions::from_mode(0o755)).unwrap();
+    select_tree(&mut a, "src/fmc_old.txt");
+    fs::remove_file(d.join("src/fmc_old.txt")).unwrap();
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(a.status().unwrap_or("").contains("gibt es nicht mehr"), "{:?}", a.status());
+}
+
+// ---- M3b: file operations ----
+
+fn fileop_text(a: &App) -> Option<(String, bool)> {
+    match &a.overlay {
+        Overlay::FileOp(st) => Some((st.field.text.clone(), st.field.selected)),
+        _ => None,
+    }
+}
+
+#[test]
+fn ctrl_n_creates_files_and_folders_relative_to_the_root() {
+    let (d, mut a) = project("new-file");
+    ctrl(&mut a, 'n');
+    assert_eq!(fileop_text(&a), Some((String::new(), false)), "main.c lies in the root");
+    typ(&mut a, "lib/util.c");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(d.join("lib/util.c").is_file());
+    assert_eq!(a.docs[a.active].doc.path, d.join("lib/util.c"), "the new file opens");
+    ctrl(&mut a, 'n');
+    assert_eq!(fileop_text(&a).unwrap().0, "lib/", "prefilled with the folder of the current file");
+    typ(&mut a, "inc/");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(d.join("lib/inc").is_dir());
+    ctrl(&mut a, 'n');
+    typ(&mut a, "../x.c");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(fileop_text(&a).is_some(), "dialog stays open");
+    assert!(a.status().unwrap().contains(".."), "{:?}", a.status());
+    key(&mut a, KeyCode::Esc, M::NONE);
+    ctrl(&mut a, 'n');
+    let Overlay::FileOp(st) = &mut a.overlay else { panic!() };
+    st.field = myde_tui::field::TextField::new("main.c"); // the field starts with "lib/"
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(a.status().unwrap().contains("existiert schon"));
+    assert_eq!(fs::read_to_string(d.join("main.c")).unwrap(), MAIN_C);
+}
+
+#[test]
+fn alt_insert_in_the_tree_uses_the_selected_folder_and_tab_completes() {
+    let (_, mut a) = project("new-tree");
+    alt(&mut a, '1');
+    select_tree(&mut a, "src/fmc_old.txt");
+    key(&mut a, KeyCode::Insert, M::ALT);
+    assert_eq!(fileop_text(&a).unwrap().0, "src/");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    ctrl(&mut a, 'n');
+    let Overlay::FileOp(st) = &mut a.overlay else { panic!() };
+    st.field = myde_tui::field::TextField::new("sr");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    assert_eq!(fileop_text(&a).unwrap().0, "src/");
+}
+
+#[test]
+fn rename_selects_the_stem_and_open_tabs_follow() {
+    let (d, mut a) = project("rename-file");
+    a.open(&d.join("src/free_my_cache.c"));
+    insert(&mut a, "// edit\n");
+    alt(&mut a, '1');
+    select_tree(&mut a, "src/free_my_cache.c");
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    let Overlay::FileOp(st) = &a.overlay else { panic!("{:?}", a.status()) };
+    assert_eq!((st.field.text.as_str(), st.field.sel_from, st.field.cursor), ("free_my_cache.c", 0, 13));
+    typ(&mut a, "cache");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(!d.join("src/free_my_cache.c").exists());
+    assert!(fs::read_to_string(d.join("src/cache.c")).unwrap().starts_with("// edit"), "edits saved before the move");
+    assert!(a.docs.iter().any(|dv| dv.doc.path == d.join("src/cache.c")));
+    assert_eq!(tree_sel(&a), "src/cache.c");
+}
+
+#[test]
+fn rename_folder_with_dirty_tab_keeps_edits() {
+    let (d, mut a) = project("rename-dir");
+    a.open(&d.join("src/free_my_cache.c"));
+    insert(&mut a, "/* dirty */");
+    alt(&mut a, '1');
+    select_tree(&mut a, "src");
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    typ(&mut a, "lib");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    let p = d.join("lib/free_my_cache.c");
+    assert!(fs::read_to_string(&p).unwrap().starts_with("/* dirty */"));
+    assert!(a.docs.iter().any(|dv| dv.doc.path == p && !dv.doc.is_dirty()));
+    ctrl(&mut a, 'z'); // tree still focused: undo the move
+    assert!(d.join("src/free_my_cache.c").is_file() && !d.join("lib").join("free_my_cache.c").exists());
+    assert!(a.docs.iter().any(|dv| dv.doc.path == d.join("src/free_my_cache.c")));
+}
+
+#[test]
+fn copy_f5_and_move_f6_never_overwrite() {
+    let (d, mut a) = project("copy-move");
+    alt(&mut a, '1');
+    select_tree(&mut a, "src/fmc_old.txt");
+    key(&mut a, KeyCode::F(5), M::NONE);
+    assert_eq!(fileop_text(&a).unwrap().0, "src/fmc_old.txt");
+    let Overlay::FileOp(st) = &mut a.overlay else { panic!() };
+    st.field = myde_tui::field::TextField::new("old.txt");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(fs::read_to_string(d.join("old.txt")).unwrap(), "old\n");
+    select_tree(&mut a, "src/fmc_old.txt");
+    key(&mut a, KeyCode::F(6), M::NONE);
+    let Overlay::FileOp(st) = &mut a.overlay else { panic!() };
+    st.field = myde_tui::field::TextField::new("old.txt");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(a.status().unwrap().contains("existiert schon"));
+    assert!(d.join("src/fmc_old.txt").exists());
+}
+
+#[test]
+fn root_cannot_be_renamed() {
+    let (_, mut a) = project("root-rename");
+    alt(&mut a, '1');
+    a.tree.selected = 0;
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    assert!(fileop_text(&a).is_none());
+    assert!(a.status().unwrap().contains("Projektwurzel"));
+}
+
+#[test]
+fn delete_folder_with_dirty_tab_then_undo() {
+    let (d, mut a) = project("delete-dir");
+    a.open(&d.join("src/free_my_cache.c"));
+    insert(&mut a, "/* keep */");
+    alt(&mut a, '1');
+    select_tree(&mut a, "src");
+    key(&mut a, KeyCode::Delete, M::NONE);
+    assert!(matches!(&a.overlay, Overlay::Confirm(c) if c.text.contains("src")));
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(!d.join("src").exists());
+    assert!(!a.docs.iter().any(|dv| dv.doc.path.starts_with(d.join("src"))), "tabs closed");
+    assert!(fs::read_dir(d.join("state/trash")).unwrap().count() == 1);
+    ctrl(&mut a, 'z');
+    assert!(fs::read_to_string(d.join("src/free_my_cache.c")).unwrap().starts_with("/* keep */"));
+}
+
+#[test]
+fn delete_asks_and_esc_keeps_the_file_root_is_refused() {
+    let (d, mut a) = project("delete-esc");
+    alt(&mut a, '1');
+    select_tree(&mut a, "Makefile");
+    key(&mut a, KeyCode::Delete, M::NONE);
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(d.join("Makefile").exists());
+    a.tree.selected = 0;
+    key(&mut a, KeyCode::Delete, M::NONE);
+    assert!(matches!(a.overlay, Overlay::None));
+    assert!(a.status().unwrap().contains("Projektwurzel"));
+}
+
+#[test]
+fn undo_of_new_and_copy_moves_them_to_the_trash() {
+    let (d, mut a) = project("undo-new");
+    ctrl(&mut a, 'n');
+    typ(&mut a, "tmp.c");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    alt(&mut a, '1');
+    ctrl(&mut a, 'z');
+    assert!(!d.join("tmp.c").exists());
+    assert!(!a.docs.iter().any(|dv| dv.doc.path == d.join("tmp.c")));
+    ctrl(&mut a, 'z');
+    assert!(d.join("tmp.c").exists(), "a second Ctrl+Z brings the file back");
+    ctrl(&mut a, 'z');
+    assert!(d.join("tmp.c").exists() && a.status().unwrap().contains("Nichts"), "{:?}", a.status());
+}
+
+#[test]
+fn tree_clipboard_copy_cut_paste_with_name_clash() {
+    let (d, mut a) = project("tree-clip");
+    alt(&mut a, '1');
+    select_tree(&mut a, "Makefile");
+    ctrl(&mut a, 'c');
+    select_tree(&mut a, "src");
+    ctrl(&mut a, 'v');
+    assert_eq!(fs::read_to_string(d.join("src/Makefile")).unwrap(), "all:\n");
+    select_tree(&mut a, "src");
+    ctrl(&mut a, 'v');
+    assert_eq!(fileop_text(&a).unwrap().0, "src/Makefile_2", "clash: copy dialog with a new name");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(d.join("src/Makefile_2").is_file());
+    select_tree(&mut a, "src/fmc_old.txt");
+    ctrl(&mut a, 'x');
+    a.tree.selected = 0;
+    ctrl(&mut a, 'v');
+    assert!(d.join("fmc_old.txt").is_file() && !d.join("src/fmc_old.txt").exists());
+}
+
+#[test]
+fn copy_paths_in_editor_and_tree() {
+    let (d, mut a) = project("copy-path");
+    ctrl_shift(&mut a, 'c');
+    assert_eq!(a.clipboard.get().0, d.join("main.c").display().to_string());
+    alt(&mut a, '1');
+    select_tree(&mut a, "src");
+    ctrl_shift(&mut a, 'c');
+    assert_eq!(a.clipboard.get().0, d.join("src").display().to_string());
+}
+
+// ---- M3b: find in path ----
+
+fn wait_find(a: &mut App) {
+    let t0 = Instant::now();
+    loop {
+        a.tick(Instant::now() + Duration::from_secs(1));
+        if let Overlay::FindPath(st) = &a.overlay
+            && st.done
+            && st.due.is_none()
+        {
+            return;
+        }
+        assert!(t0.elapsed() < Duration::from_secs(10), "search did not finish");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn find_hits(a: &App) -> Vec<String> {
+    match &a.overlay {
+        Overlay::FindPath(st) => st
+            .hits
+            .iter()
+            .map(|h| format!("{}:{}", h.path.file_name().unwrap().to_string_lossy(), h.line + 1))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+#[test]
+fn find_in_path_searches_live_skips_ignored_and_opens_the_hit() {
+    let (d, mut a) = project("fip");
+    fs::write(d.join("src/free_my_cache.c"), "void free_my_cache(void) {}\nint main_count;\n").unwrap();
+    fs::write(d.join("debug.log"), "main\n").unwrap();
+    fs::write(d.join("build/x.c"), "main\n").unwrap();
+    ctrl_shift(&mut a, 'f');
+    assert!(matches!(&a.overlay, Overlay::FindPath(st) if st.query.text.is_empty()), "nothing to prefill");
+    typ(&mut a, "main");
+    wait_find(&mut a);
+    assert_eq!(find_hits(&a), vec!["main.c:1", "free_my_cache.c:2"]);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(matches!(a.overlay, Overlay::None));
+    assert_eq!(a.docs[a.active].doc.path, d.join("src/free_my_cache.c"));
+    let p = a.docs[a.active].doc.sels().primary();
+    let line_start = a.docs[a.active].doc.rope().line_to_char(1);
+    assert_eq!((p.from(), p.to()), (line_start + 4, line_start + 8), "match selected");
+    ctrl_alt(&mut a, KeyCode::Left);
+    assert_eq!(a.docs[a.active].doc.path, d.join("main.c"), "Back returns");
+}
+
+fn ctrl_alt(a: &mut App, code: KeyCode) {
+    key(a, code, M::CONTROL | M::ALT);
+}
+
+#[test]
+fn find_in_path_uses_unsaved_text_selection_and_tree_scope() {
+    let (d, mut a) = project("fip-scope");
+    insert(&mut a, "// cache_me\n");
+    a.docs[0].doc.set_sels(Selections::single(myde_core::Selection::new(3, 11)));
+    ctrl_shift(&mut a, 'f');
+    wait_find(&mut a);
+    assert_eq!(find_hits(&a), vec!["main.c:1"], "unsaved buffer searched; selection prefilled");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    alt(&mut a, '1');
+    select_tree(&mut a, "src/free_my_cache.c");
+    ctrl_shift(&mut a, 'f');
+    typ(&mut a, "void");
+    wait_find(&mut a);
+    let Overlay::FindPath(st) = &a.overlay else { panic!() };
+    assert_eq!(st.scope.as_deref(), Some(Path::new("src")));
+    assert!(st.hits.iter().all(|h| h.path.starts_with(d.join("src"))));
+}
+
+#[test]
+fn find_in_path_options_regex_errors_and_restart() {
+    let (_, mut a) = project("fip-opts");
+    ctrl_shift(&mut a, 'f');
+    typ(&mut a, "MAIN");
+    wait_find(&mut a);
+    assert_eq!(find_hits(&a).len(), 1, "case-insensitive by default");
+    alt(&mut a, 'c');
+    wait_find(&mut a);
+    assert!(find_hits(&a).is_empty());
+    alt(&mut a, 'c');
+    alt(&mut a, 'x');
+    key(&mut a, KeyCode::Backspace, M::NONE);
+    typ(&mut a, "N(");
+    a.tick(Instant::now() + Duration::from_secs(1));
+    let Overlay::FindPath(st) = &a.overlay else { panic!() };
+    assert!(st.error.is_some());
+}
+
+// ---- M3b: replace in path ----
+
+fn two_files(name: &str) -> (PathBuf, App) {
+    let (d, a) = project(name);
+    fs::write(d.join("src/free_my_cache.c"), "int count;\nint count2 = count;\n").unwrap();
+    fs::write(d.join("Makefile"), "count:\n").unwrap();
+    (d, a)
+}
+
+#[test]
+fn replace_in_path_one_hit_then_undo() {
+    let (d, mut a) = two_files("rip-one");
+    ctrl_shift(&mut a, 'r');
+    typ(&mut a, "count");
+    wait_find(&mut a);
+    key(&mut a, KeyCode::Tab, M::NONE);
+    typ(&mut a, "total");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    let i = a.docs.iter().position(|dv| dv.doc.path == d.join("Makefile")).expect("opened as tab");
+    assert_eq!(a.docs[i].doc.rope().to_string(), "total:\n");
+    assert_eq!(a.docs[a.active].doc.path, d.join("main.c"), "the active tab stays");
+    wait_find(&mut a);
+    assert_eq!(find_hits(&a).len(), 3, "search restarted");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    a.active = i;
+    ctrl(&mut a, 'z');
+    assert_eq!(text(&a), "count:\n");
+}
+
+#[test]
+fn replace_all_asks_then_replaces_with_groups_and_skips_changed_places() {
+    let (d, mut a) = two_files("rip-all");
+    ctrl_shift(&mut a, 'r');
+    alt(&mut a, 'x');
+    typ(&mut a, r"count(\d?)");
+    wait_find(&mut a);
+    key(&mut a, KeyCode::Tab, M::NONE);
+    typ(&mut a, "n$1");
+    // change one place after the search: it must be skipped
+    a.open_background(&d.join("Makefile")).unwrap();
+    let i = a.docs.iter().position(|dv| dv.doc.path == d.join("Makefile")).unwrap();
+    let e = edit::insert_text(&a.docs[i].doc, "x");
+    a.docs[i].doc.apply(e).unwrap();
+    key(&mut a, KeyCode::Enter, M::CONTROL | M::ALT);
+    assert!(matches!(&a.overlay, Overlay::Confirm(c) if c.text.contains("4 Treffer in 2 Dateien")), "{:?}", a.status());
+    key(&mut a, KeyCode::Enter, M::NONE);
+    let j = a.docs.iter().position(|dv| dv.doc.path == d.join("src/free_my_cache.c")).unwrap();
+    assert_eq!(a.docs[j].doc.rope().to_string(), "int n;\nint n2 = n;\n");
+    assert!(a.status().unwrap().contains("übersprungen"), "{:?}", a.status());
+    later(&mut a);
+    assert_eq!(fs::read_to_string(d.join("src/free_my_cache.c")).unwrap(), "int n;\nint n2 = n;\n");
+}
+
+#[test]
+fn replace_all_esc_returns_to_the_popup() {
+    let (_, mut a) = two_files("rip-esc");
+    ctrl_shift(&mut a, 'r');
+    typ(&mut a, "count");
+    wait_find(&mut a);
+    key(&mut a, KeyCode::Enter, M::CONTROL | M::ALT);
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(matches!(&a.overlay, Overlay::FindPath(st) if st.query.text == "count"));
+}
+
+#[test]
+fn replace_preview_shows_the_line_before_and_after() {
+    let (_, mut a) = two_files("rip-preview");
+    ctrl_shift(&mut a, 'r');
+    typ(&mut a, "count2");
+    wait_find(&mut a);
+    key(&mut a, KeyCode::Tab, M::NONE);
+    typ(&mut a, "total");
+    let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    let t = myde_tui::buffer_lines(term.backend().buffer()).join("\n");
+    assert!(t.contains("int count2 = count;") && t.contains("int total = count;"), "{t}");
+    assert!(t.contains("Ctrl+Alt+Enter alle ersetzen"), "{t}");
+}
+
+// ---- M3b: review fixes ----
+
+#[test]
+fn undo_of_a_new_file_keeps_its_content_restorable() {
+    let (d, mut a) = project("undo-content");
+    ctrl(&mut a, 'n');
+    typ(&mut a, "sol.c");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    insert(&mut a, "int answer = 42;\n");
+    alt(&mut a, '1');
+    ctrl(&mut a, 'z');
+    assert!(!d.join("sol.c").exists());
+    ctrl(&mut a, 'z');
+    assert_eq!(fs::read_to_string(d.join("sol.c")).unwrap(), "int answer = 42;\n");
+}
+
+#[test]
+fn rename_and_delete_save_a_dirty_tab_while_the_tree_has_the_focus() {
+    let (d, mut a) = project("dirty-really");
+    a.open(&d.join("src/free_my_cache.c"));
+    alt(&mut a, '1');
+    insert(&mut a, "/* typed */");
+    assert!(a.docs[a.active].doc.is_dirty());
+    select_tree(&mut a, "src/free_my_cache.c");
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    typ(&mut a, "x");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(fs::read_to_string(d.join("src/x.c")).unwrap().starts_with("/* typed */"));
+    insert(&mut a, "/* more */");
+    select_tree(&mut a, "src/x.c");
+    key(&mut a, KeyCode::Delete, M::NONE);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(!d.join("src/x.c").exists());
+    ctrl(&mut a, 'z');
+    assert!(
+        fs::read_to_string(d.join("src/x.c")).unwrap().contains("/* more */"),
+        "edits typed after the rename were saved before the delete"
+    );
+}
+
+#[test]
+fn rename_is_refused_when_the_dirty_tab_cannot_be_saved() {
+    let (d, mut a) = project("dirty-conflict");
+    a.open(&d.join("src/free_my_cache.c"));
+    alt(&mut a, '1');
+    insert(&mut a, "/* mine */");
+    std::thread::sleep(Duration::from_millis(20));
+    fs::write(d.join("src/free_my_cache.c"), "external\n").unwrap();
+    select_tree(&mut a, "src/free_my_cache.c");
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    typ(&mut a, "y");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(d.join("src/free_my_cache.c").exists() && !d.join("src/y.c").exists());
+    assert!(a.docs.iter().any(|dv| dv.doc.is_dirty() && dv.doc.rope().to_string().starts_with("/* mine */")));
+}
+
+#[test]
+fn altgr_characters_reach_the_find_in_path_fields() {
+    let (_, mut a) = project("fip-altgr");
+    ctrl_shift(&mut a, 'f');
+    for c in ['a', 'r', 'r', '[', 'i', ']', '\\', '@'] {
+        if c.is_ascii_alphanumeric() { ch(&mut a, c) } else { key(&mut a, KeyCode::Char(c), M::CONTROL | M::ALT) }
+    }
+    let Overlay::FindPath(st) = &a.overlay else { panic!() };
+    assert_eq!(st.query.text, "arr[i]\\@");
+}
+
+#[test]
+fn replace_all_waits_for_the_search_of_the_current_text() {
+    let (_, mut a) = two_files("rip-stale");
+    ctrl_shift(&mut a, 'r');
+    typ(&mut a, "coun");
+    wait_find(&mut a);
+    ch(&mut a, 't'); // search for "count" not started yet
+    key(&mut a, KeyCode::Enter, M::CONTROL | M::ALT);
+    assert!(matches!(a.overlay, Overlay::FindPath(_)), "no confirmation for hits of an older query");
+    assert!(a.status().unwrap_or("").contains("Suche läuft"), "{:?}", a.status());
+}
+// ---- M4: terminal, build and run ----
+
+fn config(d: &Path, extra: &str) {
+    fs::create_dir_all(d.join("config")).unwrap();
+    fs::write(d.join("config/config.toml"), format!("[lsp]\ncommand = []\n{extra}")).unwrap();
+}
+
+fn wait_for(a: &mut App, what: &str, f: impl Fn(&mut App) -> bool) {
+    let end = Instant::now() + Duration::from_secs(30);
+    while !f(a) {
+        assert!(Instant::now() < end, "timeout: {what}\nRun:\n{}", a.run.console.text());
+        std::thread::sleep(Duration::from_millis(10));
+        a.tick(Instant::now());
+        a.after_event();
+    }
+}
+
+fn term_text(a: &mut App) -> String {
+    a.term.console.as_mut().map(|c| c.text()).unwrap_or_default()
+}
+
+fn alt_f12(a: &mut App) {
+    key(a, KeyCode::F(12), M::ALT);
+}
+
+fn with_sh(name: &str) -> (PathBuf, App) {
+    let d = tmp(name);
+    config(&d, "[terminal]\nshell = [\"/bin/sh\"]\n");
+    fs::write(d.join("a.c"), "int x;\n").unwrap();
+    let a = app_in(&d, &["a.c"]);
+    (d, a)
+}
+
+#[test]
+fn alt_f12_runs_a_shell_that_keeps_running_while_hidden() {
+    let (d, mut a) = with_sh("term-shell");
+    alt_f12(&mut a);
+    assert!(a.term.open && a.term.focused);
+    typ(&mut a, "echo hi$((1+1))\n");
+    wait_for(&mut a, "shell output", |a| term_text(a).contains("hi2"));
+    assert!(!a.docs[0].doc.is_dirty(), "keys went to the shell");
+    alt_f12(&mut a);
+    assert!(!a.term.open && a.term.console.is_some(), "hidden, still running");
+    alt_f12(&mut a);
+    assert!(a.term.open && a.term.focused);
+    typ(&mut a, "pwd\n");
+    wait_for(&mut a, "pwd", |a| term_text(a).contains(&d.display().to_string()));
+    typ(&mut a, "exit\n");
+    wait_for(&mut a, "exit closes the terminal", |a| a.term.console.is_none());
+    assert!(!a.term.open && !a.term.focused);
+}
+
+#[test]
+fn esc_goes_to_the_shell_and_the_bottom_slot_shows_one_window() {
+    let (_d, mut a) = with_sh("term-slot");
+    alt_f12(&mut a);
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(a.term.focused, "Esc belongs to the shell");
+    alt(&mut a, '6');
+    assert!(a.problems.is_some() && !a.term.open);
+    alt_f12(&mut a);
+    assert!(a.problems.is_none() && a.term.open && a.term.focused);
+}
+
+#[test]
+fn terminal_panel_renders_and_mouse_moves_the_focus() {
+    let (_d, mut a) = with_sh("term-render");
+    alt_f12(&mut a);
+    typ(&mut a, "echo marker$((40+2))\n");
+    wait_for(&mut a, "output", |a| term_text(a).contains("marker42"));
+    let mut t = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    t.draw(|f| a.render(f)).unwrap();
+    let rows = myde_tui::buffer_lines(t.backend().buffer());
+    let head = rows.iter().position(|r| r.contains("Terminal") && r.contains("Alt+F12")).expect("header");
+    assert!(rows[head..].iter().any(|r| r.contains("marker42")));
+    let click = |a: &mut App, row: u16| {
+        a.handle_event(Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 10,
+            row,
+            modifiers: M::NONE,
+        }));
+        a.after_event();
+    };
+    click(&mut a, 2);
+    assert!(!a.term.focused, "editor click");
+    click(&mut a, head as u16 + 2);
+    assert!(a.term.focused, "terminal click");
+}
+
+use myde::run::Phase;
+use ratatui::style::Modifier;
+
+fn has(cmd: &str) -> bool {
+    std::process::Command::new(cmd).arg("--version").output().is_ok()
+}
+
+fn run_text(a: &mut App) -> String {
+    a.run.console.text()
+}
+
+fn shift_f10(a: &mut App) {
+    key(a, KeyCode::F(10), M::SHIFT);
+}
+
+fn ctrl_f(a: &mut App, n: u8) {
+    key(a, KeyCode::F(n), M::CONTROL);
+}
+
+fn caret_line(a: &App) -> usize {
+    let dv = &a.docs[a.active];
+    dv.doc.rope().char_to_line(dv.doc.sels().primary().head)
+}
+
+const FAST: &str = "cflags = [\"-Wall\"]\n";
+
+/// A C project; `compile_flags.txt` exists, so Shift+F10 builds without asking. Opens `files[0]`.
+fn c_project(name: &str, files: &[(&str, &str)], build: &str) -> (PathBuf, App) {
+    let d = tmp(name);
+    config(&d, &format!("[build]\n{build}"));
+    fs::write(d.join("compile_flags.txt"), "-Wall\n").unwrap();
+    for (f, text) in files {
+        if let Some(p) = Path::new(f).parent() {
+            fs::create_dir_all(d.join(p)).unwrap();
+        }
+        fs::write(d.join(f), text).unwrap();
+    }
+    let a = app_in(&d, &[files[0].0]);
+    (d, a)
+}
+
+#[test]
+fn shift_f10_builds_with_included_sources_and_runs_with_input() {
+    if !has("gcc") {
+        return;
+    }
+    let (d, mut a) = c_project(
+        "run-auto",
+        &[
+            (
+                "main.c",
+                "#include <stdio.h>\n#include \"liste.h\"\n\nint main(void)\n{\n    int x;\n    printf(\"Zahl: \");\n    if (scanf(\"%d\", &x) != 1)\n        return 1;\n    printf(\"doppelt %d\\n\", doppelt(x));\n    return 0;\n}\n",
+            ),
+            ("liste.h", "int doppelt(int x);\n"),
+            ("liste.c", "#include \"liste.h\"\nint doppelt(int x) { return 2 * x; }\n"),
+            ("anders.c", "int main(void) { return 7; }\n"),
+        ],
+        FAST,
+    );
+    shift_f10(&mut a);
+    assert!(a.run.open && a.run.focused);
+    wait_for(&mut a, "prompt without newline", |a| run_text(a).ends_with("Zahl:"));
+    let text = run_text(&mut a);
+    assert!(text.contains("$ gcc -Wall main.c liste.c -o build/main -lm"), "{text}");
+    assert!(!text.contains("anders.c"));
+    typ(&mut a, "21\n");
+    wait_for(&mut a, "end", |a| run_text(a).contains("Prozess beendet mit Code 0"));
+    assert!(run_text(&mut a).contains("doppelt 42"));
+    assert!(d.join("build/main").is_file());
+    assert!(!a.docs[0].doc.is_dirty(), "input went to the program");
+}
+
+#[test]
+fn build_errors_are_counted_selected_and_open_on_enter() {
+    if !has("gcc") {
+        return;
+    }
+    let (_d, mut a) = c_project("run-error", &[("main.c", "int main(void)\n{\n    return 0;\n}\n")], FAST);
+    // An unsaved edit: Ctrl+F9 saves before building.
+    let at = a.docs[0].doc.rope().line_to_char(2);
+    a.docs[0].doc.set_sels(Selections::caret(at));
+    typ(&mut a, "    int y = ;\n");
+    ctrl_f(&mut a, 9);
+    wait_for(&mut a, "build end", |a| a.run.phase == Phase::Idle);
+    let text = run_text(&mut a);
+    assert!(text.contains("Bauen fehlgeschlagen: 1 Fehler"), "{text}");
+    assert!(a.run.open && a.run.focused, "errors take the focus");
+    let row = a.run.selected.expect("first error selected");
+    assert!(a.run.console.lines()[row].contains("main.c:3:"), "{text}");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(!a.run.focused);
+    assert_eq!(caret_line(&a), 2);
+}
+
+#[test]
+fn ctrl_alt_down_walks_the_places_from_the_editor() {
+    if !has("gcc") {
+        return;
+    }
+    let (_d, mut a) =
+        c_project("run-next", &[("main.c", "int main(void)\n{\n    int a;\n    int b;\n    return 0;\n}\n")], FAST);
+    ctrl_f(&mut a, 9);
+    wait_for(&mut a, "build end", |a| a.run.phase == Phase::Idle);
+    let text = run_text(&mut a);
+    assert!(text.contains("Gebaut: 2 Warnungen"), "{text}");
+    assert!(a.run.open && !a.run.focused, "a successful build leaves the focus in the editor");
+    ctrl_alt(&mut a, KeyCode::Down);
+    let first = caret_line(&a);
+    ctrl_alt(&mut a, KeyCode::Down);
+    let second = caret_line(&a);
+    let mut both = [first, second];
+    both.sort();
+    assert_eq!(both, [2, 3]);
+    ctrl_alt(&mut a, KeyCode::Up);
+    assert_eq!(caret_line(&a), first);
+}
+
+#[test]
+fn ctrl_f2_stops_endless_output() {
+    if !has("gcc") {
+        return;
+    }
+    let (_d, mut a) = c_project(
+        "run-endless",
+        &[("main.c", "#include <stdio.h>\nint main(void)\n{\n    for (;;)\n        printf(\"x\");\n}\n")],
+        FAST,
+    );
+    shift_f10(&mut a);
+    wait_for(&mut a, "running", |a| a.run.phase == Phase::Running);
+    for _ in 0..20 {
+        a.tick(Instant::now());
+    }
+    let t = Instant::now();
+    ctrl_f(&mut a, 2);
+    wait_for(&mut a, "stopped", |a| a.run.phase == Phase::Idle);
+    assert!(t.elapsed() < Duration::from_secs(3));
+    assert!(run_text(&mut a).contains("Prozess beendet durch Signal 15 (Terminated)"));
+}
+
+#[test]
+fn shift_f10_while_running_restarts() {
+    if !has("gcc") {
+        return;
+    }
+    let (_d, mut a) = c_project(
+        "run-again",
+        &[(
+            "main.c",
+            "#include <stdio.h>\n#include <unistd.h>\nint main(void)\n{\n    puts(\"start\");\n    fflush(stdout);\n    pause();\n}\n",
+        )],
+        FAST,
+    );
+    shift_f10(&mut a);
+    wait_for(&mut a, "first run", |a| run_text(a).contains("start"));
+    let first = a.run.console.pid().expect("running");
+    shift_f10(&mut a);
+    wait_for(&mut a, "second run", |a| run_text(a).contains("start"));
+    assert_ne!(a.run.console.pid(), Some(first));
+    assert_eq!(run_text(&mut a).matches("$ gcc").count(), 1, "fresh output");
+    let end = Instant::now() + Duration::from_secs(5);
+    // SAFETY: probing with signal 0.
+    while unsafe { libc::kill(first as i32, 0) } == 0 {
+        assert!(Instant::now() < end, "old program still alive");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn shift_f10_without_main_runs_the_last_program() {
+    if !has("gcc") {
+        return;
+    }
+    let (d, mut a) = c_project(
+        "run-last",
+        &[
+            ("liste.h", "int f(void);\n"),
+            ("main.c", "#include <stdio.h>\nint main(void) { puts(\"hallo\"); return 0; }\n"),
+        ],
+        FAST,
+    );
+    shift_f10(&mut a);
+    assert_eq!(a.status(), Some("Keine main()-Funktion in dieser Datei"));
+    a.open(&d.join("main.c"));
+    shift_f10(&mut a);
+    wait_for(&mut a, "first run", |a| a.run.phase == Phase::Idle && run_text(a).contains("Code 0"));
+    a.open(&d.join("liste.h"));
+    shift_f10(&mut a);
+    wait_for(&mut a, "last program again", |a| a.run.phase == Phase::Idle && run_text(a).contains("hallo"));
+    assert!(run_text(&mut a).contains("build/main"));
+}
+
+#[test]
+fn missing_compiler_names_the_apt_package() {
+    let (_d, mut a) =
+        c_project("run-nocc", &[("main.c", "int main(void) { return 0; }\n")], "cc = \"myde-gcc-fehlt\"\n");
+    shift_f10(&mut a);
+    let text = run_text(&mut a);
+    assert!(text.contains("myde-gcc-fehlt nicht gefunden (sudo apt install myde-gcc-fehlt)"), "{text}");
+    assert!(text.contains("Bauen fehlgeschlagen"));
+    assert_eq!(a.run.phase, Phase::Idle);
+}
+
+#[test]
+fn sanitizer_report_selects_the_project_line() {
+    if !has("gcc") {
+        return;
+    }
+    let (_d, mut a) = c_project(
+        "run-asan",
+        &[(
+            "main.c",
+            "#include <stdio.h>\n#include <stdlib.h>\nint main(int argc, char **argv)\n{\n    int *p = malloc(3 * sizeof *p);\n    p[argc + 2] = 7;\n    printf(\"%d %s\\n\", p[argc + 2], argv[0]);\n    free(p);\n    return 0;\n}\n",
+        )],
+        "cflags = [\"-g\", \"-fsanitize=address,undefined\"]\n",
+    );
+    shift_f10(&mut a);
+    wait_for(&mut a, "program end", |a| run_text(a).contains("Prozess beendet mit Code"));
+    let text = run_text(&mut a);
+    assert!(text.contains("heap-buffer-overflow"), "{text}");
+    let row = a.run.selected.expect("place selected");
+    assert!(a.run.console.lines()[row].contains("main.c:6"), "{text}");
+}
+
+#[test]
+fn run_window_renders_header_and_underlines_places() {
+    if !has("gcc") {
+        return;
+    }
+    let (_d, mut a) = c_project("run-render", &[("main.c", "int main(void)\n{\n    int y = ;\n}\n")], FAST);
+    ctrl_f(&mut a, 9);
+    wait_for(&mut a, "build end", |a| a.run.phase == Phase::Idle);
+    let mut t = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    t.draw(|f| a.render(f)).unwrap();
+    let buf = t.backend().buffer().clone();
+    let rows = myde_tui::buffer_lines(&buf);
+    assert!(rows.iter().any(|r| r.contains("Run: ") && r.contains("Ctrl+F2")));
+    let y = rows.iter().position(|r| r.contains("main.c:3:")).expect("place row");
+    let x = rows[y].find("main.c").unwrap() as u16;
+    assert!(buf[(x, y as u16)].modifier.contains(Modifier::UNDERLINED));
+}
+
+const EINS: &str = "#include <stdio.h>\nint main(void) { puts(\"eins\"); return 0; }\n";
+const ZWEI: &str = "#include <stdio.h>\nint main(void) { puts(\"zwei\"); return 0; }\n";
+
+#[test]
+fn make_project_runs_the_program_named_like_the_file() {
+    if !has("gcc") || !has("make") {
+        return;
+    }
+    let (_d, mut a) = c_project(
+        "run-make",
+        &[("aufgabe2.c", ZWEI), ("aufgabe1.c", EINS), ("Makefile", "all: aufgabe1 aufgabe2\n")],
+        FAST,
+    );
+    shift_f10(&mut a);
+    wait_for(&mut a, "end", |a| run_text(a).contains("Prozess beendet"));
+    let text = run_text(&mut a);
+    assert!(text.contains("$ make") && text.contains("zwei") && !text.contains("eins"), "{text}");
+}
+
+#[test]
+fn make_with_several_programs_asks_once() {
+    if !has("gcc") || !has("make") {
+        return;
+    }
+    let (_d, mut a) = c_project(
+        "run-pick",
+        &[("hilfe.h", "\n"), ("aufgabe1.c", EINS), ("aufgabe2.c", ZWEI), ("Makefile", "all: aufgabe1 aufgabe2\n")],
+        FAST,
+    );
+    shift_f10(&mut a);
+    wait_for(&mut a, "question", |a| matches!(a.overlay, Overlay::Pick(_)));
+    let Overlay::Pick(p) = &mut a.overlay else { unreachable!() };
+    p.selected = p.rows.iter().position(|r| r == "aufgabe1").expect("listed");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    wait_for(&mut a, "eins", |a| a.run.phase == Phase::Idle && run_text(a).contains("eins"));
+    shift_f10(&mut a);
+    wait_for(&mut a, "again", |a| a.run.phase == Phase::Idle && run_text(a).contains("eins"));
+    assert!(matches!(a.overlay, Overlay::None), "asked only once");
+}
+
+#[test]
+fn cmake_project_configures_once_and_runs() {
+    if !has("gcc") || !has("cmake") {
+        return;
+    }
+    let (d, mut a) = c_project(
+        "run-cmake",
+        &[
+            ("hallo.c", "#include <stdio.h>\nint main(void) { puts(\"hallo welt\"); return 0; }\n"),
+            ("CMakeLists.txt", "cmake_minimum_required(VERSION 3.10)\nproject(p C)\nadd_executable(hallo hallo.c)\n"),
+        ],
+        FAST,
+    );
+    shift_f10(&mut a);
+    wait_for(&mut a, "end", |a| run_text(a).contains("Prozess beendet"));
+    let text = run_text(&mut a);
+    assert!(text.contains("$ cmake -S . -B build") && text.contains("hallo welt"), "{text}");
+    assert!(d.join("build/compile_commands.json").is_file());
+    shift_f10(&mut a);
+    wait_for(&mut a, "again", |a| a.run.phase == Phase::Idle && run_text(a).contains("hallo welt"));
+    assert!(!run_text(&mut a).contains("cmake -S"), "configured once");
+}
+
+#[test]
+fn undefined_reference_names_the_file_not_built() {
+    if !has("gcc") {
+        return;
+    }
+    let (_d, mut a) = c_project(
+        "run-undef",
+        &[
+            ("main.c", "int hilfe(void);\nint main(void) { return hilfe(); }\n"),
+            ("werkzeug.c", "int hilfe(void) { return 0; }\n"),
+        ],
+        FAST,
+    );
+    shift_f10(&mut a);
+    wait_for(&mut a, "build end", |a| a.run.phase == Phase::Idle);
+    let text = run_text(&mut a);
+    assert!(
+        text.contains("`hilfe` steht in werkzeug.c, die nicht mitgebaut wurde – fehlt #include \"werkzeug.h\"?"),
+        "{text}"
+    );
+    assert!(text.contains("Bauen fehlgeschlagen: 1 Fehler"), "{text}");
+}
+
+fn flags_project(name: &str) -> (PathBuf, App) {
+    let d = tmp(name);
+    config(&d, &format!("[build]\n{FAST}"));
+    fs::write(d.join("main.c"), "int main(void) { return 0; }\n").unwrap();
+    let a = app_in(&d, &["main.c"]);
+    (d, a)
+}
+
+#[test]
+fn compile_flags_are_offered_and_written() {
+    if !has("gcc") {
+        return;
+    }
+    let (d, mut a) = flags_project("run-flags-yes");
+    shift_f10(&mut a);
+    assert!(matches!(a.overlay, Overlay::Confirm(_)));
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(fs::read_to_string(d.join("compile_flags.txt")).unwrap(), "-Wall\n-Wextra\n-I.\n");
+    wait_for(&mut a, "run", |a| run_text(a).contains("Prozess beendet mit Code 0"));
+}
+
+#[test]
+fn declined_compile_flags_still_build_and_are_not_asked_again() {
+    if !has("gcc") {
+        return;
+    }
+    let (d, mut a) = flags_project("run-flags-no");
+    shift_f10(&mut a);
+    assert!(matches!(a.overlay, Overlay::Confirm(_)), "asked first");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(!d.join("compile_flags.txt").exists());
+    wait_for(&mut a, "run", |a| run_text(a).contains("Prozess beendet mit Code 0"));
+    shift_f10(&mut a);
+    assert!(matches!(a.overlay, Overlay::None), "asked once per session");
+}
+
+// ---- M4 review fixes ----
+
+#[test]
+fn alt1_and_opening_a_file_take_the_focus_from_terminal_and_run() {
+    let (d, mut a) = with_sh("focus-move");
+    alt_f12(&mut a);
+    alt(&mut a, '1');
+    assert!(a.tree_focused() && !a.term.focused, "Alt+1 from the terminal");
+    alt_f12(&mut a);
+    assert!(a.term.focused && !a.tree_focused());
+    fs::write(d.join("b.c"), "int b;\n").unwrap();
+    a.open(&d.join("b.c"));
+    assert!(!a.term.focused, "an opened file takes the focus");
+    a.run.open = true;
+    a.run.focused = true;
+    alt(&mut a, '1');
+    assert!(a.tree_focused() && !a.run.focused, "Alt+1 from the Run window");
+}
+
+#[test]
+fn rerun_builds_the_current_include_list() {
+    if !has("gcc") {
+        return;
+    }
+    let (d, mut a) = c_project(
+        "run-rerun",
+        &[("main.c", "#include <stdio.h>\nint main(void) { puts(\"eins\"); return 0; }\n")],
+        FAST,
+    );
+    shift_f10(&mut a);
+    wait_for(&mut a, "first run", |a| a.run.phase == Phase::Idle && run_text(a).contains("Code 0"));
+    fs::write(d.join("liste.h"), "int doppelt(int x);\n").unwrap();
+    fs::write(d.join("liste.c"), "#include \"liste.h\"\nint doppelt(int x) { return 2 * x; }\n").unwrap();
+    fs::write(
+        d.join("main.c"),
+        "#include <stdio.h>\n#include \"liste.h\"\nint main(void) { printf(\"%d\\n\", doppelt(21)); return 0; }\n",
+    )
+    .unwrap();
+    a.reload(0);
+    a.open(&d.join("liste.c"));
+    ctrl_f(&mut a, 5);
+    wait_for(&mut a, "rerun", |a| a.run.phase == Phase::Idle && run_text(a).contains("Prozess beendet"));
+    let text = run_text(&mut a);
+    assert!(text.contains("main.c liste.c") && text.contains("42"), "{text}");
+}

@@ -1,5 +1,6 @@
 //! myDE core: editor logic without UI.
 pub mod brackets;
+pub mod build;
 pub mod carets;
 pub mod crc32;
 pub mod diff;
@@ -7,19 +8,26 @@ pub mod document;
 pub mod edit;
 pub mod expand;
 pub mod fileio;
+pub mod fileops;
+pub mod fuzzy;
 pub mod history;
 pub mod journal;
 pub mod lexer;
 pub mod lines;
 pub mod local_history;
+pub mod locations;
 pub mod movement;
 pub mod paths;
+pub mod pathsearch;
+pub mod project;
 pub mod search;
 pub mod selection;
+pub mod symbols;
 pub mod template;
 pub mod testutil;
 pub mod text;
 pub mod transaction;
+pub mod tree;
 
 pub use document::{Document, Edit, ReadOnly};
 pub use lexer::Lang;

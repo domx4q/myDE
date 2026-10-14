@@ -32,6 +32,18 @@ pub(crate) struct Layout {
     pub editor: Rect,
     pub gutter: u16,
     pub tab_hits: Vec<(u16, u16, usize)>,
+    /// Hit rows of the search popup and the index shown in its first row.
+    pub goto_rows: Option<(Rect, usize)>,
+    /// Hit rows of Find in Path and the index shown in its first row.
+    pub find_rows: Option<(Rect, usize)>,
+    /// Problems panel (mouse wheel under the pointer).
+    pub problems: Rect,
+    /// Project tree panel.
+    pub tree: Rect,
+    /// Run window or terminal panel.
+    pub console: Rect,
+    /// Rows and columns of the bottom slot's screen (last frame).
+    pub console_size: Option<(u16, u16)>,
 }
 
 #[derive(Default)]
@@ -39,6 +51,8 @@ pub(crate) struct Mouse {
     pub last_click: Option<(Instant, u16, u16)>,
     pub clicks: u8,
     pub drag_anchor: Option<usize>,
+    /// Last click on a Find in Path row (double click opens it).
+    pub last_find_click: Option<(Instant, usize)>,
 }
 
 pub struct App {
@@ -52,8 +66,16 @@ pub struct App {
     pub overlay: Overlay,
     pub clipboard: Clipboard,
     pub last_query: Query,
+    pub last_path_query: Query,
     pub hint: Option<String>,
     pub crash_log: PathBuf,
+    /// Project root (Spec 4.1): search and file lists start here.
+    pub root: PathBuf,
+    pub(crate) symbols: crate::symindex::SymbolIndex,
+    pub(crate) recent: Vec<PathBuf>,
+    pub(crate) recent_file: PathBuf,
+    /// Time of a lone Shift press: a second one within 300 ms opens Search Everywhere.
+    pub last_shift: Option<Instant>,
     pub(crate) mru: Vec<PathBuf>,
     pub(crate) pending: Option<KeyStroke>,
     pub(crate) status: Option<(String, bool)>,
@@ -66,9 +88,21 @@ pub struct App {
     pub(crate) layout: Layout,
     pub(crate) mouse: Mouse,
     pub lsp: Lsp,
+    /// Wakes the event loop from background work (project search).
+    pub waker: Option<crate::findpath::Waker>,
     pub completion: Option<crate::completion::CompletionState>,
     pub signature: Option<crate::completion::SignatureState>,
     pub problems: Option<crate::overlay::ProblemsState>,
+    /// Project tree tool window (Alt+1).
+    pub tree: crate::overlay::TreeState,
+    /// Terminal tool window (Alt+F12).
+    pub term: crate::terminal::TermState,
+    /// Run window (Alt+4), build and program.
+    pub run: crate::run::RunState,
+    pub(crate) file_undo: Vec<crate::fileops::FileUndo>,
+    /// Tree clipboard: path and whether it was cut.
+    pub(crate) tree_clip: Option<(PathBuf, bool)>,
+    pub(crate) trash: myde_core::fileops::Trash,
     /// Document versions when a server command (code action) was sent; its edits must match them.
     pub(crate) command_versions: Option<Vec<(PathBuf, u64)>>,
     pub(crate) back: Vec<(PathBuf, usize)>,
@@ -111,6 +145,8 @@ impl App {
             config.history.max_mb.saturating_mul(1024 * 1024),
         );
         let now = Instant::now();
+        let tree_open = opts.files.is_empty() || opts.files.iter().any(|f| f.is_dir());
+        let recent_file = opts.state_dir.join("recent").join(format!("{}.txt", hash_path(&root)));
         let mut app = App {
             docs: Vec::new(),
             active: 0,
@@ -122,6 +158,7 @@ impl App {
             overlay: Overlay::None,
             clipboard: Clipboard::new(opts.system_clipboard),
             last_query: Query::default(),
+            last_path_query: Query::default(),
             hint: None,
             crash_log: opts.state_dir.join("crash.log"),
             mru: Vec::new(),
@@ -130,9 +167,25 @@ impl App {
             journal_dir: opts.state_dir.join("journal"),
             history,
             lsp,
+            waker: None,
             completion: None,
             signature: None,
             problems: None,
+            tree: crate::overlay::TreeState {
+                tree: myde_core::tree::FileTree::new(root.clone()),
+                open: tree_open,
+                focused: false,
+                selected: 0,
+                speed: String::new(),
+                first: 0,
+                refreshed: now,
+                last_click: None,
+            },
+            term: Default::default(),
+            run: Default::default(),
+            file_undo: Vec::new(),
+            tree_clip: None,
+            trash: myde_core::fileops::Trash::new(opts.state_dir.join("trash"), myde_core::fileops::TRASH_MAX),
             command_versions: None,
             back: Vec::new(),
             forward: Vec::new(),
@@ -142,6 +195,11 @@ impl App {
             last_stamp_check: now,
             layout: Layout::default(),
             mouse: Mouse::default(),
+            root,
+            symbols: Default::default(),
+            recent: crate::goto::load_recent(&recent_file),
+            recent_file,
+            last_shift: None,
         };
         for f in files.iter().filter(|f| !f.is_dir()) {
             app.open(f);
@@ -175,6 +233,24 @@ impl App {
         }
     }
 
+    /// Loads `path` as a tab without switching to it (Replace in Path); returns its index.
+    pub fn open_background(&mut self, path: &Path) -> Option<usize> {
+        if let Some(i) = self.docs.iter().position(|d| d.doc.path == path) {
+            return Some(i);
+        }
+        match fileio::load(path) {
+            Ok(l) => {
+                self.docs.push(DocView::new(Document::from_loaded(path.to_path_buf(), l)));
+                self.lsp.ensure_started(&self.docs);
+                Some(self.docs.len() - 1)
+            }
+            Err(e) => {
+                self.set_error(format!("{}: {e}", path.display()));
+                None
+            }
+        }
+    }
+
     pub fn activate(&mut self, i: usize) {
         if i >= self.docs.len() {
             return;
@@ -186,10 +262,14 @@ impl App {
             self.completion = None;
             self.signature = None;
         }
+        // A file shown in the editor takes the keys back from the terminal and the Run window.
+        self.term.focused = false;
+        self.run.focused = false;
         self.active = i;
         let p = self.docs[i].doc.path.clone();
         self.mru.retain(|x| *x != p);
         self.mru.insert(0, p);
+        self.note_recent(self.docs[i].doc.path.clone());
         self.docs[i].view.follow = true;
     }
 
@@ -404,6 +484,9 @@ impl App {
             self.last_stamp_check = now;
             self.check_external();
         }
+        self.tick_tree(now);
+        self.poll_find_path(now);
+        self.poll_consoles(now);
     }
 
     fn check_external(&mut self) {

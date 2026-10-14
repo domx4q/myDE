@@ -1,0 +1,391 @@
+//! Child processes of the Run window and the terminal. Programs and shells get a pseudo
+//! terminal (real stdin, line buffering, colors); build steps one pipe for stdout and stderr.
+//! A reader thread hands output over in bounded chunks: a program that prints without end
+//! blocks in its own `write` instead of filling memory or freezing myDE. Input goes through a
+//! writer thread, so a program that never reads cannot block myDE either.
+
+use std::ffi::CStr;
+use std::fs::{File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::process::CommandExt;
+use std::path::Path;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::time::{Duration, Instant};
+
+pub type Waker = Arc<dyn Fn() + Send + Sync>;
+
+/// Bytes per chunk; with `IN_FLIGHT` at most 128 KiB wait for the event loop.
+pub const CHUNK: usize = 16 * 1024;
+const IN_FLIGHT: usize = 8;
+/// After `stop`, SIGKILL follows if the process still runs.
+const KILL_AFTER: Duration = Duration::from_millis(500);
+/// A process whose grandchild keeps the terminal open still counts as ended after this.
+const LINGER: Duration = Duration::from_millis(300);
+
+pub struct Spec<'a> {
+    pub argv: &'a [String],
+    pub cwd: &'a Path,
+    pub env: &'a [(&'a str, &'a str)],
+    pub env_remove: &'a [&'a str],
+}
+
+pub struct Proc {
+    child: Child,
+    /// Pseudo terminal (resize); `None` for pipes.
+    master: Option<File>,
+    input: Option<Sender<Vec<u8>>>,
+    rx: Receiver<Vec<u8>>,
+    eof: bool,
+    stop_at: Option<Instant>,
+    status: Option<(ExitStatus, Instant)>,
+}
+
+fn command(spec: &Spec) -> io::Result<Command> {
+    let (prog, args) =
+        spec.argv.split_first().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "leerer Befehl"))?;
+    let mut cmd = Command::new(prog);
+    cmd.args(args).current_dir(spec.cwd);
+    for k in spec.env_remove {
+        cmd.env_remove(k);
+    }
+    for (k, v) in spec.env {
+        cmd.env(k, v);
+    }
+    Ok(cmd)
+}
+
+/// Master and slave side of a new pseudo terminal with the given size.
+fn open_pty(rows: u16, cols: u16) -> io::Result<(File, File)> {
+    // SAFETY: libc calls on a descriptor we own; ptsname_r NUL-terminates `name` on success.
+    unsafe {
+        let fd = libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC);
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let master = File::from_raw_fd(fd);
+        if libc::grantpt(fd) != 0 || libc::unlockpt(fd) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut name = [0 as libc::c_char; 128];
+        let rc = libc::ptsname_r(fd, name.as_mut_ptr(), name.len());
+        if rc != 0 {
+            return Err(io::Error::from_raw_os_error(rc));
+        }
+        let path = CStr::from_ptr(name.as_ptr()).to_string_lossy().into_owned();
+        let slave =
+            OpenOptions::new().read(true).write(true).custom_flags(libc::O_NOCTTY | libc::O_CLOEXEC).open(path)?;
+        set_size(&master, rows, cols);
+        // No XON/XOFF: Ctrl+S out of habit (save) must not freeze the program's output.
+        let mut t: libc::termios = std::mem::zeroed();
+        if libc::tcgetattr(slave.as_raw_fd(), &mut t) == 0 {
+            t.c_iflag &= !libc::IXON;
+            libc::tcsetattr(slave.as_raw_fd(), libc::TCSANOW, &t);
+        }
+        Ok((master, slave))
+    }
+}
+
+fn set_size(master: &File, rows: u16, cols: u16) {
+    let ws = libc::winsize { ws_row: rows.max(1), ws_col: cols.max(1), ws_xpixel: 0, ws_ypixel: 0 };
+    // SAFETY: TIOCSWINSZ only reads the winsize behind the pointer.
+    unsafe {
+        libc::ioctl(master.as_raw_fd(), libc::TIOCSWINSZ, &ws);
+    }
+}
+
+fn reader(mut src: impl Read + Send + 'static, wake: Option<Waker>) -> Receiver<Vec<u8>> {
+    let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(IN_FLIGHT);
+    std::thread::spawn(move || {
+        let mut buf = vec![0u8; CHUNK];
+        loop {
+            match src.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if tx.send(buf[..n].to_vec()).is_err() {
+                        return;
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                // EIO: every holder of the terminal's other side is gone.
+                Err(_) => break,
+            }
+            if let Some(w) = &wake {
+                w();
+            }
+        }
+        drop(tx);
+        if let Some(w) = &wake {
+            w();
+        }
+    });
+    rx
+}
+
+fn writer(mut dst: File) -> Sender<Vec<u8>> {
+    let (tx, rx) = mpsc::channel::<Vec<u8>>();
+    std::thread::spawn(move || {
+        while let Ok(bytes) = rx.recv() {
+            if dst.write_all(&bytes).is_err() {
+                return;
+            }
+        }
+    });
+    tx
+}
+
+fn signal_group(pid: u32, sig: i32) {
+    if let Ok(pid) = i32::try_from(pid)
+        && pid > 1
+    {
+        // SAFETY: kill has no memory effects; a negative pid addresses the process group.
+        unsafe {
+            libc::kill(-pid, sig);
+        }
+    }
+}
+
+impl Proc {
+    /// Starts `spec` as session leader on a new pseudo terminal (`TERM=xterm-256color`).
+    pub fn pty(spec: &Spec, rows: u16, cols: u16, wake: Option<Waker>) -> io::Result<Proc> {
+        let (master, slave) = open_pty(rows, cols)?;
+        let child = {
+            let mut cmd = command(spec)?;
+            cmd.env("TERM", "xterm-256color").stdin(slave.try_clone()?).stdout(slave.try_clone()?).stderr(slave);
+            // SAFETY: only async-signal-safe calls between fork and exec.
+            unsafe {
+                cmd.pre_exec(|| {
+                    if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY, 0) < 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+            cmd.spawn()?
+            // `cmd` and its copies of the slave side drop here: reading the master ends with
+            // EIO once the program and its children closed the terminal.
+        };
+        let rx = reader(master.try_clone()?, wake);
+        let input = Some(writer(master.try_clone()?));
+        Ok(Proc { child, master: Some(master), input, rx, eof: false, stop_at: None, status: None })
+    }
+
+    /// Starts `spec` in its own process group with stdout and stderr on one pipe and no stdin.
+    pub fn pipe(spec: &Spec, wake: Option<Waker>) -> io::Result<Proc> {
+        let (r, w) = io::pipe()?;
+        let child = {
+            let mut cmd = command(spec)?;
+            cmd.stdin(Stdio::null()).stdout(w.try_clone()?).stderr(w).process_group(0);
+            cmd.spawn()?
+        };
+        let rx = reader(r, wake);
+        Ok(Proc { child, master: None, input: None, rx, eof: false, stop_at: None, status: None })
+    }
+
+    pub fn id(&self) -> u32 {
+        self.child.id()
+    }
+
+    /// Output that arrived since the last call, at most `max` chunks.
+    pub fn read(&mut self, max: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+        for _ in 0..max {
+            match self.rx.try_recv() {
+                Ok(c) => out.extend_from_slice(&c),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    self.eof = true;
+                    break;
+                }
+            }
+        }
+        out
+    }
+
+    /// Input for the program (pseudo terminal only); never blocks.
+    pub fn write(&mut self, bytes: &[u8]) {
+        if let Some(tx) = &self.input {
+            let _ = tx.send(bytes.to_vec());
+        }
+    }
+
+    pub fn resize(&self, rows: u16, cols: u16) {
+        if let Some(m) = &self.master {
+            set_size(m, rows, cols);
+        }
+    }
+
+    /// SIGTERM to the process group; `poll_exit` sends SIGKILL 500 ms later.
+    pub fn stop(&mut self) {
+        if self.status.is_none() && self.stop_at.is_none() {
+            signal_group(self.child.id(), libc::SIGTERM);
+            self.stop_at = Some(Instant::now());
+        }
+    }
+
+    /// The exit status once the process ended and its output was read.
+    pub fn poll_exit(&mut self, now: Instant) -> Option<ExitStatus> {
+        if self.stop_at.is_some_and(|t| now.saturating_duration_since(t) >= KILL_AFTER) {
+            signal_group(self.child.id(), libc::SIGKILL);
+            self.stop_at = None;
+        }
+        if self.status.is_none()
+            && let Ok(Some(s)) = self.child.try_wait()
+        {
+            self.status = Some((s, now));
+        }
+        let (s, at) = self.status?;
+        (self.eof || now.saturating_duration_since(at) >= LINGER).then_some(s)
+    }
+}
+
+impl Drop for Proc {
+    fn drop(&mut self) {
+        // Reaped and drained: the group is empty and its id may already belong to someone else.
+        if self.status.is_some() && self.eof {
+            return;
+        }
+        signal_group(self.child.id(), libc::SIGKILL);
+        let _ = self.child.wait();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sh(script: &str) -> Vec<String> {
+        vec!["sh".into(), "-c".into(), script.into()]
+    }
+
+    fn spec(argv: &[String]) -> Spec<'_> {
+        Spec { argv, cwd: Path::new("/"), env: &[], env_remove: &[] }
+    }
+
+    fn until(p: &mut Proc, out: &mut String, what: &str) {
+        let end = Instant::now() + Duration::from_secs(10);
+        while !out.contains(what) {
+            assert!(Instant::now() < end, "timeout waiting for {what:?}, got {out:?}");
+            out.push_str(&String::from_utf8_lossy(&p.read(64)));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn finish(p: &mut Proc, out: &mut String) -> ExitStatus {
+        let end = Instant::now() + Duration::from_secs(10);
+        loop {
+            out.push_str(&String::from_utf8_lossy(&p.read(64)));
+            if let Some(s) = p.poll_exit(Instant::now()) {
+                out.push_str(&String::from_utf8_lossy(&p.read(usize::MAX)));
+                return s;
+            }
+            assert!(Instant::now() < end, "process did not end: {out:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn pty_shows_a_prompt_without_newline_and_takes_input() {
+        let argv = sh("printf 'Zahl: '; read x; echo \"got $x\"");
+        let mut p = Proc::pty(&spec(&argv), 24, 80, None).unwrap();
+        let mut out = String::new();
+        until(&mut p, &mut out, "Zahl: ");
+        p.write(b"42\r");
+        until(&mut p, &mut out, "got 42");
+        assert_eq!(finish(&mut p, &mut out).code(), Some(0));
+    }
+
+    #[test]
+    fn pty_size_reaches_the_program() {
+        let argv = sh("sleep 0.3; stty size");
+        let mut p = Proc::pty(&spec(&argv), 24, 80, None).unwrap();
+        p.resize(20, 100);
+        let mut out = String::new();
+        until(&mut p, &mut out, "20 100");
+    }
+
+    #[test]
+    fn ctrl_s_does_not_freeze_the_output() {
+        let argv = sh("stty -a");
+        let mut p = Proc::pty(&spec(&argv), 24, 80, None).unwrap();
+        let mut out = String::new();
+        finish(&mut p, &mut out);
+        assert!(out.contains("-ixon"), "flow control off: {out}");
+    }
+
+    #[test]
+    fn pipe_merges_stdout_and_stderr() {
+        let argv = sh("echo out; echo err >&2; exit 3");
+        let mut p = Proc::pipe(&spec(&argv), None).unwrap();
+        let mut out = String::new();
+        assert_eq!(finish(&mut p, &mut out).code(), Some(3));
+        assert!(out.contains("out\n") && out.contains("err\n"), "{out:?}");
+    }
+
+    #[test]
+    fn stop_ends_the_whole_group() {
+        let argv = sh("sleep 30 & echo pid=$!; wait");
+        let mut p = Proc::pipe(&spec(&argv), None).unwrap();
+        let mut out = String::new();
+        until(&mut p, &mut out, "\n");
+        let pid: i32 = out.trim().trim_start_matches("pid=").parse().unwrap();
+        p.stop();
+        let s = finish(&mut p, &mut out);
+        assert!(s.code().is_none(), "ended by a signal");
+        let end = Instant::now() + Duration::from_secs(5);
+        // SAFETY: probing with signal 0.
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            assert!(Instant::now() < end, "sleep {pid} survived");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn drop_kills_the_whole_group() {
+        let argv = sh("sleep 30 & echo pid=$!; wait");
+        let mut p = Proc::pty(&spec(&argv), 24, 80, None).unwrap();
+        let mut out = String::new();
+        until(&mut p, &mut out, "\n");
+        let pid: i32 = out.trim().trim_start_matches("pid=").parse().unwrap();
+        drop(p);
+        let end = Instant::now() + Duration::from_secs(5);
+        // SAFETY: probing with signal 0.
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            assert!(Instant::now() < end, "sleep {pid} survived");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn endless_output_stays_bounded_and_stops() {
+        let argv = sh("yes");
+        let mut p = Proc::pty(&spec(&argv), 24, 80, None).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(p.read(4).len() <= 4 * CHUNK);
+        p.stop();
+        let mut out = String::new();
+        let t = Instant::now();
+        finish(&mut p, &mut out);
+        assert!(t.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn write_never_blocks() {
+        let argv = sh("sleep 5");
+        let mut p = Proc::pty(&spec(&argv), 24, 80, None).unwrap();
+        let t = Instant::now();
+        p.write(&vec![b'x'; 1024 * 1024]);
+        assert!(t.elapsed() < Duration::from_millis(500), "write returned at once");
+    }
+
+    #[test]
+    fn missing_program_is_not_found() {
+        let argv = vec!["myde-gibt-es-nicht".to_string()];
+        let e = Proc::pipe(&spec(&argv), None).err().unwrap();
+        assert_eq!(e.kind(), io::ErrorKind::NotFound);
+        assert!(Proc::pty(&spec(&argv), 24, 80, None).is_err());
+    }
+}

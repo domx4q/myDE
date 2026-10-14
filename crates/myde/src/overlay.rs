@@ -52,12 +52,18 @@ pub enum Overlay {
     Doc(DocState),
     Pick(PickState),
     Rename(RenameState),
+    Goto(crate::goto::GotoState),
+    FileOp(FileOpState),
+    Confirm(ConfirmState),
+    FindPath(FindPathState),
 }
 
 pub enum PickKind {
     /// Places in LSP coordinates (the file may not be open yet).
     Usages(Vec<(PathBuf, LspPos)>),
     Actions(Vec<CodeAction>),
+    /// Programs after a make/CMake build.
+    Program(Vec<PathBuf>),
 }
 
 pub struct PickState {
@@ -78,4 +84,67 @@ pub struct ProblemsState {
     pub selected: usize,
     /// Keys go to the panel instead of the editor.
     pub focused: bool,
+}
+
+pub struct TreeState {
+    pub tree: myde_core::tree::FileTree,
+    pub open: bool,
+    /// Keys go to the tree instead of the editor.
+    pub focused: bool,
+    pub selected: usize,
+    pub speed: String,
+    /// First visible row (stable scrolling, mouse hits).
+    pub first: usize,
+    pub refreshed: std::time::Instant,
+    pub last_click: Option<(std::time::Instant, usize)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FileOpKind {
+    New,
+    Rename(PathBuf),
+    Copy(PathBuf),
+    Move(PathBuf),
+}
+
+pub struct FileOpState {
+    pub kind: FileOpKind,
+    pub field: TextField,
+}
+
+pub enum ConfirmKind {
+    Trash(PathBuf),
+    Delete(PathBuf),
+    /// Replace in Path: the popup comes back on Esc.
+    ReplaceAll(Box<FindPathState>),
+    /// Create compile_flags.txt, then build (and run).
+    CompileFlags {
+        run: bool,
+    },
+}
+
+pub struct ConfirmState {
+    pub text: String,
+    pub kind: ConfirmKind,
+}
+
+pub struct FindPathState {
+    pub query: TextField,
+    pub replace: Option<TextField>,
+    pub focus_replace: bool,
+    pub opts: Query,
+    /// Folder (relative to the root) the search is limited to.
+    pub scope: Option<PathBuf>,
+    pub error: Option<String>,
+    pub hits: Vec<myde_core::pathsearch::Hit>,
+    pub selected: usize,
+    pub more: bool,
+    pub done: bool,
+    pub running: Option<crate::findpath::Running>,
+    /// The field changed: search again at this time (debounce).
+    pub due: Option<std::time::Instant>,
+    pub first: usize,
+    /// (0-based line, text) around the selected hit.
+    pub preview: Vec<(usize, String)>,
+    pub preview_for: Option<(PathBuf, usize)>,
 }

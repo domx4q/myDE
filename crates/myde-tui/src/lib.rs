@@ -1,13 +1,18 @@
 //! myDE terminal UI building blocks (rendering functions, input normalization).
 
 pub mod chrome;
+pub mod console;
 pub mod editor;
 pub mod field;
+pub mod findpath;
+pub mod goto;
 pub mod input;
 pub mod overlays;
 pub mod popups;
+pub mod termkeys;
 pub mod theme;
 pub mod toolwin;
+pub mod tree;
 pub mod view;
 
 use ratatui::buffer::Buffer;

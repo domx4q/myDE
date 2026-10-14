@@ -156,6 +156,30 @@ pub const IMPLEMENTED: &[&str] = &[
     "ShowIntentionActions",
     "ActivateProblemsViewToolWindow",
     "HideActiveWindow",
+    "GotoFile",
+    "GotoClass",
+    "GotoSymbol",
+    "GotoAction",
+    "SearchEverywhere",
+    "RecentFiles",
+    "FileStructurePopup",
+    "ActivateProjectToolWindow",
+    "SelectIn",
+    "NewFile",
+    "NewElement",
+    "CopyElement",
+    "Move",
+    "CopyPaths",
+    "FindInPath",
+    "ReplaceInPath",
+    "ActivateTerminalToolWindow",
+    "ActivateRunToolWindow",
+    "CompileDirty",
+    "Run",
+    "Rerun",
+    "Stop",
+    "NextOccurence",
+    "PreviousOccurence",
 ];
 
 pub fn type_char(app: &mut App, c: char) {
@@ -512,6 +536,34 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
             app.goto_declaration();
             true
         }
+        "GotoFile" => {
+            app.open_goto(crate::goto::GotoTab::Files);
+            true
+        }
+        "GotoClass" => {
+            app.open_goto(crate::goto::GotoTab::Types);
+            true
+        }
+        "GotoSymbol" => {
+            app.open_goto(crate::goto::GotoTab::Symbols);
+            true
+        }
+        "GotoAction" => {
+            app.open_goto(crate::goto::GotoTab::Actions);
+            true
+        }
+        "SearchEverywhere" => {
+            app.open_goto(crate::goto::GotoTab::All);
+            true
+        }
+        "RecentFiles" => {
+            app.open_goto(crate::goto::GotoTab::Recent);
+            true
+        }
+        "FileStructurePopup" => {
+            app.file_structure();
+            true
+        }
         "Back" => {
             app.nav_back();
             true
@@ -568,6 +620,43 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
             true
         }
         "HideActiveWindow" => app.hide_tool_window(),
+        "ActivateProjectToolWindow" => {
+            app.toggle_tree();
+            true
+        }
+        "FindInPath" | "ReplaceInPath" => {
+            app.open_find_path(id == "ReplaceInPath");
+            true
+        }
+        "CopyPaths" => {
+            app.copy_path();
+            true
+        }
+        "NewFile" => {
+            app.open_new_file();
+            true
+        }
+        "SelectIn" => {
+            app.select_in_tree();
+            true
+        }
+        "ActivateTerminalToolWindow" => {
+            app.toggle_terminal();
+            true
+        }
+        "ActivateRunToolWindow" => {
+            app.toggle_run();
+            true
+        }
+        "CompileDirty" | "Run" | "Rerun" => {
+            app.build_and_run(id != "CompileDirty", id == "Rerun");
+            true
+        }
+        "Stop" => app.stop_run(),
+        "NextOccurence" | "PreviousOccurence" => {
+            app.next_place(id == "NextOccurence");
+            true
+        }
         _ => false,
     }
 }

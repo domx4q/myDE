@@ -1,0 +1,678 @@
+//! Build and run (Spec 7.3): Ctrl+F9, Shift+F10, Ctrl+F5, Ctrl+F2 and the Run window (Alt+4)
+//! with clickable places (Enter, click, Ctrl+Alt+↓/↑).
+
+use crate::actions;
+use crate::app::App;
+use crate::overlay::{ConfirmKind, ConfirmState, Overlay, PickKind, PickState};
+use crate::terminal::DEFAULT_SIZE;
+use myde_core::build::{self, Choice, Kind};
+use myde_core::locations::{self, Loc, Severity};
+use myde_core::symbols::SymKind;
+use myde_term::console::Console;
+use myde_term::proc::{Proc, Spec};
+use myde_tui::console::Mark;
+use myde_tui::{input, termkeys};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use std::collections::VecDeque;
+use std::os::unix::process::ExitStatusExt;
+use std::path::{Path, PathBuf};
+use std::process::ExitStatus;
+use std::time::Instant;
+
+/// Files scanned for the `undefined reference` hint.
+const MAX_FILES: usize = 20_000;
+
+/// Keys that reach myDE while a program runs in the focused Run window (and Esc).
+const RUN_GLOBAL: &[&str] = &[
+    "ActivateRunToolWindow",
+    "ActivateTerminalToolWindow",
+    "ActivateProjectToolWindow",
+    "ActivateProblemsViewToolWindow",
+    "Stop",
+    "Run",
+    "Rerun",
+];
+
+#[derive(Clone, Debug)]
+pub struct Step {
+    pub argv: Vec<String>,
+    pub cwd: PathBuf,
+}
+
+/// What Shift+F10 builds and starts; Ctrl+F5 repeats the last one.
+#[derive(Clone, Debug)]
+pub struct Target {
+    /// File Shift+F10 was pressed in; Ctrl+F5 plans again from it.
+    pub file: PathBuf,
+    pub kind: Kind,
+    /// Build commands in order.
+    pub steps: Vec<Step>,
+    /// Program to start; make/CMake: found after the build.
+    pub program: Option<PathBuf>,
+    /// File name without extension where Shift+F10 was pressed (`aufgabe1.c` → `aufgabe1`).
+    pub stem: Option<String>,
+    /// Working directory of the program.
+    pub cwd: PathBuf,
+    /// Files of the automatic build.
+    pub sources: Vec<PathBuf>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Phase {
+    #[default]
+    Idle,
+    Building,
+    Running,
+}
+
+pub struct RunState {
+    pub console: Console,
+    pub open: bool,
+    pub focused: bool,
+    pub phase: Phase,
+    pub target: Option<Target>,
+    /// Absolute console row of the selected place.
+    pub selected: Option<usize>,
+    pending: VecDeque<Step>,
+    run_after: bool,
+    stopped: bool,
+    /// Absolute row where the program's output starts.
+    program_from: usize,
+    /// Program picked for make/CMake projects (this session).
+    pub chosen: Option<PathBuf>,
+    /// compile_flags.txt was offered (this session).
+    pub flags_asked: bool,
+}
+
+impl Default for RunState {
+    fn default() -> Self {
+        Self {
+            console: Console::new(DEFAULT_SIZE.0, DEFAULT_SIZE.1),
+            open: false,
+            focused: false,
+            phase: Phase::Idle,
+            target: None,
+            selected: None,
+            pending: VecDeque::new(),
+            run_after: false,
+            stopped: false,
+            program_from: 0,
+            chosen: None,
+            flags_asked: false,
+        }
+    }
+}
+
+fn warnings_text(n: usize) -> String {
+    if n == 1 { "1 Warnung".into() } else { format!("{n} Warnungen") }
+}
+
+/// "2 Fehler" or "2 Fehler, 1 Warnung".
+fn problems_text(errors: usize, warnings: usize) -> String {
+    if warnings == 0 { format!("{errors} Fehler") } else { format!("{errors} Fehler, {}", warnings_text(warnings)) }
+}
+
+/// Names and paths for myDE's own lines on the screen: control characters (escape sequences
+/// in a file name) become `?`.
+fn printable(s: &str) -> String {
+    s.chars().map(|c| if c.is_control() { '?' } else { c }).collect()
+}
+
+/// The file a place names: absolute, or relative to the project or the program's folder.
+fn resolve(path: &str, root: &Path, cwd: &Path) -> Option<PathBuf> {
+    let p = Path::new(path);
+    if p.is_absolute() {
+        return p.is_file().then(|| p.to_path_buf());
+    }
+    [root.join(p), cwd.join(p)].into_iter().find(|c| c.is_file())
+}
+
+impl App {
+    pub fn run_focused(&self) -> bool {
+        self.run.open && self.run.focused
+    }
+
+    /// `ActivateRunToolWindow` (Alt+4): open + focus, focus, or hide when focused.
+    pub fn toggle_run(&mut self) {
+        if self.run_focused() {
+            self.run.open = false;
+            self.run.focused = false;
+            return;
+        }
+        self.show_run(true);
+    }
+
+    pub(crate) fn show_run(&mut self, focus: bool) {
+        self.clear_bottom();
+        self.run.open = true;
+        self.run.focused = focus;
+    }
+
+    /// `CompileDirty` (Ctrl+F9, `run` false), `Run` (Shift+F10), `Rerun` (Ctrl+F5).
+    pub fn build_and_run(&mut self, run: bool, rerun: bool) {
+        self.finish_inplace_renames();
+        if !self.save_all() {
+            return self.set_error("Nicht alle Dateien gespeichert – nichts gebaut");
+        }
+        let target = if rerun { self.replan_last() } else { self.plan_target().or_else(|| self.replan_last()) };
+        let Some(target) = target else {
+            return self.set_status(if rerun {
+                "Noch nichts gestartet"
+            } else {
+                "Keine main()-Funktion in dieser Datei"
+            });
+        };
+        if target.kind == Kind::Auto && !self.run.flags_asked && !self.has_compile_db() {
+            self.run.flags_asked = true;
+            self.overlay = Overlay::Confirm(ConfirmState {
+                text:
+                    "compile_flags.txt anlegen, damit clangd dieselben Warnungen zeigt?\n\nEnter: anlegen · Esc: nein"
+                        .into(),
+                kind: ConfirmKind::CompileFlags { run },
+            });
+            return;
+        }
+        self.start_target(target, run);
+    }
+
+    /// Target for the active file: make, CMake, or the automatic build of its `main()`.
+    fn plan_target(&mut self) -> Option<Target> {
+        let path = self.active_doc()?.doc.path.clone();
+        self.plan_for(&path)
+    }
+
+    /// Target planned again for the file it came from (Ctrl+F5, Shift+F10 without `main()`):
+    /// includes, flags and the build kind may have changed since.
+    fn replan_last(&mut self) -> Option<Target> {
+        let file = self.run.target.as_ref()?.file.clone();
+        self.plan_for(&file)
+    }
+
+    fn read_text(&self, p: &Path) -> Option<String> {
+        self.docs
+            .iter()
+            .find(|d| d.doc.path == p)
+            .map(|d| d.doc.rope().to_string())
+            .or_else(|| std::fs::read_to_string(p).ok())
+    }
+
+    /// Target for `path` with the project as it is now.
+    fn plan_for(&mut self, path: &Path) -> Option<Target> {
+        let path = path.to_path_buf();
+        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned());
+        match build::detect(&self.root) {
+            Kind::Make => Some(Target {
+                file: path,
+                kind: Kind::Make,
+                steps: vec![Step { argv: vec!["make".into()], cwd: self.root.clone() }],
+                program: None,
+                stem,
+                cwd: self.root.clone(),
+                sources: Vec::new(),
+            }),
+            Kind::CMake => {
+                let mut steps = Vec::new();
+                if !self.root.join("build/CMakeCache.txt").is_file() {
+                    let argv = [
+                        "cmake",
+                        "-S",
+                        ".",
+                        "-B",
+                        "build",
+                        "-DCMAKE_BUILD_TYPE=Debug",
+                        "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
+                    ];
+                    steps.push(Step { argv: argv.map(String::from).to_vec(), cwd: self.root.clone() });
+                }
+                steps.push(Step {
+                    argv: ["cmake", "--build", "build"].map(String::from).to_vec(),
+                    cwd: self.root.clone(),
+                });
+                Some(Target {
+                    file: path,
+                    kind: Kind::CMake,
+                    steps,
+                    program: None,
+                    stem,
+                    cwd: self.root.clone(),
+                    sources: Vec::new(),
+                })
+            }
+            Kind::Auto => {
+                let text = self.read_text(&path).unwrap_or_default();
+                if path.extension().is_none_or(|e| e != "c") || !build::has_main(&text) {
+                    return None;
+                }
+                let read = |p: &Path| self.read_text(p);
+                let src = build::auto_sources(&path, &self.root, &read);
+                let b = &self.config.build;
+                let (argv, out) = build::auto_command(&b.cc, &b.cflags, &b.ldflags, &src.files, &self.root);
+                Some(Target {
+                    kind: Kind::Auto,
+                    steps: vec![Step { argv, cwd: self.root.clone() }],
+                    program: Some(out),
+                    stem,
+                    cwd: path.parent().unwrap_or(&self.root).to_path_buf(),
+                    file: path,
+                    sources: src.files,
+                })
+            }
+        }
+    }
+
+    fn start_target(&mut self, target: Target, run: bool) {
+        let (rows, cols) = self.console_size();
+        // A fresh screen; the old one and its process (killed on drop) go away.
+        self.run.console = Console::new(rows, cols);
+        self.run.phase = Phase::Building;
+        self.run.pending = target.steps.iter().cloned().collect();
+        self.run.run_after = run;
+        self.run.stopped = false;
+        self.run.selected = None;
+        let auto = target.kind == Kind::Auto;
+        self.run.target = Some(target);
+        self.show_run(run);
+        // The automatic build writes to build/ (Spec 7.3: created when needed).
+        if auto && let Err(e) = std::fs::create_dir_all(self.root.join("build")) {
+            self.run.console.print(&format!("\x1b[31mbuild/: {e}\x1b[0m\n"));
+            return self.build_failed(None);
+        }
+        self.next_step();
+    }
+
+    /// Starts the next build step, or the program when the build is done.
+    fn next_step(&mut self) {
+        let Some(step) = self.run.pending.pop_front() else { return self.build_done() };
+        self.run.console.line_start();
+        self.run.console.print(&format!("\x1b[90m$ {}\x1b[0m\n", printable(&step.argv.join(" "))));
+        let spec = Spec { argv: &step.argv, cwd: &step.cwd, env: &[("LC_MESSAGES", "C")], env_remove: &["LC_ALL"] };
+        match Proc::pipe(&spec, self.waker.clone()) {
+            Ok(p) => self.run.console.attach(p, true),
+            Err(e) => {
+                let cmd = step.argv.first().map_or("", String::as_str);
+                let msg = if e.kind() == std::io::ErrorKind::NotFound {
+                    build::missing_tool(cmd)
+                } else {
+                    format!("{cmd}: {e}")
+                };
+                self.run.console.print(&format!("\x1b[31m{}\x1b[0m\n", printable(&msg)));
+                self.build_failed(None);
+            }
+        }
+    }
+
+    /// Feeds Run output to the screen and moves on when a step or the program ended.
+    pub(crate) fn poll_run(&mut self, now: Instant) {
+        let Some(status) = self.run.console.poll(now) else { return };
+        match self.run.phase {
+            Phase::Building if status.success() && !self.run.stopped => self.next_step(),
+            Phase::Building => self.build_failed(status.code()),
+            Phase::Running => self.program_ended(status),
+            Phase::Idle => {}
+        }
+    }
+
+    fn build_failed(&mut self, code: Option<i32>) {
+        self.run.phase = Phase::Idle;
+        self.run.pending.clear();
+        self.run.console.line_start();
+        if self.run.stopped {
+            self.run.console.print("\x1b[90mAbgebrochen\x1b[0m\n");
+            return;
+        }
+        let lines = self.run.console.lines();
+        let (errors, warnings) = locations::count(&lines);
+        for h in self.undefined_hints(&lines) {
+            self.run.console.print(&format!("\x1b[33m{h}\x1b[0m\n"));
+        }
+        let msg = if errors > 0 {
+            format!("Bauen fehlgeschlagen: {}", problems_text(errors, warnings))
+        } else {
+            format!("Bauen fehlgeschlagen (Code {})", code.map_or_else(|| "?".into(), |c| c.to_string()))
+        };
+        self.run.console.print(&format!("\x1b[31m{msg}\x1b[0m\n"));
+        self.set_error(msg);
+        self.show_run(true);
+        self.run.selected = self.places().into_iter().find(|p| p.1.severity == Severity::Error).map(|p| p.0);
+        if let Some(r) = self.run.selected {
+            self.run.console.show_row(r);
+        }
+    }
+
+    fn build_done(&mut self) {
+        let lines = self.run.console.lines();
+        let (_, warnings) = locations::count(&lines);
+        if !self.run.run_after {
+            self.run.phase = Phase::Idle;
+            let msg = if warnings > 0 { format!("Gebaut: {}", warnings_text(warnings)) } else { "Gebaut".into() };
+            self.run.console.line_start();
+            self.run.console.print(&format!("\x1b[90m{msg}\x1b[0m\n"));
+            return self.set_status(msg);
+        }
+        let Some(t) = self.run.target.clone() else { return };
+        let program = match t.program.clone() {
+            Some(p) => Some(p),
+            None => self.find_program(&t),
+        };
+        self.run.phase = Phase::Idle;
+        if let Some(p) = program {
+            self.launch(p);
+        }
+    }
+
+    fn has_compile_db(&self) -> bool {
+        ["compile_commands.json", "compile_flags.txt", "build/compile_commands.json"]
+            .iter()
+            .any(|f| self.root.join(f).is_file())
+    }
+
+    /// Answer to the compile_flags.txt question; the build runs either way.
+    pub(crate) fn compile_flags_answer(&mut self, create: bool, run: bool) {
+        if create {
+            match std::fs::write(self.root.join("compile_flags.txt"), "-Wall\n-Wextra\n-I.\n") {
+                Ok(()) => self.lsp.restart(),
+                Err(e) => return self.set_error(format!("compile_flags.txt: {e}")),
+            }
+        }
+        self.build_and_run(run, false);
+    }
+
+    /// The program to start after a make/CMake build, or `None` (question asked or none found).
+    fn find_program(&mut self, t: &Target) -> Option<PathBuf> {
+        let dir = if t.kind == Kind::CMake { self.root.join("build") } else { self.root.clone() };
+        match build::choose(build::programs(&dir, 3), t.stem.as_deref()) {
+            Choice::One(p) => Some(p),
+            Choice::Ask(list) => {
+                if let Some(c) = self.run.chosen.clone().filter(|c| list.contains(c)) {
+                    return Some(c);
+                }
+                let rows = list.iter().map(|p| p.strip_prefix(&self.root).unwrap_or(p).display().to_string()).collect();
+                self.overlay = Overlay::Pick(PickState {
+                    title: "Welches Programm starten?".into(),
+                    rows,
+                    selected: 0,
+                    kind: PickKind::Program(list),
+                });
+                None
+            }
+            Choice::Nothing => {
+                self.run.console.print("\x1b[31mKein Programm gefunden\x1b[0m\n");
+                self.set_error("Kein Programm gefunden");
+                None
+            }
+        }
+    }
+
+    /// The program chosen in the list; it stays the choice for this session.
+    pub(crate) fn program_chosen(&mut self, p: PathBuf) {
+        self.run.chosen = Some(p.clone());
+        self.launch(p);
+    }
+
+    /// Hints for `undefined reference to `foo'` in the automatic build: the file defining `foo`.
+    fn undefined_hints(&mut self, out: &[String]) -> Vec<String> {
+        let Some(t) = self.run.target.clone().filter(|t| t.kind == Kind::Auto) else { return Vec::new() };
+        let mut names: Vec<String> =
+            out.iter().filter_map(|l| locations::undefined_reference(l)).map(String::from).collect();
+        names.sort();
+        names.dedup();
+        if names.is_empty() {
+            return Vec::new();
+        }
+        let list = myde_core::project::list_files(&self.root, MAX_FILES);
+        let files: Vec<PathBuf> = list
+            .files
+            .iter()
+            .map(|r| self.root.join(r))
+            .filter(|p| p.extension().is_some_and(|e| e == "c") && !t.sources.contains(p))
+            .collect();
+        let docs = &self.docs;
+        let open = |p: &Path| docs.iter().find(|d| d.doc.path == p).map(|d| d.doc.rope().to_string());
+        let syms = self.symbols.collect(&files, &open);
+        names
+            .iter()
+            .filter_map(|n| {
+                let (p, _) = syms.iter().find(|(_, s)| s.name == *n && s.kind == SymKind::Function)?;
+                let rel = p.strip_prefix(&self.root).unwrap_or(p).display().to_string();
+                let header = Path::new(p.file_name()?).with_extension("h");
+                Some(format!(
+                    "`{n}` steht in {rel}, die nicht mitgebaut wurde – fehlt #include \"{}\"?",
+                    header.display()
+                ))
+            })
+            .collect()
+    }
+
+    /// Starts `program` on a pseudo terminal in the Run window.
+    pub(crate) fn launch(&mut self, program: PathBuf) {
+        let cwd = self.run.target.as_ref().map_or_else(|| self.root.clone(), |t| t.cwd.clone());
+        let shown = printable(&program.strip_prefix(&self.root).unwrap_or(&program).display().to_string());
+        self.run.console.line_start();
+        self.run.console.print(&format!("\x1b[90m$ {shown}\x1b[0m\n"));
+        self.run.program_from = self.run.console.cursor_row();
+        let argv = [program.display().to_string()];
+        let (rows, cols) = self.run.console.size();
+        let spec = Spec { argv: &argv, cwd: &cwd, env: &[], env_remove: &[] };
+        match Proc::pty(&spec, rows, cols, self.waker.clone()) {
+            Ok(p) => {
+                self.run.console.attach(p, false);
+                self.run.phase = Phase::Running;
+            }
+            Err(e) => {
+                self.run.phase = Phase::Idle;
+                self.run.console.print(&format!("\x1b[31m{shown}: {e}\x1b[0m\n"));
+            }
+        }
+    }
+
+    fn program_ended(&mut self, status: ExitStatus) {
+        self.run.phase = Phase::Idle;
+        let (text, error) = build::exit_text(status.code(), status.signal());
+        self.run.console.line_start();
+        self.run.console.print(&format!("{}{text}\x1b[0m\n", if error { "\x1b[31m" } else { "\x1b[90m" }));
+        if error {
+            self.set_error(text);
+        } else {
+            self.set_status(text);
+        }
+        // Sanitizer reports: the first place in the project's own files.
+        let from = self.run.program_from;
+        let root = self.root.clone();
+        if let Some((row, ..)) = self.places().into_iter().find(|(r, _, p)| *r >= from && p.starts_with(&root)) {
+            self.run.selected = Some(row);
+            self.run.console.show_row(row);
+        }
+    }
+
+    /// `Stop` (Ctrl+F2).
+    pub fn stop_run(&mut self) -> bool {
+        if !self.run.console.running() {
+            self.set_status("Es läuft nichts");
+            return true;
+        }
+        self.run.stopped = true;
+        self.run.console.stop();
+        true
+    }
+
+    fn run_cwd(&self) -> PathBuf {
+        self.run.target.as_ref().map_or_else(|| self.root.clone(), |t| t.cwd.clone())
+    }
+
+    /// Places in the Run window whose file exists: (absolute row, place, file).
+    pub fn places(&mut self) -> Vec<(usize, Loc, PathBuf)> {
+        let cwd = self.run_cwd();
+        let lines = self.run.console.lines();
+        lines
+            .iter()
+            .enumerate()
+            .filter_map(|(i, l)| {
+                let loc = locations::find(l)?;
+                let p = resolve(&loc.path, &self.root, &cwd)?;
+                Some((i, loc, p))
+            })
+            .collect()
+    }
+
+    /// Selects the next/previous place; `open`: shows it in the editor too.
+    fn select_place(&mut self, down: bool, open: bool) {
+        let rows: Vec<usize> = self.places().into_iter().map(|p| p.0).collect();
+        let cur = self.run.selected;
+        let next = if down {
+            rows.iter().copied().find(|&r| cur.is_none_or(|c| r > c))
+        } else {
+            rows.iter().rev().copied().find(|&r| cur.is_none_or(|c| r < c))
+        };
+        let Some(r) = next else { return self.set_status("Keine weitere Fundstelle") };
+        self.run.selected = Some(r);
+        self.run.console.show_row(r);
+        if open {
+            self.open_place(r);
+        }
+    }
+
+    /// `NextOccurence` / `PreviousOccurence` (Ctrl+Alt+↓/↑) from anywhere.
+    pub fn next_place(&mut self, down: bool) {
+        if !self.run.open {
+            self.show_run(false);
+        }
+        self.select_place(down, true);
+    }
+
+    /// Opens the place in `row`; the line's text goes to the status bar.
+    pub(crate) fn open_place(&mut self, row: usize) {
+        let Some((_, loc, path)) = self.places().into_iter().find(|p| p.0 == row) else { return };
+        let text = self.run.console.lines().get(row).map(|l| l.trim().to_string()).unwrap_or_default();
+        self.run.focused = false;
+        self.go_to_lsp_place(path, ((loc.line - 1) as u32, (loc.col - 1) as u32));
+        if loc.severity == Severity::Error {
+            self.set_error(text);
+        } else {
+            self.set_status(text);
+        }
+    }
+
+    /// Keys while the Run window has the focus. A running program gets all keys except Esc
+    /// and `RUN_GLOBAL`; otherwise ↑/↓ choose places, Enter opens one.
+    pub(crate) fn run_key(&mut self, k: &KeyEvent) -> bool {
+        if !self.run_focused() {
+            return false;
+        }
+        if k.code == KeyCode::Esc && k.modifiers.is_empty() {
+            self.run.focused = false;
+            return true;
+        }
+        let ids = self.key_actions(k);
+        if self.run.phase == Phase::Running {
+            if ids.iter().any(|id| RUN_GLOBAL.contains(&id.as_str())) {
+                return false;
+            }
+            let ctrl_shift = k.modifiers.contains(KeyModifiers::CONTROL | KeyModifiers::SHIFT);
+            match k.code {
+                KeyCode::Char('v' | 'V') if ctrl_shift => {
+                    let text = self.clipboard.get().0;
+                    self.run.console.paste(&text);
+                }
+                KeyCode::Char('c' | 'C') if ctrl_shift => {}
+                _ => {
+                    let app_cursor = self.run.console.screen().application_cursor();
+                    self.run.console.write(&termkeys::encode(k, app_cursor));
+                }
+            }
+            return true;
+        }
+        let plain = k.modifiers.is_empty();
+        let page = self.run.console.size().0 as isize;
+        match k.code {
+            KeyCode::Up if plain => self.select_place(false, false),
+            KeyCode::Down if plain => self.select_place(true, false),
+            KeyCode::PageUp => self.run.console.scroll(page),
+            KeyCode::PageDown => self.run.console.scroll(-page),
+            KeyCode::Enter => {
+                if let Some(r) = self.run.selected {
+                    self.open_place(r);
+                }
+            }
+            _ => {
+                return ids.iter().any(|id| actions::is_mutating(id))
+                    || (ids.is_empty() && input::typed_char(k).is_some());
+            }
+        }
+        true
+    }
+
+    /// Clicked console row `y` (screen): focus, and a place opens.
+    pub(crate) fn run_click(&mut self, y: u16) {
+        self.tree.focused = false;
+        self.run.focused = true;
+        let area = self.layout.console;
+        if y <= area.y {
+            return;
+        }
+        let row = self.run.console.top_row() + usize::from(y - area.y - 1);
+        if self.places().iter().any(|p| p.0 == row) {
+            self.run.selected = Some(row);
+            self.open_place(row);
+        }
+    }
+
+    /// Underlines for the visible rows.
+    pub(crate) fn run_marks(&mut self) -> Vec<Mark> {
+        let top = self.run.console.top_row();
+        let cols = self.run.console.size().1;
+        let rows: Vec<String> = self.run.console.screen().rows(0, cols).collect();
+        let cwd = self.run_cwd();
+        rows.iter()
+            .enumerate()
+            .filter_map(|(r, l)| {
+                let loc = locations::find(l)?;
+                resolve(&loc.path, &self.root, &cwd)?;
+                let color = match loc.severity {
+                    Severity::Error => self.theme.error,
+                    Severity::Warning => self.theme.warning,
+                    _ => self.theme.fg,
+                };
+                Some(Mark {
+                    row: r as u16,
+                    from: loc.start as u16,
+                    to: loc.end as u16,
+                    color,
+                    selected: self.run.selected == Some(top + r),
+                })
+            })
+            .collect()
+    }
+
+    pub(crate) fn run_title(&self) -> String {
+        let name = self
+            .run
+            .target
+            .as_ref()
+            .and_then(|t| {
+                t.program
+                    .as_ref()
+                    .and_then(|p| p.file_name())
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .or(t.stem.clone())
+            })
+            .unwrap_or_default();
+        let state = match self.run.phase {
+            Phase::Building => " – baut …",
+            Phase::Running => " – läuft",
+            Phase::Idle => "",
+        };
+        format!(" Run: {name}{state}   (Alt+4 · Ctrl+F2 stoppt · Shift+Esc schließen)")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn printed_names_cannot_carry_escape_sequences() {
+        assert_eq!(printable("a\x1b[31mb\nc"), "a?[31mb?c");
+        assert_eq!(problems_text(2, 1), "2 Fehler, 1 Warnung");
+        assert_eq!(problems_text(1, 0), "1 Fehler");
+    }
+}
