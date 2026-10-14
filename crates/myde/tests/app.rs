@@ -924,3 +924,46 @@ fn stale_formatting_is_dropped() {
     pump(&mut a, |a| a.status().is_some_and(|s| s.contains("erneut formatieren")));
     assert_eq!(text(&a), "int  x=1;y");
 }
+fn clangd_available() -> bool {
+    std::process::Command::new("clangd").arg("--version").output().is_ok_and(|o| o.status.success())
+}
+
+#[test]
+fn real_clangd_completes_members_and_reports_errors() {
+    if !clangd_available() {
+        eprintln!("clangd fehlt – Test übersprungen");
+        return;
+    }
+    let d = tmp("real-clangd");
+    fs::write(
+        d.join("main.c"),
+        "struct point { int x; int y; };\nint main(void) {\n    struct point p;\n    \n    return undefined_var;\n}\n",
+    )
+    .unwrap();
+    let mut a = App::new(Options {
+        files: vec![d.join("main.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    let ready = |a: &App| a.lsp.is_ready() && a.docs[0].diags.iter().any(|g| g.message.contains("undefined_var"));
+    for _ in 0..30 {
+        if pump(&mut a, ready) {
+            break;
+        }
+    }
+    assert!(ready(&a), "clangd liefert Diagnosen");
+    let line3 = a.docs[0].doc.rope().line_to_char(3) + 4;
+    a.docs[0].doc.set_sels(Selections::caret(line3));
+    typ(&mut a, "p.");
+    let mut ok = false;
+    for _ in 0..30 {
+        if pump(&mut a, |a| shown(a).contains(&"x".to_string())) {
+            ok = true;
+            break;
+        }
+    }
+    assert!(ok, "Member-Completion: {:?}", shown(&a));
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(text(&a).contains("    p.x\n"));
+}
