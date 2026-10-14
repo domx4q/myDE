@@ -1,12 +1,12 @@
 //! Text-changing commands: typing, deleting, newlines, indentation, clipboard.
 
+use crate::Settings;
 use crate::document::{Document, Edit};
 use crate::history::EditKind;
 use crate::movement::{next_word_end, prev_word_start};
 use crate::selection::{Selection, Selections};
 use crate::text::{indent_of, is_word_char, line_end, line_start, line_string, visual_col};
 use crate::transaction::{Assoc, Change, Transaction};
-use crate::Settings;
 use ropey::Rope;
 
 const PAIRS: [(char, char); 5] = [('(', ')'), ('[', ']'), ('{', '}'), ('"', '"'), ('\'', '\'')];
@@ -134,13 +134,19 @@ pub fn backspace(doc: &Document, st: &Settings) -> Edit {
 }
 
 pub fn delete(doc: &Document) -> Edit {
-    per_sel(doc, |rope, s| {
-        if s.is_empty() { del(s.head, (s.head + 1).min(rope.len_chars())) } else { del(s.from(), s.to()) }
-    })
+    per_sel(
+        doc,
+        |rope, s| {
+            if s.is_empty() { del(s.head, (s.head + 1).min(rope.len_chars())) } else { del(s.from(), s.to()) }
+        },
+    )
 }
 
 pub fn delete_word_left(doc: &Document) -> Edit {
-    per_sel(doc, |rope, s| if s.is_empty() { del(prev_word_start(rope, s.head), s.head) } else { del(s.from(), s.to()) })
+    per_sel(
+        doc,
+        |rope, s| if s.is_empty() { del(prev_word_start(rope, s.head), s.head) } else { del(s.from(), s.to()) },
+    )
 }
 
 pub fn delete_word_right(doc: &Document) -> Edit {
@@ -318,8 +324,8 @@ pub fn copy_text(doc: &Document) -> (String, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testutil::{doc, run, st};
     use crate::Document;
+    use crate::testutil::{doc, run, st};
     use proptest::prelude::*;
 
     fn typed(s: &str, c: char) -> String {

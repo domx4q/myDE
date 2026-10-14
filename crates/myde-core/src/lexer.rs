@@ -61,16 +61,77 @@ pub enum LexState {
 }
 
 const KEYWORDS: &[&str] = &[
-    "auto", "break", "case", "const", "continue", "default", "do", "else", "enum", "extern", "for", "goto", "if",
-    "inline", "register", "restrict", "return", "sizeof", "static", "struct", "switch", "typedef", "union",
-    "volatile", "while", "_Alignas", "_Alignof", "_Atomic", "_Generic", "_Noreturn", "_Static_assert",
-    "_Thread_local", "alignas", "alignof", "constexpr", "false", "nullptr", "static_assert", "thread_local",
-    "true", "typeof", "NULL", "EOF",
+    "auto",
+    "break",
+    "case",
+    "const",
+    "continue",
+    "default",
+    "do",
+    "else",
+    "enum",
+    "extern",
+    "for",
+    "goto",
+    "if",
+    "inline",
+    "register",
+    "restrict",
+    "return",
+    "sizeof",
+    "static",
+    "struct",
+    "switch",
+    "typedef",
+    "union",
+    "volatile",
+    "while",
+    "_Alignas",
+    "_Alignof",
+    "_Atomic",
+    "_Generic",
+    "_Noreturn",
+    "_Static_assert",
+    "_Thread_local",
+    "alignas",
+    "alignof",
+    "constexpr",
+    "false",
+    "nullptr",
+    "static_assert",
+    "thread_local",
+    "true",
+    "typeof",
+    "NULL",
+    "EOF",
 ];
 const TYPES: &[&str] = &[
-    "void", "char", "short", "int", "long", "float", "double", "signed", "unsigned", "bool", "_Bool",
-    "_Complex", "size_t", "ssize_t", "ptrdiff_t", "intptr_t", "uintptr_t", "int8_t", "int16_t", "int32_t",
-    "int64_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t", "FILE",
+    "void",
+    "char",
+    "short",
+    "int",
+    "long",
+    "float",
+    "double",
+    "signed",
+    "unsigned",
+    "bool",
+    "_Bool",
+    "_Complex",
+    "size_t",
+    "ssize_t",
+    "ptrdiff_t",
+    "intptr_t",
+    "uintptr_t",
+    "int8_t",
+    "int16_t",
+    "int32_t",
+    "int64_t",
+    "uint8_t",
+    "uint16_t",
+    "uint32_t",
+    "uint64_t",
+    "FILE",
 ];
 
 fn find_seq(chars: &[char], from: usize, a: char, b: char) -> Option<usize> {
@@ -272,14 +333,22 @@ mod tests {
     fn keywords_functions_strings() {
         assert_eq!(
             toks(r#"return printf("a\"b", 'c');"#),
-            vec![t("return", Tok::Keyword), t("printf", Tok::Function), t(r#""a\"b""#, Tok::String), t("'c'", Tok::String)]
+            vec![
+                t("return", Tok::Keyword),
+                t("printf", Tok::Function),
+                t(r#""a\"b""#, Tok::String),
+                t("'c'", Tok::String)
+            ]
         );
     }
 
     #[test]
     fn preprocessor_include() {
         assert_eq!(toks("#include <stdio.h>"), vec![t("#include", Tok::Preproc), t("<stdio.h>", Tok::String)]);
-        assert_eq!(toks("  # define N 10"), vec![t("# define", Tok::Preproc), t("N", Tok::Ident), t("10", Tok::Number)]);
+        assert_eq!(
+            toks("  # define N 10"),
+            vec![t("# define", Tok::Preproc), t("N", Tok::Ident), t("10", Tok::Number)]
+        );
     }
 
     #[test]

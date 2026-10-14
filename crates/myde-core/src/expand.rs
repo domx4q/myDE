@@ -39,10 +39,10 @@ pub fn expand(doc: &Document, brackets: &[(usize, char)], sel: Selection) -> Sel
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Selections;
     use crate::brackets::scan;
     use crate::testutil::doc;
     use crate::testutil::show;
-    use crate::Selections;
 
     fn steps(s: &str, n: usize) -> Vec<String> {
         let mut d = doc(s);

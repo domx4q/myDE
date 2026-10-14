@@ -9,6 +9,7 @@ pub mod history;
 pub mod lexer;
 pub mod lines;
 pub mod movement;
+pub mod search;
 pub mod selection;
 pub mod testutil;
 pub mod text;

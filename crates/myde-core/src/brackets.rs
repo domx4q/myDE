@@ -1,7 +1,7 @@
 //! Bracket pairs, ignoring brackets inside strings and comments.
 
 use crate::document::Document;
-use crate::lexer::{lex_line, Lang, LexState, Tok};
+use crate::lexer::{Lang, LexState, Tok, lex_line};
 use crate::movement::put;
 use crate::selection::Selections;
 use crate::text::{line_start, line_string};
@@ -70,10 +70,11 @@ pub fn enclosing(list: &[(usize, char)], from: usize, to: usize, only: Option<ch
             depth += 1;
         } else if depth > 0 {
             depth -= 1;
-        } else if let Some(j) = partner(list, i) {
-            if list[j].0 >= to && only.is_none_or(|c| c == list[i].1) {
-                return Some((list[i].0, list[j].0));
-            }
+        } else if let Some(j) = partner(list, i)
+            && list[j].0 >= to
+            && only.is_none_or(|c| c == list[i].1)
+        {
+            return Some((list[i].0, list[j].0));
         }
     }
     None

@@ -43,7 +43,8 @@ impl History {
     ) {
         self.redo.clear();
         if let Some(g) = self.undo.last_mut() {
-            let word_break = matches!((g.last_char, typed), (Some(a), Some(b)) if a.is_whitespace() && !b.is_whitespace());
+            let word_break =
+                matches!((g.last_char, typed), (Some(a), Some(b)) if a.is_whitespace() && !b.is_whitespace());
             if g.open
                 && kind == EditKind::Typing
                 && g.kind == EditKind::Typing
@@ -57,7 +58,15 @@ impl History {
                 return;
             }
         }
-        self.undo.push(Group { steps: vec![(tx, inverse)], before, after, kind, last: now, last_char: typed, open: true });
+        self.undo.push(Group {
+            steps: vec![(tx, inverse)],
+            before,
+            after,
+            kind,
+            last: now,
+            last_char: typed,
+            open: true,
+        });
         if self.undo.len() > MAX_GROUPS {
             self.undo.remove(0);
         }

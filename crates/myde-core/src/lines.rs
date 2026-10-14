@@ -1,11 +1,11 @@
 //! Line-oriented commands: duplicate, delete, move, join, case, comments.
 
+use crate::Settings;
 use crate::document::{Document, Edit};
 use crate::edit::{copy_text, per_sel, selected_lines};
 use crate::selection::{Selection, Selections};
 use crate::text::{first_non_ws, last_line, line_end, line_start, line_string, pos_at_col, visual_col, word_at};
 use crate::transaction::{Assoc, Change, Transaction};
-use crate::Settings;
 use ropey::Rope;
 
 pub fn line_blocks(rope: &Rope, sels: &Selections) -> Vec<(usize, usize)> {

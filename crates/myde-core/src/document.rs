@@ -213,7 +213,15 @@ mod tests {
         let t0 = Instant::now();
         let s = Selections::caret(0);
         h.record(tx.clone(), tx.invert(), s.clone(), s.clone(), EditKind::Typing, Some('a'), t0);
-        h.record(tx.clone(), tx.invert(), s.clone(), s.clone(), EditKind::Typing, Some('a'), t0 + Duration::from_secs(2));
+        h.record(
+            tx.clone(),
+            tx.invert(),
+            s.clone(),
+            s.clone(),
+            EditKind::Typing,
+            Some('a'),
+            t0 + Duration::from_secs(2),
+        );
         assert!(h.undo().is_some());
         assert!(h.undo().is_some());
     }
