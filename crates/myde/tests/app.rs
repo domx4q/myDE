@@ -849,3 +849,78 @@ fn quick_doc_without_server_uses_man() {
     let Overlay::Doc(d) = &a.overlay else { panic!("man page expected") };
     assert!(d.lines.iter().any(|l| l.contains("man 3 printf")));
 }
+
+#[test]
+fn goto_declaration_and_back_forward() {
+    let d = tmp("goto");
+    fs::write(d.join("a.c"), "int main(void) {\n    helper();\n}\n").unwrap();
+    fs::write(d.join("b.c"), "\nvoid helper(void) {}\n").unwrap();
+    let target = myde_lsp::protocol::path_to_uri(&d.join("b.c"));
+    let script = json!({"textDocument/definition": [{"uri": target, "range": {"start": {"line": 1, "character": 5}, "end": {"line": 1, "character": 11}}}]});
+    fake_lsp(&d, &script);
+    let mut a = App::new(Options {
+        files: vec![d.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    assert!(pump(&mut a, |a| a.lsp.is_ready()));
+    a.docs[0].doc.set_sels(Selections::caret(22));
+    key(&mut a, KeyCode::Char('b'), M::CONTROL);
+    assert!(pump(&mut a, |a| a.docs.len() == 2 && a.active == 1));
+    assert_eq!(sel(&a), (6, 6));
+    key(&mut a, KeyCode::Left, M::CONTROL | M::ALT);
+    assert_eq!((a.active, sel(&a)), (0, (22, 22)));
+    key(&mut a, KeyCode::Right, M::CONTROL | M::ALT);
+    assert_eq!((a.active, sel(&a)), (1, (6, 6)));
+}
+
+#[test]
+fn ctrl_click_goes_to_declaration() {
+    let d = tmp("ctrlclick");
+    fs::write(d.join("a.c"), "int x;\nint y = x;\n").unwrap();
+    let uri = myde_lsp::protocol::path_to_uri(&d.join("a.c"));
+    fake_lsp(
+        &d,
+        &json!({"textDocument/definition": {"uri": uri, "range": {"start": {"line": 0, "character": 4}, "end": {"line": 0, "character": 5}}}}),
+    );
+    let mut a = App::new(Options {
+        files: vec![d.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    assert!(pump(&mut a, |a| a.lsp.is_ready()));
+    let mut term = Terminal::new(TestBackend::new(40, 6)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    a.handle_event(Event::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 11,
+        row: 2,
+        modifiers: M::CONTROL,
+    }));
+    assert!(pump(&mut a, |a| sel(a) == (4, 4)));
+}
+
+#[test]
+fn reformat_applies_edits_as_one_undo_step() {
+    let script = json!({"textDocument/formatting": [
+        {"range": {"start": {"line": 0, "character": 3}, "end": {"line": 0, "character": 5}}, "newText": " "},
+        {"range": {"start": {"line": 0, "character": 6}, "end": {"line": 0, "character": 7}}, "newText": " = "}]});
+    let (_, _, mut a) = lsp_app("fmt", "int  x=1;", script);
+    key(&mut a, KeyCode::Char('l'), M::CONTROL | M::ALT);
+    assert!(pump(&mut a, |a| text(a) == "int x = 1;"));
+    ctrl(&mut a, 'z');
+    assert_eq!(text(&a), "int  x=1;");
+}
+
+#[test]
+fn stale_formatting_is_dropped() {
+    let script = json!({"textDocument/formatting": [
+        {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 9}}, "newText": "WRONG"}]});
+    let (_, _, mut a) = lsp_app("fmt-stale", "int  x=1;", script);
+    a.reformat();
+    ch(&mut a, 'y');
+    pump(&mut a, |a| a.status().is_some_and(|s| s.contains("erneut formatieren")));
+    assert_eq!(text(&a), "int  x=1;y");
+}

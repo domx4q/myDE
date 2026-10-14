@@ -121,6 +121,12 @@ pub const IMPLEMENTED: &[&str] = &[
     "SmartTypeCompletion",
     "ParameterInfo",
     "QuickJavaDoc",
+    "GotoDeclaration",
+    "GotoImplementation",
+    "GotoTypeDeclaration",
+    "Back",
+    "Forward",
+    "ReformatCode",
 ];
 
 pub fn type_char(app: &mut App, c: char) {
@@ -418,6 +424,22 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         }
         "PreviousTab" | "PreviousEditorTab" => {
             app.cycle_tab(-1);
+            true
+        }
+        "GotoDeclaration" | "GotoImplementation" | "GotoTypeDeclaration" => {
+            app.goto_declaration();
+            true
+        }
+        "Back" => {
+            app.nav_back();
+            true
+        }
+        "Forward" => {
+            app.nav_forward();
+            true
+        }
+        "ReformatCode" => {
+            app.reformat();
             true
         }
         "ParameterInfo" => {

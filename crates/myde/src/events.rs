@@ -160,6 +160,12 @@ impl App {
                 let Some(dv) = self.docs.get_mut(i) else { return };
                 let rope = dv.doc.rope();
                 let pos = dv.view.pos_at(rope, (x - text_x) as usize, (y - ed.y) as usize, tab);
+                if m.modifiers.contains(KeyModifiers::CONTROL) {
+                    dv.doc.set_sels(Selections::caret(pos));
+                    self.mouse.drag_anchor = None;
+                    self.goto_declaration();
+                    return;
+                }
                 let cur = dv.doc.sels().clone();
                 let new = if m.modifiers.contains(KeyModifiers::ALT) {
                     match cur.ranges().iter().position(|s| s.is_empty() && s.head == pos) {
