@@ -20,6 +20,9 @@ pub struct Diag {
     pub lsp: myde_lsp::serde_json::Value,
 }
 
+/// Ctrl+W ranges from the language server: document version, caret position, ranges (innermost first).
+pub type SelectionRanges = (u64, usize, Vec<(usize, usize)>);
+
 pub struct DocView {
     pub doc: Document,
     pub view: ViewState,
@@ -41,8 +44,8 @@ pub struct DocView {
     pub sem_version: Option<u64>,
     /// Version and time of the outstanding request.
     pub sem_asked: Option<(u64, Instant)>,
-    /// Selection ranges from the language server for Ctrl+W, with the document version.
-    pub lsp_ranges: Option<(u64, Vec<(usize, usize)>)>,
+    /// Selection ranges from the language server for Ctrl+W: document version, caret position, ranges.
+    pub lsp_ranges: Option<SelectionRanges>,
     brackets: Option<(u64, Vec<(usize, char)>)>,
 }
 

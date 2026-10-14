@@ -69,6 +69,8 @@ pub struct App {
     pub completion: Option<crate::completion::CompletionState>,
     pub signature: Option<crate::completion::SignatureState>,
     pub problems: Option<crate::overlay::ProblemsState>,
+    /// Document versions when a server command (code action) was sent; its edits must match them.
+    pub(crate) command_versions: Option<Vec<(PathBuf, u64)>>,
     pub(crate) back: Vec<(PathBuf, usize)>,
     pub(crate) forward: Vec<(PathBuf, usize)>,
 }
@@ -131,6 +133,7 @@ impl App {
             completion: None,
             signature: None,
             problems: None,
+            command_versions: None,
             back: Vec::new(),
             forward: Vec::new(),
             quit: false,
