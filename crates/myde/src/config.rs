@@ -11,6 +11,7 @@ pub struct Config {
     pub history: HistoryConfig,
     pub lsp: LspConfig,
     pub format: FormatConfig,
+    pub terminal: TerminalConfig,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -55,6 +56,13 @@ impl Default for FormatConfig {
     fn default() -> Self {
         Self { command: vec!["clang-format".into()], style: String::new() }
     }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct TerminalConfig {
+    /// Shell for Alt+F12; empty: `$SHELL`, else `/bin/sh`.
+    pub shell: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -123,5 +131,12 @@ mod tests {
         assert!(Config::default().lsp.command.iter().any(|a| a == "--function-arg-placeholders=0"));
         let c: Config = toml::from_str("[lsp]\ncommand = []\n").unwrap();
         assert!(c.lsp.command.is_empty());
+    }
+
+    #[test]
+    fn terminal_shell_default_and_override() {
+        assert!(Config::default().terminal.shell.is_empty());
+        let c: Config = toml::from_str("[terminal]\nshell = [\"/bin/sh\"]\n").unwrap();
+        assert_eq!(c.terminal.shell, vec!["/bin/sh".to_string()]);
     }
 }

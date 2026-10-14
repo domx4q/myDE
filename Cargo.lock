@@ -762,9 +762,11 @@ dependencies = [
 name = "myde"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "myde-core",
  "myde-keymap",
  "myde-lsp",
+ "myde-term",
  "myde-tui",
  "ratatui",
  "serde",

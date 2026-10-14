@@ -24,7 +24,11 @@ impl App {
         self.problems = match self.problems.take() {
             Some(p) if p.focused => None,
             Some(p) => Some(ProblemsState { focused: true, ..p }),
-            None => Some(ProblemsState { selected: 0, focused: true }),
+            None => {
+                self.term.open = false;
+                self.term.focused = false;
+                Some(ProblemsState { selected: 0, focused: true })
+            }
         };
     }
 
@@ -33,6 +37,11 @@ impl App {
         if self.tree_focused() {
             self.tree.open = false;
             self.tree.focused = false;
+            return true;
+        }
+        if self.term.open {
+            self.term.open = false;
+            self.term.focused = false;
             return true;
         }
         self.problems.take().is_some()

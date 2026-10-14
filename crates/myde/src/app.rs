@@ -40,6 +40,10 @@ pub(crate) struct Layout {
     pub problems: Rect,
     /// Project tree panel.
     pub tree: Rect,
+    /// Run window or terminal panel.
+    pub console: Rect,
+    /// Rows and columns of the bottom slot's screen (last frame).
+    pub console_size: Option<(u16, u16)>,
 }
 
 #[derive(Default)]
@@ -91,6 +95,8 @@ pub struct App {
     pub problems: Option<crate::overlay::ProblemsState>,
     /// Project tree tool window (Alt+1).
     pub tree: crate::overlay::TreeState,
+    /// Terminal tool window (Alt+F12).
+    pub term: crate::terminal::TermState,
     pub(crate) file_undo: Vec<crate::fileops::FileUndo>,
     /// Tree clipboard: path and whether it was cut.
     pub(crate) tree_clip: Option<(PathBuf, bool)>,
@@ -173,6 +179,7 @@ impl App {
                 refreshed: now,
                 last_click: None,
             },
+            term: Default::default(),
             file_undo: Vec::new(),
             tree_clip: None,
             trash: myde_core::fileops::Trash::new(opts.state_dir.join("trash"), myde_core::fileops::TRASH_MAX),
@@ -473,6 +480,7 @@ impl App {
         }
         self.tick_tree(now);
         self.poll_find_path(now);
+        self.poll_consoles(now);
     }
 
     fn check_external(&mut self) {

@@ -22,4 +22,5 @@ pub mod runtime;
 pub mod semantic;
 pub mod symindex;
 pub mod templates;
+pub mod terminal;
 pub mod tree;

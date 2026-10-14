@@ -59,10 +59,15 @@ impl App {
             .min(body_full.height);
             let find_area = Rect::new(body_full.x, body_full.y, body_full.width, find_h);
             let rest = Rect::new(body_full.x, body_full.y + find_h, body_full.width, body_full.height - find_h);
-            let panel_h = if self.problems.is_some() && rest.height >= 8 { (rest.height / 3).clamp(3, 12) } else { 0 };
+            // Problems, Run and Terminal share one slot: a third of the height, at least 6 rows.
+            let slot_h = (rest.height / 3).max(6).min(rest.height.saturating_sub(2));
+            self.layout.console_size = Some((slot_h.saturating_sub(1).max(1), rest.width.max(1)));
+            let bottom = self.problems.is_some() || self.term.open;
+            let panel_h = if bottom && rest.height >= 8 { slot_h } else { 0 };
             let body = Rect::new(rest.x, rest.y, rest.width, rest.height - panel_h);
             let panel = Rect::new(rest.x, body.bottom(), rest.width, panel_h);
-            self.layout.problems = if panel_h > 0 { panel } else { Rect::default() };
+            self.layout.problems = if panel_h > 0 && self.problems.is_some() { panel } else { Rect::default() };
+            self.layout.console = if panel_h > 0 && self.problems.is_none() { panel } else { Rect::default() };
 
             let infos: Vec<TabInfo> =
                 self.docs.iter().map(|d| TabInfo { title: d.title(), dirty: d.doc.is_dirty() }).collect();
@@ -203,6 +208,25 @@ impl App {
                 );
                 if p.focused {
                     cursor = None;
+                }
+            }
+            if self.term.open
+                && panel_h > 0
+                && self.problems.is_none()
+                && let Some(c) = &mut self.term.console
+            {
+                c.resize(panel_h - 1, panel.width);
+                let at = myde_tui::console::render_console(
+                    buf,
+                    panel,
+                    " Terminal   (Alt+F12 verstecken · Esc geht an die Shell)",
+                    c.screen(),
+                    &[],
+                    self.term.focused,
+                    &self.theme,
+                );
+                if self.term.focused {
+                    cursor = at;
                 }
             }
 

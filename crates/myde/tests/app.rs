@@ -3142,3 +3142,92 @@ fn replace_all_waits_for_the_search_of_the_current_text() {
     assert!(matches!(a.overlay, Overlay::FindPath(_)), "no confirmation for hits of an older query");
     assert!(a.status().unwrap_or("").contains("Suche läuft"), "{:?}", a.status());
 }
+// ---- M4: terminal, build and run ----
+
+fn config(d: &Path, extra: &str) {
+    fs::create_dir_all(d.join("config")).unwrap();
+    fs::write(d.join("config/config.toml"), format!("[lsp]\ncommand = []\n{extra}")).unwrap();
+}
+
+fn wait_for(a: &mut App, what: &str, f: impl Fn(&mut App) -> bool) {
+    let end = Instant::now() + Duration::from_secs(30);
+    while !f(a) {
+        assert!(Instant::now() < end, "timeout: {what}");
+        std::thread::sleep(Duration::from_millis(10));
+        a.tick(Instant::now());
+        a.after_event();
+    }
+}
+
+fn term_text(a: &mut App) -> String {
+    a.term.console.as_mut().map(|c| c.text()).unwrap_or_default()
+}
+
+fn alt_f12(a: &mut App) {
+    key(a, KeyCode::F(12), M::ALT);
+}
+
+fn with_sh(name: &str) -> (PathBuf, App) {
+    let d = tmp(name);
+    config(&d, "[terminal]\nshell = [\"/bin/sh\"]\n");
+    fs::write(d.join("a.c"), "int x;\n").unwrap();
+    let a = app_in(&d, &["a.c"]);
+    (d, a)
+}
+
+#[test]
+fn alt_f12_runs_a_shell_that_keeps_running_while_hidden() {
+    let (d, mut a) = with_sh("term-shell");
+    alt_f12(&mut a);
+    assert!(a.term.open && a.term.focused);
+    typ(&mut a, "echo hi$((1+1))\n");
+    wait_for(&mut a, "shell output", |a| term_text(a).contains("hi2"));
+    assert!(!a.docs[0].doc.is_dirty(), "keys went to the shell");
+    alt_f12(&mut a);
+    assert!(!a.term.open && a.term.console.is_some(), "hidden, still running");
+    alt_f12(&mut a);
+    assert!(a.term.open && a.term.focused);
+    typ(&mut a, "pwd\n");
+    wait_for(&mut a, "pwd", |a| term_text(a).contains(&d.display().to_string()));
+    typ(&mut a, "exit\n");
+    wait_for(&mut a, "exit closes the terminal", |a| a.term.console.is_none());
+    assert!(!a.term.open && !a.term.focused);
+}
+
+#[test]
+fn esc_goes_to_the_shell_and_the_bottom_slot_shows_one_window() {
+    let (_d, mut a) = with_sh("term-slot");
+    alt_f12(&mut a);
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(a.term.focused, "Esc belongs to the shell");
+    alt(&mut a, '6');
+    assert!(a.problems.is_some() && !a.term.open);
+    alt_f12(&mut a);
+    assert!(a.problems.is_none() && a.term.open && a.term.focused);
+}
+
+#[test]
+fn terminal_panel_renders_and_mouse_moves_the_focus() {
+    let (_d, mut a) = with_sh("term-render");
+    alt_f12(&mut a);
+    typ(&mut a, "echo marker$((40+2))\n");
+    wait_for(&mut a, "output", |a| term_text(a).contains("marker42"));
+    let mut t = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    t.draw(|f| a.render(f)).unwrap();
+    let rows = myde_tui::buffer_lines(t.backend().buffer());
+    let head = rows.iter().position(|r| r.contains("Terminal") && r.contains("Alt+F12")).expect("header");
+    assert!(rows[head..].iter().any(|r| r.contains("marker42")));
+    let click = |a: &mut App, row: u16| {
+        a.handle_event(Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 10,
+            row,
+            modifiers: M::NONE,
+        }));
+        a.after_event();
+    };
+    click(&mut a, 2);
+    assert!(!a.term.focused, "editor click");
+    click(&mut a, head as u16 + 2);
+    assert!(a.term.focused, "terminal click");
+}
