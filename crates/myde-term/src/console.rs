@@ -91,8 +91,9 @@ impl Console {
     }
 
     /// Bytes for pasted text: line breaks as Enter, bracketed when the program asked for it.
+    /// ESC is dropped: pasted text must not end the bracket early (`ESC [201~`) or act as keys.
     pub fn paste_bytes(&self, text: &str) -> Vec<u8> {
-        let body = text.replace("\r\n", "\r").replace('\n', "\r");
+        let body = text.replace('\x1b', "").replace("\r\n", "\r").replace('\n', "\r");
         if self.parser.screen().bracketed_paste() {
             format!("\x1b[200~{body}\x1b[201~").into_bytes()
         } else {
@@ -253,5 +254,14 @@ mod tests {
         assert_eq!(c.paste_bytes("a\nb"), b"a\rb");
         c.parser.process(b"\x1b[?2004h");
         assert_eq!(c.paste_bytes("a\r\nb"), b"\x1b[200~a\rb\x1b[201~");
+    }
+
+    #[test]
+    fn pasted_text_cannot_end_the_bracket_or_send_escapes() {
+        let mut c = Console::new(3, 20);
+        c.parser.process(b"\x1b[?2004h");
+        assert_eq!(c.paste_bytes("x\x1b[201~rm -rf ~\n"), b"\x1b[200~x[201~rm -rf ~\r\x1b[201~");
+        c.parser.process(b"\x1b[?2004l");
+        assert_eq!(c.paste_bytes("a\x1b[Ab"), b"a[Ab");
     }
 }
