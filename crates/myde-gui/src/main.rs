@@ -1,5 +1,303 @@
+//! myde-gui (Spec 11.3): myDE in its own window. The same App and render as in the terminal,
+//! drawn as a cell grid; keys and mouse arrive as the crossterm events the app knows.
+
 mod grid;
 mod keys;
 mod paint;
 
-fn main() {}
+use grid::GridBackend;
+use myde::app::{App, Options};
+use myde::runtime::{guarded, install_panic_hook};
+use myde_core::paths;
+use paint::Painter;
+use ratatui::Terminal;
+use ratatui::crossterm::event::Event;
+use std::num::NonZeroU32;
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use winit::application::ApplicationHandler;
+use winit::dpi::PhysicalPosition;
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
+use winit::keyboard::ModifiersState;
+use winit::window::{Window, WindowId};
+
+/// How often the app ticks without input (autosave, journal sync, server timeouts).
+const TICK: Duration = Duration::from_millis(100);
+
+const HELP: &str = "myde-gui – myDE im eigenen Fenster
+
+Aufruf: myde-gui [DATEI…]
+Schrift: MYDE_GUI_FONT=/pfad/schrift.ttf, Größe: MYDE_GUI_SIZE=18 (Pixel)
+";
+
+struct View {
+    window: Rc<Window>,
+    surface: softbuffer::Surface<Rc<Window>, Rc<Window>>,
+}
+
+struct Gui {
+    app: App,
+    term: Terminal<GridBackend>,
+    painter: Painter,
+    view: Option<View>,
+    mods: ModifiersState,
+    pointer: (u16, u16),
+    held: Option<MouseButton>,
+    stop: Arc<AtomicBool>,
+    error: Option<String>,
+}
+
+impl Gui {
+    fn cell_at(&self, p: PhysicalPosition<f64>) -> (u16, u16) {
+        let g = self.term.backend();
+        let col = (p.x.max(0.0) as usize / self.painter.cell_w).min(usize::from(g.cols) - 1);
+        let row = (p.y.max(0.0) as usize / self.painter.cell_h).min(usize::from(g.rows) - 1);
+        (col as u16, row as u16)
+    }
+
+    fn send(&mut self, ev: Event) {
+        guarded(&mut self.app, |a| a.handle_event(ev));
+        guarded(&mut self.app, App::after_event);
+        self.redraw();
+    }
+
+    fn redraw(&self) {
+        if let Some(v) = &self.view {
+            v.window.request_redraw();
+        }
+    }
+
+    fn resize(&mut self, w: u32, h: u32) {
+        let (cols, rows) = self.painter.grid_size(w, h);
+        let g = self.term.backend_mut();
+        if (g.cols, g.rows) != (cols, rows) {
+            g.resize(cols, rows);
+        }
+        if let Some(v) = &mut self.view
+            && let (Some(w), Some(h)) = (NonZeroU32::new(w), NonZeroU32::new(h))
+        {
+            let _ = v.surface.resize(w, h);
+        }
+        self.redraw();
+    }
+
+    fn paint(&mut self) {
+        let Gui { app, term, .. } = self;
+        let drawn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| term.draw(|f| app.render(f)).map(|_| ())));
+        if drawn.is_err() {
+            self.app.set_error("Darstellungsfehler – Details im crash.log");
+            let _ = self.term.clear();
+        }
+        let Some(v) = &mut self.view else { return };
+        let size = v.window.inner_size();
+        let (Some(_), Some(_)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else { return };
+        let Ok(mut buf) = v.surface.buffer_mut() else { return };
+        let (w, h) = (size.width as usize, size.height as usize);
+        if buf.len() >= w * h {
+            self.painter.paint(self.term.backend(), &mut buf, w, h);
+            let _ = buf.present();
+        }
+        self.term.backend_mut().dirty = false;
+    }
+}
+
+impl ApplicationHandler<()> for Gui {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        if self.view.is_some() {
+            return;
+        }
+        let (cw, ch) = (self.painter.cell_w as u32, self.painter.cell_h as u32);
+        let attrs = Window::default_attributes()
+            .with_title("myDE")
+            .with_inner_size(winit::dpi::PhysicalSize::new(cw * 120, ch * 36));
+        let window = match el.create_window(attrs) {
+            Ok(w) => Rc::new(w),
+            Err(e) => {
+                self.error = Some(format!("Fenster lässt sich nicht öffnen: {e}"));
+                return el.exit();
+            }
+        };
+        let surface =
+            softbuffer::Context::new(window.clone()).and_then(|ctx| softbuffer::Surface::new(&ctx, window.clone()));
+        match surface {
+            Ok(surface) => {
+                let size = window.inner_size();
+                self.view = Some(View { window, surface });
+                self.resize(size.width, size.height);
+            }
+            Err(e) => {
+                self.error = Some(format!("Zeichenfläche lässt sich nicht anlegen: {e}"));
+                el.exit();
+            }
+        }
+    }
+
+    fn user_event(&mut self, _el: &ActiveEventLoop, _wake: ()) {
+        guarded(&mut self.app, App::poll_lsp);
+        guarded(&mut self.app, |a| a.tick(Instant::now()));
+        guarded(&mut self.app, App::after_event);
+        self.redraw();
+    }
+
+    fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, ev: WindowEvent) {
+        match ev {
+            WindowEvent::CloseRequested => {
+                // Like Ctrl+Shift+Q: saves; if that fails the window stays with the message.
+                guarded(&mut self.app, App::request_quit);
+                if self.app.should_exit() {
+                    el.exit();
+                } else {
+                    self.redraw();
+                }
+            }
+            WindowEvent::Resized(size) => self.resize(size.width, size.height),
+            WindowEvent::Focused(false) => self.send(Event::FocusLost),
+            WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
+            WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
+                let text = event.text.as_deref();
+                if let Some(k) = keys::key_event(&event.logical_key, event.location, event.state, self.mods, text) {
+                    self.send(Event::Key(k));
+                }
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                let cell = self.cell_at(position);
+                if cell != self.pointer {
+                    self.pointer = cell;
+                    if self.held.is_some() {
+                        self.send(Event::Mouse(keys::mouse_move(self.held, cell.0, cell.1, self.mods)));
+                    }
+                }
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                self.held = (state == ElementState::Pressed).then_some(button);
+                let (c, r) = self.pointer;
+                if let Some(m) = keys::mouse_button(button, state, c, r, self.mods) {
+                    self.send(Event::Mouse(m));
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let lines = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y.round() as i32,
+                    MouseScrollDelta::PixelDelta(p) => (p.y / self.painter.cell_h as f64).round() as i32,
+                };
+                let (c, r) = self.pointer;
+                for m in keys::wheel(lines, c, r, self.mods) {
+                    self.send(Event::Mouse(m));
+                }
+            }
+            WindowEvent::RedrawRequested => self.paint(),
+            _ => {}
+        }
+        if self.app.should_exit() {
+            el.exit();
+        }
+    }
+
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        if self.stop.load(Ordering::Relaxed) {
+            self.app.force_quit();
+        }
+        if self.app.should_exit() {
+            return el.exit();
+        }
+        el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + TICK));
+    }
+
+    fn new_events(&mut self, _el: &ActiveEventLoop, cause: winit::event::StartCause) {
+        if matches!(cause, winit::event::StartCause::ResumeTimeReached { .. }) {
+            guarded(&mut self.app, App::poll_lsp);
+            guarded(&mut self.app, |a| a.tick(Instant::now()));
+            guarded(&mut self.app, App::after_event);
+            if self.term.backend().dirty || self.app.status().is_some() {
+                self.redraw();
+            }
+        }
+    }
+}
+
+/// Wakes the event loop from background threads (language servers, Run, search).
+fn waker(proxy: EventLoopProxy<()>) -> myde::app::Waker {
+    let proxy = Mutex::new(proxy);
+    Arc::new(move || {
+        if let Ok(p) = proxy.lock() {
+            let _ = p.send_event(());
+        }
+    })
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        print!("{HELP}");
+        return ExitCode::SUCCESS;
+    }
+    let Some(font_path) = paint::find_font() else {
+        eprintln!("myde-gui: keine Schrift gefunden (MYDE_GUI_FONT=/pfad/zu/schrift.ttf; apt: fonts-dejavu-core)");
+        return ExitCode::FAILURE;
+    };
+    let px = std::env::var("MYDE_GUI_SIZE").ok().and_then(|s| s.parse::<f32>().ok()).unwrap_or(16.0).clamp(6.0, 96.0);
+    let painter = match std::fs::read(&font_path).map_err(|e| e.to_string()).and_then(|b| Painter::new(&b, px)) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("myde-gui: {}: {e}", font_path.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    let event_loop = match EventLoop::<()>::with_user_event().build() {
+        Ok(el) => el,
+        Err(e) => {
+            eprintln!("myde-gui: keine grafische Sitzung ({e}) – im Terminal: myde");
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut app = App::new(Options {
+        files: args.iter().map(PathBuf::from).collect(),
+        state_dir: paths::state_dir(),
+        config_dir: paths::config_dir(),
+        system_clipboard: true,
+    });
+    install_panic_hook(app.crash_log.clone());
+    let wake = waker(event_loop.create_proxy());
+    app.lsp.set_waker(wake.clone());
+    app.waker = Some(wake);
+    app.graphics = false;
+    let stop = Arc::new(AtomicBool::new(false));
+    for sig in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGHUP] {
+        let _ = signal_hook::flag::register(sig, Arc::clone(&stop));
+    }
+    let term = match Terminal::new(GridBackend::new(80, 24)) {
+        Ok(t) => t,
+        Err(never) => match never {},
+    };
+    let mut gui = Gui {
+        app,
+        term,
+        painter,
+        view: None,
+        mods: ModifiersState::empty(),
+        pointer: (0, 0),
+        held: None,
+        stop,
+        error: None,
+    };
+    let result = event_loop.run_app(&mut gui);
+    // Whatever ended the loop: nothing unsaved stays behind.
+    if !gui.app.should_exit() {
+        gui.app.force_quit();
+    }
+    myde::media::cleanup();
+    if let Some(e) = gui.error {
+        eprintln!("myde-gui: {e}");
+        return ExitCode::FAILURE;
+    }
+    if let Err(e) = result {
+        eprintln!("myde-gui: {e}");
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}

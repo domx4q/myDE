@@ -77,7 +77,8 @@ impl Drop for TerminalGuard {
     }
 }
 
-fn install_panic_hook(log: PathBuf) {
+/// Writes panics with a backtrace to `log` (crash.log); also used by `myde-gui`.
+pub fn install_panic_hook(log: PathBuf) {
     panic::set_hook(Box::new(move |info| {
         let bt = std::backtrace::Backtrace::force_capture();
         if let Some(dir) = log.parent() {
@@ -90,7 +91,7 @@ fn install_panic_hook(log: PathBuf) {
 }
 
 /// Runs `f`; a panic becomes a status message instead of a crash (state stays intact).
-fn guarded(app: &mut App, f: impl FnOnce(&mut App)) {
+pub fn guarded(app: &mut App, f: impl FnOnce(&mut App)) {
     if panic::catch_unwind(AssertUnwindSafe(|| f(app))).is_err() {
         let log = app.crash_log.display().to_string();
         app.set_error(format!("Interner Fehler – Zustand erhalten, Details in {log}"));
