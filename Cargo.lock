@@ -1189,6 +1189,7 @@ dependencies = [
  "fontdue",
  "myde",
  "myde-core",
+ "myde-tui",
  "ratatui",
  "signal-hook 0.4.5",
  "softbuffer",
