@@ -23,10 +23,20 @@ pub fn render_tabs(
 ) -> Vec<(u16, u16, usize)> {
     let base = Style::default().bg(theme.tab_bg).fg(theme.tab_fg);
     buf.set_style(area, base);
+    let label = |t: &TabInfo| format!(" {}{} ", if t.dirty { "*" } else { "" }, t.title);
+    // Many tabs: start late enough that the active one is fully visible.
+    let width = |t: &TabInfo| label(t).chars().count() + 1;
+    let mut first = 0;
+    while first < active
+        && active < tabs.len()
+        && tabs[first..=active].iter().map(width).sum::<usize>() > area.width as usize
+    {
+        first += 1;
+    }
     let mut x = area.x;
     let mut hits = Vec::new();
-    for (i, t) in tabs.iter().enumerate() {
-        let label = format!(" {}{} ", if t.dirty { "*" } else { "" }, t.title);
+    for (i, t) in tabs.iter().enumerate().skip(first) {
+        let label = label(t);
         let w = (label.chars().count() as u16).min(area.right().saturating_sub(x));
         if w == 0 {
             break;
@@ -113,6 +123,19 @@ mod tests {
         let hits = render_tabs(&mut buf, area, &tabs, 0, &Theme::darcula());
         assert!(buffer_lines(&buf)[0].starts_with(" a.c │ *b.c "));
         assert_eq!(hits, vec![(0, 5, 0), (6, 12, 1)]);
+    }
+
+    #[test]
+    fn the_active_tab_stays_visible_with_many_tabs() {
+        let area = Rect::new(0, 0, 40, 1);
+        let mut buf = Buffer::empty(area);
+        let tabs: Vec<TabInfo> =
+            (0..10).map(|i| TabInfo { title: format!("datei_{i}.c"), dirty: i == 9, color: None }).collect();
+        let hits = render_tabs(&mut buf, area, &tabs, 9, &Theme::darcula());
+        assert!(hits.iter().any(|h| h.2 == 9));
+        assert!(buffer_lines(&buf)[0].contains("*datei_9.c"));
+        let hits = render_tabs(&mut buf, area, &tabs, 0, &Theme::darcula());
+        assert_eq!(hits[0].2, 0);
     }
 
     #[test]

@@ -67,6 +67,30 @@ impl TextField {
         changed || !line.is_empty()
     }
 
+    /// What a field `room` cells wide shows: the text from char `skip` on (scrolled so the cursor
+    /// stays visible) and the cursor's cell offset. Widths count cells (CJK = 2).
+    pub fn view(&self, room: usize) -> (String, usize, usize) {
+        use unicode_width::UnicodeWidthChar;
+        let w = |c: char| c.width().unwrap_or(0);
+        let chars: Vec<char> = self.text.chars().collect();
+        let cursor = self.cursor.min(chars.len());
+        let mut skip = 0;
+        // Leave one cell for the cursor behind the last char.
+        while skip < cursor && chars[skip..cursor].iter().map(|&c| w(c)).sum::<usize>() + 1 > room {
+            skip += 1;
+        }
+        let mut shown = String::new();
+        let mut used = 0;
+        for &c in &chars[skip..] {
+            if used + w(c) > room {
+                break;
+            }
+            used += w(c);
+            shown.push(c);
+        }
+        (shown, skip, chars[skip..cursor].iter().map(|&c| w(c)).sum())
+    }
+
     /// Applies a key; returns true when the text changed.
     pub fn apply(&mut self, k: FieldKey) -> bool {
         if std::mem::take(&mut self.selected) {
@@ -155,6 +179,18 @@ mod tests {
         f.paste(&"ä".repeat(2_000_000));
         assert!(t.elapsed().as_millis() < 500);
         assert_eq!((f.text.chars().count(), f.cursor), (MAX_CHARS, MAX_CHARS));
+    }
+
+    #[test]
+    fn view_scrolls_to_the_cursor_and_counts_cells() {
+        let f = TextField::new("abcdefghij");
+        assert_eq!(f.view(5), ("ghij".to_string(), 6, 4));
+        let mut f = TextField::new("abcdefghij");
+        f.apply(FieldKey::Home);
+        assert_eq!(f.view(5), ("abcde".to_string(), 0, 0));
+        let f = TextField::new("日本語");
+        assert_eq!(f.view(10), ("日本語".to_string(), 0, 6));
+        assert_eq!(f.view(4).2, 2);
     }
 
     #[test]
