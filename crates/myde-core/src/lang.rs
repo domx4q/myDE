@@ -29,6 +29,8 @@ pub struct Rules {
     pub bang_macros: bool,
     /// The line comment needs a word boundary before it (Shell: `a#b`, `$#` are no comments).
     pub comment_after_space: bool,
+    /// `$name`, `${…}`, `$(…)`, `$@` … are variables (Shell, Makefile).
+    pub dollar_vars: bool,
 }
 
 const C_RULES: Rules = Rules {
@@ -43,6 +45,7 @@ const C_RULES: Rules = Rules {
     at_annotations: false,
     bang_macros: false,
     comment_after_space: false,
+    dollar_vars: false,
 };
 
 /// Lexers with their own reading; `Code` uses `Rules`.
@@ -385,7 +388,7 @@ static SHELL_DEF: LangDef = LangDef {
     types: &[],
     definitions: &["function"],
     syntax: Syntax::Code,
-    rules: Rules { preproc: false, multiline_double: true, comment_after_space: true, ..C_RULES },
+    rules: Rules { preproc: false, multiline_double: true, comment_after_space: true, dollar_vars: true, ..C_RULES },
     indent_after_colon: false,
 };
 
@@ -785,7 +788,7 @@ static MAKE_DEF: LangDef = LangDef {
     types: &[],
     definitions: &[],
     syntax: Syntax::Make,
-    rules: Rules { preproc: false, single_quote: false, ..C_RULES },
+    rules: Rules { preproc: false, single_quote: false, dollar_vars: true, ..C_RULES },
     indent_after_colon: false,
 };
 
