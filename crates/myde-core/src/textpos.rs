@@ -20,6 +20,60 @@ pub fn from_lsp(rope: &Rope, (line, ch): LspPos) -> usize {
     (line_start(rope, line) + ch as usize).min(line_end(rope, line))
 }
 
+/// How a language server counts characters in a line (`positionEncoding`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Enc {
+    Utf8,
+    /// The LSP default: what a server uses when it says nothing.
+    Utf16,
+    /// Chars, as myDE counts them.
+    #[default]
+    Utf32,
+}
+
+impl Enc {
+    /// From the server's `capabilities.positionEncoding` (absent: UTF-16).
+    pub fn from_name(name: Option<&str>) -> Enc {
+        match name {
+            Some("utf-8") => Enc::Utf8,
+            Some("utf-32") => Enc::Utf32,
+            _ => Enc::Utf16,
+        }
+    }
+
+    fn width(self, c: char) -> usize {
+        match self {
+            Enc::Utf8 => c.len_utf8(),
+            Enc::Utf16 => c.len_utf16(),
+            Enc::Utf32 => 1,
+        }
+    }
+}
+
+/// Like `to_lsp`, counted in `enc`.
+pub fn to_lsp_in(rope: &Rope, pos: usize, enc: Enc) -> LspPos {
+    let pos = pos.min(rope.len_chars());
+    let line = rope.char_to_line(pos);
+    let start = line_start(rope, line);
+    let units: usize = rope.slice(start..pos).chars().map(|c| enc.width(c)).sum();
+    (line as u32, units as u32)
+}
+
+/// Like `from_lsp`, counted in `enc`; an offset inside a character means that character.
+pub fn from_lsp_in(rope: &Rope, (line, units): LspPos, enc: Enc) -> usize {
+    let line = (line as usize).min(last_line(rope));
+    let (start, end) = (line_start(rope, line), line_end(rope, line));
+    let mut seen = 0usize;
+    for (k, c) in rope.slice(start..end).chars().enumerate() {
+        let w = enc.width(c);
+        if seen + w > units as usize {
+            return start + k;
+        }
+        seen += w;
+    }
+    end
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CompletionItem {
     pub label: String,
@@ -96,11 +150,16 @@ pub fn strip_snippet(s: &str) -> (String, usize) {
 
 /// LSP text edits (all relative to the same document state) → sorted, non-overlapping changes.
 pub fn edits_to_changes(rope: &Rope, edits: &[(LspRange, String)]) -> Vec<Change> {
+    edits_to_changes_in(rope, edits, Enc::Utf32)
+}
+
+/// Like `edits_to_changes`, positions counted in `enc`.
+pub fn edits_to_changes_in(rope: &Rope, edits: &[(LspRange, String)], enc: Enc) -> Vec<Change> {
     let mut v: Vec<Change> = edits
         .iter()
         .map(|(r, t)| {
-            let from = from_lsp(rope, r.0);
-            Change { from, to: from_lsp(rope, r.1).max(from), text: t.clone() }
+            let from = from_lsp_in(rope, r.0, enc);
+            Change { from, to: from_lsp_in(rope, r.1, enc).max(from), text: t.clone() }
         })
         .collect();
     v.sort_by_key(|c| (c.from, c.to));
@@ -123,4 +182,40 @@ pub struct Signature {
     pub label: String,
     /// Char range of the active parameter inside `label`.
     pub active: Option<(usize, usize)>,
+}
+
+#[cfg(test)]
+mod enc_tests {
+    use super::*;
+
+    #[test]
+    fn positions_in_every_encoding() {
+        // a ä 😀 b: 1 + 1 + 1 chars; UTF-16 counts the emoji twice, UTF-8 ä twice and 😀 four times.
+        let rope = Rope::from_str("x\naä😀b");
+        let b = 2 + 3; // char index of b
+        assert_eq!(to_lsp_in(&rope, b, Enc::Utf32), (1, 3));
+        assert_eq!(to_lsp_in(&rope, b, Enc::Utf16), (1, 4));
+        assert_eq!(to_lsp_in(&rope, b, Enc::Utf8), (1, 7));
+        for enc in [Enc::Utf8, Enc::Utf16, Enc::Utf32] {
+            assert_eq!(from_lsp_in(&rope, to_lsp_in(&rope, b, enc), enc), b, "{enc:?}");
+        }
+        // Past the end of the line, and inside the emoji (UTF-16 offset 3): clamped, never panics.
+        assert_eq!(from_lsp_in(&rope, (1, 99), Enc::Utf16), rope.len_chars());
+        assert_eq!(from_lsp_in(&rope, (1, 3), Enc::Utf16), 4);
+        assert_eq!(from_lsp_in(&rope, (9, 0), Enc::Utf16), 2, "line past the end: last line");
+    }
+
+    #[test]
+    fn encoding_names_from_the_server() {
+        assert_eq!(Enc::from_name(Some("utf-8")), Enc::Utf8);
+        assert_eq!(Enc::from_name(Some("utf-32")), Enc::Utf32);
+        assert_eq!(Enc::from_name(None), Enc::Utf16, "LSP default");
+    }
+
+    #[test]
+    fn edits_in_utf16() {
+        let rope = Rope::from_str("😀ab");
+        let ch = edits_to_changes_in(&rope, &[(((0, 2), (0, 3)), "X".into())], Enc::Utf16);
+        assert_eq!((ch[0].from, ch[0].to), (1, 2));
+    }
 }
