@@ -149,6 +149,9 @@ impl App {
 
     fn replace_current(&mut self) {
         let Overlay::Find(fs) = &self.overlay else { return };
+        if fs.replace.is_none() {
+            return;
+        }
         let Ok(Some(re)) = fs.opts.compile() else { return };
         let repl = fs.replace.as_ref().map(|r| r.text.clone()).unwrap_or_default();
         let regex = fs.opts.regex;
@@ -163,7 +166,11 @@ impl App {
     }
 
     fn replace_all(&mut self) {
+        // Ctrl+F without a replace field: nothing to replace with (never "replace with nothing").
         let Overlay::Find(fs) = &self.overlay else { return };
+        if fs.replace.is_none() {
+            return;
+        }
         let Ok(Some(re)) = fs.opts.compile() else { return };
         let repl = fs.replace.as_ref().map(|r| r.text.clone()).unwrap_or_default();
         let regex = fs.opts.regex;
@@ -174,7 +181,6 @@ impl App {
     }
 
     pub(crate) fn find_key(&mut self, k: &KeyEvent) -> bool {
-        let alt = k.modifiers.contains(KeyModifiers::ALT);
         let shift = k.modifiers.contains(KeyModifiers::SHIFT);
         let Overlay::Find(fs) = &mut self.overlay else { return false };
         match k.code {
@@ -196,7 +202,8 @@ impl App {
                 }
                 return true;
             }
-            KeyCode::Char(c) if alt => {
+            // Exactly Alt: Alt+Shift+letter is a fallback shortcut in legacy terminals (Spec 7.11).
+            KeyCode::Char(c) if k.modifiers == KeyModifiers::ALT => {
                 match c.to_ascii_lowercase() {
                     'c' => fs.opts.case_sensitive = !fs.opts.case_sensitive,
                     'o' | 'w' => fs.opts.whole_words = !fs.opts.whole_words,

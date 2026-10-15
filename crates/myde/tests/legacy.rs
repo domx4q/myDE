@@ -123,3 +123,38 @@ fn readme_lists_every_replacement() {
     table.sort();
     assert_eq!(table, bound, "README table = fallback keys");
 }
+
+#[test]
+fn alt_shift_letters_in_the_find_bar_never_replace() {
+    let (_, mut a) = legacy_app("findbar");
+    key(&mut a, KeyCode::Char('f'), M::CONTROL);
+    for c in "int".chars() {
+        key(&mut a, KeyCode::Char(c), M::NONE);
+    }
+    alt_shift(&mut a, 'a');
+    assert_eq!(text(&a), "int x;\n", "Alt+Shift+A is Find Action, not Replace All");
+    assert!(matches!(a.overlay, Overlay::Goto(_)), "Goto Action opened");
+}
+
+#[test]
+fn replace_keys_do_nothing_without_a_replace_field() {
+    let (_, mut a) = legacy_app("noreplace");
+    key(&mut a, KeyCode::Char('f'), M::CONTROL);
+    for c in "int".chars() {
+        key(&mut a, KeyCode::Char(c), M::NONE);
+    }
+    key(&mut a, KeyCode::Char('a'), M::ALT);
+    key(&mut a, KeyCode::Char('p'), M::ALT);
+    assert_eq!(text(&a), "int x;\n", "Ctrl+F has no replace text: nothing is replaced");
+}
+
+#[test]
+fn external_change_dialog_ignores_alt_letters() {
+    let (d, mut a) = legacy_app("extchange");
+    key(&mut a, KeyCode::Char('y'), M::NONE);
+    fs::write(d.join("main.c"), "fremd\n").unwrap();
+    a.overlay = Overlay::ExternalChange(a.active);
+    alt_shift(&mut a, 'r');
+    assert_eq!(text(&a), "yint x;\n", "Alt+Shift+R must not reload and drop the edit");
+    assert!(matches!(a.overlay, Overlay::ExternalChange(_)), "the question stays open");
+}
