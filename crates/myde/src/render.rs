@@ -34,6 +34,7 @@ impl App {
         focused: bool,
     ) -> (Option<(u16, u16)>, Option<StatusPos>, u16) {
         let active = i == self.active;
+        let exec = self.docs.get(i).and_then(|d| self.exec_line_in(&d.doc.path));
         let Some(dv) = self.docs.get_mut(i) else { return (None, None, 0) };
         #[cfg(not(feature = "notes"))]
         let _ = focused;
@@ -64,7 +65,8 @@ impl App {
         };
         let diags: Vec<(usize, usize, u8)> = dv.diags.iter().map(|d| (d.from, d.to, d.severity)).collect();
         let sem = std::mem::take(&mut dv.sem);
-        let deco = editor::Deco { matches, current, brace, diags: &diags, sem: &sem };
+        let marks = dv.doc.mark_lines();
+        let deco = editor::Deco { matches, current, brace, diags: &diags, sem: &sem, marks: &marks, exec };
         let gutter = editor::gutter_width(dv.doc.rope());
         let cursor =
             editor::render_editor(buf, body, &dv.doc, &mut dv.view, &mut dv.hl, &deco, &self.theme, &self.settings);
@@ -141,14 +143,17 @@ impl App {
             let avail = main.height.saturating_sub(1);
             let slot_h = (avail / 3).max(6).min(avail.saturating_sub(2 + find_h));
             self.layout.console_size = Some((slot_h.saturating_sub(1).max(1), main.width.max(1)));
-            let bottom = self.problems.is_some() || self.term.open || self.run.open;
+            let bottom = self.problems.is_some() || self.term.open || self.run.open || self.debug.open;
             let panel_h = if bottom && avail >= 8 && main.width > 0 { slot_h } else { 0 };
-            let bottom_focused =
-                self.term.focused || self.run.focused || self.problems.as_ref().is_some_and(|p| p.focused);
+            let bottom_focused = self.term.focused
+                || self.run.focused
+                || self.debug.focused
+                || self.problems.as_ref().is_some_and(|p| p.focused);
             if panel_h == 0 && bottom_focused {
                 // Hidden for lack of room: it must not swallow keys unseen.
                 self.term.focused = false;
                 self.run.focused = false;
+                self.debug.focused = false;
                 if let Some(p) = &mut self.problems {
                     p.focused = false;
                 }
@@ -418,6 +423,10 @@ impl App {
                     cursor = if self.run.phase == crate::run::Phase::Running { at } else { None };
                 }
             }
+            #[cfg(feature = "debugger")]
+            if self.debug.open && !self.run.open && !self.term.open && panel_h > 0 && self.problems.is_none() {
+                cursor = self.draw_debug(buf, panel).or(cursor);
+            }
 
             let (message, error) = match (&self.status, &diag, &self.hint) {
                 (Some((m, e)), _, _) => (Some(m.as_str()), *e),
@@ -438,6 +447,17 @@ impl App {
             chrome::render_status(buf, status, &info, &self.theme);
 
             match &self.overlay {
+                #[cfg(feature = "debugger")]
+                Overlay::Evaluate(field) => {
+                    cursor = Some(overlays::render_prompt(
+                        buf,
+                        area,
+                        "Ausdruck auswerten",
+                        " Ausdruck: ",
+                        field,
+                        &self.theme,
+                    ));
+                }
                 Overlay::GotoLine(field) => {
                     cursor = Some(overlays::render_prompt(
                         buf,

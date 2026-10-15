@@ -32,6 +32,8 @@ pub struct Theme {
     pub dialog_border: Color,
     pub diff_insert: Color,
     pub diff_delete: Color,
+    /// Background of the line where the debugger stopped.
+    pub exec_line: Color,
 }
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color {
@@ -68,6 +70,7 @@ impl Theme {
             dialog_border: rgb(97, 97, 97),
             diff_insert: rgb(41, 68, 54),
             diff_delete: rgb(92, 61, 61),
+            exec_line: rgb(45, 96, 153),
         }
     }
 

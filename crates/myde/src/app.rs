@@ -126,6 +126,8 @@ pub struct App {
     pub term: crate::terminal::TermState,
     /// Run window (Alt+4), build and program.
     pub run: crate::run::RunState,
+    /// Breakpoints, debug session and Debug window (Alt+5).
+    pub debug: crate::debug::DebugState,
     pub(crate) file_undo: Vec<crate::fileops::FileUndo>,
     /// Tree clipboard: path and whether it was cut.
     pub(crate) tree_clip: Option<(PathBuf, bool)>,
@@ -253,6 +255,7 @@ impl App {
             image_shown: None,
             term: Default::default(),
             run: Default::default(),
+            debug: Default::default(),
             file_undo: Vec::new(),
             tree_clip: None,
             trash: myde_core::fileops::Trash::new(opts.state_dir.join("trash"), myde_core::fileops::TRASH_MAX),
@@ -316,6 +319,7 @@ impl App {
                     self.set_status(format!("{}: {r}", path.display()));
                 }
                 self.docs.push(DocView::new(doc));
+                self.restore_breakpoints(self.docs.len() - 1);
                 self.lsp.ensure_started(&self.docs);
                 self.activate(self.docs.len() - 1);
             }
@@ -331,6 +335,7 @@ impl App {
         match fileio::load(path) {
             Ok(l) => {
                 self.docs.push(DocView::new(Document::from_loaded(path.to_path_buf(), l)));
+                self.restore_breakpoints(self.docs.len() - 1);
                 self.lsp.ensure_started(&self.docs);
                 Some(self.docs.len() - 1)
             }
@@ -355,6 +360,7 @@ impl App {
         // A file shown in the editor takes the keys back from the terminal, the Run window and the notes.
         self.term.focused = false;
         self.run.focused = false;
+        self.debug.focused = false;
         self.notes.focused = false;
         if self.docs[i].side {
             self.side.hidden = false;
@@ -373,6 +379,7 @@ impl App {
             return;
         }
         let dv = self.docs.remove(self.active);
+        self.remember_breakpoints(&dv);
         self.mru.retain(|p| *p != dv.doc.path);
         if let Some(j) = dv.journal {
             let _ = j.discard();
