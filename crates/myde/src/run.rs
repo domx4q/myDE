@@ -194,7 +194,7 @@ impl App {
 
     /// Target planned again for the file it came from (Ctrl+F5, Shift+F10 without `main()`):
     /// includes, flags and the build kind may have changed since.
-    fn replan_last(&mut self) -> Option<Target> {
+    pub(crate) fn replan_last(&mut self) -> Option<Target> {
         let file = self.run.target.as_ref()?.file.clone();
         self.plan_for(&file)
     }

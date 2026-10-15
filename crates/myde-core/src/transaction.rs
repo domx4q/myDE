@@ -36,6 +36,11 @@ impl Transaction {
         &self.changes
     }
 
+    /// The text each change removes, in the order of `changes`.
+    pub fn removed(&self) -> &[String] {
+        &self.removed
+    }
+
     pub fn is_empty(&self) -> bool {
         self.changes.is_empty()
     }

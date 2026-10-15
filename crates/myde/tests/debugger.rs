@@ -213,3 +213,101 @@ fn stepping_into_a_function_shows_its_arguments() {
     assert_eq!(names, vec![("Arguments", ""), ("a", "40"), ("b", "2")]);
     assert_eq!(a.debug.frames.len(), 2, "add, called from main");
 }
+
+#[test]
+fn the_debug_window_lets_global_keys_through_and_keeps_typing_out_of_the_file() {
+    let d = tmp("keys");
+    let mut a = app(&d, "main.c", PROG);
+    key(&mut a, KeyCode::Char('5'), M::ALT);
+    assert!(a.debug_focused());
+    key(&mut a, KeyCode::Char('x'), M::NONE);
+    a.handle_event(Event::Paste("PASTED".into()));
+    a.after_event();
+    assert_eq!(a.active_doc().unwrap().doc.rope().to_string(), PROG, "nothing typed or pasted into the file");
+    // A change made in the editor, then Ctrl+S from the Debug window saves it.
+    key(&mut a, KeyCode::Esc, M::NONE);
+    key(&mut a, KeyCode::Char('y'), M::NONE);
+    key(&mut a, KeyCode::Char('5'), M::ALT);
+    key(&mut a, KeyCode::Char('s'), M::CONTROL);
+    assert!(!a.active_doc().unwrap().doc.is_dirty(), "Ctrl+S reached myDE");
+    key(&mut a, KeyCode::Esc, M::SHIFT);
+    assert!(!a.debug.open, "Shift+Esc hides the window");
+}
+
+const TWO_FILES_MAIN: &str =
+    "#include \"liste.h\"\nint main(void) {\n    int r = doppelt(21);\n    return r == 42 ? 0 : 1;\n}\n";
+const TWO_FILES_LISTE: &str = "#include \"liste.h\"\nint doppelt(int x) {\n    int y = 2 * x;\n    return y;\n}\n";
+
+#[test]
+fn shift_f9_in_a_file_without_main_debugs_the_last_program() {
+    if myde::debug::gdb_check().is_err() {
+        return;
+    }
+    let d = tmp("helper");
+    fs::write(d.join("liste.h"), "int doppelt(int x);\n").unwrap();
+    fs::write(d.join("liste.c"), TWO_FILES_LISTE).unwrap();
+    let mut a = app(&d, "main.c", TWO_FILES_MAIN);
+    key(&mut a, KeyCode::F(10), M::SHIFT);
+    // No compile_flags.txt, thanks.
+    key(&mut a, KeyCode::Esc, M::NONE);
+    until(&mut a, "first run", |a| a.status().is_some_and(|s| s.contains("Code 0") || s.contains("beendet")));
+    a.open(&d.join("liste.c"));
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::F(8), M::CONTROL);
+    key(&mut a, KeyCode::F(9), M::SHIFT);
+    let liste = d.join("liste.c");
+    until(&mut a, "stop in liste.c", |a| a.exec_line(&liste) == Some(2));
+    key(&mut a, KeyCode::F(2), M::CONTROL);
+    until(&mut a, "end", |a| !a.debug_active());
+}
+
+#[test]
+fn a_stop_in_a_symlinked_project_uses_the_open_tab() {
+    if myde::debug::gdb_check().is_err() {
+        return;
+    }
+    let d = tmp("symlink");
+    let real = d.join("real");
+    fs::create_dir_all(&real).unwrap();
+    std::os::unix::fs::symlink(&real, d.join("link")).unwrap();
+    let mut a = app(&d.join("link"), "main.c", PROG);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::F(8), M::CONTROL);
+    key(&mut a, KeyCode::F(9), M::SHIFT);
+    until(&mut a, "stop", |a| a.debug.phase == myde::debug::Phase::Stopped && !a.debug.frames.is_empty());
+    assert_eq!(a.docs.len(), 1, "no second tab for the same file");
+    let shown = a.docs[0].doc.path.clone();
+    assert_eq!(a.exec_line(&shown), Some(2));
+    key(&mut a, KeyCode::F(2), M::CONTROL);
+    until(&mut a, "end", |a| !a.debug_active());
+}
+
+#[test]
+fn a_step_into_waiting_for_input_gives_the_console_the_keys() {
+    if myde::debug::gdb_check().is_err() {
+        return;
+    }
+    let d = tmp("waitstep");
+    let mut a = app(&d, "main.c", INPUT_PROG);
+    // Breakpoint on the scanf line (index 8).
+    for _ in 0..8 {
+        key(&mut a, KeyCode::Down, M::NONE);
+    }
+    key(&mut a, KeyCode::F(8), M::CONTROL);
+    key(&mut a, KeyCode::F(9), M::SHIFT);
+    until(&mut a, "stop before scanf", |a| a.debug.phase == myde::debug::Phase::Stopped);
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(!a.debug_focused());
+    key(&mut a, KeyCode::F(8), M::NONE);
+    until(&mut a, "console gets the keys", |a| a.debug_focused() && a.debug.view == myde::debug::View::Console);
+    for c in "7".chars() {
+        key(&mut a, KeyCode::Char(c), M::NONE);
+    }
+    key(&mut a, KeyCode::Enter, M::NONE);
+    until(&mut a, "stop after scanf", |a| a.debug.phase == myde::debug::Phase::Stopped);
+    assert_eq!(a.active_doc().unwrap().doc.rope().to_string(), INPUT_PROG, "the digits went to the program");
+    key(&mut a, KeyCode::F(2), M::CONTROL);
+    until(&mut a, "end", |a| !a.debug_active());
+}
