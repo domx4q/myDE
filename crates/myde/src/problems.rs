@@ -30,6 +30,8 @@ impl App {
                 self.term.focused = false;
                 self.run.open = false;
                 self.run.focused = false;
+                self.debug.open = false;
+                self.debug.focused = false;
                 Some(ProblemsState { selected: 0, focused: true })
             }
         };
@@ -54,6 +56,11 @@ impl App {
         if self.run.open {
             self.run.open = false;
             self.run.focused = false;
+            return true;
+        }
+        if self.debug.open {
+            self.debug.open = false;
+            self.debug.focused = false;
             return true;
         }
         if self.term.open {

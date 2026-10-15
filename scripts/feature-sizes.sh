@@ -6,12 +6,13 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 target=x86_64-unknown-linux-musl
 dir=target/feature-sizes
-all=(lsp format templates run terminal find-in-path notes media)
+all=(lsp format templates run terminal find-in-path notes media debugger)
 langs=(lang-cpp lang-rust lang-python lang-shell lang-go lang-js lang-java lang-data)
 # Features that need another one (Cargo would add it back).
 needs_of() {
     case $1 in
     media) echo notes ;;
+    debugger) echo run ;;
     *) echo "" ;;
     esac
 }

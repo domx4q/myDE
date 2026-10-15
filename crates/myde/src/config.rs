@@ -35,6 +35,7 @@ pub struct FeaturesConfig {
     pub media: bool,
     #[serde(alias = "embedded-notes")]
     pub embedded_notes: bool,
+    pub debugger: bool,
 }
 
 /// Keys in `[features]` that name no feature (a typo would otherwise keep a function on).
@@ -59,6 +60,7 @@ impl Default for FeaturesConfig {
             notes: true,
             media: true,
             embedded_notes: true,
+            debugger: true,
         }
     }
 }

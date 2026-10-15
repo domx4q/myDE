@@ -19,7 +19,7 @@ libc.workspace = true
 # src/features.rs must match. Presets: `klausur` (exam archive), `alltag` (everyday, default).
 [features]
 default = ["alltag"]
-klausur = ["lsp", "format", "templates", "run", "terminal", "find-in-path", "notes", "media"]
+klausur = ["lsp", "format", "templates", "run", "terminal", "find-in-path", "notes", "media", "debugger"]
 alltag = ["klausur", "lang-cpp", "lang-rust", "lang-python", "lang-shell", "lang-go", "lang-js", "lang-java", "lang-data"]
 # Language server: completion, go-to, usages, rename, diagnostics.
 lsp = ["dep:myde-lsp"]
@@ -31,6 +31,8 @@ templates = []
 run = ["dep:myde-term"]
 # Terminal window (Alt+F12).
 terminal = ["dep:myde-term"]
+# Debugger: breakpoints, gdb over DAP, Debug window (Spec 11.4).
+debugger = ["run", "dep:myde-lsp"]
 # Find/Replace in Path.
 find-in-path = []
 # Notes tree and panel, Markdown reading view.
