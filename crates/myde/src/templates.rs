@@ -6,7 +6,7 @@ use crate::completion::CompletionState;
 use myde_core::template::{self, Session};
 use myde_core::text::{indent_of, is_word_char, line_string};
 use myde_core::textpos::CompletionItem;
-use myde_core::{Change, Edit, Lang, Selections, Transaction};
+use myde_core::{Change, Edit, Selections, Transaction};
 use myde_tui::popups::TEMPLATE_KIND;
 use serde::Deserialize;
 use std::path::Path;
@@ -19,6 +19,13 @@ pub struct Template {
     #[serde(default)]
     pub description: String,
     pub text: String,
+    /// Language id the template belongs to (`c`, `rust`, `python` …; Spec 11.2).
+    #[serde(default = "c_lang")]
+    pub lang: String,
+}
+
+fn c_lang() -> String {
+    "c".into()
 }
 
 #[derive(Deserialize)]
@@ -63,7 +70,7 @@ impl Templates {
                 errors.push(format!("{}: {e}", tpl.abbr));
                 continue;
             }
-            self.list.retain(|t| t.abbr != tpl.abbr);
+            self.list.retain(|t| t.abbr != tpl.abbr || t.lang != tpl.lang);
             self.list.push(tpl);
         }
         self.list.sort_by(|a, b| a.abbr.cmp(&b.abbr));
@@ -77,6 +84,16 @@ impl Templates {
     pub fn all(&self) -> &[Template] {
         &self.list
     }
+
+    /// The template `abbr` for language `lang` (its id).
+    pub fn get_in(&self, lang: &str, abbr: &str) -> Option<&Template> {
+        self.list.iter().find(|t| t.abbr == abbr && t.lang == lang)
+    }
+
+    /// Templates of language `lang`.
+    pub fn all_in<'a>(&'a self, lang: &'a str) -> impl Iterator<Item = &'a Template> {
+        self.list.iter().filter(move |t| t.lang == lang)
+    }
 }
 
 impl App {
@@ -87,7 +104,7 @@ impl App {
             let dv = self.active_doc()?;
             let rope = dv.doc.rope();
             let p = dv.doc.sels().primary();
-            if dv.doc.lang != Lang::C || !p.is_empty() {
+            if self.templates.all_in(dv.doc.lang.id).next().is_none() || !p.is_empty() {
                 return None;
             }
             if line_string(rope, rope.char_to_line(p.head)).trim_start().starts_with("#include") {
@@ -111,7 +128,8 @@ impl App {
             return false; // Tab moves between fields; no nested templates
         }
         let Some((start, word)) = self.template_prefix() else { return false };
-        if self.templates.get(&word).is_none() {
+        let lang = self.docs[self.active].doc.lang.id;
+        if self.templates.get_in(lang, &word).is_none() {
             return false;
         }
         self.completion = None;
@@ -121,7 +139,8 @@ impl App {
     /// Replaces `start..caret` with template `abbr` (one undo step) and starts its field session.
     pub fn expand_template(&mut self, abbr: &str, start: usize) -> bool {
         let i = self.active;
-        let Some(tpl) = self.templates.get(abbr) else { return false };
+        let lang = self.docs.get(i).map_or("c", |d| d.doc.lang.id);
+        let Some(tpl) = self.templates.get_in(lang, abbr) else { return false };
         let Some(dv) = self.docs.get(i) else { return false };
         let rope = dv.doc.rope();
         let head = dv.doc.sels().primary().head;
@@ -154,9 +173,9 @@ impl App {
         if self.in_template() || self.template_prefix().is_none() {
             return Vec::new();
         }
+        let lang = self.docs[self.active].doc.lang.id;
         self.templates
-            .all()
-            .iter()
+            .all_in(lang)
             .map(|t| CompletionItem {
                 label: t.abbr.clone(),
                 detail: t.description.clone(),
@@ -174,7 +193,10 @@ impl App {
     /// `InsertLiveTemplate` (Ctrl+J): popup with the templates matching the word before the caret.
     pub fn show_templates(&mut self) {
         let Some((start, _)) = self.template_prefix() else {
-            self.set_status("Vorlagen gibt es nur in C-Code (nicht in Kommentaren und Strings)");
+            let name = self.active_doc().map_or("dieser Datei", |d| d.doc.lang.name);
+            self.set_status(format!(
+                "Keine Vorlagen für {name} hier (nicht in Kommentaren und Strings; eigene: templates.toml mit lang)"
+            ));
             return;
         };
         let items = self.template_items();
