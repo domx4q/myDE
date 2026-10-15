@@ -1,0 +1,207 @@
+//! M6b1: languages besides C in the app (Spec 11.2). Each test needs its language built in.
+
+#![allow(dead_code)]
+
+use myde::app::{App, Options};
+use myde::goto::GotoTab;
+use myde::overlay::Overlay;
+use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers as M};
+use std::fs;
+use std::path::PathBuf;
+
+fn tmp(name: &str) -> PathBuf {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let d = std::env::temp_dir().join(format!("myde-lang-{name}-{}-{nanos}", std::process::id()));
+    fs::create_dir_all(d.join("config")).unwrap();
+    fs::write(d.join("config/config.toml"), "[lsp]\ncommand = []\n").unwrap();
+    d
+}
+
+fn app(d: &std::path::Path, file: &str, text: &str) -> App {
+    fs::write(d.join(file), text).unwrap();
+    App::new(Options {
+        files: vec![d.join(file)],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    })
+}
+
+fn key(a: &mut App, code: KeyCode, mods: M) {
+    a.handle_event(Event::Key(KeyEvent::new(code, mods)));
+    a.after_event();
+}
+
+fn popup_names(a: &App) -> Vec<String> {
+    let Overlay::Goto(st) = &a.overlay else { panic!("no popup: {:?}", a.status()) };
+    st.items.iter().map(|i| i.name.trim().to_string()).collect()
+}
+
+#[cfg(feature = "lang-python")]
+#[test]
+fn structure_of_a_python_file_without_a_server() {
+    let d = tmp("py-structure");
+    let mut a = app(&d, "main.py", "class A:\n    def f(self):\n        pass\n\ndef main():\n    pass\n");
+    key(&mut a, KeyCode::F(12), M::CONTROL);
+    assert_eq!(popup_names(&a), ["A", "f", "main"]);
+}
+
+#[cfg(feature = "lang-rust")]
+#[test]
+fn goto_symbol_finds_rust_functions_in_the_project() {
+    let d = tmp("rs-symbols");
+    fs::create_dir_all(d.join("src")).unwrap();
+    fs::write(d.join("Cargo.toml"), "[package]\nname = \"x\"\n").unwrap();
+    fs::write(d.join("src/util.rs"), "pub fn helper_one() {}\n").unwrap();
+    let mut a = app(&d, "src/main.rs", "fn main() {}\n");
+    a.open_goto(GotoTab::Symbols);
+    let names = popup_names(&a);
+    assert!(names.iter().any(|n| n == "helper_one"), "{names:?}");
+}
+
+// ---- Shift+F10 per language ----
+
+fn has(tool: &str) -> bool {
+    std::process::Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
+}
+
+#[cfg(feature = "run")]
+fn run_output(a: &mut App, want: &str) -> String {
+    key(a, KeyCode::F(10), M::SHIFT);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        a.tick(std::time::Instant::now());
+        a.after_event();
+        let text = a.run.console.text();
+        if text.contains(want) && a.run.phase == myde::run::Phase::Idle {
+            return text;
+        }
+        assert!(std::time::Instant::now() < end, "timeout, Run:\n{text}\nStatus: {:?}", a.status());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[cfg(all(feature = "run", feature = "lang-python"))]
+#[test]
+fn python_runs_with_python3() {
+    if !has("python3") {
+        return eprintln!("python3 fehlt – übersprungen");
+    }
+    let d = tmp("py-run");
+    let mut a = app(&d, "hallo.py", "import sys\nprint('hallo von', sys.argv[0].rsplit('/', 1)[-1])\n");
+    let out = run_output(&mut a, "hallo von hallo.py");
+    assert!(out.contains("python3"), "the command is shown: {out}");
+}
+
+#[cfg(all(feature = "run", feature = "lang-shell"))]
+#[test]
+fn shell_script_runs_with_its_shebang() {
+    let d = tmp("sh-run");
+    let mut a = app(&d, "t.sh", "#!/bin/sh\necho \"shell: $0\"\n");
+    let out = run_output(&mut a, "shell: ");
+    assert!(out.contains("$ sh "), "{out}");
+}
+
+#[cfg(all(feature = "run", feature = "lang-rust"))]
+#[test]
+fn single_rust_file_is_compiled_with_rustc() {
+    if !has("rustc") {
+        return eprintln!("rustc fehlt – übersprungen");
+    }
+    let d = tmp("rs-run");
+    let mut a = app(&d, "hello.rs", "fn main() {\n    println!(\"hi aus rust\");\n}\n");
+    run_output(&mut a, "hi aus rust");
+    assert!(d.join("build/hello").is_file());
+}
+
+#[cfg(all(feature = "run", feature = "lang-cpp"))]
+#[test]
+fn cpp_file_is_compiled_with_gpp() {
+    if !has("g++") {
+        return eprintln!("g++ fehlt – übersprungen");
+    }
+    let d = tmp("cpp-run");
+    fs::write(d.join("greet.hpp"), "void greet();\n").unwrap();
+    fs::write(
+        d.join("greet.cpp"),
+        "#include <cstdio>\n#include \"greet.hpp\"\nvoid greet() { std::puts(\"hallo c++\"); }\n",
+    )
+    .unwrap();
+    let mut a = app(&d, "main.cpp", "#include \"greet.hpp\"\nint main() { greet(); }\n");
+    let out = run_output(&mut a, "hallo c++");
+    assert!(out.contains("g++"), "{out}");
+}
+
+#[cfg(all(feature = "run", feature = "lang-data"))]
+#[test]
+fn markdown_has_nothing_to_run() {
+    let d = tmp("md-run");
+    let mut a = app(&d, "a.md", "# x\n");
+    key(&mut a, KeyCode::F(10), M::SHIFT);
+    assert!(a.status().is_some_and(|s| s.contains("Markdown")), "{:?}", a.status());
+}
+
+#[cfg(all(feature = "templates", feature = "lang-rust"))]
+#[test]
+fn own_templates_per_language() {
+    let d = tmp("tpl-lang");
+    fs::write(
+        d.join("config/templates.toml"),
+        "[[template]]\nabbr = \"pfn\"\nlang = \"rust\"\ntext = \"pub fn $NAME$() {\\n    $END$\\n}\"\n",
+    )
+    .unwrap();
+    let mut a = app(&d, "lib.rs", "");
+    for c in "pfn".chars() {
+        key(&mut a, KeyCode::Char(c), M::NONE);
+    }
+    key(&mut a, KeyCode::Tab, M::NONE);
+    assert_eq!(a.docs[a.active].doc.rope().to_string(), "pub fn NAME() {\n    \n}");
+    // C templates stay in C files.
+    let mut b = app(&d, "main.rs", "");
+    for c in "fori".chars() {
+        key(&mut b, KeyCode::Char(c), M::NONE);
+    }
+    key(&mut b, KeyCode::Tab, M::NONE);
+    assert_eq!(b.docs[b.active].doc.rope().to_string(), "fori    ");
+}
+
+// ---- review fixes ----
+
+#[cfg(feature = "run")]
+#[test]
+fn make_runs_from_the_makefile_tab_too() {
+    let d = tmp("make-tab");
+    let mut a = app(&d, "Makefile", "all:\n\t@echo gebaut-mit-make\n");
+    key(&mut a, KeyCode::F(9), M::CONTROL);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !a.run.console.text().contains("gebaut-mit-make") {
+        assert!(std::time::Instant::now() < end, "Run:\n{}\nStatus: {:?}", a.run.console.text(), a.status());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        a.tick(std::time::Instant::now());
+        a.after_event();
+    }
+}
+
+/// A built program that cannot start (its ELF loader is missing) is no tool to install.
+#[cfg(feature = "run")]
+#[test]
+fn a_program_that_cannot_start_is_not_an_apt_package() {
+    let Ok(mut elf) = fs::read("/bin/true") else { return };
+    let old = b"/lib64/ld-linux-x86-64.so.2";
+    let Some(at) = elf.windows(old.len()).position(|w| w == old) else { return };
+    elf[at..at + old.len()].copy_from_slice(b"/nonexist/ld-linux-gone.so2");
+    let d = tmp("no-loader");
+    fs::write(d.join("prog"), &elf).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(d.join("prog"), fs::Permissions::from_mode(0o755)).unwrap();
+    let mut a = app(&d, "Makefile", "all:\n\t@true\n");
+    key(&mut a, KeyCode::F(10), M::SHIFT);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !a.run.console.text().contains("prog:") {
+        assert!(std::time::Instant::now() < end, "Run:\n{}\nStatus: {:?}", a.run.console.text(), a.status());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        a.tick(std::time::Instant::now());
+        a.after_event();
+    }
+    assert!(!a.run.console.text().contains("apt install"), "{}", a.run.console.text());
+}

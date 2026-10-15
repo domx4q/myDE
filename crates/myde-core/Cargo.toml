@@ -11,5 +11,16 @@ ruzstd.workspace = true
 pulldown-cmark.workspace = true
 libc.workspace = true
 
+# Languages besides C (Spec 11.2); the myde package switches them on.
+[features]
+lang-cpp = []
+lang-rust = []
+lang-python = []
+lang-shell = []
+lang-go = []
+lang-js = []
+lang-java = []
+lang-data = []
+
 [dev-dependencies]
 proptest.workspace = true

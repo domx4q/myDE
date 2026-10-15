@@ -252,6 +252,71 @@ pub fn scan(text: &str) -> Vec<Symbol> {
     out
 }
 
+/// The scanner knows definitions in `lang`.
+pub fn has_symbols(lang: Lang) -> bool {
+    lang == Lang::C || !lang.definitions.is_empty() || lang.id == "shellscript"
+}
+
+/// Symbols of `text` in `lang`: the C scanner for C, otherwise the names after the words that
+/// start a definition (`fn`, `def`, `class`, `func` …); shell functions also as `name() {`.
+pub fn scan_lang(lang: Lang, text: &str) -> Vec<Symbol> {
+    if lang == Lang::C {
+        return scan(text);
+    }
+    let shell = lang.id == "shellscript";
+    if lang.definitions.is_empty() && !shell {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut state = LexState::Normal;
+    for (ln, line) in text.lines().enumerate() {
+        let chars: Vec<char> = line.chars().collect();
+        let (spans, next) = lex_line(lang, line, state);
+        state = next;
+        let toks: Vec<T> = spans
+            .iter()
+            .filter(|s| !matches!(s.tok, Tok::Comment | Tok::String))
+            .map(|s| T { text: chars[s.start..s.end].iter().collect(), tok: s.tok, line: ln, col: s.start })
+            .collect();
+        if shell && toks.len() >= 3 && is_name(&toks[0]) && toks[1].text == "(" && toks[2].text == ")" {
+            out.push(sym(&toks[0], SymKind::Function));
+            continue;
+        }
+        let Some(k) = toks.iter().position(|t| lang.definitions.contains(&t.text.as_str()) && t.tok != Tok::Punct)
+        else {
+            continue;
+        };
+        let mut j = k + 1;
+        // Go method receiver: `func (r *T) Name(`.
+        if toks.get(j).is_some_and(|t| t.text == "(") {
+            let mut depth = 0usize;
+            while let Some(t) = toks.get(j) {
+                j += 1;
+                match t.text.as_str() {
+                    "(" => depth += 1,
+                    ")" => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if let Some(t) = toks.get(j).filter(|t| is_name(t) || t.tok == Tok::Type) {
+            let kind = match toks[k].text.as_str() {
+                "fn" | "def" | "func" | "function" => SymKind::Function,
+                "macro_rules!" | "macro" => SymKind::Macro,
+                "const" | "static" => SymKind::Global,
+                _ => SymKind::Type,
+            };
+            out.push(sym(t, kind));
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -361,5 +426,71 @@ int main(void) {
         fn never_panics(src in "[ -~\\n{}();,=*\\[\\]#äß]{0,200}") {
             let _ = scan(&src);
         }
+    }
+
+    #[allow(dead_code)]
+    fn names_in(id: &str, text: &str) -> Vec<(String, SymKind, usize)> {
+        let lang = crate::lang::all().into_iter().find(|l| l.id == id).unwrap();
+        scan_lang(lang, text).into_iter().map(|s| (s.name, s.kind, s.line)).collect()
+    }
+
+    #[test]
+    fn c_goes_through_the_c_scanner_and_text_has_none() {
+        assert_eq!(scan_lang(crate::Lang::C, "int f(void) { return 0; }"), scan("int f(void) { return 0; }"));
+        assert!(scan_lang(crate::Lang::PLAIN, "def f(): pass").is_empty());
+    }
+
+    #[cfg(feature = "lang-rust")]
+    #[test]
+    fn rust_definitions() {
+        let s = names_in(
+            "rust",
+            "pub struct Point { x: i32 }\nimpl Point {\n    pub fn new() -> Self { todo!() }\n}\n// fn hidden()\nlet s = \"fn no()\";\nenum E { A }\nmacro_rules! m { () => {} }",
+        );
+        assert_eq!(
+            s,
+            vec![
+                ("Point".into(), SymKind::Type, 0),
+                ("new".into(), SymKind::Function, 2),
+                ("E".into(), SymKind::Type, 6),
+                ("m".into(), SymKind::Macro, 7),
+            ]
+        );
+    }
+
+    #[cfg(feature = "lang-python")]
+    #[test]
+    fn python_definitions_skip_strings() {
+        let s =
+            names_in("python", "class A:\n    def f(self):\n        \"\"\"def g(): no\"\"\"\n\ndef main():\n    pass");
+        assert_eq!(
+            s,
+            vec![
+                ("A".into(), SymKind::Type, 0),
+                ("f".into(), SymKind::Function, 1),
+                ("main".into(), SymKind::Function, 4)
+            ]
+        );
+    }
+
+    #[cfg(feature = "lang-go")]
+    #[test]
+    fn go_methods_skip_the_receiver() {
+        let s = names_in("go", "func (r *T) Name() string {}\ntype T struct{}\nfunc main() {}");
+        assert_eq!(
+            s,
+            vec![
+                ("Name".into(), SymKind::Function, 0),
+                ("T".into(), SymKind::Type, 1),
+                ("main".into(), SymKind::Function, 2)
+            ]
+        );
+    }
+
+    #[cfg(feature = "lang-shell")]
+    #[test]
+    fn shell_functions_both_ways() {
+        let s = names_in("shellscript", "function a {\n}\nb() {\n}\necho c()");
+        assert_eq!(s, vec![("a".into(), SymKind::Function, 0), ("b".into(), SymKind::Function, 2)]);
     }
 }

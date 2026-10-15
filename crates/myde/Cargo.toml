@@ -20,7 +20,7 @@ libc.workspace = true
 [features]
 default = ["alltag"]
 klausur = ["lsp", "format", "templates", "run", "terminal", "find-in-path", "notes", "media"]
-alltag = ["klausur"]
+alltag = ["klausur", "lang-cpp", "lang-rust", "lang-python", "lang-shell", "lang-go", "lang-js", "lang-java", "lang-data"]
 # Language server: completion, go-to, usages, rename, diagnostics.
 lsp = ["dep:myde-lsp"]
 # Ctrl+Alt+L with clang-format.
@@ -37,6 +37,17 @@ find-in-path = []
 notes = []
 # PDFs and pictures in the notes.
 media = ["notes"]
+# Languages besides C (Spec 11.2): highlighting, comments, indentation, structure, Shift+F10.
+lang-cpp = ["myde-core/lang-cpp"]
+lang-rust = ["myde-core/lang-rust"]
+lang-python = ["myde-core/lang-python"]
+lang-shell = ["myde-core/lang-shell"]
+lang-go = ["myde-core/lang-go"]
+# JavaScript and TypeScript.
+lang-js = ["myde-core/lang-js"]
+lang-java = ["myde-core/lang-java"]
+# Markdown, TOML, JSON, YAML, Makefile, CMake (highlighting only).
+lang-data = ["myde-core/lang-data"]
 # Notes from the folder in MYDE_EMBED_NOTES are compressed into the program (Spec 7.5).
 embedded-notes = ["notes", "dep:zstd"]
 
