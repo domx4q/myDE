@@ -434,3 +434,139 @@ fn file_names_are_not_patterns() {
     assert_eq!(git(&r, &["show", "--name-only", "--format=", "HEAD"]), "*.c\n", "{:?}", a.status());
     assert_eq!(git(&r, &["status", "--porcelain"]), " M a.c\n");
 }
+
+/// A hook script in `dir/hooks`, used through `core.hooksPath`.
+fn hook(r: &Path, name: &str, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = r.join(".git/myhooks");
+    fs::create_dir_all(&dir).unwrap();
+    let f = dir.join(name);
+    fs::write(&f, format!("#!/bin/sh\n{body}\n")).unwrap();
+    fs::set_permissions(&f, fs::Permissions::from_mode(0o755)).unwrap();
+    git(r, &["config", "core.hooksPath", dir.to_str().unwrap()]);
+}
+
+#[test]
+fn a_hook_that_leaves_a_process_behind_does_not_hold_the_commit() {
+    let d = tmp("bghook");
+    let r = repo(&d, &[("a.c", SRC)]);
+    hook(&r, "post-commit", "sleep 6 &");
+    fs::write(r.join("a.c"), "int x;\n").unwrap();
+    let e = myde_core::git::parse_status(b"## main\0 M a.c\0").entries;
+    let start = Instant::now();
+    let m = myde::git::commit_files(&r, &e, "Hook", false).unwrap();
+    assert!(m.starts_with("Commit "), "{m}");
+    assert!(start.elapsed() < Duration::from_secs(4), "{:?}", start.elapsed());
+}
+
+#[test]
+fn a_command_over_its_limit_leaves_no_index_lock() {
+    let d = tmp("lock");
+    let r = repo(&d, &[("a.c", SRC)]);
+    hook(&r, "pre-commit", "sleep 30");
+    fs::write(r.join("a.c"), "int x;\n").unwrap();
+    let out = myde::git::git(&r, &["commit", "-qam", "x"], None, Duration::from_millis(500));
+    assert!(out.is_err());
+    assert!(!r.join(".git/index.lock").exists(), "git was killed without a chance to clean up");
+    assert_eq!(git(&r, &["status", "--porcelain"]), " M a.c\n");
+}
+
+#[test]
+fn hooks_see_glob_pathspecs_as_globs() {
+    let d = tmp("hookglob");
+    let r = repo(&d, &[("a.c", SRC)]);
+    let seen = d.join("seen");
+    hook(&r, "pre-commit", &format!("git ls-files -- '*.c' > {}", seen.display()));
+    fs::write(r.join("a.c"), "int x;\n").unwrap();
+    let e = myde_core::git::parse_status(b"## main\0 M a.c\0").entries;
+    myde::git::commit_files(&r, &e, "Glob", false).unwrap();
+    assert_eq!(fs::read_to_string(&seen).unwrap(), "a.c\n");
+}
+
+#[test]
+fn settings_are_checked_again_after_a_checkout() {
+    let d = tmp("recheck");
+    let r = repo(&d, &[("a.c", SRC)]);
+    let mut a = app(&r.join("a.c"), &d);
+    loaded(&mut a);
+    // The repository gains a hook through its settings while myDE runs.
+    git(&r, &["checkout", "-q", "-b", "other"]);
+    fs::write(r.join("a.c"), "int y;\n").unwrap();
+    // Set last: git's own commands here would run it too.
+    let marker = d.join("ran");
+    git(&r, &["config", "core.fsmonitor", &format!("touch {}", marker.display())]);
+    std::thread::sleep(Duration::from_millis(50));
+    wait(&mut a, "settings check", |a| a.status().is_some_and(|s| s.starts_with("Git aus")));
+    for _ in 0..30 {
+        a.tick(Instant::now());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!marker.exists(), "status ran the new fsmonitor");
+    assert!(a.git.branch.is_empty() && a.git.files.is_empty());
+}
+
+#[test]
+fn amend_without_files_keeps_staged_changes_out_and_keeps_the_body() {
+    let d = tmp("amendonly");
+    let r = repo(&d, &[("a.c", SRC), ("b.c", SRC)]);
+    git(&r, &["commit", "-q", "--amend", "-m", "Titel\n\nWichtiger Absatz."]);
+    fs::write(r.join("b.c"), "int staged;\n").unwrap();
+    git(&r, &["add", "b.c"]);
+    let mut a = app(&r.join("a.c"), &d);
+    loaded(&mut a);
+    key(&mut a, KeyCode::Char('k'), M::CONTROL);
+    // b.c is listed and ticked; untick it, amend with nothing.
+    key(&mut a, KeyCode::Tab, M::NONE);
+    key(&mut a, KeyCode::Char(' '), M::NONE);
+    key(&mut a, KeyCode::Tab, M::NONE);
+    key(&mut a, KeyCode::Char('m'), M::ALT);
+    typing(&mut a, " neu");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    wait(&mut a, "amend", |a| a.status().is_some_and(|s| s.contains(':')));
+    assert_eq!(git(&r, &["log", "--format=%B", "-1"]), "Titel neu\n\nWichtiger Absatz.\n\n");
+    assert_eq!(git(&r, &["status", "--porcelain"]), "M  b.c\n", "b.c stays staged, not committed");
+}
+
+#[test]
+fn ctrl_k_stops_when_a_file_cannot_be_saved() {
+    let d = tmp("nosave");
+    let r = repo(&d, &[("a.c", SRC)]);
+    let mut a = app(&r.join("a.c"), &d);
+    loaded(&mut a);
+    typing(&mut a, "x");
+    // Changed outside while the buffer has edits: saving asks first.
+    std::thread::sleep(Duration::from_millis(20));
+    fs::write(r.join("a.c"), "int extern_;\n").unwrap();
+    key(&mut a, KeyCode::Char('k'), M::CONTROL);
+    assert!(matches!(a.overlay, Overlay::ExternalChange(_)), "the conflict question stays");
+}
+
+#[test]
+fn the_preview_does_not_follow_links_into_devices() {
+    let d = tmp("link");
+    let r = repo(&d, &[("a.c", SRC)]);
+    std::os::unix::fs::symlink("/dev/zero", r.join("zero")).unwrap();
+    let mut a = app(&r.join("a.c"), &d);
+    loaded(&mut a);
+    key(&mut a, KeyCode::Char('k'), M::CONTROL);
+    let Overlay::Commit(c) = &a.overlay else { panic!() };
+    assert_eq!(c.files[0].entry.path, "zero");
+    assert!(c.note.as_deref().is_some_and(|n| n.contains("/dev/zero")), "{:?}", c.note);
+}
+
+#[test]
+fn a_failed_commit_keeps_the_message() {
+    let d = tmp("failmsg");
+    let r = repo(&d, &[("a.c", SRC)]);
+    hook(&r, "pre-commit", "exit 1");
+    let mut a = app(&r.join("a.c"), &d);
+    loaded(&mut a);
+    typing(&mut a, "x");
+    key(&mut a, KeyCode::Char('k'), M::CONTROL);
+    typing(&mut a, "Bleibt");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    wait(&mut a, "failed commit", |a| a.status().is_some_and(|s| s.starts_with("Commit fehlgeschlagen")));
+    key(&mut a, KeyCode::Char('k'), M::CONTROL);
+    let Overlay::Commit(c) = &a.overlay else { panic!() };
+    assert_eq!(c.message.text, "Bleibt");
+}
