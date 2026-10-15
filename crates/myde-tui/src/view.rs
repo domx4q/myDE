@@ -195,6 +195,7 @@ impl ViewState {
         }
         (self.top, self.top_sub) = r;
         self.follow = false;
+        self.memo = RowMemo::default();
     }
 
     fn ensure_visible_wrapped(&mut self, rope: &Rope, pos: usize) {
@@ -235,7 +236,10 @@ impl ViewState {
         if self.wrap {
             self.tab = tab;
             self.memo = RowMemo::default();
-            return self.ensure_visible_wrapped(rope, pos);
+            self.ensure_visible_wrapped(rope, pos);
+            // Not kept in the stored view: the rows of a huge line would stay in memory.
+            self.memo = RowMemo::default();
+            return;
         }
         let line = rope.char_to_line(pos);
         let h = self.height.max(1);
@@ -266,6 +270,7 @@ impl ViewState {
             }
             (self.top, self.top_sub) = r;
             self.follow = false;
+            self.memo = RowMemo::default();
             return;
         }
         let max = last_line(rope) as isize;

@@ -83,7 +83,7 @@ pub fn render_reading(buf: &mut Buffer, area: Rect, v: &ReadingView, theme: &The
         let mut x = area.x;
         let mut col = 0;
         let mut last = None;
-        for (text, look) in &line.spans {
+        'spans: for (text, look) in &line.spans {
             let mut s = look_style(*look, theme);
             if selected || !look.code {
                 s = s.bg(row_bg);
@@ -109,7 +109,8 @@ pub fn render_reading(buf: &mut Buffer, area: Rect, v: &ReadingView, theme: &The
                     continue;
                 }
                 if x + w > area.right() {
-                    break;
+                    // The rest of the line is off screen, marks included.
+                    break 'spans;
                 }
                 last = Some(x);
                 let mut cs = s;

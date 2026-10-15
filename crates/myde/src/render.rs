@@ -146,7 +146,10 @@ impl App {
                 if let Some(p) = &mut self.problems {
                     p.focused = false;
                 }
-                self.status = Some(("Fenster zu niedrig für das untere Fenster".into(), false));
+                // An error (e.g. a failed build that focused the Run window) stays readable.
+                if !self.status.as_ref().is_some_and(|s| s.1) {
+                    self.status = Some(("Fenster zu niedrig für das untere Fenster".into(), false));
+                }
             }
             let panes_h = main.height - panel_h;
             let panel = Rect::new(main.x, main.y + panes_h, main.width, panel_h);
