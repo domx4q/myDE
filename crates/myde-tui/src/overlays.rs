@@ -20,7 +20,7 @@ pub struct FindBar<'a> {
     pub error: Option<&'a str>,
 }
 
-fn dialog(theme: &Theme) -> Style {
+pub(crate) fn dialog(theme: &Theme) -> Style {
     Style::default().bg(theme.dialog_bg).fg(theme.fg)
 }
 
@@ -30,7 +30,14 @@ pub(crate) fn focus(theme: &Theme, focused: bool) -> Color {
 }
 
 /// Draws `label` + field text; returns the cursor x position.
-fn field(buf: &mut Buffer, (x, y, w): (u16, u16, u16), label: &str, f: &TextField, style: Style, focus: Color) -> u16 {
+pub(crate) fn field(
+    buf: &mut Buffer,
+    (x, y, w): (u16, u16, u16),
+    label: &str,
+    f: &TextField,
+    style: Style,
+    focus: Color,
+) -> u16 {
     buf.set_stringn(x, y, label, w as usize, style);
     let lw = label.chars().count() as u16;
     if w > lw {
@@ -174,18 +181,28 @@ pub fn render_list_dialog(buf: &mut Buffer, area: Rect, d: &ListDialog, theme: &
         buf.set_stringn(inner.x, inner.y + row as u16, format!(" {item:<w$}", w = list_w as usize), list_w as usize, s);
     }
     let dx = inner.x + list_w + 1;
-    let dw = inner.right().saturating_sub(dx) as usize;
-    let start = d.diff.iter().position(|l| l.tag != Tag::Equal).unwrap_or(0).saturating_sub(3);
-    for (row, l) in d.diff.iter().skip(start).take(body_h).enumerate() {
+    let dw = inner.right().saturating_sub(dx);
+    draw_diff(buf, Rect::new(dx, inner.y, dw, body_h as u16), d.diff, first_change(d.diff), theme);
+    buf.set_stringn(inner.x, inner.bottom() - 1, d.help, inner.width as usize, style.fg(theme.gutter_fg));
+}
+
+/// Where a diff preview starts: three lines above the first change.
+pub(crate) fn first_change(diff: &[DiffLine]) -> usize {
+    diff.iter().position(|l| l.tag != Tag::Equal).unwrap_or(0).saturating_sub(3)
+}
+
+/// Diff lines from `start` with `+`/`-` and their background colors.
+pub(crate) fn draw_diff(buf: &mut Buffer, r: Rect, diff: &[DiffLine], start: usize, theme: &Theme) {
+    for (row, l) in diff.iter().skip(start).take(r.height as usize).enumerate() {
         let (prefix, bg) = match l.tag {
             Tag::Insert => ("+ ", theme.diff_insert),
             Tag::Delete => ("- ", theme.diff_delete),
             Tag::Equal => ("  ", theme.dialog_bg),
         };
         let text = format!("{prefix}{}", l.text.replace('\t', "    "));
-        buf.set_stringn(dx, inner.y + row as u16, text, dw, Style::default().bg(bg).fg(theme.fg));
+        let w = r.width as usize;
+        buf.set_stringn(r.x, r.y + row as u16, format!("{text:<w$}"), w, Style::default().bg(bg).fg(theme.fg));
     }
-    buf.set_stringn(inner.x, inner.bottom() - 1, d.help, inner.width as usize, style.fg(theme.gutter_fg));
 }
 
 #[cfg(test)]

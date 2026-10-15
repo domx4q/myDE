@@ -60,6 +60,7 @@ und einzelne Shift-Tasten gar nicht. myDE merkt das beim Start und nimmt dann zu
 | Alt+Shift+U | Ctrl+Shift+U | Groß/klein umschalten |
 | Alt+Shift+W | Ctrl+Shift+W | Auswahl verkleinern |
 | Alt+Shift+C | Ctrl+Shift+C | Pfad kopieren |
+| Alt+Shift+K | Ctrl+Shift+K | Push (Git, Alltags-Ausgabe) |
 
 `Ctrl+/` (Kommentar) und Backspace gehen auch dort. Einfügen im Terminal/Run-Fenster: `Shift+Einfg`.
 Vorsicht: `Ctrl+Shift+Z` kommt dort als `Ctrl+Z` an (Rückgängig) – für Redo `Alt+Shift+Z`.
@@ -213,6 +214,27 @@ Im Fenster sehen Dialoge, Popups, Tabs und Eingabefelder wie Fensterelemente aus
 Ecken, Kopfleiste, durchgehende Linien, blaue Linie unter dem aktiven Tab. Der Text bleibt im
 festen Raster der Monospace-Schrift.
 
+## Git (Alltags-Ausgabe)
+
+Im Git-Repository zeigt der rechte Rand der Zeilennummern, was sich gegenüber dem letzten Commit
+geändert hat: `▍` grün neu, `▍` blau geändert, `▁` grau gelöscht. Projektbaum und Tabs färben
+geänderte (blau), neue (grün) und unversionierte Dateien (rotbraun); die Statusleiste zeigt den Zweig.
+
+| Taste | Funktion |
+|---|---|
+| Ctrl+K (oder Alt+0) | Commit-Dialog: Nachricht tippen, `Tab` zur Dateiliste, `Space` an/aus, `Enter` committen |
+| Ctrl+Alt+K (im Dialog) | Commit und Push |
+| Alt+M (im Dialog) | Amend (letzten Commit ersetzen) |
+| Ctrl+D (im Dialog) | Diff der Datei im Vollbild (`F7`/`Shift+F7` nächste/vorige Änderung) |
+| Ctrl+Shift+K | Push (ohne Upstream: `git push -u origin HEAD`) |
+| Ctrl+Alt+Shift+↓ / ↑ | nächste / vorige Änderung |
+| Ctrl+Alt+Z | Änderung an der Caret-Zeile zurücknehmen (`Ctrl+Z` holt sie wieder) |
+| Alt+` | Git-Menü (Commit, Push, Diff, Annotate, Zurücknehmen) |
+
+Annotate (Autor und Datum je Zeile, Klick zeigt den Commit) und den Diff der aktuellen Datei gibt es
+über das Git-Menü oder `Ctrl+Shift+A` („Annotate“, „Show Diff“). Braucht das Programm `git`; Passwörter
+fragt myDE nicht ab – für Push einen SSH-Agenten oder Credential-Helper einrichten.
+
 ## Funktionen ein- und ausschalten
 
 `./myde --features` zeigt, welche Funktionen im Programm stecken und welche eingeschaltet sind.
@@ -224,7 +246,7 @@ Ausschalten, ohne neu zu bauen, in `config/config.toml`:
     notes = false            # Notizordner wird zum normalen Ordner
 
 Schalter: `lsp` (Completion, Go-to, Fehler), `format`, `templates`, `run`, `terminal`, `find_in_path`,
-`notes`, `media` (PDFs und Bilder), `embedded_notes`.
+`notes`, `media` (PDFs und Bilder), `embedded_notes`, `debugger`, `git`.
 
 Weglassen beim Bauen macht das Programm kleiner; was jede Funktion kostet, steht in `docs/features.md`
 (neu messen mit `scripts/feature-sizes.sh`):
@@ -232,7 +254,7 @@ Weglassen beim Bauen macht das Programm kleiner; was jede Funktion kostet, steht
     MYDE_FEATURES="lsp run terminal notes" scripts/release.sh
     cargo build --release --no-default-features --features "lsp run"
 
-Ohne Angabe baut `release.sh` die Voreinstellung `klausur` (alles außer eingebetteten Notizen und
-anderen Sprachen als C); `MYDE_FEATURES=alltag` nimmt alle Sprachen dazu (`lang-cpp`, `lang-rust`, …).
+Ohne Angabe baut `release.sh` die Voreinstellung `klausur` (alles außer eingebetteten Notizen, Git und
+anderen Sprachen als C); `MYDE_FEATURES=alltag` nimmt Git und alle Sprachen dazu (`lang-cpp`, `lang-rust`, …).
 Editor, Tabs, Suchen in der Datei, Projektbaum, Goto, Speichern, Journal und Local History sind immer
 dabei.

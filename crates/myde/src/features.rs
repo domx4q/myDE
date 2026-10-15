@@ -16,6 +16,7 @@ pub enum Feature {
     Media,
     EmbeddedNotes,
     Debugger,
+    Git,
 }
 
 /// Whether a feature works in this program with these settings.
@@ -54,6 +55,7 @@ impl Feature {
         Feature::Media,
         Feature::EmbeddedNotes,
         Feature::Debugger,
+        Feature::Git,
     ];
 
     /// Cargo feature name.
@@ -69,6 +71,7 @@ impl Feature {
             Feature::Media => "media",
             Feature::EmbeddedNotes => "embedded-notes",
             Feature::Debugger => "debugger",
+            Feature::Git => "git",
         }
     }
 
@@ -84,6 +87,7 @@ impl Feature {
             Feature::Media => "PDFs und Bilder",
             Feature::EmbeddedNotes => "Eingebettete Notizen",
             Feature::Debugger => "Debugger",
+            Feature::Git => "Git",
         }
     }
 
@@ -99,6 +103,7 @@ impl Feature {
             Feature::Media => "PDFs als Text, Bilder in kitty, externer Betrachter",
             Feature::EmbeddedNotes => "Notizen im Programm (release.sh --embed-notes)",
             Feature::Debugger => "Shift+F9, Haltepunkt Ctrl+F8, F7/F8/F9, Debug-Fenster Alt+5 (gdb ≥ 14)",
+            Feature::Git => "Änderungen am Rand, Commit Ctrl+K, Push Ctrl+Shift+K, Diff, Annotate",
         }
     }
 
@@ -123,6 +128,7 @@ impl Feature {
             Feature::Media => cfg!(feature = "media"),
             Feature::EmbeddedNotes => cfg!(feature = "embedded-notes"),
             Feature::Debugger => cfg!(feature = "debugger"),
+            Feature::Git => cfg!(feature = "git"),
         }
     }
 
@@ -169,6 +175,17 @@ impl Feature {
                 "EvaluateExpression",
                 "ActivateDebugToolWindow",
             ],
+            Feature::Git => &[
+                "CheckinProject",
+                "ActivateCommitToolWindow",
+                "Vcs.Push",
+                "Vcs.ShowDiff",
+                "Annotate",
+                "Vcs.RollbackChangedLines",
+                "VcsShowNextChangeMarker",
+                "VcsShowPrevChangeMarker",
+                "Vcs.QuickListPopupAction",
+            ],
         }
     }
 
@@ -185,6 +202,7 @@ impl Feature {
             Feature::Media => f.media,
             Feature::EmbeddedNotes => f.embedded_notes,
             Feature::Debugger => f.debugger,
+            Feature::Git => f.git,
         }
     }
 }

@@ -111,7 +111,10 @@ mod tests {
         on();
         let area = Rect::new(0, 0, 40, 1);
         let mut buf = Buffer::empty(area);
-        let tabs = [TabInfo { title: "a.c".into(), dirty: false }, TabInfo { title: "b.c".into(), dirty: true }];
+        let tabs = [
+            TabInfo { title: "a.c".into(), dirty: false, color: None },
+            TabInfo { title: "b.c".into(), dirty: true, color: None },
+        ];
         render_tabs(&mut buf, area, &tabs, 1, &Theme::darcula());
         let shapes = take();
         let actives: Vec<(u16, u16, bool)> = shapes
@@ -129,7 +132,10 @@ mod tests {
         on();
         let area = Rect::new(0, 0, 12, 1);
         let mut buf = Buffer::empty(area);
-        let tabs = [TabInfo { title: "eins.c".into(), dirty: false }, TabInfo { title: "zwei.c".into(), dirty: false }];
+        let tabs = [
+            TabInfo { title: "eins.c".into(), dirty: false, color: None },
+            TabInfo { title: "zwei.c".into(), dirty: false, color: None },
+        ];
         render_tabs(&mut buf, area, &tabs, 0, &Theme::darcula());
         let seps: Vec<bool> = take()
             .iter()

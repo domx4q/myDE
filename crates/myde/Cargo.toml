@@ -20,7 +20,7 @@ libc.workspace = true
 [features]
 default = ["alltag"]
 klausur = ["lsp", "format", "templates", "run", "terminal", "find-in-path", "notes", "media", "debugger"]
-alltag = ["klausur", "lang-cpp", "lang-rust", "lang-python", "lang-shell", "lang-go", "lang-js", "lang-java", "lang-data"]
+alltag = ["klausur", "git", "lang-cpp", "lang-rust", "lang-python", "lang-shell", "lang-go", "lang-js", "lang-java", "lang-data"]
 # Language server: completion, go-to, usages, rename, diagnostics.
 lsp = ["dep:myde-lsp"]
 # Ctrl+Alt+L with clang-format.
@@ -33,6 +33,8 @@ run = ["dep:myde-term"]
 terminal = ["dep:myde-term"]
 # Debugger: breakpoints, gdb over DAP, Debug window (Spec 11.4).
 debugger = ["run", "dep:myde-lsp"]
+# Git: change signs, commit, push, diff, annotate (Spec 11.5); uses the git program.
+git = []
 # Find/Replace in Path.
 find-in-path = []
 # Notes tree and panel, Markdown reading view.
