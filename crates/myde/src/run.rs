@@ -9,6 +9,7 @@ use myde_core::Lang;
 use myde_core::build::{self, Choice, Kind, Launch};
 use myde_core::locations::{self, Loc, Severity};
 use myde_core::symbols::SymKind;
+use myde_core::textpos::Enc;
 use myde_term::console::Console;
 use myde_term::proc::{Proc, Spec};
 use myde_tui::console::Mark;
@@ -22,6 +23,34 @@ use std::time::Instant;
 
 /// Files scanned for the `undefined reference` hint.
 const MAX_FILES: usize = 20_000;
+/// gcc ≥ 11 counts columns in display cells (a tab up to the next multiple of 8); this makes it
+/// count bytes, which myDE can map to chars.
+const BYTE_COLUMNS: &str = "-fdiagnostics-column-unit=byte";
+
+/// The automatic build `argv` with byte columns when the compiler knows the option.
+pub(crate) fn with_byte_columns(mut argv: Vec<String>) -> Vec<String> {
+    static KNOWN: std::sync::Mutex<Vec<(String, bool)>> = std::sync::Mutex::new(Vec::new());
+    let Some(cc) = argv.first().cloned() else { return argv };
+    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    let ok = match known.iter().find(|k| k.0 == cc) {
+        Some(k) => k.1,
+        None => {
+            let ok = std::process::Command::new(&cc)
+                .args([BYTE_COLUMNS, "-E", "-x", "c", "/dev/null", "-o", "/dev/null"])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success());
+            known.push((cc, ok));
+            ok
+        }
+    };
+    if ok {
+        argv.push(BYTE_COLUMNS.into());
+    }
+    argv
+}
 
 /// Keys that reach myDE while a program runs in the focused Run window (and Esc).
 const RUN_GLOBAL: &[&str] = &[
@@ -297,7 +326,7 @@ impl App {
                 let (argv, out) = build::auto_command(cc, &b.cflags, &b.ldflags, &src.files, &self.root);
                 Some(Target {
                     kind: Kind::Auto,
-                    steps: vec![Step { argv, cwd: self.root.clone() }],
+                    steps: vec![Step { argv: with_byte_columns(argv), cwd: self.root.clone() }],
                     program: Some(out),
                     command: None,
                     stem,
@@ -620,7 +649,11 @@ impl App {
         let Some((_, loc, path)) = self.places().into_iter().find(|p| p.0 == row) else { return };
         let text = self.run.console.lines().get(row).map(|l| l.trim().to_string()).unwrap_or_default();
         self.run.focused = false;
-        self.go_to_lsp_place(path, ((loc.line - 1) as u32, (loc.col - 1) as u32));
+        // The automatic build's gcc counts bytes; other tools are taken to count chars.
+        let bytes =
+            self.run.target.as_ref().is_some_and(|t| t.steps.iter().any(|s| s.argv.iter().any(|a| a == BYTE_COLUMNS)));
+        let enc = if bytes { Enc::Utf8 } else { Enc::Utf32 };
+        self.go_to_place_in(path, ((loc.line - 1) as u32, (loc.col - 1) as u32), enc);
         if loc.severity == Severity::Error {
             self.set_error(text);
         } else {
