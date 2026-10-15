@@ -25,6 +25,7 @@ pub mod render;
 pub mod run;
 pub mod runtime;
 pub mod semantic;
+pub mod side;
 pub mod symindex;
 pub mod templates;
 pub mod terminal;

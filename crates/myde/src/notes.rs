@@ -203,6 +203,7 @@ impl App {
         if is_markdown(rel) {
             dv.reading = Some(crate::reading::Reading::new());
         }
+        dv.side = true;
         self.docs.push(dv);
         self.activate(self.docs.len() - 1);
         true
@@ -333,6 +334,7 @@ impl App {
         let mut dv = DocView::new(Document::new(path, text));
         dv.doc.read_only = Some(reason.to_string());
         dv.note = Some(NoteLock::Derived);
+        dv.side = true;
         self.docs.push(dv);
         self.activate(self.docs.len() - 1);
         self.set_status(reason);
@@ -366,6 +368,7 @@ impl App {
             Ok(l) => {
                 let mut dv = DocView::new(Document::from_loaded(path, l));
                 dv.note = Some(NoteLock::Editable);
+                dv.side = self.docs[i].side;
                 self.docs[i] = dv;
                 true
             }

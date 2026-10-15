@@ -251,7 +251,6 @@ fn reading_keys_move_select_and_copy() {
     assert_eq!(a.clipboard.get().0, "Titel\n\nEin Absatz mit fett.");
     key(&mut a, KeyCode::End, M::CONTROL);
     assert_eq!(cursor(&a), 10);
-    key(&mut a, KeyCode::Esc, M::NONE);
     key(&mut a, KeyCode::Char('c'), M::CONTROL);
     assert_eq!(a.clipboard.get().0, "Ende.", "no selection: the current line");
 }
@@ -459,6 +458,7 @@ fn goto_file_finds_notes() {
     key(&mut a, KeyCode::Enter, M::NONE);
     assert_eq!(a.docs[a.active].title(), "Notiz: b.c");
     assert!(a.docs[a.active].doc.read_only.is_some());
+    assert!(a.docs[a.active].side, "search hits open in the notes panel");
     key(&mut a, KeyCode::Char('n'), M::CONTROL | M::SHIFT);
     typ(&mut a, "e.md");
     key(&mut a, KeyCode::Enter, M::NONE);
@@ -479,6 +479,7 @@ fn find_in_path_scope_notes() {
     assert!(lines.iter().any(|l| l.contains("Bereich: Notizen")), "{lines:#?}");
     key(&mut a, KeyCode::Enter, M::NONE);
     assert_eq!(a.docs[a.active].title(), "Notiz: e.md");
+    assert!(a.docs[a.active].side, "Find in Path hits on notes open in the notes panel");
     screen(&mut a, 100, 20);
     assert_eq!(a.docs[a.active].reading.as_ref().unwrap().cursor, 0);
     a.open(&d.join("main.c"));

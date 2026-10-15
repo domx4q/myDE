@@ -17,6 +17,7 @@ const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 pub const TREE_GLOBAL: &[&str] = &[
     "ActivateProjectToolWindow",
     "ActivateBookmarksToolWindow",
+    "ActivateFindToolWindow",
     "ActivateProblemsViewToolWindow",
     "HideActiveWindow",
     "SearchEverywhere",
