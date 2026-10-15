@@ -1,0 +1,1835 @@
+//! Vim mode in the editor (Spec 11.6): modes, commands, registers, `.`, macros, command line.
+//! Parsing, motions and text objects are in `myde_core::vim`; this runs them on the documents.
+
+use crate::actions;
+use crate::app::App;
+use myde_core::search::{Query, find_all};
+use myde_core::text::{first_non_ws, indent_of, last_line, line_end, line_start, pos_at_col, visual_col};
+use myde_core::vim::{self as v, Act, Cmd, Ins, Key, Kind, Motion, Object, Op, Parse, Target, VKind};
+use myde_core::{Assoc, Change, Edit, Rope, Selection, Selections, Transaction, edit, lines};
+use myde_tui::field::{FieldKey, TextField};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+/// Text one command may insert (`1000p` of a large clipboard must not fill the memory).
+const MAX_TEXT: usize = 10 << 20;
+/// Keys one macro call (with its nested calls) may replay.
+const MAX_MACRO_KEYS: usize = 100_000;
+/// Nesting of `@` and `.` (a macro that calls itself stops here).
+const MAX_DEPTH: u32 = 20;
+/// Keys of one insert session kept for `.` and counts.
+const MAX_SESSION: usize = 100_000;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    #[default]
+    Normal,
+    Insert,
+    Replace,
+    Visual(VKind),
+}
+
+pub struct CmdLine {
+    /// `:`, `/` or `?`
+    pub kind: char,
+    pub field: TextField,
+}
+
+/// Search matches of one document version: path, version, pattern, matches.
+type HlCache = (PathBuf, u64, String, Vec<(usize, usize)>);
+
+#[derive(Clone)]
+struct LastChange {
+    cmd: Cmd,
+    typed: Vec<KeyEvent>,
+}
+
+#[derive(Default)]
+pub struct VimState {
+    pub on: bool,
+    pub mode: Mode,
+    keys: Vec<Key>,
+    pub cmdline: Option<CmdLine>,
+    regs: HashMap<char, (String, bool)>,
+    macros: HashMap<char, Vec<KeyEvent>>,
+    last_find: Option<(char, bool, bool)>,
+    /// Last search: pattern (regex syntax) and direction.
+    search: Option<(String, bool)>,
+    /// Search matches are shown until `:noh`.
+    highlight: bool,
+    hl_cache: Option<HlCache>,
+    marks: HashMap<(PathBuf, char), usize>,
+    last_change: Option<LastChange>,
+    /// The change whose insert session is running (recorded for `.` on Esc).
+    change: Option<Cmd>,
+    /// Keys typed in the running insert session.
+    session: Vec<KeyEvent>,
+    /// Extra repetitions of the insert session on Esc (`3ix<Esc>`); `o`/`O` start each on a new line.
+    insert_repeat: usize,
+    insert_newline: bool,
+    /// Replace mode: the chars each typed key replaced (`None`: it was appended), for Backspace.
+    replaced: Vec<Vec<Option<char>>>,
+    /// Visual block `I`/`A`: Esc keeps only the top caret.
+    block_insert: bool,
+    recording: Option<(char, Vec<KeyEvent>)>,
+    last_macro: Option<char>,
+    depth: u32,
+    budget: usize,
+    /// Visual mode: anchor and caret; the caret's char is selected too.
+    vis: (usize, usize),
+    /// The selections Vim set for Visual mode; others mean the mouse or an IDE action changed them.
+    vis_sels: Option<Selections>,
+    /// Lines of the last Visual selection, for `:'<,'>`.
+    last_visual: Option<(usize, usize)>,
+    /// Visual column kept by `j`/`k` in Visual mode (`usize::MAX` after `$`).
+    goal: Option<usize>,
+    /// Document with an open undo group (one Vim command = one undo step).
+    group: Option<PathBuf>,
+}
+
+impl VimState {
+    /// Marks follow the edits of their file (called with each document's change log).
+    pub(crate) fn map_marks(&mut self, path: &Path, log: &[Vec<Change>]) {
+        if log.is_empty() {
+            return;
+        }
+        for ((p, _), pos) in self.marks.iter_mut() {
+            if p == path {
+                *pos = myde_core::map_through(log, *pos, Assoc::Before);
+            }
+        }
+    }
+}
+
+fn is_escape(k: &KeyEvent) -> bool {
+    let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+    (k.code == KeyCode::Esc && !ctrl) || (ctrl && k.code == KeyCode::Char('['))
+}
+
+/// The keys Vim takes in Normal and Visual mode; `None` leaves the key to the IDE.
+fn vim_key_of(k: &KeyEvent, visual: bool) -> Option<Key> {
+    let m = k.modifiers;
+    // AltGr symbols arrive as Ctrl+Alt in some terminals: `{` `@` `~` are Vim keys.
+    if let KeyCode::Char(c) = k.code
+        && m.contains(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        && !c.is_ascii_alphanumeric()
+    {
+        return Some(Key::Char(c));
+    }
+    if m.intersects(KeyModifiers::ALT | KeyModifiers::SUPER | KeyModifiers::HYPER | KeyModifiers::META) {
+        return None;
+    }
+    let shift = m.contains(KeyModifiers::SHIFT);
+    if m.contains(KeyModifiers::CONTROL) {
+        let KeyCode::Char(c) = k.code else { return None };
+        let c = c.to_ascii_lowercase();
+        // Visual: Ctrl+A/Ctrl+X stay Select All / Cut.
+        let ide = visual && matches!(c, 'a' | 'x');
+        return (!shift && !ide && matches!(c, 'r' | 'd' | 'u' | 'o' | 'i' | 'v' | 'a' | 'x' | '['))
+            .then_some(Key::Ctrl(c));
+    }
+    Some(match k.code {
+        KeyCode::Char(c) => Key::Char(c),
+        KeyCode::Esc => Key::Esc,
+        _ if shift => return None,
+        KeyCode::Enter => Key::Enter,
+        KeyCode::Backspace => Key::Backspace,
+        KeyCode::Tab => Key::Tab,
+        KeyCode::Delete => Key::Delete,
+        KeyCode::Left => Key::Left,
+        KeyCode::Right => Key::Right,
+        KeyCode::Up => Key::Up,
+        KeyCode::Down => Key::Down,
+        KeyCode::Home => Key::Home,
+        KeyCode::End => Key::End,
+        KeyCode::PageUp => Key::PageUp,
+        KeyCode::PageDown => Key::PageDown,
+        _ => return None,
+    })
+}
+
+fn ch(rope: &Rope, p: usize) -> char {
+    rope.get_char(p).unwrap_or('\n')
+}
+
+/// Whole lines `l1..=l2` as a range to delete: with their line break, or the one before them at
+/// the end of the text.
+fn line_span(rope: &Rope, l1: usize, l2: usize) -> (usize, usize) {
+    if l2 < last_line(rope) {
+        (line_start(rope, l1), line_start(rope, l2 + 1))
+    } else if l1 > 0 {
+        (line_end(rope, l1 - 1), rope.len_chars())
+    } else {
+        (0, rope.len_chars())
+    }
+}
+
+fn lines_text(rope: &Rope, l1: usize, l2: usize) -> String {
+    let mut out = String::new();
+    for l in l1..=l2 {
+        out.extend(rope.slice(line_start(rope, l)..line_end(rope, l)).chars());
+        out.push('\n');
+    }
+    out
+}
+
+/// Selections of a Visual mode from its anchor and caret.
+fn visual_sels(rope: &Rope, kind: VKind, (a, c): (usize, usize), goal: Option<usize>, tab: usize) -> Selections {
+    let len = rope.len_chars();
+    let (a, c) = (a.min(len), c.min(len));
+    match kind {
+        VKind::Char => Selections::single(if c >= a {
+            Selection::new(a, (c + 1).min(len))
+        } else {
+            Selection::new((a + 1).min(len), c)
+        }),
+        VKind::Line => {
+            let (la, lc) = (rope.char_to_line(a), rope.char_to_line(c));
+            let (l1, l2) = (la.min(lc), la.max(lc));
+            let (s, e) = (line_start(rope, l1), (line_end(rope, l2) + 1).min(len));
+            Selections::single(if lc >= la { Selection::new(s, e) } else { Selection::new(e, s) })
+        }
+        VKind::Block => {
+            let (la, lc) = (rope.char_to_line(a), rope.char_to_line(c));
+            let (ca, cc) = (visual_col(rope, a, tab), visual_col(rope, c, tab));
+            let (left, right) = (ca.min(cc), ca.max(cc));
+            let mut ranges = Vec::new();
+            let mut primary = 0;
+            for l in la.min(lc)..=la.max(lc) {
+                let s = pos_at_col(rope, l, left, tab);
+                let le = line_end(rope, l);
+                let e = if goal == Some(usize::MAX) {
+                    le
+                } else {
+                    let p = pos_at_col(rope, l, right, tab);
+                    if p < le { p + 1 } else { le }
+                };
+                if l == lc {
+                    primary = ranges.len();
+                }
+                ranges.push(Selection::new(s, e.max(s)));
+            }
+            Selections::new(ranges, primary)
+        }
+    }
+}
+
+impl App {
+    /// The editor takes keys: a document is open and not shown as a Markdown reading view.
+    fn vim_editing(&self) -> bool {
+        #[cfg(feature = "notes")]
+        return self.active_doc().is_some_and(|d| d.reading.is_none());
+        #[cfg(not(feature = "notes"))]
+        return self.active_doc().is_some();
+    }
+
+    pub(crate) fn vim_start(&mut self) {
+        self.vim.on = self.config.editor.vim && crate::features::on(crate::features::Feature::Vim, &self.config);
+    }
+
+    /// Action „Vim Emulator“ (VimPluginToggle).
+    pub(crate) fn vim_toggle(&mut self) -> bool {
+        self.vim_end_group();
+        let on = !self.vim.on;
+        self.vim = VimState {
+            on,
+            regs: std::mem::take(&mut self.vim.regs),
+            macros: std::mem::take(&mut self.vim.macros),
+            ..Default::default()
+        };
+        if on {
+            self.vim_settle();
+            self.set_status("Vim-Modus an (Esc → Normal, i → Insert)");
+        } else {
+            self.set_status("Vim-Modus aus");
+        }
+        true
+    }
+
+    /// Keys for the Vim mode; false: the key goes on to the IDE as usual.
+    pub(crate) fn vim_key(&mut self, k: &KeyEvent) -> bool {
+        if !self.vim.on || self.pending.is_some() || !self.vim_editing() {
+            return false;
+        }
+        if self.vim.depth == 0
+            && let Some((_, keys)) = &mut self.vim.recording
+        {
+            keys.push(*k);
+        }
+        if self.vim.cmdline.is_some() {
+            self.cmdline_key(k);
+            return true;
+        }
+        self.vim_sync();
+        match self.vim.mode {
+            Mode::Insert => self.insert_key(k),
+            Mode::Replace => self.replace_key(k),
+            Mode::Normal | Mode::Visual(_) => self.normal_key(k),
+        }
+    }
+
+    fn insert_key(&mut self, k: &KeyEvent) -> bool {
+        if is_escape(k) {
+            self.leave_insert();
+            return true;
+        }
+        if self.vim.session.len() < MAX_SESSION {
+            self.vim.session.push(*k);
+        } else {
+            self.vim.change = None;
+        }
+        false
+    }
+
+    fn replace_key(&mut self, k: &KeyEvent) -> bool {
+        if is_escape(k) {
+            self.leave_insert();
+            return true;
+        }
+        if self.vim.session.len() < MAX_SESSION {
+            self.vim.session.push(*k);
+        }
+        let Some(dv) = self.active_doc() else { return false };
+        let rope = dv.doc.rope().clone();
+        let heads: Vec<usize> = dv.doc.sels().ranges().iter().map(|s| s.head).collect();
+        if let Some(c) = myde_tui::input::typed_char(k) {
+            let mut changes = Vec::new();
+            let mut old = Vec::new();
+            for &p in &heads {
+                let o = (ch(&rope, p) != '\n').then(|| ch(&rope, p));
+                changes.push(Change { from: p, to: if o.is_some() { p + 1 } else { p }, text: c.to_string() });
+                old.push(o);
+            }
+            if self.vim_edit(changes, &heads, Assoc::After) {
+                self.vim.replaced.push(old);
+            }
+            return true;
+        }
+        if k.code == KeyCode::Backspace && k.modifiers.is_empty() {
+            // Backspace brings back what the typed char replaced.
+            match self.vim.replaced.pop() {
+                Some(old) if old.len() == heads.len() && heads.iter().all(|&p| p > 0) => {
+                    let changes = heads
+                        .iter()
+                        .zip(&old)
+                        .map(|(&p, o)| Change { from: p - 1, to: p, text: o.map(String::from).unwrap_or_default() })
+                        .collect();
+                    let carets: Vec<usize> = heads.iter().map(|&p| p - 1).collect();
+                    self.vim_edit(changes, &carets, Assoc::Before);
+                }
+                _ => {
+                    actions::dispatch(self, "EditorLeft");
+                }
+            }
+            return true;
+        }
+        false
+    }
+
+    fn normal_key(&mut self, k: &KeyEvent) -> bool {
+        let Some(key) = vim_key_of(k, matches!(self.vim.mode, Mode::Visual(_))) else {
+            // An IDE key ends a started command.
+            self.vim.keys.clear();
+            return false;
+        };
+        self.vim.keys.push(key);
+        let visual = matches!(self.vim.mode, Mode::Visual(_));
+        match v::parse(&self.vim.keys, visual, self.vim.recording.is_some()) {
+            Parse::More => {}
+            Parse::Bad => self.vim.keys.clear(),
+            Parse::Done(cmd) => {
+                self.vim.keys.clear();
+                self.vim_run(cmd, false);
+            }
+        }
+        true
+    }
+
+    // ---- undo groups ----
+
+    fn vim_begin_group(&mut self) -> bool {
+        if self.vim.group.is_some() {
+            return false;
+        }
+        let i = self.active;
+        let Some(dv) = self.docs.get_mut(i) else { return false };
+        dv.doc.begin_group();
+        self.vim.group = Some(dv.doc.path.clone());
+        true
+    }
+
+    fn vim_end_group(&mut self) {
+        if let Some(p) = self.vim.group.take()
+            && let Some(dv) = self.docs.iter_mut().find(|d| d.doc.path == p)
+        {
+            dv.doc.end_group();
+        }
+    }
+
+    // ---- running commands ----
+
+    fn vim_run(&mut self, cmd: Cmd, repeat: bool) {
+        let changes = cmd.changes();
+        let owner = changes && self.vim_begin_group();
+        let version = self.active_doc().map(|d| d.doc.version());
+        let record = match cmd.kind {
+            Kind::Move(m) => {
+                self.vim_move(m, cmd.count);
+                None
+            }
+            Kind::Op(op, t) => self.vim_op(op, t, &cmd).then_some(cmd),
+            Kind::Act(a) => self.vim_act(a, &cmd).then_some(cmd),
+            Kind::Select(o, around) => {
+                self.vim_select(o, around);
+                None
+            }
+            Kind::VisualOp(op, whole) => self.vim_visual_op(op, whole, &cmd),
+        };
+        let inserting = matches!(self.vim.mode, Mode::Insert | Mode::Replace);
+        if changes
+            && !repeat
+            && let Some(r) = record
+        {
+            if inserting {
+                self.vim.change = Some(r);
+            } else if self.active_doc().map(|d| d.doc.version()) != version {
+                self.vim.last_change = Some(LastChange { cmd: r, typed: Vec::new() });
+            }
+        }
+        if owner && !inserting {
+            self.vim_end_group();
+        }
+        if !inserting {
+            self.vim_settle();
+        }
+    }
+
+    /// After a command: Normal carets sit on a char, Visual selections follow anchor and caret.
+    fn vim_settle(&mut self) {
+        let i = self.active;
+        let tab = self.settings.tab_width;
+        let Some(dv) = self.docs.get_mut(i) else { return };
+        match self.vim.mode {
+            Mode::Normal => {
+                let rope = dv.doc.rope();
+                let sels = dv.doc.sels().map(|s| {
+                    let p = v::clamp_normal(rope, s.head);
+                    Selection { anchor: p, head: p, goal: s.goal }
+                });
+                if sels != *dv.doc.sels() {
+                    dv.doc.set_sels(sels);
+                }
+            }
+            Mode::Visual(kind) => {
+                let len = dv.doc.rope().len_chars();
+                self.vim.vis = (self.vim.vis.0.min(len), self.vim.vis.1.min(len));
+                dv.doc.set_sels(visual_sels(dv.doc.rope(), kind, self.vim.vis, self.vim.goal, tab));
+                self.vim.vis_sels = Some(dv.doc.sels().clone());
+                let r = dv.doc.rope();
+                let (a, b) = (r.char_to_line(self.vim.vis.0), r.char_to_line(self.vim.vis.1));
+                self.vim.last_visual = Some((a.min(b), a.max(b)));
+            }
+            Mode::Insert | Mode::Replace => {}
+        }
+        dv.view.follow = true;
+    }
+
+    /// A selection made outside Vim (mouse, `Ctrl+W`) starts Visual mode; one that disappeared
+    /// ends it; a click after a line end moves onto its last char.
+    pub(crate) fn vim_sync(&mut self) {
+        if !self.vim.on || self.vim.cmdline.is_some() {
+            return;
+        }
+        let Some(dv) = self.docs.get(self.active) else { return };
+        let sels = dv.doc.sels();
+        let p = sels.primary();
+        match self.vim.mode {
+            Mode::Visual(_) if self.vim.vis_sels.as_ref() == Some(sels) => {}
+            // Several selections (Alt+J), a live template or an in-place rename: typing replaces
+            // them, as IdeaVim does.
+            Mode::Normal | Mode::Visual(_)
+                if (sels.len() > 1 && sels.ranges().iter().any(|s| !s.is_empty()))
+                    || dv.template.is_some()
+                    || dv.rename.is_some() =>
+            {
+                self.vim.keys.clear();
+                self.begin_insert(1, false);
+            }
+            Mode::Normal | Mode::Visual(_) if !p.is_empty() => {
+                self.vim.mode = Mode::Visual(VKind::Char);
+                self.vim.vis = if p.head > p.anchor { (p.anchor, p.head - 1) } else { (p.anchor - 1, p.head) };
+                self.vim.goal = None;
+                self.vim_settle();
+            }
+            Mode::Visual(_) => {
+                self.vim.mode = Mode::Normal;
+                self.vim_settle();
+            }
+            Mode::Normal => {
+                let rope = dv.doc.rope();
+                if sels.ranges().iter().any(|s| v::clamp_normal(rope, s.head) != s.head) {
+                    self.vim_settle();
+                }
+            }
+            Mode::Insert | Mode::Replace => {}
+        }
+    }
+
+    fn rope(&self) -> Option<Rope> {
+        self.active_doc().map(|d| d.doc.rope().clone())
+    }
+
+    fn head(&self) -> usize {
+        match self.vim.mode {
+            Mode::Visual(_) => self.vim.vis.1,
+            _ => self.active_doc().map_or(0, |d| d.doc.sels().primary().head),
+        }
+    }
+
+    fn set_carets(&mut self, carets: Vec<Selection>, primary: usize) {
+        let i = self.active;
+        if let Some(dv) = self.docs.get_mut(i)
+            && !carets.is_empty()
+        {
+            dv.doc.set_sels(Selections::new(carets, primary));
+            dv.view.follow = true;
+        }
+    }
+
+    fn set_caret(&mut self, pos: usize) {
+        self.set_carets(vec![Selection::caret(pos)], 0);
+    }
+
+    /// Applies `changes`; the carets are positions before the change. False when nothing changed.
+    fn vim_edit(&mut self, changes: Vec<Change>, carets: &[usize], assoc: Assoc) -> bool {
+        let before = self.active_doc().map(|d| d.doc.version());
+        if changes.is_empty() {
+            return false;
+        }
+        actions::edit_op(self, |d, _| {
+            let tx = Transaction::new(d.rope(), changes.clone());
+            let sels: Vec<Selection> = carets.iter().map(|&p| Selection::caret(tx.map_pos(p, assoc))).collect();
+            let sels = if sels.is_empty() { d.sels().clone() } else { Selections::new(sels, 0) };
+            Some(Edit::new(tx, sels))
+        });
+        self.active_doc().map(|d| d.doc.version()) != before
+    }
+
+    // ---- motions ----
+
+    /// Target of `m` from `pos`; `None` when it cannot move.
+    fn resolve(&mut self, m: Motion, pos: usize, count: Option<usize>, op: bool) -> Option<usize> {
+        let i = self.active;
+        let rope = self.rope()?;
+        let n = count.unwrap_or(1);
+        let last = v::last_text_line(&rope);
+        let line = rope.char_to_line(pos.min(rope.len_chars()));
+        let tab = self.settings.tab_width;
+        match m {
+            Motion::Up | Motion::Down => {
+                let target = if m == Motion::Up { line.saturating_sub(n) } else { (line + n).min(last) };
+                if target == line {
+                    return None;
+                }
+                let col = self.vim.goal.unwrap_or_else(|| visual_col(&rope, pos, tab));
+                self.vim.goal = Some(col);
+                Some(pos_at_col(&rope, target, col, tab))
+            }
+            Motion::RepeatFind(rev) => {
+                let (c, fwd, till) = self.vim.last_find?;
+                v::find_char(&rope, pos, c, fwd != rev, till, n, true)
+            }
+            Motion::Find(c, fwd, till) => {
+                self.vim.last_find = Some((c, fwd, till));
+                v::target(&rope, pos, m, count, op)
+            }
+            Motion::MatchPair => match count {
+                Some(c) => {
+                    let l = ((c.min(100) * (last + 1)).div_ceil(100)).saturating_sub(1);
+                    Some(first_non_ws(&rope, l.min(last)))
+                }
+                None => {
+                    let list = self.docs.get_mut(i)?.bracket_list().to_vec();
+                    v::match_pair(&rope, &list, pos)
+                }
+            },
+            Motion::ScreenTop | Motion::ScreenMid | Motion::ScreenBottom => {
+                let view = &self.docs.get(i)?.view;
+                let top = view.top.min(last);
+                let bottom = (view.top + view.height.max(1) - 1).min(last);
+                let l = match m {
+                    Motion::ScreenTop => (top + n - 1).min(bottom),
+                    Motion::ScreenBottom => bottom.saturating_sub(n - 1).max(top),
+                    _ => (top + bottom) / 2,
+                };
+                Some(first_non_ws(&rope, l))
+            }
+            Motion::Scroll(down, half) => {
+                let dv = self.docs.get_mut(i)?;
+                let h = dv.view.height.max(2);
+                let step = if half { h / 2 } else { h.saturating_sub(2).max(1) };
+                let target = if down { (line + step).min(last) } else { line.saturating_sub(step) };
+                if target == line {
+                    return None;
+                }
+                dv.view.top = if down { (dv.view.top + step).min(last) } else { dv.view.top.saturating_sub(step) };
+                dv.view.top_sub = 0;
+                Some(first_non_ws(&rope, target))
+            }
+            Motion::Search(rev) => {
+                let (pat, fwd) = self.vim.search.clone()?;
+                self.vim.highlight = true;
+                self.search_from(pos, &pat, fwd != rev, n)
+            }
+            Motion::Star(fwd) => {
+                let (a, b) = myde_core::text::word_at(&rope, pos);
+                let (a, b) = if a < b {
+                    (a, b)
+                } else {
+                    let e = line_end(&rope, line);
+                    let a = (pos..e).find(|&p| myde_core::text::is_word_char(ch(&rope, p)))?;
+                    myde_core::text::word_at(&rope, a)
+                };
+                let word = rope.slice(a..b).to_string();
+                let pat = format!(r"\b{}\b", regex_escape(&word));
+                self.vim.search = Some((pat.clone(), fwd));
+                self.vim.highlight = true;
+                self.search_from(if fwd { pos } else { a }, &pat, fwd, n)
+            }
+            Motion::Mark(c, exact) => {
+                let path = self.active_doc()?.doc.path.clone();
+                let Some(&p) = self.vim.marks.get(&(path, c)) else {
+                    self.set_error(format!("Marke nicht gesetzt: {c}"));
+                    return None;
+                };
+                let p = p.min(rope.len_chars());
+                Some(if exact { p } else { first_non_ws(&rope, rope.char_to_line(p)) })
+            }
+            _ => v::target(&rope, pos, m, count, op),
+        }
+    }
+
+    fn search_from(&mut self, pos: usize, pat: &str, forward: bool, n: usize) -> Option<usize> {
+        let rope = self.rope()?;
+        let q = Query { text: pat.to_string(), case_sensitive: true, whole_words: false, regex: true };
+        let re = match q.compile() {
+            Ok(Some(re)) => re,
+            Ok(None) => return None,
+            Err(e) => {
+                self.set_error(format!("Ungültiges Suchmuster: {e}"));
+                return None;
+            }
+        };
+        let matches = find_all(&rope, &re);
+        if matches.is_empty() {
+            self.set_error(format!("Muster nicht gefunden: {pat}"));
+            return None;
+        }
+        let mut p = pos;
+        let mut wrapped = false;
+        for _ in 0..n {
+            let next = if forward {
+                matches.iter().find(|m| m.0 > p).or_else(|| {
+                    wrapped = true;
+                    matches.first()
+                })
+            } else {
+                matches.iter().rev().find(|m| m.0 < p).or_else(|| {
+                    wrapped = true;
+                    matches.last()
+                })
+            };
+            p = next?.0;
+        }
+        if wrapped {
+            self.set_status(if forward {
+                "Suche am Ende, weiter am Anfang"
+            } else {
+                "Suche am Anfang, weiter am Ende"
+            });
+        }
+        Some(p)
+    }
+
+    fn jump_motion(m: Motion) -> bool {
+        matches!(
+            m,
+            Motion::FirstLine
+                | Motion::LastLine
+                | Motion::Search(_)
+                | Motion::Star(_)
+                | Motion::MatchPair
+                | Motion::Mark(..)
+                | Motion::ParaFwd
+                | Motion::ParaBack
+                | Motion::ScreenTop
+                | Motion::ScreenMid
+                | Motion::ScreenBottom
+        )
+    }
+
+    fn vim_move(&mut self, m: Motion, count: Option<usize>) {
+        if !matches!(m, Motion::Up | Motion::Down) {
+            self.vim.goal = if m == Motion::LineEnd { Some(usize::MAX) } else { None };
+        }
+        let Some(dv) = self.active_doc() else { return };
+        let path = dv.doc.path.clone();
+        let old = self.head();
+        let old_line = dv.doc.rope().char_to_line(old.min(dv.doc.rope().len_chars()));
+        let moved = if let Mode::Visual(_) = self.vim.mode {
+            let t = self.resolve(m, self.vim.vis.1, count, false);
+            if let Some(t) = t {
+                self.vim.vis.1 = t;
+            }
+            t
+        } else {
+            let sels: Vec<Selection> = dv.doc.sels().ranges().to_vec();
+            let primary = dv.doc.sels().primary_index();
+            let goal = self.vim.goal;
+            let mut out = Vec::new();
+            let mut moved = None;
+            for (k, s) in sels.iter().enumerate() {
+                if k != primary && !matches!(m, Motion::Up | Motion::Down) && Self::app_motion(m) {
+                    continue;
+                }
+                self.vim.goal = if matches!(m, Motion::Up | Motion::Down) { s.goal } else { goal };
+                let t = self.resolve(m, s.head, count, false);
+                if k == primary {
+                    moved = t;
+                }
+                let p = t.unwrap_or(s.head);
+                out.push(Selection { anchor: p, head: p, goal: self.vim.goal });
+            }
+            let primary = out.iter().position(|s| Some(s.head) == moved).unwrap_or(0);
+            self.set_carets(out, primary);
+            moved
+        };
+        if let Some(t) = moved
+            && Self::jump_motion(m)
+            && let Some(dv) = self.active_doc()
+            && dv.doc.rope().char_to_line(t.min(dv.doc.rope().len_chars())) != old_line
+        {
+            self.back.push((path, old));
+            self.forward.clear();
+        }
+    }
+
+    /// Motions that need the screen, search or marks: only the primary caret moves.
+    fn app_motion(m: Motion) -> bool {
+        matches!(
+            m,
+            Motion::Search(_)
+                | Motion::Star(_)
+                | Motion::Mark(..)
+                | Motion::ScreenTop
+                | Motion::ScreenMid
+                | Motion::ScreenBottom
+                | Motion::Scroll(..)
+                | Motion::MatchPair
+        )
+    }
+
+    // ---- operators ----
+
+    /// Range of an operator at `pos`: from, to (exclusive), whole lines.
+    fn op_range(&mut self, op: Op, t: Target, pos: usize, count: Option<usize>) -> Option<(usize, usize, bool)> {
+        let rope = self.rope()?;
+        let n = count.unwrap_or(1);
+        match t {
+            Target::Lines => {
+                let line = rope.char_to_line(pos);
+                let l2 = (line + n - 1).min(v::last_text_line(&rope));
+                Some((line_start(&rope, line), line_start(&rope, l2), true))
+            }
+            Target::Object(o, around) => {
+                let list = self.docs.get_mut(self.active)?.bracket_list().to_vec();
+                let r = v::object_range(&rope, pos, o, around, &list)?;
+                // `ci(` between empty brackets still starts Insert there.
+                (r.0 < r.1 || r.2 || op == Op::Change).then_some(r)
+            }
+            Target::Motion(m) => {
+                if op == Op::Change
+                    && let Motion::WordFwd(big) = m
+                    && !ch(&rope, pos).is_whitespace()
+                {
+                    // `cw` changes to the end of the word, like `ce`.
+                    let word_end = v::object_range(&rope, pos, Object::Word(big), false, &[]).map(|r| r.1);
+                    let end = if word_end == Some(pos + 1) {
+                        if n == 1 { pos } else { v::target(&rope, pos, Motion::WordEnd(big), Some(n - 1), true)? }
+                    } else {
+                        v::target(&rope, pos, Motion::WordEnd(big), count, true)?
+                    };
+                    return Some((pos, (end + 1).min(line_end(&rope, rope.char_to_line(end)).max(end + 1)), false));
+                }
+                let target = self.resolve(m, pos, count, true)?;
+                let (from, mut to) = (pos.min(target), pos.max(target));
+                if m.linewise() {
+                    return Some((from, to, true));
+                }
+                if m.inclusive() {
+                    if ch(&rope, to) != '\n' && to < rope.len_chars() {
+                        to += 1;
+                    }
+                    return Some((from, to, false));
+                }
+                let (lf, lt) = (rope.char_to_line(from), rope.char_to_line(to));
+                let word = matches!(m, Motion::WordFwd(_));
+                if word && lt > lf && rope.slice(line_start(&rope, lt)..to).chars().all(|c| c == ' ' || c == '\t') {
+                    // `w` after the last word of a line ends there (`dw`, `yw`), even before indent.
+                    return Some((from, line_end(&rope, lt - 1), false));
+                }
+                if lt > lf && to == line_start(&rope, lt) && to > from {
+                    // An exclusive motion that ends at a line start stops at the line end before;
+                    // starting at or before the first non-blank it takes whole lines (`d}`).
+                    if from <= first_non_ws(&rope, lf) {
+                        return Some((from, line_end(&rope, lt - 1), true));
+                    }
+                    to = line_end(&rope, lt - 1);
+                }
+                Some((from, to, false))
+            }
+        }
+    }
+
+    fn vim_op(&mut self, op: Op, t: Target, cmd: &Cmd) -> bool {
+        let Some(dv) = self.active_doc() else { return false };
+        let heads: Vec<usize> = dv.doc.sels().ranges().iter().map(|s| s.head).collect();
+        let primary = dv.doc.sels().primary_index();
+        let mut ranges = Vec::new();
+        for (k, h) in heads.iter().enumerate() {
+            match self.op_range(op, t, *h, cmd.count) {
+                Some(r) => ranges.push(r),
+                None if k == primary => return false,
+                None => {}
+            }
+        }
+        if ranges.is_empty() {
+            return false;
+        }
+        self.apply_op(op, ranges, cmd.reg)
+    }
+
+    /// Runs an operator on ranges `(from, to, whole lines)`.
+    fn apply_op(&mut self, op: Op, ranges: Vec<(usize, usize, bool)>, reg: Option<char>) -> bool {
+        let Some(rope) = self.rope() else { return false };
+        let linewise = ranges.iter().any(|r| r.2);
+        // Whole lines become line numbers; char ranges stay; both sorted and merged.
+        let mut spans: Vec<(usize, usize)> = Vec::new();
+        let mut line_ranges: Vec<(usize, usize)> = Vec::new();
+        for (a, b, lw) in &ranges {
+            if *lw || linewise {
+                let (l1, l2) = (rope.char_to_line(*a), rope.char_to_line((*b).min(rope.len_chars())));
+                line_ranges.push((l1.min(l2), l1.max(l2)));
+            } else {
+                spans.push((*a, *b));
+            }
+        }
+        line_ranges.sort_unstable();
+        line_ranges.dedup_by(|b, a| {
+            if b.0 <= a.1 + 1 {
+                a.1 = a.1.max(b.1);
+                true
+            } else {
+                false
+            }
+        });
+        if linewise {
+            spans = line_ranges.iter().map(|&(l1, l2)| line_span(&rope, l1, l2)).collect();
+        }
+        spans.sort_unstable();
+        spans.dedup_by(|b, a| {
+            if b.0 < a.1 {
+                a.1 = a.1.max(b.1);
+                true
+            } else {
+                false
+            }
+        });
+        let text = if linewise {
+            line_ranges.iter().map(|&(l1, l2)| lines_text(&rope, l1, l2)).collect::<String>()
+        } else {
+            spans.iter().map(|&(a, b)| rope.slice(a..b).to_string()).collect::<Vec<_>>().join("\n")
+        };
+        let first = spans.first().map_or(0, |s| s.0);
+        if op != Op::Change && spans.iter().all(|s| s.0 >= s.1) {
+            // Nothing to work on (`x` on an empty line): registers stay as they are.
+            return false;
+        }
+        match op {
+            Op::Yank => {
+                let n = line_ranges.iter().map(|r| r.1 - r.0 + 1).sum::<usize>();
+                self.set_reg(reg, text, linewise, true);
+                if linewise && n > 2 {
+                    self.set_status(format!("{n} Zeilen kopiert"));
+                }
+                if linewise {
+                    let head = self.head();
+                    let l1 = line_ranges[0].0;
+                    if rope.char_to_line(head) != l1 {
+                        let col = visual_col(&rope, head, self.settings.tab_width);
+                        self.set_caret(pos_at_col(&rope, l1, col, self.settings.tab_width));
+                    }
+                } else {
+                    self.set_caret(first);
+                }
+                true
+            }
+            Op::Delete => {
+                self.set_reg(reg, text, linewise, false);
+                let changes: Vec<Change> =
+                    spans.iter().map(|&(a, b)| Change { from: a, to: b, text: String::new() }).collect();
+                let carets: Vec<usize> = spans.iter().map(|s| s.0).collect();
+                let done = self.vim_edit(changes, &carets, Assoc::Before);
+                if done && linewise {
+                    let n = line_ranges.iter().map(|r| r.1 - r.0 + 1).sum::<usize>();
+                    if n > 2 {
+                        self.set_status(format!("{n} Zeilen gelöscht"));
+                    }
+                    self.carets_to_first_non_blank();
+                }
+                done
+            }
+            Op::Change => {
+                self.set_reg(reg, text, linewise, false);
+                if linewise {
+                    let mut changes = Vec::new();
+                    let mut carets = Vec::new();
+                    for &(l1, l2) in &line_ranges {
+                        let ind = indent_of(&rope, l1);
+                        let s = line_start(&rope, l1);
+                        changes.push(Change { from: s, to: line_end(&rope, l2), text: ind.clone() });
+                        carets.push(s);
+                    }
+                    self.vim_edit(changes, &carets, Assoc::Before);
+                    if let Some(dv) = self.active_doc() {
+                        let r = dv.doc.rope();
+                        let sels: Vec<Selection> = dv
+                            .doc
+                            .sels()
+                            .ranges()
+                            .iter()
+                            .map(|s| Selection::caret(line_end(r, r.char_to_line(s.head))))
+                            .collect();
+                        self.set_carets(sels, 0);
+                    }
+                } else {
+                    let changes: Vec<Change> =
+                        spans.iter().map(|&(a, b)| Change { from: a, to: b, text: String::new() }).collect();
+                    let carets: Vec<usize> = spans.iter().map(|s| s.0).collect();
+                    if changes.iter().all(|c| c.from == c.to) {
+                        self.set_carets(carets.iter().map(|&p| Selection::caret(p)).collect(), 0);
+                    } else {
+                        self.vim_edit(changes, &carets, Assoc::Before);
+                    }
+                }
+                self.begin_insert(1, false);
+                true
+            }
+            Op::Indent | Op::Outdent | Op::Comment => {
+                let head = self.head();
+                let lr = if line_ranges.is_empty() {
+                    spans
+                        .iter()
+                        .map(|&(a, b)| (rope.char_to_line(a), rope.char_to_line(b.saturating_sub(1).max(a))))
+                        .collect()
+                } else {
+                    line_ranges.clone()
+                };
+                let sels: Vec<Selection> =
+                    lr.iter().map(|&(l1, l2)| Selection::new(line_start(&rope, l1), line_end(&rope, l2))).collect();
+                self.set_carets(sels, 0);
+                let before = self.active_doc().map(|d| d.doc.version());
+                match op {
+                    Op::Indent => actions::edit_op(self, |d, st| Some(edit::indent_lines(d, st))),
+                    Op::Outdent => actions::edit_op(self, |d, st| Some(edit::unindent_lines(d, st))),
+                    _ => actions::edit_op(self, lines::comment_line),
+                };
+                let done = self.active_doc().map(|d| d.doc.version()) != before;
+                if op == Op::Comment {
+                    let p = self.active_doc().map_or(head, |d| d.doc.rope().len_chars().min(head));
+                    self.set_caret(p);
+                } else {
+                    let p = self.rope().map_or(0, |r| first_non_ws(&r, lr[0].0.min(v::last_text_line(&r))));
+                    self.set_caret(p);
+                }
+                done
+            }
+            Op::Lower | Op::Upper | Op::Toggle => {
+                let conv = |s: &str| -> String {
+                    match op {
+                        Op::Lower => s.to_lowercase(),
+                        Op::Upper => s.to_uppercase(),
+                        _ => s
+                            .chars()
+                            .flat_map(|c| -> Vec<char> {
+                                if c.is_lowercase() { c.to_uppercase().collect() } else { c.to_lowercase().collect() }
+                            })
+                            .collect(),
+                    }
+                };
+                let changes: Vec<Change> = spans
+                    .iter()
+                    .map(|&(a, b)| Change { from: a, to: b, text: conv(&rope.slice(a..b).to_string()) })
+                    .collect();
+                let carets = vec![first];
+                self.vim_edit(changes, &carets, Assoc::Before)
+            }
+        }
+    }
+
+    fn carets_to_first_non_blank(&mut self) {
+        let Some(dv) = self.active_doc() else { return };
+        let r = dv.doc.rope();
+        let last = v::last_text_line(r);
+        let sels: Vec<Selection> = dv
+            .doc
+            .sels()
+            .ranges()
+            .iter()
+            .map(|s| Selection::caret(first_non_ws(r, r.char_to_line(s.head).min(last))))
+            .collect();
+        self.set_carets(sels, 0);
+    }
+
+    // ---- registers ----
+
+    fn set_reg(&mut self, reg: Option<char>, text: String, linewise: bool, yank: bool) {
+        match reg {
+            Some('_') => return,
+            Some(c) if c.is_ascii_lowercase() => {
+                self.vim.regs.insert(c, (text.clone(), linewise));
+            }
+            Some(c) if c.is_ascii_uppercase() => {
+                let e = self.vim.regs.entry(c.to_ascii_lowercase()).or_default();
+                if e.1 && !e.0.ends_with('\n') {
+                    e.0.push('\n');
+                }
+                e.0.push_str(&text);
+                e.1 |= linewise;
+            }
+            Some('0') => {
+                self.vim.regs.insert('0', (text.clone(), linewise));
+            }
+            _ => self.clipboard.set(text.clone(), linewise),
+        }
+        if yank && matches!(reg, None | Some('"' | '+' | '*')) {
+            self.vim.regs.insert('0', (text, linewise));
+        }
+    }
+
+    fn get_reg(&mut self, reg: Option<char>) -> Option<(String, bool)> {
+        match reg {
+            Some('_') => None,
+            Some(c) if c.is_ascii_alphabetic() || c == '0' => self.vim.regs.get(&c.to_ascii_lowercase()).cloned(),
+            _ => {
+                let (t, lw) = self.clipboard.get();
+                let lw = lw || t.ends_with('\n');
+                Some((t, lw))
+            }
+        }
+    }
+
+    // ---- actions ----
+
+    fn vim_act(&mut self, a: Act, cmd: &Cmd) -> bool {
+        let n = cmd.n();
+        match a {
+            Act::Insert(at) => {
+                self.enter_insert(at, n);
+                true
+            }
+            Act::Put(before) => self.put(before, cmd),
+            Act::Join => {
+                let mut done = false;
+                if let Mode::Visual(_) = self.vim.mode {
+                    self.vim.mode = Mode::Normal;
+                    let one_line =
+                        self.rope().is_some_and(|r| r.char_to_line(self.vim.vis.0) == r.char_to_line(self.vim.vis.1));
+                    if one_line {
+                        let p = self.vim.vis.1;
+                        self.set_caret(p);
+                    }
+                    let before = self.active_doc().map(|d| d.doc.version());
+                    actions::edit_op(self, |d, _| lines::join_lines(d));
+                    self.collapse_to_from();
+                    return self.active_doc().map(|d| d.doc.version()) != before;
+                }
+                for _ in 0..n.saturating_sub(1).max(1) {
+                    let before = self.active_doc().map(|d| d.doc.version());
+                    actions::edit_op(self, |d, _| lines::join_lines(d));
+                    done |= self.active_doc().map(|d| d.doc.version()) != before;
+                }
+                done
+            }
+            Act::ReplaceChar(c) => self.replace_chars(c, n),
+            Act::ToggleChar => {
+                let Some(rope) = self.rope() else { return false };
+                let p = self.head();
+                let e = line_end(&rope, rope.char_to_line(p));
+                let to = (p + n).min(e);
+                if to <= p {
+                    return false;
+                }
+                let t: String = rope
+                    .slice(p..to)
+                    .chars()
+                    .flat_map(|c| -> Vec<char> {
+                        if c.is_lowercase() { c.to_uppercase().collect() } else { c.to_lowercase().collect() }
+                    })
+                    .collect();
+                self.vim_edit(vec![Change { from: p, to, text: t }], &[to], Assoc::After)
+            }
+            Act::Undo | Act::Redo => {
+                let id = if a == Act::Undo { "$Undo" } else { "$Redo" };
+                for _ in 0..n {
+                    actions::dispatch(self, id);
+                }
+                self.collapse_to_from();
+                false
+            }
+            Act::Repeat => {
+                self.repeat_change(cmd.count);
+                false
+            }
+            Act::Visual(kind) => {
+                self.visual(kind);
+                false
+            }
+            Act::CmdLine(k) => {
+                let text = if k == ':' && matches!(self.vim.mode, Mode::Visual(_)) {
+                    self.vim.mode = Mode::Normal;
+                    let p = self.vim.vis.1;
+                    self.set_caret(p);
+                    "'<,'>".to_string()
+                } else if k == ':' && cmd.count.is_some() {
+                    format!(".,.+{}", n - 1)
+                } else {
+                    String::new()
+                };
+                self.vim.cmdline = Some(CmdLine { kind: k, field: TextField::new(&text) });
+                false
+            }
+            Act::ReplaceMode => {
+                self.vim.mode = Mode::Replace;
+                self.vim.replaced.clear();
+                self.vim.session.clear();
+                self.vim.insert_repeat = 0;
+                true
+            }
+            Act::ScrollTo(c) => {
+                if c == 'z' {
+                    actions::dispatch(self, "EditorScrollToCenter");
+                } else {
+                    let i = self.active;
+                    if let Some(dv) = self.docs.get_mut(i) {
+                        let line = dv.doc.rope().char_to_line(dv.doc.sels().primary().head);
+                        dv.view.top =
+                            if c == 't' { line } else { line.saturating_sub(dv.view.height.saturating_sub(1)) };
+                        dv.view.top_sub = 0;
+                        dv.view.follow = false;
+                    }
+                }
+                false
+            }
+            Act::Back => {
+                for _ in 0..n {
+                    self.nav_back();
+                }
+                false
+            }
+            Act::Forward => {
+                for _ in 0..n {
+                    self.nav_forward();
+                }
+                false
+            }
+            Act::Increment(up) => {
+                let Some(rope) = self.rope() else { return false };
+                let d = n as i64 * if up { 1 } else { -1 };
+                let Some((a, b, t)) = v::increment(&rope, self.head(), d) else { return false };
+                let end = a + t.chars().count() - 1;
+                let done = self.vim_edit(vec![Change { from: a, to: b, text: t }], &[a], Assoc::Before);
+                self.set_caret(end);
+                done
+            }
+            Act::SetMark(c) => {
+                if let Some(path) = self.active_doc().map(|d| d.doc.path.clone()) {
+                    let p = self.head();
+                    self.vim.marks.insert((path, c), p);
+                }
+                false
+            }
+            Act::JumpBack => {
+                self.nav_back();
+                false
+            }
+            Act::Record(c) => {
+                self.vim.recording = Some((c, Vec::new()));
+                false
+            }
+            Act::StopRecord => {
+                if let Some((c, mut keys)) = self.vim.recording.take() {
+                    keys.pop();
+                    self.vim.macros.insert(c, keys);
+                }
+                false
+            }
+            Act::Play(c) => {
+                self.play(c, n);
+                false
+            }
+            Act::Ide(id) => {
+                if !actions::dispatch(self, id)
+                    && let Some(msg) = self.action_off_message(id)
+                {
+                    self.set_status(msg);
+                }
+                false
+            }
+            Act::WriteQuit | Act::Quit => {
+                actions::dispatch(self, "CloseContent");
+                false
+            }
+            Act::Escape => {
+                if let Mode::Visual(_) = self.vim.mode {
+                    self.vim.mode = Mode::Normal;
+                    let p = self.vim.vis.1;
+                    self.set_caret(p);
+                } else if !actions::dispatch_popup(self, "EditorEscape") {
+                    actions::dispatch(self, "EditorEscape");
+                }
+                false
+            }
+            Act::SwapEnds => {
+                self.vim.vis = (self.vim.vis.1, self.vim.vis.0);
+                self.vim.goal = None;
+                false
+            }
+            Act::BlockInsert(append) => {
+                let Some(dv) = self.active_doc() else { return false };
+                let block = self.vim.mode == Mode::Visual(VKind::Block);
+                let sels: Vec<Selection> = if block {
+                    dv.doc
+                        .sels()
+                        .ranges()
+                        .iter()
+                        .map(|s| Selection::caret(if append { s.to() } else { s.from() }))
+                        .collect()
+                } else {
+                    let s = dv.doc.sels().primary();
+                    vec![Selection::caret(if append { s.to() } else { s.from() })]
+                };
+                self.vim.mode = Mode::Normal;
+                self.set_carets(sels, 0);
+                self.begin_insert(1, false);
+                self.vim.block_insert = block;
+                true
+            }
+        }
+    }
+
+    /// Selections that remain after a command in Normal mode become carets at their start.
+    fn collapse_to_from(&mut self) {
+        let Some(dv) = self.active_doc() else { return };
+        if dv.doc.sels().ranges().iter().any(|s| !s.is_empty()) {
+            let sels: Vec<Selection> = dv.doc.sels().ranges().iter().map(|s| Selection::caret(s.from())).collect();
+            let p = dv.doc.sels().primary_index();
+            self.set_carets(sels, p);
+        }
+    }
+
+    fn begin_insert(&mut self, n: usize, newline: bool) {
+        self.vim.mode = Mode::Insert;
+        self.vim.session.clear();
+        self.vim.insert_repeat = n.saturating_sub(1);
+        self.vim.insert_newline = newline;
+        self.vim.block_insert = false;
+    }
+
+    fn enter_insert(&mut self, at: Ins, n: usize) {
+        let Some(dv) = self.active_doc() else { return };
+        let rope = dv.doc.rope().clone();
+        match at {
+            Ins::Below => {
+                actions::dispatch(self, "EditorStartNewLine");
+            }
+            Ins::Above => {
+                actions::dispatch(self, "EditorStartNewLineBefore");
+            }
+            _ => {
+                let sels: Vec<Selection> = dv
+                    .doc
+                    .sels()
+                    .ranges()
+                    .iter()
+                    .map(|s| {
+                        let p = s.head;
+                        let line = rope.char_to_line(p);
+                        Selection::caret(match at {
+                            Ins::After if ch(&rope, p) != '\n' => p + 1,
+                            Ins::LineStart => first_non_ws(&rope, line),
+                            Ins::LineEnd => line_end(&rope, line),
+                            _ => p,
+                        })
+                    })
+                    .collect();
+                let p = dv.doc.sels().primary_index();
+                self.set_carets(sels, p);
+            }
+        }
+        self.begin_insert(n, matches!(at, Ins::Below | Ins::Above));
+    }
+
+    /// Esc in Insert or Replace mode.
+    fn leave_insert(&mut self) {
+        // Esc ends a rename by keeping the new name (in the IDE Esc would undo it).
+        let key = if self.in_inplace_rename() { "EditorEnter" } else { "EditorEscape" };
+        actions::dispatch_popup(self, key);
+        self.completion = None;
+        self.signature = None;
+        let keys = self.vim.session.clone();
+        let reps = std::mem::take(&mut self.vim.insert_repeat);
+        if reps > 0 && !keys.is_empty() && self.start_replay() {
+            let total = keys.len().saturating_mul(reps);
+            if total > self.vim.budget {
+                self.set_error("Zu viel zu wiederholen (Zähler zu groß)");
+            } else {
+                let mode = self.vim.mode;
+                for _ in 0..reps {
+                    if self.vim.insert_newline {
+                        self.vim_feed(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+                    }
+                    for k in &keys {
+                        self.vim_feed(*k);
+                    }
+                    self.vim.mode = mode;
+                }
+            }
+        }
+        self.vim.session = keys;
+        if self.vim.block_insert {
+            if let Some(dv) = self.active_doc() {
+                let first = dv.doc.sels().ranges()[0];
+                self.set_carets(vec![first], 0);
+            }
+            self.vim.block_insert = false;
+        }
+        if let Some(cmd) = self.vim.change.take() {
+            self.vim.last_change = Some(LastChange { cmd, typed: self.vim.session.clone() });
+        }
+        self.vim.mode = Mode::Normal;
+        self.vim_end_group();
+        // The caret steps back onto the last typed char.
+        if let Some(dv) = self.active_doc() {
+            let r = dv.doc.rope();
+            let sels: Vec<Selection> = dv
+                .doc
+                .sels()
+                .ranges()
+                .iter()
+                .map(|s| {
+                    let ls = line_start(r, r.char_to_line(s.head));
+                    Selection::caret(if s.head > ls { s.head - 1 } else { s.head })
+                })
+                .collect();
+            let p = dv.doc.sels().primary_index();
+            self.set_carets(sels, p);
+        }
+        self.vim_settle();
+    }
+
+    /// A replayed key (`.`, counts, macros) goes the normal way, but is not recorded again.
+    fn vim_feed(&mut self, k: KeyEvent) {
+        if self.vim.budget == 0 {
+            return;
+        }
+        self.vim.budget -= 1;
+        self.vim.depth += 1;
+        self.handle_key(k);
+        self.vim.depth -= 1;
+    }
+
+    fn start_replay(&mut self) -> bool {
+        if self.vim.depth >= MAX_DEPTH {
+            self.set_error("Makro/Wiederholung zu tief verschachtelt");
+            return false;
+        }
+        if self.vim.depth == 0 {
+            self.vim.budget = MAX_MACRO_KEYS;
+        }
+        true
+    }
+
+    fn repeat_change(&mut self, count: Option<usize>) {
+        let Some(lc) = self.vim.last_change.clone() else { return };
+        if !self.start_replay() {
+            return;
+        }
+        let mut cmd = lc.cmd;
+        if count.is_some() {
+            cmd.count = count;
+        }
+        let owner = self.vim_begin_group();
+        self.vim.depth += 1;
+        self.vim_run(cmd, true);
+        if matches!(self.vim.mode, Mode::Insert | Mode::Replace) {
+            for k in &lc.typed {
+                self.vim_feed(*k);
+            }
+            self.leave_insert();
+        }
+        self.vim.depth -= 1;
+        if owner {
+            self.vim_end_group();
+        }
+        self.vim_settle();
+    }
+
+    fn play(&mut self, c: char, n: usize) {
+        let c = if c == '@' {
+            match self.vim.last_macro {
+                Some(m) => m,
+                None => return self.set_error("Noch kein Makro abgespielt"),
+            }
+        } else {
+            c
+        };
+        let Some(keys) = self.vim.macros.get(&c).cloned() else {
+            return self.set_error(format!("Makro @{c} ist leer"));
+        };
+        if !self.start_replay() {
+            return;
+        }
+        self.vim.last_macro = Some(c);
+        'outer: for _ in 0..n {
+            for k in &keys {
+                if self.vim.budget == 0 {
+                    self.set_error("Makro abgebrochen (zu viele Tasten)");
+                    break 'outer;
+                }
+                self.vim_feed(*k);
+            }
+        }
+    }
+
+    fn put(&mut self, before: bool, cmd: &Cmd) -> bool {
+        let Some((text, lw)) = self.get_reg(cmd.reg) else { return false };
+        if text.is_empty() {
+            return false;
+        }
+        let n = cmd.n();
+        if text.chars().count().saturating_mul(n) > MAX_TEXT {
+            self.set_error("Zu viel Text zum Einfügen (über 10 MB)");
+            return false;
+        }
+        let Some(rope) = self.rope() else { return false };
+        if let Mode::Visual(kind) = self.vim.mode {
+            // The selection is replaced; `p` keeps it in the register, `P` does not.
+            let (a, b) = {
+                let s = self.active_doc().map(|d| d.doc.sels().primary()).unwrap_or(Selection::caret(0));
+                (s.from(), s.to())
+            };
+            let old = rope.slice(a..b).to_string();
+            let mut body = text.repeat(n);
+            if lw && kind != VKind::Line {
+                body = format!("\n{}", body.trim_end_matches('\n'));
+                body.push('\n');
+            } else if !lw && kind == VKind::Line {
+                body.push('\n');
+            }
+            self.vim.mode = Mode::Normal;
+            let done = self.vim_edit(vec![Change { from: a, to: b, text: body }], &[a], Assoc::Before);
+            if !before {
+                self.set_reg(cmd.reg, old, kind == VKind::Line, false);
+            }
+            return done;
+        }
+        let pos = self.head();
+        let line = rope.char_to_line(pos);
+        if lw {
+            let mut body = text.repeat(n);
+            if !body.ends_with('\n') {
+                body.push('\n');
+            }
+            let (at, body, target) = if before {
+                (line_start(&rope, line), body, line)
+            } else if line < last_line(&rope) {
+                (line_start(&rope, line + 1), body, line + 1)
+            } else {
+                (rope.len_chars(), format!("\n{}", body.trim_end_matches('\n')), line + 1)
+            };
+            let done = self.vim_edit(vec![Change { from: at, to: at, text: body }], &[at], Assoc::Before);
+            if let Some(r) = self.rope() {
+                self.set_caret(first_non_ws(&r, target.min(last_line(&r))));
+            }
+            done
+        } else {
+            let body = text.repeat(n);
+            let at = if before || ch(&rope, pos) == '\n' { pos } else { pos + 1 };
+            let len = body.chars().count();
+            let multi = body.contains('\n');
+            let done = self.vim_edit(vec![Change { from: at, to: at, text: body }], &[at], Assoc::Before);
+            self.set_caret(if multi { at } else { at + len - 1 });
+            done
+        }
+    }
+
+    fn replace_chars(&mut self, c: char, n: usize) -> bool {
+        let Some(rope) = self.rope() else { return false };
+        let c = if c == '\r' { '\n' } else { c };
+        if let Mode::Visual(_) = self.vim.mode {
+            let Some(dv) = self.active_doc() else { return false };
+            let changes: Vec<Change> = dv
+                .doc
+                .sels()
+                .ranges()
+                .iter()
+                .map(|s| Change {
+                    from: s.from(),
+                    to: s.to(),
+                    text: rope.slice(s.from()..s.to()).chars().map(|x| if x == '\n' { x } else { c }).collect(),
+                })
+                .collect();
+            let first = changes.first().map_or(0, |c| c.from);
+            self.vim.mode = Mode::Normal;
+            return self.vim_edit(changes, &[first], Assoc::Before);
+        }
+        let p = self.head();
+        let e = line_end(&rope, rope.char_to_line(p));
+        if p + n > e {
+            return false;
+        }
+        let text = if c == '\n' { "\n".to_string() } else { c.to_string().repeat(n) };
+        let caret = if c == '\n' { p + 1 } else { p + n - 1 };
+        let done = self.vim_edit(vec![Change { from: p, to: p + n, text }], &[p], Assoc::Before);
+        self.set_caret(caret);
+        done
+    }
+
+    // ---- Visual mode ----
+
+    fn visual(&mut self, kind: VKind) {
+        match self.vim.mode {
+            Mode::Visual(k) if k == kind => {
+                self.vim.mode = Mode::Normal;
+                let p = self.vim.vis.1;
+                self.set_caret(p);
+            }
+            Mode::Visual(_) => self.vim.mode = Mode::Visual(kind),
+            _ => {
+                let p = self.head();
+                self.vim.vis = (p, p);
+                self.vim.goal = None;
+                self.vim.mode = Mode::Visual(kind);
+            }
+        }
+    }
+
+    fn vim_select(&mut self, o: Object, around: bool) {
+        let Some(rope) = self.rope() else { return };
+        let list = match self.docs.get_mut(self.active) {
+            Some(dv) => dv.bracket_list().to_vec(),
+            None => return,
+        };
+        let Some((a, b, lw)) = v::object_range(&rope, self.vim.vis.1, o, around, &list) else { return };
+        if b <= a && !lw {
+            return;
+        }
+        if lw {
+            self.vim.mode = Mode::Visual(VKind::Line);
+        }
+        self.vim.vis = (a, b.saturating_sub(1).max(a));
+    }
+
+    /// Operator on the selection; returns the command `.` repeats (same number of lines or chars).
+    fn vim_visual_op(&mut self, op: Op, whole: bool, cmd: &Cmd) -> Option<Cmd> {
+        let Mode::Visual(kind) = self.vim.mode else { return None };
+        let rope = self.rope()?;
+        let linewise = whole || kind == VKind::Line;
+        let (a, c) = self.vim.vis;
+        let (from, to) = (a.min(c), a.max(c));
+        let ranges: Vec<(usize, usize, bool)> = if linewise {
+            vec![(from, to, true)]
+        } else if kind == VKind::Block {
+            self.active_doc()?.doc.sels().ranges().iter().map(|s| (s.from(), s.to(), false)).collect()
+        } else {
+            vec![(from, (to + 1).min(rope.len_chars()), false)]
+        };
+        self.vim.mode = Mode::Normal;
+        let (l1, l2) = (rope.char_to_line(from), rope.char_to_line(to));
+        self.apply_op(op, ranges, cmd.reg);
+        if op == Op::Change && kind == VKind::Block {
+            self.vim.block_insert = true;
+        }
+        if kind == VKind::Block
+            && self.vim.mode == Mode::Normal
+            && let Some(first) = self.active_doc().map(|d| d.doc.sels().ranges()[0])
+        {
+            // Only Change keeps a caret per line (typing goes to every line).
+            self.set_carets(vec![first], 0);
+        }
+        match kind {
+            _ if op == Op::Yank => None,
+            _ if linewise => Some(Cmd { reg: cmd.reg, count: Some(l2 - l1 + 1), kind: Kind::Op(op, Target::Lines) }),
+            VKind::Char if l1 == l2 => Some(Cmd {
+                reg: cmd.reg,
+                count: Some(to + 1 - from),
+                kind: Kind::Op(op, Target::Motion(Motion::Right)),
+            }),
+            _ => None,
+        }
+    }
+
+    // ---- command line ----
+
+    pub(crate) fn vim_paste(&mut self, text: &str) -> bool {
+        let Some(c) = &mut self.vim.cmdline else { return false };
+        for ch in text.lines().next().unwrap_or("").chars() {
+            c.field.apply(FieldKey::Char(ch));
+        }
+        true
+    }
+
+    fn cmdline_key(&mut self, k: &KeyEvent) {
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+        let Some(c) = &mut self.vim.cmdline else { return };
+        match k.code {
+            _ if is_escape(k) => self.vim.cmdline = None,
+            KeyCode::Enter => {
+                let c = self.vim.cmdline.take().expect("open");
+                if c.kind == ':' {
+                    self.ex(&c.field.text);
+                } else {
+                    self.search_cmd(c.kind, &c.field.text);
+                }
+            }
+            KeyCode::Backspace if c.field.text.is_empty() => self.vim.cmdline = None,
+            KeyCode::Char('u') if ctrl => c.field = TextField::new(""),
+            KeyCode::Char('w') if ctrl => {
+                c.field.apply(FieldKey::WordBackspace);
+            }
+            _ => {
+                if let Some(fk) = myde_tui::input::field_key(k) {
+                    c.field.apply(fk);
+                }
+            }
+        }
+    }
+
+    fn search_cmd(&mut self, kind: char, text: &str) {
+        let pat = if text.is_empty() {
+            match &self.vim.search {
+                Some((p, _)) => p.clone(),
+                None => return self.set_error("Kein vorheriges Suchmuster"),
+            }
+        } else {
+            v::pattern(text)
+        };
+        self.vim.search = Some((pat, kind == '/'));
+        self.vim_run(Cmd { reg: None, count: None, kind: Kind::Move(Motion::Search(false)) }, false);
+    }
+
+    /// An Ex command (`:` line).
+    fn ex(&mut self, line: &str) {
+        let line = line.trim().trim_start_matches(':').trim_start();
+        if line.is_empty() {
+            return;
+        }
+        let Some(rope) = self.rope() else { return };
+        let cur = rope.char_to_line(self.head().min(rope.len_chars()));
+        let last = v::last_text_line(&rope);
+        let (range, rest) = match v::parse_range(line, cur, last, self.vim.last_visual) {
+            Ok(r) => r,
+            Err(e) => return self.set_error(e),
+        };
+        let rest = rest.trim();
+        if let Some(sub) = v::parse_substitute(rest) {
+            return match sub {
+                Ok(s) => self.substitute(range.unwrap_or((cur, cur)), s),
+                Err(e) => self.set_error(e),
+            };
+        }
+        let (name, arg) = rest.split_once(char::is_whitespace).map_or((rest, ""), |(a, b)| (a, b.trim()));
+        match name {
+            "" => {
+                if let Some((_, b)) = range {
+                    if let Some(path) = self.active_doc().map(|d| d.doc.path.clone()) {
+                        let here = self.head();
+                        self.back.push((path, here));
+                        self.forward.clear();
+                    }
+                    self.vim.mode = Mode::Normal;
+                    self.set_caret(first_non_ws(&rope, b));
+                    self.vim_settle();
+                }
+            }
+            "w" | "write" | "w!" => {
+                let i = self.active;
+                if self.save_doc(i) {
+                    let name = self.active_doc().map(|d| d.title()).unwrap_or_default();
+                    self.set_status(format!("„{name}“ gespeichert"));
+                }
+            }
+            "wa" | "wall" => {
+                if self.save_all() {
+                    self.set_status("Alle Dateien gespeichert");
+                }
+            }
+            // myDE never throws edits away: `:q!` saves like `:q` (Spec 11.6).
+            "q" | "quit" | "q!" | "quit!" | "clo" | "close" | "wq" | "wq!" | "x" | "x!" | "xit" | "exit" => {
+                actions::dispatch(self, "CloseContent");
+            }
+            "qa" | "qall" | "qa!" | "qall!" | "quitall" | "wqa" | "wqall" | "xa" | "xall" => self.request_quit(),
+            "noh" | "nohlsearch" => self.vim.highlight = false,
+            "bn" | "bnext" => self.cycle_tab(1),
+            "bp" | "bprevious" | "bN" | "bNext" => self.cycle_tab(-1),
+            "e" | "edit" if !arg.is_empty() => {
+                let p = Path::new(arg);
+                let path = if p.is_absolute() { p.to_path_buf() } else { self.root.join(p) };
+                if path.is_file() {
+                    self.open(&path);
+                } else {
+                    self.set_error(format!("Datei nicht gefunden: {arg}"));
+                }
+            }
+            _ => self.set_error(format!("Unbekannter Befehl: :{rest}")),
+        }
+    }
+
+    fn substitute(&mut self, (l1, l2): (usize, usize), s: v::Substitute) {
+        let Some(rope) = self.rope() else { return };
+        let q = Query { text: s.pattern.clone(), case_sensitive: !s.ignore_case, whole_words: false, regex: true };
+        let re = match q.compile() {
+            Ok(Some(re)) => re,
+            Ok(None) => return,
+            Err(e) => return self.set_error(format!("Ungültiges Suchmuster: {e}")),
+        };
+        self.vim.search = Some((s.pattern.clone(), true));
+        let mut changes = Vec::new();
+        let mut size = 0usize;
+        let mut count = 0;
+        let mut last_line_hit = None;
+        for l in l1..=l2.min(v::last_text_line(&rope)) {
+            let ls = line_start(&rope, l);
+            let text = rope.slice(ls..line_end(&rope, l)).to_string();
+            let mut out = String::new();
+            let mut at = 0;
+            let mut hit = false;
+            for caps in re.captures_iter(&text) {
+                let m = caps.get(0).expect("whole match");
+                out.push_str(&text[at..m.start()]);
+                caps.expand(&s.replacement, &mut out);
+                at = m.end();
+                hit = true;
+                count += 1;
+                if !s.global {
+                    break;
+                }
+            }
+            if hit {
+                out.push_str(&text[at..]);
+                size += out.len();
+                if size > MAX_TEXT {
+                    return self.set_error("Ersetzen abgebrochen: Ergebnis zu groß");
+                }
+                changes.push(Change { from: ls, to: ls + text.chars().count(), text: out });
+                last_line_hit = Some(l);
+            }
+        }
+        let Some(hit_line) = last_line_hit else {
+            return self.set_error(format!("Muster nicht gefunden: {}", s.pattern));
+        };
+        let lines = changes.len();
+        let caret = line_start(&rope, hit_line);
+        self.vim_begin_group();
+        self.vim_edit(changes, &[caret], Assoc::Before);
+        self.vim_end_group();
+        if let Some(r) = self.rope() {
+            self.set_caret(first_non_ws(&r, hit_line.min(v::last_text_line(&r))));
+        }
+        self.vim.mode = Mode::Normal;
+        self.vim_settle();
+        let (e, z) =
+            (if count == 1 { "Ersetzung" } else { "Ersetzungen" }, if lines == 1 { "Zeile" } else { "Zeilen" });
+        self.set_status(format!("{count} {e} in {lines} {z}"));
+    }
+
+    // ---- display ----
+
+    /// Status bar: mode, started command, macro recording.
+    pub fn vim_status(&self) -> Option<String> {
+        if !self.vim.on {
+            return None;
+        }
+        let mode = match self.vim.mode {
+            Mode::Normal => "NORMAL",
+            Mode::Insert => "INSERT",
+            Mode::Replace => "REPLACE",
+            Mode::Visual(VKind::Char) => "VISUAL",
+            Mode::Visual(VKind::Line) => "V-LINE",
+            Mode::Visual(VKind::Block) => "V-BLOCK",
+        };
+        let mut s = String::new();
+        let keys: String = self.vim.keys.iter().map(|k| k.label()).collect();
+        if !keys.is_empty() {
+            s.push_str(&keys);
+            s.push_str("  ");
+        }
+        if let Some((c, _)) = &self.vim.recording {
+            s.push_str(&format!("recording @{c}  "));
+        }
+        s.push_str(mode);
+        Some(s)
+    }
+
+    /// Command line in the status bar: text with its prefix and the cursor column.
+    pub(crate) fn vim_cmdline(&self) -> Option<(String, usize)> {
+        let c = self.vim.cmdline.as_ref()?;
+        Some((format!("{}{}", c.kind, c.field.text), c.field.cursor + 1))
+    }
+
+    /// Block caret of Normal and Visual mode in tab `i`.
+    pub(crate) fn vim_block(&self, i: usize) -> Option<usize> {
+        if !self.vim.on || i != self.active || matches!(self.vim.mode, Mode::Insert | Mode::Replace) {
+            return None;
+        }
+        let dv = self.docs.get(i)?;
+        Some(match self.vim.mode {
+            Mode::Visual(_) => self.vim.vis.1,
+            _ => dv.doc.sels().primary().head,
+        })
+    }
+
+    /// Search matches shown until `:noh` (cached per document version).
+    pub(crate) fn vim_highlights(&mut self, i: usize) -> Vec<(usize, usize)> {
+        if !self.vim.on || !self.vim.highlight {
+            return Vec::new();
+        }
+        let (Some(dv), Some((pat, _))) = (self.docs.get(i), &self.vim.search) else { return Vec::new() };
+        let key = (dv.doc.path.clone(), dv.doc.version(), pat.clone());
+        if let Some(c) = &self.vim.hl_cache
+            && (&c.0, c.1, &c.2) == (&key.0, key.1, &key.2)
+        {
+            return c.3.clone();
+        }
+        let q = Query { text: pat.clone(), case_sensitive: true, whole_words: false, regex: true };
+        let found = match q.compile() {
+            Ok(Some(re)) => find_all(dv.doc.rope(), &re),
+            _ => Vec::new(),
+        };
+        self.vim.hl_cache = Some((key.0, key.1, key.2, found.clone()));
+        found
+    }
+}
+
+fn regex_escape(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.chars() {
+        if "\\.+*?()|[]{}^$#&-~".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
