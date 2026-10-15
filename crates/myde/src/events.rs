@@ -85,6 +85,8 @@ impl App {
                 Overlay::Find(_) => self.paste_into_find(&text),
                 #[cfg(feature = "find-in-path")]
                 Overlay::FindPath(_) => self.paste_into_find_path(&text),
+                #[cfg(feature = "git")]
+                Overlay::Commit(_) => self.commit_paste(&text),
                 Overlay::FileOp(ref mut st) => {
                     for c in text.lines().next().unwrap_or("").chars() {
                         st.field.apply(myde_tui::field::FieldKey::Char(c));
@@ -190,6 +192,10 @@ impl App {
             Overlay::GotoLine(_) => self.goto_key(k),
             #[cfg(feature = "debugger")]
             Overlay::Evaluate(_) => self.evaluate_key(k),
+            #[cfg(feature = "git")]
+            Overlay::Commit(_) => self.commit_key(k),
+            #[cfg(feature = "git")]
+            Overlay::Diff(_) => self.diff_key(k),
             Overlay::Recovery(_) => self.recovery_key(k),
             Overlay::History(_) => self.history_key(k),
             Overlay::Doc(_) => self.doc_key(k),
@@ -338,6 +344,13 @@ impl App {
                 if !ed.contains(Position::new(x, y)) {
                     return;
                 }
+                // Annotations left of the line numbers show their commit (Spec 11.5).
+                if x < ed.x + self.annotation_width() && !self.reading_active() {
+                    if let Some(line) = self.gutter_line((y - ed.y) as usize) {
+                        self.annotation_click(line);
+                    }
+                    return;
+                }
                 // The gutter: a click sets or clears a breakpoint (Spec 11.4).
                 if x < text_x {
                     if self.action_on("ToggleLineBreakpoint") && !self.reading_active() {
@@ -426,6 +439,16 @@ impl App {
 }
 
 impl App {
+    /// The line shown in screen row `row` of the active tab; `None` below the text.
+    pub(crate) fn gutter_line(&self, row: usize) -> Option<usize> {
+        let dv = self.active_doc()?;
+        let rope = dv.doc.rope();
+        if !dv.view.wrap && dv.view.top + row >= rope.len_lines() {
+            return None;
+        }
+        Some(rope.char_to_line(dv.view.pos_at(rope, 0, row, self.settings.tab_width)))
+    }
+
     /// Selection and length of the open popup list (the wheel moves it like ↑/↓).
     pub(crate) fn popup_list(&self) -> Option<(usize, usize)> {
         match &self.overlay {

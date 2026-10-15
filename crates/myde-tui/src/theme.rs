@@ -36,6 +36,12 @@ pub struct Theme {
     pub exec_line: Color,
     /// Focus color of a graphical front end (active tab, input fields).
     pub accent: Color,
+    /// Git: gutter signs and file names (Spec 11.5).
+    pub vcs_added: Color,
+    pub vcs_modified: Color,
+    pub vcs_deleted: Color,
+    pub vcs_untracked: Color,
+    pub vcs_conflict: Color,
 }
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color {
@@ -74,6 +80,11 @@ impl Theme {
             diff_delete: rgb(92, 61, 61),
             exec_line: rgb(45, 96, 153),
             accent: rgb(74, 136, 199),
+            vcs_added: rgb(98, 151, 85),
+            vcs_modified: rgb(104, 151, 187),
+            vcs_deleted: rgb(128, 128, 128),
+            vcs_untracked: rgb(209, 103, 90),
+            vcs_conflict: rgb(255, 107, 104),
         }
     }
 

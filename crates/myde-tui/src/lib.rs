@@ -17,6 +17,7 @@ pub mod termkeys;
 pub mod theme;
 pub mod toolwin;
 pub mod tree;
+pub mod vcs;
 pub mod view;
 
 use ratatui::buffer::Buffer;

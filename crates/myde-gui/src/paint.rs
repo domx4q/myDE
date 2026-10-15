@@ -477,8 +477,8 @@ mod tests {
         let Some(mut p) = painter() else { return };
         let theme = Theme::darcula();
         let tabs = [
-            myde_tui::chrome::TabInfo { title: "a.c".into(), dirty: false },
-            myde_tui::chrome::TabInfo { title: "b.c".into(), dirty: false },
+            myde_tui::chrome::TabInfo { title: "a.c".into(), dirty: false, color: None },
+            myde_tui::chrome::TabInfo { title: "b.c".into(), dirty: false, color: None },
         ];
         let (buf, w, _) = picture(&mut p, 30, 2, |b, _| {
             let area = ratatui::layout::Rect::new(0, 0, 30, 1);
@@ -579,8 +579,8 @@ mod tests {
         let Some(mut p) = painter() else { return };
         let theme = Theme::darcula();
         let tabs = [
-            myde_tui::chrome::TabInfo { title: "eins.c".into(), dirty: false },
-            myde_tui::chrome::TabInfo { title: "zwei.c".into(), dirty: false },
+            myde_tui::chrome::TabInfo { title: "eins.c".into(), dirty: false, color: None },
+            myde_tui::chrome::TabInfo { title: "zwei.c".into(), dirty: false, color: None },
         ];
         // Tabs fill columns 0..12, the divider of a split view sits in column 12.
         let (buf, _, _) = picture(&mut p, 20, 2, |b, _| {

@@ -2,7 +2,7 @@
 
 use crate::app::App;
 use crate::docview::Diag;
-#[cfg(any(feature = "lsp", feature = "run"))]
+#[cfg(any(feature = "lsp", feature = "run", feature = "git"))]
 use crate::overlay::PickKind;
 use crate::overlay::{Overlay, PickState};
 use myde_core::Selections;
@@ -126,6 +126,12 @@ impl App {
             PickKind::Program(list) => {
                 if let Some(p) = list.get(p.selected).cloned() {
                     self.program_chosen(p);
+                }
+            }
+            #[cfg(feature = "git")]
+            PickKind::Vcs(ids) => {
+                if let Some(id) = ids.get(p.selected) {
+                    crate::actions::dispatch(self, id);
                 }
             }
         }

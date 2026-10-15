@@ -84,6 +84,8 @@ pub struct DocView {
     pub reading: Option<crate::reading::Reading>,
     /// Shown in the notes panel on the right instead of the code area (Spec 7.7).
     pub side: bool,
+    /// Git: `HEAD` text, change blocks, annotations (Spec 11.5).
+    pub git: crate::git::DocGit,
 }
 
 impl DocView {
@@ -114,6 +116,7 @@ impl DocView {
             note: None,
             reading: None,
             side: false,
+            git: Default::default(),
         }
     }
 

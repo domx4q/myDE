@@ -35,6 +35,7 @@ impl App {
     ) -> (Option<(u16, u16)>, Option<StatusPos>, u16) {
         let active = i == self.active;
         let exec = self.docs.get(i).and_then(|d| self.exec_line_in(&d.doc.path));
+        let (changes, blame) = self.git_deco(i);
         let Some(dv) = self.docs.get_mut(i) else { return (None, None, 0) };
         #[cfg(not(feature = "notes"))]
         let _ = focused;
@@ -66,8 +67,18 @@ impl App {
         let diags: Vec<(usize, usize, u8)> = dv.diags.iter().map(|d| (d.from, d.to, d.severity)).collect();
         let sem = std::mem::take(&mut dv.sem);
         let marks = dv.doc.mark_lines();
-        let deco = editor::Deco { matches, current, brace, diags: &diags, sem: &sem, marks: &marks, exec };
-        let gutter = editor::gutter_width(dv.doc.rope());
+        let deco = editor::Deco {
+            matches,
+            current,
+            brace,
+            diags: &diags,
+            sem: &sem,
+            marks: &marks,
+            exec,
+            changes: &changes,
+            blame: &blame,
+        };
+        let gutter = editor::gutter_width(dv.doc.rope()) + editor::blame_width(&blame);
         let cursor =
             editor::render_editor(buf, body, &dv.doc, &mut dv.view, &mut dv.hl, &deco, &self.theme, &self.settings);
         dv.sem = sem;
@@ -97,6 +108,7 @@ impl App {
             _ => None,
         });
         let area = f.area();
+        self.layout.screen = area;
         if area.height < 3 || area.width < 10 {
             // Nothing is drawn, so no picture either.
             self.image_want = None;
@@ -203,7 +215,11 @@ impl App {
                 let idx: Vec<usize> = (0..self.docs.len()).filter(|&i| self.docs[i].side == side).collect();
                 let infos: Vec<TabInfo> = idx
                     .iter()
-                    .map(|&i| TabInfo { title: self.docs[i].title(), dirty: self.docs[i].doc.is_dirty() })
+                    .map(|&i| TabInfo {
+                        title: self.docs[i].title(),
+                        dirty: self.docs[i].doc.is_dirty(),
+                        color: self.git_color(&self.docs[i].doc.path, false),
+                    })
                     .collect();
                 let shown = self.shown_in(side);
                 let at = idx.iter().position(|&i| Some(i) == shown).unwrap_or(0);
@@ -264,6 +280,7 @@ impl App {
                         dir: e.dir,
                         expanded: e.expanded,
                         dimmed: e.dimmed,
+                        color: self.git_color(&self.root.join(&e.rel), e.dir),
                     })
                     .collect();
                 let v = TreeView {
@@ -293,7 +310,14 @@ impl App {
                     .notes
                     .rows
                     .iter()
-                    .map(|e| TreeRow { depth: e.depth, name: &e.name, dir: e.dir, expanded: e.expanded, dimmed: false })
+                    .map(|e| TreeRow {
+                        depth: e.depth,
+                        name: &e.name,
+                        dir: e.dir,
+                        expanded: e.expanded,
+                        dimmed: false,
+                        color: None,
+                    })
                     .collect();
                 let v = TreeView {
                     title: "Notizen",
@@ -443,10 +467,42 @@ impl App {
                 line_ending: position.map_or("", |p| p.2),
                 read_only: position.is_some_and(|p| p.3),
                 lsp: lsp_label.as_deref(),
+                branch: self.git_branch(),
             };
             chrome::render_status(buf, status, &info, &self.theme);
 
             match &self.overlay {
+                #[cfg(feature = "git")]
+                Overlay::Commit(c) => {
+                    let rows: Vec<myde_tui::vcs::CommitRow> = c
+                        .files
+                        .iter()
+                        .map(|f| myde_tui::vcs::CommitRow {
+                            on: f.on,
+                            state: f.entry.state.letter(),
+                            path: &f.entry.path,
+                            color: crate::git::color(&self.theme, f.entry.state),
+                        })
+                        .collect();
+                    let title = format!("Commit – {}{}", self.git.branch, if c.list_focus { "   (Liste)" } else { "" });
+                    let v = myde_tui::vcs::CommitView {
+                        title: &title,
+                        rows: &rows,
+                        selected: c.selected,
+                        message: &c.message,
+                        amend: c.amend,
+                        diff: &c.diff,
+                        note: c.note.as_deref(),
+                    };
+                    let at = myde_tui::vcs::render_commit(buf, area, &v, &self.theme);
+                    cursor = (!c.list_focus).then_some(at);
+                }
+                #[cfg(feature = "git")]
+                Overlay::Diff(d) => {
+                    let v = myde_tui::vcs::DiffView { title: &d.title, diff: &d.diff, top: d.top };
+                    myde_tui::vcs::render_diff(buf, area, &v, &self.theme);
+                    cursor = None;
+                }
                 #[cfg(feature = "debugger")]
                 Overlay::Evaluate(field) => {
                     cursor = Some(overlays::render_prompt(
@@ -510,7 +566,10 @@ impl App {
                     cursor = None;
                 }
                 // Without lsp and run no choice list exists (`PickKind` has no variant).
-                #[cfg_attr(not(any(feature = "lsp", feature = "run")), allow(unreachable_code, unused_variables))]
+                #[cfg_attr(
+                    not(any(feature = "lsp", feature = "run", feature = "git")),
+                    allow(unreachable_code, unused_variables)
+                )]
                 Overlay::Pick(p) => {
                     let help = match p.kind {
                         #[cfg(feature = "lsp")]
@@ -519,6 +578,8 @@ impl App {
                         crate::overlay::PickKind::Actions(..) => " ↑↓ wählen · Enter ausführen · Esc schließen",
                         #[cfg(feature = "run")]
                         crate::overlay::PickKind::Program(_) => " ↑↓ wählen · Enter starten · Esc abbrechen",
+                        #[cfg(feature = "git")]
+                        crate::overlay::PickKind::Vcs(_) => " ↑↓ wählen · Enter ausführen · Esc schließen",
                     };
                     popups::render_pick(buf, area, &p.title, &p.rows, p.selected, help, &self.theme);
                     cursor = None;

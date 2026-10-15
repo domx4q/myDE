@@ -46,6 +46,8 @@ pub(crate) struct Layout {
     pub notes: Rect,
     /// Rows and columns of the bottom slot's screen (last frame).
     pub console_size: Option<(u16, u16)>,
+    /// The whole frame of the last draw.
+    pub screen: Rect,
     /// Code area and notes panel (Spec 7.7); `tabs`/`editor`/`gutter`/`tab_hits` above are the focused one's.
     pub code: Pane,
     pub side: Pane,
@@ -128,6 +130,8 @@ pub struct App {
     pub run: crate::run::RunState,
     /// Breakpoints, debug session and Debug window (Alt+5).
     pub debug: crate::debug::DebugState,
+    /// Repository, file states, running commit or push (Spec 11.5).
+    pub git: crate::git::GitState,
     pub(crate) file_undo: Vec<crate::fileops::FileUndo>,
     /// Tree clipboard: path and whether it was cut.
     pub(crate) tree_clip: Option<(PathBuf, bool)>,
@@ -256,6 +260,7 @@ impl App {
             term: Default::default(),
             run: Default::default(),
             debug: Default::default(),
+            git: Default::default(),
             file_undo: Vec::new(),
             tree_clip: None,
             trash: myde_core::fileops::Trash::new(opts.state_dir.join("trash"), myde_core::fileops::TRASH_MAX),
@@ -293,6 +298,7 @@ impl App {
             app.set_error(e);
         }
         app.lsp.ensure_started(&app.docs);
+        app.git_start();
         app.check_recovery();
         app
     }
@@ -467,6 +473,7 @@ impl App {
                 if let Err(e) = self.history.snapshot(&path, &content, now_ms()) {
                     self.set_error(format!("Local History: {e}"));
                 }
+                self.git_saved();
                 true
             }
             Err(e) => {
@@ -606,6 +613,7 @@ impl App {
         #[cfg(feature = "find-in-path")]
         self.poll_find_path(now);
         self.poll_consoles(now);
+        self.tick_git(now);
     }
 
     fn check_external(&mut self) {
