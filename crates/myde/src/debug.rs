@@ -212,6 +212,11 @@ impl App {
         self.debug.session.is_some()
     }
 
+    /// The line (0-based) the debugger stopped at, when it is in `path`.
+    pub fn exec_line(&self, path: &Path) -> Option<usize> {
+        self.exec_line_in(path)
+    }
+
     /// The line the debugger stopped at, when it is in `path`.
     pub(crate) fn exec_line_in(&self, path: &Path) -> Option<usize> {
         self.debug.exec.as_ref().filter(|(p, _)| p == path).map(|(_, l)| *l)
@@ -358,8 +363,10 @@ impl App {
         self.debug.frames.clear();
         self.debug.vars.clear();
         self.debug.exec = None;
+        // Like the Run window: the console has the keys, so input reaches the program.
         self.clear_bottom();
         self.debug.open = true;
+        self.debug.focused = true;
         self.debug.view = View::Console;
         let args = json!({"adapterID": "gdb", "clientID": "myde", "linesStartAt1": true, "columnsStartAt1": true,
             "pathFormat": "path", "supportsRunInTerminalRequest": false});

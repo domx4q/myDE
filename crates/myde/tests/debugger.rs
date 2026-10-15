@@ -98,3 +98,118 @@ fn breakpoints_survive_closing_and_reopening_the_tab() {
     a.open(&d.join("main.c"));
     assert_eq!(a.active_doc().unwrap().doc.mark_lines(), vec![1]);
 }
+
+const INPUT_PROG: &str = "#include <stdio.h>
+struct P { int x; int y; };
+int add(int a, int b) { return a + b; }
+int main(void) {
+    struct P p = {1, 2};
+    int n;
+    printf(\"Zahl? \");
+    fflush(stdout);
+    if (scanf(\"%d\", &n) != 1) return 1;
+    int s = add(n, p.y);
+    printf(\"Summe %d\\n\", s);
+    return 0;
+}
+";
+
+/// Ticks the app until `done` holds (at most 20 s).
+fn until(a: &mut App, what: &str, done: impl Fn(&mut App) -> bool) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !done(a) {
+        if std::time::Instant::now() >= end {
+            let run = a.run.console.text();
+            let dbg = a.debug.console.text();
+            panic!("timeout: {what}; status {:?}; phase {:?}\nrun:\n{run}\ndebug:\n{dbg}", a.status(), a.debug.phase);
+        }
+        a.tick(std::time::Instant::now());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+fn console_text(a: &mut App) -> String {
+    a.debug.console.text()
+}
+
+#[test]
+fn a_whole_session_with_gdb() {
+    if let Err(e) = myde::debug::gdb_check() {
+        return eprintln!("übersprungen: {e}");
+    }
+    let d = tmp("session");
+    let mut a = app(&d, "main.c", INPUT_PROG);
+    // Breakpoint on `int s = add(n, p.y);` (line 10, index 9).
+    for _ in 0..9 {
+        key(&mut a, KeyCode::Down, M::NONE);
+    }
+    key(&mut a, KeyCode::F(8), M::CONTROL);
+    key(&mut a, KeyCode::F(9), M::SHIFT);
+    until(&mut a, "prompt in the console", |a| console_text(a).contains("Zahl?"));
+    assert!(a.debug.open && a.debug.focused, "the console has the keys");
+    // Input goes to the program through the Debug window's console.
+    for c in "40".chars() {
+        key(&mut a, KeyCode::Char(c), M::NONE);
+    }
+    key(&mut a, KeyCode::Enter, M::NONE);
+    until(&mut a, "stop at the breakpoint", |a| {
+        a.debug.phase == myde::debug::Phase::Stopped && !a.debug.vars.is_empty()
+    });
+    let path = d.join("main.c");
+    let at = |a: &App| a.docs.iter().find(|dv| dv.doc.path == path).and_then(|_| a.exec_line(&path));
+    assert_eq!(at(&a), Some(9));
+    until(&mut a, "variables", |a| a.debug.vars.iter().any(|v| v.name == "n"));
+    let n = a.debug.vars.iter().find(|v| v.name == "n").unwrap();
+    assert_eq!(n.value, "40");
+    assert!(a.debug.vars.iter().any(|v| v.name == "p" && v.reference > 0), "a struct can be opened");
+    // F8: one line on.
+    key(&mut a, KeyCode::F(8), M::NONE);
+    until(&mut a, "step", |a| a.debug.phase == myde::debug::Phase::Stopped && at(a) == Some(10));
+    // F9: to the end.
+    key(&mut a, KeyCode::F(9), M::NONE);
+    until(&mut a, "end", |a| !a.debug_active());
+    let text = console_text(&mut a);
+    assert!(text.contains("Summe 42"), "{text}");
+    assert!(text.contains("Programm beendet (Code 0)"), "{text}");
+    assert_eq!(at(&a), None);
+}
+
+#[test]
+fn ctrl_f2_ends_a_waiting_program() {
+    if myde::debug::gdb_check().is_err() {
+        return;
+    }
+    let d = tmp("stop");
+    let mut a = app(&d, "main.c", INPUT_PROG);
+    key(&mut a, KeyCode::F(9), M::SHIFT);
+    until(&mut a, "prompt", |a| console_text(a).contains("Zahl?"));
+    key(&mut a, KeyCode::F(8), M::NONE);
+    assert!(a.status().is_some_and(|s| s.contains("läuft")), "{:?}", a.status());
+    key(&mut a, KeyCode::F(2), M::CONTROL);
+    until(&mut a, "end", |a| !a.debug_active());
+}
+
+#[test]
+fn stepping_into_a_function_shows_its_arguments() {
+    if myde::debug::gdb_check().is_err() {
+        return;
+    }
+    let d = tmp("stepin");
+    let mut a = app(&d, "main.c", INPUT_PROG);
+    for _ in 0..9 {
+        key(&mut a, KeyCode::Down, M::NONE);
+    }
+    key(&mut a, KeyCode::F(8), M::CONTROL);
+    key(&mut a, KeyCode::F(9), M::SHIFT);
+    until(&mut a, "prompt", |a| console_text(a).contains("Zahl?"));
+    for c in "40".chars() {
+        key(&mut a, KeyCode::Char(c), M::NONE);
+    }
+    key(&mut a, KeyCode::Enter, M::NONE);
+    until(&mut a, "breakpoint", |a| a.debug.vars.iter().any(|v| v.name == "n"));
+    key(&mut a, KeyCode::F(7), M::NONE);
+    until(&mut a, "in add", |a| a.debug.frames.first().is_some_and(|f| f.name == "add") && a.debug.vars.len() >= 3);
+    let names: Vec<(&str, &str)> = a.debug.vars.iter().map(|v| (v.name.as_str(), v.value.as_str())).collect();
+    assert_eq!(names, vec![("Arguments", ""), ("a", "40"), ("b", "2")]);
+    assert_eq!(a.debug.frames.len(), 2, "add, called from main");
+}
