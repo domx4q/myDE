@@ -205,8 +205,7 @@ impl App {
         let use_templates = crate::features::on(crate::features::Feature::Templates, &config);
         let (templates, tpl_err) =
             if use_templates { Templates::load(&opts.config_dir) } else { (Templates::default(), None) };
-        let files: Vec<PathBuf> =
-            opts.files.iter().map(|f| std::path::absolute(f).unwrap_or_else(|_| f.clone())).collect();
+        let files: Vec<PathBuf> = opts.files.iter().map(|f| myde_core::paths::clean(f)).collect();
         let root = match files.first() {
             Some(f) => project_root(f),
             None => std::env::current_dir().unwrap_or_default(),
@@ -313,6 +312,8 @@ impl App {
     // ---- documents ----
 
     pub fn open(&mut self, path: &Path) {
+        let path = myde_core::paths::clean(path);
+        let path = path.as_path();
         if let Some(i) = self.docs.iter().position(|d| d.doc.path == path) {
             self.activate(i);
             return;
