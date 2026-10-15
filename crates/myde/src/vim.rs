@@ -68,6 +68,8 @@ pub struct VimState {
     /// Extra repetitions of the insert session on Esc (`3ix<Esc>`); `o`/`O` start each on a new line.
     insert_repeat: usize,
     insert_newline: bool,
+    /// Replace mode: the chars each typed key replaced (`None`: it was appended), for Backspace.
+    replaced: Vec<Vec<Option<char>>>,
     /// Visual block `I`/`A`: Esc keeps only the top caret.
     block_insert: bool,
     recording: Option<(char, Vec<KeyEvent>)>,
@@ -106,8 +108,15 @@ fn is_escape(k: &KeyEvent) -> bool {
 }
 
 /// The keys Vim takes in Normal and Visual mode; `None` leaves the key to the IDE.
-fn vim_key_of(k: &KeyEvent) -> Option<Key> {
+fn vim_key_of(k: &KeyEvent, visual: bool) -> Option<Key> {
     let m = k.modifiers;
+    // AltGr symbols arrive as Ctrl+Alt in some terminals: `{` `@` `~` are Vim keys.
+    if let KeyCode::Char(c) = k.code
+        && m.contains(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        && !c.is_ascii_alphanumeric()
+    {
+        return Some(Key::Char(c));
+    }
     if m.intersects(KeyModifiers::ALT | KeyModifiers::SUPER | KeyModifiers::HYPER | KeyModifiers::META) {
         return None;
     }
@@ -115,7 +124,10 @@ fn vim_key_of(k: &KeyEvent) -> Option<Key> {
     if m.contains(KeyModifiers::CONTROL) {
         let KeyCode::Char(c) = k.code else { return None };
         let c = c.to_ascii_lowercase();
-        return (!shift && matches!(c, 'r' | 'd' | 'u' | 'o' | 'i' | 'v' | 'a' | 'x' | '[')).then_some(Key::Ctrl(c));
+        // Visual: Ctrl+A/Ctrl+X stay Select All / Cut.
+        let ide = visual && matches!(c, 'a' | 'x');
+        return (!shift && !ide && matches!(c, 'r' | 'd' | 'u' | 'o' | 'i' | 'v' | 'a' | 'x' | '['))
+            .then_some(Key::Ctrl(c));
     }
     Some(match k.code {
         KeyCode::Char(c) => Key::Char(c),
@@ -278,32 +290,45 @@ impl App {
         if self.vim.session.len() < MAX_SESSION {
             self.vim.session.push(*k);
         }
+        let Some(dv) = self.active_doc() else { return false };
+        let rope = dv.doc.rope().clone();
+        let heads: Vec<usize> = dv.doc.sels().ranges().iter().map(|s| s.head).collect();
         if let Some(c) = myde_tui::input::typed_char(k) {
-            actions::edit_op(self, |d, _| {
-                let rope = d.rope();
-                let mut changes = Vec::new();
-                let mut carets = Vec::new();
-                for s in d.sels().ranges() {
-                    let p = s.head;
-                    let to = if ch(rope, p) == '\n' { p } else { p + 1 };
-                    changes.push(Change { from: p, to, text: c.to_string() });
-                    carets.push(p);
-                }
-                let tx = Transaction::new(rope, changes);
-                let sels = carets.iter().map(|&p| Selection::caret(tx.map_pos(p, Assoc::After))).collect();
-                Some(Edit::new(tx, Selections::new(sels, d.sels().primary_index())))
-            });
+            let mut changes = Vec::new();
+            let mut old = Vec::new();
+            for &p in &heads {
+                let o = (ch(&rope, p) != '\n').then(|| ch(&rope, p));
+                changes.push(Change { from: p, to: if o.is_some() { p + 1 } else { p }, text: c.to_string() });
+                old.push(o);
+            }
+            if self.vim_edit(changes, &heads, Assoc::After) {
+                self.vim.replaced.push(old);
+            }
             return true;
         }
         if k.code == KeyCode::Backspace && k.modifiers.is_empty() {
-            actions::dispatch(self, "EditorLeft");
+            // Backspace brings back what the typed char replaced.
+            match self.vim.replaced.pop() {
+                Some(old) if old.len() == heads.len() && heads.iter().all(|&p| p > 0) => {
+                    let changes = heads
+                        .iter()
+                        .zip(&old)
+                        .map(|(&p, o)| Change { from: p - 1, to: p, text: o.map(String::from).unwrap_or_default() })
+                        .collect();
+                    let carets: Vec<usize> = heads.iter().map(|&p| p - 1).collect();
+                    self.vim_edit(changes, &carets, Assoc::Before);
+                }
+                _ => {
+                    actions::dispatch(self, "EditorLeft");
+                }
+            }
             return true;
         }
         false
     }
 
     fn normal_key(&mut self, k: &KeyEvent) -> bool {
-        let Some(key) = vim_key_of(k) else {
+        let Some(key) = vim_key_of(k, matches!(self.vim.mode, Mode::Visual(_))) else {
             // An IDE key ends a started command.
             self.vim.keys.clear();
             return false;
@@ -421,6 +446,16 @@ impl App {
         let p = sels.primary();
         match self.vim.mode {
             Mode::Visual(_) if self.vim.vis_sels.as_ref() == Some(sels) => {}
+            // Several selections (Alt+J), a live template or an in-place rename: typing replaces
+            // them, as IdeaVim does.
+            Mode::Normal | Mode::Visual(_)
+                if (sels.len() > 1 && sels.ranges().iter().any(|s| !s.is_empty()))
+                    || dv.template.is_some()
+                    || dv.rename.is_some() =>
+            {
+                self.vim.keys.clear();
+                self.begin_insert(1, false);
+            }
             Mode::Normal | Mode::Visual(_) if !p.is_empty() => {
                 self.vim.mode = Mode::Visual(VKind::Char);
                 self.vim.vis = if p.head > p.anchor { (p.anchor, p.head - 1) } else { (p.anchor - 1, p.head) };
@@ -710,7 +745,8 @@ impl App {
             Target::Object(o, around) => {
                 let list = self.docs.get_mut(self.active)?.bracket_list().to_vec();
                 let r = v::object_range(&rope, pos, o, around, &list)?;
-                (r.0 < r.1 || r.2).then_some(r)
+                // `ci(` between empty brackets still starts Insert there.
+                (r.0 < r.1 || r.2 || op == Op::Change).then_some(r)
             }
             Target::Motion(m) => {
                 if op == Op::Change
@@ -738,11 +774,15 @@ impl App {
                     return Some((from, to, false));
                 }
                 let (lf, lt) = (rope.char_to_line(from), rope.char_to_line(to));
+                let word = matches!(m, Motion::WordFwd(_));
+                if word && lt > lf && rope.slice(line_start(&rope, lt)..to).chars().all(|c| c == ' ' || c == '\t') {
+                    // `w` after the last word of a line ends there (`dw`, `yw`), even before indent.
+                    return Some((from, line_end(&rope, lt - 1), false));
+                }
                 if lt > lf && to == line_start(&rope, lt) && to > from {
                     // An exclusive motion that ends at a line start stops at the line end before;
-                    // starting at or before the first non-blank it takes whole lines (`d}`), but
-                    // `w` never does (`yw` on the last word of a line).
-                    if from <= first_non_ws(&rope, lf) && !matches!(m, Motion::WordFwd(_)) {
+                    // starting at or before the first non-blank it takes whole lines (`d}`).
+                    if from <= first_non_ws(&rope, lf) {
                         return Some((from, line_end(&rope, lt - 1), true));
                     }
                     to = line_end(&rope, lt - 1);
@@ -812,6 +852,10 @@ impl App {
             spans.iter().map(|&(a, b)| rope.slice(a..b).to_string()).collect::<Vec<_>>().join("\n")
         };
         let first = spans.first().map_or(0, |s| s.0);
+        if op != Op::Change && spans.iter().all(|s| s.0 >= s.1) {
+            // Nothing to work on (`x` on an empty line): registers stay as they are.
+            return false;
+        }
         match op {
             Op::Yank => {
                 let n = line_ranges.iter().map(|r| r.1 - r.0 + 1).sum::<usize>();
@@ -1068,6 +1112,7 @@ impl App {
             }
             Act::ReplaceMode => {
                 self.vim.mode = Mode::Replace;
+                self.vim.replaced.clear();
                 self.vim.session.clear();
                 self.vim.insert_repeat = 0;
                 true
@@ -1238,7 +1283,9 @@ impl App {
 
     /// Esc in Insert or Replace mode.
     fn leave_insert(&mut self) {
-        actions::dispatch_popup(self, "EditorEscape");
+        // Esc ends a rename by keeping the new name (in the IDE Esc would undo it).
+        let key = if self.in_inplace_rename() { "EditorEnter" } else { "EditorEscape" };
+        actions::dispatch_popup(self, key);
         self.completion = None;
         self.signature = None;
         let keys = self.vim.session.clone();
@@ -1512,6 +1559,9 @@ impl App {
         self.vim.mode = Mode::Normal;
         let (l1, l2) = (rope.char_to_line(from), rope.char_to_line(to));
         self.apply_op(op, ranges, cmd.reg);
+        if op == Op::Change && kind == VKind::Block {
+            self.vim.block_insert = true;
+        }
         if kind == VKind::Block
             && self.vim.mode == Mode::Normal
             && let Some(first) = self.active_doc().map(|d| d.doc.sels().ranges()[0])
@@ -1668,9 +1718,6 @@ impl App {
             let mut hit = false;
             for caps in re.captures_iter(&text) {
                 let m = caps.get(0).expect("whole match");
-                if m.is_empty() && !hit && m.start() == text.len() && !text.is_empty() {
-                    break;
-                }
                 out.push_str(&text[at..m.start()]);
                 caps.expand(&s.replacement, &mut out);
                 at = m.end();

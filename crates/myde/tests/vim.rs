@@ -342,6 +342,7 @@ fn random_keys_never_crash() {
                     let c = ['r', 'v', 'd', 'u', 'a', 'x', 'o', 'w'][(r >> 8) as usize % 8];
                     key(&mut a, KeyCode::Char(c), M::CONTROL);
                 }
+                4 => key(&mut a, KeyCode::Char('j'), M::ALT),
                 _ => key(&mut a, KeyCode::Char(alphabet[(r >> 8) as usize % alphabet.len()]), M::NONE),
             }
             if a.docs.is_empty() {
@@ -355,4 +356,52 @@ fn random_keys_never_crash() {
             }
         }
     }
+}
+
+#[test]
+fn review_word_motion_at_line_end_and_empty_deletes() {
+    assert_eq!(run("foo |bar\n    baz", "dw"), "foo| \n    baz", "dw stays on its line before indented code");
+    assert_eq!(run("foo |bar\n  baz", "yw0P"), "ba|rfoo bar\n  baz");
+    // x on an empty line deletes nothing and keeps the clipboard.
+    let (mut a, _) = vim_app("emptyx", "abc\n|\nx");
+    keys(&mut a, "kyyjx");
+    assert_eq!(a.clipboard.get(), ("abc\n".to_string(), true));
+    keys(&mut a, "0X");
+    assert_eq!(a.clipboard.get(), ("abc\n".to_string(), true));
+}
+
+#[test]
+fn review_change_inside_empty_pairs_inserts() {
+    assert_eq!(run("f(|)", "ci(X<Esc>"), "f(|X)");
+    assert_eq!(run("s = \"|\";", "ci\"X<Esc>"), "s = \"|X\";");
+    assert_eq!(run("f() {|\n}", "ci{X<Esc>"), "f() {|X\n}");
+}
+
+#[test]
+fn review_ide_multi_selections_switch_to_insert() {
+    let (mut a, _) = vim_app("multi", "|foo foo foo");
+    for _ in 0..3 {
+        key(&mut a, KeyCode::Char('j'), M::ALT);
+    }
+    assert_eq!(a.docs[0].doc.sels().len(), 3);
+    assert!(a.vim_status().unwrap().ends_with("INSERT"));
+    keys(&mut a, "x<Esc>");
+    assert_eq!(text(&a), "x x x");
+    assert!(a.vim_status().unwrap().ends_with("NORMAL"));
+}
+
+#[test]
+fn review_smaller_findings() {
+    assert_eq!(run("|a\nb", ":%s/$/;/<CR>"), "a;\n|b;");
+    assert_eq!(run("|ab\ncd\nef", "<C-v>jjc-<Esc>"), "|-b\n-d\n-f", "one caret after a block change");
+    assert_eq!(run("|x", "Rabc<BS><BS><Esc>"), "|a", "backspace in Replace restores");
+    assert_eq!(run("|xyz", "Rab<BS><BS><Esc>"), "|xyz");
+    let (mut a, _) = vim_app("cut", "|abc");
+    keys(&mut a, "vl<C-x>");
+    assert_eq!(text(&a), "c", "Ctrl+X cuts a Visual selection");
+    assert_eq!(a.clipboard.get().0, "ab");
+    // AltGr (reported as Ctrl+Alt) types Vim's symbols.
+    let (mut a, _) = vim_app("altgr", "|a\n\nb");
+    key(&mut a, KeyCode::Char('}'), M::CONTROL | M::ALT);
+    assert_eq!(shown(&a), "a\n|\nb");
 }
