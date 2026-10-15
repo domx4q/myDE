@@ -13,6 +13,8 @@ use std::time::Instant;
 const TERM_GLOBAL: &[&str] = &[
     "ActivateTerminalToolWindow",
     "ActivateProjectToolWindow",
+    "ActivateBookmarksToolWindow",
+    "ActivateFindToolWindow",
     "ActivateRunToolWindow",
     "ActivateProblemsViewToolWindow",
 ];

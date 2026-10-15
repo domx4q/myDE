@@ -27,6 +27,8 @@ const RUN_GLOBAL: &[&str] = &[
     "ActivateRunToolWindow",
     "ActivateTerminalToolWindow",
     "ActivateProjectToolWindow",
+    "ActivateBookmarksToolWindow",
+    "ActivateFindToolWindow",
     "ActivateProblemsViewToolWindow",
     "Stop",
     "Run",

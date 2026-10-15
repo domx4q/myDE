@@ -113,6 +113,11 @@ impl App {
         (self.layout.code.body, self.layout.side.body)
     }
 
+    /// The bottom window (Problems, Run or Terminal) from the last frame; width 0 = none.
+    pub fn layout_bottom(&self) -> Rect {
+        if self.layout.problems.width > 0 { self.layout.problems } else { self.layout.console }
+    }
+
     /// Where the kitty image goes (last frame).
     pub fn image_area(&self) -> Option<Rect> {
         self.image_want.as_ref().map(|(_, r)| *r)
