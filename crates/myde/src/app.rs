@@ -328,9 +328,16 @@ impl App {
         }
         match fileio::load(path) {
             Ok(l) => {
+                let mixed = l.mixed_endings;
                 let doc = Document::from_loaded(path.to_path_buf(), l);
                 if let Some(r) = &doc.read_only {
                     self.set_status(format!("{}: {r}", path.display()));
+                } else if mixed {
+                    let le = doc.line_ending.label();
+                    self.set_status(format!(
+                        "{}: gemischte Zeilenenden – Speichern schreibt alle als {le}",
+                        path.display()
+                    ));
                 }
                 self.docs.push(DocView::new(doc));
                 self.restore_breakpoints(self.docs.len() - 1);
@@ -343,6 +350,8 @@ impl App {
 
     /// Loads `path` as a tab without switching to it (Replace in Path); returns its index.
     pub fn open_background(&mut self, path: &Path) -> Option<usize> {
+        let path = myde_core::paths::clean(path);
+        let path = path.as_path();
         if let Some(i) = self.docs.iter().position(|d| d.doc.path == path) {
             return Some(i);
         }

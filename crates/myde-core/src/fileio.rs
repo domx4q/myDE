@@ -73,6 +73,8 @@ pub struct Loaded {
     pub text: String,
     pub line_ending: LineEnding,
     pub encoding: Encoding,
+    /// Both CRLF and LF lines: saving writes all with `line_ending`.
+    pub mixed_endings: bool,
     pub read_only: Option<String>,
     pub stamp: Option<Stamp>,
 }
@@ -89,6 +91,7 @@ pub fn load(path: &Path) -> io::Result<Loaded> {
                 text: String::new(),
                 line_ending: LineEnding::Lf,
                 encoding: Encoding::Utf8,
+                mixed_endings: false,
                 read_only: None,
                 stamp: None,
             });
@@ -128,7 +131,8 @@ pub fn load(path: &Path) -> io::Result<Loaded> {
     let lf = text.matches('\n').count() - crlf;
     let line_ending = if crlf > lf { LineEnding::CrLf } else { LineEnding::Lf };
     let text = if crlf > 0 { text.replace("\r\n", "\n") } else { text };
-    Ok(Loaded { text, line_ending, encoding, read_only, stamp: Some(Stamp::of(&meta)) })
+    let mixed_endings = crlf > 0 && lf > 0;
+    Ok(Loaded { text, line_ending, encoding, mixed_endings, read_only, stamp: Some(Stamp::of(&meta)) })
 }
 
 /// Whether this user may write the file: the mode bits alone say nothing about the owner

@@ -361,6 +361,12 @@ fn the_same_file_by_another_spelling_opens_one_tab() {
 }
 
 #[test]
+fn mixed_line_endings_are_announced() {
+    let (_, a) = file("mixed", "a\r\nb\nc\n");
+    assert!(a.status().unwrap().contains("gemischte Zeilenenden"), "{:?}", a.status());
+}
+
+#[test]
 fn paste_with_cr_line_breaks_becomes_lines() {
     // GNOME Terminal and xterm send pasted line breaks as CR.
     let (_, mut a) = file("paste-cr", "");
