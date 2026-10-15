@@ -123,8 +123,10 @@ impl App {
             let main = Rect::new(area.x + cw, area.y, area.width - cw, area.height - 1);
             let (code_w, side_w) = self.pane_widths(main.width);
             let code_r = Rect::new(main.x, main.y, code_w, main.height);
-            let side_r = Rect::new(main.x + code_w + 1, main.y, side_w.saturating_sub(1), main.height);
-            if side_w > 0 {
+            // Alone (narrow terminal) the panel needs no border.
+            let border = u16::from(code_w > 0);
+            let side_r = Rect::new(main.x + code_w + border, main.y, side_w.saturating_sub(border), main.height);
+            if side_w > 0 && code_w > 0 {
                 let border = Style::default().bg(self.theme.gutter_bg).fg(self.theme.dialog_border);
                 for y in main.y..main.bottom() {
                     buf.set_string(main.x + code_w, y, "│", border);
