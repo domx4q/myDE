@@ -11,8 +11,11 @@ pub mod dialogs;
 pub mod docview;
 pub mod events;
 pub mod features;
+pub mod fields;
 pub mod fileops;
+#[cfg(feature = "find-in-path")]
 pub mod findpath;
+#[cfg(feature = "format")]
 pub mod format;
 pub mod goto;
 pub mod legacy;
@@ -29,6 +32,10 @@ pub mod runtime;
 pub mod semantic;
 pub mod side;
 pub mod symindex;
+#[cfg(feature = "templates")]
+pub mod templates;
+#[cfg(not(feature = "templates"))]
+#[path = "templates_off.rs"]
 pub mod templates;
 pub mod terminal;
 pub mod tree;

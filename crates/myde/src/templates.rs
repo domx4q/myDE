@@ -148,47 +148,6 @@ impl App {
         true
     }
 
-    /// `NextTemplateVariable` / `PreviousTemplateVariable`. False without a session.
-    pub fn template_step(&mut self, forward: bool) -> bool {
-        let i = self.active;
-        let Some(dv) = self.docs.get_mut(i) else { return false };
-        let Some(s) = dv.template.as_mut() else { return false };
-        if s.step(forward) {
-            let sels = s.selections();
-            dv.doc.set_sels(sels);
-        } else {
-            let end = s.end();
-            dv.template = None;
-            dv.doc.set_sels(Selections::caret(end));
-        }
-        dv.view.follow = true;
-        true
-    }
-
-    /// Esc during a session: keep the primary caret, drop the field selections.
-    pub fn end_template(&mut self) -> bool {
-        let i = self.active;
-        let Some(dv) = self.docs.get_mut(i) else { return false };
-        if dv.template.take().is_none() {
-            return false;
-        }
-        let head = dv.doc.sels().primary().head;
-        dv.doc.set_sels(Selections::caret(head));
-        true
-    }
-
-    pub fn in_template(&self) -> bool {
-        self.active_doc().is_some_and(|dv| dv.template.is_some())
-    }
-
-    /// The selection is a field value: the next typed key replaces it.
-    pub fn field_selected(&self) -> bool {
-        self.active_doc().is_some_and(|dv| {
-            let p = dv.doc.sels().primary();
-            dv.template.as_ref().is_some_and(|s| !p.is_empty() && s.contains(p.from()) && s.contains(p.to()))
-        })
-    }
-
     /// Templates as popup entries, if one may be expanded at the caret.
     pub(crate) fn template_items(&mut self) -> Vec<CompletionItem> {
         // Field values are plain words: offering templates there would let Tab/Enter insert one.
