@@ -1,0 +1,313 @@
+//! Debugger (Spec 11.4): breakpoints, and with gdb ≥ 14 a whole session.
+#![cfg(feature = "debugger")]
+
+use myde::app::{App, Options};
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers as M, MouseButton, MouseEvent, MouseEventKind};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+fn tmp(name: &str) -> PathBuf {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let d = std::env::temp_dir().join(format!("myde-debug-{name}-{}-{nanos}", std::process::id()));
+    fs::create_dir_all(d.join("config")).unwrap();
+    fs::write(d.join("config/config.toml"), "[lsp]\ncommand = []\n").unwrap();
+    d
+}
+
+fn app(d: &Path, file: &str, text: &str) -> App {
+    fs::write(d.join(file), text).unwrap();
+    App::new(Options {
+        files: vec![d.join(file)],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    })
+}
+
+fn key(a: &mut App, code: KeyCode, mods: M) {
+    a.handle_event(Event::Key(KeyEvent::new(code, mods)));
+    a.after_event();
+}
+
+fn screen(a: &mut App, w: u16, h: u16) -> Vec<String> {
+    let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
+    t.draw(|f| a.render(f)).unwrap();
+    let buf = t.backend().buffer();
+    (0..h).map(|y| (0..w).map(|x| buf[(x, y)].symbol()).collect()).collect()
+}
+
+const PROG: &str =
+    "#include <stdio.h>\nint main(void) {\n    int x = 1;\n    printf(\"%d\\n\", x);\n    return 0;\n}\n";
+
+#[test]
+fn ctrl_f8_toggles_a_breakpoint_shown_in_the_gutter() {
+    let d = tmp("toggle");
+    let mut a = app(&d, "main.c", PROG);
+    for _ in 0..2 {
+        key(&mut a, KeyCode::Down, M::NONE);
+    }
+    key(&mut a, KeyCode::F(8), M::CONTROL);
+    assert_eq!(a.active_doc().unwrap().doc.mark_lines(), vec![2]);
+    let s = screen(&mut a, 40, 10);
+    let row = s.iter().find(|l| l.contains("int x")).unwrap();
+    assert!(row.starts_with('●'), "{s:#?}");
+    // Lines move with the text: a new line above pushes the breakpoint down.
+    key(&mut a, KeyCode::Home, M::CONTROL);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(a.active_doc().unwrap().doc.mark_lines(), vec![3]);
+    // The caret is on line 1 after Enter; two lines down is the breakpoint.
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::F(8), M::CONTROL);
+    assert!(a.active_doc().unwrap().doc.mark_lines().is_empty());
+}
+
+#[test]
+fn a_click_into_the_gutter_toggles_a_breakpoint() {
+    let d = tmp("click");
+    let mut a = app(&d, "main.c", PROG);
+    let s = screen(&mut a, 40, 10);
+    let y = s.iter().position(|l| l.contains("printf")).unwrap() as u16;
+    let click = |a: &mut App| {
+        a.handle_event(Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 0,
+            row: y,
+            modifiers: M::NONE,
+        }));
+        a.after_event();
+    };
+    click(&mut a);
+    assert_eq!(a.active_doc().unwrap().doc.mark_lines(), vec![3]);
+    let caret = a.active_doc().unwrap().doc.sels().primary().head;
+    assert_eq!(caret, 0, "the gutter click does not move the caret");
+    click(&mut a);
+    assert!(a.active_doc().unwrap().doc.mark_lines().is_empty());
+}
+
+#[test]
+fn breakpoints_survive_closing_and_reopening_the_tab() {
+    let d = tmp("reopen");
+    let mut a = app(&d, "main.c", PROG);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::F(8), M::CONTROL);
+    key(&mut a, KeyCode::F(4), M::CONTROL);
+    assert!(a.active_doc().is_none());
+    a.open(&d.join("main.c"));
+    assert_eq!(a.active_doc().unwrap().doc.mark_lines(), vec![1]);
+}
+
+const INPUT_PROG: &str = "#include <stdio.h>
+struct P { int x; int y; };
+int add(int a, int b) { return a + b; }
+int main(void) {
+    struct P p = {1, 2};
+    int n;
+    printf(\"Zahl? \");
+    fflush(stdout);
+    if (scanf(\"%d\", &n) != 1) return 1;
+    int s = add(n, p.y);
+    printf(\"Summe %d\\n\", s);
+    return 0;
+}
+";
+
+/// Ticks the app until `done` holds (at most 20 s).
+fn until(a: &mut App, what: &str, done: impl Fn(&mut App) -> bool) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !done(a) {
+        if std::time::Instant::now() >= end {
+            let run = a.run.console.text();
+            let dbg = a.debug.console.text();
+            panic!("timeout: {what}; status {:?}; phase {:?}\nrun:\n{run}\ndebug:\n{dbg}", a.status(), a.debug.phase);
+        }
+        a.tick(std::time::Instant::now());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+fn console_text(a: &mut App) -> String {
+    a.debug.console.text()
+}
+
+#[test]
+fn a_whole_session_with_gdb() {
+    if let Err(e) = myde::debug::gdb_check() {
+        return eprintln!("übersprungen: {e}");
+    }
+    let d = tmp("session");
+    let mut a = app(&d, "main.c", INPUT_PROG);
+    // Breakpoint on `int s = add(n, p.y);` (line 10, index 9).
+    for _ in 0..9 {
+        key(&mut a, KeyCode::Down, M::NONE);
+    }
+    key(&mut a, KeyCode::F(8), M::CONTROL);
+    key(&mut a, KeyCode::F(9), M::SHIFT);
+    until(&mut a, "prompt in the console", |a| console_text(a).contains("Zahl?"));
+    assert!(a.debug.open && a.debug.focused, "the console has the keys");
+    // Input goes to the program through the Debug window's console.
+    for c in "40".chars() {
+        key(&mut a, KeyCode::Char(c), M::NONE);
+    }
+    key(&mut a, KeyCode::Enter, M::NONE);
+    until(&mut a, "stop at the breakpoint", |a| {
+        a.debug.phase == myde::debug::Phase::Stopped && !a.debug.vars.is_empty()
+    });
+    let path = d.join("main.c");
+    let at = |a: &App| a.docs.iter().find(|dv| dv.doc.path == path).and_then(|_| a.exec_line(&path));
+    assert_eq!(at(&a), Some(9));
+    until(&mut a, "variables", |a| a.debug.vars.iter().any(|v| v.name == "n"));
+    let n = a.debug.vars.iter().find(|v| v.name == "n").unwrap();
+    assert_eq!(n.value, "40");
+    assert!(a.debug.vars.iter().any(|v| v.name == "p" && v.reference > 0), "a struct can be opened");
+    // F8: one line on.
+    key(&mut a, KeyCode::F(8), M::NONE);
+    until(&mut a, "step", |a| a.debug.phase == myde::debug::Phase::Stopped && at(a) == Some(10));
+    // F9: to the end.
+    key(&mut a, KeyCode::F(9), M::NONE);
+    until(&mut a, "end", |a| !a.debug_active());
+    let text = console_text(&mut a);
+    assert!(text.contains("Summe 42"), "{text}");
+    assert!(text.contains("Programm beendet (Code 0)"), "{text}");
+    assert_eq!(at(&a), None);
+}
+
+#[test]
+fn ctrl_f2_ends_a_waiting_program() {
+    if myde::debug::gdb_check().is_err() {
+        return;
+    }
+    let d = tmp("stop");
+    let mut a = app(&d, "main.c", INPUT_PROG);
+    key(&mut a, KeyCode::F(9), M::SHIFT);
+    until(&mut a, "prompt", |a| console_text(a).contains("Zahl?"));
+    key(&mut a, KeyCode::F(8), M::NONE);
+    assert!(a.status().is_some_and(|s| s.contains("läuft")), "{:?}", a.status());
+    key(&mut a, KeyCode::F(2), M::CONTROL);
+    until(&mut a, "end", |a| !a.debug_active());
+}
+
+#[test]
+fn stepping_into_a_function_shows_its_arguments() {
+    if myde::debug::gdb_check().is_err() {
+        return;
+    }
+    let d = tmp("stepin");
+    let mut a = app(&d, "main.c", INPUT_PROG);
+    for _ in 0..9 {
+        key(&mut a, KeyCode::Down, M::NONE);
+    }
+    key(&mut a, KeyCode::F(8), M::CONTROL);
+    key(&mut a, KeyCode::F(9), M::SHIFT);
+    until(&mut a, "prompt", |a| console_text(a).contains("Zahl?"));
+    for c in "40".chars() {
+        key(&mut a, KeyCode::Char(c), M::NONE);
+    }
+    key(&mut a, KeyCode::Enter, M::NONE);
+    until(&mut a, "breakpoint", |a| a.debug.vars.iter().any(|v| v.name == "n"));
+    key(&mut a, KeyCode::F(7), M::NONE);
+    until(&mut a, "in add", |a| a.debug.frames.first().is_some_and(|f| f.name == "add") && a.debug.vars.len() >= 3);
+    let names: Vec<(&str, &str)> = a.debug.vars.iter().map(|v| (v.name.as_str(), v.value.as_str())).collect();
+    assert_eq!(names, vec![("Arguments", ""), ("a", "40"), ("b", "2")]);
+    assert_eq!(a.debug.frames.len(), 2, "add, called from main");
+}
+
+#[test]
+fn the_debug_window_lets_global_keys_through_and_keeps_typing_out_of_the_file() {
+    let d = tmp("keys");
+    let mut a = app(&d, "main.c", PROG);
+    key(&mut a, KeyCode::Char('5'), M::ALT);
+    assert!(a.debug_focused());
+    key(&mut a, KeyCode::Char('x'), M::NONE);
+    a.handle_event(Event::Paste("PASTED".into()));
+    a.after_event();
+    assert_eq!(a.active_doc().unwrap().doc.rope().to_string(), PROG, "nothing typed or pasted into the file");
+    // A change made in the editor, then Ctrl+S from the Debug window saves it.
+    key(&mut a, KeyCode::Esc, M::NONE);
+    key(&mut a, KeyCode::Char('y'), M::NONE);
+    key(&mut a, KeyCode::Char('5'), M::ALT);
+    key(&mut a, KeyCode::Char('s'), M::CONTROL);
+    assert!(!a.active_doc().unwrap().doc.is_dirty(), "Ctrl+S reached myDE");
+    key(&mut a, KeyCode::Esc, M::SHIFT);
+    assert!(!a.debug.open, "Shift+Esc hides the window");
+}
+
+const TWO_FILES_MAIN: &str =
+    "#include \"liste.h\"\nint main(void) {\n    int r = doppelt(21);\n    return r == 42 ? 0 : 1;\n}\n";
+const TWO_FILES_LISTE: &str = "#include \"liste.h\"\nint doppelt(int x) {\n    int y = 2 * x;\n    return y;\n}\n";
+
+#[test]
+fn shift_f9_in_a_file_without_main_debugs_the_last_program() {
+    if myde::debug::gdb_check().is_err() {
+        return;
+    }
+    let d = tmp("helper");
+    fs::write(d.join("liste.h"), "int doppelt(int x);\n").unwrap();
+    fs::write(d.join("liste.c"), TWO_FILES_LISTE).unwrap();
+    let mut a = app(&d, "main.c", TWO_FILES_MAIN);
+    key(&mut a, KeyCode::F(10), M::SHIFT);
+    // No compile_flags.txt, thanks.
+    key(&mut a, KeyCode::Esc, M::NONE);
+    until(&mut a, "first run", |a| a.status().is_some_and(|s| s.contains("Code 0") || s.contains("beendet")));
+    a.open(&d.join("liste.c"));
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::F(8), M::CONTROL);
+    key(&mut a, KeyCode::F(9), M::SHIFT);
+    let liste = d.join("liste.c");
+    until(&mut a, "stop in liste.c", |a| a.exec_line(&liste) == Some(2));
+    key(&mut a, KeyCode::F(2), M::CONTROL);
+    until(&mut a, "end", |a| !a.debug_active());
+}
+
+#[test]
+fn a_stop_in_a_symlinked_project_uses_the_open_tab() {
+    if myde::debug::gdb_check().is_err() {
+        return;
+    }
+    let d = tmp("symlink");
+    let real = d.join("real");
+    fs::create_dir_all(&real).unwrap();
+    std::os::unix::fs::symlink(&real, d.join("link")).unwrap();
+    let mut a = app(&d.join("link"), "main.c", PROG);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::F(8), M::CONTROL);
+    key(&mut a, KeyCode::F(9), M::SHIFT);
+    until(&mut a, "stop", |a| a.debug.phase == myde::debug::Phase::Stopped && !a.debug.frames.is_empty());
+    assert_eq!(a.docs.len(), 1, "no second tab for the same file");
+    let shown = a.docs[0].doc.path.clone();
+    assert_eq!(a.exec_line(&shown), Some(2));
+    key(&mut a, KeyCode::F(2), M::CONTROL);
+    until(&mut a, "end", |a| !a.debug_active());
+}
+
+#[test]
+fn a_step_into_waiting_for_input_gives_the_console_the_keys() {
+    if myde::debug::gdb_check().is_err() {
+        return;
+    }
+    let d = tmp("waitstep");
+    let mut a = app(&d, "main.c", INPUT_PROG);
+    // Breakpoint on the scanf line (index 8).
+    for _ in 0..8 {
+        key(&mut a, KeyCode::Down, M::NONE);
+    }
+    key(&mut a, KeyCode::F(8), M::CONTROL);
+    key(&mut a, KeyCode::F(9), M::SHIFT);
+    until(&mut a, "stop before scanf", |a| a.debug.phase == myde::debug::Phase::Stopped);
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(!a.debug_focused());
+    key(&mut a, KeyCode::F(8), M::NONE);
+    until(&mut a, "console gets the keys", |a| a.debug_focused() && a.debug.view == myde::debug::View::Console);
+    for c in "7".chars() {
+        key(&mut a, KeyCode::Char(c), M::NONE);
+    }
+    key(&mut a, KeyCode::Enter, M::NONE);
+    until(&mut a, "stop after scanf", |a| a.debug.phase == myde::debug::Phase::Stopped);
+    assert_eq!(a.active_doc().unwrap().doc.rope().to_string(), INPUT_PROG, "the digits went to the program");
+    key(&mut a, KeyCode::F(2), M::CONTROL);
+    until(&mut a, "end", |a| !a.debug_active());
+}

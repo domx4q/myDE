@@ -146,6 +146,7 @@ impl App {
         }
         self.term.focused = false;
         self.run.focused = false;
+        self.debug.focused = false;
         self.notes.refresh();
     }
 

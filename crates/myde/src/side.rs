@@ -52,6 +52,7 @@ impl App {
         self.notes.focused = false;
         self.term.focused = false;
         self.run.focused = false;
+        self.debug.focused = false;
         if let Some(p) = &mut self.problems {
             p.focused = false;
         }

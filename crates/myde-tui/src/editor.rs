@@ -17,6 +17,10 @@ pub struct Deco<'a> {
     pub diags: &'a [(usize, usize, u8)],
     /// Semantic token colors (sorted, non-overlapping).
     pub sem: &'a [(usize, usize, Sem)],
+    /// Lines with a breakpoint (`●` in the gutter).
+    pub marks: &'a [usize],
+    /// Line where the debugger stopped (`▶`, own background).
+    pub exec: Option<usize>,
 }
 
 pub fn gutter_width(rope: &Rope) -> u16 {
@@ -106,8 +110,21 @@ pub fn render_editor(
         let gutter = Style::default().fg(theme.gutter_fg).bg(theme.gutter_bg);
         let number = if sub == 0 { (line + 1).to_string() } else { String::new() };
         buf.set_stringn(area.x, y, format!("{number:>w$} ", w = digits + 1), gw as usize, gutter);
+        if sub == 0 && gw > 0 {
+            if deco.exec == Some(line) {
+                buf.set_stringn(area.x, y, "▶", 1, gutter.fg(theme.function));
+            } else if deco.marks.binary_search(&line).is_ok() {
+                buf.set_stringn(area.x, y, "●", 1, gutter.fg(theme.error));
+            }
+        }
         let (ls, le) = (line_start(rope, line), line_end(rope, line));
-        let line_bg = if line == caret_line && primary.is_empty() { theme.current_line } else { theme.bg };
+        let line_bg = if deco.exec == Some(line) {
+            theme.exec_line
+        } else if line == caret_line && primary.is_empty() {
+            theme.current_line
+        } else {
+            theme.bg
+        };
         if text_w > 0 {
             buf.set_style(Rect::new(x0, y, text_w as u16, 1), Style::default().bg(line_bg));
         }
@@ -211,7 +228,7 @@ mod tests {
         let mut buf = Buffer::empty(Rect::new(0, 0, w, h));
         let mut view = ViewState::default();
         let mut hl = Highlighter::new(d.lang);
-        let deco = Deco { matches: &[], current: None, brace: None, diags: &[], sem: &[] };
+        let deco = Deco { matches: &[], current: None, brace: None, diags: &[], sem: &[], marks: &[], exec: None };
         let cur = render_editor(
             &mut buf,
             Rect::new(0, 0, w, h),
@@ -226,6 +243,24 @@ mod tests {
     }
 
     #[test]
+    fn breakpoints_and_the_stop_line_in_the_gutter() {
+        let d = doc("|a\nb\nc");
+        let mut buf = Buffer::empty(Rect::new(0, 0, 12, 3));
+        let mut view = ViewState::default();
+        let mut hl = Highlighter::new(d.lang);
+        let deco =
+            Deco { matches: &[], current: None, brace: None, diags: &[], sem: &[], marks: &[1, 2], exec: Some(2) };
+        let t = Theme::darcula();
+        let area = buf.area;
+        render_editor(&mut buf, area, &d, &mut view, &mut hl, &deco, &t, &Settings::default());
+        let l = buffer_lines(&buf);
+        let head: Vec<String> = l.iter().map(|r| r.chars().take(3).collect()).collect();
+        assert_eq!(head, vec![" 1 ", "●2 ", "▶3 "]);
+        assert_eq!(buf[(5, 2)].bg, t.exec_line);
+        assert_ne!(buf[(5, 1)].bg, t.exec_line);
+    }
+
+    #[test]
     fn gutter_text_and_cursor() {
         let (buf, cur, _) = draw("|ab\ncd", 12, 3);
         assert_eq!(buffer_lines(&buf), vec![" 1 ab       ", " 2 cd       ", "            "]);
@@ -237,7 +272,7 @@ mod tests {
         let mut buf = Buffer::empty(Rect::new(0, 0, w, h));
         let mut view = ViewState { wrap, ..Default::default() };
         let mut hl = Highlighter::new(d.lang);
-        let deco = Deco { matches: &[], current: None, brace: None, diags: &[], sem: &[] };
+        let deco = Deco { matches: &[], current: None, brace: None, diags: &[], sem: &[], marks: &[], exec: None };
         let st = Settings::default();
         let area = buf.area;
         let cur = render_editor(&mut buf, area, &d, &mut view, &mut hl, &deco, &Theme::darcula(), &st);
@@ -299,7 +334,15 @@ mod tests {
         let mut buf = Buffer::empty(Rect::new(0, 0, 12, 1));
         let mut view = ViewState::default();
         let mut hl = Highlighter::new(d.lang);
-        let deco = Deco { matches: &[], current: None, brace: None, diags: &[(4, 5, 1), (0, 0, 2)], sem: &[] };
+        let deco = Deco {
+            matches: &[],
+            current: None,
+            brace: None,
+            diags: &[(4, 5, 1), (0, 0, 2)],
+            sem: &[],
+            marks: &[],
+            exec: None,
+        };
         render_editor(
             &mut buf,
             Rect::new(0, 0, 12, 1),
@@ -324,7 +367,7 @@ mod tests {
         let mut view = ViewState::default();
         let mut hl = Highlighter::new(d.lang);
         let sem = [(4, 7, Sem::GlobalVar), (13, 16, Sem::Field)];
-        let deco = Deco { matches: &[], current: None, brace: None, diags: &[], sem: &sem };
+        let deco = Deco { matches: &[], current: None, brace: None, diags: &[], sem: &sem, marks: &[], exec: None };
         render_editor(
             &mut buf,
             Rect::new(0, 0, 20, 1),

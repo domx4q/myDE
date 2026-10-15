@@ -13,7 +13,7 @@ use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
@@ -39,7 +39,10 @@ pub struct Spec<'a> {
 }
 
 pub struct Proc {
-    child: Child,
+    /// `None` for a bare terminal (`tty`) whose user is another process.
+    child: Option<Child>,
+    /// Keeps a bare terminal open while nobody else has it (reading the master would end).
+    _slave: Option<File>,
     /// Pseudo terminal (resize); `None` for pipes.
     master: Option<File>,
     input: Option<Sender<Vec<u8>>>,
@@ -63,8 +66,8 @@ fn command(spec: &Spec) -> io::Result<Command> {
     Ok(cmd)
 }
 
-/// Master and slave side of a new pseudo terminal with the given size.
-fn open_pty(rows: u16, cols: u16) -> io::Result<(File, File)> {
+/// Master and slave side of a new pseudo terminal with the given size, and the slave's path.
+fn open_pty(rows: u16, cols: u16) -> io::Result<(File, File, PathBuf)> {
     // SAFETY: libc calls on a descriptor we own; ptsname_r NUL-terminates `name` on success.
     unsafe {
         let fd = libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC);
@@ -82,7 +85,7 @@ fn open_pty(rows: u16, cols: u16) -> io::Result<(File, File)> {
         }
         let path = CStr::from_ptr(name.as_ptr()).to_string_lossy().into_owned();
         let slave =
-            OpenOptions::new().read(true).write(true).custom_flags(libc::O_NOCTTY | libc::O_CLOEXEC).open(path)?;
+            OpenOptions::new().read(true).write(true).custom_flags(libc::O_NOCTTY | libc::O_CLOEXEC).open(&path)?;
         set_size(&master, rows, cols);
         // No XON/XOFF: Ctrl+S out of habit (save) must not freeze the program's output.
         let mut t: libc::termios = std::mem::zeroed();
@@ -90,7 +93,7 @@ fn open_pty(rows: u16, cols: u16) -> io::Result<(File, File)> {
             t.c_iflag &= !libc::IXON;
             libc::tcsetattr(slave.as_raw_fd(), libc::TCSANOW, &t);
         }
-        Ok((master, slave))
+        Ok((master, slave, PathBuf::from(path)))
     }
 }
 
@@ -261,7 +264,7 @@ impl Proc {
     }
 
     fn terminal(spec: &Spec, rows: u16, cols: u16, wake: Option<Waker>, keeper: bool) -> io::Result<Proc> {
-        let (master, slave) = open_pty(rows, cols)?;
+        let (master, slave, _) = open_pty(rows, cols)?;
         let child = {
             let mut cmd = command(spec)?;
             cmd.env("TERM", "xterm-256color").stdin(slave.try_clone()?).stdout(slave.try_clone()?).stderr(slave);
@@ -280,7 +283,16 @@ impl Proc {
         };
         let rx = reader(master.try_clone()?, wake);
         let input = Some(writer(master.try_clone()?));
-        Ok(Proc { child, master: Some(master), input, rx, eof: false, stop_at: None, status: None })
+        Ok(Proc {
+            child: Some(child),
+            _slave: None,
+            master: Some(master),
+            input,
+            rx,
+            eof: false,
+            stop_at: None,
+            status: None,
+        })
     }
 
     /// Starts `spec` in its own process group with stdout and stderr on one pipe and no stdin.
@@ -292,11 +304,40 @@ impl Proc {
             cmd.spawn()?
         };
         let rx = reader(r, wake);
-        Ok(Proc { child, master: None, input: None, rx, eof: false, stop_at: None, status: None })
+        Ok(Proc {
+            child: Some(child),
+            _slave: None,
+            master: None,
+            input: None,
+            rx,
+            eof: false,
+            stop_at: None,
+            status: None,
+        })
     }
 
+    /// A pseudo terminal without a program: another process opens the returned path (gdb's
+    /// `set inferior-tty`). It never ends by itself; `poll_exit` stays `None`.
+    pub fn tty(rows: u16, cols: u16, wake: Option<Waker>) -> io::Result<(Proc, PathBuf)> {
+        let (master, slave, path) = open_pty(rows, cols)?;
+        let rx = reader(master.try_clone()?, wake);
+        let input = Some(writer(master.try_clone()?));
+        let p = Proc {
+            child: None,
+            _slave: Some(slave),
+            master: Some(master),
+            input,
+            rx,
+            eof: false,
+            stop_at: None,
+            status: None,
+        };
+        Ok((p, path))
+    }
+
+    /// Process id; 0 for a bare terminal.
     pub fn id(&self) -> u32 {
-        self.child.id()
+        self.child.as_ref().map_or(0, Child::id)
     }
 
     /// Output that arrived since the last call, at most `max` chunks.
@@ -331,7 +372,7 @@ impl Proc {
     /// SIGTERM to the process group; `poll_exit` sends SIGKILL 500 ms later.
     pub fn stop(&mut self) {
         if self.status.is_none() && self.stop_at.is_none() {
-            signal_group(self.child.id(), libc::SIGTERM);
+            signal_group(self.id(), libc::SIGTERM);
             self.stop_at = Some(Instant::now());
         }
     }
@@ -339,11 +380,11 @@ impl Proc {
     /// The exit status once the process ended and its output was read.
     pub fn poll_exit(&mut self, now: Instant) -> Option<ExitStatus> {
         if self.stop_at.is_some_and(|t| now.saturating_duration_since(t) >= KILL_AFTER) {
-            signal_group(self.child.id(), libc::SIGKILL);
+            signal_group(self.id(), libc::SIGKILL);
             self.stop_at = None;
         }
         if self.status.is_none()
-            && let Ok(Some(s)) = self.child.try_wait()
+            && let Some(Ok(Some(s))) = self.child.as_mut().map(Child::try_wait)
         {
             self.status = Some((s, now));
         }
@@ -358,8 +399,10 @@ impl Drop for Proc {
         if self.status.is_some() && self.eof {
             return;
         }
-        signal_group(self.child.id(), libc::SIGKILL);
-        let _ = self.child.wait();
+        signal_group(self.id(), libc::SIGKILL);
+        if let Some(c) = &mut self.child {
+            let _ = c.wait();
+        }
     }
 }
 
@@ -407,6 +450,23 @@ mod tests {
         p.write(b"42\r");
         until(&mut p, &mut out, "got 42");
         assert_eq!(finish(&mut p, &mut out).code(), Some(0));
+    }
+
+    #[test]
+    fn tty_without_a_program_connects_whoever_opens_it() {
+        let (mut p, path) = Proc::tty(24, 80, None).unwrap();
+        let mut other = OpenOptions::new().read(true).write(true).open(&path).unwrap();
+        other.write_all(b"hallo\n").unwrap();
+        let mut out = String::new();
+        until(&mut p, &mut out, "hallo");
+        p.write(b"42\r");
+        let mut got = [0u8; 3];
+        other.read_exact(&mut got).unwrap();
+        assert_eq!(&got, b"42\n");
+        drop(other);
+        assert!(p.poll_exit(Instant::now()).is_none(), "no program, no end");
+        p.stop();
+        assert_eq!(p.id(), 0);
     }
 
     #[test]

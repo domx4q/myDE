@@ -184,6 +184,15 @@ pub const IMPLEMENTED: &[&str] = &[
     "Run",
     "Rerun",
     "Stop",
+    "ToggleLineBreakpoint",
+    "Debug",
+    "StepOver",
+    "StepInto",
+    "StepOut",
+    "Resume",
+    "RunToCursor",
+    "EvaluateExpression",
+    "ActivateDebugToolWindow",
     "NextOccurence",
     "PreviousOccurence",
 ];
@@ -766,8 +775,49 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
             app.build_and_run(id != "CompileDirty", id == "Rerun");
             true
         }
+        #[cfg(feature = "debugger")]
+        "Stop" if app.debug_active() => {
+            app.stop_debug();
+            true
+        }
         #[cfg(feature = "run")]
         "Stop" => app.stop_run(),
+        #[cfg(feature = "debugger")]
+        "ToggleLineBreakpoint" => {
+            app.toggle_breakpoint();
+            true
+        }
+        #[cfg(feature = "debugger")]
+        "Debug" => {
+            app.start_debugging();
+            true
+        }
+        #[cfg(feature = "debugger")]
+        "StepOver" | "StepInto" | "StepOut" | "Resume" => {
+            let command = match id {
+                "StepOver" => "next",
+                "StepInto" => "stepIn",
+                "StepOut" => "stepOut",
+                _ => "continue",
+            };
+            app.debug_step(command);
+            true
+        }
+        #[cfg(feature = "debugger")]
+        "RunToCursor" => {
+            app.run_to_cursor();
+            true
+        }
+        #[cfg(feature = "debugger")]
+        "EvaluateExpression" => {
+            app.evaluate_prompt();
+            true
+        }
+        #[cfg(feature = "debugger")]
+        "ActivateDebugToolWindow" => {
+            app.toggle_debug_window();
+            true
+        }
         #[cfg(feature = "run")]
         "NextOccurence" | "PreviousOccurence" => {
             app.next_place(id == "NextOccurence");

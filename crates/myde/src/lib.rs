@@ -12,6 +12,11 @@ pub mod check;
 pub mod clipboard;
 pub mod completion;
 pub mod config;
+#[cfg(feature = "debugger")]
+pub mod debug;
+#[cfg(not(feature = "debugger"))]
+#[path = "debug_off.rs"]
+pub mod debug;
 pub mod dialogs;
 pub mod docview;
 pub mod events;

@@ -15,6 +15,7 @@ pub enum Feature {
     Notes,
     Media,
     EmbeddedNotes,
+    Debugger,
 }
 
 /// Whether a feature works in this program with these settings.
@@ -52,6 +53,7 @@ impl Feature {
         Feature::Notes,
         Feature::Media,
         Feature::EmbeddedNotes,
+        Feature::Debugger,
     ];
 
     /// Cargo feature name.
@@ -66,6 +68,7 @@ impl Feature {
             Feature::Notes => "notes",
             Feature::Media => "media",
             Feature::EmbeddedNotes => "embedded-notes",
+            Feature::Debugger => "debugger",
         }
     }
 
@@ -80,6 +83,7 @@ impl Feature {
             Feature::Notes => "Notizen",
             Feature::Media => "PDFs und Bilder",
             Feature::EmbeddedNotes => "Eingebettete Notizen",
+            Feature::Debugger => "Debugger",
         }
     }
 
@@ -94,12 +98,14 @@ impl Feature {
             Feature::Notes => "Notizbaum Alt+2, Notizbereich Alt+3, Markdown-Leseansicht",
             Feature::Media => "PDFs als Text, Bilder in kitty, externer Betrachter",
             Feature::EmbeddedNotes => "Notizen im Programm (release.sh --embed-notes)",
+            Feature::Debugger => "Shift+F9, Haltepunkt Ctrl+F8, F7/F8/F9, Debug-Fenster Alt+5 (gdb ≥ 14)",
         }
     }
 
     pub fn needs(self) -> Option<Feature> {
         match self {
             Feature::Media | Feature::EmbeddedNotes => Some(Feature::Notes),
+            Feature::Debugger => Some(Feature::Run),
             _ => None,
         }
     }
@@ -116,6 +122,7 @@ impl Feature {
             Feature::Notes => cfg!(feature = "notes"),
             Feature::Media => cfg!(feature = "media"),
             Feature::EmbeddedNotes => cfg!(feature = "embedded-notes"),
+            Feature::Debugger => cfg!(feature = "debugger"),
         }
     }
 
@@ -151,6 +158,17 @@ impl Feature {
                 "ResizeToolWindowRight",
             ],
             Feature::Media | Feature::EmbeddedNotes => &[],
+            Feature::Debugger => &[
+                "Debug",
+                "ToggleLineBreakpoint",
+                "StepOver",
+                "StepInto",
+                "StepOut",
+                "Resume",
+                "RunToCursor",
+                "EvaluateExpression",
+                "ActivateDebugToolWindow",
+            ],
         }
     }
 
@@ -166,6 +184,7 @@ impl Feature {
             Feature::Notes => f.notes,
             Feature::Media => f.media,
             Feature::EmbeddedNotes => f.embedded_notes,
+            Feature::Debugger => f.debugger,
         }
     }
 }
