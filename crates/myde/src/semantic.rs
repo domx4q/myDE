@@ -3,7 +3,8 @@
 use crate::app::App;
 use crate::lsp::{Pending, lsp_doc};
 use myde_core::lexer::Sem;
-use myde_lsp::protocol::{decode_semantic_tokens, from_lsp, path_to_uri};
+use myde_core::textpos::from_lsp_in;
+use myde_lsp::protocol::{decode_semantic_tokens, path_to_uri};
 use myde_lsp::serde_json::{Value, json};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -55,6 +56,7 @@ impl App {
 
     pub(crate) fn on_semantic(&mut self, result: Value, doc: PathBuf, version: u64) {
         let Some(legend) = self.lsp.legend_of(&doc).cloned() else { return };
+        let enc = self.lsp.enc_of(&doc);
         let Some(dv) = self.docs.iter_mut().find(|d| d.doc.path == doc) else { return };
         dv.sem_asked = None;
         if dv.doc.version() != version {
@@ -65,8 +67,8 @@ impl App {
             .into_iter()
             .filter_map(|t| {
                 let k = sem_kind(&legend, t.kind, t.mods)?;
-                let from = from_lsp(rope, (t.line, t.start));
-                let to = from_lsp(rope, (t.line, t.start.saturating_add(t.len)));
+                let from = from_lsp_in(rope, (t.line, t.start), enc);
+                let to = from_lsp_in(rope, (t.line, t.start.saturating_add(t.len)), enc);
                 (to > from).then_some((from, to, k))
             })
             .collect();
