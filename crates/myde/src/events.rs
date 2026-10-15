@@ -71,6 +71,8 @@ impl App {
                         self.run.console.paste(&text)
                     }
                 }
+                #[cfg(feature = "debugger")]
+                Overlay::None if self.debug_focused() => self.debug_paste(&text),
                 Overlay::None if self.problems_focused() || self.tree_focused() || self.notes_focused() => {}
                 Overlay::None if self.completion.is_some() || self.signature.is_some() => {
                     self.completion = None;
@@ -129,6 +131,10 @@ impl App {
         if self.run_key(&k) {
             return;
         }
+        #[cfg(feature = "debugger")]
+        if self.debug_key(&k) {
+            return;
+        }
         if self.tree_key(&k) {
             return;
         }
@@ -182,6 +188,8 @@ impl App {
             Overlay::None => false,
             Overlay::Find(_) => self.find_key(k),
             Overlay::GotoLine(_) => self.goto_key(k),
+            #[cfg(feature = "debugger")]
+            Overlay::Evaluate(_) => self.evaluate_key(k),
             Overlay::Recovery(_) => self.recovery_key(k),
             Overlay::History(_) => self.history_key(k),
             Overlay::Doc(_) => self.doc_key(k),
@@ -327,7 +335,14 @@ impl App {
                     }
                     return;
                 }
-                if !ed.contains(Position::new(x, y)) || x < text_x {
+                if !ed.contains(Position::new(x, y)) {
+                    return;
+                }
+                // The gutter: a click sets or clears a breakpoint (Spec 11.4).
+                if x < text_x {
+                    if self.action_on("ToggleLineBreakpoint") && !self.reading_active() {
+                        self.gutter_click((y - ed.y) as usize);
+                    }
                     return;
                 }
                 if let Some(p) = &mut self.problems {
@@ -337,6 +352,7 @@ impl App {
                 self.notes.focused = false;
                 self.term.focused = false;
                 self.run.focused = false;
+                self.debug.focused = false;
                 let now = Instant::now();
                 self.mouse.clicks = match self.mouse.last_click {
                     Some((t, lx, ly)) if now.duration_since(t) < Duration::from_millis(400) && (lx, ly) == (x, y) => {

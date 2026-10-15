@@ -61,6 +61,9 @@ pub enum Overlay {
     Confirm(ConfirmState),
     #[cfg(feature = "find-in-path")]
     FindPath(FindPathState),
+    /// Alt+F8 in a debug session: the expression to evaluate.
+    #[cfg(feature = "debugger")]
+    Evaluate(TextField),
 }
 
 pub enum PickKind {

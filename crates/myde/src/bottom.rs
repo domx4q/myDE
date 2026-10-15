@@ -33,6 +33,8 @@ impl App {
         self.term.focused = false;
         self.run.open = false;
         self.run.focused = false;
+        self.debug.open = false;
+        self.debug.focused = false;
         self.tree.focused = false;
         self.notes.focused = false;
     }
@@ -49,6 +51,8 @@ impl App {
         self.poll_terminal(now);
         #[cfg(feature = "run")]
         self.poll_run(now);
+        #[cfg(feature = "debugger")]
+        self.poll_debug(now);
         let _ = now;
     }
 
@@ -58,6 +62,12 @@ impl App {
             self.tree.focused = false;
             self.notes.focused = false;
             self.term.focused = true;
+            return;
+        }
+        if self.debug.open {
+            self.tree.focused = false;
+            self.notes.focused = false;
+            self.debug.focused = true;
             return;
         }
         #[cfg(feature = "run")]

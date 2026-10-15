@@ -212,6 +212,28 @@ fn version_with(name: &'static str, exe: &str, flag: &str, effect: &str, dir: &P
     }
 }
 
+/// The debugger's gdb: ✓ from version 14 (DAP), else ⚠ – it never stops myDE from working.
+#[cfg(feature = "debugger")]
+pub fn gdb_item(version: Result<String, String>) -> Item {
+    const EFFECT: &str = "Debugger (Shift+F9) geht nicht – Haltepunkte, Bauen und Starten schon";
+    match version {
+        Ok(v) => match crate::debug::gdb_major(&v) {
+            Some(m) if m >= crate::debug::GDB_DAP => Item::ok("gdb", first_line(&v)),
+            _ => Item::warn("gdb", first_line(&v), format!("{EFFECT} (braucht gdb ≥ {})", crate::debug::GDB_DAP)),
+        },
+        Err(e) => Item::warn("gdb", e, format!("{EFFECT} (apt: gdb)")),
+    }
+}
+
+#[cfg(feature = "debugger")]
+fn gdb(dir: &Path) -> Item {
+    gdb_item(match run(Command::new("gdb").arg("--version"), dir, LIMIT) {
+        Ok(r) if r.status.success() => Ok(r.out),
+        Ok(r) => Err(format!("gescheitert: {}", first_line(&r.out))),
+        Err(e) => Err(problem(&e)),
+    })
+}
+
 #[cfg(feature = "format")]
 fn clang_format(cfg: &Config, dir: &Path) -> Item {
     let effect = "kein Ctrl+Alt+L (apt: clang-format)";
@@ -696,6 +718,10 @@ fn tool_items(cfg: &Config, dir: &Path) -> Vec<Item> {
         items.push(version("cmake", "cmake", "CMake-Projekte lassen sich nicht bauen (apt: cmake)", dir));
         items.extend(language_tools(cfg, dir));
     }
+    #[cfg(feature = "debugger")]
+    if on(Feature::Debugger) {
+        items.push(gdb(dir));
+    }
     items.push(version("kitty", "kitty", "myDE läuft im vorhandenen Terminal; manche Tasten fehlen (apt: kitty)", dir));
     #[cfg(feature = "media")]
     if on(Feature::Media) {
@@ -928,6 +954,19 @@ mod tests {
         let silent = terminal_item(Some(Replies::default()), None, s("24bit"));
         assert_eq!(silent.result, "antwortet nicht, TERM=?");
         assert_eq!(terminal_item(None, None, None).result, "nicht geprüft (kein Terminal)");
+    }
+
+    #[cfg(feature = "debugger")]
+    #[test]
+    fn gdb_needs_version_14_for_the_debugger() {
+        let ok = gdb_item(Ok("GNU gdb (Debian 16.3-1) 16.3\nCopyright".into()));
+        assert_eq!((ok.level, ok.result.as_str()), (Level::Ok, "GNU gdb (Debian 16.3-1) 16.3"));
+        let old = gdb_item(Ok("GNU gdb (Debian 13.1-3) 13.1".into()));
+        assert_eq!(old.level, Level::Warn);
+        assert!(old.effect.contains("≥ 14"), "{}", old.effect);
+        let none = gdb_item(Err("nicht gefunden".into()));
+        assert_eq!((none.level, none.result.as_str()), (Level::Warn, "nicht gefunden"));
+        assert!(none.effect.contains("apt: gdb"));
     }
 
     fn facts() -> GuiFacts {

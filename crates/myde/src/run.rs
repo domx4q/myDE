@@ -87,6 +87,8 @@ pub struct RunState {
     pub chosen: Option<PathBuf>,
     /// compile_flags.txt was offered (this session).
     pub flags_asked: bool,
+    /// The build is for the debugger (Shift+F9): the program starts under gdb.
+    pub debug_after: bool,
 }
 
 impl Default for RunState {
@@ -104,6 +106,7 @@ impl Default for RunState {
             program_from: 0,
             chosen: None,
             flags_asked: false,
+            debug_after: false,
         }
     }
 }
@@ -155,6 +158,7 @@ impl App {
 
     /// `CompileDirty` (Ctrl+F9, `run` false), `Run` (Shift+F10), `Rerun` (Ctrl+F5).
     pub fn build_and_run(&mut self, run: bool, rerun: bool) {
+        self.run.debug_after = false;
         self.finish_inplace_renames();
         if !self.save_all() {
             return self.set_error("Nicht alle Dateien gespeichert – nichts gebaut");
@@ -190,7 +194,7 @@ impl App {
 
     /// Target planned again for the file it came from (Ctrl+F5, Shift+F10 without `main()`):
     /// includes, flags and the build kind may have changed since.
-    fn replan_last(&mut self) -> Option<Target> {
+    pub(crate) fn replan_last(&mut self) -> Option<Target> {
         let file = self.run.target.as_ref()?.file.clone();
         self.plan_for(&file)
     }
@@ -212,7 +216,7 @@ impl App {
     }
 
     /// Target for `path` with the project as it is now.
-    fn plan_for(&mut self, path: &Path) -> Option<Target> {
+    pub(crate) fn plan_for(&mut self, path: &Path) -> Option<Target> {
         let path = path.to_path_buf();
         let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned());
         let lang = self.lang_of(&path);
@@ -305,7 +309,7 @@ impl App {
         }
     }
 
-    fn start_target(&mut self, target: Target, run: bool) {
+    pub(crate) fn start_target(&mut self, target: Target, run: bool) {
         let (rows, cols) = self.console_size();
         // A fresh screen; the old one and its process (killed on drop) go away.
         self.run.console = Console::new(rows, cols);
@@ -494,6 +498,10 @@ impl App {
 
     /// Starts `program` on a pseudo terminal in the Run window.
     pub(crate) fn launch(&mut self, program: PathBuf) {
+        #[cfg(feature = "debugger")]
+        if std::mem::take(&mut self.run.debug_after) {
+            return self.launch_debug(program);
+        }
         self.launch_argv(vec![program.display().to_string()], false);
     }
 
