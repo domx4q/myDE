@@ -22,6 +22,15 @@ for f in "$here"/config/*; do
         keep "$f" "$cfg/$(basename "$f")"
     fi
 done
+# Notes: every file that is not there yet (folders are created).
+if [ -d "$here/notes" ]; then
+    # .text/ (PDF text made by release.sh) is not installed: myDE reads PDFs with pdftotext here.
+    (cd "$here/notes" && find . -path ./.text -prune -o -type f -print) | while IFS= read -r f; do
+        rel=${f#./}
+        mkdir -p "$cfg/notes/$(dirname "$rel")"
+        keep "$here/notes/$rel" "$cfg/notes/$rel"
+    done
+fi
 case ":$PATH:" in
 *":$bin:"*) ;;
 *) echo "Hinweis: $bin ist nicht im PATH. In ~/.profile ergänzen: export PATH=\"\$HOME/.local/bin:\$PATH\"" ;;

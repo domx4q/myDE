@@ -8,7 +8,7 @@ Ein Programm (~3 MB), keine eigenen Abhängigkeiten; Completion, Fehleranzeige u
 Der Rechner in der Klausur ist offline – was fehlt, lässt sich dort nicht nachinstallieren.
 Diese Pakete vorher installieren lassen:
 
-    sudo apt install gcc make cmake clangd clang-format manpages-dev kitty
+    sudo apt install gcc make cmake clangd clang-format manpages-dev kitty poppler-utils xdg-utils
 
 | Paket | bringt | ohne es |
 |---|---|---|
@@ -17,7 +17,9 @@ Diese Pakete vorher installieren lassen:
 | clang-format | Formatieren (Ctrl+Alt+L) | kein Formatieren |
 | manpages-dev | Doku zu printf & Co. (Ctrl+Q; braucht `man`, Paket man-db, auf Desktop-Debian vorinstalliert) | Ctrl+Q nur mit clangd-Infos |
 | make, cmake | Projekte mit Makefile / CMakeLists.txt | nur automatischer Bau |
-| kitty | Terminal, das alle Tasten meldet (Ctrl+Shift+…, doppeltes Shift) | myDE läuft im vorhandenen Terminal, manche Tasten fehlen |
+| kitty | Terminal, das alle Tasten meldet (Ctrl+Shift+…, doppeltes Shift); zeigt Bilder in den Notizen | myDE läuft im vorhandenen Terminal, manche Tasten fehlen |
+| poppler-utils | Text aus PDFs in den Notizen (`pdftotext`) | nur PDFs, für die `scripts/release.sh` den Text vorbereitet hat |
+| xdg-utils | F4 öffnet PDFs und Bilder im Betrachter (`xdg-open`) | Originale nicht zu öffnen |
 
 ## Probelauf (z. B. im Praktikum am Klausurrechner)
 
@@ -50,7 +52,11 @@ sonst in `~/.config/myde/notes/`; Unterordner sind erlaubt.
   zeigt wieder die Leseansicht.
 - `Ctrl+Shift+N` und doppeltes Shift finden auch Notizen. `Ctrl+Shift+F` aus dem Notizfenster sucht in
   den Notizen; `Alt+N` wechselt zwischen Projekt und Notizen.
-- PDFs und Bilder kommen später (M5d).
+- PDFs erscheinen als Text (Seiten mit `── Seite N ──` getrennt) und sind durchsuchbar;
+  `scripts/release.sh` legt den Text schon beim Bauen an, dann braucht der Klausurrechner kein `pdftotext`.
+- Bilder: in kitty wird ein PNG direkt angezeigt, sonst eine Infozeile. `F4` öffnet PDFs und Bilder im
+  Betrachter (`xdg-open`).
+- Verknüpfungen (Symlinks) im Notizordner werden übergangen – Dateien bitte hineinkopieren.
 
 ## Wichtige Tasten
 

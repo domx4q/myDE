@@ -33,3 +33,8 @@
 # cc = "gcc"
 # cflags = ["-Wall", "-Wextra", "-O3", "-g", "-fsanitize=address,undefined"]
 # ldflags = ["-lm"]
+
+[notes]
+## PDFs in den Notizen als Text (apt: poppler-utils) und Betrachter für F4 (apt: xdg-utils).
+# pdf_text = ["pdftotext", "-layout"]
+# viewer = ["xdg-open"]
