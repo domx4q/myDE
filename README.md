@@ -143,3 +143,26 @@ Archiv selbst bauen (Rust mit Target `x86_64-unknown-linux-musl`, `zip`):
                              # (Einstellungen und Notizen)
     scripts/release.sh --embed-notes   # Notizen komprimiert ins Programm statt in notes/
     scripts/rehearsal.sh     # Generalprobe in Docker (debian:stable)
+
+## Funktionen ein- und ausschalten
+
+`./myde --features` zeigt, welche Funktionen im Programm stecken und welche eingeschaltet sind.
+
+Ausschalten, ohne neu zu bauen, in `config/config.toml`:
+
+    [features]
+    terminal = false         # Alt+F12 meldet dann „Terminal ist abgeschaltet“
+    notes = false            # Notizordner wird zum normalen Ordner
+
+Schalter: `lsp` (Completion, Go-to, Fehler), `format`, `templates`, `run`, `terminal`, `find_in_path`,
+`notes`, `media` (PDFs und Bilder), `embedded_notes`.
+
+Weglassen beim Bauen macht das Programm kleiner; was jede Funktion kostet, steht in `docs/features.md`
+(neu messen mit `scripts/feature-sizes.sh`):
+
+    MYDE_FEATURES="lsp run terminal notes" scripts/release.sh
+    cargo build --release --no-default-features --features "lsp run"
+
+Ohne Angabe baut `release.sh` die Voreinstellung `klausur` (alles außer eingebetteten Notizen).
+Editor, Tabs, Suchen in der Datei, Projektbaum, Goto, Speichern, Journal und Local History sind immer
+dabei.

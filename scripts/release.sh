@@ -2,6 +2,8 @@
 # Builds the release archive (Spec 7.4, 7.5): myde.zip and myde.tar.gz with the same content.
 # Notes from <settings>/notes go into myde/notes/, or with --embed-notes into the program.
 # MYDE_BIN: use this binary instead of building; MYDE_PKG_OUT: output folder.
+# MYDE_FEATURES: functions built in (Spec 11.1), default the exam preset "klausur";
+# e.g. MYDE_FEATURES="lsp run notes". "myde --features" shows the result.
 set -euo pipefail
 # Packed modes come from the umask: a group-writable config/ would be ignored on the exam PC.
 umask 022
@@ -49,12 +51,13 @@ if [ "$pdfs" -gt 0 ] && ! command -v pdftotext >/dev/null 2>&1; then
     echo "Hinweis: pdftotext fehlt – PDFs ohne vorbereiteten Text (apt: poppler-utils)"
 fi
 if [ -z "$bin" ]; then
+    features=${MYDE_FEATURES:-klausur}
     if [ "$embed" = 1 ]; then
-        MYDE_EMBED_NOTES="$stage" cargo build --release --target x86_64-unknown-linux-musl -p myde -q \
-            --features embedded-notes --manifest-path "$repo/Cargo.toml"
-    else
-        cargo build --release --target x86_64-unknown-linux-musl -p myde -q --manifest-path "$repo/Cargo.toml"
+        features="$features embedded-notes"
     fi
+    echo "Funktionen: $features"
+    MYDE_EMBED_NOTES="$stage" cargo build --release --target x86_64-unknown-linux-musl -p myde -q \
+        --no-default-features --features "$features" --manifest-path "$repo/Cargo.toml"
     bin=$repo/target/x86_64-unknown-linux-musl/release/myde
 fi
 pkg=$out/myde
