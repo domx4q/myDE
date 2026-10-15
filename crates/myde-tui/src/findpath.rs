@@ -2,6 +2,7 @@
 
 use crate::field::TextField;
 use crate::overlays::{centered, draw_box};
+use crate::shapes::{self, Shape};
 use crate::theme::Theme;
 use myde_core::lexer::Span;
 use ratatui::buffer::Buffer;
@@ -102,6 +103,9 @@ pub fn render_find_path(buf: &mut Buffer, area: Rect, v: &FindPathView, theme: &
     let field_w = fx.saturating_sub(inner.x + 4);
     let put_field = |buf: &mut Buffer, y: u16, mark: &str, f: &TextField| {
         buf.set_stringn(inner.x, y, mark, 3, dim);
+        if field_w > 0 {
+            shapes::record(Shape::Field { area: Rect::new(inner.x + 3, y, field_w, 1), accent: theme.accent });
+        }
         let bold = style.add_modifier(Modifier::BOLD);
         buf.set_stringn(
             inner.x + 3,
@@ -148,6 +152,10 @@ pub fn render_find_path(buf: &mut Buffer, area: Rect, v: &FindPathView, theme: &
     for (row, (i, r)) in v.rows.iter().enumerate().skip(first).take(body).enumerate() {
         let ry = y + row as u16;
         let s = if i == sel { style.bg(theme.selection) } else { style };
+        if i == sel {
+            let area = Rect::new(inner.x, ry, inner.width, 1);
+            shapes::record(Shape::Pick { area, base: theme.dialog_bg, fill: theme.selection });
+        }
         buf.set_stringn(inner.x, ry, " ".repeat(inner.width as usize), inner.width as usize, s);
         let pw = (r.place.chars().count() as u16).min(inner.width / 2);
         let px = inner.right().saturating_sub(pw + 1);

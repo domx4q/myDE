@@ -1,5 +1,6 @@
 //! Tree panel: project tree on the left, notes on the right.
 
+use crate::shapes::{self, Shape};
 use crate::theme::Theme;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -73,6 +74,9 @@ pub fn render_tree(buf: &mut Buffer, area: Rect, v: &TreeView, theme: &Theme) ->
             (true, false) => theme.current_line,
             _ => theme.gutter_bg,
         };
+        if i == sel {
+            shapes::record(Shape::Pick { area: Rect::new(area.x, y, w, 1), base: theme.gutter_bg, fill: bg });
+        }
         let mut s = style.bg(bg);
         if r.dimmed {
             s = s.fg(theme.gutter_fg);

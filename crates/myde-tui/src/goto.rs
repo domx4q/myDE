@@ -2,6 +2,7 @@
 
 use crate::field::TextField;
 use crate::overlays::{centered, draw_box};
+use crate::shapes::{self, Shape};
 use crate::theme::Theme;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -45,12 +46,23 @@ pub fn render_goto(buf: &mut Buffer, area: Rect, v: &GotoView, theme: &Theme) ->
             let s = if *active { style.bg(theme.selection).add_modifier(Modifier::BOLD) } else { dim };
             let t = format!(" {label} ");
             buf.set_stringn(x, y, &t, inner.right().saturating_sub(x) as usize, s);
+            if *active {
+                let w = (t.chars().count() as u16).min(inner.right() - x);
+                shapes::record(Shape::Pick {
+                    area: Rect::new(x, y, w, 1),
+                    base: theme.dialog_bg,
+                    fill: theme.selection,
+                });
+            }
             x += t.chars().count() as u16 + 1;
         }
         y += 1;
     }
     buf.set_stringn(inner.x, y, " › ", 3, dim);
     let fw = inner.width.saturating_sub(3);
+    if fw > 0 {
+        shapes::record(Shape::Field { area: Rect::new(inner.x + 3, y, fw, 1), accent: theme.accent });
+    }
     buf.set_stringn(inner.x + 3, y, &v.field.text, fw as usize, style.add_modifier(Modifier::BOLD));
     let cursor = (inner.x + 3 + (v.field.cursor as u16).min(fw.saturating_sub(1)), y);
     y += 1;
@@ -60,6 +72,10 @@ pub fn render_goto(buf: &mut Buffer, area: Rect, v: &GotoView, theme: &Theme) ->
     for (row, (i, (kind, name, detail))) in v.rows.iter().enumerate().skip(first).take(body as usize).enumerate() {
         let s = if i == v.selected { style.bg(theme.selection) } else { style };
         let ry = y + row as u16;
+        if i == v.selected {
+            let area = Rect::new(inner.x, ry, inner.width, 1);
+            shapes::record(Shape::Pick { area, base: theme.dialog_bg, fill: theme.selection });
+        }
         buf.set_stringn(inner.x, ry, " ".repeat(inner.width as usize), inner.width as usize, s);
         buf.set_stringn(inner.x + 1, ry, kind.to_string(), 1, s.fg(theme.keyword));
         let dw = (detail.chars().count() as u16).min(inner.width / 2);
