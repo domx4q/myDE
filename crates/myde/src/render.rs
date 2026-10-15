@@ -121,24 +121,35 @@ impl App {
             let status = Rect::new(area.x, area.bottom() - 1, area.width, 1);
             // Code and notes panel side by side (Spec 7.7); the panel's first column is its border.
             let main = Rect::new(area.x + cw, area.y, area.width - cw, area.height - 1);
-            let (code_w, side_w) = self.pane_widths(main.width);
-            let code_r = Rect::new(main.x, main.y, code_w, main.height);
-            // Alone (narrow terminal) the panel needs no border.
-            let border = u16::from(code_w > 0);
-            let side_r = Rect::new(main.x + code_w + border, main.y, side_w.saturating_sub(border), main.height);
-            if side_w > 0 && code_w > 0 {
-                let border = Style::default().bg(self.theme.gutter_bg).fg(self.theme.dialog_border);
-                for y in main.y..main.bottom() {
-                    buf.set_string(main.x + code_w, y, "│", border);
-                }
-            }
-            let side_focus = self.active_doc().is_some_and(|d| d.side);
             let find_h = match &self.overlay {
                 Overlay::Find(fs) if fs.replace.is_some() => 2,
                 Overlay::Find(_) => 1,
                 _ => 0,
             }
             .min(main.height.saturating_sub(1));
+            // Problems, Run and Terminal share one slot below code and notes panel, across the whole
+            // width right of the left column (Spec 7.8): a third of the height, at least 6 rows.
+            let avail = main.height.saturating_sub(1 + find_h);
+            let slot_h = (avail / 3).max(6).min(avail.saturating_sub(2));
+            self.layout.console_size = Some((slot_h.saturating_sub(1).max(1), main.width.max(1)));
+            let bottom = self.problems.is_some() || self.term.open || self.run.open;
+            let panel_h = if bottom && avail >= 8 && main.width > 0 { slot_h } else { 0 };
+            let panes_h = main.height - panel_h;
+            let panel = Rect::new(main.x, main.y + panes_h, main.width, panel_h);
+            self.layout.problems = if panel_h > 0 && self.problems.is_some() { panel } else { Rect::default() };
+            self.layout.console = if panel_h > 0 && self.problems.is_none() { panel } else { Rect::default() };
+            let (code_w, side_w) = self.pane_widths(main.width);
+            let code_r = Rect::new(main.x, main.y, code_w, panes_h);
+            // Alone (narrow terminal) the panel needs no border.
+            let border = u16::from(code_w > 0);
+            let side_r = Rect::new(main.x + code_w + border, main.y, side_w.saturating_sub(border), panes_h);
+            if side_w > 0 && code_w > 0 {
+                let border = Style::default().bg(self.theme.gutter_bg).fg(self.theme.dialog_border);
+                for y in main.y..main.y + panes_h {
+                    buf.set_string(main.x + code_w, y, "│", border);
+                }
+            }
+            let side_focus = self.active_doc().is_some_and(|d| d.side);
             // The find bar sits over the focused pane.
             let below_tabs = |r: Rect, find: u16| {
                 let full = Rect::new(r.x, r.y + 1, r.width, r.height.saturating_sub(1));
@@ -148,17 +159,8 @@ impl App {
                     Rect::new(full.x, full.y + find, full.width, full.height - find),
                 )
             };
-            let (code_find, rest) = below_tabs(code_r, if side_focus { 0 } else { find_h });
+            let (code_find, code_body) = below_tabs(code_r, if side_focus { 0 } else { find_h });
             let (side_find, side_body) = below_tabs(side_r, if side_focus { find_h } else { 0 });
-            // Problems, Run and Terminal share one slot under the code: a third of the height, at least 6 rows.
-            let slot_h = (rest.height / 3).max(6).min(rest.height.saturating_sub(2));
-            self.layout.console_size = Some((slot_h.saturating_sub(1).max(1), rest.width.max(1)));
-            let bottom = self.problems.is_some() || self.term.open || self.run.open;
-            let panel_h = if bottom && rest.height >= 8 && rest.width > 0 { slot_h } else { 0 };
-            let code_body = Rect::new(rest.x, rest.y, rest.width, rest.height - panel_h);
-            let panel = Rect::new(rest.x, code_body.bottom(), rest.width, panel_h);
-            self.layout.problems = if panel_h > 0 && self.problems.is_some() { panel } else { Rect::default() };
-            self.layout.console = if panel_h > 0 && self.problems.is_none() { panel } else { Rect::default() };
             let (body, find_area) = if side_focus { (side_body, side_find) } else { (code_body, code_find) };
 
             let editor_focused = !self.tool_focused();

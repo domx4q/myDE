@@ -101,7 +101,7 @@ impl App {
             return (room, 0);
         }
         if room < MIN_SIDE + MIN_CODE {
-            // A focused bottom window (Terminal, Run, Problems) lives under the code: code wins then.
+            // The panel only while it has the focus; with a tool window focused the code shows.
             return if self.side_focused() { (0, room) } else { (room, 0) };
         }
         let w = self.side.width.unwrap_or(room * 45 / 100).clamp(MIN_SIDE, room - MIN_CODE);
@@ -111,6 +111,11 @@ impl App {
     /// Text areas of code and panel from the last frame (width 0 = not shown).
     pub fn pane_bodies(&self) -> (Rect, Rect) {
         (self.layout.code.body, self.layout.side.body)
+    }
+
+    /// The bottom window (Problems, Run or Terminal) from the last frame; width 0 = none.
+    pub fn layout_bottom(&self) -> Rect {
+        if self.layout.problems.width > 0 { self.layout.problems } else { self.layout.console }
     }
 
     /// Where the kitty image goes (last frame).
