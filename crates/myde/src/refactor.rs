@@ -432,7 +432,7 @@ impl App {
 
     pub(crate) fn on_code_actions(&mut self, result: Value, from: (PathBuf, usize), version: u64) {
         let here = self.active_doc().map(|d| (d.doc.path.clone(), d.doc.sels().primary().head, d.doc.version()));
-        if here != Some((from.0, from.1, version)) || !matches!(self.overlay, Overlay::None) {
+        if here != Some((from.0.clone(), from.1, version)) || !matches!(self.overlay, Overlay::None) {
             return; // the user moved on or typed
         }
         let actions = parse_code_actions(&result);
@@ -441,12 +441,16 @@ impl App {
             return;
         }
         let rows = actions.iter().map(|a| a.title.clone()).collect();
-        self.overlay =
-            Overlay::Pick(PickState { title: "Aktionen".into(), rows, selected: 0, kind: PickKind::Actions(actions) });
+        self.overlay = Overlay::Pick(PickState {
+            title: "Aktionen".into(),
+            rows,
+            selected: 0,
+            kind: PickKind::Actions(from.0, actions),
+        });
     }
 
     /// Applies the action's edit, then runs its command on the server (whose edits come back as applyEdit).
-    pub fn run_code_action(&mut self, a: CodeAction) {
+    pub fn run_code_action(&mut self, path: &Path, a: CodeAction) {
         if !a.edit.is_empty() {
             if let Err(e) = self.apply_workspace_edit(&a.edit) {
                 self.set_error(e);
@@ -457,7 +461,7 @@ impl App {
         if let Some(cmd) = a.command {
             self.command_versions = Some(self.docs.iter().map(|d| (d.doc.path.clone(), d.doc.version())).collect());
             self.lsp.sync(&self.docs);
-            if self.lsp.request("workspace/executeCommand", cmd, Pending::Command).is_none() {
+            if self.lsp.request_for(path, "workspace/executeCommand", cmd, Pending::Command).is_none() {
                 self.set_status("clangd nicht bereit");
             }
         }

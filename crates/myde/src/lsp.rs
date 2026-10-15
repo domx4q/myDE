@@ -483,15 +483,29 @@ impl Lsp {
         Some(((i as u64) << ID_SHIFT | id, p, r))
     }
 
-    /// Sends a request to the server of the document in `params` (else the one last heard from).
+    /// Sends a request to the server of the document in `params`; none when that file has no
+    /// server. Params without a document go to the server last heard from.
     pub fn request(&mut self, method: &str, params: Value, kind: Pending) -> Option<u64> {
-        let i = self.server_of_params(&params).unwrap_or(self.current);
+        let i = if params["textDocument"]["uri"].is_string() { self.server_of_params(&params)? } else { self.current };
+        let id = self.servers.get_mut(i)?.request(method, params, kind)?;
+        Some((i as u64) << ID_SHIFT | id)
+    }
+
+    /// Sends a request whose params name no document (`workspace/executeCommand`) to the server
+    /// of `path`.
+    pub fn request_for(&mut self, path: &Path, method: &str, params: Value, kind: Pending) -> Option<u64> {
+        let i = self.server_of(path)?;
         let id = self.servers.get_mut(i)?.request(method, params, kind)?;
         Some((i as u64) << ID_SHIFT | id)
     }
 
     pub fn notify(&self, method: &str, params: Value) {
-        let i = self.server_of_params(&params).unwrap_or(self.current);
+        let i = if params["textDocument"]["uri"].is_string() {
+            let Some(i) = self.server_of_params(&params) else { return };
+            i
+        } else {
+            self.current
+        };
         if let Some(s) = self.servers.get(i) {
             s.notify(method, params);
         }

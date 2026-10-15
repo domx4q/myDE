@@ -224,6 +224,13 @@ impl App {
         let cwd = dv.doc.path.parent().map_or_else(|| self.root.clone(), Path::to_path_buf);
         let text = dv.doc.rope().to_string();
         let formatted = match pipe(&argv, &text, &cwd) {
+            // A formatter that rewrites the file itself prints nothing: never empty the text.
+            Ok(t) if t.is_empty() && !text.is_empty() => {
+                return self.set_error(format!(
+                    "{} lieferte keine Ausgabe – der Formatierer muss stdin lesen und stdout schreiben",
+                    argv[0]
+                ));
+            }
             Ok(t) => t,
             Err(e) => return self.set_error(e),
         };
