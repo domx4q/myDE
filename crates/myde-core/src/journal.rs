@@ -302,13 +302,26 @@ mod tests {
         assert_eq!(journals_for(&d, Path::new("/p/t.c")).len(), 2);
     }
 
+    /// `scan` once it found `n` journals (at most 2 s): a process another test thread forks
+    /// holds a copy of a journal's lock until its exec, so a lock can outlive its drop briefly.
+    fn scan_settles(d: &Path, n: usize) -> usize {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            let found = scan(d).len();
+            if found == n || std::time::Instant::now() > end {
+                return found;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
     #[test]
     fn scan_skips_journals_in_use() {
         let d = dir("live");
         let j = Journal::create(&d, Path::new("/p/live.c"), "x").unwrap();
         assert!(scan(&d).is_empty());
         drop(j);
-        assert_eq!(scan(&d).len(), 1);
+        assert_eq!(scan_settles(&d, 1), 1);
     }
 
     #[test]
@@ -317,9 +330,9 @@ mod tests {
         Journal::create(&d, Path::new("/p/1.c"), "1").unwrap();
         let j2 = Journal::create(&d, Path::new("/p/2.c"), "2").unwrap();
         fs::write(d.join("garbage.log"), b"nonsense").unwrap();
-        assert_eq!(scan(&d).len(), 1, "the live journal of 2.c is skipped");
+        assert_eq!(scan_settles(&d, 1), 1, "the live journal of 2.c is skipped");
         j2.discard().unwrap();
-        assert_eq!(scan(&d).len(), 1);
+        assert_eq!(scan_settles(&d, 1), 1);
         assert!(journals_for(&d, Path::new("/p/2.c")).is_empty());
         assert!(scan(&dir("missing")).is_empty());
     }

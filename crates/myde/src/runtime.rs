@@ -110,6 +110,8 @@ pub fn run(opts: Options) -> io::Result<()> {
             "Terminal ohne kitty-Tastaturprotokoll: Strg+Umschalt-Kürzel fehlen (kitty/foot empfohlen). Beenden: Ctrl+F4 (Tabs schließen, dann myDE)".into(),
         );
     }
+    app.graphics =
+        std::env::var("TERM").is_ok_and(|t| t == "xterm-kitty") || std::env::var_os("KITTY_WINDOW_ID").is_some();
     let mut term = Terminal::new(CrosstermBackend::new(io::stdout()))?;
     let (tx, rx) = mpsc::channel();
     let wake_tx = tx.clone();
@@ -150,7 +152,14 @@ pub fn run(opts: Options) -> io::Result<()> {
             break;
         }
         match panic::catch_unwind(AssertUnwindSafe(|| term.draw(|f| app.render(f)).map(|_| ()))) {
-            Ok(Ok(())) => {}
+            Ok(Ok(())) => {
+                let mut update = None;
+                guarded(&mut app, |a| update = a.graphics_update());
+                if let Some(bytes) = update {
+                    let mut out = io::stdout();
+                    let _ = out.write_all(&bytes).and_then(|()| out.flush());
+                }
+            }
             Ok(Err(e)) => {
                 app.force_quit();
                 return Err(e);
@@ -161,7 +170,12 @@ pub fn run(opts: Options) -> io::Result<()> {
             }
         }
     }
+    if app.image_shown.is_some() {
+        let mut out = io::stdout();
+        let _ = out.write_all(&myde_tui::graphics::kitty_delete()).and_then(|()| out.flush());
+    }
     drop(term);
     drop(guard);
+    crate::media::cleanup();
     Ok(())
 }

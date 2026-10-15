@@ -31,6 +31,8 @@ pub enum NoteLock {
     Locked,
     /// Unlocked with F4: a normal editor tab.
     Editable,
+    /// PDF or image: the tab shows text made from the file; F4 opens the original.
+    Derived,
 }
 
 pub struct NotesState {
@@ -176,8 +178,18 @@ impl App {
             self.set_error(format!("{rel} gibt es nicht mehr"));
             return false;
         };
+        if crate::media::is_image(rel) {
+            let text = crate::media::image_info(&name, &bytes);
+            self.push_derived(path, &text, crate::media::IMAGE_RO);
+            return true;
+        }
+        if crate::media::is_pdf(rel) {
+            let text = self.pdf_text(rel, &bytes);
+            self.push_derived(path, &text, crate::media::PDF_RO);
+            return true;
+        }
         let Some(text) = displayable(&bytes) else {
-            self.set_status(format!("{name} kann noch nicht angezeigt werden (PDFs und Bilder: M5d)"));
+            self.set_status(format!("{name} ist keine Textdatei und kann nicht angezeigt werden"));
             return false;
         };
         let doc = match myde_core::fileio::load(&path) {
@@ -217,6 +229,10 @@ impl App {
                 true
             }
             Some(NoteLock::Editable) if is_markdown(&path.to_string_lossy()) => {
+                if self.docs[i].conflict {
+                    self.set_error("Konflikt mit der Datei auf der Platte offen – erst entscheiden (Ctrl+S)");
+                    return true;
+                }
                 if !self.save_doc(i) {
                     return true;
                 }
@@ -226,8 +242,99 @@ impl App {
                 dv.reading = Some(crate::reading::Reading::new());
                 true
             }
+            Some(NoteLock::Derived) => {
+                self.open_original(&path);
+                true
+            }
             _ => false,
         }
+    }
+
+    /// F4 on a PDF or image note: the file in the viewer; an embedded one via a private copy.
+    fn open_original(&mut self, path: &Path) {
+        let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let file = if path.is_file() {
+            Ok(path.to_path_buf())
+        } else {
+            let data = self.note_rel(path).and_then(|rel| self.notes.notes.read(&rel));
+            data.ok_or_else(|| format!("{name} gibt es nicht mehr"))
+                .and_then(|d| crate::media::private_copy(&name, &d).map_err(|e| e.to_string()))
+        };
+        match file.and_then(|f| crate::media::open_in_viewer(&self.config.notes.viewer, &f)) {
+            Ok(()) => self.set_status(format!("Öffne {name} im Betrachter")),
+            Err(e) => self.set_error(e),
+        }
+    }
+
+    /// kitty escapes when the picture to show changed (new, moved, gone); None when nothing changed.
+    pub fn graphics_update(&mut self) -> Option<Vec<u8>> {
+        if self.image_want == self.image_shown {
+            return None;
+        }
+        let mut out = Vec::new();
+        if self.image_shown.take().is_some() {
+            out.extend(myde_tui::graphics::kitty_delete());
+        }
+        if let Some((path, area)) = self.image_want.clone() {
+            let data = match self.note_rel(&path) {
+                Some(rel) => self.notes.notes.read(&rel),
+                None => std::fs::read(&path).ok(),
+            };
+            if let Some(size) = data.as_deref().and_then(crate::media::png_size) {
+                let (cols, rows) = myde_tui::graphics::fit_cells(size, (area.width, area.height));
+                let data = data.unwrap_or_default();
+                out.extend(myde_tui::graphics::kitty_place(1, &data, area.x, area.y, cols, rows));
+            }
+            self.image_shown = Some((path, area));
+        }
+        Some(out)
+    }
+
+    /// Where the active tab wants its picture: a PNG note, kitty, nothing over the editor.
+    pub(crate) fn wanted_image(&self, body: Rect) -> Option<(PathBuf, Rect)> {
+        let dv = self.active_doc()?;
+        let path = &dv.doc.path;
+        let png = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png"));
+        if !self.graphics
+            || !png
+            || dv.note != Some(NoteLock::Derived)
+            || !matches!(self.overlay, crate::overlay::Overlay::None)
+        {
+            return None;
+        }
+        // Below the three info lines and a blank one.
+        (body.height > 6)
+            .then(|| (path.clone(), Rect::new(body.x + 1, body.y + 4, body.width.saturating_sub(2), body.height - 5)))
+    }
+
+    /// Text of a PDF note: prepared by release.sh, else from `[notes] pdf_text`, else an explanation.
+    fn pdf_text(&self, rel: &str, bytes: &[u8]) -> String {
+        let name = rel.rsplit('/').next().unwrap_or(rel);
+        if let Some(t) = self.notes.notes.prepared_text(rel).filter(|t| !t.replace('\u{c}', "").trim().is_empty()) {
+            return crate::media::page_breaks(&t);
+        }
+        let path = self.notes.notes.path(rel);
+        let file = if path.is_file() { Ok(path) } else { crate::media::private_copy(name, bytes) };
+        let result = file
+            .map_err(|e| e.to_string())
+            .and_then(|f| crate::media::pdf_text(&self.config.notes.pdf_text, &f, crate::media::PDF_LIMIT));
+        match result {
+            Ok(t) => t,
+            Err(e) => format!(
+                "Kein Text für {name} ({e}).\n\nF4 öffnet das Original im Betrachter.\n\
+                 Text aus PDFs braucht pdftotext (apt: poppler-utils) oder ein Archiv von scripts/release.sh.\n"
+            ),
+        }
+    }
+
+    /// A read-only tab whose text is made from the note (PDF, image).
+    fn push_derived(&mut self, path: PathBuf, text: &str, reason: &str) {
+        let mut dv = DocView::new(Document::new(path, text));
+        dv.doc.read_only = Some(reason.to_string());
+        dv.note = Some(NoteLock::Derived);
+        self.docs.push(dv);
+        self.activate(self.docs.len() - 1);
+        self.set_status(reason);
     }
 
     /// Every note that is text, with the open buffer's text where a note is open (Find in Path).
@@ -239,7 +346,13 @@ impl App {
             .filter_map(|n| {
                 let path = self.notes.notes.path(&n.rel);
                 let open = self.docs.iter().find(|d| d.doc.path == path).map(|d| d.doc.contents());
-                let text = open.or_else(|| displayable(&self.notes.notes.read(&n.rel)?))?;
+                // PDFs: only prepared text; a search never starts pdftotext for every file.
+                let prepared = || self.notes.notes.prepared_text(&n.rel).map(|t| crate::media::page_breaks(&t));
+                let text = match open {
+                    Some(t) => t,
+                    None if crate::media::is_pdf(&n.rel) => prepared()?,
+                    None => displayable(&self.notes.notes.read(&n.rel)?)?,
+                };
                 Some((path, text))
             })
             .collect()

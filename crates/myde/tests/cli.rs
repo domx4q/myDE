@@ -233,3 +233,15 @@ fn check_counts_notes() {
     let s = String::from_utf8_lossy(&out.stdout);
     assert!(s.lines().any(|l| l.starts_with("✓ Notizen") && l.ends_with("keine")), "{s}");
 }
+
+#[test]
+fn check_reports_pdf_tools() {
+    let d = tmp("check-pdf");
+    fs::create_dir_all(d.join("empty")).unwrap();
+    let out = check(&d.join("empty").display().to_string(), &d.join("config"), &d.join("state"));
+    let s = String::from_utf8_lossy(&out.stdout);
+    assert!(s.contains("⚠ pdftotext "), "{s}");
+    assert!(s.contains("PDFs ohne vorbereiteten Text nicht lesbar (apt: poppler-utils)"), "{s}");
+    assert!(s.contains("⚠ Betrachter "), "{s}");
+    assert!(s.contains("PDFs und Bilder nicht extern zu öffnen (apt: xdg-utils)"), "{s}");
+}

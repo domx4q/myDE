@@ -198,7 +198,12 @@ fn build_flags(cfg: &Config, dir: &Path) -> Item {
 
 /// `exe --version` → ✓ with its first line, else ⚠ with `effect`.
 fn version(name: &'static str, exe: &str, effect: &str, dir: &Path) -> Item {
-    match run(Command::new(exe).arg("--version"), dir, LIMIT) {
+    version_with(name, exe, "--version", effect, dir)
+}
+
+/// `exe flag` → ✓ with its first line, else ⚠ with `effect`.
+fn version_with(name: &'static str, exe: &str, flag: &str, effect: &str, dir: &Path) -> Item {
+    match run(Command::new(exe).arg(flag), dir, LIMIT) {
         Ok(r) if r.status.success() => Item::ok(name, first_line(&r.out)),
         Ok(r) => Item::warn(name, format!("gescheitert: {}", first_line(&r.out)), effect),
         Err(e) => Item::warn(name, problem(&e), effect),
@@ -479,6 +484,16 @@ pub fn run_all(cfg: &Config, config_dir: &Path, dir: &Path) -> Vec<Item> {
     items.push(version("make", "make", "Makefile-Projekte lassen sich nicht bauen (apt: make)", dir));
     items.push(version("cmake", "cmake", "CMake-Projekte lassen sich nicht bauen (apt: cmake)", dir));
     items.push(version("kitty", "kitty", "myDE läuft im vorhandenen Terminal; manche Tasten fehlen (apt: kitty)", dir));
+    let pdf = cfg.notes.pdf_text.first().map_or("pdftotext", String::as_str);
+    items.push(version_with(
+        "pdftotext",
+        pdf,
+        "-v",
+        "PDFs ohne vorbereiteten Text nicht lesbar (apt: poppler-utils)",
+        dir,
+    ));
+    let viewer = cfg.notes.viewer.first().map_or("xdg-open", String::as_str);
+    items.push(version("Betrachter", viewer, "PDFs und Bilder nicht extern zu öffnen (apt: xdg-utils)", dir));
     items.push(terminal_item(query_tty(), std::env::var("TERM").ok(), std::env::var("COLORTERM").ok()));
     items.push(utf8());
     items.push(backups());

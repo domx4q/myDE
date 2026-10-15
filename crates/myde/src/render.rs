@@ -84,6 +84,7 @@ impl App {
             self.layout.tab_hits = chrome::render_tabs(buf, tabs, &infos, self.active, &self.theme);
             self.layout.tabs = tabs;
             self.layout.editor = body;
+            self.image_want = self.wanted_image(body);
 
             let mut position = None;
             let editor_focused = !(self.tree.focused
