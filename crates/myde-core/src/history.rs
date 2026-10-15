@@ -27,6 +27,8 @@ struct Group {
 pub struct History {
     undo: Vec<Group>,
     redo: Vec<Group>,
+    /// A joined group (one Vim command): `Some(false)` until its first step, then `Some(true)`.
+    join: Option<bool>,
 }
 
 impl History {
@@ -42,7 +44,17 @@ impl History {
         now: Instant,
     ) {
         self.redo.clear();
-        if let Some(g) = self.undo.last_mut() {
+        if self.join == Some(true)
+            && let Some(g) = self.undo.last_mut()
+        {
+            g.steps.push((tx, inverse));
+            g.after = after;
+            g.last = now;
+            return;
+        }
+        if self.join.is_some() {
+            self.join = Some(true);
+        } else if let Some(g) = self.undo.last_mut() {
             let word_break =
                 matches!((g.last_char, typed), (Some(a), Some(b)) if a.is_whitespace() && !b.is_whitespace());
             if g.open
@@ -72,6 +84,17 @@ impl History {
         }
     }
 
+    /// Every step until `end_join` becomes one undo group.
+    pub fn begin_join(&mut self) {
+        self.break_group();
+        self.join = Some(false);
+    }
+
+    pub fn end_join(&mut self) {
+        self.join = None;
+        self.break_group();
+    }
+
     pub fn break_group(&mut self) {
         if let Some(g) = self.undo.last_mut() {
             g.open = false;
@@ -81,6 +104,7 @@ impl History {
     pub fn undo(&mut self) -> Option<(Vec<Transaction>, Selections)> {
         let mut g = self.undo.pop()?;
         g.open = false;
+        self.join = self.join.map(|_| false);
         let txs = g.steps.iter().rev().map(|(_, inv)| inv.clone()).collect();
         let sels = g.before.clone();
         self.redo.push(g);
@@ -89,6 +113,7 @@ impl History {
 
     pub fn redo(&mut self) -> Option<(Vec<Transaction>, Selections)> {
         let g = self.redo.pop()?;
+        self.join = self.join.map(|_| false);
         let txs = g.steps.iter().map(|(tx, _)| tx.clone()).collect();
         let sels = g.after.clone();
         self.undo.push(g);

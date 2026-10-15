@@ -34,6 +34,7 @@ pub mod text;
 pub mod textpos;
 pub mod transaction;
 pub mod tree;
+pub mod vim;
 
 pub use document::{Document, Edit, ReadOnly};
 pub use lexer::Lang;

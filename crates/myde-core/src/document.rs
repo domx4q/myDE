@@ -102,6 +102,15 @@ impl Document {
         Ok(())
     }
 
+    /// Edits until `end_group` undo as one step (a Vim command with its typed text).
+    pub fn begin_group(&mut self) {
+        self.history.begin_join();
+    }
+
+    pub fn end_group(&mut self) {
+        self.history.end_join();
+    }
+
     pub fn undo(&mut self) -> bool {
         self.replay(true)
     }
@@ -228,6 +237,49 @@ mod tests {
             Some(c) => Edit::typing(tx, caret, Some(c)),
             None => Edit::new(tx, caret),
         }
+    }
+
+    #[test]
+    fn a_joined_group_is_one_undo_step() {
+        let mut d = doc("|x");
+        d.begin_group();
+        let e = Edit::new(
+            Transaction::new(d.rope(), vec![Change { from: 0, to: 1, text: String::new() }]),
+            Selections::caret(0),
+        );
+        d.apply(e).unwrap();
+        d.set_sels(Selections::caret(0));
+        for (i, c) in "ab cd".chars().enumerate() {
+            let e = ins(&d, i, &c.to_string(), Some(c));
+            d.apply(e).unwrap();
+        }
+        d.end_group();
+        let e = ins(&d, 5, "!", None);
+        d.apply(e).unwrap();
+        assert_eq!(show(&d), "ab cd!|");
+        assert!(d.undo());
+        assert_eq!(show(&d), "ab cd|");
+        assert!(d.undo());
+        assert_eq!(show(&d), "|x");
+        assert!(d.redo());
+        assert_eq!(show(&d), "ab cd|");
+    }
+
+    #[test]
+    fn undo_inside_a_group_does_not_merge_into_the_older_step() {
+        let mut d = doc("|");
+        let e = ins(&d, 0, "a", None);
+        d.apply(e).unwrap();
+        d.begin_group();
+        let e = ins(&d, 1, "b", None);
+        d.apply(e).unwrap();
+        assert!(d.undo());
+        let e = ins(&d, 1, "c", None);
+        d.apply(e).unwrap();
+        d.end_group();
+        assert_eq!(show(&d), "ac|");
+        assert!(d.undo());
+        assert_eq!(show(&d), "a|");
     }
 
     #[test]
