@@ -121,8 +121,8 @@ fn change_signs_follow_edits_and_rollback_restores_head() {
     // Gutter: breakpoint column, number, sign column.
     let sign = |row: usize| (l[row].chars().nth(2).unwrap(), b[(2, row as u16)].fg);
     assert_eq!(sign(1).0, ' ', "{l:#?}");
-    assert_eq!(sign(2), ('▎', t.vcs_modified), "{l:#?}");
-    assert_eq!(sign(4), ('▎', t.vcs_added), "{l:#?}");
+    assert_eq!(sign(2), ('▍', t.vcs_modified), "{l:#?}");
+    assert_eq!(sign(4), ('▍', t.vcs_added), "{l:#?}");
     assert!(l.last().unwrap().contains("Git: main"), "{l:#?}");
     // Next/previous change.
     key(&mut a, KeyCode::Home, M::CONTROL);
@@ -144,7 +144,7 @@ fn change_signs_follow_edits_and_rollback_restores_head() {
     let b = draw(&mut a, 40, 10);
     let l = lines(&b);
     let row = l.iter().position(|x| x.contains("int n;")).unwrap();
-    assert_eq!((l[row].chars().nth(2), b[(2, row as u16)].fg), (Some('▎'), t.vcs_modified), "{l:#?}");
+    assert_eq!((l[row].chars().nth(2), b[(2, row as u16)].fg), (Some('▍'), t.vcs_modified), "{l:#?}");
 }
 
 fn caret_line(a: &App) -> usize {

@@ -216,7 +216,7 @@ festen Raster der Monospace-Schrift.
 ## Git (Alltags-Ausgabe)
 
 Im Git-Repository zeigt der rechte Rand der Zeilennummern, was sich gegenüber dem letzten Commit
-geändert hat: `▎` grün neu, `▎` blau geändert, `▁` grau gelöscht. Projektbaum und Tabs färben
+geändert hat: `▍` grün neu, `▍` blau geändert, `▁` grau gelöscht. Projektbaum und Tabs färben
 geänderte (blau), neue (grün) und unversionierte Dateien (rotbraun); die Statusleiste zeigt den Zweig.
 
 | Taste | Funktion |
