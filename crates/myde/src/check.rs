@@ -473,6 +473,25 @@ fn notes(config_dir: &Path) -> Item {
     Item::ok("Notizen", format!("{folder} Dateien in {}, {embedded} eingebettet", n.dir.display()))
 }
 
+/// PDF text and viewer as set in `[notes]`; an empty command is switched off.
+fn notes_tools(cfg: &Config, dir: &Path) -> Vec<Item> {
+    let pdf = match cfg.notes.pdf_text.first() {
+        None => Item::ok("pdftotext", "abgeschaltet ([notes] pdf_text = [])"),
+        Some(exe) => {
+            let fix = if exe == "pdftotext" { "apt: poppler-utils" } else { "Einstellung [notes] pdf_text" };
+            version_with("pdftotext", exe, "-v", &format!("PDFs ohne vorbereiteten Text nicht lesbar ({fix})"), dir)
+        }
+    };
+    let viewer = match cfg.notes.viewer.first() {
+        None => Item::ok("Betrachter", "abgeschaltet ([notes] viewer = [])"),
+        Some(exe) => {
+            let fix = if exe == "xdg-open" { "apt: xdg-utils" } else { "Einstellung [notes] viewer" };
+            version("Betrachter", exe, &format!("PDFs und Bilder nicht extern zu öffnen ({fix})"), dir)
+        }
+    };
+    vec![pdf, viewer]
+}
+
 pub fn run_all(cfg: &Config, config_dir: &Path, dir: &Path) -> Vec<Item> {
     let mut items = vec![gcc(cfg, dir)];
     if items[0].level == Level::Ok {
@@ -484,16 +503,7 @@ pub fn run_all(cfg: &Config, config_dir: &Path, dir: &Path) -> Vec<Item> {
     items.push(version("make", "make", "Makefile-Projekte lassen sich nicht bauen (apt: make)", dir));
     items.push(version("cmake", "cmake", "CMake-Projekte lassen sich nicht bauen (apt: cmake)", dir));
     items.push(version("kitty", "kitty", "myDE läuft im vorhandenen Terminal; manche Tasten fehlen (apt: kitty)", dir));
-    let pdf = cfg.notes.pdf_text.first().map_or("pdftotext", String::as_str);
-    items.push(version_with(
-        "pdftotext",
-        pdf,
-        "-v",
-        "PDFs ohne vorbereiteten Text nicht lesbar (apt: poppler-utils)",
-        dir,
-    ));
-    let viewer = cfg.notes.viewer.first().map_or("xdg-open", String::as_str);
-    items.push(version("Betrachter", viewer, "PDFs und Bilder nicht extern zu öffnen (apt: xdg-utils)", dir));
+    items.extend(notes_tools(cfg, dir));
     items.push(terminal_item(query_tty(), std::env::var("TERM").ok(), std::env::var("COLORTERM").ok()));
     items.push(utf8());
     items.push(backups());
@@ -532,6 +542,20 @@ mod tests {
         let d = std::env::temp_dir().join(format!("myde-check-{name}-{}-{nanos}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn notes_tools_respect_the_settings() {
+        let d = tmp("notes-tools");
+        let mut cfg = Config::default();
+        cfg.notes.pdf_text = vec![];
+        cfg.notes.viewer = vec!["mein-betrachter-gibt-es-nicht".into()];
+        let items = notes_tools(&cfg, &d);
+        assert_eq!((items[0].name, items[0].level), ("pdftotext", Level::Ok), "{:?}", items[0].result);
+        assert!(items[0].result.contains("abgeschaltet"), "{}", items[0].result);
+        assert_eq!(items[1].level, Level::Warn);
+        assert!(!items[1].effect.contains("xdg-utils"), "own viewer: {}", items[1].effect);
+        assert!(items[1].effect.contains("[notes] viewer"), "{}", items[1].effect);
     }
 
     #[test]
