@@ -8,14 +8,14 @@ Ein Programm (~3 MB), keine eigenen Abhängigkeiten; Completion, Fehleranzeige u
 Der Rechner in der Klausur ist offline – was fehlt, lässt sich dort nicht nachinstallieren.
 Diese Pakete vorher installieren lassen:
 
-    sudo apt install gcc make cmake clangd clang-format manpages-dev kitty poppler-utils xdg-utils
+    sudo apt install gcc make cmake clangd clang-format man-db manpages-dev kitty poppler-utils xdg-utils
 
 | Paket | bringt | ohne es |
 |---|---|---|
 | gcc | Bauen und Ausführen (Shift+F10), Speicherprüfung | kein Bauen |
 | clangd | Completion, Fehleranzeige, Navigation, Umbenennen | nur Texteditor |
 | clang-format | Formatieren (Ctrl+Alt+L) | kein Formatieren |
-| manpages-dev | Doku zu printf & Co. (Ctrl+Q; braucht `man`, Paket man-db, auf Desktop-Debian vorinstalliert) | Ctrl+Q nur mit clangd-Infos |
+| man-db, manpages-dev | Doku zu printf & Co. (Ctrl+Q; `man` ist auf Desktop-Debian meist schon da) | Ctrl+Q nur mit clangd-Infos |
 | make, cmake | Projekte mit Makefile / CMakeLists.txt | nur automatischer Bau |
 | kitty | Terminal, das alle Tasten meldet (Ctrl+Shift+…, doppeltes Shift); zeigt Bilder in den Notizen | myDE läuft im vorhandenen Terminal, manche Tasten fehlen |
 | poppler-utils | Text aus PDFs in den Notizen (`pdftotext`) | nur PDFs, für die `scripts/release.sh` den Text vorbereitet hat |
