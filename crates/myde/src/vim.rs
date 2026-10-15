@@ -1703,7 +1703,9 @@ impl App {
         }
         self.vim.mode = Mode::Normal;
         self.vim_settle();
-        self.set_status(format!("{count} Ersetzungen in {lines} Zeilen"));
+        let (e, z) =
+            (if count == 1 { "Ersetzung" } else { "Ersetzungen" }, if lines == 1 { "Zeile" } else { "Zeilen" });
+        self.set_status(format!("{count} {e} in {lines} {z}"));
     }
 
     // ---- display ----
