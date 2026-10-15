@@ -566,6 +566,110 @@ fn server_items(cfg: &Config, dir: &Path) -> Vec<Item> {
 }
 
 /// The tools of the switched-on features.
+/// Libraries myde-gui loads at start (Spec 11.3), with their Debian packages.
+const GUI_X11: &[(&str, &str)] = &[
+    ("libX11.so.6", "libx11-6"),
+    ("libX11-xcb.so.1", "libx11-xcb1"),
+    ("libxcb.so.1", "libxcb1"),
+    ("libXcursor.so.1", "libxcursor1"),
+    ("libXi.so.6", "libxi6"),
+    ("libxkbcommon.so.0", "libxkbcommon0"),
+    ("libxkbcommon-x11.so.0", "libxkbcommon-x11-0"),
+];
+const GUI_WAYLAND: &[(&str, &str)] =
+    &[("libwayland-client.so.0", "libwayland-client0"), ("libxkbcommon.so.0", "libxkbcommon0")];
+const LIB_DIRS: &[&str] =
+    &["/lib/x86_64-linux-gnu", "/usr/lib/x86_64-linux-gnu", "/usr/lib64", "/lib64", "/usr/lib", "/lib"];
+const MONO_FONTS: &[&str] = &[
+    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+];
+
+/// What decides whether myde-gui would start here.
+pub struct GuiFacts {
+    /// glibc version (`None`: no glibc, e.g. a musl system).
+    pub glibc: Option<String>,
+    /// `DISPLAY` / `WAYLAND_DISPLAY` set.
+    pub x11: bool,
+    pub wayland: bool,
+    pub missing_x11: Vec<&'static str>,
+    pub missing_wayland: Vec<&'static str>,
+    /// File name of the monospace font found.
+    pub font: Option<String>,
+}
+
+/// `libs` that are in none of `dirs`.
+pub fn missing_libs(libs: &[&'static str], dirs: &[&Path]) -> Vec<&'static str> {
+    libs.iter().copied().filter(|l| !dirs.iter().any(|d| d.join(l).exists())).collect()
+}
+
+/// Informational: could the window program run on this computer (Spec 11.3)? Never a problem – the
+/// terminal program works without it.
+pub fn gui_item(f: &GuiFacts) -> Item {
+    const NAME: &str = "Fenster (GUI)";
+    const FALLBACK: &str = "myde im Terminal geht trotzdem";
+    let Some(glibc) = &f.glibc else {
+        return Item::warn(NAME, "kein glibc", format!("myde-gui läuft hier nicht; {FALLBACK}"));
+    };
+    let head = format!("glibc {glibc}");
+    let x11 = f.x11 && f.missing_x11.is_empty();
+    let wayland = f.wayland && f.missing_wayland.is_empty();
+    if !x11 && !wayland {
+        if !f.x11 && !f.wayland {
+            return Item::warn(
+                NAME,
+                format!("{head} · keine grafische Sitzung"),
+                format!("myde-gui braucht eine Desktop-Sitzung; {FALLBACK}"),
+            );
+        }
+        let (session, missing, table) =
+            if f.x11 { ("X11", &f.missing_x11, GUI_X11) } else { ("Wayland", &f.missing_wayland, GUI_WAYLAND) };
+        let apt: Vec<&str> =
+            missing.iter().filter_map(|m| table.iter().find(|(l, _)| l == m).map(|(_, p)| *p)).collect();
+        return Item::warn(
+            NAME,
+            format!("{head} · {session}: fehlt {}", missing.join(", ")),
+            format!("myde-gui startet nicht (apt: {}); {FALLBACK}", apt.join(" ")),
+        );
+    }
+    let sessions =
+        [(x11, "X11"), (wayland, "Wayland")].iter().filter(|s| s.0).map(|s| s.1).collect::<Vec<_>>().join(", ");
+    match &f.font {
+        Some(font) => Item::ok(NAME, format!("{head} · {sessions} · {font}")),
+        None => Item::warn(
+            NAME,
+            format!("{head} · {sessions} · keine Monospace-Schrift"),
+            format!("myde-gui startet nicht (apt: fonts-dejavu-core); {FALLBACK}"),
+        ),
+    }
+}
+
+fn gui(dir: &Path) -> Item {
+    let glibc = run(Command::new("getconf").arg("GNU_LIBC_VERSION"), dir, LIMIT)
+        .ok()
+        .filter(|r| r.status.success())
+        .and_then(|r| first_line(&r.out).strip_prefix("glibc ").map(str::to_string));
+    let set = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
+    let dirs: Vec<&Path> = LIB_DIRS.iter().map(Path::new).collect();
+    let names = |t: &[(&'static str, &str)]| t.iter().map(|(l, _)| *l).collect::<Vec<_>>();
+    let font = run(Command::new("fc-match").args(["-f", "%{file}", "monospace:style=Regular"]), dir, LIMIT)
+        .ok()
+        .filter(|r| r.status.success())
+        .map(|r| r.out.trim().to_string())
+        .filter(|f| Path::new(f).is_file())
+        .or_else(|| MONO_FONTS.iter().find(|f| Path::new(f).is_file()).map(|f| f.to_string()))
+        .map(|f| Path::new(&f).file_name().map_or(f.clone(), |n| n.to_string_lossy().into_owned()));
+    gui_item(&GuiFacts {
+        glibc,
+        x11: set("DISPLAY"),
+        wayland: set("WAYLAND_DISPLAY"),
+        missing_x11: missing_libs(&names(GUI_X11), &dirs),
+        missing_wayland: missing_libs(&names(GUI_WAYLAND), &dirs),
+        font,
+    })
+}
+
 fn tool_items(cfg: &Config, dir: &Path) -> Vec<Item> {
     let on = |f| features::on(f, cfg);
     let mut items = Vec::new();
@@ -603,6 +707,7 @@ fn tool_items(cfg: &Config, dir: &Path) -> Vec<Item> {
 pub fn run_all(cfg: &Config, config_dir: &Path, dir: &Path) -> Vec<Item> {
     let mut items = tool_items(cfg, dir);
     items.push(terminal_item(query_tty(), std::env::var("TERM").ok(), std::env::var("COLORTERM").ok()));
+    items.push(gui(dir));
     items.push(utf8());
     items.push(backups());
     items.push(settings(config_dir));
@@ -823,5 +928,51 @@ mod tests {
         let silent = terminal_item(Some(Replies::default()), None, s("24bit"));
         assert_eq!(silent.result, "antwortet nicht, TERM=?");
         assert_eq!(terminal_item(None, None, None).result, "nicht geprüft (kein Terminal)");
+    }
+
+    fn facts() -> GuiFacts {
+        GuiFacts {
+            glibc: Some("2.41".into()),
+            x11: true,
+            wayland: false,
+            missing_x11: Vec::new(),
+            missing_wayland: Vec::new(),
+            font: Some("DejaVuSansMono.ttf".into()),
+        }
+    }
+
+    #[test]
+    fn window_item_names_glibc_session_and_font() {
+        let item = gui_item(&facts());
+        assert_eq!((item.level, item.result.as_str()), (Level::Ok, "glibc 2.41 · X11 · DejaVuSansMono.ttf"));
+        let both = gui_item(&GuiFacts { wayland: true, ..facts() });
+        assert_eq!(both.result, "glibc 2.41 · X11, Wayland · DejaVuSansMono.ttf");
+    }
+
+    #[test]
+    fn window_item_warns_with_the_missing_pieces() {
+        let musl = gui_item(&GuiFacts { glibc: None, ..facts() });
+        assert_eq!((musl.level, musl.result.as_str()), (Level::Warn, "kein glibc"));
+        let none = gui_item(&GuiFacts { x11: false, ..facts() });
+        assert_eq!((none.level, none.result.as_str()), (Level::Warn, "glibc 2.41 · keine grafische Sitzung"));
+        let libs = gui_item(&GuiFacts { missing_x11: vec!["libX11-xcb.so.1", "libXi.so.6"], ..facts() });
+        assert_eq!(libs.level, Level::Warn);
+        assert_eq!(libs.result, "glibc 2.41 · X11: fehlt libX11-xcb.so.1, libXi.so.6");
+        assert!(libs.effect.contains("apt: libx11-xcb1 libxi6"), "{}", libs.effect);
+        // Wayland works even when X11 libraries are missing.
+        let wl = gui_item(&GuiFacts { wayland: true, missing_x11: vec!["libXi.so.6"], ..facts() });
+        assert_eq!((wl.level, wl.result.as_str()), (Level::Ok, "glibc 2.41 · Wayland · DejaVuSansMono.ttf"));
+        let font = gui_item(&GuiFacts { font: None, ..facts() });
+        assert_eq!((font.level, font.result.as_str()), (Level::Warn, "glibc 2.41 · X11 · keine Monospace-Schrift"));
+        assert!(font.effect.contains("fonts-dejavu-core"));
+        assert!([musl, none, libs, font].iter().all(|i| i.effect.contains("myde im Terminal")));
+    }
+
+    #[test]
+    fn missing_libraries_are_found_in_the_given_folders() {
+        let dir = tmp("libs");
+        std::fs::write(dir.join("libX11.so.6"), "").unwrap();
+        let missing = missing_libs(&["libX11.so.6", "libXi.so.6"], &[dir.as_path(), Path::new("/nonexistent")]);
+        assert_eq!(missing, vec!["libXi.so.6"]);
     }
 }
