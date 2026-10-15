@@ -226,16 +226,6 @@ impl App {
             r.press = None;
         }
     }
-
-    pub(crate) fn reading_wheel(&mut self, down: bool) -> bool {
-        match self.reading_mut() {
-            Some(r) => {
-                r.scroll(if down { 3 } else { -3 });
-                true
-            }
-            None => false,
-        }
-    }
 }
 
 #[cfg(test)]
