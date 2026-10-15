@@ -330,3 +330,48 @@ mod servers {
         assert!(pump(&mut b, |_| recorded(&rec).contains("languageId\trust")));
     }
 }
+
+// ---- Ctrl+Alt+L per language ----
+
+#[cfg(all(feature = "format", feature = "lang-python"))]
+mod formatters {
+    use super::*;
+
+    fn with_formatter(name: &str, cmd: &str, text: &str) -> App {
+        let d = tmp(name);
+        fs::write(d.join("config/config.toml"), format!("[lsp]\ncommand = []\n\n[format.python]\ncommand = {cmd}\n"))
+            .unwrap();
+        app(&d, "t.py", text)
+    }
+
+    fn text(a: &App) -> String {
+        a.docs[a.active].doc.rope().to_string()
+    }
+
+    #[test]
+    fn the_formatter_gets_the_text_on_stdin_and_one_undo_reverts_it() {
+        let mut a = with_formatter("fmt-ok", r#"["sh", "-c", "tr a-z A-Z"]"#, "x = 1\nprint(x)\n");
+        key(&mut a, KeyCode::Char('l'), M::CONTROL | M::ALT);
+        assert_eq!(text(&a), "X = 1\nPRINT(X)\n", "{:?}", a.status());
+        key(&mut a, KeyCode::Char('z'), M::CONTROL);
+        assert_eq!(text(&a), "x = 1\nprint(x)\n");
+    }
+
+    #[test]
+    fn a_failing_formatter_changes_nothing_and_says_why() {
+        let mut a = with_formatter("fmt-fail", r#"["sh", "-c", "echo kaputt >&2; exit 1"]"#, "x = 1\n");
+        key(&mut a, KeyCode::Char('l'), M::CONTROL | M::ALT);
+        assert_eq!(text(&a), "x = 1\n");
+        assert!(a.status().is_some_and(|s| s.contains("kaputt")), "{:?}", a.status());
+        let mut b = with_formatter("fmt-missing", r#"["myde-no-such-formatter"]"#, "x = 1\n");
+        key(&mut b, KeyCode::Char('l'), M::CONTROL | M::ALT);
+        assert!(b.status().is_some_and(|s| s.contains("myde-no-such-formatter")), "{:?}", b.status());
+    }
+
+    #[test]
+    fn the_file_name_is_passed_where_asked() {
+        let mut a = with_formatter("fmt-file", r#"["sh", "-c", "echo \"$1\"", "sh", "{file}"]"#, "x\n");
+        key(&mut a, KeyCode::Char('l'), M::CONTROL | M::ALT);
+        assert!(text(&a).trim_end().ends_with("t.py"), "{}", text(&a));
+    }
+}

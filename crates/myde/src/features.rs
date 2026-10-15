@@ -86,7 +86,7 @@ impl Feature {
     pub fn about(self) -> &'static str {
         match self {
             Feature::Lsp => "Completion, Parameter-Info, Go-to, Usages, Rename, Alt+Enter, Fehleranzeige",
-            Feature::Format => "Ctrl+Alt+L mit clang-format",
+            Feature::Format => "Ctrl+Alt+L (clang-format, rustfmt, black, gofmt, prettier, shfmt)",
             Feature::Templates => "Kürzel + Tab, Ctrl+J",
             Feature::Run => "Shift+F10, Ctrl+F9, Run-Fenster Alt+4",
             Feature::Terminal => "Alt+F12",
