@@ -150,12 +150,7 @@ impl Document {
     pub fn replace_all(&mut self, text: &str) -> Result<(), ReadOnly> {
         let tx = Transaction::new(&self.rope, vec![Change { from: 0, to: self.rope.len_chars(), text: text.into() }]);
         let caret = self.sels.primary().head.min(text.chars().count());
-        // A whole new text: marks keep their line numbers instead of collapsing to the start.
-        let lines = self.mark_lines();
-        self.apply(Edit::new(tx, Selections::caret(caret)))?;
-        let last = self.rope.len_lines().saturating_sub(1);
-        self.set_mark_lines(&lines.into_iter().map(|l| l.min(last)).collect::<Vec<_>>());
-        Ok(())
+        self.apply(Edit::new(tx, Selections::caret(caret)))
     }
 
     /// Marked lines (0-based, sorted, each once).
@@ -189,10 +184,29 @@ impl Document {
         }
     }
 
-    /// Moves the marks through `tx` (already applied) and back to their line starts.
+    /// Moves the marks through `tx` (already applied) and back to their line starts. A mark inside
+    /// a replaced range follows its line's text when the new text has it (moved lines, undo of a
+    /// whole replacement), else keeps its line number within the range.
     fn map_marks(&mut self, tx: &Transaction) {
         for p in &mut self.marks {
-            let moved = tx.map_pos(*p, Assoc::After).min(self.rope.len_chars());
+            let old = *p;
+            let hit = tx.changes().iter().zip(tx.removed()).find(|(c, _)| c.to > c.from && old >= c.from && old < c.to);
+            let moved = match hit {
+                Some((c, removed)) => {
+                    let k = removed.chars().take(old - c.from).filter(|&ch| ch == '\n').count();
+                    let line = removed.split('\n').nth(k).unwrap_or("");
+                    let new: Vec<&str> = c.text.split('\n').collect();
+                    let j = if new.get(k) == Some(&line) {
+                        k
+                    } else {
+                        new.iter().position(|l| *l == line).unwrap_or(k.min(new.len() - 1))
+                    };
+                    let offset: usize = new[..j].iter().map(|l| l.chars().count() + 1).sum();
+                    tx.map_pos(c.from, Assoc::Before) + offset
+                }
+                None => tx.map_pos(old, Assoc::After),
+            };
+            let moved = moved.min(self.rope.len_chars());
             *p = self.rope.line_to_char(self.rope.char_to_line(moved));
         }
         self.marks.sort_unstable();
@@ -364,5 +378,33 @@ mod tests {
         assert!(!d.toggle_mark_line(1));
         assert!(d.mark_lines().is_empty());
         assert!(!d.toggle_mark_line(9), "no such line");
+    }
+
+    #[test]
+    fn undoing_a_whole_replacement_brings_the_marks_back() {
+        let mut d = doc("a\nb\nc\nd\n|");
+        d.set_mark_lines(&[1, 3]);
+        d.replace_all("a\nB\nc\nD\nE\n").unwrap();
+        assert_eq!(d.mark_lines(), vec![1, 3]);
+        d.undo();
+        assert_eq!(d.mark_lines(), vec![1, 3]);
+        d.redo();
+        assert_eq!(d.mark_lines(), vec![1, 3]);
+    }
+
+    #[test]
+    fn marks_move_with_their_line_when_lines_are_moved() {
+        let mut d = doc("a\nb\nc|\nd\n");
+        d.set_mark_lines(&[2]);
+        let e = crate::lines::move_lines(&d, true).unwrap();
+        d.apply(e).unwrap();
+        assert_eq!(d.rope().to_string(), "a\nc\nb\nd\n");
+        assert_eq!(d.mark_lines(), vec![1], "the mark stays on c");
+        let mut d = doc("a\nb|\nc\nd\n");
+        d.set_mark_lines(&[1, 2]);
+        let e = crate::lines::move_lines(&d, false).unwrap();
+        d.apply(e).unwrap();
+        assert_eq!(d.rope().to_string(), "a\nc\nb\nd\n");
+        assert_eq!(d.mark_lines(), vec![1, 2], "both stay, swapped");
     }
 }

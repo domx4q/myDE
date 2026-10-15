@@ -14,7 +14,7 @@ use myde_term::proc::Proc;
 use myde_tui::debugwin::Pane;
 use myde_tui::field::TextField;
 use myde_tui::{input, termkeys};
-use ratatui::crossterm::event::{KeyCode, KeyEvent};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
@@ -30,6 +30,7 @@ const END_LIMIT: Duration = Duration::from_secs(1);
 const TO_CONSOLE: Duration = Duration::from_millis(300);
 /// Actions that keep working while the Debug window's console has the keys.
 const DEBUG_GLOBAL: &[&str] = &[
+    "ToggleLineBreakpoint",
     "StepOver",
     "StepInto",
     "StepOut",
@@ -43,6 +44,10 @@ const DEBUG_GLOBAL: &[&str] = &[
     "ActivateTerminalToolWindow",
     "ActivateProjectToolWindow",
     "ActivateProblemsViewToolWindow",
+    "ActivateBookmarksToolWindow",
+    "ActivateFindToolWindow",
+    "Run",
+    "Rerun",
 ];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -84,13 +89,15 @@ pub struct Var {
     pub loaded: bool,
 }
 
+/// Requests whose answer belongs to one stop carry its number: an answer that arrives after the
+/// program went on again is dropped.
 enum Pending {
     Initialize,
     Launch,
     Setup,
-    StackTrace,
-    Scopes,
-    Variables(i64),
+    StackTrace(u64),
+    Scopes(u64),
+    Variables(u64, i64),
     Evaluate(String),
     Resume,
     Disconnect,
@@ -101,6 +108,8 @@ struct Session {
     rx: Receiver<DapMsg>,
     pending: HashMap<i64, (Pending, Instant)>,
     thread: i64,
+    /// Counts the stops; see `Pending`.
+    stops: u64,
     pid: Option<i32>,
     exit_code: Option<i64>,
     program: PathBuf,
@@ -183,6 +192,8 @@ pub fn gdb_argv(tty: &Path) -> Vec<String> {
     [
         "gdb",
         "-q",
+        // No ~/.gdbinit: pretty-printer frameworks (pwndbg, GEF) break the DAP mode.
+        "-nx",
         "-iex",
         &format!("set inferior-tty {}", tty.display()),
         // LeakSanitizer cannot run under ptrace; the other sanitizers still report.
@@ -308,7 +319,8 @@ impl App {
         if !self.save_all() {
             return self.set_error("Nicht alle Dateien gespeichert – nichts gebaut");
         }
-        let Some(mut target) = self.plan_for(&path) else {
+        // Like Shift+F10: from a file without main() (a helper file), the last program.
+        let Some(mut target) = self.plan_for(&path).or_else(|| self.replan_last()) else {
             return self.set_status("Keine main()-Funktion in dieser Datei");
         };
         if target.kind == Kind::Auto {
@@ -352,6 +364,7 @@ impl App {
             rx,
             pending: HashMap::new(),
             thread: 1,
+            stops: 0,
             pid: None,
             exit_code: None,
             program,
@@ -400,10 +413,16 @@ impl App {
             self.set_error("gdb antwortet nicht – Debugger beendet");
             return self.end_session(None);
         }
+        // Still running: the program probably waits for input, so its console gets the keys.
         if self.debug.phase == Phase::Running
             && s.running_since.is_some_and(|t| now.saturating_duration_since(t) >= TO_CONSOLE)
-            && self.debug.view != View::Console
         {
+            if let Some(s) = &mut self.debug.session {
+                s.running_since = None;
+            }
+            self.clear_bottom();
+            self.debug.open = true;
+            self.debug.focused = true;
             self.debug.view = View::Console;
         }
     }
@@ -432,6 +451,11 @@ impl App {
     }
 
     fn debug_response(&mut self, what: Pending, command: &str, success: bool, message: &str, body: &Value) {
+        if let Pending::StackTrace(n) | Pending::Scopes(n) | Pending::Variables(n, _) = what
+            && (n != self.stop_no() || self.debug.phase != Phase::Stopped)
+        {
+            return;
+        }
         match what {
             Pending::Initialize if success => {
                 let Some(s) = &self.debug.session else { return };
@@ -442,7 +466,7 @@ impl App {
                 self.set_error(format!("gdb: {command}: {message}"));
                 self.end_session(None);
             }
-            Pending::StackTrace if success => {
+            Pending::StackTrace(_) if success => {
                 let frames = body.get("stackFrames").and_then(Value::as_array).cloned().unwrap_or_default();
                 self.debug.frames = frames
                     .iter()
@@ -457,7 +481,7 @@ impl App {
                 let own = self.debug.frames.iter().position(|f| f.path.as_ref().is_some_and(|p| p.is_file()));
                 self.select_frame(own.unwrap_or(0));
             }
-            Pending::Scopes if success => {
+            Pending::Scopes(_) if success => {
                 self.debug.vars.clear();
                 self.debug.var = 0;
                 let scopes = body.get("scopes").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -476,15 +500,16 @@ impl App {
                         loaded: false,
                     });
                     if reference > 0 {
+                        let stop = self.stop_no();
                         self.debug_request(
                             "variables",
                             json!({"variablesReference": reference}),
-                            Pending::Variables(reference),
+                            Pending::Variables(stop, reference),
                         );
                     }
                 }
             }
-            Pending::Variables(reference) if success => {
+            Pending::Variables(_, reference) if success => {
                 let Some(at) = self.debug.vars.iter().position(|v| v.reference == reference && !v.loaded) else {
                     return;
                 };
@@ -520,6 +545,9 @@ impl App {
                 } else {
                     format!("gdb: {command}: {message}")
                 });
+                // Frames and variables were cleared for the step: show them again.
+                let (thread, stop) = (self.debug.session.as_ref().map_or(1, |s| s.thread), self.stop_no());
+                self.debug_request("stackTrace", json!({"threadId": thread, "levels": 50}), Pending::StackTrace(stop));
             }
             Pending::Disconnect => self.end_session(None),
             _ if !success && !message.is_empty() => self.set_error(format!("gdb: {command}: {message}")),
@@ -542,6 +570,7 @@ impl App {
             "stopped" => {
                 self.debug.phase = Phase::Stopped;
                 if let Some(s) = &mut self.debug.session {
+                    s.stops += 1;
                     s.running_since = None;
                     s.thread = body.get("threadId").and_then(Value::as_i64).unwrap_or(s.thread);
                 }
@@ -556,10 +585,11 @@ impl App {
                 };
                 self.set_status(format!("Debugger: {why} – F8 Schritt · F7 hinein · F9 weiter"));
                 let thread = self.debug.session.as_ref().map_or(1, |s| s.thread);
+                let stop = self.stop_no();
                 self.debug_request(
                     "stackTrace",
                     json!({"threadId": thread, "startFrame": 0, "levels": 50}),
-                    Pending::StackTrace,
+                    Pending::StackTrace(stop),
                 );
             }
             "continued" => self.debug_running(false),
@@ -577,6 +607,10 @@ impl App {
             "output" if body_str(body, "category") == "important" => self.set_status(body_str(body, "output").trim()),
             _ => {}
         }
+    }
+
+    fn stop_no(&self) -> u64 {
+        self.debug.session.as_ref().map_or(0, |s| s.stops)
     }
 
     /// The program runs again: no stop line, frames and variables are stale.
@@ -701,12 +735,20 @@ impl App {
         let (id, path, line) = (f.id, f.path.clone(), f.line);
         self.debug.vars.clear();
         self.debug.var = 0;
-        self.debug_request("scopes", json!({"frameId": id}), Pending::Scopes);
+        let stop = self.stop_no();
+        self.debug_request("scopes", json!({"frameId": id}), Pending::Scopes(stop));
         let Some(path) = path.filter(|p| p.is_file()) else {
             self.debug.exec = None;
             return;
         };
         let focus_window = self.debug.focused;
+        // gdb names the real file; the tab may have it under a symlinked path.
+        let real = std::fs::canonicalize(&path).ok();
+        let open = self.docs.iter().position(|d| d.doc.path == path || std::fs::canonicalize(&d.doc.path).ok() == real);
+        let path = match open {
+            Some(i) => self.docs[i].doc.path.clone(),
+            None => path,
+        };
         self.open(&path);
         if let Some(i) = self.docs.iter().position(|d| d.doc.path == path) {
             let rope = self.docs[i].doc.rope();
@@ -729,12 +771,13 @@ impl App {
             }
             let reference = v.reference;
             let loaded = v.loaded;
+            let stop = self.stop_no();
             self.debug.vars[at].expanded = true;
             if !loaded {
                 self.debug_request(
                     "variables",
                     json!({"variablesReference": reference}),
-                    Pending::Variables(reference),
+                    Pending::Variables(stop, reference),
                 );
             }
             return;
@@ -789,7 +832,8 @@ impl App {
         if ids.iter().any(|id| DEBUG_GLOBAL.contains(&id.as_str())) {
             return false;
         }
-        if k.code == KeyCode::Tab && k.modifiers.is_empty() {
+        let plain = k.modifiers.is_empty();
+        if k.code == KeyCode::Tab && plain {
             self.debug.view = match self.debug.view {
                 View::Frames => View::Vars,
                 View::Vars => View::Console,
@@ -797,33 +841,50 @@ impl App {
             };
             return true;
         }
-        let plain = k.modifiers.is_empty();
-        match self.debug.view {
-            View::Console => {
-                if self.debug.session.is_some() {
+        // A running program's console: like the Run window, every key goes to the program.
+        if self.debug.view == View::Console && matches!(self.debug.phase, Phase::Running | Phase::Starting) {
+            let ctrl_shift = k.modifiers.contains(KeyModifiers::CONTROL | KeyModifiers::SHIFT);
+            match k.code {
+                KeyCode::Char('v' | 'V') if ctrl_shift => self.debug_paste(&self.clipboard.get().0),
+                KeyCode::Insert if k.modifiers == KeyModifiers::SHIFT => self.debug_paste(&self.clipboard.get().0),
+                _ => {
                     let app_cursor = self.debug.console.screen().application_cursor();
                     self.debug.console.write(&termkeys::encode(k, app_cursor));
                 }
             }
-            View::Frames => match k.code {
-                KeyCode::Up if plain && self.debug.frame > 0 => self.select_frame(self.debug.frame - 1),
-                KeyCode::Down if plain && self.debug.frame + 1 < self.debug.frames.len() => {
-                    self.select_frame(self.debug.frame + 1)
-                }
-                KeyCode::Right | KeyCode::Enter => self.debug.view = View::Vars,
-                _ => {}
-            },
-            View::Vars => match k.code {
-                KeyCode::Up if plain => self.debug.var = self.debug.var.saturating_sub(1),
-                KeyCode::Down if plain => {
-                    self.debug.var = (self.debug.var + 1).min(self.debug.vars.len().saturating_sub(1))
-                }
-                KeyCode::Right | KeyCode::Enter => self.expand_var(true),
-                KeyCode::Left => self.expand_var(false),
-                _ => {}
-            },
+            return true;
+        }
+        let page = self.debug.console.size().0 as isize;
+        match (self.debug.view, k.code) {
+            (View::Console, KeyCode::PageUp) => self.debug.console.scroll(page),
+            (View::Console, KeyCode::PageDown) => self.debug.console.scroll(-page),
+            (View::Frames, KeyCode::Up) if plain && self.debug.frame > 0 => self.select_frame(self.debug.frame - 1),
+            (View::Frames, KeyCode::Down) if plain && self.debug.frame + 1 < self.debug.frames.len() => {
+                self.select_frame(self.debug.frame + 1)
+            }
+            (View::Frames, KeyCode::Right | KeyCode::Enter) if plain => self.debug.view = View::Vars,
+            (View::Vars, KeyCode::Up) if plain => self.debug.var = self.debug.var.saturating_sub(1),
+            (View::Vars, KeyCode::Down) if plain => {
+                self.debug.var = (self.debug.var + 1).min(self.debug.vars.len().saturating_sub(1))
+            }
+            (View::Vars, KeyCode::Right | KeyCode::Enter) if plain => self.expand_var(true),
+            (View::Vars, KeyCode::Left) if plain => self.expand_var(false),
+            (_, KeyCode::Up | KeyCode::Down | KeyCode::Left | KeyCode::Right | KeyCode::Enter) if plain => {}
+            // Other keys reach myDE (save, quit, tool windows); edits and typing must not land in the
+            // editor unseen.
+            _ => {
+                return ids.iter().any(|id| crate::actions::is_mutating(id))
+                    || (ids.is_empty() && input::typed_char(k).is_some());
+            }
         }
         true
+    }
+
+    /// Pasted text: to a running program, never into the editor behind the window.
+    pub(crate) fn debug_paste(&mut self, text: &str) {
+        if self.debug.session.is_some() && self.debug.phase != Phase::Ending {
+            self.debug.console.paste(text);
+        }
     }
 
     /// Draws the Debug window into the bottom slot; the cursor when the console has the keys.
@@ -851,12 +912,10 @@ impl App {
             .frames
             .iter()
             .map(|f| match &f.path {
-                Some(p) => format!(
-                    "{}  {}:{}",
-                    f.name,
-                    p.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
-                    f.line
-                ),
+                Some(p) => {
+                    let name = p.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                    format!("{}  {name}:{}", f.name, f.line)
+                }
                 None => f.name.clone(),
             })
             .collect();
