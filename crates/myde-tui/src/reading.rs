@@ -7,6 +7,9 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use unicode_width::UnicodeWidthChar;
 
+/// Bytes of one cell's symbol: a character and a few combining marks.
+const MAX_CELL_BYTES: usize = 16;
+
 pub struct ReadingView<'a> {
     pub lines: &'a [Line],
     pub cursor: usize,
@@ -79,7 +82,8 @@ pub fn render_reading(buf: &mut Buffer, area: Rect, v: &ReadingView, theme: &The
         let to = from + v.hits[from..].partition_point(|h| h.0 == i);
         let mut x = area.x;
         let mut col = 0;
-        for (text, look) in &line.spans {
+        let mut last = None;
+        'spans: for (text, look) in &line.spans {
             let mut s = look_style(*look, theme);
             if selected || !look.code {
                 s = s.bg(row_bg);
@@ -92,15 +96,29 @@ pub fn render_reading(buf: &mut Buffer, area: Rect, v: &ReadingView, theme: &The
                     c => c,
                 };
                 let w = c.width().unwrap_or(0) as u16;
-                if x + w > area.right() {
-                    break;
+                if w == 0 {
+                    // Combining marks and the like belong to the character before.
+                    // At most a few per cell: thousands in a row would make every frame slow.
+                    if let Some(px) = last
+                        && buf[(px, y)].symbol().len() < MAX_CELL_BYTES
+                    {
+                        let sym = format!("{}{c}", buf[(px, y)].symbol());
+                        buf[(px, y)].set_symbol(&sym);
+                    }
+                    col += 1;
+                    continue;
                 }
+                if x + w > area.right() {
+                    // The rest of the line is off screen, marks included.
+                    break 'spans;
+                }
+                last = Some(x);
                 let mut cs = s;
                 if let Some(k) = (from..to).find(|&k| (v.hits[k].1..v.hits[k].2).contains(&col)) {
                     cs = cs.bg(if v.current == Some(k) { theme.search_current } else { theme.search_match });
                 }
                 buf[(x, y)].set_char(c).set_style(cs);
-                x += w.max(1);
+                x += w;
                 col += 1;
             }
         }
@@ -148,6 +166,33 @@ mod tests {
         assert_eq!(buf[(10, 1)].bg, theme.selection);
         let v = ReadingView { cursor: 4, top: 0, ..v };
         assert_eq!(render_reading(&mut buf, Rect::new(0, 0, 20, 2), &v, &theme), 3, "cursor kept visible");
+    }
+
+    #[test]
+    fn zero_width_characters_join_the_cell_before() {
+        let out = render("e\u{301}x\n", 10);
+        let area = Rect::new(0, 0, 10, 1);
+        let mut buf = Buffer::empty(area);
+        let v =
+            ReadingView { lines: &out.lines, cursor: 0, sel: None, top: 0, hits: &[], current: None, focused: true };
+        render_reading(&mut buf, area, &v, &Theme::darcula());
+        assert_eq!(buf[(0, 0)].symbol(), "e\u{301}");
+        assert_eq!(buf[(1, 0)].symbol(), "x");
+    }
+
+    #[test]
+    fn endless_combining_marks_stay_cheap() {
+        let src = format!("e{}x\n", "\u{301}".repeat(200_000));
+        let out = render(&src, 10);
+        let area = Rect::new(0, 0, 10, 1);
+        let mut buf = Buffer::empty(area);
+        let v =
+            ReadingView { lines: &out.lines, cursor: 0, sel: None, top: 0, hits: &[], current: None, focused: true };
+        let t = std::time::Instant::now();
+        render_reading(&mut buf, area, &v, &Theme::darcula());
+        assert!(t.elapsed() < std::time::Duration::from_millis(500), "{:?}", t.elapsed());
+        assert!(buf[(0, 0)].symbol().len() <= MAX_CELL_BYTES + 4);
+        assert_eq!(buf[(1, 0)].symbol(), "x");
     }
 
     #[test]

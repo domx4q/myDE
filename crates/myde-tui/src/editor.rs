@@ -1,7 +1,7 @@
 //! Renders a document: gutter, highlighted text, selections, carets, search matches.
 
 use crate::theme::Theme;
-use crate::view::{ViewState, wrap_starts};
+use crate::view::{ViewState, wrap_rows, wrap_starts};
 use myde_core::lexer::{Highlighter, Sem, Tok};
 use myde_core::text::{char_cols, last_line, line_end, line_start, visual_col};
 use myde_core::{Document, Rope, Settings};
@@ -78,6 +78,8 @@ pub fn render_editor(
     // Screen rows: (line, first char, end char, first column shown, last row of the line).
     let mut rows = Vec::with_capacity(area.height as usize);
     let (mut line, mut sub) = (view.top, if view.wrap { view.top_sub } else { 0 });
+    // Screen rows of the current line: a long line is laid out once, not once per row.
+    let mut starts: (usize, Vec<(usize, usize)>) = (usize::MAX, Vec::new());
     while rows.len() < area.height as usize && line <= last_line(rope) {
         let (ls, le) = (line_start(rope, line), line_end(rope, line));
         if !view.wrap {
@@ -85,17 +87,20 @@ pub fn render_editor(
             line += 1;
             continue;
         }
-        let starts = wrap_starts(rope, line, view.width, st.tab_width);
-        let from = ls + starts[sub];
-        let last = sub + 1 >= starts.len();
-        let to = if last { le } else { ls + starts[sub + 1] };
-        rows.push((line, sub, from, to, visual_col(rope, from, st.tab_width), last));
+        if starts.0 != line {
+            starts = (line, wrap_rows(rope, line, view.width, st.tab_width));
+        }
+        let (off, base) = starts.1[sub];
+        let last = sub + 1 >= starts.1.len();
+        let to = if last { le } else { ls + starts.1[sub + 1].0 };
+        rows.push((line, sub, ls + off, to, base, last));
         if last {
             (line, sub) = (line + 1, 0);
         } else {
             sub += 1;
         }
     }
+    let mut spans = (usize::MAX, Vec::new());
     for (row, &(line, sub, from, to, base, last)) in rows.iter().enumerate() {
         let y = area.y + row as u16;
         let gutter = Style::default().fg(theme.gutter_fg).bg(theme.gutter_bg);
@@ -116,9 +121,13 @@ pub fn render_editor(
         let diag_color = |pos: usize| line_diags.iter().find(|(a, b, _)| pos >= *a && pos < *b).map(|d| d.2);
         // A caret on a row start belongs to that row; the line end to the last row.
         let on_row = |p: usize| p >= from && (p < to || (last && p == le));
-        let spans = hl.line_spans(rope, line);
+        if spans.0 != line {
+            spans = (line, hl.line_spans(rope, line));
+        }
+        let spans = &spans.1;
         let mut span_i = 0;
-        let mut col = visual_col(rope, from, st.tab_width);
+        // Without wrap `base` is the first column shown, not the column of `from`.
+        let mut col = if view.wrap { base } else { 0 };
         for (i, c) in rope.slice(from..to).chars().enumerate() {
             let i = i + (from - ls);
             let w = char_cols(c, col, st.tab_width);

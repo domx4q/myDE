@@ -55,7 +55,7 @@ impl App {
             Event::Key(k) if inert(k.code) => {}
             Event::Key(k) if k.kind != KeyEventKind::Release => {
                 self.last_shift = None;
-                self.handle_key(with_caps_lock(k))
+                self.handle_key(self.legacy_key(with_caps_lock(k)))
             }
             Event::Mouse(m) => self.handle_mouse(m),
             Event::Paste(text) => match self.overlay {
@@ -182,12 +182,14 @@ impl App {
             Overlay::Confirm(_) => self.confirm_key(k),
             Overlay::FindPath(_) => self.find_path_key(k),
             Overlay::ExternalChange(i) => {
+                // Only the plain letters answer: a shortcut must never reload and drop edits.
+                let plain = (k.modifiers & !KeyModifiers::SHIFT).is_empty();
                 match k.code {
-                    KeyCode::Char('r' | 'R') => {
+                    KeyCode::Char('r' | 'R') if plain => {
                         self.overlay = Overlay::None;
                         self.reload(i);
                     }
-                    KeyCode::Char('k' | 'K') => {
+                    KeyCode::Char('k' | 'K') if plain => {
                         self.overlay = Overlay::None;
                         self.keep_mine(i);
                     }
@@ -245,6 +247,12 @@ impl App {
             return self.wheel(m.kind == MouseEventKind::ScrollDown, x, y);
         }
         if self.side_border_mouse(m.kind, x, y) {
+            return;
+        }
+        // Wherever the button is released (tree, console, popup): a drag ends.
+        if let MouseEventKind::Up(_) = m.kind {
+            self.mouse.drag_anchor = None;
+            self.reading_release();
             return;
         }
         if let MouseEventKind::Down(MouseButton::Left) = m.kind
@@ -379,10 +387,6 @@ impl App {
                 dv.doc.set_sels(Selections::single(Selection::new(anchor, pos)));
                 dv.view.follow = true;
             }
-            MouseEventKind::Up(_) => {
-                self.mouse.drag_anchor = None;
-                self.reading_release();
-            }
             _ => {}
         }
     }
@@ -457,9 +461,10 @@ impl App {
             return;
         }
         // The pane under the pointer scrolls; the focus stays.
-        let i = if self.layout.side.body.contains(pos) {
+        let over = |p: &crate::app::Pane| p.body.contains(pos) || p.tabs.contains(pos);
+        let i = if over(&self.layout.side) {
             self.shown_in(true)
-        } else if self.layout.code.body.contains(pos) {
+        } else if over(&self.layout.code) {
             self.shown_in(false)
         } else {
             Some(self.active)

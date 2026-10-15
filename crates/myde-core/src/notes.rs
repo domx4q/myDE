@@ -20,7 +20,7 @@ pub struct Note {
 pub struct Notes {
     /// Home folder: notes beside the program or in the settings; F4 copies embedded notes here.
     pub dir: PathBuf,
-    /// `<project>/notes` when it exists and is not `dir`; wins over `dir`.
+    /// `<project>/notes`; wins over `dir` while it exists and is not `dir`.
     project: Option<PathBuf>,
     /// Compressed notes; unpacked on first use (Spec 7.5), not at program start.
     blob: &'static [u8],
@@ -43,13 +43,10 @@ impl Notes {
         Notes { dir, project: None, blob, unpacked: std::cell::OnceCell::new() }
     }
 
-    /// Adds `<project>/notes` in front of the home folder (skipped when missing or the same folder).
+    /// Adds `<project>/notes` in front of the home folder (skipped while missing or the same folder;
+    /// a folder created later counts from then on).
     pub fn with_project(mut self, project: Option<PathBuf>) -> Notes {
-        let canon = |p: &Path| std::fs::canonicalize(p).ok();
-        self.project = project
-            .map(|p| p.join("notes"))
-            .filter(|p| p.is_dir())
-            .filter(|p| canon(p).is_none_or(|c| Some(c) != canon(&self.dir)));
+        self.project = project.map(|p| p.join("notes"));
         self
     }
 
@@ -61,7 +58,9 @@ impl Notes {
 
     /// Note folders, the winning one first.
     pub fn dirs(&self) -> Vec<&Path> {
-        self.project.iter().map(PathBuf::as_path).chain([self.dir.as_path()]).collect()
+        let canon = |p: &Path| std::fs::canonicalize(p).ok();
+        let project = self.project.as_deref().filter(|p| p.is_dir() && canon(p) != canon(&self.dir));
+        project.into_iter().chain([self.dir.as_path()]).collect()
     }
 
     /// The folder holding `rel` as a file.
@@ -297,6 +296,17 @@ mod tests {
         assert_eq!(n.list().len(), 1);
         let none = Notes::new(proj.join("notes"), vec![]).with_project(Some(tmp("ohne")));
         assert_eq!(none.dirs().len(), 1, "a project without notes/ adds nothing");
+    }
+
+    #[test]
+    fn project_notes_created_later_are_found() {
+        let (home, proj) = (tmp("late-home"), tmp("late-proj"));
+        let n = Notes::new(home.clone(), vec![]).with_project(Some(proj.clone()));
+        assert_eq!(n.dirs().len(), 1);
+        fs::create_dir_all(proj.join("notes")).unwrap();
+        fs::write(proj.join("notes/neu.md"), "x").unwrap();
+        assert_eq!(n.dirs(), [proj.join("notes").as_path(), home.as_path()]);
+        assert_eq!(n.list().len(), 1);
     }
 
     #[test]

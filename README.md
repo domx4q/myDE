@@ -8,14 +8,14 @@ Ein Programm (~3 MB), keine eigenen Abhängigkeiten; Completion, Fehleranzeige u
 Der Rechner in der Klausur ist offline – was fehlt, lässt sich dort nicht nachinstallieren.
 Diese Pakete vorher installieren lassen:
 
-    sudo apt install gcc make cmake clangd clang-format manpages-dev kitty poppler-utils xdg-utils
+    sudo apt install gcc make cmake clangd clang-format man-db manpages-dev kitty poppler-utils xdg-utils
 
 | Paket | bringt | ohne es |
 |---|---|---|
 | gcc | Bauen und Ausführen (Shift+F10), Speicherprüfung | kein Bauen |
 | clangd | Completion, Fehleranzeige, Navigation, Umbenennen | nur Texteditor |
 | clang-format | Formatieren (Ctrl+Alt+L) | kein Formatieren |
-| manpages-dev | Doku zu printf & Co. (Ctrl+Q; braucht `man`, Paket man-db, auf Desktop-Debian vorinstalliert) | Ctrl+Q nur mit clangd-Infos |
+| man-db, manpages-dev | Doku zu printf & Co. (Ctrl+Q; `man` ist auf Desktop-Debian meist schon da) | Ctrl+Q nur mit clangd-Infos |
 | make, cmake | Projekte mit Makefile / CMakeLists.txt | nur automatischer Bau |
 | kitty | Terminal, das alle Tasten meldet (Ctrl+Shift+…, doppeltes Shift); zeigt Bilder in den Notizen | myDE läuft im vorhandenen Terminal, manche Tasten fehlen |
 | poppler-utils | Text aus PDFs in den Notizen (`pdftotext`) | nur PDFs, für die `scripts/release.sh` den Text vorbereitet hat |
@@ -38,6 +38,34 @@ Einstellungen liegen in `config/` neben dem Programm (`config.toml`, `keymap.xml
 Sicherungen (Absturz-Journal, Local History, Papierkorb) liegen in `~/.local/state/myde`;
 ist der Ordner nicht beschreibbar, in `state/` neben dem Programm.
 Nach einem Absturz: myDE neu starten, es bietet die Wiederherstellung an (oder `./myde --recover`).
+
+## Terminal ohne kitty
+
+Viele Terminals (GNOME Terminal, xterm, Konsole …) melden `Ctrl+Shift+Buchstabe` wie `Ctrl+Buchstabe`
+und einzelne Shift-Tasten gar nicht. myDE merkt das beim Start und nimmt dann zusätzlich diese Tasten
+(die Statuszeile nennt die wichtigsten):
+
+| Ersatz | sonst | Aktion |
+|---|---|---|
+| Alt+Shift+S | Shift, Shift | Überall suchen |
+| Alt+Shift+N | Ctrl+Shift+N | Datei öffnen |
+| Alt+Shift+F | Ctrl+Shift+F | In Dateien suchen |
+| Alt+Shift+R | Ctrl+Shift+R | In Dateien ersetzen |
+| Alt+Shift+A | Ctrl+Shift+A | Aktion suchen |
+| Alt+Shift+Z | Ctrl+Shift+Z | Wiederherstellen (Redo) |
+| Alt+Shift+Q | Ctrl+Shift+Q | Beenden |
+| Alt+Shift+B | Ctrl+Shift+B | Zur Typdeklaration |
+| Alt+Shift+M | Ctrl+Shift+M | Zur passenden Klammer |
+| Alt+Shift+U | Ctrl+Shift+U | Groß/klein umschalten |
+| Alt+Shift+W | Ctrl+Shift+W | Auswahl verkleinern |
+| Alt+Shift+C | Ctrl+Shift+C | Pfad kopieren |
+
+`Ctrl+/` (Kommentar) und Backspace gehen auch dort. Einfügen im Terminal/Run-Fenster: `Shift+Einfg`.
+Vorsicht: `Ctrl+Shift+Z` kommt dort als `Ctrl+Z` an (Rückgängig) – für Redo `Alt+Shift+Z`.
+In xterm muss Alt ein Esc senden (`xterm -xrm 'XTerm*metaSendsEscape: true'`); in tmux `set -g escape-time 10`,
+sonst wird Esc + Großbuchstabe zu Alt+Shift. `Ctrl+Backspace` löscht dort nur ein Zeichen.
+Ohne Ersatz bleiben u. a. `Shift+Enter`, `Ctrl+Enter`, `Ctrl+Tab`, `Shift+Esc`, `Ctrl+Shift+J` und
+`Ctrl+Shift+Space` – über `Alt+Shift+A` (Aktion suchen) gehen sie trotzdem; Tabs wechseln mit `Ctrl+E`.
 
 ## Notizen
 

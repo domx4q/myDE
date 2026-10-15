@@ -3,6 +3,8 @@
 # Notes from <settings>/notes go into myde/notes/, or with --embed-notes into the program.
 # MYDE_BIN: use this binary instead of building; MYDE_PKG_OUT: output folder.
 set -euo pipefail
+# Packed modes come from the umask: a group-writable config/ would be ignored on the exam PC.
+umask 022
 repo=$(cd "$(dirname "$0")/.." && pwd)
 out=${MYDE_PKG_OUT:-$repo/target/release-pkg}
 user_cfg=${XDG_CONFIG_HOME:-$HOME/.config}/myde

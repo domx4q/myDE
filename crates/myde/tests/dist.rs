@@ -52,8 +52,26 @@ fn launch(root: &Path) -> std::process::Output {
     output(
         Command::new(root.join("dist/myde-kitty"))
             .arg("test.c")
+            .env("DISPLAY", ":99")
             .env("PATH", format!("{}:/usr/bin:/bin", root.join("bin").display())),
     )
+}
+
+#[test]
+fn launcher_without_a_graphical_session_runs_in_this_terminal() {
+    let root = checkout("console");
+    let exe = root.join("target/release/myde");
+    script(&exe, "#!/bin/sh\necho direkt \"$@\"\n");
+    let out = output(
+        Command::new(root.join("dist/myde-kitty"))
+            .arg("test.c")
+            .env_remove("DISPLAY")
+            .env_remove("WAYLAND_DISPLAY")
+            .env("PATH", format!("{}:/usr/bin:/bin", root.join("bin").display())),
+    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "direkt test.c\n", "kitty must not start");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("grafische"), "{}", String::from_utf8_lossy(&out.stderr));
 }
 
 #[test]
@@ -187,6 +205,35 @@ fn release_packs_everything_with_execute_bits() {
 }
 
 #[test]
+fn release_ignores_a_group_writable_umask() {
+    if Command::new("zip").arg("-v").output().is_err() {
+        return;
+    }
+    let root = checkout("umask");
+    let bin = root.join("fake-myde");
+    fs::write(&bin, "x").unwrap();
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::create_dir_all(root.join("xdg/myde")).unwrap();
+    let mut cmd = Command::new(format!("{REPO}/scripts/release.sh"));
+    cmd.env("MYDE_BIN", &bin).env("MYDE_PKG_OUT", root.join("out")).env("XDG_CONFIG_HOME", root.join("xdg"));
+    // SAFETY: umask is async-signal-safe.
+    unsafe {
+        std::os::unix::process::CommandExt::pre_exec(&mut cmd, || {
+            libc::umask(0o002);
+            Ok(())
+        });
+    }
+    let out = output(&mut cmd);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let list = Command::new("unzip").arg("-Z").arg(root.join("out/myde.zip")).output().unwrap();
+    let list = String::from_utf8_lossy(&list.stdout);
+    // A group-writable config/ is not trusted on the exam PC (Spec 7.4).
+    for l in list.lines().filter(|l| l.starts_with('d') || l.starts_with('-')) {
+        assert_eq!(&l[5..6], "-", "group-writable: {l}");
+    }
+}
+
+#[test]
 fn release_refuses_more_than_ten_megabytes() {
     let (out_dir, out) = release("big", 10_000_001);
     assert!(!out.status.success());
@@ -288,6 +335,30 @@ fn install_copies_notes_without_overwriting() {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(fs::read_to_string(home.join(".config/myde/notes/a.md")).unwrap(), "alt\n");
     assert_eq!(fs::read_to_string(home.join(".config/myde/notes/sub/b c.md")).unwrap(), "neu\n");
+}
+
+#[test]
+fn install_copies_notes_with_odd_names() {
+    let root = checkout("install-odd");
+    let pkg = root.join("pkg");
+    script(&pkg.join("install.sh"), INSTALL);
+    script(&pkg.join("myde"), "#!/bin/sh\n");
+    script(&pkg.join("myde-kitty"), "#!/bin/sh\n");
+    fs::write(pkg.join("kitty.conf"), "neu\n").unwrap();
+    fs::create_dir_all(pkg.join("notes/-sub\nzeile")).unwrap();
+    fs::write(pkg.join("notes/zwei\nzeilen.md"), "n\n").unwrap();
+    fs::write(pkg.join("notes/-sub\nzeile/-strich.md"), "s\n").unwrap();
+    let home = root.join("home");
+    let out = output(
+        Command::new(pkg.join("install.sh"))
+            .env("HOME", &home)
+            .env_remove("XDG_CONFIG_HOME")
+            .env("PATH", "/usr/bin:/bin"),
+    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let notes = home.join(".config/myde/notes");
+    assert_eq!(fs::read_to_string(notes.join("zwei\nzeilen.md")).unwrap(), "n\n");
+    assert_eq!(fs::read_to_string(notes.join("-sub\nzeile/-strich.md")).unwrap(), "s\n");
 }
 
 #[test]
