@@ -1,6 +1,7 @@
 //! Popups next to the caret: completion list, parameter info, documentation.
 
 use crate::overlays::{centered, draw_box};
+use crate::shapes::{self, Shape};
 use crate::theme::Theme;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -60,9 +61,15 @@ pub fn render_lookup(
     }
     let x0 = caret.0.min(bounds.right().saturating_sub(width)).max(bounds.x);
     let first = selected.saturating_sub(height as usize - 1);
+    let area = Rect::new(x0, y0, width, height);
+    shapes::record(Shape::Popup { area, bg: theme.dialog_bg, border: theme.dialog_border });
     for (row, (i, r)) in rows.iter().enumerate().skip(first).take(height as usize).enumerate() {
         let y = y0 + row as u16;
         let bg = if i == selected { theme.selection } else { theme.dialog_bg };
+        if i == selected {
+            let area = Rect::new(x0, y, width, 1);
+            shapes::record(Shape::Pick { area, base: theme.dialog_bg, fill: theme.selection });
+        }
         let base = Style::default().bg(bg).fg(theme.fg);
         buf.set_stringn(x0, y, " ".repeat(width as usize), width as usize, base);
         buf.set_stringn(x0 + 1, y, r.kind.to_string(), 1, base.fg(theme.kind(r.kind)));
@@ -89,6 +96,8 @@ pub fn render_signature(
     let y = if caret.1 > bounds.y { caret.1 - 1 } else { (caret.1 + 1).min(bounds.bottom().saturating_sub(1)) };
     let x0 = caret.0.min(bounds.right().saturating_sub(width)).max(bounds.x);
     let base = Style::default().bg(theme.dialog_bg).fg(theme.fg);
+    let area = Rect::new(x0, y, width, 1);
+    shapes::record(Shape::Popup { area, bg: theme.dialog_bg, border: theme.dialog_border });
     buf.set_stringn(x0, y, " ".repeat(width as usize), width as usize, base);
     for (i, c) in label.chars().enumerate().take(width as usize - 2) {
         let hot = active.is_some_and(|(a, b)| i >= a && i < b);
@@ -136,6 +145,10 @@ pub fn render_pick(
     for (row, (i, r)) in rows.iter().enumerate().skip(first).take(body).enumerate() {
         let s = if i == selected { style.bg(theme.selection) } else { style };
         let y = inner.y + row as u16;
+        if i == selected {
+            let area = Rect::new(inner.x, y, inner.width, 1);
+            shapes::record(Shape::Pick { area, base: theme.dialog_bg, fill: theme.selection });
+        }
         buf.set_stringn(inner.x, y, " ".repeat(inner.width as usize), inner.width as usize, s);
         buf.set_stringn(inner.x + 1, y, r.replace('\t', "    "), inner.width as usize - 1, s);
     }

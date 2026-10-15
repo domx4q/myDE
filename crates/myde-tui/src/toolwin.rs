@@ -1,5 +1,6 @@
 //! Tool windows docked below the editor (Problems; later Run and Terminal).
 
+use crate::shapes::{self, Shape};
 use crate::theme::Theme;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -59,6 +60,9 @@ pub fn render_problems(
             (true, false) => theme.current_line,
             _ => theme.gutter_bg,
         };
+        if i == selected {
+            shapes::record(Shape::Pick { area: Rect::new(area.x, y, w as u16, 1), base: theme.gutter_bg, fill: bg });
+        }
         let s = style.bg(bg);
         buf.set_stringn(area.x, y, " ".repeat(w), w, s);
         let (label, color) = match r.severity {
