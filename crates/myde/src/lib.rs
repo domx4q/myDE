@@ -10,6 +10,7 @@ pub mod config;
 pub mod dialogs;
 pub mod docview;
 pub mod events;
+pub mod features;
 pub mod fileops;
 pub mod findpath;
 pub mod format;
