@@ -3,6 +3,9 @@
 //! A reader thread hands output over in bounded chunks: a program that prints without end
 //! blocks in its own `write` instead of filling memory or freezing myDE. Input goes through a
 //! writer thread, so a program that never reads cannot block myDE either.
+//!
+//! A program of the Run window gets a keeper process as session leader of its terminal: when
+//! the program exits, its leftover children can still print, and the run ends only after them.
 
 use std::ffi::CStr;
 use std::fs::{File, OpenOptions};
@@ -23,7 +26,9 @@ pub const CHUNK: usize = 16 * 1024;
 const IN_FLIGHT: usize = 8;
 /// After `stop`, SIGKILL follows if the process still runs.
 const KILL_AFTER: Duration = Duration::from_millis(500);
-/// A process whose grandchild keeps the terminal open still counts as ended after this.
+/// A process whose descendant left its group and keeps the terminal or pipe open still counts
+/// as ended this long after it was reaped (for a Run program: after its keeper, which waits for
+/// the group).
 const LINGER: Duration = Duration::from_millis(300);
 
 pub struct Spec<'a> {
@@ -148,20 +153,125 @@ fn signal_group(pid: u32, sig: i32) {
     }
 }
 
+/// Signals the keeper ignores: the terminal sends them to its whole foreground group, and they
+/// are meant for the program. SIGTERM too, so that `stop` lets a program's handler still print.
+const KEEPER_IGNORES: [libc::c_int; 6] =
+    [libc::SIGINT, libc::SIGQUIT, libc::SIGTSTP, libc::SIGTTIN, libc::SIGTTOU, libc::SIGTERM];
+
+/// Runs between fork and exec, as session leader of the new terminal: forks the program, which
+/// returns `Ok` for std to exec it. The forked-from process stays as keeper, so the terminal is
+/// not hung up when the program exits: it adopts orphaned descendants, reaps all of them and
+/// then ends with the program's status. `Child` therefore ends only after the last descendant.
+///
+/// # Safety
+/// Only in `pre_exec`: async-signal-safe calls only, no allocation, no panics.
+unsafe fn keep_session() -> io::Result<()> {
+    // SAFETY: plain syscalls; every pointer refers to a live local.
+    unsafe {
+        // Not inherited by the program; set before the fork so no orphan can slip past.
+        if libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1 as libc::c_ulong, 0 as libc::c_ulong) < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let program = libc::fork();
+        if program < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if program == 0 {
+            return Ok(());
+        }
+        // std's exec-error pipe among them: `spawn` waits for its last writer to close.
+        close_from(3);
+        for sig in 1..=64 {
+            let ignore = KEEPER_IGNORES.contains(&sig);
+            set_action(sig, if ignore { libc::SIG_IGN } else { libc::SIG_DFL });
+        }
+        // Exit code 1 should `waitpid` ever fail.
+        let mut status: libc::c_int = 1 << 8;
+        while libc::waitpid(program, &mut status, 0) < 0 && interrupted() {}
+        // Only the program's own group, like a shell: a daemon that left it with setsid() is
+        // left to init instead of keeping the run going. Polled: a blocking wait for the group
+        // would not notice a child leaving it and wait for that child after all.
+        let group = libc::getpgrp();
+        let pause = libc::timespec { tv_sec: 0, tv_nsec: 20_000_000 };
+        loop {
+            match libc::waitpid(-group, std::ptr::null_mut(), libc::WNOHANG) {
+                0 => {
+                    libc::nanosleep(&pause, std::ptr::null_mut());
+                }
+                r if r > 0 || interrupted() => {}
+                _ => break,
+            }
+        }
+        if libc::WIFSIGNALED(status) {
+            let sig = libc::WTERMSIG(status);
+            // The program dumped its core already; not a second one of myDE's memory.
+            libc::setrlimit(libc::RLIMIT_CORE, &libc::rlimit { rlim_cur: 0, rlim_max: 0 });
+            libc::prctl(libc::PR_SET_DUMPABLE, 0 as libc::c_ulong);
+            set_action(sig, libc::SIG_DFL);
+            let mut none: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&mut none);
+            libc::sigprocmask(libc::SIG_SETMASK, &none, std::ptr::null_mut());
+            libc::kill(libc::getpid(), sig);
+            libc::_exit(128 + sig);
+        }
+        libc::_exit(libc::WEXITSTATUS(status))
+    }
+}
+
+/// Closes every descriptor from `first` on; async-signal-safe.
+unsafe fn close_from(first: libc::c_int) {
+    // SAFETY: plain syscalls on descriptors this process owns.
+    unsafe {
+        if libc::syscall(libc::SYS_close_range, first as libc::c_uint, libc::c_uint::MAX, 0 as libc::c_uint) == 0 {
+            return;
+        }
+        let mut lim: libc::rlimit = std::mem::zeroed();
+        let max = if libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) == 0 { lim.rlim_cur.min(1 << 20) } else { 1024 };
+        for fd in first..max as libc::c_int {
+            libc::close(fd);
+        }
+    }
+}
+
+/// Sets the action of `sig` to `SIG_DFL` or `SIG_IGN`; async-signal-safe.
+unsafe fn set_action(sig: libc::c_int, action: libc::sighandler_t) {
+    // SAFETY: a zeroed sigaction with an empty mask is valid; unknown signals fail harmlessly.
+    unsafe {
+        let mut act: libc::sigaction = std::mem::zeroed();
+        act.sa_sigaction = action;
+        libc::sigemptyset(&mut act.sa_mask);
+        libc::sigaction(sig, &act, std::ptr::null_mut());
+    }
+}
+
+fn interrupted() -> bool {
+    io::Error::last_os_error().raw_os_error() == Some(libc::EINTR)
+}
+
 impl Proc {
     /// Starts `spec` as session leader on a new pseudo terminal (`TERM=xterm-256color`).
     pub fn pty(spec: &Spec, rows: u16, cols: u16, wake: Option<Waker>) -> io::Result<Proc> {
+        Proc::terminal(spec, rows, cols, wake, false)
+    }
+
+    /// Like `pty`, but under a keeper (`keep_session`): output of children the program leaves
+    /// behind still arrives, and the run ends after the last of them with the program's status.
+    pub fn program(spec: &Spec, rows: u16, cols: u16, wake: Option<Waker>) -> io::Result<Proc> {
+        Proc::terminal(spec, rows, cols, wake, true)
+    }
+
+    fn terminal(spec: &Spec, rows: u16, cols: u16, wake: Option<Waker>, keeper: bool) -> io::Result<Proc> {
         let (master, slave) = open_pty(rows, cols)?;
         let child = {
             let mut cmd = command(spec)?;
             cmd.env("TERM", "xterm-256color").stdin(slave.try_clone()?).stdout(slave.try_clone()?).stderr(slave);
             // SAFETY: only async-signal-safe calls between fork and exec.
             unsafe {
-                cmd.pre_exec(|| {
+                cmd.pre_exec(move || {
                     if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY, 0) < 0 {
                         return Err(io::Error::last_os_error());
                     }
-                    Ok(())
+                    if keeper { keep_session() } else { Ok(()) }
                 });
             }
             cmd.spawn()?
@@ -256,6 +366,7 @@ impl Drop for Proc {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::process::ExitStatusExt;
 
     fn sh(script: &str) -> Vec<String> {
         vec!["sh".into(), "-c".into(), script.into()]
@@ -387,5 +498,74 @@ mod tests {
         let e = Proc::pipe(&spec(&argv), None).err().unwrap();
         assert_eq!(e.kind(), io::ErrorKind::NotFound);
         assert!(Proc::pty(&spec(&argv), 24, 80, None).is_err());
+        let t = Instant::now();
+        let e = Proc::program(&spec(&argv), 24, 80, None).err().unwrap();
+        assert_eq!(e.kind(), io::ErrorKind::NotFound);
+        assert!(t.elapsed() < Duration::from_secs(2), "the keeper did not hang");
+    }
+
+    #[test]
+    fn program_shows_output_of_orphans_and_keeps_its_exit_code() {
+        for (code, script) in
+            [(0, "(sleep 0.3; echo spaet) & echo frueh"), (3, "(sleep 0.3; echo spaet) & echo frueh; exit 3")]
+        {
+            let argv = sh(script);
+            let mut p = Proc::program(&spec(&argv), 24, 80, None).unwrap();
+            let mut out = String::new();
+            let s = finish(&mut p, &mut out);
+            assert!(out.contains("frueh") && out.contains("spaet"), "{out:?}");
+            assert_eq!(s.code(), Some(code), "{out:?}");
+        }
+    }
+
+    #[test]
+    fn program_does_not_wait_for_a_daemon_that_left_the_session() {
+        let argv = sh("setsid sleep 3 & echo frueh");
+        let mut p = Proc::program(&spec(&argv), 24, 80, None).unwrap();
+        let mut out = String::new();
+        let t = Instant::now();
+        let s = finish(&mut p, &mut out);
+        assert!(t.elapsed() < Duration::from_secs(2), "ends like in a shell: {:?}", t.elapsed());
+        assert_eq!(s.code(), Some(0), "{out:?}");
+    }
+
+    #[test]
+    fn program_reports_the_signal_it_died_from() {
+        let argv = sh("kill -USR1 $$");
+        let mut p = Proc::program(&spec(&argv), 24, 80, None).unwrap();
+        let s = finish(&mut p, &mut String::new());
+        assert_eq!(s.signal(), Some(libc::SIGUSR1));
+    }
+
+    #[test]
+    fn ctrl_c_reaches_the_program() {
+        let argv = sh("echo bereit; exec sleep 30");
+        let mut p = Proc::program(&spec(&argv), 24, 80, None).unwrap();
+        let mut out = String::new();
+        until(&mut p, &mut out, "bereit");
+        std::thread::sleep(Duration::from_millis(100));
+        p.write(b"\x03");
+        let t = Instant::now();
+        assert_eq!(finish(&mut p, &mut out).signal(), Some(libc::SIGINT));
+        assert!(t.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn program_stop_ends_orphans_too() {
+        let argv = sh("sleep 30 & echo pid=$!");
+        let mut p = Proc::program(&spec(&argv), 24, 80, None).unwrap();
+        let mut out = String::new();
+        until(&mut p, &mut out, "\n");
+        let pid: i32 = out.trim().trim_start_matches("pid=").parse().unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(p.poll_exit(Instant::now()).is_none(), "runs while the orphan lives");
+        p.stop();
+        finish(&mut p, &mut out);
+        let end = Instant::now() + Duration::from_secs(5);
+        // SAFETY: probing with signal 0.
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            assert!(Instant::now() < end, "sleep {pid} survived");
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 }

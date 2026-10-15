@@ -3372,6 +3372,49 @@ fn ctrl_f2_stops_endless_output() {
 }
 
 #[test]
+fn output_of_a_forked_child_after_the_parent_exited_still_shows() {
+    if !has("gcc") {
+        return;
+    }
+    let (_d, mut a) = c_project(
+        "run-fork",
+        &[(
+            "main.c",
+            "#include <stdio.h>\n#include <unistd.h>\nint main(void)\n{\n    if (fork() == 0) {\n        usleep(300000);\n        printf(\"Kind %d\\n\", 42);\n        return 0;\n    }\n    puts(\"Eltern\");\n    return 5;\n}\n",
+        )],
+        FAST,
+    );
+    shift_f10(&mut a);
+    wait_for(&mut a, "end", |a| run_text(a).contains("Prozess beendet"));
+    let text = run_text(&mut a);
+    assert!(text.contains("Eltern") && text.contains("Kind 42"), "{text}");
+    assert!(text.contains("Prozess beendet mit Code 5"), "{text}");
+    let child = text.find("Kind 42").unwrap();
+    assert!(child < text.find("Prozess beendet").unwrap(), "the run ends after the child: {text}");
+}
+
+#[test]
+fn stop_while_only_a_child_runs_says_stopped() {
+    if !has("gcc") {
+        return;
+    }
+    let (_d, mut a) = c_project(
+        "run-fork-stop",
+        &[(
+            "main.c",
+            "#include <stdio.h>\n#include <unistd.h>\nint main(void)\n{\n    if (fork() == 0) {\n        sleep(30);\n        return 0;\n    }\n    puts(\"Eltern fertig\");\n    return 0;\n}\n",
+        )],
+        FAST,
+    );
+    shift_f10(&mut a);
+    wait_for(&mut a, "parent output", |a| run_text(a).contains("Eltern fertig"));
+    ctrl_f(&mut a, 2);
+    wait_for(&mut a, "end", |a| run_text(a).contains("Prozess beendet"));
+    let text = run_text(&mut a);
+    assert!(text.contains("(abgebrochen)"), "Stop ended the child, not a normal end: {text}");
+}
+
+#[test]
 fn shift_f10_while_running_restarts() {
     if !has("gcc") {
         return;
