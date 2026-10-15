@@ -288,6 +288,17 @@ mod servers {
     }
 
     #[test]
+    fn utf16_servers_count_an_emoji_twice() {
+        // No positionEncoding in the answer: UTF-16, the LSP default. `x` is char 9, UTF-16 unit 10.
+        let diag = json!([{"range": {"start": {"line": 0, "character": 10}, "end": {"line": 0, "character": 11}},
+                            "severity": 1, "message": "x unbekannt"}]);
+        let (_, mut a, _, _) = two_servers("utf16", json!({"capabilities": {}, "diagnostics": diag}));
+        let py = a.docs.iter().position(|d| d.doc.path.ends_with("t.py")).unwrap();
+        assert!(pump(&mut a, |a| !a.docs[py].diags.is_empty()));
+        assert_eq!((a.docs[py].diags[0].from, a.docs[py].diags[0].to), (9, 10));
+    }
+
+    #[test]
     fn a_language_without_a_server_starts_none() {
         let d = tmp("no-server");
         let (cmd, rec) = fake(&d, "py", &json!({}));
@@ -296,5 +307,23 @@ mod servers {
         let mut a = app(&d, "notes.txt", "hallo\n");
         pump(&mut a, |_| false);
         assert!(recorded(&rec).is_empty(), "a text file needs no server");
+    }
+
+    /// Servers that may run project code (build.rs, node_modules, Gradle) start only when the
+    /// settings name them; until then the status bar says how.
+    #[cfg(feature = "lang-rust")]
+    #[test]
+    fn code_running_servers_wait_for_the_settings() {
+        let d = tmp("trust");
+        fs::write(d.join("config/config.toml"), "[lsp]\ncommand = []\n").unwrap();
+        let mut a = app(&d, "main.rs", "fn main() {}\n");
+        pump(&mut a, |_| false);
+        let label = a.lsp.label_for(&a.docs[0]).unwrap_or_default();
+        assert!(label.contains("[lsp.rust]"), "{label}");
+        assert!(!a.lsp.is_ready());
+        let (cmd, rec) = fake(&d, "rs", &json!({}));
+        fs::write(d.join("config/config.toml"), format!("[lsp.rust]\ncommand = {cmd}\n")).unwrap();
+        let mut b = app(&d, "lib.rs", "pub fn f() {}\n");
+        assert!(pump(&mut b, |_| recorded(&rec).contains("languageId\trust")));
     }
 }

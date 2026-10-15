@@ -143,9 +143,11 @@ pub type Waker = std::sync::Arc<dyn Fn() + Send + Sync>;
 /// The language server command of each built-in language that has one (Spec 11.2): `[lsp] command`
 /// for C and C++, `[lsp.<id>] command` or the table's default for the others. An empty command
 /// keeps that server off, as does the switched-off `lsp` feature.
-fn server_commands(config: &Config) -> Vec<(&'static str, Vec<String>)> {
+/// A server that may run project code and is not named in the settings stays off (`gated`).
+fn server_commands(config: &Config) -> (Vec<(&'static str, Vec<String>)>, Vec<&'static str>) {
     let on = crate::features::on(crate::features::Feature::Lsp, config);
-    myde_core::lang::all()
+    let mut gated = Vec::new();
+    let cmds = myde_core::lang::all()
         .into_iter()
         .filter(|l| !l.server.is_empty())
         .map(|l| {
@@ -154,11 +156,16 @@ fn server_commands(config: &Config) -> Vec<(&'static str, Vec<String>)> {
                 _ if !on => Vec::new(),
                 Some(c) => c,
                 None if l.id == "c" || l.id == "cpp" => config.lsp.command.clone(),
+                None if l.server_runs_code => {
+                    gated.push(l.id);
+                    Vec::new()
+                }
                 None => l.server.iter().map(|s| s.to_string()).collect(),
             };
             (l.id, cmd)
         })
-        .collect()
+        .collect();
+    (cmds, gated)
 }
 
 pub fn now_ms() -> u64 {
@@ -194,7 +201,8 @@ impl App {
             Some(f) => project_root(f),
             None => std::env::current_dir().unwrap_or_default(),
         };
-        let lsp = Lsp::new(server_commands(&config), root.clone());
+        let (cmds, gated) = server_commands(&config);
+        let lsp = Lsp::new(cmds, gated, root.clone());
         let history = LocalHistory::new(
             opts.state_dir.join("history").join(hash_path(&root)),
             config.history.max_versions,
