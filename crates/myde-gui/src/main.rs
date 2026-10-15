@@ -15,6 +15,7 @@ use myde_tui::shapes::{self, Shape};
 use paint::Painter;
 use ratatui::Terminal;
 use ratatui::crossterm::event::Event;
+use std::ffi::OsString;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -293,7 +294,8 @@ fn waker(proxy: EventLoopProxy<()>) -> myde::app::Waker {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    // File names need not be UTF-8.
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     if args.iter().any(|a| a == "--help" || a == "-h") {
         print!("{HELP}");
         return ExitCode::SUCCESS;
