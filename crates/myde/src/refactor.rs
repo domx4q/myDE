@@ -126,62 +126,6 @@ impl App {
         };
         format!("{name}:{}  {}", line + 1, text.trim())
     }
-
-    /// Jumps to an LSP place (opening the file if needed); the old place goes on the Back stack.
-    pub(crate) fn go_to_lsp_place(&mut self, path: PathBuf, pos: LspPos) {
-        let here = self.current_place();
-        self.open(&path);
-        let Some(i) = self.docs.iter().position(|d| d.doc.path == path) else { return };
-        if let Some(h) = here {
-            self.back.push(h);
-            self.forward.clear();
-        }
-        let p = from_lsp(self.docs[i].doc.rope(), pos);
-        self.jump(i, p);
-    }
-
-    /// Keys of a choice list: arrows, Enter chooses, Esc closes; everything else is swallowed.
-    pub(crate) fn pick_key(&mut self, k: &KeyEvent) -> bool {
-        let Overlay::Pick(p) = &mut self.overlay else { return false };
-        let last = p.rows.len().saturating_sub(1);
-        match k.code {
-            KeyCode::Up => p.selected = p.selected.checked_sub(1).unwrap_or(last),
-            KeyCode::Down => p.selected = if p.selected >= last { 0 } else { p.selected + 1 },
-            KeyCode::PageUp => p.selected = p.selected.saturating_sub(10),
-            KeyCode::PageDown => p.selected = (p.selected + 10).min(last),
-            KeyCode::Home => p.selected = 0,
-            KeyCode::End => p.selected = last,
-            KeyCode::Esc => self.overlay = Overlay::None,
-            KeyCode::Enter => {
-                if let Overlay::Pick(p) = std::mem::replace(&mut self.overlay, Overlay::None) {
-                    self.choose(p);
-                }
-            }
-            _ => {}
-        }
-        true
-    }
-
-    fn choose(&mut self, p: PickState) {
-        match p.kind {
-            PickKind::Usages(list) => {
-                if let Some((path, pos)) = list.get(p.selected).cloned() {
-                    self.go_to_lsp_place(path, pos);
-                }
-            }
-            PickKind::Actions(list) => {
-                if let Some(a) = list.get(p.selected).cloned() {
-                    self.run_code_action(a);
-                }
-            }
-            #[cfg(feature = "run")]
-            PickKind::Program(list) => {
-                if let Some(p) = list.get(p.selected).cloned() {
-                    self.program_chosen(p);
-                }
-            }
-        }
-    }
 }
 
 impl App {

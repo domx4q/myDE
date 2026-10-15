@@ -23,6 +23,7 @@ pub mod legacy;
 pub mod lsp;
 #[cfg(feature = "media")]
 pub mod media;
+pub mod nav;
 #[cfg(feature = "notes")]
 pub mod notes;
 #[cfg(not(feature = "notes"))]
@@ -30,6 +31,7 @@ pub mod notes;
 pub mod notes;
 pub mod overlay;
 pub mod problems;
+pub mod quickdoc;
 #[cfg(feature = "notes")]
 pub mod reading;
 #[cfg(not(feature = "notes"))]
