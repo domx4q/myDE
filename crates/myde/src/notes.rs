@@ -51,18 +51,19 @@ pub struct NotesState {
     pub last_click: Option<(Instant, usize)>,
 }
 
-/// The notes: `notes/` beside the program, else `<settings folder>/notes`, plus the embedded ones.
-pub fn load_notes(config_dir: &Path) -> Notes {
+/// The notes: `<project>/notes`, then `notes/` beside the program, else `<settings folder>/notes`,
+/// plus the embedded ones.
+pub fn load_notes(config_dir: &Path, project: Option<&Path>) -> Notes {
     let dir = myde_core::paths::exe_dir()
         .map(|d| d.join("notes"))
         .filter(|d| d.is_dir())
         .unwrap_or_else(|| config_dir.join("notes"));
-    Notes::lazy(dir, BLOB)
+    Notes::lazy(dir, BLOB).with_project(project.map(Path::to_path_buf))
 }
 
 impl NotesState {
-    pub fn new(config_dir: &Path) -> NotesState {
-        let notes = load_notes(config_dir);
+    pub fn new(config_dir: &Path, project: Option<&Path>) -> NotesState {
+        let notes = load_notes(config_dir, project);
         NotesState {
             notes,
             list: Vec::new(),
@@ -161,7 +162,7 @@ impl App {
 
     /// For tests: notes as if they were built into the program.
     pub fn set_embedded_notes(&mut self, files: Vec<(String, Vec<u8>)>) {
-        self.notes.notes = Notes::new(self.notes.notes.dir.clone(), files);
+        self.notes.notes.set_embedded(files);
         self.notes.refresh();
     }
 

@@ -543,3 +543,41 @@ fn f4_with_an_open_conflict_explains() {
     assert!(a.status().is_some_and(|s| s.contains("Konflikt")), "{:?}", a.status());
     assert!(a.docs[i].reading.is_none(), "stays editable until the conflict is decided");
 }
+
+#[test]
+fn project_notes_folder_is_listed() {
+    let (d, _) = notes_app("projnotes");
+    fs::create_dir_all(d.join("notes")).unwrap();
+    fs::write(d.join("notes/projekt.md"), "# P\n").unwrap();
+    fs::write(d.join("notes/a.md"), "# Projekt gewinnt\n").unwrap();
+    // The app was built before the folder existed: a new app sees it.
+    let mut a2 = App::new(Options {
+        files: vec![d.join("main.c")],
+        state_dir: d.join("state2"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    alt(&mut a2, '2');
+    let lines = screen(&mut a2, 100, 20).join("\n");
+    assert!(lines.contains("projekt.md"), "{lines}");
+    assert!(lines.contains("a.md"), "{lines}");
+    assert!(a2.open_note("a.md"));
+    assert_eq!(a2.docs[a2.active].doc.path, d.join("notes/a.md"));
+}
+
+#[test]
+fn empty_notes_hint_names_all_folders() {
+    let d = tmp("hintall");
+    fs::create_dir_all(d.join("config")).unwrap();
+    fs::write(d.join("config/config.toml"), "[lsp]\ncommand = []\n").unwrap();
+    fs::write(d.join("main.c"), "int x;\n").unwrap();
+    let mut a = App::new(Options {
+        files: vec![d.join("main.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    alt(&mut a, '2');
+    let all = screen(&mut a, 120, 20).join("\n");
+    assert!(all.contains("im Projekt"), "{all}");
+}

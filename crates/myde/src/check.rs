@@ -465,7 +465,7 @@ fn query_tty() -> Option<Replies> {
 }
 
 fn notes(config_dir: &Path) -> Item {
-    let n = crate::notes::load_notes(config_dir);
+    let n = crate::notes::load_notes(config_dir, None);
     let (folder, embedded) = (n.folder_count(), n.embedded_count());
     if folder + embedded == 0 {
         return Item::ok("Notizen", "keine");

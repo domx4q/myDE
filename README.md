@@ -41,8 +41,12 @@ Nach einem Absturz: myDE neu starten, es bietet die Wiederherstellung an (oder `
 
 ## Notizen
 
-Eigene Notizen (Markdown `.md`, C-Beispiele `.c`/`.h`, Text) liegen in `notes/` neben dem Programm,
-sonst in `~/.config/myde/notes/`; Unterordner sind erlaubt.
+Eigene Notizen (Markdown `.md`, C-Beispiele `.c`/`.h`, Text, PDFs, Bilder) kommen aus diesen Quellen,
+Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weiter oben:
+
+1. `notes/` im geöffneten Projekt (neben deinen C-Dateien),
+2. `notes/` neben dem Programm, sonst `~/.config/myde/notes/`,
+3. die ins Programm eingebetteten Notizen (`scripts/release.sh --embed-notes`).
 
 - `Alt+2` öffnet das Notizfenster rechts (der Projektbaum `Alt+1` bleibt links sichtbar).
 - `.md`-Notizen erscheinen als Leseansicht: Überschriften, Listen, Tabellen und Codeblöcke formatiert.
