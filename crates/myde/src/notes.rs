@@ -15,6 +15,9 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+/// Notes larger than this are left out of the notes search.
+const MAX_SEARCH_BYTES: u64 = 8 * 1024 * 1024;
+
 pub const NOTE_RO: &str = "Notiz – F4 zum Bearbeiten";
 const REFRESH: Duration = Duration::from_secs(2);
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
@@ -258,14 +261,20 @@ impl App {
         let file = if path.is_file() {
             Ok(path.to_path_buf())
         } else {
-            let data = self.note_rel(path).and_then(|rel| self.notes.notes.read(&rel));
-            data.ok_or_else(|| format!("{name} gibt es nicht mehr"))
-                .and_then(|d| crate::media::private_copy(&name, &d).map_err(|e| e.to_string()))
+            let note = self.note_rel(path).and_then(|rel| Some((self.notes.notes.read(&rel)?, rel)));
+            note.ok_or_else(|| format!("{name} gibt es nicht mehr"))
+                .and_then(|(d, rel)| crate::media::private_copy(&rel, &d).map_err(|e| e.to_string()))
         };
         match file.and_then(|f| crate::media::open_in_viewer(&self.config.notes.viewer, &f)) {
             Ok(()) => self.set_status(format!("Öffne {name} im Betrachter")),
             Err(e) => self.set_error(e),
         }
+    }
+
+    /// The screen was cleared (after a drawing error): kitty escapes that remove the picture; the
+    /// next `graphics_update` places it again.
+    pub fn screen_cleared(&mut self) -> Option<Vec<u8>> {
+        self.image_shown.take().map(|_| myde_tui::graphics::kitty_delete())
     }
 
     /// kitty escapes when the picture to show changed (new, moved, gone); None when nothing changed.
@@ -316,7 +325,7 @@ impl App {
             return crate::media::page_breaks(&t);
         }
         let path = self.notes.notes.path(rel);
-        let file = if path.is_file() { Ok(path) } else { crate::media::private_copy(name, bytes) };
+        let file = if path.is_file() { Ok(path) } else { crate::media::private_copy(rel, bytes) };
         let result = file
             .map_err(|e| e.to_string())
             .and_then(|f| crate::media::pdf_text(&self.config.notes.pdf_text, &f, crate::media::PDF_LIMIT));
@@ -348,7 +357,14 @@ impl App {
             .iter()
             .filter_map(|n| {
                 let path = self.notes.notes.path(&n.rel);
-                let open = self.docs.iter().find(|d| d.doc.path == path).map(|d| d.doc.contents());
+                // A huge file would stall myDE while it is read; notes are never that big.
+                if std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX_SEARCH_BYTES) {
+                    return None;
+                }
+                // An open picture's tab shows an info line, not the note's text.
+                let open = (!crate::media::is_image(&n.rel))
+                    .then(|| self.docs.iter().find(|d| d.doc.path == path).map(|d| d.doc.contents()))
+                    .flatten();
                 // PDFs: only prepared text; a search never starts pdftotext for every file.
                 let prepared = || self.notes.notes.prepared_text(&n.rel).map(|t| crate::media::page_breaks(&t));
                 let text = match open {

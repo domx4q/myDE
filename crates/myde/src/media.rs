@@ -83,6 +83,30 @@ pub fn private_dir() -> std::io::Result<PathBuf> {
     Err(std::io::Error::other("kein privater Temp-Ordner"))
 }
 
+/// Removes private folders (`myde-<pid>-<16 hex>`) of this user left in `base` by runs that ended
+/// without cleaning up (killed, crashed).
+pub fn sweep_stale(base: &Path) {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(rd) = std::fs::read_dir(base) else { return };
+    // SAFETY: getuid has no preconditions.
+    let uid = unsafe { libc::getuid() };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Some((pid, tag)) = name.strip_prefix("myde-").and_then(|r| r.split_once('-')) else { continue };
+        let Ok(pid) = pid.parse::<i32>() else { continue };
+        if pid <= 0 || tag.len() != 16 || !tag.bytes().all(|b| b.is_ascii_hexdigit()) {
+            continue;
+        }
+        // SAFETY: probing with signal 0 has no effect on the process.
+        let alive =
+            unsafe { libc::kill(pid, 0) } == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH);
+        let ours = std::fs::symlink_metadata(e.path()).is_ok_and(|m| m.is_dir() && m.uid() == uid);
+        if !alive && ours {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+}
+
 /// Removes the private folder at the end of the run.
 pub fn cleanup() {
     if let Some(d) = PRIVATE.get() {
@@ -90,16 +114,33 @@ pub fn cleanup() {
     }
 }
 
-/// Writes `data` as `name` into the private folder; an old copy is replaced, a symlink never followed.
-pub fn private_copy(name: &str, data: &[u8]) -> std::io::Result<PathBuf> {
-    let name = Path::new(name).file_name().map_or_else(|| "notiz".into(), |n| n.to_string_lossy().into_owned());
-    let path = private_dir()?.join(name);
+/// Writes `data` of the note `rel` into the private folder under its file name; notes of the same
+/// name from different folders get their own subfolder. An old copy of the same note is replaced,
+/// a symlink never followed.
+pub fn private_copy(rel: &str, data: &[u8]) -> std::io::Result<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    let rel = Path::new(rel);
+    let name = rel.file_name().map_or_else(|| "notiz".into(), |n| n.to_string_lossy().into_owned());
+    let mut dir = private_dir()?;
+    if let Some(parent) = rel.parent().filter(|p| !p.as_os_str().is_empty()) {
+        dir = dir.join(format!("{:016x}", myde_core::paths::fnv64(parent.as_os_str().as_bytes())));
+        match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                if !std::fs::symlink_metadata(&dir)?.is_dir() {
+                    return Err(std::io::Error::other("kein normaler Ordner"));
+                }
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    let path = dir.join(name);
     match std::fs::symlink_metadata(&path) {
         Ok(m) if m.is_file() => std::fs::remove_file(&path)?,
         Ok(_) => return Err(std::io::Error::other("kein normaler Dateiname")),
         Err(_) => {}
     }
-    use std::os::unix::fs::OpenOptionsExt;
     let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path)?;
     f.write_all(data)?;
     Ok(path)
@@ -110,23 +151,29 @@ fn arg(path: &Path) -> PathBuf {
     if path.to_string_lossy().starts_with('-') { Path::new(".").join(path) } else { path.to_path_buf() }
 }
 
-/// Starts the viewer on `file` in the background; it is reaped by a thread when it ends.
+/// Starts the viewer on `file` in the background, in its own session (never touches myDE's
+/// terminal); it is reaped by a thread when it ends.
 pub fn open_in_viewer(cmd: &[String], file: &Path) -> Result<(), String> {
     let (exe, extra) = cmd.split_first().ok_or("kein Betrachter eingestellt ([notes] viewer)")?;
-    let spawned = Command::new(exe)
-        .args(extra)
-        .arg(arg(file))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn();
+    let mut command = Command::new(exe);
+    command.args(extra).arg(arg(file)).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    // SAFETY: setsid is async-signal-safe.
+    unsafe {
+        command.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    let spawned = command.spawn();
     match spawned {
         Ok(mut child) => {
             std::thread::spawn(move || child.wait());
             Ok(())
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(format!("{exe} nicht gefunden (apt: xdg-utils)")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && exe == "xdg-open" => {
+            Err(format!("{exe} nicht gefunden (apt: xdg-utils)"))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(format!("{exe} nicht gefunden ([notes] viewer)")),
         Err(e) => Err(format!("{exe}: {e}")),
     }
 }
@@ -223,6 +270,57 @@ mod tests {
         std::os::unix::fs::symlink(&target, &link).unwrap();
         assert!(private_copy("link.pdf", b"boese").is_err());
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "bleibt");
+    }
+
+    #[test]
+    fn folders_of_ended_runs_are_swept() {
+        use std::os::unix::fs::MetadataExt;
+        let base = std::env::temp_dir().join(format!("myde-sweep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let mut child = Command::new("true").spawn().unwrap();
+        let dead = child.id();
+        child.wait().unwrap();
+        let stale = base.join(format!("myde-{dead}-0123456789abcdef"));
+        std::fs::create_dir(&stale).unwrap();
+        std::fs::write(stale.join("a.pdf"), "x").unwrap();
+        let live = base.join(format!("myde-{}-0123456789abcdef", std::process::id()));
+        std::fs::create_dir(&live).unwrap();
+        let other = base.join(format!("myde-{dead}-kein-hex"));
+        std::fs::create_dir(&other).unwrap();
+        assert_eq!(std::fs::metadata(&stale).unwrap().uid(), unsafe { libc::getuid() });
+        sweep_stale(&base);
+        assert!(!stale.exists(), "the run that made it has ended");
+        assert!(live.exists(), "a running myDE keeps its folder");
+        assert!(other.exists(), "only exact names are touched");
+    }
+
+    #[test]
+    fn viewer_runs_in_its_own_session() {
+        let out = std::env::temp_dir().join(format!("myde-viewer-{}", std::process::id()));
+        let _ = std::fs::remove_file(&out);
+        let cmd: Vec<String> = ["sh", "-c", "cut -d' ' -f1,6 /proc/$$/stat > \"$1\"", "sh"].map(String::from).into();
+        open_in_viewer(&cmd, &out).unwrap();
+        let end = std::time::Instant::now() + Duration::from_secs(5);
+        let text = loop {
+            match std::fs::read_to_string(&out) {
+                Ok(t) if t.ends_with('\n') => break t,
+                _ => assert!(std::time::Instant::now() < end, "viewer did not run"),
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let f: Vec<&str> = text.split_whitespace().collect();
+        assert_eq!(f[0], f[1], "session leader: no controlling terminal of myDE: {text}");
+    }
+
+    #[test]
+    fn same_name_in_two_folders_gets_two_copies() {
+        let a = private_copy("eins/skript.pdf", b"eins").unwrap();
+        let b = private_copy("zwei/skript.pdf", b"zwei").unwrap();
+        assert_ne!(a, b);
+        assert_eq!(std::fs::read(&a).unwrap(), b"eins", "a viewer showing the first keeps its file");
+        assert_eq!(b.file_name().unwrap(), "skript.pdf");
+        assert_eq!(private_copy("eins/skript.pdf", b"neu").unwrap(), a, "the same note reuses its copy");
     }
 
     #[test]

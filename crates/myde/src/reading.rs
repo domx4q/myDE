@@ -19,8 +19,9 @@ pub struct Reading {
     pub height: usize,
     /// Line under a mouse press; a drag from it selects.
     pub press: Option<usize>,
-    /// Text of a Find in Path hit: the cursor goes to the first line showing it.
-    pub goto_text: Option<String>,
+    /// Text of a Find in Path hit and how many times it occurs in the note before the hit: the
+    /// cursor goes to the line showing that occurrence (else the first one).
+    pub goto_text: Option<(String, usize)>,
 }
 
 impl Reading {
@@ -40,10 +41,26 @@ impl Reading {
             self.anchor = self.anchor.map(|a| a.min(last));
             self.top = self.top.min(last);
         }
-        if let Some(t) = self.goto_text.take()
-            && let Some(line) = self.out.texts().iter().position(|l| l.contains(t.as_str()))
+        if let Some((t, nth)) = self.goto_text.take()
+            && !t.is_empty()
         {
-            self.move_to(line, false);
+            let texts = self.out.texts();
+            let mut seen = 0;
+            let mut first = None;
+            for (i, l) in texts.iter().enumerate() {
+                let n = l.matches(t.as_str()).count();
+                if n > 0 {
+                    first.get_or_insert(i);
+                }
+                if seen + n > nth {
+                    first = Some(i);
+                    break;
+                }
+                seen += n;
+            }
+            if let Some(line) = first {
+                self.move_to(line, false);
+            }
         }
     }
 

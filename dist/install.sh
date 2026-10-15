@@ -12,24 +12,35 @@ keep() {
     if [ -e "$2" ]; then
         echo "übersprungen: $2 existiert schon"
     else
-        cp "$1" "$2"
+        cp -- "$1" "$2"
         echo "angelegt: $2"
     fi
 }
 keep "$here/kitty.conf" "$cfg/kitty.conf"
 for f in "$here"/config/*; do
     if [ -f "$f" ]; then
-        keep "$f" "$cfg/$(basename "$f")"
+        keep "$f" "$cfg/${f##*/}"
     fi
 done
-# Notes: every file that is not there yet (folders are created).
+# Notes: every file that is not there yet (folders are created). Names are passed as arguments,
+# never as lines, so any file name works.
 if [ -d "$here/notes" ]; then
     # .text/ (PDF text made by release.sh) is not installed: myDE reads PDFs with pdftotext here.
-    (cd "$here/notes" && find . -path ./.text -prune -o -type f -print) | while IFS= read -r f; do
-        rel=${f#./}
-        mkdir -p "$cfg/notes/$(dirname "$rel")"
-        keep "$here/notes/$rel" "$cfg/notes/$rel"
-    done
+    mkdir -p "$cfg/notes"
+    (cd "$here/notes" && find . -path ./.text -prune -o -type f -exec sh -c '
+        set -e
+        dest=$1
+        shift
+        for f; do
+            rel=${f#./}
+            case $rel in */*) mkdir -p -- "$dest/${rel%/*}" ;; esac
+            if [ -e "$dest/$rel" ]; then
+                printf '%s\n' "übersprungen: $dest/$rel existiert schon"
+            else
+                cp -- "$f" "$dest/$rel"
+                printf '%s\n' "angelegt: $dest/$rel"
+            fi
+        done' sh "$cfg/notes" {} +)
 fi
 case ":$PATH:" in
 *":$bin:"*) ;;

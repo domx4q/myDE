@@ -558,3 +558,255 @@ fn alt3_and_alt2_work_from_the_terminal() {
     alt(&mut a, '2');
     assert!(a.notes_focused() && !a.term.focused);
 }
+
+#[test]
+fn narrow_terminal_keeps_the_note_when_a_tool_window_takes_the_focus() {
+    let (_, mut a) = side_app("narrowtool", &["main.c"]);
+    a.open_note("a.md");
+    assert!(a.side_focused());
+    alt(&mut a, '6');
+    let lines = screen(&mut a, 60, 24);
+    let (code, side) = a.pane_bodies();
+    assert_eq!((code.width, side.width), (0, 60), "the note stays above the bottom window: {lines:#?}");
+}
+
+#[test]
+fn find_bar_keeps_the_bottom_window_height() {
+    let (_, mut a) = side_app("findslot", &["main.c"]);
+    a.open_note("a.md");
+    alt(&mut a, '6');
+    alt(&mut a, '3');
+    screen(&mut a, 120, 29);
+    let before = a.layout_bottom();
+    key(&mut a, KeyCode::Char('f'), M::CONTROL);
+    let lines = screen(&mut a, 120, 29);
+    assert_eq!(a.layout_bottom(), before, "a program in it would get a resize: {lines:#?}");
+}
+
+#[test]
+fn alt3_and_alt2_work_while_a_program_runs() {
+    if std::process::Command::new("gcc").arg("--version").output().is_err() {
+        return;
+    }
+    let (d, _) = side_app_with("runalt3", &[], "[build]\ncflags = [\"-Wall\"]\n");
+    fs::write(d.join("compile_flags.txt"), "-Wall\n").unwrap();
+    fs::write(d.join("main.c"), "#include <stdio.h>\nint main(void) { int x; return scanf(\"%d\", &x); }\n").unwrap();
+    let mut a = App::new(Options {
+        files: vec![d.join("main.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    a.open_note("a.md");
+    assert!(a.focus_code());
+    key(&mut a, KeyCode::F(10), M::SHIFT);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while a.run.phase != myde::run::Phase::Running {
+        assert!(
+            std::time::Instant::now() < end,
+            "program did not start: {} {:?} {:?}",
+            a.run.console.text(),
+            a.status(),
+            a.run.phase
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        a.tick(std::time::Instant::now());
+        a.after_event();
+    }
+    assert!(a.run.focused);
+    alt(&mut a, '3');
+    assert!(a.side_focused() && !a.run.focused, "Alt+3 is myDE's, not the program's");
+    alt(&mut a, '4');
+    assert!(a.run.focused, "Alt+4 back to the Run window");
+    alt(&mut a, '2');
+    assert!(a.notes_focused() && !a.run.focused);
+    assert_eq!(a.run.phase, myde::run::Phase::Running, "the program got no input");
+}
+
+#[test]
+fn narrow_panel_alone_has_no_border_to_drag() {
+    let (_, mut a) = side_app("narrowdrag", &["main.c"]);
+    a.open_note("a.md");
+    alt(&mut a, '1');
+    alt(&mut a, '3');
+    let lines = screen(&mut a, 80, 20);
+    let side = a.pane_bodies().1;
+    assert_eq!(a.pane_bodies().0.width, 0, "panel alone: {lines:#?}");
+    mouse(&mut a, MouseEventKind::Down(MouseButton::Left), side.x - 1, 5);
+    mouse(&mut a, MouseEventKind::Drag(MouseButton::Left), 5, 5);
+    mouse(&mut a, MouseEventKind::Up(MouseButton::Left), 5, 5);
+    assert_eq!(a.side.width, None, "the tree's last column is no border");
+    assert!(a.tree_focused(), "the click went to the tree");
+}
+
+#[test]
+fn border_does_not_drag_under_a_popup() {
+    let (_, mut a) = side_app("dragmodal", &["main.c"]);
+    a.open_note("a.md");
+    screen(&mut a, 120, 20);
+    let border = a.pane_bodies().1.x - 1;
+    key(&mut a, KeyCode::Char('N'), M::CONTROL | M::SHIFT);
+    assert!(matches!(a.overlay, myde::overlay::Overlay::Goto(_)), "popup open");
+    mouse(&mut a, MouseEventKind::Down(MouseButton::Left), border, 5);
+    mouse(&mut a, MouseEventKind::Drag(MouseButton::Left), 56, 5);
+    mouse(&mut a, MouseEventKind::Up(MouseButton::Left), 56, 5);
+    assert_eq!(a.side.width, None);
+}
+
+#[test]
+fn releasing_over_the_console_ends_a_selection_drag() {
+    let (_, mut a) = side_app("dragconsole", &["main.c"]);
+    alt(&mut a, '4');
+    assert!(a.focus_code());
+    screen(&mut a, 120, 30);
+    let code = a.pane_bodies().0;
+    let console = a.layout_bottom();
+    assert!(console.height > 0);
+    mouse(&mut a, MouseEventKind::Down(MouseButton::Left), code.x + 6, code.y);
+    mouse(&mut a, MouseEventKind::Up(MouseButton::Left), 10, console.y + 2);
+    let before = a.docs[a.active].doc.sels().primary();
+    mouse(&mut a, MouseEventKind::Drag(MouseButton::Left), code.x + 2, code.y);
+    assert_eq!(a.docs[a.active].doc.sels().primary(), before, "no drag after the button was released");
+}
+
+#[test]
+fn very_wide_terminal_splits_without_overflow() {
+    let (_, mut a) = side_app("wide", &["main.c"]);
+    a.open_note("a.md");
+    screen(&mut a, 2000, 10);
+    let (code, side) = a.pane_bodies();
+    assert_eq!(side.width + 1, 900, "45 % of 2000 columns");
+    assert_eq!(code.width, 1100);
+}
+
+#[test]
+fn wheel_over_the_panel_tab_bar_leaves_the_code_alone() {
+    let (d, mut a) = side_app("wheeltabs", &["main.c"]);
+    fs::write(d.join("long.c"), "int x;\n".repeat(100)).unwrap();
+    a.open(&d.join("long.c"));
+    a.open_note("a.md");
+    assert!(a.focus_code());
+    screen(&mut a, 120, 20);
+    let (code, side) = a.pane_bodies();
+    mouse(&mut a, MouseEventKind::ScrollDown, side.x + 3, side.y - 1);
+    assert_eq!(a.docs[a.active].view.top, 0, "the code under no pointer stays");
+    mouse(&mut a, MouseEventKind::ScrollDown, code.x + 3, code.y - 1);
+    assert_eq!(a.docs[a.active].view.top, 3, "over the code's own tab bar it scrolls");
+}
+
+#[test]
+fn tiny_terminal_or_cleared_screen_drops_the_image() {
+    let (d, mut a) = side_app("imgtiny", &["main.c"]);
+    fs::write(d.join("config/notes/bild.png"), png(80, 40)).unwrap();
+    a.graphics = true;
+    a.open_note("bild.png");
+    screen(&mut a, 120, 30);
+    assert!(a.graphics_update().is_some());
+    screen(&mut a, 8, 2);
+    assert_eq!(a.image_area(), None, "nothing is drawn in a tiny terminal");
+    assert!(String::from_utf8(a.graphics_update().unwrap()).unwrap().contains("a=d"));
+    screen(&mut a, 120, 30);
+    assert!(a.graphics_update().is_some());
+    // After a drawing error the screen is cleared: the picture is placed again.
+    assert!(String::from_utf8(a.screen_cleared().unwrap()).unwrap().contains("a=d"));
+    assert!(a.graphics_update().is_some_and(|b| String::from_utf8_lossy(&b).contains("a=T")));
+}
+
+#[test]
+fn hidden_bottom_window_gives_up_the_focus() {
+    let (_, mut a) = side_app_with("lowterm", &["main.c"], "[terminal]\nshell = [\"/bin/sh\"]\n");
+    key(&mut a, KeyCode::F(12), M::ALT);
+    assert!(a.term.focused);
+    screen(&mut a, 120, 9);
+    assert!(!a.term.focused, "too low for the terminal: keys must not go to a hidden shell");
+    key(&mut a, KeyCode::Char('x'), M::NONE);
+    assert!(text(&a, a.active).starts_with('x'), "typed into the editor");
+    alt(&mut a, '6');
+    screen(&mut a, 120, 9);
+    assert!(!a.problems.as_ref().is_some_and(|p| p.focused), "Problems hidden: not focused either");
+}
+
+#[test]
+fn shift_insert_pastes_into_a_running_program() {
+    if std::process::Command::new("gcc").arg("--version").output().is_err() {
+        return;
+    }
+    let (d, _) = side_app_with("runpaste", &[], "[build]\ncflags = [\"-Wall\"]\n");
+    fs::write(d.join("compile_flags.txt"), "-Wall\n").unwrap();
+    let src = "#include <stdio.h>\nint main(void) { int x; if (scanf(\"%d\", &x) == 1) printf(\"doppelt %d\\n\", 2 * x); return 0; }\n";
+    fs::write(d.join("main.c"), src).unwrap();
+    let mut a = App::new(Options {
+        files: vec![d.join("main.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    a.clipboard.set("21\n".into(), false);
+    key(&mut a, KeyCode::F(10), M::SHIFT);
+    let wait = |a: &mut App, what: &str, f: &dyn Fn(&mut App) -> bool| {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !f(a) {
+            assert!(std::time::Instant::now() < end, "{what}: {}", a.run.console.text());
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            a.tick(std::time::Instant::now());
+            a.after_event();
+        }
+    };
+    wait(&mut a, "start", &|a| a.run.phase == myde::run::Phase::Running);
+    key(&mut a, KeyCode::Insert, M::SHIFT);
+    wait(&mut a, "pasted input", &|a| a.run.console.text().contains("doppelt 42"));
+}
+
+#[test]
+fn goto_from_a_focused_tool_window_focuses_the_editor() {
+    let (_, mut a) = side_app("gotofocus", &["main.c", "other.c"]);
+    alt(&mut a, '6');
+    assert!(a.problems.as_ref().is_some_and(|p| p.focused));
+    key(&mut a, KeyCode::Char('N'), M::CONTROL | M::SHIFT);
+    for c in "other".chars() {
+        key(&mut a, KeyCode::Char(c), M::NONE);
+    }
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(active_name(&a), "other.c");
+    assert!(!a.problems.as_ref().is_some_and(|p| p.focused), "the opened file gets the keys");
+    key(&mut a, KeyCode::Char('x'), M::NONE);
+    assert!(text(&a, a.active).starts_with('x'));
+}
+
+#[test]
+fn click_on_the_gutter_returns_the_focus_to_the_editor() {
+    let (_, mut a) = side_app("gutterclick", &["main.c"]);
+    alt(&mut a, '1');
+    assert!(a.tree_focused());
+    screen(&mut a, 120, 20);
+    let code = a.pane_bodies().0;
+    click(&mut a, code.x, code.y);
+    assert!(!a.tree_focused(), "a click on the line numbers");
+}
+
+#[test]
+fn low_terminal_keeps_a_build_error_visible() {
+    if std::process::Command::new("gcc").arg("--version").output().is_err() {
+        return;
+    }
+    let (d, _) = side_app_with("lowbuild", &[], "[build]\ncflags = [\"-Wall\"]\n");
+    fs::write(d.join("compile_flags.txt"), "-Wall\n").unwrap();
+    fs::write(d.join("main.c"), "int main(void) { return x; }\n").unwrap();
+    let mut a = App::new(Options {
+        files: vec![d.join("main.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    key(&mut a, KeyCode::F(10), M::SHIFT);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while a.run.phase != myde::run::Phase::Idle || !a.status().is_some_and(|s| s.contains("Bauen")) {
+        assert!(std::time::Instant::now() < end, "{:?}", a.status());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        a.tick(std::time::Instant::now());
+        a.after_event();
+    }
+    screen(&mut a, 120, 9);
+    assert!(a.status().is_some_and(|s| s.contains("Bauen")), "the build error stays: {:?}", a.status());
+    assert!(!a.run.focused);
+}

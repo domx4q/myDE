@@ -31,7 +31,69 @@ pub struct Keymap {
     prefixes: HashSet<KeyStroke>,
 }
 
+/// Terminals without the kitty keyboard protocol cannot send these: Ctrl+Shift+letter arrives as
+/// Ctrl+letter, and Enter, Backspace and Esc lose Ctrl and Shift (Tab loses Ctrl).
+pub fn legacy_unreachable(ks: KeyStroke) -> bool {
+    let (ctrl, shift) = (ks.mods.contains(Mods::CTRL), ks.mods.contains(Mods::SHIFT));
+    match ks.key {
+        Key::Char(_) | Key::Space => ctrl && shift,
+        Key::Enter | Key::Backspace | Key::Escape => ctrl || shift,
+        Key::Tab => ctrl,
+        _ => false,
+    }
+}
+
 impl Keymap {
+    /// For terminals without the kitty keyboard protocol (Spec 7.11): every action `used` accepts
+    /// whose shortcuts all need keys such a terminal cannot send gets Alt+Shift with the letter of
+    /// its Ctrl+Shift shortcut (never O: Esc O starts a terminal sequence), and each of `extra`
+    /// its key, unless an action `used` accepts has that key already. The new key becomes the
+    /// action's first shortcut (menus show it) and its first action. Returns what was added.
+    pub fn add_legacy_fallbacks(
+        &mut self,
+        used: &dyn Fn(&str) -> bool,
+        extra: &[(&str, KeyStroke)],
+    ) -> Vec<(String, KeyStroke)> {
+        let mut wanted: Vec<(String, KeyStroke)> = Vec::new();
+        for id in self.order.iter().filter(|id| used(id)) {
+            let sc = &self.shortcuts[id];
+            if sc.is_empty() || !sc.iter().all(|(a, _)| legacy_unreachable(*a)) {
+                continue;
+            }
+            let alt_shift = Mods::ALT.with(Mods::SHIFT);
+            if let Some(k) = sc.iter().find_map(|(a, b)| match a.key {
+                Key::Char(c)
+                    if b.is_none() && a.mods == Mods::CTRL.with(Mods::SHIFT) && c.is_ascii_lowercase() && c != 'o' =>
+                {
+                    Some(KeyStroke::new(alt_shift, a.key))
+                }
+                _ => None,
+            }) {
+                wanted.push((id.clone(), k));
+            }
+        }
+        wanted.extend(extra.iter().map(|(id, k)| (id.to_string(), *k)));
+        let mut added = Vec::new();
+        for (id, k) in wanted {
+            let taken = self.index.get(&(k, None)).is_some_and(|v| v.iter().any(|&i| used(&self.order[i])))
+                || self.prefixes.contains(&k);
+            if taken {
+                continue;
+            }
+            let i = match self.order.iter().position(|o| *o == id) {
+                Some(i) => i,
+                None => {
+                    self.order.push(id.clone());
+                    self.order.len() - 1
+                }
+            };
+            self.shortcuts.entry(id.clone()).or_default().insert(0, (k, None));
+            self.index.entry((k, None)).or_default().insert(0, i);
+            added.push((id, k));
+        }
+        added
+    }
+
     pub fn from_layers(layers: &[&str]) -> Result<Self, String> {
         let mut km = Keymap::default();
         for src in layers {
@@ -219,5 +281,50 @@ mod tests {
             Lookup::Actions(v) => assert!(v.contains(&"GotoClass".to_string())),
             _ => panic!("Ctrl+T unbound"),
         }
+    }
+
+    #[test]
+    fn legacy_terminals_lose_shift_with_ctrl_letters() {
+        assert!(legacy_unreachable(ks("control shift N")));
+        assert!(legacy_unreachable(ks("control alt shift N")));
+        assert!(legacy_unreachable(ks("shift ENTER")));
+        assert!(legacy_unreachable(ks("shift ESCAPE")));
+        assert!(legacy_unreachable(ks("control TAB")));
+        assert!(!legacy_unreachable(ks("control N")));
+        assert!(!legacy_unreachable(ks("shift TAB")));
+        assert!(!legacy_unreachable(ks("control shift UP")));
+        assert!(!legacy_unreachable(ks("shift F10")));
+    }
+
+    #[test]
+    fn legacy_fallbacks_use_alt_shift_where_free() {
+        let mut km = Keymap::builtin();
+        let used = |id: &str| !matches!(id, "UnselectPreviousOccurrence" | "VcsHistory.ShowAllAffected");
+        let added = km.add_legacy_fallbacks(&used, &[("SearchEverywhere", ks("alt shift S"))]);
+        let has = |id: &str, k: &str| added.iter().any(|(a, b)| a == id && *b == ks(k));
+        assert!(has("GotoFile", "alt shift N"), "{added:?}");
+        assert!(has("FindInPath", "alt shift F"));
+        assert!(has("Exit", "alt shift Q"));
+        assert!(has("EditorJoinLines", "alt shift J"), "an unused action's key is taken over");
+        assert!(has("GotoAction", "alt shift A"));
+        assert!(has("SearchEverywhere", "alt shift S"));
+        assert!(!added.iter().any(|(a, _)| a == "GotoSymbol"), "Alt+Shift+N belongs to GotoFile already");
+        assert!(!added.iter().any(|(a, _)| a == "SaveAll"), "reachable actions get nothing");
+        assert!(!added.iter().any(|(_, k)| *k == ks("alt shift O")), "Esc O starts a terminal sequence");
+        assert_eq!(acts(&km, "alt shift N")[0], "GotoFile");
+        assert_eq!(acts(&km, "alt shift J")[0], "EditorJoinLines", "first in line for the key");
+        assert_eq!(km.label("GotoFile").as_deref(), Some("Alt+Shift+N"), "menus show the key that works");
+        assert!(acts(&km, "control shift N").contains(&"GotoFile".into()), "the original stays");
+    }
+
+    #[test]
+    fn legacy_fallbacks_never_take_a_used_key() {
+        let mut km = Keymap::builtin();
+        let added = km.add_legacy_fallbacks(&|_| true, &[("SearchEverywhere", ks("alt shift F10"))]);
+        assert!(!added.iter().any(|(a, _)| a == "SearchEverywhere"), "Alt+Shift+F10 keeps running");
+        for (id, k) in &added {
+            assert_eq!(km.lookup(None, *k), Lookup::Actions(vec![id.clone()]), "{id}: key was free");
+        }
+        assert!(!added.iter().any(|(a, _)| a == "EditorJoinLines"), "Alt+Shift+J is used when every action counts");
     }
 }

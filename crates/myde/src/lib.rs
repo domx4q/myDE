@@ -14,6 +14,7 @@ pub mod fileops;
 pub mod findpath;
 pub mod format;
 pub mod goto;
+pub mod legacy;
 pub mod lsp;
 pub mod media;
 pub mod notes;

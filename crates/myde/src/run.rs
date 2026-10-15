@@ -575,6 +575,10 @@ impl App {
                     let text = self.clipboard.get().0;
                     self.run.console.paste(&text);
                 }
+                KeyCode::Insert if k.modifiers == KeyModifiers::SHIFT => {
+                    let text = self.clipboard.get().0;
+                    self.run.console.paste(&text);
+                }
                 KeyCode::Char('c' | 'C') if ctrl_shift => {}
                 _ => {
                     let app_cursor = self.run.console.screen().application_cursor();

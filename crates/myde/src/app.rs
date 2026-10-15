@@ -84,6 +84,8 @@ pub struct App {
     pub last_query: Query,
     pub last_path_query: Query,
     pub hint: Option<String>,
+    /// The terminal has no kitty keyboard protocol: fallback keys are bound (Spec 7.11).
+    pub legacy_keys: bool,
     pub crash_log: PathBuf,
     /// Project root (Spec 4.1): search and file lists start here.
     pub root: PathBuf,
@@ -186,6 +188,7 @@ impl App {
             last_query: Query::default(),
             last_path_query: Query::default(),
             hint: None,
+            legacy_keys: false,
             crash_log: opts.state_dir.join("crash.log"),
             mru: Vec::new(),
             pending: None,
