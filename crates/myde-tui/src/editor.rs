@@ -2,6 +2,7 @@
 
 use crate::theme::Theme;
 use crate::view::{ViewState, wrap_rows, wrap_starts};
+use myde_core::diff::Mark;
 use myde_core::lexer::{Highlighter, Sem, Tok};
 use myde_core::text::{char_cols, last_line, line_end, line_start, visual_col};
 use myde_core::{Document, Rope, Settings};
@@ -9,6 +10,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 
+#[derive(Default)]
 pub struct Deco<'a> {
     pub matches: &'a [(usize, usize)],
     pub current: Option<usize>,
@@ -21,10 +23,22 @@ pub struct Deco<'a> {
     pub marks: &'a [usize],
     /// Line where the debugger stopped (`▶`, own background).
     pub exec: Option<usize>,
+    /// Git change signs per line (sorted), in the gutter's last column (Spec 11.5).
+    pub changes: &'a [(usize, Mark)],
+    /// Annotate: text per line left of the line numbers (empty: no column).
+    pub blame: &'a [String],
 }
 
 pub fn gutter_width(rope: &Rope) -> u16 {
     (rope.len_lines().to_string().len() + 2) as u16
+}
+
+/// Width of the annotation column (0 without annotations).
+pub fn blame_width(blame: &[String]) -> u16 {
+    match blame.iter().map(|b| b.chars().count()).max() {
+        None => 0,
+        Some(w) => (w.clamp(1, 22) + 1) as u16,
+    }
 }
 
 fn cell_bg(pos: usize, doc: &Document, deco: &Deco, theme: &Theme, line_bg: Color) -> Color {
@@ -54,7 +68,8 @@ pub fn render_editor(
     st: &Settings,
 ) -> Option<(u16, u16)> {
     let rope = doc.rope();
-    let gw = gutter_width(rope).min(area.width);
+    let bw = blame_width(deco.blame).min(area.width);
+    let gw = (gutter_width(rope) + bw).min(area.width);
     let text_w = (area.width - gw) as usize;
     view.height = area.height as usize;
     // With wrap one column stays free: a caret after a full row is still on screen.
@@ -72,7 +87,7 @@ pub fn render_editor(
     }
     buf.set_style(area, Style::default().fg(theme.fg).bg(theme.bg));
     let caret_line = rope.char_to_line(primary.head);
-    let digits = gw.saturating_sub(2) as usize;
+    let digits = gw.saturating_sub(bw + 2) as usize;
     let x0 = area.x + gw;
     let mut cursor = None;
     let sem_at = |pos: usize| {
@@ -109,13 +124,31 @@ pub fn render_editor(
         let y = area.y + row as u16;
         let gutter = Style::default().fg(theme.gutter_fg).bg(theme.gutter_bg);
         let number = if sub == 0 { (line + 1).to_string() } else { String::new() };
-        buf.set_stringn(area.x, y, format!("{number:>w$} ", w = digits + 1), gw as usize, gutter);
-        if sub == 0 && gw > 0 {
+        if bw > 0 {
+            let text = deco.blame.get(line).filter(|_| sub == 0).map_or("", String::as_str);
+            buf.set_stringn(area.x, y, format!("{text:<0$}", bw as usize), bw as usize, gutter);
+        }
+        let nx = area.x + bw;
+        buf.set_stringn(nx, y, format!("{number:>w$} ", w = digits + 1), gw.saturating_sub(bw) as usize, gutter);
+        if sub == 0 && gw > bw {
             if deco.exec == Some(line) {
-                buf.set_stringn(area.x, y, "▶", 1, gutter.fg(theme.function));
+                buf.set_stringn(nx, y, "▶", 1, gutter.fg(theme.function));
             } else if deco.marks.binary_search(&line).is_ok() {
-                buf.set_stringn(area.x, y, "●", 1, gutter.fg(theme.error));
+                buf.set_stringn(nx, y, "●", 1, gutter.fg(theme.error));
             }
+        }
+        // A change sign marks every row of a changed line; a removal only the line's last row.
+        let i = deco.changes.partition_point(|c| c.0 < line);
+        let sign = deco.changes.get(i).filter(|c| c.0 == line).map(|c| c.1);
+        let sign = match sign {
+            Some(Mark::Added) => Some(("▍", theme.vcs_added)),
+            Some(Mark::Modified) => Some(("▍", theme.vcs_modified)),
+            Some(Mark::DeletedBelow) if last => Some(("▁", theme.vcs_deleted)),
+            Some(Mark::DeletedAbove) if sub == 0 => Some(("▔", theme.vcs_deleted)),
+            _ => None,
+        };
+        if let (Some((s, c)), true) = (sign, gw > bw + 1) {
+            buf.set_stringn(area.x + gw - 1, y, s, 1, gutter.fg(c));
         }
         let (ls, le) = (line_start(rope, line), line_end(rope, line));
         let line_bg = if deco.exec == Some(line) {
@@ -228,7 +261,16 @@ mod tests {
         let mut buf = Buffer::empty(Rect::new(0, 0, w, h));
         let mut view = ViewState::default();
         let mut hl = Highlighter::new(d.lang);
-        let deco = Deco { matches: &[], current: None, brace: None, diags: &[], sem: &[], marks: &[], exec: None };
+        let deco = Deco {
+            matches: &[],
+            current: None,
+            brace: None,
+            diags: &[],
+            sem: &[],
+            marks: &[],
+            exec: None,
+            ..Default::default()
+        };
         let cur = render_editor(
             &mut buf,
             Rect::new(0, 0, w, h),
@@ -248,8 +290,16 @@ mod tests {
         let mut buf = Buffer::empty(Rect::new(0, 0, 12, 3));
         let mut view = ViewState::default();
         let mut hl = Highlighter::new(d.lang);
-        let deco =
-            Deco { matches: &[], current: None, brace: None, diags: &[], sem: &[], marks: &[1, 2], exec: Some(2) };
+        let deco = Deco {
+            matches: &[],
+            current: None,
+            brace: None,
+            diags: &[],
+            sem: &[],
+            marks: &[1, 2],
+            exec: Some(2),
+            ..Default::default()
+        };
         let t = Theme::darcula();
         let area = buf.area;
         render_editor(&mut buf, area, &d, &mut view, &mut hl, &deco, &t, &Settings::default());
@@ -258,6 +308,33 @@ mod tests {
         assert_eq!(head, vec![" 1 ", "●2 ", "▶3 "]);
         assert_eq!(buf[(5, 2)].bg, t.exec_line);
         assert_ne!(buf[(5, 1)].bg, t.exec_line);
+    }
+
+    #[test]
+    fn git_signs_in_the_last_gutter_column_and_annotations_left() {
+        let d = doc("|a\nb\nc\nd");
+        let area = Rect::new(0, 0, 20, 4);
+        let mut buf = Buffer::empty(area);
+        let mut view = ViewState::default();
+        let mut hl = Highlighter::new(d.lang);
+        let changes = [(0, Mark::Added), (1, Mark::Modified), (2, Mark::DeletedBelow)];
+        let blame = vec!["2025-10-15 Ann".to_string(), String::new()];
+        let deco = Deco { changes: &changes, blame: &blame, marks: &[1], ..Default::default() };
+        let t = Theme::darcula();
+        let cur = render_editor(&mut buf, area, &d, &mut view, &mut hl, &deco, &t, &Settings::default());
+        let l = buffer_lines(&buf);
+        assert_eq!(l[0], "2025-10-15 Ann  1▍a ");
+        assert_eq!(l[1], "               ●2▍b ");
+        assert_eq!(l[2], "                3▁c ");
+        assert_eq!(l[3], "                4 d ");
+        assert_eq!(buf[(17, 0)].fg, t.vcs_added);
+        assert_eq!(buf[(17, 1)].fg, t.vcs_modified);
+        assert_eq!(cur, Some((18, 0)), "the text starts after the wider gutter");
+        let top = [(0, Mark::DeletedAbove)];
+        let mut buf = Buffer::empty(area);
+        let deco = Deco { changes: &top, ..Default::default() };
+        render_editor(&mut buf, area, &d, &mut view, &mut hl, &deco, &t, &Settings::default());
+        assert_eq!(buffer_lines(&buf)[0].chars().take(4).collect::<String>(), " 1▔a");
     }
 
     #[test]
@@ -272,7 +349,16 @@ mod tests {
         let mut buf = Buffer::empty(Rect::new(0, 0, w, h));
         let mut view = ViewState { wrap, ..Default::default() };
         let mut hl = Highlighter::new(d.lang);
-        let deco = Deco { matches: &[], current: None, brace: None, diags: &[], sem: &[], marks: &[], exec: None };
+        let deco = Deco {
+            matches: &[],
+            current: None,
+            brace: None,
+            diags: &[],
+            sem: &[],
+            marks: &[],
+            exec: None,
+            ..Default::default()
+        };
         let st = Settings::default();
         let area = buf.area;
         let cur = render_editor(&mut buf, area, &d, &mut view, &mut hl, &deco, &Theme::darcula(), &st);
@@ -342,6 +428,7 @@ mod tests {
             sem: &[],
             marks: &[],
             exec: None,
+            ..Default::default()
         };
         render_editor(
             &mut buf,
@@ -367,7 +454,16 @@ mod tests {
         let mut view = ViewState::default();
         let mut hl = Highlighter::new(d.lang);
         let sem = [(4, 7, Sem::GlobalVar), (13, 16, Sem::Field)];
-        let deco = Deco { matches: &[], current: None, brace: None, diags: &[], sem: &sem, marks: &[], exec: None };
+        let deco = Deco {
+            matches: &[],
+            current: None,
+            brace: None,
+            diags: &[],
+            sem: &sem,
+            marks: &[],
+            exec: None,
+            ..Default::default()
+        };
         render_editor(
             &mut buf,
             Rect::new(0, 0, 20, 1),

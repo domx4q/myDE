@@ -27,6 +27,11 @@ pub mod fileops;
 pub mod findpath;
 #[cfg(feature = "format")]
 pub mod format;
+#[cfg(feature = "git")]
+pub mod git;
+#[cfg(not(feature = "git"))]
+#[path = "git_off.rs"]
+pub mod git;
 pub mod goto;
 pub mod legacy;
 #[cfg(feature = "lsp")]
