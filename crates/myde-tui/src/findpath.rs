@@ -108,14 +108,15 @@ pub fn render_find_path(buf: &mut Buffer, area: Rect, v: &FindPathView, theme: &
             shapes::record(Shape::Field { area, color: focus(theme, focused) });
         }
         let bold = style.add_modifier(Modifier::BOLD);
+        let (shown, _, at) = f.view(field_w as usize);
         buf.set_stringn(
             inner.x + 3,
             y,
-            &f.text,
+            &shown,
             field_w as usize,
             if f.selected { bold.add_modifier(Modifier::REVERSED) } else { bold },
         );
-        (inner.x + 3 + (f.cursor as u16).min(field_w.saturating_sub(1)), y)
+        (inner.x + 3 + (at as u16).min(field_w.saturating_sub(1)), y)
     };
     let mut cursor = put_field(buf, inner.y, " › ", v.query, !v.focus_replace || v.replace.is_none());
     if let Some(r) = v.replace {

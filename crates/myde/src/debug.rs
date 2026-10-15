@@ -22,8 +22,13 @@ use std::time::{Duration, Instant};
 
 /// gdb understands DAP from this version on.
 pub const GDB_DAP: u32 = 14;
-/// A request without an answer for this long ends the session.
+/// A request without an answer for this long ends the session; a `variables` request is only
+/// given up (gdb may just be slow with a big value).
 const ANSWER_LIMIT: Duration = Duration::from_secs(10);
+/// While gdb still works on a given-up `variables` request, other requests wait this long.
+const BUSY_LIMIT: Duration = Duration::from_secs(60);
+/// Array elements loaded at a time.
+const PAGE: usize = 100;
 /// After `disconnect`, gdb gets this long before it is killed.
 const END_LIMIT: Duration = Duration::from_secs(1);
 /// Running this long after a step or `continue`: the console comes to the front (input awaited).
@@ -87,6 +92,10 @@ pub struct Var {
     pub reference: i64,
     pub expanded: bool,
     pub loaded: bool,
+    /// DAP `indexedVariables`: array elements, loaded a page at a time.
+    pub indexed: usize,
+    /// A "… weitere N" row: opening it loads the elements of `reference` from this index on.
+    pub more_from: Option<usize>,
 }
 
 /// Requests whose answer belongs to one stop carry its number: an answer that arrives after the
@@ -97,7 +106,10 @@ enum Pending {
     Setup,
     StackTrace(u64),
     Scopes(u64),
-    Variables(u64, i64),
+    /// Stop, reference, first element (0 unless a page further down).
+    Variables(u64, i64, usize),
+    /// A `variables` request given up after `ANSWER_LIMIT`: its answer is dropped.
+    Late,
     Evaluate(String),
     Resume,
     Disconnect,
@@ -328,7 +340,7 @@ impl App {
             let cc = if lang.is_some_and(|l| l.id == "cpp") { &b.cxx } else { &b.cc };
             let (argv, out) =
                 build::auto_command(cc, &debug_cflags(&b.cflags), &b.ldflags, &target.sources, &self.root);
-            target.steps = vec![crate::run::Step { argv, cwd: self.root.clone() }];
+            target.steps = vec![crate::run::Step { argv: crate::run::with_byte_columns(argv), cwd: self.root.clone() }];
             target.program = Some(out);
         }
         self.run.debug_after = true;
@@ -382,7 +394,7 @@ impl App {
         self.debug.focused = true;
         self.debug.view = View::Console;
         let args = json!({"adapterID": "gdb", "clientID": "myde", "linesStartAt1": true, "columnsStartAt1": true,
-            "pathFormat": "path", "supportsRunInTerminalRequest": false});
+            "pathFormat": "path", "supportsRunInTerminalRequest": false, "supportsVariablePaging": true});
         self.debug_request("initialize", args, Pending::Initialize);
     }
 
@@ -409,7 +421,21 @@ impl App {
         if s.ending_since.is_some_and(|t| now.saturating_duration_since(t) >= END_LIMIT) {
             return self.end_session(None);
         }
-        if s.pending.values().any(|(_, t)| now.saturating_duration_since(*t) >= ANSWER_LIMIT) {
+        let late: Vec<i64> = s
+            .pending
+            .iter()
+            .filter(|(_, (p, t))| {
+                matches!(p, Pending::Variables(..)) && now.saturating_duration_since(*t) >= ANSWER_LIMIT
+            })
+            .map(|(seq, _)| *seq)
+            .collect();
+        for seq in late {
+            self.give_up_variables(seq, now);
+        }
+        let Some(s) = &self.debug.session else { return };
+        let busy = s.pending.values().any(|(p, _)| matches!(p, Pending::Late));
+        let limit = if busy { BUSY_LIMIT } else { ANSWER_LIMIT };
+        if s.pending.values().any(|(p, t)| !matches!(p, Pending::Late) && now.saturating_duration_since(*t) >= limit) {
             self.set_error("gdb antwortet nicht – Debugger beendet");
             return self.end_session(None);
         }
@@ -425,6 +451,30 @@ impl App {
             self.debug.focused = true;
             self.debug.view = View::Console;
         }
+    }
+
+    /// A slow `variables` answer must not end the session: the row closes again (Right retries)
+    /// and the answer, when it comes, is dropped.
+    fn give_up_variables(&mut self, seq: i64, now: Instant) {
+        let Some(s) = &mut self.debug.session else { return };
+        let Some((Pending::Variables(stop, reference, start), _)) = s.pending.insert(seq, (Pending::Late, now)) else {
+            return;
+        };
+        if stop == self.stop_no() && self.debug.phase == Phase::Stopped {
+            if let Some(at) = self.var_waiting(reference, start) {
+                self.debug.vars[at].expanded = false;
+            }
+            self.set_error("gdb antwortet zu langsam – Variablen nicht geladen");
+        }
+    }
+
+    /// The row whose children (from element `start` on) were asked for.
+    fn var_waiting(&self, reference: i64, start: usize) -> Option<usize> {
+        self.debug.vars.iter().position(|v| {
+            v.reference == reference
+                && !v.loaded
+                && if start == 0 { v.more_from.is_none() } else { v.more_from == Some(start) }
+        })
     }
 
     fn debug_message(&mut self, m: DapMsg) {
@@ -451,7 +501,7 @@ impl App {
     }
 
     fn debug_response(&mut self, what: Pending, command: &str, success: bool, message: &str, body: &Value) {
-        if let Pending::StackTrace(n) | Pending::Scopes(n) | Pending::Variables(n, _) = what
+        if let Pending::StackTrace(n) | Pending::Scopes(n) | Pending::Variables(n, ..) = what
             && (n != self.stop_no() || self.debug.phase != Phase::Stopped)
         {
             return;
@@ -498,34 +548,59 @@ impl App {
                         reference,
                         expanded: true,
                         loaded: false,
+                        indexed: 0,
+                        more_from: None,
                     });
                     if reference > 0 {
-                        let stop = self.stop_no();
-                        self.debug_request(
-                            "variables",
-                            json!({"variablesReference": reference}),
-                            Pending::Variables(stop, reference),
-                        );
+                        self.request_vars(reference, 0, 0);
                     }
                 }
             }
-            Pending::Variables(_, reference) if success => {
-                let Some(at) = self.debug.vars.iter().position(|v| v.reference == reference && !v.loaded) else {
-                    return;
-                };
-                let depth = self.debug.vars[at].depth + 1;
-                self.debug.vars[at].loaded = true;
+            Pending::Variables(_, reference, start) if success => {
+                let Some(at) = self.var_waiting(reference, start) else { return };
                 let list = body.get("variables").and_then(Value::as_array).cloned().unwrap_or_default();
-                let children: Vec<Var> = list
+                let (depth, indexed, range) = if start == 0 {
+                    let v = &mut self.debug.vars[at];
+                    v.loaded = true;
+                    (v.depth + 1, v.indexed, at + 1..at + 1)
+                } else {
+                    // The "more" row makes way for the page (and a new one after it).
+                    let v = &self.debug.vars[at];
+                    (v.depth, v.indexed, at..at + 1)
+                };
+                let mut children: Vec<Var> = list
                     .iter()
                     .map(|v| {
                         let reference = v.get("variablesReference").and_then(Value::as_i64).unwrap_or(0);
                         let value = body_str(v, "value");
                         let value = if value.is_empty() && reference > 0 { "{…}".into() } else { value };
-                        Var { depth, name: body_str(v, "name"), value, reference, expanded: false, loaded: false }
+                        let indexed = v.get("indexedVariables").and_then(Value::as_u64).unwrap_or(0) as usize;
+                        Var {
+                            depth,
+                            name: body_str(v, "name"),
+                            value,
+                            reference,
+                            expanded: false,
+                            loaded: false,
+                            indexed,
+                            more_from: None,
+                        }
                     })
                     .collect();
-                self.debug.vars.splice(at + 1..at + 1, children);
+                let next = start + children.len();
+                if indexed > PAGE && !children.is_empty() && next < indexed {
+                    children.push(Var {
+                        depth,
+                        name: format!("… weitere {}", indexed - next),
+                        value: String::new(),
+                        reference,
+                        expanded: false,
+                        loaded: false,
+                        indexed,
+                        more_from: Some(next),
+                    });
+                }
+                self.debug.vars.splice(range, children);
             }
             Pending::Evaluate(expr) => {
                 if success {
@@ -550,6 +625,7 @@ impl App {
                 self.debug_request("stackTrace", json!({"threadId": thread, "levels": 50}), Pending::StackTrace(stop));
             }
             Pending::Disconnect => self.end_session(None),
+            Pending::Late => {}
             _ if !success && !message.is_empty() => self.set_error(format!("gdb: {command}: {message}")),
             _ => {}
         }
@@ -761,6 +837,17 @@ impl App {
         self.debug.focused = focus_window;
     }
 
+    /// Children of `reference`; of an array with `indexed` elements one page from `start` on.
+    fn request_vars(&mut self, reference: i64, start: usize, indexed: usize) {
+        let stop = self.stop_no();
+        let args = if indexed > PAGE {
+            json!({"variablesReference": reference, "filter": "indexed", "start": start, "count": PAGE})
+        } else {
+            json!({"variablesReference": reference})
+        };
+        self.debug_request("variables", args, Pending::Variables(stop, reference, start));
+    }
+
     /// Expands (`true`) or collapses the selected variable.
     fn expand_var(&mut self, open: bool) {
         let at = self.debug.var;
@@ -769,16 +856,11 @@ impl App {
             if v.reference == 0 || v.expanded {
                 return;
             }
-            let reference = v.reference;
-            let loaded = v.loaded;
-            let stop = self.stop_no();
+            let (reference, loaded, indexed) = (v.reference, v.loaded, v.indexed);
+            let start = v.more_from.unwrap_or(0);
             self.debug.vars[at].expanded = true;
             if !loaded {
-                self.debug_request(
-                    "variables",
-                    json!({"variablesReference": reference}),
-                    Pending::Variables(stop, reference),
-                );
+                self.request_vars(reference, start, indexed);
             }
             return;
         }
@@ -969,12 +1051,26 @@ impl App {
 
 /// gdb is there and new enough for DAP; otherwise the message for the status bar.
 pub fn gdb_check() -> Result<u32, String> {
-    let out = std::process::Command::new("gdb")
+    use std::io::Read;
+    use std::process::Stdio;
+    let mut child = std::process::Command::new("gdb")
         .arg("--version")
-        .stdin(std::process::Stdio::null())
-        .output()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
         .map_err(|_| "gdb fehlt – Debuggen braucht gdb ≥ 14 (apt: gdb)".to_string())?;
-    let text = String::from_utf8_lossy(&out.stdout);
+    // Read aside and give up after a few seconds: this runs on the UI thread.
+    let mut stdout = child.stdout.take().ok_or("gdb: keine Ausgabe")?;
+    let reader = std::thread::spawn(move || {
+        let mut s = String::new();
+        let _ = stdout.read_to_string(&mut s);
+        s
+    });
+    if !crate::clipboard::wait_with_timeout(&mut child, std::time::Duration::from_secs(5)) {
+        return Err("gdb antwortet nicht auf --version".into());
+    }
+    let text = reader.join().unwrap_or_default();
     match gdb_major(&text) {
         Some(v) if v >= GDB_DAP => Ok(v),
         Some(v) => Err(format!("gdb {v} kann kein DAP – Debuggen braucht gdb ≥ {GDB_DAP}")),

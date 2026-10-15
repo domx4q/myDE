@@ -104,6 +104,8 @@ pub struct App {
     pub(crate) history: LocalHistory,
     pub(crate) quit: bool,
     pub(crate) quit_armed: bool,
+    /// File whose tab closes on the next close request although saving failed (its journal keeps the text).
+    pub(crate) close_armed: Option<PathBuf>,
     pub(crate) last_sync: Instant,
     pub(crate) last_stamp_check: Instant,
     pub(crate) layout: Layout,
@@ -203,8 +205,7 @@ impl App {
         let use_templates = crate::features::on(crate::features::Feature::Templates, &config);
         let (templates, tpl_err) =
             if use_templates { Templates::load(&opts.config_dir) } else { (Templates::default(), None) };
-        let files: Vec<PathBuf> =
-            opts.files.iter().map(|f| std::path::absolute(f).unwrap_or_else(|_| f.clone())).collect();
+        let files: Vec<PathBuf> = opts.files.iter().map(|f| myde_core::paths::clean(f)).collect();
         let root = match files.first() {
             Some(f) => project_root(f),
             None => std::env::current_dir().unwrap_or_default(),
@@ -273,6 +274,7 @@ impl App {
             forward: Vec::new(),
             quit: false,
             quit_armed: false,
+            close_armed: None,
             last_sync: now,
             last_stamp_check: now,
             layout: Layout::default(),
@@ -310,6 +312,8 @@ impl App {
     // ---- documents ----
 
     pub fn open(&mut self, path: &Path) {
+        let path = myde_core::paths::clean(path);
+        let path = path.as_path();
         if let Some(i) = self.docs.iter().position(|d| d.doc.path == path) {
             self.activate(i);
             return;
@@ -324,9 +328,16 @@ impl App {
         }
         match fileio::load(path) {
             Ok(l) => {
+                let mixed = l.mixed_endings;
                 let doc = Document::from_loaded(path.to_path_buf(), l);
                 if let Some(r) = &doc.read_only {
                     self.set_status(format!("{}: {r}", path.display()));
+                } else if mixed {
+                    let le = doc.line_ending.label();
+                    self.set_status(format!(
+                        "{}: gemischte Zeilenenden – Speichern schreibt alle als {le}",
+                        path.display()
+                    ));
                 }
                 self.docs.push(DocView::new(doc));
                 self.restore_breakpoints(self.docs.len() - 1);
@@ -339,6 +350,8 @@ impl App {
 
     /// Loads `path` as a tab without switching to it (Replace in Path); returns its index.
     pub fn open_background(&mut self, path: &Path) -> Option<usize> {
+        let path = myde_core::paths::clean(path);
+        let path = path.as_path();
         if let Some(i) = self.docs.iter().position(|d| d.doc.path == path) {
             return Some(i);
         }
@@ -385,13 +398,33 @@ impl App {
 
     pub fn close_active(&mut self) {
         self.finish_inplace_renames();
-        if self.docs.is_empty() || !self.save_doc(self.active) {
+        if self.docs.is_empty() {
             return;
         }
+        let saved = self.save_doc(self.active);
+        if !saved {
+            // A save that keeps failing (folder gone, disk full) must not pin the tab forever: the
+            // second close request closes it, the journal keeps the text for recovery at the next start.
+            let dv = &self.docs[self.active];
+            if dv.journal.is_none() {
+                return;
+            }
+            if self.close_armed.as_ref() != Some(&dv.doc.path) {
+                self.close_armed = Some(dv.doc.path.clone());
+                let msg = self.status.take().map_or_else(|| "Nicht gespeichert".to_string(), |s| s.0);
+                self.set_error(format!(
+                    "{msg} – nochmals schließen: trotzdem schließen (Änderungen bleiben im Journal)"
+                ));
+                return;
+            }
+        }
+        self.close_armed = None;
         let dv = self.docs.remove(self.active);
         self.remember_breakpoints(&dv);
         self.mru.retain(|p| *p != dv.doc.path);
-        if let Some(j) = dv.journal {
+        if let Some(j) = dv.journal
+            && saved
+        {
             let _ = j.discard();
         }
         self.overlay = Overlay::None;
@@ -465,7 +498,15 @@ impl App {
         }
         let content = dv.doc.contents();
         let path = dv.doc.path.clone();
-        match fileio::save_atomic(&path, content.as_bytes()) {
+        let mut note = None;
+        let bytes = dv.doc.encoding.encode(&content).unwrap_or_else(|| {
+            // A char Latin-1 cannot hold (e.g. €): UTF-8 keeps every char, and says so.
+            dv.doc.encoding = fileio::Encoding::Utf8;
+            note =
+                Some(format!("{} enthält Zeichen außerhalb von ISO-8859-1 – jetzt als UTF-8 gespeichert", dv.title()));
+            content.clone().into_bytes()
+        });
+        match fileio::save_atomic(&path, &bytes) {
             Ok(stamp) => {
                 dv.doc.mark_saved(stamp);
                 if let Some(j) = dv.journal.take() {
@@ -476,6 +517,9 @@ impl App {
                 }
                 if let Err(e) = self.history.snapshot(&path, &content, now_ms()) {
                     self.set_error(format!("Local History: {e}"));
+                }
+                if let Some(n) = note {
+                    self.set_error(n);
                 }
                 self.git_saved();
                 true
@@ -645,6 +689,12 @@ impl App {
     /// Replaces the buffer with the disk version; unsaved edits go to Local History first.
     pub fn reload(&mut self, i: usize) {
         let Some(dv) = self.docs.get_mut(i) else { return };
+        if dv.doc.is_dirty() && !dv.doc.path.exists() {
+            // Deleted on disk: "reloading" would empty the buffer, the only copy left.
+            let msg = format!("{} wurde gelöscht – Ctrl+S und K legt sie mit diesem Text neu an", dv.title());
+            self.set_error(msg);
+            return;
+        }
         if dv.doc.is_dirty() {
             let _ = self.history.snapshot(&dv.doc.path, &dv.doc.contents(), now_ms());
         }
@@ -655,6 +705,7 @@ impl App {
                 dv.doc.read_only = None;
                 let _ = dv.doc.replace_all(&l.text);
                 dv.doc.line_ending = l.line_ending;
+                dv.doc.encoding = l.encoding;
                 dv.doc.read_only = l.read_only;
                 if dv.note == Some(crate::notes::NoteLock::Locked) {
                     dv.doc.read_only = Some(crate::notes::NOTE_RO.to_string());
@@ -799,7 +850,7 @@ impl App {
         self.save_doc(i);
         match self.history.list(&path) {
             Ok(entries) if !entries.is_empty() => {
-                let mut st = HistoryState { doc: i, entries, selected: 0, snapshot: String::new(), diff: Vec::new() };
+                let mut st = HistoryState { doc: i, entries, selected: 0, snapshot: None, diff: Vec::new() };
                 self.load_history_entry(&mut st);
                 self.overlay = Overlay::History(st);
             }
@@ -810,7 +861,8 @@ impl App {
 
     pub(crate) fn load_history_entry(&self, st: &mut HistoryState) {
         let Some(dv) = self.docs.get(st.doc) else { return };
-        st.snapshot = self.history.load(&dv.doc.path, st.entries[st.selected]).unwrap_or_default();
-        st.diff = diff_lines(&dv.doc.rope().to_string(), &st.snapshot);
+        // Snapshots hold the file as saved; the buffer has LF only (CRLF is added again on save).
+        st.snapshot = self.history.load(&dv.doc.path, st.entries[st.selected]).ok().map(|s| s.replace("\r\n", "\n"));
+        st.diff = st.snapshot.as_deref().map(|s| diff_lines(&dv.doc.rope().to_string(), s)).unwrap_or_default();
     }
 }

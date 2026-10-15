@@ -58,6 +58,10 @@ impl App {
                 self.handle_key(self.legacy_key(with_caps_lock(k)))
             }
             Event::Mouse(m) => self.handle_mouse(m),
+            // GNOME Terminal and xterm send pasted line breaks as CR.
+            Event::Paste(text) if text.contains('\r') => {
+                self.handle_event(Event::Paste(text.replace("\r\n", "\n").replace('\r', "\n")))
+            }
             Event::Paste(text) if self.vim_cmdline().is_some() => {
                 self.vim_paste(&text);
             }
@@ -91,9 +95,7 @@ impl App {
                 #[cfg(feature = "git")]
                 Overlay::Commit(_) => self.commit_paste(&text),
                 Overlay::FileOp(ref mut st) => {
-                    for c in text.lines().next().unwrap_or("").chars() {
-                        st.field.apply(myde_tui::field::FieldKey::Char(c));
-                    }
+                    st.field.paste(&text);
                 }
                 // Modal dialogs ignore pasted text so it never lands in a hidden buffer.
                 _ => {}
@@ -425,7 +427,7 @@ impl App {
                 dv.expand_stack.clear();
             }
             MouseEventKind::Drag(MouseButton::Left) if self.reading_active() => {
-                let row = y.clamp(ed.y, ed.bottom().saturating_sub(1)).saturating_sub(ed.y);
+                let row = y.min(ed.bottom().saturating_sub(1)).max(ed.y).saturating_sub(ed.y);
                 self.reading_drag(row as usize);
             }
             MouseEventKind::Drag(MouseButton::Left) => {
@@ -434,7 +436,7 @@ impl App {
                 let i = self.active;
                 let Some(dv) = self.docs.get_mut(i) else { return };
                 let cx = x.saturating_sub(text_x) as usize;
-                let cy = y.clamp(ed.y, ed.bottom().saturating_sub(1)).saturating_sub(ed.y) as usize;
+                let cy = y.min(ed.bottom().saturating_sub(1)).max(ed.y).saturating_sub(ed.y) as usize;
                 let pos = dv.view.pos_at(dv.doc.rope(), cx, cy, tab);
                 dv.doc.set_sels(Selections::single(Selection::new(anchor, pos)));
                 dv.view.follow = true;

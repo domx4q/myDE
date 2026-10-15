@@ -30,6 +30,8 @@ const KILL_AFTER: Duration = Duration::from_millis(500);
 /// as ended this long after it was reaped (for a Run program: after its keeper, which waits for
 /// the group).
 const LINGER: Duration = Duration::from_millis(300);
+/// Drop gives a shell this long after SIGHUP to hang up its jobs, then SIGKILL follows.
+const HANGUP_GRACE: Duration = Duration::from_millis(200);
 
 pub struct Spec<'a> {
     pub argv: &'a [String],
@@ -98,7 +100,7 @@ fn open_pty(rows: u16, cols: u16) -> io::Result<(File, File, PathBuf)> {
 }
 
 fn set_size(master: &File, rows: u16, cols: u16) {
-    let ws = libc::winsize { ws_row: rows.max(1), ws_col: cols.max(1), ws_xpixel: 0, ws_ypixel: 0 };
+    let ws = libc::winsize { ws_row: rows.max(2), ws_col: cols.max(2), ws_xpixel: 0, ws_ypixel: 0 };
     // SAFETY: TIOCSWINSZ only reads the winsize behind the pointer.
     unsafe {
         libc::ioctl(master.as_raw_fd(), libc::TIOCSWINSZ, &ws);
@@ -399,10 +401,45 @@ impl Drop for Proc {
         if self.status.is_some() && self.eof {
             return;
         }
-        signal_group(self.id(), libc::SIGKILL);
+        // A shell on a terminal hands SIGHUP on to its jobs, which have process groups of their
+        // own; SIGKILL alone would leave them running.
+        let mut groups = [self.id(), 0];
+        if let (Some(m), Some(_), None) = (&self.master, &self.child, self.status) {
+            groups[1] = foreground(m).filter(|&g| g != groups[0]).unwrap_or(0);
+            for g in groups {
+                signal_group(g, libc::SIGHUP);
+                signal_group(g, libc::SIGCONT);
+            }
+            let end = Instant::now() + HANGUP_GRACE;
+            while Instant::now() < end && running(groups[0]) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        for g in groups {
+            signal_group(g, libc::SIGKILL);
+        }
         if let Some(c) = &mut self.child {
             let _ = c.wait();
         }
+    }
+}
+
+/// Foreground process group of the terminal behind `master`.
+fn foreground(master: &File) -> Option<u32> {
+    // SAFETY: tcgetpgrp only queries the descriptor.
+    let g = unsafe { libc::tcgetpgrp(master.as_raw_fd()) };
+    u32::try_from(g).ok()
+}
+
+/// Whether child `pid` has not exited yet. Does not reap it: its id, and so its process group,
+/// cannot be reused before `wait`.
+fn running(pid: u32) -> bool {
+    // SAFETY: waitid writes only into the zeroed siginfo behind the pointer.
+    unsafe {
+        let mut info: libc::siginfo_t = std::mem::zeroed();
+        let rc =
+            libc::waitid(libc::P_PID, libc::id_t::from(pid), &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT);
+        rc == 0 && info.si_pid() == 0
     }
 }
 
@@ -526,6 +563,31 @@ mod tests {
         // SAFETY: probing with signal 0.
         while unsafe { libc::kill(pid, 0) } == 0 {
             assert!(Instant::now() < end, "sleep {pid} survived");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn drop_hangs_up_the_jobs_of_an_interactive_shell() {
+        // Jobs of `bash -i` get their own process groups; the shell forwards SIGHUP to them.
+        if Command::new("bash").arg("-c").arg("true").status().is_err() {
+            return;
+        }
+        let argv: Vec<String> = ["bash", "--norc", "--noprofile", "-i"].map(String::from).to_vec();
+        let mut p = Proc::pty(&spec(&argv), 24, 80, None).unwrap();
+        p.write(b"sleep 777 & echo \"P\"\"ID=$!.\"\n");
+        let mut out = String::new();
+        until(&mut p, &mut out, "PID=");
+        until(&mut p, &mut out, ".\r");
+        let tail = &out[out.find("PID=").unwrap() + 4..];
+        let pid: i32 = tail[..tail.find('.').unwrap()].parse().unwrap();
+        let t = Instant::now();
+        drop(p);
+        assert!(t.elapsed() < Duration::from_secs(1), "drop blocked for {:?}", t.elapsed());
+        let end = Instant::now() + Duration::from_secs(5);
+        // SAFETY: probing with signal 0.
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            assert!(Instant::now() < end, "background job {pid} survived");
             std::thread::sleep(Duration::from_millis(20));
         }
     }

@@ -6,7 +6,7 @@ use crate::docview::Diag;
 use crate::overlay::PickKind;
 use crate::overlay::{Overlay, PickState};
 use myde_core::Selections;
-use myde_core::textpos::{LspPos, from_lsp_in};
+use myde_core::textpos::{Enc, LspPos, from_lsp_in};
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use std::path::PathBuf;
 
@@ -74,6 +74,13 @@ impl App {
 
     /// Jumps to an LSP place (opening the file if needed); the old place goes on the Back stack.
     pub(crate) fn go_to_lsp_place(&mut self, path: PathBuf, pos: LspPos) {
+        // Places from a server count like that server.
+        let enc = self.lsp.enc_of(&path);
+        self.go_to_place_in(path, pos, enc);
+    }
+
+    /// Jumps to line and column `pos` (0-based) whose column counts in `enc` units.
+    pub(crate) fn go_to_place_in(&mut self, path: PathBuf, pos: LspPos, enc: Enc) {
         let here = self.current_place();
         self.open(&path);
         let Some(i) = self.docs.iter().position(|d| d.doc.path == path) else { return };
@@ -81,8 +88,7 @@ impl App {
             self.back.push(h);
             self.forward.clear();
         }
-        // Places from a server count like that server; others (compilers) count chars.
-        let p = from_lsp_in(self.docs[i].doc.rope(), pos, self.lsp.enc_of(&path));
+        let p = from_lsp_in(self.docs[i].doc.rope(), pos, enc);
         self.jump(i, p);
     }
 

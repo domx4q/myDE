@@ -66,13 +66,30 @@ pub fn expand(re: &Regex, hay: &str, replacement: &str, regex: bool) -> String {
     dst
 }
 
+/// The replacement for the match at `range`, with groups taken where the match really is: `\B`,
+/// `^` or `$` at its edges need the surrounding text.
+fn expand_at(rope: &Rope, range: (usize, usize), re: &Regex, replacement: &str, regex: bool) -> String {
+    let hay = rope.slice(range.0..range.1).to_string();
+    if regex {
+        let full = rope.to_string();
+        let (a, b) = (rope.char_to_byte(range.0), rope.char_to_byte(range.1));
+        if let Some(caps) = re.captures_at(&full, a)
+            && caps.get(0).is_some_and(|m| (m.start(), m.end()) == (a, b))
+        {
+            let mut dst = String::new();
+            caps.expand(replacement, &mut dst);
+            return dst;
+        }
+    }
+    expand(re, &hay, replacement, regex)
+}
+
 pub fn replace_one(doc: &Document, range: (usize, usize), re: &Regex, replacement: &str, regex: bool) -> Option<Edit> {
     let rope = doc.rope();
     if range.1 > rope.len_chars() || range.0 >= range.1 {
         return None;
     }
-    let hay = rope.slice(range.0..range.1).to_string();
-    let text = expand(re, &hay, replacement, regex);
+    let text = expand_at(rope, range, re, replacement, regex);
     let end = range.0 + text.chars().count();
     let tx = Transaction::new(rope, vec![Change { from: range.0, to: range.1, text }]);
     Some(Edit::new(tx, Selections::caret(end)))
@@ -163,5 +180,15 @@ mod tests {
         let mut d2 = doc("|ab ab");
         d2.apply(replace_one(&d, (3, 5), &re, "XYZ", false).unwrap()).unwrap();
         assert_eq!(crate::testutil::show(&d2), "ab XYZ|");
+    }
+
+    #[test]
+    fn replace_one_expands_in_context() {
+        // `\B` after the match only holds in the full text, not in the cut-out "o".
+        let re = Query { regex: true, ..q("o\\B") }.compile().unwrap().unwrap();
+        let d = doc("|foo bar");
+        let mut d2 = doc("|foo bar");
+        d2.apply(replace_one(&d, (1, 2), &re, "0", true).unwrap()).unwrap();
+        assert_eq!(d2.rope().to_string(), "f0o bar");
     }
 }

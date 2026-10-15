@@ -8,7 +8,7 @@ use myde_core::search::{self, Query};
 use myde_core::text::{last_line, pos_at_col, word_at};
 use myde_core::{Selection, Selections};
 use myde_keymap::Lookup;
-use myde_tui::field::{FieldKey, TextField};
+use myde_tui::field::TextField;
 use myde_tui::input;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::time::Instant;
@@ -249,12 +249,9 @@ impl App {
     /// Inserts (the first line of) `text` into the focused find/replace field.
     pub(crate) fn paste_into_find(&mut self, text: &str) {
         let Overlay::Find(fs) = &mut self.overlay else { return };
-        let line = text.lines().next().unwrap_or("");
         let in_replace = fs.focus_replace;
         let field = if in_replace { fs.replace.get_or_insert_with(TextField::default) } else { &mut fs.query };
-        for c in line.chars() {
-            field.apply(FieldKey::Char(c));
-        }
+        field.paste(text);
         if !in_replace {
             self.refresh_find(true);
         }
@@ -335,9 +332,13 @@ impl App {
                 self.overlay = Overlay::History(st);
             }
             KeyCode::Enter => {
+                let Some(snapshot) = st.snapshot else {
+                    self.set_error("Diese Version ist beschädigt und lässt sich nicht lesen");
+                    return true;
+                };
                 let Some(dv) = self.docs.get_mut(st.doc) else { return true };
                 dv.end_sessions();
-                match dv.doc.replace_all(&st.snapshot) {
+                match dv.doc.replace_all(&snapshot) {
                     Ok(()) => {
                         dv.last_edit = Some(Instant::now());
                         dv.view.follow = true;

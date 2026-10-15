@@ -30,6 +30,32 @@ impl LineEnding {
     }
 }
 
+/// How the file's bytes map to text. Not UTF-8 is read as Latin-1 (ISO-8859-1): every byte is one
+/// char, so saving writes exactly the bytes that were read (old Windows files with umlauts).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Encoding {
+    #[default]
+    Utf8,
+    Latin1,
+}
+
+impl Encoding {
+    /// The bytes to write; None when the text has a char Latin-1 cannot hold.
+    pub fn encode(&self, text: &str) -> Option<Vec<u8>> {
+        match self {
+            Encoding::Utf8 => Some(text.as_bytes().to_vec()),
+            Encoding::Latin1 => text.chars().map(|c| u8::try_from(u32::from(c)).ok()).collect(),
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Encoding::Utf8 => "UTF-8",
+            Encoding::Latin1 => "ISO-8859-1",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stamp {
     pub mtime: SystemTime,
@@ -46,6 +72,9 @@ impl Stamp {
 pub struct Loaded {
     pub text: String,
     pub line_ending: LineEnding,
+    pub encoding: Encoding,
+    /// Both CRLF and LF lines: saving writes all with `line_ending`.
+    pub mixed_endings: bool,
     pub read_only: Option<String>,
     pub stamp: Option<Stamp>,
 }
@@ -58,12 +87,23 @@ pub fn load(path: &Path) -> io::Result<Loaded> {
     let meta = match fs::metadata(path) {
         Ok(m) => m,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            return Ok(Loaded { text: String::new(), line_ending: LineEnding::Lf, read_only: None, stamp: None });
+            return Ok(Loaded {
+                text: String::new(),
+                line_ending: LineEnding::Lf,
+                encoding: Encoding::Utf8,
+                mixed_endings: false,
+                read_only: None,
+                stamp: None,
+            });
         }
         Err(e) => return Err(e),
     };
     if meta.is_dir() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "ist ein Verzeichnis"));
+    }
+    // Opening a FIFO would block until a writer appears; devices are no text either.
+    if !meta.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "keine normale Datei (Pipe oder Gerät)"));
     }
     let mut read_only = None;
     let mut bytes = Vec::new();
@@ -74,21 +114,32 @@ pub fn load(path: &Path) -> io::Result<Loaded> {
     if bytes[..bytes.len().min(8192)].contains(&0) {
         read_only.get_or_insert_with(|| "Binärdatei".to_string());
     }
+    let mut encoding = Encoding::Utf8;
     let text = match String::from_utf8(bytes) {
         Ok(s) => s,
+        // A binary file stays read-only and is shown lossy.
+        Err(e) if read_only.is_some() => String::from_utf8_lossy(e.as_bytes()).into_owned(),
         Err(e) => {
-            read_only.get_or_insert_with(|| "kein gültiges UTF-8".to_string());
-            String::from_utf8_lossy(e.as_bytes()).into_owned()
+            encoding = Encoding::Latin1;
+            e.as_bytes().iter().map(|&b| char::from(b)).collect()
         }
     };
-    if meta.permissions().readonly() {
+    if meta.permissions().readonly() || !writable(path) {
         read_only.get_or_insert_with(|| "Datei ist schreibgeschützt".to_string());
     }
     let crlf = text.matches("\r\n").count();
     let lf = text.matches('\n').count() - crlf;
     let line_ending = if crlf > lf { LineEnding::CrLf } else { LineEnding::Lf };
     let text = if crlf > 0 { text.replace("\r\n", "\n") } else { text };
-    Ok(Loaded { text, line_ending, read_only, stamp: Some(Stamp::of(&meta)) })
+    let mixed_endings = crlf > 0 && lf > 0;
+    Ok(Loaded { text, line_ending, encoding, mixed_endings, read_only, stamp: Some(Stamp::of(&meta)) })
+}
+
+/// Whether this user may write the file: the mode bits alone say nothing about the owner
+/// (e.g. /usr/include/stdio.h is 644 but belongs to root).
+fn writable(path: &Path) -> bool {
+    let Ok(c) = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()) else { return false };
+    unsafe { libc::access(c.as_ptr(), libc::W_OK) == 0 }
 }
 
 /// Writes via temp file + fsync + rename. Falls back to in-place write only
@@ -168,14 +219,43 @@ mod tests {
     }
 
     #[test]
-    fn binary_and_invalid_utf8_read_only() {
+    fn file_owned_by_someone_else_is_read_only() {
+        // 644 and owned by root: the mode has a write bit, but not for us.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let l = load(Path::new("/etc/passwd")).unwrap();
+        assert!(l.read_only.is_some());
+    }
+
+    #[test]
+    fn fifo_is_refused_without_blocking() {
+        let p = tmp("fifo").join("pipe");
+        let c = std::ffi::CString::new(p.as_os_str().as_encoded_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        assert!(load(&p).is_err());
+    }
+
+    #[test]
+    fn binary_is_read_only() {
         let d = tmp("bin");
         fs::write(d.join("b"), [0u8, 1, 2]).unwrap();
         assert!(load(&d.join("b")).unwrap().read_only.is_some());
-        fs::write(d.join("u"), [b'a', 0xff, b'b']).unwrap();
-        let l = load(&d.join("u")).unwrap();
-        assert!(l.read_only.is_some());
-        assert_eq!(l.text, "a\u{fffd}b");
+    }
+
+    #[test]
+    fn latin1_file_is_editable_and_saved_byte_for_byte() {
+        // "// Schlüssel\n" from an old Windows editor, plus a byte without a Latin-1 letter.
+        let d = tmp("latin1");
+        let bytes = b"// Schl\xfcssel \x80\r\n".to_vec();
+        fs::write(d.join("u.c"), &bytes).unwrap();
+        let l = load(&d.join("u.c")).unwrap();
+        assert!(l.read_only.is_none());
+        assert_eq!(l.encoding, Encoding::Latin1);
+        assert_eq!(l.text, "// Schlüssel \u{80}\n");
+        assert_eq!(l.encoding.encode(&l.line_ending.apply(&l.text)).unwrap(), bytes);
+        assert_eq!(Encoding::Latin1.encode("€"), None, "not in Latin-1");
+        assert_eq!(Encoding::Utf8.encode("€").unwrap(), "€".as_bytes());
     }
 
     #[test]

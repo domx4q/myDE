@@ -1,5 +1,8 @@
 //! Single-line text input for dialogs.
 
+/// Longest text a paste puts into a field (a find query or file name, not a document).
+pub const MAX_CHARS: usize = 10_000;
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TextField {
     pub text: String,
@@ -42,6 +45,50 @@ impl TextField {
 
     fn byte(&self, ci: usize) -> usize {
         self.text.char_indices().nth(ci).map_or(self.text.len(), |(b, _)| b)
+    }
+
+    /// Inserts the first line of `text` in one step (replacing a selection); returns true when the
+    /// text changed. Line breaks may be LF or CR (terminals paste CR).
+    pub fn paste(&mut self, text: &str) -> bool {
+        let line = text.split(['\n', '\r']).next().unwrap_or("");
+        let mut changed = false;
+        if std::mem::take(&mut self.selected) {
+            let (a, b) = (self.byte(self.sel_from), self.byte(self.cursor));
+            changed = a < b;
+            self.text.replace_range(a..b, "");
+            self.cursor = self.sel_from;
+        }
+        let room = MAX_CHARS.saturating_sub(self.text.chars().count());
+        let cut = line.char_indices().nth(room).map_or(line.len(), |(b, _)| b);
+        let line = &line[..cut];
+        let at = self.byte(self.cursor);
+        self.text.insert_str(at, line);
+        self.cursor += line.chars().count();
+        changed || !line.is_empty()
+    }
+
+    /// What a field `room` cells wide shows: the text from char `skip` on (scrolled so the cursor
+    /// stays visible) and the cursor's cell offset. Widths count cells (CJK = 2).
+    pub fn view(&self, room: usize) -> (String, usize, usize) {
+        use unicode_width::UnicodeWidthChar;
+        let w = |c: char| c.width().unwrap_or(0);
+        let chars: Vec<char> = self.text.chars().collect();
+        let cursor = self.cursor.min(chars.len());
+        let mut skip = 0;
+        // Leave one cell for the cursor behind the last char.
+        while skip < cursor && chars[skip..cursor].iter().map(|&c| w(c)).sum::<usize>() + 1 > room {
+            skip += 1;
+        }
+        let mut shown = String::new();
+        let mut used = 0;
+        for &c in &chars[skip..] {
+            if used + w(c) > room {
+                break;
+            }
+            used += w(c);
+            shown.push(c);
+        }
+        (shown, skip, chars[skip..cursor].iter().map(|&c| w(c)).sum())
     }
 
     /// Applies a key; returns true when the text changed.
@@ -120,6 +167,31 @@ impl TextField {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paste_takes_the_first_line_and_is_capped() {
+        let mut f = TextField::with_selection("list.c", 0, 4);
+        assert!(f.paste("ab\rcd\nef"));
+        assert_eq!((f.text.as_str(), f.cursor, f.selected), ("ab.c", 2, false));
+        // A huge one-line paste: one insertion, cut at the limit (no quadratic per-char inserts).
+        let mut f = TextField::default();
+        let t = std::time::Instant::now();
+        f.paste(&"ä".repeat(2_000_000));
+        assert!(t.elapsed().as_millis() < 500);
+        assert_eq!((f.text.chars().count(), f.cursor), (MAX_CHARS, MAX_CHARS));
+    }
+
+    #[test]
+    fn view_scrolls_to_the_cursor_and_counts_cells() {
+        let f = TextField::new("abcdefghij");
+        assert_eq!(f.view(5), ("ghij".to_string(), 6, 4));
+        let mut f = TextField::new("abcdefghij");
+        f.apply(FieldKey::Home);
+        assert_eq!(f.view(5), ("abcde".to_string(), 0, 0));
+        let f = TextField::new("日本語");
+        assert_eq!(f.view(10), ("日本語".to_string(), 0, 6));
+        assert_eq!(f.view(4).2, 2);
+    }
 
     #[test]
     fn editing() {
