@@ -349,3 +349,126 @@ fn overlay_or_hide_removes_side_image() {
     assert_eq!(a.image_area(), None);
     assert!(String::from_utf8(a.graphics_update().unwrap()).unwrap().contains("a=d"));
 }
+
+// ---- mouse and resizing (Task 5) ----
+
+use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+
+fn mouse(a: &mut App, kind: MouseEventKind, x: u16, y: u16) {
+    a.handle_event(Event::Mouse(MouseEvent { kind, column: x, row: y, modifiers: M::NONE }));
+    a.after_event();
+}
+
+fn click(a: &mut App, x: u16, y: u16) {
+    mouse(a, MouseEventKind::Down(MouseButton::Left), x, y);
+    mouse(a, MouseEventKind::Up(MouseButton::Left), x, y);
+}
+
+#[test]
+fn click_in_side_panel_focuses_it() {
+    let (_, mut a) = side_app("clickside", &["main.c"]);
+    a.open_note("a.md");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    screen(&mut a, 120, 20);
+    assert!(!a.side_focused());
+    click(&mut a, 75, 3);
+    assert!(a.side_focused());
+    assert_eq!(active_name(&a), "a.md");
+}
+
+#[test]
+fn click_in_code_focuses_code() {
+    let (_, mut a) = side_app("clickcode", &["main.c"]);
+    a.open_note("a.md");
+    screen(&mut a, 120, 20);
+    let code = a.pane_bodies().0;
+    click(&mut a, code.x + 10, code.y);
+    assert_eq!(active_name(&a), "main.c");
+    let dv = &a.docs[a.active];
+    assert!(dv.doc.sels().primary().head > 0, "the click placed the caret");
+    // From the tree, too.
+    alt(&mut a, '1');
+    screen(&mut a, 120, 20);
+    let code = a.pane_bodies().0;
+    click(&mut a, code.x + 3, code.y);
+    assert!(!a.tree_focused());
+}
+
+#[test]
+fn tab_click_in_side_bar() {
+    let (_, mut a) = side_app("tabclick", &["main.c"]);
+    a.open_note("a.md");
+    a.open_note("b.md");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    let lines = screen(&mut a, 120, 20);
+    let x =
+        lines[0].chars().collect::<Vec<_>>().windows(11).position(|w| w.iter().collect::<String>() == "Notiz: a.md");
+    let x = x.expect("tab shown") as u16;
+    click(&mut a, x + 1, 0);
+    assert_eq!(active_name(&a), "a.md");
+    assert!(a.side_focused());
+}
+
+#[test]
+fn drag_border_resizes_with_limits() {
+    let (_, mut a) = side_app("drag", &["main.c"]);
+    a.open_note("a.md");
+    screen(&mut a, 120, 20);
+    let border = a.pane_bodies().1.x - 1;
+    assert_eq!(border, 66);
+    mouse(&mut a, MouseEventKind::Down(MouseButton::Left), border, 5);
+    mouse(&mut a, MouseEventKind::Drag(MouseButton::Left), 56, 5);
+    screen(&mut a, 120, 20);
+    assert_eq!(a.pane_bodies().1.x - 1, 56, "border follows the pointer");
+    mouse(&mut a, MouseEventKind::Drag(MouseButton::Left), 10, 5);
+    screen(&mut a, 120, 20);
+    assert_eq!(a.pane_bodies().0.width, 40, "code keeps 40 columns");
+    mouse(&mut a, MouseEventKind::Drag(MouseButton::Left), 119, 5);
+    screen(&mut a, 120, 20);
+    assert_eq!(a.pane_bodies().1.width + 1, 30, "panel keeps 30 columns");
+    mouse(&mut a, MouseEventKind::Up(MouseButton::Left), 119, 5);
+    mouse(&mut a, MouseEventKind::Drag(MouseButton::Left), 60, 5);
+    screen(&mut a, 120, 20);
+    assert_eq!(a.pane_bodies().1.width + 1, 30, "after release dragging does not resize");
+}
+
+#[test]
+fn resize_keys_change_width() {
+    let (_, mut a) = side_app("resizekeys", &["main.c"]);
+    a.open_note("sub/c.c");
+    key(&mut a, KeyCode::F(4), M::NONE);
+    screen(&mut a, 120, 20);
+    assert_eq!(a.pane_bodies().1.width, 53);
+    let all = M::CONTROL | M::ALT | M::SHIFT;
+    key(&mut a, KeyCode::Left, all);
+    screen(&mut a, 120, 20);
+    assert_eq!(a.pane_bodies().1.width, 55, "← widens, also in an editable note");
+    key(&mut a, KeyCode::Right, all);
+    key(&mut a, KeyCode::Right, all);
+    screen(&mut a, 120, 20);
+    assert_eq!(a.pane_bodies().1.width, 51);
+    key(&mut a, KeyCode::Esc, M::SHIFT);
+    alt(&mut a, '3');
+    key(&mut a, KeyCode::Esc, M::NONE);
+    // Esc in an editable note does not leave it; click into the code instead.
+    let code = a.pane_bodies().0;
+    click(&mut a, code.x + 3, code.y);
+    key(&mut a, KeyCode::Left, all);
+    screen(&mut a, 120, 20);
+    assert_eq!(a.pane_bodies().1.width, 51, "only while the panel has the focus");
+}
+
+#[test]
+fn wheel_scrolls_the_pane_under_pointer() {
+    let (d, mut a) = side_app("wheel", &["main.c"]);
+    let long: String = (0..100).map(|i| format!("Zeile {i}\n\n")).collect();
+    fs::write(d.join("config/notes/lang.md"), long).unwrap();
+    a.open_note("lang.md");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    screen(&mut a, 120, 20);
+    let note = a.docs.iter().position(|d| d.side).unwrap();
+    mouse(&mut a, MouseEventKind::ScrollDown, 80, 5);
+    screen(&mut a, 120, 20);
+    assert_eq!(active_name(&a), "main.c", "the wheel does not move the focus");
+    assert!(a.docs[note].reading.as_ref().unwrap().top > 0, "the note scrolled");
+}

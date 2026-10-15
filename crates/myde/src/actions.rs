@@ -166,6 +166,8 @@ pub const IMPLEMENTED: &[&str] = &[
     "ActivateProjectToolWindow",
     "ActivateBookmarksToolWindow",
     "ActivateFindToolWindow",
+    "ResizeToolWindowLeft",
+    "ResizeToolWindowRight",
     "EditSource",
     "SelectIn",
     "NewFile",
@@ -636,6 +638,8 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
             app.toggle_side();
             true
         }
+        "ResizeToolWindowLeft" => app.resize_side(2),
+        "ResizeToolWindowRight" => app.resize_side(-2),
         "ActivateProjectToolWindow" => {
             app.toggle_tree();
             true

@@ -65,6 +65,8 @@ pub(crate) struct Mouse {
     pub last_click: Option<(Instant, u16, u16)>,
     pub clicks: u8,
     pub drag_anchor: Option<usize>,
+    /// The notes panel's border is being dragged (Spec 7.7).
+    pub resizing: bool,
     /// Last click on a Find in Path row (double click opens it).
     pub last_find_click: Option<(Instant, usize)>,
 }
