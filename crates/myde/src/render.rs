@@ -45,18 +45,24 @@ impl App {
         let mut find_rows = None;
         {
             let buf = f.buffer_mut();
-            let tw = if self.tree.open && area.width >= 20 { 30.min(area.width / 3) } else { 0 };
-            let tree_area = Rect::new(area.x, area.y, tw, area.height - 1);
-            // Notes on the right, only while the editor keeps 20 columns.
-            let nw = 30.min(area.width / 3);
-            let nw = if self.notes.open && area.width.saturating_sub(tw + nw) >= 20 { nw } else { 0 };
+            // Left column (Spec 7.7): project tree above, notes tree below; one alone takes the full height.
+            let cw = if (self.tree.open || self.notes.open) && area.width >= 20 { 30.min(area.width / 3) } else { 0 };
+            let col_h = area.height - 1;
+            let tree_h = match (self.tree.open, self.notes.open) {
+                (true, true) => col_h.div_ceil(2),
+                (true, false) => col_h,
+                _ => 0,
+            };
+            let tw = if self.tree.open { cw } else { 0 };
+            let nw = if self.notes.open { cw } else { 0 };
             if nw == 0 && self.notes_focused() {
                 // Hidden for lack of room: it must not swallow keys unseen.
                 self.notes.focused = false;
                 self.status = Some(("Fenster zu schmal für das Notizfenster".into(), false));
             }
-            let notes_area = Rect::new(area.right() - nw, area.y, nw, area.height - 1);
-            let main = Rect::new(area.x + tw, area.y, area.width - tw - nw, area.height);
+            let tree_area = Rect::new(area.x, area.y, tw, tree_h);
+            let notes_area = Rect::new(area.x, area.y + tree_h, nw, col_h - tree_h);
+            let main = Rect::new(area.x + cw, area.y, area.width - cw, area.height);
             let tabs = Rect::new(main.x, main.y, main.width, 1);
             let status = Rect::new(area.x, area.bottom() - 1, area.width, 1);
             self.layout.notes = notes_area;
@@ -203,7 +209,7 @@ impl App {
                     .collect();
                 let v = TreeView {
                     title: "Notizen",
-                    border_left: true,
+                    border_left: false,
                     rows: &rows,
                     selected: self.notes.selected,
                     focused: self.notes.focused,
