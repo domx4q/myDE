@@ -129,8 +129,9 @@ impl App {
             .min(main.height.saturating_sub(1));
             // Problems, Run and Terminal share one slot below code and notes panel, across the whole
             // width right of the left column (Spec 7.8): a third of the height, at least 6 rows.
-            let avail = main.height.saturating_sub(1 + find_h);
-            let slot_h = (avail / 3).max(6).min(avail.saturating_sub(2));
+            // The find bar does not count: opening it must not resize a program in the slot.
+            let avail = main.height.saturating_sub(1);
+            let slot_h = (avail / 3).max(6).min(avail.saturating_sub(2 + find_h));
             self.layout.console_size = Some((slot_h.saturating_sub(1).max(1), main.width.max(1)));
             let bottom = self.problems.is_some() || self.term.open || self.run.open;
             let panel_h = if bottom && avail >= 8 && main.width > 0 { slot_h } else { 0 };

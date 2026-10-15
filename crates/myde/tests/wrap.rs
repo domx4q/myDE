@@ -150,3 +150,37 @@ fn page_bottom_and_center_keep_the_caret_on_screen() {
     assert!(v.top <= line && line <= v.top + 8, "caret line {line} visible from {}", v.top);
     assert!(line - v.top >= 3, "about centered: top {} line {line}", v.top);
 }
+
+#[test]
+fn alt_z_forgets_the_goal_column() {
+    let (d, mut a) = wrap_app("goal");
+    fs::write(d.join("g.c"), format!("{}\nint y;\n", "a ".repeat(50))).unwrap();
+    a.open(&d.join("g.c"));
+    screen(&mut a, 40, 10);
+    key(&mut a, KeyCode::End, M::NONE);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Char('z'), M::ALT);
+    screen(&mut a, 40, 10);
+    key(&mut a, KeyCode::Up, M::NONE);
+    let dv = &a.docs[a.active];
+    let starts = myde_tui::view::wrap_starts(dv.doc.rope(), 0, dv.view.width, dv.view.tab);
+    let head = dv.doc.sels().primary().head;
+    assert_eq!(head, starts.last().unwrap() + 6, "column of `int y;|`, not the old goal at the line end");
+}
+
+#[test]
+fn a_very_long_wrapped_line_draws_fast() {
+    let (d, mut a) = wrap_app("long");
+    fs::write(d.join("long.c"), format!("{}\n", "wort ".repeat(20_000))).unwrap();
+    a.open(&d.join("long.c"));
+    key(&mut a, KeyCode::Char('z'), M::ALT);
+    key(&mut a, KeyCode::End, M::NONE);
+    screen(&mut a, 80, 40);
+    let t = std::time::Instant::now();
+    for _ in 0..5 {
+        key(&mut a, KeyCode::Up, M::NONE);
+        assert!(myde::actions::dispatch(&mut a, "EditorPageUp"));
+        screen(&mut a, 80, 40);
+    }
+    assert!(t.elapsed() < std::time::Duration::from_secs(1), "5 frames took {:?}", t.elapsed());
+}

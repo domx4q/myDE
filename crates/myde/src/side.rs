@@ -95,16 +95,16 @@ impl App {
     }
 
     /// Widths of code and panel in `room` columns: the user's width or 45 %, panel ≥ 30, code ≥ 40;
-    /// too little room for both → the focused one alone.
+    /// too little room for both → the one with the active tab alone.
     pub(crate) fn pane_widths(&self, room: u16) -> (u16, u16) {
         if !self.side_visible() {
             return (room, 0);
         }
         if room < MIN_SIDE + MIN_CODE {
-            // The panel only while it has the focus; with a tool window focused the code shows.
-            return if self.side_focused() { (0, room) } else { (room, 0) };
+            // The area of the active tab: a tool window taking the focus does not switch it.
+            return if self.active_doc().is_some_and(|d| d.side) { (0, room) } else { (room, 0) };
         }
-        let w = self.side.width.unwrap_or(room * 45 / 100).clamp(MIN_SIDE, room - MIN_CODE);
+        let w = self.side.width.unwrap_or((u32::from(room) * 45 / 100) as u16).clamp(MIN_SIDE, room - MIN_CODE);
         (room - w, w)
     }
 
@@ -137,11 +137,14 @@ impl App {
     }
 
     /// Pressing on the panel's border column starts a drag; dragging moves it. True when handled.
+    /// Alone (narrow terminal) the panel has no border: the column left of it belongs to the tree.
     pub(crate) fn side_border_mouse(&mut self, kind: MouseEventKind, x: u16, y: u16) -> bool {
         let side = self.layout.side.body;
         match kind {
             MouseEventKind::Down(MouseButton::Left)
                 if side.width > 0
+                    && matches!(self.overlay, crate::overlay::Overlay::None | crate::overlay::Overlay::Find(_))
+                    && self.layout.code.body.width > 0
                     && side.x > 0
                     && x == side.x - 1
                     && (self.layout.side.tabs.y..side.bottom()).contains(&y) =>
@@ -197,6 +200,9 @@ impl App {
         dv.view.top_sub = 0;
         dv.view.left = 0;
         dv.view.follow = true;
+        // The goal column counts screen columns of a row with wrap, of the line without.
+        let sels = dv.doc.sels().map(|s| myde_core::selection::Selection { goal: None, ..s });
+        dv.doc.set_sels(sels);
         let msg = match (dv.reading.is_some(), dv.view.wrap) {
             (true, _) => "Leseansicht bricht immer um – gilt nach F4",
             (false, true) => "Zeilenumbruch an",
