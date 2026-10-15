@@ -326,7 +326,7 @@ impl App {
 
     fn goto_choose(&mut self, st: GotoState) {
         let Some(item) = st.current().cloned() else { return };
-        if matches!(item.target, Target::File(_) | Target::Place(..) | Target::Note(_)) {
+        if matches!(item.target, Target::File(_) | Target::Place(..) | Target::Note(_) | Target::Line(_)) {
             // The opened place gets the keys, not a tool window that had them before.
             self.unfocus_tools();
         }

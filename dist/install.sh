@@ -35,10 +35,10 @@ if [ -d "$here/notes" ]; then
             rel=${f#./}
             case $rel in */*) mkdir -p -- "$dest/${rel%/*}" ;; esac
             if [ -e "$dest/$rel" ]; then
-                echo "übersprungen: $dest/$rel existiert schon"
+                printf '%s\n' "übersprungen: $dest/$rel existiert schon"
             else
                 cp -- "$f" "$dest/$rel"
-                echo "angelegt: $dest/$rel"
+                printf '%s\n' "angelegt: $dest/$rel"
             fi
         done' sh "$cfg/notes" {} +)
 fi

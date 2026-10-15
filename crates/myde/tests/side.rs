@@ -783,3 +783,30 @@ fn click_on_the_gutter_returns_the_focus_to_the_editor() {
     click(&mut a, code.x, code.y);
     assert!(!a.tree_focused(), "a click on the line numbers");
 }
+
+#[test]
+fn low_terminal_keeps_a_build_error_visible() {
+    if std::process::Command::new("gcc").arg("--version").output().is_err() {
+        return;
+    }
+    let (d, _) = side_app_with("lowbuild", &[], "[build]\ncflags = [\"-Wall\"]\n");
+    fs::write(d.join("compile_flags.txt"), "-Wall\n").unwrap();
+    fs::write(d.join("main.c"), "int main(void) { return x; }\n").unwrap();
+    let mut a = App::new(Options {
+        files: vec![d.join("main.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    key(&mut a, KeyCode::F(10), M::SHIFT);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while a.run.phase != myde::run::Phase::Idle || !a.status().is_some_and(|s| s.contains("Bauen")) {
+        assert!(std::time::Instant::now() < end, "{:?}", a.status());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        a.tick(std::time::Instant::now());
+        a.after_event();
+    }
+    screen(&mut a, 120, 9);
+    assert!(a.status().is_some_and(|s| s.contains("Bauen")), "the build error stays: {:?}", a.status());
+    assert!(!a.run.focused);
+}
