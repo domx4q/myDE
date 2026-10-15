@@ -154,7 +154,22 @@ Braucht gdb ab Version 14 (Debian 13: 16; Debian 12 hat nur 13 – dann meldet `
 
 ## Für den eigenen Rechner
 
-    ./install.sh             # nach ~/.local/bin und ~/.config/myde, überschreibt keine Einstellungen
+Aus dem Quellcode (Alltags-Ausgabe mit Git, Vim-Modus, allen Sprachen und `myde-gui`):
+
+    git clone ssh://git@git.cloudster.online:2424/domx4q/myDE.git && cd myDE
+    ./install.sh             # baut und installiert; ./install.sh --no-gui ohne Fenster-Version
+
+Braucht Rust ab 1.89 und einen C-Compiler, kein sudo. Das Rust-Paket der Distribution ist oft zu alt
+(Debian 13: 1.85) – dann Rust per rustup holen:
+`curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`; C-Compiler:
+`sudo apt install build-essential`. `install.sh` prüft beides vorher und sagt, was fehlt.
+
+Aus dem Archiv (Klausur-Ausgabe, ohne Rust): im entpackten Ordner `myde` ebenfalls `./install.sh`.
+
+Beide legen die Programme nach `~/.local/bin`, Einstellungen und Notizen nach `~/.config/myde`
+(vorhandene werden nie überschrieben), `myde-gui` zusätzlich ins Startmenü. Erneut ausführen
+aktualisiert die Programme. Entfernen: `rm ~/.local/bin/myde ~/.local/bin/myde-kitty
+~/.local/bin/myde-gui ~/.local/share/applications/myde.desktop` (Einstellungen in `~/.config/myde`).
 
 Archiv selbst bauen (Rust mit Target `x86_64-unknown-linux-musl`, `zip`):
 

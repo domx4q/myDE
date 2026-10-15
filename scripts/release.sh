@@ -21,6 +21,17 @@ for arg in "$@"; do
     esac
 done
 bin=${MYDE_BIN:-}
+# Missing tools would otherwise show up as a wall of cargo errors after the notes are staged.
+command -v zip >/dev/null 2>&1 || {
+    echo "FEHLER: zip fehlt (apt: zip)" >&2
+    exit 1
+}
+if [ -z "$bin" ] && command -v rustup >/dev/null 2>&1 &&
+    ! rustup target list --installed | grep -x x86_64-unknown-linux-musl >/dev/null; then
+    echo "FEHLER: Rust-Target für das Archiv fehlt: rustup target add x86_64-unknown-linux-musl" >&2
+    echo "  (nur für den eigenen Rechner reicht ./install.sh im Hauptordner)" >&2
+    exit 1
+fi
 if [ "$embed" = 1 ] && [ -n "$bin" ]; then
     echo "FEHLER: --embed-notes baut selbst; MYDE_BIN passt nicht dazu" >&2
     exit 2
