@@ -570,3 +570,46 @@ fn a_failed_commit_keeps_the_message() {
     let Overlay::Commit(c) = &a.overlay else { panic!() };
     assert_eq!(c.message.text, "Bleibt");
 }
+
+#[test]
+fn a_resolved_merge_is_committed_as_a_merge_commit() {
+    let d = tmp("merge");
+    let r = repo(&d, &[("a.c", SRC), ("b.c", SRC)]);
+    git(&r, &["checkout", "-q", "-b", "other"]);
+    fs::write(r.join("a.c"), "int x;\nint b;\nint c;\nint d;\n").unwrap();
+    fs::write(r.join("neu.c"), "int neu;\n").unwrap();
+    git(&r, &["add", "."]);
+    git(&r, &["commit", "-q", "-m", "Other"]);
+    git(&r, &["checkout", "-q", "main"]);
+    fs::write(r.join("a.c"), "int y;\nint b;\nint c;\nint d;\n").unwrap();
+    git(&r, &["commit", "-q", "-am", "Main"]);
+    let out = Command::new("git").args(["merge", "-q", "other"]).current_dir(&r).output().unwrap();
+    assert!(!out.status.success(), "a conflict");
+    // Resolved by hand; b.c has an unrelated change that stays out.
+    fs::write(r.join("a.c"), "int xy;\nint b;\nint c;\nint d;\n").unwrap();
+    fs::write(r.join("b.c"), "int changed;\n").unwrap();
+    let mut a = app(&r.join("a.c"), &d);
+    loaded(&mut a);
+    key(&mut a, KeyCode::Char('k'), M::CONTROL);
+    let ticked: Vec<String> = commit_files(&a).into_iter().filter(|f| f.1).map(|f| f.0).collect();
+    assert!(ticked.contains(&"a.c".to_string()), "{ticked:?}");
+    // Untick b.c.
+    key(&mut a, KeyCode::Tab, M::NONE);
+    for (path, on) in commit_files(&a) {
+        if path == "b.c" && on {
+            key(&mut a, KeyCode::Char(' '), M::NONE);
+        }
+        key(&mut a, KeyCode::Down, M::NONE);
+    }
+    key(&mut a, KeyCode::Tab, M::NONE);
+    typing(&mut a, "Zusammengeführt");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    wait(&mut a, "merge commit", |a| a.status().is_some_and(|s| s.starts_with("Commit") && s != "Commit …"));
+    assert!(a.status().unwrap().ends_with(": Zusammengeführt"), "{:?}", a.status());
+    let parents = git(&r, &["rev-list", "--parents", "-n", "1", "HEAD"]);
+    assert_eq!(parents.split_whitespace().count(), 3, "two parents: {parents}");
+    assert_eq!(git(&r, &["log", "-1", "--format=%s"]), "Zusammengeführt\n");
+    assert_eq!(git(&r, &["show", "HEAD:a.c"]), "int xy;\nint b;\nint c;\nint d;\n");
+    assert_eq!(git(&r, &["show", "HEAD:neu.c"]), "int neu;\n");
+    assert_eq!(git(&r, &["status", "--porcelain"]), " M b.c\n");
+}
