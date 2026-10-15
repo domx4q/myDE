@@ -71,8 +71,10 @@ pub fn parse_status(out: &[u8]) -> Status {
 }
 
 /// Keys in the repository's own settings (`git config --list --show-scope --includes -z`, scopes
-/// `local` and `worktree`) that make git start a program: a downloaded repository could run code
-/// through them as soon as myDE asks `git status`. The user's global settings are trusted.
+/// `local` and `worktree`) that are not known to be harmless. Many settings make git start a
+/// program (fsmonitor, filters, helpers, editors, transports …), so a downloaded repository could
+/// run code as soon as myDE asks `git status`; only an allow list is safe against new ones.
+/// The user's global and system settings are trusted.
 pub fn risky_config(out: &[u8]) -> Vec<String> {
     let mut bad: Vec<String> = Vec::new();
     let mut parts = out.split(|&b| b == 0).map(String::from_utf8_lossy);
@@ -82,28 +84,94 @@ pub fn risky_config(out: &[u8]) -> Vec<String> {
         }
         let (key, value) = entry.split_once('\n').unwrap_or((&entry, ""));
         let key = key.to_ascii_lowercase();
-        let (first, last) = (key.split('.').next().unwrap_or(""), key.rsplit('.').next().unwrap_or(""));
-        let boolean = matches!(
-            value.to_ascii_lowercase().as_str(),
-            "true" | "false" | "yes" | "no" | "on" | "off" | "1" | "0" | ""
-        );
-        let risky = match (first, last) {
-            ("core", "fsmonitor") => !boolean,
-            ("core", "sshcommand" | "askpass" | "gitproxy" | "alternaterefscommand") => true,
-            ("filter", "clean" | "smudge" | "process") => !value.starts_with("git-lfs "),
-            ("diff", "external" | "textconv" | "command") => true,
-            ("credential", "helper") => value.starts_with('!') || value.contains('/'),
-            ("gpg", "program") => true,
-            ("remote", "receivepack" | "uploadpack") => true,
-            ("protocol", "allow") => value.eq_ignore_ascii_case("always"),
-            ("uploadpack", "packobjectshook") => true,
-            _ => false,
-        };
-        if risky && !bad.contains(&key) {
+        if !harmless(&key, value) && !bad.contains(&key) {
             bad.push(key);
         }
     }
     bad
+}
+
+/// Values git-lfs writes for its filter (`git lfs install`).
+const LFS_FILTER: &[&str] = &[
+    "git-lfs clean -- %f",
+    "git-lfs smudge -- %f",
+    "git-lfs smudge --skip -- %f",
+    "git-lfs filter-process",
+    "git-lfs filter-process --skip",
+];
+
+/// A repository setting that starts no program in the commands myDE runs (status, cat-file,
+/// blame, log, show, add, commit, push). Sections in which git or git-lfs can start programs only
+/// pass with known names; other sections (`user`, `branch`, tool notes like `snyk.*`) pass.
+fn harmless(key: &str, value: &str) -> bool {
+    let section = key.split('.').next().unwrap_or("");
+    let name = key.rsplit('.').next().unwrap_or("");
+    // Two parts (`core.bare`) or three with a subsection (`remote.origin.url`, may contain dots).
+    let sub = key.matches('.').count() > 1;
+    let boolean =
+        matches!(value.to_ascii_lowercase().as_str(), "true" | "false" | "yes" | "no" | "on" | "off" | "1" | "0");
+    match (section, sub, name) {
+        ("core", false, "fsmonitor") => boolean,
+        ("core", false, n) => matches!(
+            n,
+            "repositoryformatversion"
+                | "filemode"
+                | "bare"
+                | "logallrefupdates"
+                | "ignorecase"
+                | "precomposeunicode"
+                | "symlinks"
+                | "autocrlf"
+                | "eol"
+                | "safecrlf"
+                | "sparsecheckout"
+                | "sparsecheckoutcone"
+                | "longpaths"
+                | "untrackedcache"
+                | "commentchar"
+                | "commentstring"
+                | "quotepath"
+                | "compression"
+                | "excludesfile"
+                | "attributesfile"
+                | "hookspath"
+                | "worktree"
+                | "checkstat"
+                | "trustctime"
+                | "abbrev"
+                | "whitespace"
+                | "splitindex"
+                | "multipackindex"
+                | "preloadindex"
+                | "fscache"
+                | "warnambiguousrefs"
+                | "fsmonitorhookversion"
+        ),
+        ("remote", true, n) => !matches!(n, "receivepack" | "uploadpack" | "vcs"),
+        ("remote", false, n) => n == "pushdefault",
+        ("submodule", true, n) => matches!(n, "url" | "active" | "path" | "branch" | "ignore" | "shallow"),
+        ("submodule", false, n) => n == "active",
+        ("filter", true, _) => key.starts_with("filter.lfs.") && (name == "required" || LFS_FILTER.contains(&value)),
+        ("lfs", false, _) => true,
+        ("lfs", true, n) => matches!(n, "access" | "locksverify"),
+        ("credential", _, n) => matches!(n, "username" | "usehttppath"),
+        ("push", false, n) => n != "recursesubmodules",
+        ("diff", false, n) => !matches!(n, "external" | "tool" | "guitool"),
+        ("merge", false, n) => !matches!(n, "tool" | "guitool"),
+        ("gpg", false, "format") | ("gpg", true, "allowedsignersfile") => true,
+        ("protocol", false, "version") => true,
+        ("url", true, n) => matches!(n, "insteadof" | "pushinsteadof"),
+        ("diff" | "merge" | "gpg" | "protocol" | "url" | "push" | "core" | "filter", _, _) => false,
+        // Programs only: helpers, hooks, tools, editors, pagers, transports, tracing.
+        (
+            "hook" | "uploadpack" | "sequence" | "pager" | "alias" | "interactive" | "tar" | "sendemail" | "difftool"
+            | "mergetool" | "man" | "web" | "browser" | "instaweb" | "gui" | "guitool" | "imap" | "trace2" | "ssh"
+            | "gitcvs" | "svn" | "svn-remote" | "p4",
+            _,
+            _,
+        ) => false,
+        _ => true,
+    }
 }
 
 /// One commit named by `git blame`.
@@ -256,35 +324,52 @@ filename a.c
     }
 
     #[test]
-    fn repository_settings_that_start_programs_are_found() {
+    fn only_settings_known_to_be_harmless_are_trusted() {
         let out = cfg(&[
-            ("global", "filter.lfs.clean", "git-lfs clean -- %f"),
+            ("global", "filter.x.clean", "anything"),
             ("global", "core.fsmonitor", "/usr/bin/watchman-hook"),
+            ("local", "core.repositoryformatversion", "0"),
             ("local", "core.bare", "false"),
             ("local", "core.fsmonitor", "true"),
+            ("local", "remote.origin.url", "git@example.org:x.git"),
+            ("local", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"),
+            ("local", "branch.main.remote", "origin"),
+            ("local", "user.email", "a@b"),
             ("local", "filter.lfs.process", "git-lfs filter-process"),
+            ("local", "filter.lfs.required", "true"),
+            ("local", "credential.username", "ann"),
             ("local", "core.fsmonitor", "./.hook"),
-            ("local", "filter.x.clean", "sh evil.sh"),
-            ("worktree", "credential.helper", "!sh -c evil"),
-            ("local", "credential.helper", "store"),
+            ("local", "filter.lfs.clean", "git-lfs clean -- %f; sh evil.sh"),
+            ("worktree", "credential.helper", "store"),
             ("local", "Diff.Bin.Textconv", "hexdump"),
             ("local", "core.sshCommand", "ssh -i k"),
-            ("local", "remote.origin.receivepack", "x"),
-            ("local", "protocol.allow", "always"),
-            ("local", "protocol.file.allow", "user"),
-            ("local", "gpg.ssh.program", "x"),
+            ("local", "core.editor", "vim"),
+            ("local", "protocol.ext.allow", "user"),
+            ("local", "lfs.extension.x.clean", "evil"),
+            ("local", "submodule.recurse", "true"),
+            ("local", "hook.lint.command", "evil"),
+            ("local", "remote.origin.uploadpack", "evil"),
+            ("local", "branch.m1.1-terminal-keys.vscode-merge-base", "origin/main"),
+            ("local", "snyk.x.basebranch", "main"),
+            ("local", "lfs.https://example.org/x.git/info/lfs.access", "basic"),
+            ("local", "submodule.active", "."),
+            ("local", "core.worktree", "../../../cli"),
+            ("local", "core.hookspath", ".husky"),
         ]);
         assert_eq!(
             risky_config(&out),
             [
                 "core.fsmonitor",
-                "filter.x.clean",
+                "filter.lfs.clean",
                 "credential.helper",
                 "diff.bin.textconv",
                 "core.sshcommand",
-                "remote.origin.receivepack",
-                "protocol.allow",
-                "gpg.ssh.program",
+                "core.editor",
+                "protocol.ext.allow",
+                "lfs.extension.x.clean",
+                "submodule.recurse",
+                "hook.lint.command",
+                "remote.origin.uploadpack",
             ]
         );
         assert!(risky_config(&cfg(&[("global", "core.sshcommand", "ssh -i k")])).is_empty(), "own settings count");
