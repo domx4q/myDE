@@ -1,7 +1,7 @@
 //! Find/Replace in Path popup: fields with option flags, hit list, preview with context.
 
 use crate::field::TextField;
-use crate::overlays::{centered, draw_box};
+use crate::overlays::{centered, draw_box, focus};
 use crate::shapes::{self, Shape};
 use crate::theme::Theme;
 use myde_core::lexer::Span;
@@ -101,10 +101,11 @@ pub fn render_find_path(buf: &mut Buffer, area: Rect, v: &FindPathView, theme: &
         x += t.chars().count() as u16 + 1;
     }
     let field_w = fx.saturating_sub(inner.x + 4);
-    let put_field = |buf: &mut Buffer, y: u16, mark: &str, f: &TextField| {
+    let put_field = |buf: &mut Buffer, y: u16, mark: &str, f: &TextField, focused: bool| {
         buf.set_stringn(inner.x, y, mark, 3, dim);
         if field_w > 0 {
-            shapes::record(Shape::Field { area: Rect::new(inner.x + 3, y, field_w, 1), accent: theme.accent });
+            let area = Rect::new(inner.x + 3, y, field_w, 1);
+            shapes::record(Shape::Field { area, color: focus(theme, focused) });
         }
         let bold = style.add_modifier(Modifier::BOLD);
         buf.set_stringn(
@@ -116,9 +117,9 @@ pub fn render_find_path(buf: &mut Buffer, area: Rect, v: &FindPathView, theme: &
         );
         (inner.x + 3 + (f.cursor as u16).min(field_w.saturating_sub(1)), y)
     };
-    let mut cursor = put_field(buf, inner.y, " › ", v.query);
+    let mut cursor = put_field(buf, inner.y, " › ", v.query, !v.focus_replace || v.replace.is_none());
     if let Some(r) = v.replace {
-        let c = put_field(buf, inner.y + 1, " ⇄ ", r);
+        let c = put_field(buf, inner.y + 1, " ⇄ ", r, v.focus_replace);
         if v.focus_replace {
             cursor = c;
         }

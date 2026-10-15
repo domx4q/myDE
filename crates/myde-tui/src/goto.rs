@@ -61,7 +61,7 @@ pub fn render_goto(buf: &mut Buffer, area: Rect, v: &GotoView, theme: &Theme) ->
     buf.set_stringn(inner.x, y, " › ", 3, dim);
     let fw = inner.width.saturating_sub(3);
     if fw > 0 {
-        shapes::record(Shape::Field { area: Rect::new(inner.x + 3, y, fw, 1), accent: theme.accent });
+        shapes::record(Shape::Field { area: Rect::new(inner.x + 3, y, fw, 1), color: theme.accent });
     }
     buf.set_stringn(inner.x + 3, y, &v.field.text, fw as usize, style.add_modifier(Modifier::BOLD));
     let cursor = (inner.x + 3 + (v.field.cursor as u16).min(fw.saturating_sub(1)), y);

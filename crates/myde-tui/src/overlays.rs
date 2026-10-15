@@ -6,7 +6,7 @@ use crate::theme::Theme;
 use myde_core::diff::{DiffLine, Tag};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 
 pub struct FindBar<'a> {
     pub query: &'a TextField,
@@ -24,12 +24,17 @@ fn dialog(theme: &Theme) -> Style {
     Style::default().bg(theme.dialog_bg).fg(theme.fg)
 }
 
+/// Frame color of an input field for a graphical front end.
+pub(crate) fn focus(theme: &Theme, focused: bool) -> Color {
+    if focused { theme.accent } else { theme.dialog_border }
+}
+
 /// Draws `label` + field text; returns the cursor x position.
-fn field(buf: &mut Buffer, x: u16, y: u16, w: u16, label: &str, f: &TextField, style: Style, theme: &Theme) -> u16 {
+fn field(buf: &mut Buffer, (x, y, w): (u16, u16, u16), label: &str, f: &TextField, style: Style, focus: Color) -> u16 {
     buf.set_stringn(x, y, label, w as usize, style);
     let lw = label.chars().count() as u16;
     if w > lw {
-        shapes::record(Shape::Field { area: Rect::new(x + lw, y, w - lw, 1), accent: theme.accent });
+        shapes::record(Shape::Field { area: Rect::new(x + lw, y, w - lw, 1), color: focus });
     }
     let bold = style.add_modifier(Modifier::BOLD);
     let room = w.saturating_sub(lw) as usize;
@@ -64,14 +69,15 @@ pub fn render_find_bar(buf: &mut Buffer, area: Rect, fb: &FindBar, theme: &Theme
     ];
     let rw: u16 = right.iter().map(|r| r.0.chars().count() as u16).sum();
     let fw = area.width.saturating_sub(rw + 1);
-    let mut cursor = (field(buf, area.x, area.y, fw, " Suchen:   ", fb.query, style, theme), area.y);
+    let mut cursor =
+        (field(buf, (area.x, area.y, fw), " Suchen:   ", fb.query, style, focus(theme, !fb.focus_replace)), area.y);
     let mut x = area.right().saturating_sub(rw);
     for (t, s) in &right {
         buf.set_stringn(x, area.y, t, area.right().saturating_sub(x) as usize, *s);
         x += t.chars().count() as u16;
     }
     if let (Some(r), true) = (fb.replace, area.height > 1) {
-        let rx = field(buf, area.x, area.y + 1, fw, " Ersetzen: ", r, style, theme);
+        let rx = field(buf, (area.x, area.y + 1, fw), " Ersetzen: ", r, style, focus(theme, fb.focus_replace));
         let help = " Alt+P ersetzen · Alt+A alle ";
         let hx = area.right().saturating_sub(help.chars().count() as u16);
         buf.set_stringn(hx, area.y + 1, help, area.right().saturating_sub(hx) as usize, style.fg(theme.gutter_fg));
@@ -129,7 +135,7 @@ pub fn render_prompt(
     if inner.width == 0 || inner.height == 0 {
         return (area.x, area.y);
     }
-    (field(buf, inner.x, inner.y, inner.width, label, f, dialog(theme), theme), inner.y)
+    (field(buf, (inner.x, inner.y, inner.width), label, f, dialog(theme), theme.accent), inner.y)
 }
 
 pub fn render_message(buf: &mut Buffer, area: Rect, title: &str, text: &str, theme: &Theme) {

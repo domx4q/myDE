@@ -14,8 +14,8 @@ pub enum Shape {
     Popup { area: Rect, bg: Color, border: Color },
     /// One tab of the tab bar.
     Tab { area: Rect, active: bool, accent: Color },
-    /// A one-line input field.
-    Field { area: Rect, accent: Color },
+    /// A one-line input field; `color` marks the focused one.
+    Field { area: Rect, color: Color },
     /// The selected row of a list: `fill` on `base`.
     Pick { area: Rect, base: Color, fill: Color },
 }
@@ -51,7 +51,7 @@ mod tests {
     use crate::chrome::{TabInfo, render_tabs};
     use crate::field::TextField;
     use crate::goto::{GotoView, render_goto};
-    use crate::overlays::{ListDialog, render_list_dialog, render_message, render_prompt};
+    use crate::overlays::{FindBar, ListDialog, render_find_bar, render_list_dialog, render_message, render_prompt};
     use crate::popups::{LookupRow, render_lookup, render_pick, render_signature};
     use crate::theme::Theme;
     use ratatui::buffer::Buffer;
@@ -179,6 +179,35 @@ mod tests {
         render_list_dialog(&mut buf, area, &d, &Theme::darcula());
         let shapes = take();
         assert!(matches!(shapes[..], [Shape::Dialog { .. }, Shape::Pick { .. }]), "{shapes:?}");
+    }
+
+    #[test]
+    fn find_bar_marks_the_focused_field() {
+        on();
+        let area = Rect::new(0, 0, 80, 2);
+        let mut buf = Buffer::empty(area);
+        let (q, r) = (TextField::default(), TextField::default());
+        let fb = FindBar {
+            query: &q,
+            replace: Some(&r),
+            focus_replace: true,
+            case_sensitive: false,
+            whole_words: false,
+            regex: false,
+            current: None,
+            total: 0,
+            error: None,
+        };
+        let t = Theme::darcula();
+        render_find_bar(&mut buf, area, &fb, &t);
+        let colors: Vec<(u16, Color)> = take()
+            .into_iter()
+            .map(|s| match s {
+                Shape::Field { area, color } => (area.y, color),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(colors, vec![(0, t.dialog_border), (1, t.accent)]);
     }
 
     #[test]
