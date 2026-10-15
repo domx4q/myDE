@@ -31,10 +31,14 @@ fn active_name(a: &App) -> String {
 
 /// Project with the given code files; notes in config/notes (a.md, b.md, sub/c.c) and notes/p.md in the project.
 fn side_app(name: &str, files: &[&str]) -> (PathBuf, App) {
+    side_app_with(name, files, "")
+}
+
+fn side_app_with(name: &str, files: &[&str], config: &str) -> (PathBuf, App) {
     let d = tmp(name);
     fs::create_dir_all(d.join("config/notes/sub")).unwrap();
     fs::create_dir_all(d.join("notes")).unwrap();
-    fs::write(d.join("config/config.toml"), "[lsp]\ncommand = []\n").unwrap();
+    fs::write(d.join("config/config.toml"), format!("[lsp]\ncommand = []\n{config}")).unwrap();
     fs::write(d.join("config/notes/a.md"), "# A\n\nText\n").unwrap();
     fs::write(d.join("config/notes/b.md"), "# B\n").unwrap();
     fs::write(d.join("config/notes/sub/c.c"), "int c;\n").unwrap();
@@ -498,4 +502,59 @@ fn narrow_terminal_shows_a_focused_bottom_window() {
     alt(&mut a, '6');
     let lines = screen(&mut a, 60, 20);
     assert!(lines.iter().any(|l| l.contains("Probleme")), "{lines:#?}");
+}
+
+// ---- M5f: bottom window across code and notes (Spec 7.8) ----
+
+#[test]
+fn bottom_window_spans_code_and_notes() {
+    let (_, mut a) = side_app("bottomwide", &["main.c"]);
+    a.open_note("a.md");
+    alt(&mut a, '6');
+    let lines = screen(&mut a, 120, 30);
+    let bottom = a.layout_bottom();
+    let (code, side) = a.pane_bodies();
+    assert_eq!((bottom.x, bottom.width), (0, 120), "{lines:#?}");
+    assert_eq!(bottom.y, code.bottom(), "code ends above it: {lines:#?}");
+    assert_eq!(side.bottom(), code.bottom(), "the panel ends there too: {lines:#?}");
+    let col = |l: &str, x: usize| l.chars().nth(x).unwrap();
+    assert_eq!(col(&lines[(code.bottom() - 1) as usize], 66), '│', "{lines:#?}");
+    assert_ne!(col(&lines[(bottom.y + 1) as usize], 66), '│', "no border through the bottom window: {lines:#?}");
+}
+
+#[test]
+fn bottom_window_without_panel_unchanged() {
+    let (_, mut a) = side_app("bottomplain", &["main.c"]);
+    alt(&mut a, '1');
+    alt(&mut a, '6');
+    screen(&mut a, 120, 30);
+    let bottom = a.layout_bottom();
+    assert_eq!((bottom.x, bottom.width), (30, 90), "right of the left column");
+    assert_eq!(a.layout_tree().height, 29, "the left column keeps its height");
+}
+
+#[test]
+fn narrow_terminal_bottom_window_under_the_shown_area() {
+    let (_, mut a) = side_app("bottomnarrow", &["main.c"]);
+    a.open_note("a.md");
+    alt(&mut a, '6');
+    alt(&mut a, '3');
+    let lines = screen(&mut a, 60, 24);
+    assert!(a.side_focused());
+    assert_eq!(a.layout_bottom().width, 60, "{lines:#?}");
+    assert!(lines.iter().any(|l| l.contains("Probleme")), "{lines:#?}");
+}
+
+#[test]
+fn alt3_and_alt2_work_from_the_terminal() {
+    let (_, mut a) = side_app_with("termalt3", &["main.c"], "[terminal]\nshell = [\"/bin/sh\"]\n");
+    a.open_note("a.md");
+    key(&mut a, KeyCode::F(12), M::ALT);
+    assert!(a.term.focused);
+    alt(&mut a, '3');
+    assert!(a.side_focused() && !a.term.focused, "Alt+3 is myDE's, not the shell's");
+    key(&mut a, KeyCode::F(12), M::ALT);
+    assert!(a.term.focused);
+    alt(&mut a, '2');
+    assert!(a.notes_focused() && !a.term.focused);
 }
