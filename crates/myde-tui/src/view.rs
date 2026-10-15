@@ -2,6 +2,31 @@
 
 use myde_core::Rope;
 use myde_core::text::{char_cols, last_line, line_end, line_start, pos_at_col, visual_col};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+/// Screen rows of recently asked lines: a very long line is laid out once per call, not once per
+/// step. Valid only within one public call (the text may change between calls), so each public
+/// method that walks rows starts from a fresh memo.
+#[derive(Clone, Default)]
+pub(crate) struct RowMemo(RefCell<Vec<(usize, Rows)>>);
+
+/// Screen rows of one line: start offset and start column each.
+type Rows = Rc<Vec<(usize, usize)>>;
+
+impl PartialEq for RowMemo {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for RowMemo {}
+
+impl std::fmt::Debug for RowMemo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RowMemo")
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ViewState {
@@ -18,18 +43,34 @@ pub struct ViewState {
     pub top_sub: usize,
     /// Tab width of the last render (scrolling by screen rows needs it).
     pub tab: usize,
+    pub(crate) memo: RowMemo,
 }
 
 impl Default for ViewState {
     fn default() -> Self {
-        Self { top: 0, left: 0, height: 20, width: 80, follow: true, wrap: false, top_sub: 0, tab: 4 }
+        Self {
+            top: 0,
+            left: 0,
+            height: 20,
+            width: 80,
+            follow: true,
+            wrap: false,
+            top_sub: 0,
+            tab: 4,
+            memo: RowMemo::default(),
+        }
     }
 }
 
 /// Char offsets (from the line start) where the screen rows of `line` begin when wrapped at
 /// `width` columns: after the last space that fits, else hard. Always starts with 0.
 pub fn wrap_starts(rope: &Rope, line: usize, width: usize, tab: usize) -> Vec<usize> {
-    let mut starts = vec![0];
+    wrap_rows(rope, line, width, tab).into_iter().map(|r| r.0).collect()
+}
+
+/// `wrap_starts` with the visual column each screen row begins at.
+pub fn wrap_rows(rope: &Rope, line: usize, width: usize, tab: usize) -> Vec<(usize, usize)> {
+    let mut starts = vec![(0, 0)];
     if width == 0 {
         return starts;
     }
@@ -39,10 +80,10 @@ pub fn wrap_starts(rope: &Rope, line: usize, width: usize, tab: usize) -> Vec<us
     let mut space: Option<(usize, usize)> = None;
     for (i, c) in rope.slice(ls..le).chars().enumerate() {
         let w = char_cols(c, col, tab);
-        while col + w - row_col > width && i > *starts.last().unwrap_or(&0) {
-            let (at, at_col) = space.take().filter(|s| s.0 > *starts.last().unwrap_or(&0)).unwrap_or((i, col));
-            starts.push(at);
-            row_col = at_col;
+        while col + w - row_col > width && i > starts.last().map_or(0, |s| s.0) {
+            let row = space.take().filter(|s| s.0 > starts.last().map_or(0, |s| s.0)).unwrap_or((i, col));
+            starts.push(row);
+            row_col = row.1;
         }
         col += w;
         if c == ' ' || c == '\t' {
@@ -58,15 +99,29 @@ type Row = (usize, usize);
 const H_MARGIN: usize = 4;
 
 impl ViewState {
-    fn rows(&self, rope: &Rope, line: usize) -> Vec<usize> {
-        wrap_starts(rope, line, self.width, self.tab)
+    fn rows(&self, rope: &Rope, line: usize) -> Rows {
+        let mut memo = self.memo.0.borrow_mut();
+        if let Some((_, r)) = memo.iter().find(|(l, _)| *l == line) {
+            return r.clone();
+        }
+        if memo.len() >= 64 {
+            memo.clear();
+        }
+        let r = Rc::new(wrap_rows(rope, line, self.width, self.tab));
+        memo.push((line, r.clone()));
+        r
+    }
+
+    /// A copy for one call: tab width `tab`, empty memo.
+    fn fresh(&self, tab: usize) -> ViewState {
+        ViewState { tab, memo: RowMemo::default(), ..self.clone() }
     }
 
     /// The screen row holding `pos` (a position on a row start belongs to that row).
     fn row_of(&self, rope: &Rope, pos: usize) -> Row {
         let line = rope.char_to_line(pos);
         let off = pos - line_start(rope, line);
-        let sub = self.rows(rope, line).iter().rposition(|&s| s <= off).unwrap_or(0);
+        let sub = self.rows(rope, line).iter().rposition(|&s| s.0 <= off).unwrap_or(0);
         (line, sub)
     }
 
@@ -88,9 +143,8 @@ impl ViewState {
 
     /// First char of a screen row and its visual column.
     fn row_start(&self, rope: &Rope, (line, sub): Row) -> (usize, usize) {
-        let starts = self.rows(rope, line);
-        let p = line_start(rope, line) + starts.get(sub).copied().unwrap_or(0);
-        (p, visual_col(rope, p, self.tab))
+        let (off, col) = self.rows(rope, line).get(sub).copied().unwrap_or((0, 0));
+        (line_start(rope, line) + off, col)
     }
 
     /// `pos` at column `x` of a screen row, never past the row's end.
@@ -98,34 +152,40 @@ impl ViewState {
         let (_, col0) = self.row_start(rope, row);
         let pos = pos_at_col(rope, row.0, col0 + x, self.tab);
         match self.rows(rope, row.0).get(row.1 + 1) {
-            Some(&next) => pos.min(line_start(rope, row.0) + next - 1),
+            Some(&(next, _)) => pos.min(line_start(rope, row.0) + next - 1),
             None => pos,
         }
     }
 
     /// Column of `pos` within its screen row (wrap mode).
     pub fn x_of(&self, rope: &Rope, pos: usize, tab: usize) -> usize {
-        let v = ViewState { tab, ..self.clone() };
+        let v = self.fresh(tab);
         let (_, col0) = v.row_start(rope, v.row_of(rope, pos));
         visual_col(rope, pos, tab) - col0
     }
 
     /// One screen row up (`delta` < 0) or down from `pos`, at column `x` of that row (wrap mode).
     pub fn row_step(&self, rope: &Rope, pos: usize, delta: isize, x: usize, tab: usize) -> usize {
-        let v = ViewState { tab, ..self.clone() };
-        let row = v.row_of(rope, pos);
-        let target = if delta < 0 { v.prev_row(rope, row) } else { v.next_row(rope, row) };
-        target.map_or(pos, |r| v.pos_in_row(rope, r, x))
+        self.rows_step(rope, pos, delta.signum(), x, tab)
     }
 
     /// `n` screen rows up (< 0) or down from `pos` at column `x` (wrap mode; stops at the ends).
     pub fn rows_step(&self, rope: &Rope, pos: usize, n: isize, x: usize, tab: usize) -> usize {
-        (0..n.unsigned_abs()).fold(pos, |p, _| self.row_step(rope, p, n.signum(), x, tab))
+        let v = self.fresh(tab);
+        let mut row = v.row_of(rope, pos);
+        for _ in 0..n.unsigned_abs() {
+            match if n < 0 { v.prev_row(rope, row) } else { v.next_row(rope, row) } {
+                Some(r) => row = r,
+                None => break,
+            }
+        }
+        if row == v.row_of(rope, pos) { pos } else { v.pos_in_row(rope, row, x) }
     }
 
     /// Scrolls so that the screen row of `pos` is in the middle (wrap mode).
     pub fn center_on(&mut self, rope: &Rope, pos: usize, tab: usize) {
         self.tab = tab;
+        self.memo = RowMemo::default();
         let mut r = self.row_of(rope, pos.min(rope.len_chars()));
         for _ in 0..self.height / 2 {
             match self.prev_row(rope, r) {
@@ -174,6 +234,7 @@ impl ViewState {
         let pos = pos.min(rope.len_chars());
         if self.wrap {
             self.tab = tab;
+            self.memo = RowMemo::default();
             return self.ensure_visible_wrapped(rope, pos);
         }
         let line = rope.char_to_line(pos);
@@ -194,6 +255,7 @@ impl ViewState {
 
     pub fn scroll(&mut self, delta: isize, rope: &Rope) {
         if self.wrap {
+            self.memo = RowMemo::default();
             let mut r = (self.top.min(last_line(rope)), self.top_sub);
             for _ in 0..delta.unsigned_abs() {
                 let n = if delta < 0 { self.prev_row(rope, r) } else { self.next_row(rope, r) };
@@ -213,12 +275,13 @@ impl ViewState {
 
     pub fn pos_at(&self, rope: &Rope, x: usize, y: usize, tab: usize) -> usize {
         if self.wrap {
-            let v = ViewState { tab, ..self.clone() };
+            let v = self.fresh(tab);
             let mut r = (self.top.min(last_line(rope)), self.top_sub);
             for _ in 0..y {
                 match v.next_row(rope, r) {
                     Some(n) => r = n,
-                    None => return rope.len_chars(),
+                    // Below the text: the last row, at the clicked column (as without wrap).
+                    None => break,
                 }
             }
             return v.pos_in_row(rope, r, x);
@@ -294,6 +357,7 @@ mod tests {
         assert_eq!(v.pos_at(&r, 1, 1, 4), 9, "second row of line 0: c at index 9");
         assert_eq!(v.pos_at(&r, 7, 0, 4), 7, "past the row end: before the break");
         assert_eq!(v.pos_at(&r, 0, 2, 4), 12, "next logical line");
+        assert_eq!(v.pos_at(&r, 0, 5, 4), 12, "below the text: last row at the clicked column");
         assert_eq!(v.row_step(&r, 1, 1, 1, 4), 9);
         assert_eq!(v.row_step(&r, 9, 1, 1, 4), 13, "x clamped to the short line");
         assert_eq!(v.row_step(&r, 12, -1, 0, 4), 8);
