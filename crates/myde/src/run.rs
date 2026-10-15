@@ -455,7 +455,7 @@ impl App {
         let argv = [program.display().to_string()];
         let (rows, cols) = self.run.console.size();
         let spec = Spec { argv: &argv, cwd: &cwd, env: &[], env_remove: &[] };
-        match Proc::pty(&spec, rows, cols, self.waker.clone()) {
+        match Proc::program(&spec, rows, cols, self.waker.clone()) {
             Ok(p) => {
                 self.run.console.attach(p, false);
                 self.run.phase = Phase::Running;
@@ -469,7 +469,11 @@ impl App {
 
     fn program_ended(&mut self, status: ExitStatus) {
         self.run.phase = Phase::Idle;
-        let (text, error) = build::exit_text(status.code(), status.signal());
+        let (mut text, error) = build::exit_text(status.code(), status.signal());
+        // Stop after the program itself had ended: its own status, but the rest was cut short.
+        if self.run.stopped && status.signal().is_none() {
+            text.push_str(" (abgebrochen)");
+        }
         self.run.console.line_start();
         self.run.console.print(&format!("{}{text}\x1b[0m\n", if error { "\x1b[31m" } else { "\x1b[90m" }));
         if error {
