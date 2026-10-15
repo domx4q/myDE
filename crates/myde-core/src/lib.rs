@@ -10,6 +10,7 @@ pub mod expand;
 pub mod fileio;
 pub mod fileops;
 pub mod fuzzy;
+pub mod git;
 pub mod history;
 pub mod journal;
 pub mod lang;
