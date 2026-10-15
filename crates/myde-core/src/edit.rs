@@ -3,6 +3,7 @@
 use crate::Settings;
 use crate::document::{Document, Edit};
 use crate::history::EditKind;
+use crate::lang::Lang;
 use crate::movement::{next_word_end, prev_word_start};
 use crate::selection::{Selection, Selections};
 use crate::text::{indent_of, is_word_char, line_end, line_start, line_string, visual_col};
@@ -66,6 +67,8 @@ fn unindent_str(indent: &str, st: &Settings) -> String {
 }
 
 pub fn type_char(doc: &Document, st: &Settings, c: char) -> Edit {
+    // In Rust `'` mostly starts a lifetime: no closing quote.
+    let pairs = !(c == '\'' && doc.lang.rules.lifetimes);
     let mut e = per_sel(doc, |rope, s| {
         let (from, to) = (s.from(), s.to());
         let prev = from.checked_sub(1).map(|i| rope.char(i));
@@ -79,7 +82,7 @@ pub fn type_char(doc: &Document, st: &Settings, c: char) -> Edit {
             return (Change { from, to, text: String::new() }, 1, 1);
         }
         if s.is_empty() {
-            if let Some(close) = closing_of(c) {
+            if let Some(close) = closing_of(c).filter(|_| pairs) {
                 let next_ok = next.is_none_or(|n| n.is_whitespace() || ")]};,".contains(n));
                 let quote = c == '"' || c == '\'';
                 let prev_ok = !quote || prev.is_none_or(|p| !is_word_char(p) && p != '\\');
@@ -153,7 +156,7 @@ pub fn delete_word_right(doc: &Document) -> Edit {
     per_sel(doc, |rope, s| if s.is_empty() { del(s.head, next_word_end(rope, s.head)) } else { del(s.from(), s.to()) })
 }
 
-fn newline_change(rope: &Rope, st: &Settings, from: usize, to: usize) -> (Change, isize, isize) {
+fn newline_change(rope: &Rope, st: &Settings, lang: Lang, from: usize, to: usize) -> (Change, isize, isize) {
     let ls = line_start(rope, rope.char_to_line(from));
     let before = rope.slice(ls..from).to_string();
     let indent: String = before.chars().take_while(|c| *c == ' ' || *c == '\t').collect();
@@ -165,7 +168,15 @@ fn newline_change(rope: &Rope, st: &Settings, from: usize, to: usize) -> (Change
             let off = 1 + len_of(&inner);
             (Change { from, to, text: format!("\n{inner}\n{indent}") }, off, off)
         }
-        Some('{') => {
+        Some('[') if next == Some(']') => {
+            let off = 1 + len_of(&inner);
+            (Change { from, to, text: format!("\n{inner}\n{indent}") }, off, off)
+        }
+        Some(':') if lang.indent_after_colon => {
+            let off = 1 + len_of(&inner);
+            (Change { from, to, text: format!("\n{inner}") }, off, off)
+        }
+        Some('{' | '[') => {
             let off = 1 + len_of(&inner);
             (Change { from, to, text: format!("\n{inner}") }, off, off)
         }
@@ -177,13 +188,13 @@ fn newline_change(rope: &Rope, st: &Settings, from: usize, to: usize) -> (Change
 }
 
 pub fn enter(doc: &Document, st: &Settings) -> Edit {
-    per_sel(doc, |rope, s| newline_change(rope, st, s.from(), s.to()))
+    per_sel(doc, |rope, s| newline_change(rope, st, doc.lang, s.from(), s.to()))
 }
 
 pub fn start_new_line(doc: &Document, st: &Settings) -> Edit {
     per_sel(doc, |rope, s| {
         let e = line_end(rope, rope.char_to_line(s.head));
-        newline_change(rope, st, e, e)
+        newline_change(rope, st, doc.lang, e, e)
     })
 }
 
@@ -199,7 +210,7 @@ pub fn start_new_line_before(doc: &Document) -> Edit {
 
 pub fn split_line(doc: &Document, st: &Settings) -> Edit {
     per_sel(doc, |rope, s| {
-        let (c, _, _) = newline_change(rope, st, s.from(), s.to());
+        let (c, _, _) = newline_change(rope, st, doc.lang, s.from(), s.to());
         (c, 0, 0)
     })
 }
@@ -336,6 +347,31 @@ mod tests {
     fn typing_basic_and_multi_caret() {
         assert_eq!(typed("fo|o", 'a'), "foa|o");
         assert_eq!(typed("|a\n|b", 'x'), "x|a\nx|b");
+    }
+
+    #[test]
+    fn enter_opens_brackets_and_keeps_c_after_colon() {
+        use crate::testutil::run_in;
+        let enter_in = |name: &str, s: &str| run_in(name, s, |d| Some(enter(d, &st())));
+        assert_eq!(enter_in("t.c", "x = [|]"), "x = [\n    |\n]");
+        assert_eq!(enter_in("t.c", "case 1:|"), "case 1:\n|");
+        assert_eq!(enter_in("t.c", "f(|)"), "f(\n|)", "C calls unchanged");
+    }
+
+    #[cfg(feature = "lang-python")]
+    #[test]
+    fn python_indents_after_a_colon() {
+        use crate::testutil::run_in;
+        assert_eq!(run_in("t.py", "if x:|", |d| Some(enter(d, &st()))), "if x:\n    |");
+        assert_eq!(run_in("t.py", "    def f(self):  |", |d| Some(enter(d, &st()))), "    def f(self):  \n        |");
+    }
+
+    #[cfg(feature = "lang-rust")]
+    #[test]
+    fn rust_does_not_pair_single_quotes() {
+        use crate::testutil::run_in;
+        assert_eq!(run_in("t.rs", "fn f<|", |d| Some(type_char(d, &st(), '\''))), "fn f<'|");
+        assert_eq!(run_in("t.rs", "x = |", |d| Some(type_char(d, &st(), '"'))), "x = \"|\"");
     }
 
     #[test]

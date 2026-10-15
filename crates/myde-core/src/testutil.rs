@@ -70,6 +70,23 @@ pub fn doc(marked: &str) -> Document {
     d
 }
 
+/// Like `doc`, as file `name` (its extension picks the language).
+pub fn doc_in(name: &str, marked: &str) -> Document {
+    let (t, s) = parse(marked);
+    let mut d = Document::new(PathBuf::from(name), &t);
+    d.set_sels(s);
+    d
+}
+
+/// Like `run`, as file `name`.
+pub fn run_in(name: &str, marked: &str, f: impl Fn(&Document) -> Option<Edit>) -> String {
+    let mut d = doc_in(name, marked);
+    if let Some(e) = f(&d) {
+        d.apply(e).unwrap();
+    }
+    show(&d)
+}
+
 pub fn show(d: &Document) -> String {
     render(d.rope(), d.sels())
 }
