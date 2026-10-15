@@ -1025,22 +1025,44 @@ pub fn commit_files(root: &Path, files: &[Entry], msg: &str, amend: bool) -> Res
             return Err(format!("git add: {}", out.reason()));
         }
     }
+    let paths: Vec<String> =
+        files.iter().flat_map(|e| std::iter::once(&e.path).chain(&e.orig)).map(|p| literal(p)).collect();
+    // During a merge (or cherry-pick, revert) git refuses a commit of some paths only: the ticked
+    // files are staged and the whole index (the merge result) is committed.
+    let heads = ["--git-path", "MERGE_HEAD", "--git-path", "CHERRY_PICK_HEAD", "--git-path", "REVERT_HEAD"];
+    let out = git(root, &[&["rev-parse"][..], &heads].concat(), None, QUICK)?;
+    let merging = out.ok && text(&out.stdout).lines().any(|p| !p.is_empty() && root.join(p).exists());
+    if merging {
+        if !paths.is_empty() {
+            let mut args = vec!["add", "-A", "--"];
+            args.extend(paths.iter().map(String::as_str));
+            let out = git(root, &args, None, SLOW)?;
+            if !out.ok {
+                return Err(format!("git add: {}", out.reason()));
+            }
+        }
+        let mut args = vec!["commit", "-m", msg];
+        if amend {
+            args.push("--amend");
+        }
+        return finish_commit(root, &args, msg);
+    }
     // `--only`: exactly these paths, also for an amend without files (nothing staged elsewhere slips in).
     let mut args: Vec<String> = vec!["commit".into(), "--only".into(), "-m".into(), msg.into()];
     if amend {
         args.push("--amend".into());
     }
-    if !files.is_empty() {
+    if !paths.is_empty() {
         args.push("--".into());
-        for e in files {
-            args.push(literal(&e.path));
-            if let Some(o) = &e.orig {
-                args.push(literal(o));
-            }
-        }
+        args.extend(paths);
     }
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let out = git(root, &args, None, HOOKS)?;
+    finish_commit(root, &args, msg)
+}
+
+/// Runs the `git commit` in `args`. Ok: status text.
+fn finish_commit(root: &Path, args: &[&str], msg: &str) -> Result<String, String> {
+    let out = git(root, args, None, HOOKS)?;
     if !out.ok {
         return Err(format!("Commit fehlgeschlagen: {}", out.reason()));
     }
