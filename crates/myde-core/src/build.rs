@@ -14,6 +14,8 @@ pub enum Kind {
     Make,
     CMake,
     Auto,
+    /// Another language (Spec 11.2): its own command (`language_plan`).
+    Script,
 }
 
 pub fn detect(root: &Path) -> Kind {
@@ -65,10 +67,26 @@ pub struct Sources {
     pub skipped: Vec<PathBuf>,
 }
 
+/// Header and source extensions the automatic build follows (C).
+pub const C_SOURCES: (&[&str], &[&str]) = (&["h"], &["c"]);
+/// Header and source extensions the automatic build follows (C++).
+pub const CPP_SOURCES: (&[&str], &[&str]) = (&["h", "hpp", "hh", "hxx"], &["cpp", "cc", "cxx"]);
+
 /// Sources of the automatic build: `main` plus every `x.c` next to an included `x.h`,
 /// transitively. Includes resolve relative to the including file, then to `root`.
 /// `read` returns a file's text (open buffer or disk).
 pub fn auto_sources(main: &Path, root: &Path, read: &dyn Fn(&Path) -> Option<String>) -> Sources {
+    auto_sources_ext(main, root, read, C_SOURCES)
+}
+
+/// Like `auto_sources` with other extensions: an included header (`headers`) pulls in the first
+/// file with its name and one of `sources` next to it.
+pub fn auto_sources_ext(
+    main: &Path,
+    root: &Path,
+    read: &dyn Fn(&Path) -> Option<String>,
+    (headers, sources): (&[&str], &[&str]),
+) -> Sources {
     let main = normalize(main);
     let mut out = Sources { files: vec![main.clone()], skipped: Vec::new() };
     let mut seen = vec![main.clone()];
@@ -88,8 +106,9 @@ pub fn auto_sources(main: &Path, root: &Path, read: &dyn Fn(&Path) -> Option<Str
             }
             seen.push(h.clone());
             queue.push(h.clone());
-            let c = h.with_extension("c");
-            if h.extension().is_some_and(|e| e == "h") && c.is_file() && !seen.contains(&c) {
+            let is_header = h.extension().and_then(|e| e.to_str()).is_some_and(|e| headers.contains(&e));
+            let Some(c) = sources.iter().map(|e| h.with_extension(e)).find(|c| c.is_file()) else { continue };
+            if is_header && !seen.contains(&c) {
                 seen.push(c.clone());
                 if read(&c).is_some_and(|t| has_main(&t)) {
                     out.skipped.push(c);
@@ -101,6 +120,82 @@ pub fn auto_sources(main: &Path, root: &Path, read: &dyn Fn(&Path) -> Option<Str
         }
     }
     out
+}
+
+/// What Shift+F10 starts after the build steps.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Launch {
+    /// A built program.
+    Program(PathBuf),
+    /// A command (interpreter, `cargo run`, `go run`).
+    Command(Vec<String>),
+}
+
+/// Build steps and start of a file in a language besides C/C++ (Spec 11.2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Plan {
+    pub steps: Vec<Vec<String>>,
+    pub launch: Launch,
+    /// Folder the steps and the command run in.
+    pub cwd: PathBuf,
+}
+
+/// Folder of the nearest `name` above `file`, not leaving `root`.
+fn project_dir(file: &Path, root: &Path, name: &str) -> Option<PathBuf> {
+    file.ancestors().skip(1).take_while(|d| d.starts_with(root)).find(|d| d.join(name).is_file()).map(Path::to_path_buf)
+}
+
+/// Interpreter named in a shell script's `#!` line, if it is a shell.
+fn shell_of(first_line: &str) -> Option<&str> {
+    let mut words = first_line.strip_prefix("#!")?.split_whitespace();
+    let mut prog = words.next()?.rsplit('/').next()?;
+    if prog == "env" {
+        prog = words.find(|w| !w.starts_with('-'))?;
+    }
+    ["sh", "bash", "zsh", "ksh", "dash"].contains(&prog).then_some(prog)
+}
+
+/// How to run `file` of language `lang` (its id); `None` for C, C++ and languages without a run.
+pub fn language_plan(lang: &str, file: &Path, root: &Path, first_line: &str) -> Option<Plan> {
+    let dir = file.parent().unwrap_or(root).to_path_buf();
+    let f = file.display().to_string();
+    let strings = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<String>>();
+    let script = |interpreter: &str| Plan {
+        steps: Vec::new(),
+        launch: Launch::Command(vec![interpreter.into(), f.clone()]),
+        cwd: dir.clone(),
+    };
+    let stem = file.file_stem().map_or_else(|| "main".into(), |s| s.to_string_lossy().into_owned());
+    match lang {
+        "python" => Some(script("python3")),
+        "javascript" | "typescript" => Some(script("node")),
+        "java" => Some(script("java")),
+        "shellscript" => Some(script(shell_of(first_line).unwrap_or("bash"))),
+        "go" => Some(match project_dir(file, root, "go.mod") {
+            Some(_) => Plan { steps: Vec::new(), launch: Launch::Command(strings(&["go", "run", "."])), cwd: dir },
+            None => Plan { steps: Vec::new(), launch: Launch::Command(vec!["go".into(), "run".into(), f]), cwd: dir },
+        }),
+        "rust" => Some(match project_dir(file, root, "Cargo.toml") {
+            Some(cargo) => {
+                let mut run = strings(&["cargo", "run", "-q"]);
+                if dir.ends_with("src/bin") {
+                    run.extend(["--bin".into(), stem]);
+                }
+                Plan { steps: vec![strings(&["cargo", "build"])], launch: Launch::Command(run), cwd: cargo }
+            }
+            None => {
+                let rel = file.strip_prefix(root).unwrap_or(file).display().to_string();
+                let rel = if rel.starts_with('-') { format!("./{rel}") } else { rel };
+                let out = format!("build/{stem}");
+                Plan {
+                    steps: vec![vec!["rustc".into(), "-g".into(), rel, "-o".into(), out.clone()]],
+                    launch: Launch::Program(root.join(out)),
+                    cwd: root.to_path_buf(),
+                }
+            }
+        }),
+        _ => None,
+    }
 }
 
 /// `cc cflags… files… -o build/<main> ldflags…` with paths relative to `root`; also returns the
@@ -210,6 +305,10 @@ fn signal_name(s: i32) -> &'static str {
 pub fn missing_tool(cmd: &str) -> String {
     let pkg = match cmd {
         "cc" | "gcc" => "gcc",
+        "c++" => "g++",
+        "go" => "golang-go",
+        "node" => "nodejs",
+        "java" | "javac" => "default-jdk",
         other => other,
     };
     format!("{cmd} nicht gefunden (sudo apt install {pkg})")
@@ -234,6 +333,91 @@ mod tests {
     fn elf(p: &Path, exec: bool) {
         fs::write(p, b"\x7fELF rest").unwrap();
         fs::set_permissions(p, fs::Permissions::from_mode(if exec { 0o755 } else { 0o644 })).unwrap();
+    }
+
+    fn s(v: &[&str]) -> Vec<String> {
+        v.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn scripts_run_with_their_interpreter() {
+        let d = tmp("plans");
+        let f = d.join("x.py");
+        let p = language_plan("python", &f, &d, "").unwrap();
+        assert_eq!(
+            (p.steps.len(), &p.launch, &p.cwd),
+            (0, &Launch::Command(s(&["python3", &f.display().to_string()])), &d)
+        );
+        let sh = d.join("t.sh");
+        assert_eq!(
+            language_plan("shellscript", &sh, &d, "#!/bin/sh").unwrap().launch,
+            Launch::Command(s(&["sh", &sh.display().to_string()]))
+        );
+        assert_eq!(
+            language_plan("shellscript", &sh, &d, "echo").unwrap().launch,
+            Launch::Command(s(&["bash", &sh.display().to_string()]))
+        );
+        let js = d.join("a.ts");
+        assert_eq!(
+            language_plan("typescript", &js, &d, "").unwrap().launch,
+            Launch::Command(s(&["node", &js.display().to_string()]))
+        );
+        let java = d.join("Main.java");
+        assert_eq!(
+            language_plan("java", &java, &d, "").unwrap().launch,
+            Launch::Command(s(&["java", &java.display().to_string()]))
+        );
+        assert_eq!(language_plan("markdown", &d.join("a.md"), &d, ""), None);
+    }
+
+    #[test]
+    fn rust_with_and_without_cargo() {
+        let d = tmp("rust-plans");
+        fs::create_dir_all(d.join("crate/src/bin")).unwrap();
+        fs::write(d.join("crate/Cargo.toml"), "[package]\n").unwrap();
+        let p = language_plan("rust", &d.join("crate/src/main.rs"), &d, "").unwrap();
+        assert_eq!(
+            (p.steps, p.launch, p.cwd),
+            (vec![s(&["cargo", "build"])], Launch::Command(s(&["cargo", "run", "-q"])), d.join("crate"))
+        );
+        let b = language_plan("rust", &d.join("crate/src/bin/tool.rs"), &d, "").unwrap();
+        assert_eq!(b.launch, Launch::Command(s(&["cargo", "run", "-q", "--bin", "tool"])));
+        let single = language_plan("rust", &d.join("hello.rs"), &d, "").unwrap();
+        assert_eq!(single.steps, vec![s(&["rustc", "-g", "hello.rs", "-o", "build/hello"])]);
+        assert_eq!(single.launch, Launch::Program(d.join("build/hello")));
+    }
+
+    #[test]
+    fn go_module_or_single_file() {
+        let d = tmp("go-plans");
+        fs::create_dir_all(d.join("m/cmd")).unwrap();
+        fs::write(d.join("m/go.mod"), "module m\n").unwrap();
+        let p = language_plan("go", &d.join("m/cmd/main.go"), &d, "").unwrap();
+        assert_eq!((p.launch, p.cwd), (Launch::Command(s(&["go", "run", "."])), d.join("m/cmd")));
+        let f = d.join("x.go");
+        assert_eq!(
+            language_plan("go", &f, &d, "").unwrap().launch,
+            Launch::Command(s(&["go", "run", &f.display().to_string()]))
+        );
+    }
+
+    #[test]
+    fn cpp_sources_follow_headers_to_cpp_files() {
+        let d = tmp("cpp-sources");
+        fs::write(d.join("main.cpp"), "#include \"list.hpp\"\nint main() {}\n").unwrap();
+        fs::write(d.join("list.hpp"), "").unwrap();
+        fs::write(d.join("list.cpp"), "int f() { return 1; }\n").unwrap();
+        let src = auto_sources_ext(&d.join("main.cpp"), &d, &disk, CPP_SOURCES);
+        assert_eq!(src.files, vec![d.join("main.cpp"), d.join("list.cpp")]);
+    }
+
+    #[test]
+    fn missing_tools_name_their_debian_package() {
+        assert!(missing_tool("python3").contains("apt install python3"));
+        assert!(missing_tool("go").contains("apt install golang-go"));
+        assert!(missing_tool("node").contains("apt install nodejs"));
+        assert!(missing_tool("java").contains("apt install default-jdk"));
+        assert!(missing_tool("cargo").contains("apt install cargo"));
     }
 
     #[test]

@@ -222,6 +222,11 @@ pub fn overview(cfg: &Config, config_file: &std::path::Path) -> String {
         };
         out += &format!("{:<16}{:<11}{:<7}{}: {}{why}\n", f.name(), built, on, f.label(), f.about());
     }
+    out += &format!("\n{:<16}{:<11}{:<7}Sprachen (C ist immer dabei)\n", "Sprache", "eingebaut", "");
+    for (f, name) in myde_core::lang::CATALOG {
+        let built = if myde_core::lang::built(f) { "ja" } else { "nein" };
+        out += &format!("{f:<16}{built:<11}{:<7}{name}\n", "");
+    }
     out += "\nAbschalten: config.toml, Abschnitt [features], z. B. terminal = false\n";
     out += "Weglassen beim Bauen: cargo build --release --no-default-features --features \"lsp run …\"\n";
     out += "(Voreinstellungen: klausur, alltag; Größen: docs/features.md)\n";

@@ -1,15 +1,17 @@
-//! Project-wide C symbols from the own scanner (clangd only knows open and included files
+//! Project-wide symbols (C and other built-in languages) from the own scanner (clangd only knows open and included files
 //! without a `compile_commands.json`). Disk files are cached by modification time and size.
 
-use myde_core::symbols::{SymKind, Symbol, scan};
+use myde_core::Lang;
+use myde_core::symbols::{SymKind, Symbol, has_symbols, scan_lang};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 const MAX_BYTES: u64 = 1024 * 1024;
 
-pub fn is_c_file(p: &Path) -> bool {
-    matches!(p.extension().and_then(|e| e.to_str()), Some("c" | "h"))
+/// Files the scanner reads: C and every built-in language with definition words.
+pub fn has_scanner(p: &Path) -> bool {
+    has_symbols(Lang::from_path(p))
 }
 
 #[derive(Default)]
@@ -22,9 +24,9 @@ impl SymbolIndex {
     /// prototype is dropped when a definition with the same name exists anywhere.
     pub fn collect(&mut self, files: &[PathBuf], open: &dyn Fn(&Path) -> Option<String>) -> Vec<(PathBuf, Symbol)> {
         let mut out = Vec::new();
-        for f in files.iter().filter(|f| is_c_file(f)) {
+        for f in files.iter().filter(|f| has_scanner(f)) {
             let syms = match open(f) {
-                Some(text) if text.len() as u64 <= MAX_BYTES => scan(&text),
+                Some(text) if text.len() as u64 <= MAX_BYTES => scan_lang(Lang::from_path(f), &text),
                 Some(_) => continue,
                 None => match self.scan_disk(f) {
                     Some(s) => s,
@@ -53,7 +55,7 @@ impl SymbolIndex {
             return Some(syms.clone());
         }
         let text = String::from_utf8(std::fs::read(f).ok()?).ok()?;
-        let syms = scan(&text);
+        let syms = scan_lang(Lang::from_path(f), &text);
         self.cache.insert(f.to_path_buf(), (mtime, meta.len(), syms.clone()));
         Some(syms)
     }

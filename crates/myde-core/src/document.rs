@@ -51,7 +51,7 @@ impl Document {
             version: 0,
             saved_version: 0,
             log: Vec::new(),
-            lang: Lang::from_path(&path),
+            lang: Lang::detect(&path, text.lines().next().unwrap_or("")),
             path,
             line_ending: LineEnding::Lf,
             read_only: None,

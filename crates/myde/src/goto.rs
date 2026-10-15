@@ -528,7 +528,7 @@ impl App {
 
     fn scanned_structure(&self) -> Vec<GotoItem> {
         let Some(dv) = self.active_doc() else { return Vec::new() };
-        myde_core::symbols::scan(&dv.doc.rope().to_string())
+        myde_core::symbols::scan_lang(dv.doc.lang, &dv.doc.rope().to_string())
             .into_iter()
             .map(|s| GotoItem {
                 kind: kind_char(s.kind),

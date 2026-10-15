@@ -132,6 +132,8 @@ impl Default for FormatConfig {
 pub struct BuildConfig {
     /// Compiler of the automatic build (no Makefile/CMakeLists.txt).
     pub cc: String,
+    /// The same for C++ files (feature `lang-cpp`).
+    pub cxx: String,
     pub cflags: Vec<String>,
     pub ldflags: Vec<String>,
 }
@@ -139,7 +141,12 @@ pub struct BuildConfig {
 impl Default for BuildConfig {
     fn default() -> Self {
         let cflags = ["-Wall", "-Wextra", "-O3", "-g", "-fsanitize=address,undefined"];
-        Self { cc: "gcc".into(), cflags: cflags.map(String::from).to_vec(), ldflags: vec!["-lm".into()] }
+        Self {
+            cc: "gcc".into(),
+            cxx: "g++".into(),
+            cflags: cflags.map(String::from).to_vec(),
+            ldflags: vec!["-lm".into()],
+        }
     }
 }
 

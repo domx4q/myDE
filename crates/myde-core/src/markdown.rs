@@ -70,10 +70,21 @@ type Inl = Vec<(char, Look)>;
 enum Block {
     Heading(u8, Inl),
     Para(Inl),
-    Code { c: bool, text: String },
-    List { start: Option<u64>, tight: bool, items: Vec<Vec<Block>> },
+    /// Code block; `lang` colors it (unknown or not built in: plain).
+    Code {
+        lang: Option<Lang>,
+        text: String,
+    },
+    List {
+        start: Option<u64>,
+        tight: bool,
+        items: Vec<Vec<Block>>,
+    },
     Quote(Vec<Block>),
-    Table { head: Vec<Inl>, rows: Vec<Vec<Inl>> },
+    Table {
+        head: Vec<Inl>,
+        rows: Vec<Vec<Inl>>,
+    },
     Rule,
 }
 
@@ -112,7 +123,7 @@ struct Builder {
     styles: Styles,
     links: Vec<(String, usize)>,
     image: Option<String>,
-    code: Option<(bool, String)>,
+    code: Option<(Option<Lang>, String)>,
 }
 
 impl Builder {
@@ -186,13 +197,15 @@ impl Builder {
             }
             Tag::CodeBlock(kind) => {
                 self.flush();
-                let c = match kind {
-                    CodeBlockKind::Indented => true,
-                    CodeBlockKind::Fenced(lang) => {
-                        matches!(lang.split_whitespace().next().unwrap_or(""), "" | "c" | "h" | "C")
-                    }
+                // Notes are mostly C: a block without a name is C too.
+                let lang = match kind {
+                    CodeBlockKind::Indented => Some(Lang::C),
+                    CodeBlockKind::Fenced(name) => match name.split_whitespace().next().unwrap_or("") {
+                        "" => Some(Lang::C),
+                        n => Lang::from_name(n),
+                    },
                 };
-                self.code = Some((c, String::new()));
+                self.code = Some((lang, String::new()));
             }
             Tag::HtmlBlock => self.flush(),
             Tag::List(start) => {
@@ -255,7 +268,7 @@ impl Builder {
                     if text.ends_with('\n') {
                         text.pop();
                     }
-                    self.push_block(Block::Code { c, text });
+                    self.push_block(Block::Code { lang: c, text });
                 }
             }
             TagEnd::List(_) => {
@@ -490,7 +503,7 @@ fn layout_block(b: &Block, w: usize, depth: usize, codes: &mut Vec<String>) -> V
             lines
         }
         Block::Para(inl) => text_lines(inl, w),
-        Block::Code { c, text } => code_lines(*c, text, w, codes),
+        Block::Code { lang, text } => code_lines(*lang, text, w, codes),
         Block::List { start, tight, items } => {
             let mut out = Vec::new();
             for (k, item) in items.iter().enumerate() {
@@ -535,7 +548,7 @@ fn layout_block(b: &Block, w: usize, depth: usize, codes: &mut Vec<String>) -> V
     }
 }
 
-fn code_lines(c: bool, text: &str, w: usize, codes: &mut Vec<String>) -> Vec<Line> {
+fn code_lines(lang: Option<Lang>, text: &str, w: usize, codes: &mut Vec<String>) -> Vec<Line> {
     let idx = codes.len();
     codes.push(text.to_string());
     let margin = usize::from(w >= 3);
@@ -547,8 +560,8 @@ fn code_lines(c: bool, text: &str, w: usize, codes: &mut Vec<String>) -> Vec<Lin
     for raw in text.split('\n') {
         let line = raw.replace('\t', "    ");
         let mut chars: Inl = line.chars().map(|ch| (ch, Look::default())).collect();
-        if c {
-            let (toks, next) = lex_line(Lang::C, &line, state);
+        if let Some(lang) = lang {
+            let (toks, next) = lex_line(lang, &line, state);
             state = next;
             for s in toks {
                 for ch in chars.iter_mut().take(s.end).skip(s.start) {
@@ -741,7 +754,11 @@ mod tests {
         assert!(matches!(look_of(&r, 0, "int").tok, Some(Tok::Keyword | Tok::Type)));
         let py = render("```python\nx = 1\n```\n", 20);
         assert_eq!(py.texts(), [" x = 1"]);
-        assert!(py.lines[0].spans.iter().all(|(_, l)| l.tok.is_none()));
+        // Colored when the language is built in, plain otherwise.
+        let python = crate::lang::Lang::from_name("python").is_some();
+        assert_eq!(look_of(&py, 0, "1").tok.is_some(), python);
+        let unknown = render("```brainfuck\n+-\n```\n", 20);
+        assert!(unknown.lines[0].spans.iter().all(|(_, l)| l.tok.is_none()));
         let plain = render("    eingerückt\n", 20);
         assert_eq!(plain.texts(), [" eingerückt"]);
     }

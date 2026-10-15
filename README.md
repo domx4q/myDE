@@ -144,6 +144,28 @@ Archiv selbst bauen (Rust mit Target `x86_64-unknown-linux-musl`, `zip`):
     scripts/release.sh --embed-notes   # Notizen komprimiert ins Programm statt in notes/
     scripts/rehearsal.sh     # Generalprobe in Docker (debian:stable)
 
+## Andere Sprachen (Alltags-Ausgabe)
+
+Neben C kennt myDE C++, Rust, Python, Shell, Go, JavaScript/TypeScript und Java (Farben, `Ctrl+/`,
+Einrückung, `Ctrl+F12`, `Shift+F10`); Markdown, TOML, JSON, YAML, Makefile und CMake nur farbig.
+Die Klausur-Ausgabe enthält nur C. Completion, Go-to und Fehleranzeige über Sprachserver gibt es
+vorerst nur für C (clangd).
+
+`Shift+F10` startet je nach Datei:
+
+| Datei | Befehl | apt |
+|---|---|---|
+| `.cpp` | `g++` wie der automatische C-Bau (folgt `"x.hpp"` zu `x.cpp`) | `g++` |
+| `.rs` im Cargo-Projekt | `cargo build`, dann `cargo run` | `cargo` |
+| einzelne `.rs` | `rustc` nach `build/` | `rustc` |
+| `.py` | `python3 datei.py` | `python3` |
+| `.sh` | Shell aus der `#!`-Zeile, sonst `bash` | – |
+| `.go` | `go run .` (mit `go.mod`) bzw. `go run datei.go` | `golang-go` |
+| `.js`, `.ts` | `node datei` (TypeScript ab Node 23.6) | `nodejs` |
+| `.java` | `java Datei.java` | `default-jdk` |
+
+Eigene Vorlagen je Sprache in `templates.toml` mit `lang`, z. B. `lang = "rust"` (ohne Angabe: C).
+
 ## Funktionen ein- und ausschalten
 
 `./myde --features` zeigt, welche Funktionen im Programm stecken und welche eingeschaltet sind.
@@ -163,6 +185,7 @@ Weglassen beim Bauen macht das Programm kleiner; was jede Funktion kostet, steht
     MYDE_FEATURES="lsp run terminal notes" scripts/release.sh
     cargo build --release --no-default-features --features "lsp run"
 
-Ohne Angabe baut `release.sh` die Voreinstellung `klausur` (alles außer eingebetteten Notizen).
+Ohne Angabe baut `release.sh` die Voreinstellung `klausur` (alles außer eingebetteten Notizen und
+anderen Sprachen als C); `MYDE_FEATURES=alltag` nimmt alle Sprachen dazu (`lang-cpp`, `lang-rust`, …).
 Editor, Tabs, Suchen in der Datei, Projektbaum, Goto, Speichern, Journal und Local History sind immer
 dabei.
