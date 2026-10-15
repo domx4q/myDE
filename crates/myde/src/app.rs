@@ -191,7 +191,7 @@ impl App {
                 refreshed: now,
                 last_click: None,
             },
-            notes: crate::notes::NotesState::new(&opts.config_dir),
+            notes: crate::notes::NotesState::new(&opts.config_dir, Some(&root)),
             graphics: false,
             image_want: None,
             image_shown: None,

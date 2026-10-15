@@ -215,7 +215,12 @@ impl App {
                 drop(rows);
                 self.notes.first = first;
                 if self.notes.rows.is_empty() {
-                    let hint = ["Keine Notizen.", "Ordner notes/ neben myde", "oder ~/.config/myde/notes", "anlegen."];
+                    let hint = [
+                        "Keine Notizen.",
+                        "Ordner notes/ im Projekt,",
+                        "neben myde oder in",
+                        "~/.config/myde anlegen.",
+                    ];
                     let style = ratatui::style::Style::default().fg(self.theme.gutter_fg).bg(self.theme.gutter_bg);
                     for (i, h) in hint.iter().enumerate().take(notes_area.height.saturating_sub(1) as usize) {
                         let w = notes_area.width.saturating_sub(2) as usize;
