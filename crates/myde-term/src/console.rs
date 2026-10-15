@@ -2,12 +2,17 @@
 //! Rows are addressed absolutely: scrollback rows first, then the screen.
 
 use crate::proc::Proc;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::process::ExitStatus;
 use std::time::Instant;
 
 pub const SCROLLBACK: usize = 5000;
 /// Chunks fed to the screen per poll: endless output costs at most this per loop turn.
 const PER_POLL: usize = 64;
+/// vt100 panics on wrapping and wide chars with a single row or column.
+const MIN_SIZE: u16 = 2;
+/// Shown when a panic in vt100 cost the screen content.
+const RESET_NOTICE: &str = "[Anzeige zurückgesetzt]\r\n";
 
 /// Answers the status queries programs send to the terminal: shells such as fish wait
 /// for them at start (`ESC [ c`, `ESC [ 6 n`).
@@ -39,6 +44,10 @@ pub struct Console {
     pipe: bool,
 }
 
+fn new_parser(rows: u16, cols: u16) -> vt100::Parser<Replies> {
+    vt100::Parser::new_with_callbacks(rows.max(MIN_SIZE), cols.max(MIN_SIZE), SCROLLBACK, Replies::default())
+}
+
 fn crlf(b: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(b.len() + 16);
     for &c in b {
@@ -52,11 +61,23 @@ fn crlf(b: &[u8]) -> Vec<u8> {
 
 impl Console {
     pub fn new(rows: u16, cols: u16) -> Self {
-        Self {
-            parser: vt100::Parser::new_with_callbacks(rows.max(1), cols.max(1), SCROLLBACK, Replies::default()),
-            proc: None,
-            pipe: false,
+        Self { parser: new_parser(rows, cols), proc: None, pipe: false }
+    }
+
+    /// Feeds `bytes` to the screen. vt100 has panics on rare input after a resize: then the
+    /// screen starts over with a notice instead of taking the process status down with it.
+    fn process(&mut self, bytes: &[u8]) {
+        if catch_unwind(AssertUnwindSafe(|| self.parser.process(bytes))).is_err() {
+            let (rows, cols) = self.size();
+            self.reset(rows, cols);
         }
+    }
+
+    fn reset(&mut self, rows: u16, cols: u16) {
+        let replies = std::mem::take(&mut self.parser.callbacks_mut().0);
+        self.parser = new_parser(rows, cols);
+        self.parser.callbacks_mut().0 = replies;
+        self.parser.process(RESET_NOTICE.as_bytes());
     }
 
     pub fn screen(&self) -> &vt100::Screen {
@@ -69,13 +90,13 @@ impl Console {
 
     /// Text from myDE itself (commands, results); `\n` starts a new line.
     pub fn print(&mut self, text: &str) {
-        self.parser.process(&crlf(text.as_bytes()));
+        self.process(&crlf(text.as_bytes()));
     }
 
     /// Moves to the start of a new line unless the cursor is at one already.
     pub fn line_start(&mut self) {
         if self.parser.screen().cursor_position().1 > 0 {
-            self.parser.process(b"\r\n");
+            self.process(b"\r\n");
         }
     }
 
@@ -104,7 +125,7 @@ impl Console {
         }
         if !bytes.is_empty() {
             let bytes = if self.pipe { crlf(&bytes) } else { bytes };
-            self.parser.process(&bytes);
+            self.process(&bytes);
         }
         let replies = std::mem::take(&mut self.parser.callbacks_mut().0);
         if let Some(p) = self.proc.as_mut().filter(|_| !replies.is_empty() && !self.pipe) {
@@ -138,9 +159,11 @@ impl Console {
     }
 
     pub fn resize(&mut self, rows: u16, cols: u16) {
-        let (rows, cols) = (rows.max(1), cols.max(1));
+        let (rows, cols) = (rows.max(MIN_SIZE), cols.max(MIN_SIZE));
         if self.size() != (rows, cols) {
-            self.parser.screen_mut().set_size(rows, cols);
+            if catch_unwind(AssertUnwindSafe(|| self.parser.screen_mut().set_size(rows, cols))).is_err() {
+                self.reset(rows, cols);
+            }
             if let Some(p) = &self.proc {
                 p.resize(rows, cols);
             }
@@ -267,6 +290,34 @@ mod tests {
         assert_eq!(run_to_end(&mut c).code(), Some(4));
         assert!(!c.running());
         assert_eq!(c.text(), "x\ny");
+    }
+
+    #[test]
+    fn tiny_sizes_do_not_crash() {
+        for (rows, cols) in [(0, 0), (1, 1), (1, 5), (5, 1)] {
+            let mut c = Console::new(rows, cols);
+            c.print("abc\n你好😀x\tz\n");
+            c.resize(rows, cols);
+            c.print("你好😀 wieder\n");
+            c.resize(1, 1);
+            c.print("noch 你");
+            let _ = c.text();
+        }
+    }
+
+    #[test]
+    fn screen_panic_keeps_the_exit_status() {
+        // vt100 panics when a wide char wrapped before a resize gets more output.
+        let argv: Vec<String> = ["sh", "-c", "printf 'mehr\\nzeilen\\n'; exit 3"].map(String::from).to_vec();
+        let p = Proc::pipe(&Spec { argv: &argv, cwd: Path::new("/"), env: &[], env_remove: &[] }, None).unwrap();
+        let mut c = Console::new(5, 54);
+        c.print(&format!("{}😀你", "x".repeat(22)));
+        c.resize(5, 25);
+        c.attach(p, true);
+        assert_eq!(run_to_end(&mut c).code(), Some(3));
+        assert!(!c.running());
+        c.print("weiter\n");
+        assert!(c.text().starts_with("[Anzeige zurückgesetzt]"), "{}", c.text());
     }
 
     #[test]
