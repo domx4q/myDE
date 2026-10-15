@@ -55,7 +55,7 @@ impl App {
             Event::Key(k) if inert(k.code) => {}
             Event::Key(k) if k.kind != KeyEventKind::Release => {
                 self.last_shift = None;
-                self.handle_key(with_caps_lock(k))
+                self.handle_key(self.legacy_key(with_caps_lock(k)))
             }
             Event::Mouse(m) => self.handle_mouse(m),
             Event::Paste(text) => match self.overlay {

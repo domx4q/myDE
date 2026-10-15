@@ -402,7 +402,8 @@ pub fn terminal_item(replies: Option<Replies>, term: Option<String>, colorterm: 
     };
     let mut effects = Vec::new();
     if !r.kitty_keys {
-        effects.push("Ctrl+Shift-Tasten und doppeltes Shift fehlen");
+        effects
+            .push("Ctrl+Shift-Tasten und doppeltes Shift fehlen – myDE nimmt Alt+Shift (README „Terminal ohne kitty“)");
     }
     if !matches!(colorterm.as_deref(), Some("truecolor" | "24bit")) {
         effects.push("Farben vereinfacht");
@@ -670,7 +671,10 @@ mod tests {
         let item = terminal_item(Some(plain), s("xterm-256color"), None);
         assert_eq!(item.level, Level::Warn);
         assert_eq!(item.result, "unbekannt, TERM=xterm-256color");
-        assert_eq!(item.effect, "Ctrl+Shift-Tasten und doppeltes Shift fehlen; Farben vereinfacht");
+        assert_eq!(
+            item.effect,
+            "Ctrl+Shift-Tasten und doppeltes Shift fehlen – myDE nimmt Alt+Shift (README „Terminal ohne kitty“); Farben vereinfacht"
+        );
         let silent = terminal_item(Some(Replies::default()), None, s("24bit"));
         assert_eq!(silent.result, "antwortet nicht, TERM=?");
         assert_eq!(terminal_item(None, None, None).result, "nicht geprüft (kein Terminal)");
