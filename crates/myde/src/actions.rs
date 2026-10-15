@@ -593,8 +593,12 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         "SaveAll" => {
             if let Some(i) = app.docs.iter().position(|d| d.conflict) {
                 app.overlay = crate::overlay::Overlay::ExternalChange(i);
-            } else if app.save_all() {
-                app.set_status("Alle Dateien gespeichert");
+            } else {
+                app.status = None;
+                // A note from saving (e.g. switched to UTF-8) stays visible.
+                if app.save_all() && app.status.is_none() {
+                    app.set_status("Alle Dateien gespeichert");
+                }
             }
             true
         }

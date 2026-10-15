@@ -488,7 +488,15 @@ impl App {
         }
         let content = dv.doc.contents();
         let path = dv.doc.path.clone();
-        match fileio::save_atomic(&path, content.as_bytes()) {
+        let mut note = None;
+        let bytes = dv.doc.encoding.encode(&content).unwrap_or_else(|| {
+            // A char Latin-1 cannot hold (e.g. €): UTF-8 keeps every char, and says so.
+            dv.doc.encoding = fileio::Encoding::Utf8;
+            note =
+                Some(format!("{} enthält Zeichen außerhalb von ISO-8859-1 – jetzt als UTF-8 gespeichert", dv.title()));
+            content.clone().into_bytes()
+        });
+        match fileio::save_atomic(&path, &bytes) {
             Ok(stamp) => {
                 dv.doc.mark_saved(stamp);
                 if let Some(j) = dv.journal.take() {
@@ -499,6 +507,9 @@ impl App {
                 }
                 if let Err(e) = self.history.snapshot(&path, &content, now_ms()) {
                     self.set_error(format!("Local History: {e}"));
+                }
+                if let Some(n) = note {
+                    self.set_error(n);
                 }
                 self.git_saved();
                 true
@@ -684,6 +695,7 @@ impl App {
                 dv.doc.read_only = None;
                 let _ = dv.doc.replace_all(&l.text);
                 dv.doc.line_ending = l.line_ending;
+                dv.doc.encoding = l.encoding;
                 dv.doc.read_only = l.read_only;
                 if dv.note == Some(crate::notes::NoteLock::Locked) {
                     dv.doc.read_only = Some(crate::notes::NOTE_RO.to_string());

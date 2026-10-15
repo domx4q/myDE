@@ -59,6 +59,7 @@ pub struct StatusInfo<'a> {
     /// 1-based line and column.
     pub position: Option<(usize, usize)>,
     pub line_ending: &'a str,
+    pub encoding: &'a str,
     pub read_only: bool,
     pub lsp: Option<&'a str>,
     /// Git branch of the project.
@@ -79,8 +80,9 @@ pub fn render_status(buf: &mut Buffer, area: Rect, info: &StatusInfo, theme: &Th
     }
     let right = match info.position {
         Some((l, c)) => format!(
-            "{lsp}{l}:{c}  {}  UTF-8{} ",
+            "{lsp}{l}:{c}  {}  {}{} ",
             info.line_ending,
+            info.encoding,
             if info.read_only { "  [schreibgeschützt]" } else { "" }
         ),
         None => lsp,
@@ -122,6 +124,7 @@ mod tests {
             error: false,
             position: Some((3, 7)),
             line_ending: "LF",
+            encoding: "UTF-8",
             read_only: false,
             lsp: None,
             branch: None,
@@ -142,6 +145,7 @@ mod tests {
             error: false,
             position: Some((1, 1)),
             line_ending: "LF",
+            encoding: "UTF-8",
             read_only: false,
             lsp: Some("clangd"),
             branch: Some("main"),

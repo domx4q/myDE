@@ -22,7 +22,7 @@ const TEMPLATE_HINT: &str = "Vorlage: Tab nächstes Feld · Shift+Tab zurück ·
 const RENAME_HINT: &str = "Umbenennen: Enter übernehmen · Esc abbrechen · Shift+F6 Dialog";
 
 /// Caret position for the status bar: line, column, line ending, read-only.
-type StatusPos = (usize, usize, &'static str, bool);
+type StatusPos = (usize, usize, &'static str, &'static str, bool);
 
 impl App {
     /// One tab's text (reading view or editor) in `body`: terminal cursor, status position, gutter width.
@@ -59,7 +59,7 @@ impl App {
                 focused,
             };
             r.top = myde_tui::reading::render_reading(buf, body, &v, &self.theme);
-            return (None, Some((r.cursor + 1, 1, dv.doc.line_ending.label(), true)), 0);
+            return (None, Some((r.cursor + 1, 1, dv.doc.line_ending.label(), dv.doc.encoding.label(), true)), 0);
         }
         let brace = dv.brace_match();
         let (matches, current) = match &self.overlay {
@@ -91,6 +91,7 @@ impl App {
             rope.char_to_line(head) + 1,
             visual_col(rope, head, self.settings.tab_width) + 1,
             dv.doc.line_ending.label(),
+            dv.doc.encoding.label(),
             dv.doc.read_only.is_some(),
         );
         (cursor, Some(pos), gutter)
@@ -469,7 +470,8 @@ impl App {
                 error,
                 position: position.map(|p| (p.0, p.1)),
                 line_ending: position.map_or("", |p| p.2),
-                read_only: position.is_some_and(|p| p.3),
+                encoding: position.map_or("", |p| p.3),
+                read_only: position.is_some_and(|p| p.4),
                 lsp: lsp_label.as_deref(),
                 branch: self.git_branch(),
                 mode: vim_mode.as_deref(),

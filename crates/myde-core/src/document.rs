@@ -40,6 +40,7 @@ pub struct Document {
     pub path: PathBuf,
     pub lang: Lang,
     pub line_ending: LineEnding,
+    pub encoding: crate::fileio::Encoding,
     pub read_only: Option<String>,
     pub stamp: Option<Stamp>,
 }
@@ -57,6 +58,7 @@ impl Document {
             lang: Lang::detect(&path, text.lines().next().unwrap_or("")),
             path,
             line_ending: LineEnding::Lf,
+            encoding: crate::fileio::Encoding::Utf8,
             read_only: None,
             stamp: None,
         }
@@ -65,6 +67,7 @@ impl Document {
     pub fn from_loaded(path: PathBuf, l: Loaded) -> Self {
         let mut d = Self::new(path, &l.text);
         d.line_ending = l.line_ending;
+        d.encoding = l.encoding;
         d.read_only = l.read_only;
         d.stamp = l.stamp;
         d

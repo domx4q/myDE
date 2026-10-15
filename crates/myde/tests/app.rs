@@ -332,6 +332,23 @@ fn local_history_revert() {
 }
 
 #[test]
+fn latin1_file_keeps_its_encoding_until_a_char_does_not_fit() {
+    let d = tmp("latin1");
+    fs::write(d.join("a.c"), b"// Gr\xfc\xdfe\n").unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    ch(&mut a, 'X');
+    ctrl(&mut a, 's');
+    assert_eq!(fs::read(d.join("a.c")).unwrap(), b"X// Gr\xfc\xdfe\n");
+    let mut term = Terminal::new(TestBackend::new(80, 6)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    assert!(format!("{:?}", term.backend().buffer()).contains("ISO-8859-1"));
+    ch(&mut a, '€');
+    ctrl(&mut a, 's');
+    assert_eq!(fs::read_to_string(d.join("a.c")).unwrap(), "X€// Grüße\n", "saved as UTF-8 instead");
+    assert!(a.status().unwrap().contains("UTF-8"));
+}
+
+#[test]
 fn paste_with_cr_line_breaks_becomes_lines() {
     // GNOME Terminal and xterm send pasted line breaks as CR.
     let (_, mut a) = file("paste-cr", "");
