@@ -26,8 +26,9 @@ pub const CHUNK: usize = 16 * 1024;
 const IN_FLIGHT: usize = 8;
 /// After `stop`, SIGKILL follows if the process still runs.
 const KILL_AFTER: Duration = Duration::from_millis(500);
-/// A shell or build whose grandchild keeps the terminal or pipe open still counts as ended
-/// this long after it was reaped; a program of the Run window only after `stop`.
+/// A process whose descendant left its group and keeps the terminal or pipe open still counts
+/// as ended this long after it was reaped (for a Run program: after its keeper, which waits for
+/// the group).
 const LINGER: Duration = Duration::from_millis(300);
 
 pub struct Spec<'a> {
@@ -46,8 +47,6 @@ pub struct Proc {
     eof: bool,
     stop_at: Option<Instant>,
     status: Option<(ExitStatus, Instant)>,
-    /// `poll_exit` gives up waiting for the end of output `LINGER` after the reap.
-    linger: bool,
 }
 
 fn command(spec: &Spec) -> io::Result<Command> {
@@ -189,7 +188,20 @@ unsafe fn keep_session() -> io::Result<()> {
         // Exit code 1 should `waitpid` ever fail.
         let mut status: libc::c_int = 1 << 8;
         while libc::waitpid(program, &mut status, 0) < 0 && interrupted() {}
-        while libc::waitpid(-1, std::ptr::null_mut(), 0) > 0 || interrupted() {}
+        // Only the program's own group, like a shell: a daemon that left it with setsid() is
+        // left to init instead of keeping the run going. Polled: a blocking wait for the group
+        // would not notice a child leaving it and wait for that child after all.
+        let group = libc::getpgrp();
+        let pause = libc::timespec { tv_sec: 0, tv_nsec: 20_000_000 };
+        loop {
+            match libc::waitpid(-group, std::ptr::null_mut(), libc::WNOHANG) {
+                0 => {
+                    libc::nanosleep(&pause, std::ptr::null_mut());
+                }
+                r if r > 0 || interrupted() => {}
+                _ => break,
+            }
+        }
         if libc::WIFSIGNALED(status) {
             let sig = libc::WTERMSIG(status);
             // The program dumped its core already; not a second one of myDE's memory.
@@ -268,8 +280,7 @@ impl Proc {
         };
         let rx = reader(master.try_clone()?, wake);
         let input = Some(writer(master.try_clone()?));
-        let linger = !keeper;
-        Ok(Proc { child, master: Some(master), input, rx, eof: false, stop_at: None, status: None, linger })
+        Ok(Proc { child, master: Some(master), input, rx, eof: false, stop_at: None, status: None })
     }
 
     /// Starts `spec` in its own process group with stdout and stderr on one pipe and no stdin.
@@ -281,7 +292,7 @@ impl Proc {
             cmd.spawn()?
         };
         let rx = reader(r, wake);
-        Ok(Proc { child, master: None, input: None, rx, eof: false, stop_at: None, status: None, linger: true })
+        Ok(Proc { child, master: None, input: None, rx, eof: false, stop_at: None, status: None })
     }
 
     pub fn id(&self) -> u32 {
@@ -323,8 +334,6 @@ impl Proc {
             signal_group(self.child.id(), libc::SIGTERM);
             self.stop_at = Some(Instant::now());
         }
-        // A descendant outside the group may keep the terminal open.
-        self.linger = true;
     }
 
     /// The exit status once the process ended and its output was read.
@@ -339,7 +348,7 @@ impl Proc {
             self.status = Some((s, now));
         }
         let (s, at) = self.status?;
-        (self.eof || (self.linger && now.saturating_duration_since(at) >= LINGER)).then_some(s)
+        (self.eof || now.saturating_duration_since(at) >= LINGER).then_some(s)
     }
 }
 
@@ -507,6 +516,17 @@ mod tests {
             assert!(out.contains("frueh") && out.contains("spaet"), "{out:?}");
             assert_eq!(s.code(), Some(code), "{out:?}");
         }
+    }
+
+    #[test]
+    fn program_does_not_wait_for_a_daemon_that_left_the_session() {
+        let argv = sh("setsid sleep 3 & echo frueh");
+        let mut p = Proc::program(&spec(&argv), 24, 80, None).unwrap();
+        let mut out = String::new();
+        let t = Instant::now();
+        let s = finish(&mut p, &mut out);
+        assert!(t.elapsed() < Duration::from_secs(2), "ends like in a shell: {:?}", t.elapsed());
+        assert_eq!(s.code(), Some(0), "{out:?}");
     }
 
     #[test]
