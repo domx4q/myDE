@@ -116,3 +116,11 @@ pub fn edits_to_changes(rope: &Rope, edits: &[(LspRange, String)]) -> Vec<Change
 
 /// Edits of one file inside a `WorkspaceEdit`.
 pub type FileEdits = (PathBuf, Vec<(LspRange, String)>);
+
+/// Parameter info: the signature and the active parameter.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Signature {
+    pub label: String,
+    /// Char range of the active parameter inside `label`.
+    pub active: Option<(usize, usize)>,
+}

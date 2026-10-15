@@ -1,7 +1,7 @@
 //! LSP data conversions: URIs, positions (UTF-32 = char offsets) and result parsing.
 
 pub use myde_core::textpos::{
-    CompletionItem, FileEdits, LspPos, LspRange, edits_to_changes, from_lsp, strip_snippet, to_lsp,
+    CompletionItem, FileEdits, LspPos, LspRange, Signature, edits_to_changes, from_lsp, strip_snippet, to_lsp,
 };
 use serde_json::{Value, json};
 use std::ffi::OsString;
@@ -121,13 +121,6 @@ pub fn parse_completion(v: &Value) -> (Vec<CompletionItem>, bool) {
         })
         .collect();
     (parsed, incomplete)
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Signature {
-    pub label: String,
-    /// Char range of the active parameter inside `label`.
-    pub active: Option<(usize, usize)>,
 }
 
 pub fn parse_signature_help(v: &Value) -> Option<Signature> {

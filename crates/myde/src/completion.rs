@@ -2,14 +2,15 @@
 
 use crate::actions;
 use crate::app::App;
+#[cfg(feature = "lsp")]
 use crate::lsp::Pending;
 use myde_core::lexer::Tok;
 use myde_core::text::{is_word_char, line_start, line_string};
+use myde_core::textpos::{CompletionItem, Signature, from_lsp, strip_snippet};
 use myde_core::{Change, Edit, Selection, Selections, Transaction};
-use myde_lsp::protocol::{
-    CompletionItem, Signature, from_lsp, parse_completion, parse_signature_help, path_to_uri, pos_json, strip_snippet,
-    to_lsp,
-};
+#[cfg(feature = "lsp")]
+use myde_lsp::protocol::{parse_completion, parse_signature_help, path_to_uri, pos_json, to_lsp};
+#[cfg(feature = "lsp")]
 use myde_lsp::serde_json::{Value, json};
 use myde_tui::popups::TEMPLATE_KIND;
 use std::path::PathBuf;
@@ -110,14 +111,19 @@ impl App {
         let anchor = if trigger.is_some() { head } else { word_start };
         // Templates complete words, never members after `.`/`->`/`::` or include paths.
         let templates = if trigger.is_none() { self.template_items() } else { Vec::new() };
-        self.lsp.sync(&self.docs);
-        let rope = self.docs[self.active].doc.rope();
-        let context = match trigger {
-            Some(c) => json!({"triggerKind": 2, "triggerCharacter": c.to_string()}),
-            None => json!({"triggerKind": 1}),
+        #[cfg(feature = "lsp")]
+        let waiting = {
+            self.lsp.sync(&self.docs);
+            let rope = self.docs[self.active].doc.rope();
+            let context = match trigger {
+                Some(c) => json!({"triggerKind": 2, "triggerCharacter": c.to_string()}),
+                None => json!({"triggerKind": 1}),
+            };
+            let params = json!({"textDocument": {"uri": path_to_uri(&doc)}, "position": pos_json(to_lsp(rope, head)), "context": context});
+            self.lsp.request("textDocument/completion", params, Pending::Completion)
         };
-        let params = json!({"textDocument": {"uri": path_to_uri(&doc)}, "position": pos_json(to_lsp(rope, head)), "context": context});
-        let waiting = self.lsp.request("textDocument/completion", params, Pending::Completion);
+        #[cfg(not(feature = "lsp"))]
+        let waiting: Option<u64> = None;
         if waiting.is_none() && templates.is_empty() {
             if explicit {
                 self.set_status("clangd nicht bereit – keine Vorschläge");
@@ -139,6 +145,7 @@ impl App {
         }
     }
 
+    #[cfg(feature = "lsp")]
     pub(crate) fn on_completion(&mut self, id: u64, result: Value) {
         let Some(c) = &mut self.completion else { return };
         if c.waiting != Some(id) {
@@ -268,6 +275,11 @@ impl App {
         }
     }
 
+    /// Without a language server there is no parameter info.
+    #[cfg(not(feature = "lsp"))]
+    pub fn request_signature(&mut self) {}
+
+    #[cfg(feature = "lsp")]
     pub fn request_signature(&mut self) {
         let Some(dv) = self.active_doc() else { return };
         let doc = dv.doc.path.clone();
@@ -282,6 +294,7 @@ impl App {
         }
     }
 
+    #[cfg(feature = "lsp")]
     pub(crate) fn on_signature(&mut self, id: u64, result: Value) {
         let Some(s) = &mut self.signature else { return };
         if s.waiting != Some(id) {

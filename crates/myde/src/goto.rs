@@ -2,12 +2,15 @@
 //! File Structure and Find Action share one list that is re-ranked on every key.
 
 use crate::app::App;
+#[cfg(feature = "lsp")]
 use crate::lsp::Pending;
 use crate::overlay::Overlay;
 use myde_core::fuzzy;
 use myde_core::project::{self, MAX_FILES};
 use myde_core::symbols::{SymKind, Symbol};
+#[cfg(feature = "lsp")]
 use myde_lsp::protocol::{parse_document_symbols, path_to_uri};
+#[cfg(feature = "lsp")]
 use myde_lsp::serde_json::{Value, json};
 use myde_tui::field::TextField;
 use myde_tui::input;
@@ -198,6 +201,7 @@ fn save_private_atomic(file: &Path, text: &str) -> std::io::Result<()> {
 }
 
 /// LSP `SymbolKind` → kind letter of the popup.
+#[cfg(feature = "lsp")]
 fn lsp_kind_char(kind: u32) -> char {
     match kind {
         5 | 10 | 11 | 23 | 26 => 'T',
@@ -459,6 +463,8 @@ impl App {
     /// `FileStructurePopup` (Ctrl+F12): clangd's outline of the file, without clangd the scanner's.
     pub fn file_structure(&mut self) {
         let Some(dv) = self.active_doc() else { return };
+        #[cfg(not(any(feature = "notes", feature = "lsp")))]
+        let _ = dv;
         #[cfg(feature = "notes")]
         if let Some(r) = &dv.reading {
             let items: Vec<GotoItem> = r
@@ -483,6 +489,7 @@ impl App {
             self.overlay = Overlay::Goto(st);
             return;
         }
+        #[cfg(feature = "lsp")]
         if crate::lsp::lsp_doc(dv) && self.lsp.is_ready() {
             let params = json!({"textDocument": {"uri": path_to_uri(&dv.doc.path)}});
             let pending = Pending::Structure { doc: dv.doc.path.clone(), version: dv.doc.version() };
@@ -496,6 +503,7 @@ impl App {
     }
 
     /// clangd's answer (`Null` after an error: the scanner instead). Dropped when the user went on.
+    #[cfg(feature = "lsp")]
     pub(crate) fn on_structure(&mut self, result: Value, doc: PathBuf, version: u64) {
         let Some(dv) = self.active_doc() else { return };
         if dv.doc.path != doc || dv.doc.version() != version || !matches!(self.overlay, Overlay::None) {

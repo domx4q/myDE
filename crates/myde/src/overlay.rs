@@ -3,7 +3,8 @@
 use myde_core::diff::DiffLine;
 use myde_core::journal::Recovered;
 use myde_core::search::Query;
-use myde_lsp::protocol::{CodeAction, LspPos};
+#[cfg(feature = "lsp")]
+use myde_core::textpos::LspPos;
 use myde_tui::field::TextField;
 use std::path::PathBuf;
 
@@ -53,6 +54,7 @@ pub enum Overlay {
     Message(String),
     Doc(DocState),
     Pick(PickState),
+    #[cfg(feature = "lsp")]
     Rename(RenameState),
     Goto(crate::goto::GotoState),
     FileOp(FileOpState),
@@ -63,8 +65,10 @@ pub enum Overlay {
 
 pub enum PickKind {
     /// Places in LSP coordinates (the file may not be open yet).
+    #[cfg(feature = "lsp")]
     Usages(Vec<(PathBuf, LspPos)>),
-    Actions(Vec<CodeAction>),
+    #[cfg(feature = "lsp")]
+    Actions(Vec<myde_lsp::protocol::CodeAction>),
     /// Programs after a make/CMake build.
     #[cfg(feature = "run")]
     Program(Vec<PathBuf>),

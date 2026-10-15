@@ -186,6 +186,7 @@ impl App {
             Overlay::History(_) => self.history_key(k),
             Overlay::Doc(_) => self.doc_key(k),
             Overlay::Pick(_) => self.pick_key(k),
+            #[cfg(feature = "lsp")]
             Overlay::Rename(_) => self.rename_key(k),
             Overlay::Goto(_) => self.goto_popup_key(k),
             Overlay::FileOp(_) => self.fileop_key(k),
@@ -356,7 +357,10 @@ impl App {
                 if m.modifiers.contains(KeyModifiers::CONTROL) {
                     dv.doc.set_sels(Selections::caret(pos));
                     self.mouse.drag_anchor = None;
-                    self.goto_declaration();
+                    #[cfg(feature = "lsp")]
+                    if self.action_on("GotoDeclaration") {
+                        self.goto_declaration();
+                    }
                     return;
                 }
                 let cur = dv.doc.sels().clone();

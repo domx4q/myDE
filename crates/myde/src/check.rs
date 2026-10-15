@@ -302,6 +302,7 @@ fn settings(config_dir: &Path) -> Item {
 pub const CLANGD_LIMIT: Duration = Duration::from_secs(20);
 
 /// Real completion on a tiny project: `p.` must offer the fields `x` and `y`.
+#[cfg(feature = "lsp")]
 pub fn clangd(cfg: &Config, dir: &Path, limit: Duration) -> Item {
     use myde_lsp::protocol::{initialize_params, parse_completion, path_to_uri};
     use myde_lsp::serde_json::json;
@@ -531,6 +532,7 @@ fn tool_items(cfg: &Config, dir: &Path) -> Vec<Item> {
             items.push(build_flags(cfg, dir));
         }
     }
+    #[cfg(feature = "lsp")]
     if on(Feature::Lsp) {
         items.push(clangd(cfg, dir, CLANGD_LIMIT));
     }

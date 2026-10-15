@@ -620,6 +620,7 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
             app.cycle_tab(-1);
             true
         }
+        #[cfg(feature = "lsp")]
         "GotoDeclaration" | "GotoImplementation" | "GotoTypeDeclaration" => {
             app.goto_declaration();
             true
@@ -693,14 +694,17 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
             app.show_templates();
             true
         }
+        #[cfg(feature = "lsp")]
         "FindUsages" | "ShowUsages" => {
             app.find_usages();
             true
         }
+        #[cfg(feature = "lsp")]
         "RenameElement" => {
             app.rename();
             true
         }
+        #[cfg(feature = "lsp")]
         "ShowIntentionActions" => {
             app.show_intentions();
             true
