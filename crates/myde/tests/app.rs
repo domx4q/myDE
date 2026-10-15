@@ -3508,6 +3508,26 @@ fn build_errors_are_counted_selected_and_open_on_enter() {
 }
 
 #[test]
+fn a_build_error_after_tabs_and_umlauts_opens_at_its_column() {
+    if !has("gcc") {
+        return;
+    }
+    // gcc counts a tab up to the next multiple of 8 unless told to count bytes.
+    let line = "\t\tconst char *s = \"ä\"; int x = y;";
+    let (_d, mut a) =
+        c_project("run-col", &[("main.c", &format!("int main(void)\n{{\n{line}\n\treturn 0;\n}}\n"))], FAST);
+    ctrl_f(&mut a, 9);
+    wait_for(&mut a, "build end", |a| a.run.phase == Phase::Idle);
+    let text = run_text(&mut a);
+    assert!(text.contains("Bauen fehlgeschlagen"), "{text}");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    let dv = &a.docs[a.active];
+    let head = dv.doc.sels().primary().head;
+    let y = line.chars().position(|c| c == 'y').unwrap();
+    assert_eq!(head - dv.doc.rope().line_to_char(2), y, "{text}");
+}
+
+#[test]
 fn ctrl_alt_down_walks_the_places_from_the_editor() {
     if !has("gcc") {
         return;
