@@ -1,14 +1,17 @@
 //! myde-gui (Spec 11.3): myDE in its own window. The same App and render as in the terminal,
 //! drawn as a cell grid; keys and mouse arrive as the crossterm events the app knows.
 
+mod deco;
 mod grid;
 mod keys;
+mod lines;
 mod paint;
 
 use grid::GridBackend;
 use myde::app::{App, Options};
 use myde::runtime::{guarded, install_panic_hook};
 use myde_core::paths;
+use myde_tui::shapes::{self, Shape};
 use paint::Painter;
 use ratatui::Terminal;
 use ratatui::crossterm::event::Event;
@@ -54,6 +57,8 @@ struct Gui {
     error: Option<String>,
     /// When the app ticks next (autosave, journal sync), also during continuous input.
     next_tick: Instant,
+    /// Where the last frame put dialogs, popups, tabs, fields and selected rows (Spec 11.3a).
+    shapes: Vec<Shape>,
 }
 
 impl Gui {
@@ -99,6 +104,12 @@ impl Gui {
             self.app.set_error("Darstellungsfehler – Details im crash.log");
             let _ = self.term.clear();
         }
+        // Equal cells with moved shapes (a dialog over the same text) still need a new picture.
+        let shapes = shapes::take();
+        if shapes != self.shapes {
+            self.shapes = shapes;
+            self.term.backend_mut().dirty = true;
+        }
         self.term.backend().dirty
     }
 
@@ -121,12 +132,13 @@ impl Gui {
         }
         let painter = &mut self.painter;
         let grid = self.term.backend();
+        let shapes = &self.shapes;
         let painted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let Ok(mut buf) = v.surface.buffer_mut() else { return false };
             if buf.len() < w * h {
                 return false;
             }
-            painter.paint(grid, &mut buf, w, h);
+            painter.paint(grid, shapes, &mut buf, w, h);
             buf.present().is_ok()
         }));
         match painted {
@@ -283,6 +295,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    shapes::enable();
     let mut app = App::new(Options {
         files: args.iter().map(PathBuf::from).collect(),
         state_dir: paths::state_dir(),
@@ -319,6 +332,7 @@ fn main() -> ExitCode {
         stop,
         error: None,
         next_tick: Instant::now(),
+        shapes: Vec::new(),
     };
     // A panic outside the guarded handlers (inside winit) still ends with everything saved.
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| event_loop.run_app(&mut gui)));

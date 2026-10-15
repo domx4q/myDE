@@ -191,6 +191,10 @@ Schrift: `fc-match monospace`, sonst DejaVu/Noto/Liberation Mono; eigene mit
 `MYDE_GUI_FONT=/pfad/schrift.ttf`, Größe `MYDE_GUI_SIZE=18` (Pixel). Fenster schließen = Beenden wie
 `Ctrl+Shift+Q`. Bilder in Notizen zeigt nur kitty.
 
+Im Fenster sehen Dialoge, Popups, Tabs und Eingabefelder wie Fensterelemente aus: Schatten, runde
+Ecken, Kopfleiste, durchgehende Linien, blaue Linie unter dem aktiven Tab. Der Text bleibt im
+festen Raster der Monospace-Schrift.
+
 ## Funktionen ein- und ausschalten
 
 `./myde --features` zeigt, welche Funktionen im Programm stecken und welche eingeschaltet sind.
