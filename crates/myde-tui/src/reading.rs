@@ -7,6 +7,9 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use unicode_width::UnicodeWidthChar;
 
+/// Bytes of one cell's symbol: a character and a few combining marks.
+const MAX_CELL_BYTES: usize = 16;
+
 pub struct ReadingView<'a> {
     pub lines: &'a [Line],
     pub cursor: usize,
@@ -95,7 +98,10 @@ pub fn render_reading(buf: &mut Buffer, area: Rect, v: &ReadingView, theme: &The
                 let w = c.width().unwrap_or(0) as u16;
                 if w == 0 {
                     // Combining marks and the like belong to the character before.
-                    if let Some(px) = last {
+                    // At most a few per cell: thousands in a row would make every frame slow.
+                    if let Some(px) = last
+                        && buf[(px, y)].symbol().len() < MAX_CELL_BYTES
+                    {
                         let sym = format!("{}{c}", buf[(px, y)].symbol());
                         buf[(px, y)].set_symbol(&sym);
                     }
@@ -170,6 +176,21 @@ mod tests {
             ReadingView { lines: &out.lines, cursor: 0, sel: None, top: 0, hits: &[], current: None, focused: true };
         render_reading(&mut buf, area, &v, &Theme::darcula());
         assert_eq!(buf[(0, 0)].symbol(), "e\u{301}");
+        assert_eq!(buf[(1, 0)].symbol(), "x");
+    }
+
+    #[test]
+    fn endless_combining_marks_stay_cheap() {
+        let src = format!("e{}x\n", "\u{301}".repeat(200_000));
+        let out = render(&src, 10);
+        let area = Rect::new(0, 0, 10, 1);
+        let mut buf = Buffer::empty(area);
+        let v =
+            ReadingView { lines: &out.lines, cursor: 0, sel: None, top: 0, hits: &[], current: None, focused: true };
+        let t = std::time::Instant::now();
+        render_reading(&mut buf, area, &v, &Theme::darcula());
+        assert!(t.elapsed() < std::time::Duration::from_millis(500), "{:?}", t.elapsed());
+        assert!(buf[(0, 0)].symbol().len() <= MAX_CELL_BYTES + 4);
         assert_eq!(buf[(1, 0)].symbol(), "x");
     }
 
