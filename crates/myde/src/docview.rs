@@ -35,12 +35,9 @@ pub struct Diag {
 /// Ctrl+W ranges from the language server: document version, caret position, ranges (innermost first).
 pub type SelectionRanges = (u64, usize, Vec<(usize, usize)>);
 
-/// Documents the language server sees: C files that are not notes.
+/// Documents a language server sees: files of a language with a server that are not notes.
 pub fn lsp_doc(dv: &DocView) -> bool {
-    if dv.note.is_some() {
-        return false;
-    }
-    dv.doc.lang == myde_core::Lang::C
+    dv.note.is_none() && !dv.doc.lang.server.is_empty()
 }
 
 pub const NOTE_RO: &str = "Notiz – F4 zum Bearbeiten";

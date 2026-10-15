@@ -4,9 +4,10 @@ use crate::app::App;
 use crate::docview::Diag;
 use crate::lsp::Pending;
 use crate::overlay::Overlay;
+use myde_core::textpos::{from_lsp_in, to_lsp_in};
 use myde_lsp::LspEvent;
 use myde_lsp::protocol::parse_selection_ranges;
-use myde_lsp::protocol::{from_lsp, parse_diagnostics, parse_hover, path_to_uri, pos_json, to_lsp};
+use myde_lsp::protocol::{parse_diagnostics, parse_hover, path_to_uri, pos_json};
 use myde_lsp::protocol::{parse_locations, parse_workspace_edit};
 use myde_lsp::serde_json::Value;
 use myde_lsp::serde_json::json;
@@ -52,15 +53,16 @@ impl App {
 
     fn on_diagnostics(&mut self, params: &Value) {
         let Some((path, list)) = parse_diagnostics(params) else { return };
+        let enc = self.lsp.enc_of(&path);
         let Some(dv) = self.docs.iter_mut().find(|d| d.doc.path == path) else { return };
         let rope = dv.doc.rope();
         let mut diags: Vec<Diag> = list
             .into_iter()
             .map(|d| {
-                let from = from_lsp(rope, d.range.0);
+                let from = from_lsp_in(rope, d.range.0, enc);
                 Diag {
                     from,
-                    to: from_lsp(rope, d.range.1).max(from),
+                    to: from_lsp_in(rope, d.range.1, enc).max(from),
                     severity: d.severity,
                     message: d.message,
                     lsp: d.raw,
@@ -83,8 +85,9 @@ impl App {
         let Some(dv) = self.active_doc() else { return };
         let head = dv.doc.sels().primary().head;
         let from = (dv.doc.path.clone(), head);
-        let params =
-            json!({"textDocument": {"uri": path_to_uri(&from.0)}, "position": pos_json(to_lsp(dv.doc.rope(), head))});
+        let enc = self.lsp.enc_of(&from.0);
+        let params = json!({"textDocument": {"uri": path_to_uri(&from.0)},
+                            "position": pos_json(to_lsp_in(dv.doc.rope(), head, enc))});
         self.lsp.sync(&self.docs);
         if self.lsp.request("textDocument/definition", params, Pending::Definition { from }).is_none() {
             self.set_status("clangd nicht bereit");
@@ -102,7 +105,7 @@ impl App {
         }
         self.open(&path);
         let Some(i) = self.docs.iter().position(|d| d.doc.path == path) else { return };
-        let pos = from_lsp(self.docs[i].doc.rope(), range.0);
+        let pos = from_lsp_in(self.docs[i].doc.rope(), range.0, self.lsp.enc_of(&path));
         self.back.push(from);
         self.forward.clear();
         self.jump(i, pos);
@@ -115,21 +118,25 @@ impl App {
             return;
         }
         let rope = dv.doc.rope();
-        let params =
-            json!({"textDocument": {"uri": path_to_uri(&dv.doc.path)}, "positions": [pos_json(to_lsp(rope, pos))]});
+        let enc = self.lsp.enc_of(&dv.doc.path);
+        let params = json!({"textDocument": {"uri": path_to_uri(&dv.doc.path)},
+                            "positions": [pos_json(to_lsp_in(rope, pos, enc))]});
         let pending = Pending::SelectionRange { doc: dv.doc.path.clone(), version: dv.doc.version(), pos };
         self.lsp.sync(&self.docs);
         let _ = self.lsp.request("textDocument/selectionRange", params, pending);
     }
 
     pub(crate) fn on_selection_range(&mut self, result: Value, doc: PathBuf, version: u64, pos: usize) {
+        let enc = self.lsp.enc_of(&doc);
         let Some(dv) = self.docs.iter_mut().find(|d| d.doc.path == doc) else { return };
         if dv.doc.version() != version {
             return;
         }
         let rope = dv.doc.rope();
-        let ranges =
-            parse_selection_ranges(&result).into_iter().map(|r| (from_lsp(rope, r.0), from_lsp(rope, r.1))).collect();
+        let ranges = parse_selection_ranges(&result)
+            .into_iter()
+            .map(|r| (from_lsp_in(rope, r.0, enc), from_lsp_in(rope, r.1, enc)))
+            .collect();
         dv.lsp_ranges = Some((version, pos, ranges));
     }
 

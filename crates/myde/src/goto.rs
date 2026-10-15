@@ -490,7 +490,7 @@ impl App {
             return;
         }
         #[cfg(feature = "lsp")]
-        if crate::lsp::lsp_doc(dv) && self.lsp.is_ready() {
+        if crate::lsp::lsp_doc(dv) && self.lsp.is_ready_for(&dv.doc.path) {
             let params = json!({"textDocument": {"uri": path_to_uri(&dv.doc.path)}});
             let pending = Pending::Structure { doc: dv.doc.path.clone(), version: dv.doc.version() };
             self.lsp.sync(&self.docs);

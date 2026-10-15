@@ -148,8 +148,22 @@ Archiv selbst bauen (Rust mit Target `x86_64-unknown-linux-musl`, `zip`):
 
 Neben C kennt myDE C++, Rust, Python, Shell, Go, JavaScript/TypeScript und Java (Farben, `Ctrl+/`,
 Einrückung, `Ctrl+F12`, `Shift+F10`); Markdown, TOML, JSON, YAML, Makefile und CMake nur farbig.
-Die Klausur-Ausgabe enthält nur C. Completion, Go-to und Fehleranzeige über Sprachserver gibt es
-vorerst nur für C (clangd).
+Die Klausur-Ausgabe enthält nur C.
+
+Completion, Go-to, Usages, Rename und Fehleranzeige kommen vom Sprachserver der Sprache. clangd (C,
+C++) startet von selbst; alle anderen erst, wenn sie in `config/config.toml` stehen, weil sie Code des
+geöffneten Projekts ausführen können (z. B. rust-analyzer `build.rs`, typescript-language-server
+`node_modules`):
+
+    [lsp.rust]
+    command = ["rust-analyzer"]
+
+Vorgaben und Pakete: `rust-analyzer` (rustup), `pylsp` (apt: python3-pylsp), `gopls` (apt: gopls),
+`typescript-language-server --stdio` (npm), `bash-language-server start` (npm), `jdtls`.
+Mehrere Server laufen gleichzeitig; die Statuszeile zeigt den der aktiven Datei.
+
+`Ctrl+Alt+L` formatiert C/C++ mit clang-format, sonst mit rustfmt, black, gofmt, prettier (ohne
+Projekt-Konfiguration) oder shfmt – ersetzbar mit `[format.<sprache>] command = [...]`.
 
 `Shift+F10` startet je nach Datei:
 
