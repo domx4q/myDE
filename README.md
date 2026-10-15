@@ -245,8 +245,9 @@ in Normal und Visual ist der Caret ein Block.
 - **Insert-Modus** ist der gewohnte myDE-Editor (Completion, Live Templates, Klammerpaare, alle
   Ctrl-Tasten); `Esc` (oder `Ctrl+[`) geht nach Normal.
 - **Normal/Visual:** Vim bekommt alle Tasten ohne Ctrl/Alt und `Ctrl+R` `Ctrl+D` `Ctrl+U` `Ctrl+O`
-  `Ctrl+I` `Ctrl+V` `Ctrl+A` `Ctrl+X`; alles andere (`Ctrl+S`, `Ctrl+Shift+A`, `Ctrl+B`, `Ctrl+E`,
-  `Alt+…`, `F…`, Doppel-Shift) bleibt IDE.
+  `Ctrl+I` `Ctrl+V` `Ctrl+A` `Ctrl+X` (in Visual sind `Ctrl+A`/`Ctrl+X` Alles auswählen/Ausschneiden);
+  alles andere (`Ctrl+S`, `Ctrl+Shift+A`, `Ctrl+B`, `Ctrl+E`, `Alt+…`, `F…`, Doppel-Shift) bleibt IDE.
+  Mehrere Auswahlen (`Alt+J`), Live Templates und Umbenennen schalten auf Insert: Tippen ersetzt.
 - Bewegungen, Operatoren (`d c y > < gu gU g~ gc`) mit Textobjekten (`iw`, `i(`, `a"`, `ip` …), Zähler,
   `.`, Register (`"a`…; das unbenannte Register ist die Zwischenablage), Makros `qa`…`q` / `@a`,
   Marken `ma` / `` `a ``, Suche `/` `?` `n` `N` `*` `#` (Muster in Regex-Syntax wie bei `Ctrl+F`,

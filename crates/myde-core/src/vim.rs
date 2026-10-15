@@ -948,7 +948,7 @@ fn pair_object(
         if lead > start {
             return Some((start, lead - 1, true));
         }
-        return Some((start, start, false));
+        return Some((o + 1, o + 1, false));
     }
     Some((start, c.max(start), false))
 }
