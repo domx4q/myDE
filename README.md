@@ -53,6 +53,8 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
 - Eine Notiz öffnet sich rechts im **Notizbereich** neben dem Code, mit eigenen Tabs. `Alt+3` springt
   hinein, noch einmal `Alt+3` blendet ihn aus (die Notizen bleiben offen), `Esc` springt zurück zum Code,
   `Shift+Esc` blendet aus. Breite: Rand mit der Maus ziehen oder `Ctrl+Alt+Shift+←/→`.
+- Probleme (`Alt+6`), Run-Fenster (`Alt+4`) und Terminal (`Alt+F12`) liegen unten über die ganze Breite,
+  unter Code und Notizbereich.
 - `.md`-Notizen erscheinen als Leseansicht: Überschriften, Listen, Tabellen und Codeblöcke formatiert.
   `Ctrl+C` in einem Codeblock kopiert den ganzen Block; `Shift+↑/↓` markiert Zeilen;
   `Ctrl+F` sucht, `Ctrl+F12` springt zu Überschriften.
