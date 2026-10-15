@@ -1,11 +1,12 @@
 //! Find bar, prompts, message boxes and list dialogs with diff preview.
 
 use crate::field::TextField;
+use crate::shapes::{self, Shape};
 use crate::theme::Theme;
 use myde_core::diff::{DiffLine, Tag};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 
 pub struct FindBar<'a> {
     pub query: &'a TextField,
@@ -23,10 +24,18 @@ fn dialog(theme: &Theme) -> Style {
     Style::default().bg(theme.dialog_bg).fg(theme.fg)
 }
 
+/// Frame color of an input field for a graphical front end.
+pub(crate) fn focus(theme: &Theme, focused: bool) -> Color {
+    if focused { theme.accent } else { theme.dialog_border }
+}
+
 /// Draws `label` + field text; returns the cursor x position.
-fn field(buf: &mut Buffer, x: u16, y: u16, w: u16, label: &str, f: &TextField, style: Style) -> u16 {
+fn field(buf: &mut Buffer, (x, y, w): (u16, u16, u16), label: &str, f: &TextField, style: Style, focus: Color) -> u16 {
     buf.set_stringn(x, y, label, w as usize, style);
     let lw = label.chars().count() as u16;
+    if w > lw {
+        shapes::record(Shape::Field { area: Rect::new(x + lw, y, w - lw, 1), color: focus });
+    }
     let bold = style.add_modifier(Modifier::BOLD);
     let room = w.saturating_sub(lw) as usize;
     buf.set_stringn(x + lw, y, &f.text, room, bold);
@@ -60,14 +69,15 @@ pub fn render_find_bar(buf: &mut Buffer, area: Rect, fb: &FindBar, theme: &Theme
     ];
     let rw: u16 = right.iter().map(|r| r.0.chars().count() as u16).sum();
     let fw = area.width.saturating_sub(rw + 1);
-    let mut cursor = (field(buf, area.x, area.y, fw, " Suchen:   ", fb.query, style), area.y);
+    let mut cursor =
+        (field(buf, (area.x, area.y, fw), " Suchen:   ", fb.query, style, focus(theme, !fb.focus_replace)), area.y);
     let mut x = area.right().saturating_sub(rw);
     for (t, s) in &right {
         buf.set_stringn(x, area.y, t, area.right().saturating_sub(x) as usize, *s);
         x += t.chars().count() as u16;
     }
     if let (Some(r), true) = (fb.replace, area.height > 1) {
-        let rx = field(buf, area.x, area.y + 1, fw, " Ersetzen: ", r, style);
+        let rx = field(buf, (area.x, area.y + 1, fw), " Ersetzen: ", r, style, focus(theme, fb.focus_replace));
         let help = " Alt+P ersetzen · Alt+A alle ";
         let hx = area.right().saturating_sub(help.chars().count() as u16);
         buf.set_stringn(hx, area.y + 1, help, area.right().saturating_sub(hx) as usize, style.fg(theme.gutter_fg));
@@ -93,6 +103,7 @@ pub(crate) fn draw_box(buf: &mut Buffer, r: Rect, title: &str, theme: &Theme) ->
     if r.width < 2 || r.height < 2 {
         return Rect::new(r.x, r.y, 0, 0);
     }
+    shapes::record(Shape::Dialog { area: r, bg: theme.dialog_bg, border: theme.dialog_border });
     let border = style.fg(theme.dialog_border);
     for x in r.x..r.right() {
         buf.set_string(x, r.y, "─", border);
@@ -124,7 +135,7 @@ pub fn render_prompt(
     if inner.width == 0 || inner.height == 0 {
         return (area.x, area.y);
     }
-    (field(buf, inner.x, inner.y, inner.width, label, f, dialog(theme)), inner.y)
+    (field(buf, (inner.x, inner.y, inner.width), label, f, dialog(theme), theme.accent), inner.y)
 }
 
 pub fn render_message(buf: &mut Buffer, area: Rect, title: &str, text: &str, theme: &Theme) {
@@ -156,6 +167,10 @@ pub fn render_list_dialog(buf: &mut Buffer, area: Rect, d: &ListDialog, theme: &
     let first = d.selected.saturating_sub(body_h - 1);
     for (row, (i, item)) in d.items.iter().enumerate().skip(first).take(body_h).enumerate() {
         let s = if i == d.selected { Style::default().bg(theme.selection).fg(theme.fg) } else { style };
+        if i == d.selected {
+            let area = Rect::new(inner.x, inner.y + row as u16, list_w, 1);
+            shapes::record(Shape::Pick { area, base: theme.dialog_bg, fill: theme.selection });
+        }
         buf.set_stringn(inner.x, inner.y + row as u16, format!(" {item:<w$}", w = list_w as usize), list_w as usize, s);
     }
     let dx = inner.x + list_w + 1;
