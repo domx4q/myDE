@@ -51,18 +51,19 @@ pub struct NotesState {
     pub last_click: Option<(Instant, usize)>,
 }
 
-/// The notes: `notes/` beside the program, else `<settings folder>/notes`, plus the embedded ones.
-pub fn load_notes(config_dir: &Path) -> Notes {
+/// The notes: `<project>/notes`, then `notes/` beside the program, else `<settings folder>/notes`,
+/// plus the embedded ones.
+pub fn load_notes(config_dir: &Path, project: Option<&Path>) -> Notes {
     let dir = myde_core::paths::exe_dir()
         .map(|d| d.join("notes"))
         .filter(|d| d.is_dir())
         .unwrap_or_else(|| config_dir.join("notes"));
-    Notes::lazy(dir, BLOB)
+    Notes::lazy(dir, BLOB).with_project(project.map(Path::to_path_buf))
 }
 
 impl NotesState {
-    pub fn new(config_dir: &Path) -> NotesState {
-        let notes = load_notes(config_dir);
+    pub fn new(config_dir: &Path, project: Option<&Path>) -> NotesState {
+        let notes = load_notes(config_dir, project);
         NotesState {
             notes,
             list: Vec::new(),
@@ -161,7 +162,7 @@ impl App {
 
     /// For tests: notes as if they were built into the program.
     pub fn set_embedded_notes(&mut self, files: Vec<(String, Vec<u8>)>) {
-        self.notes.notes = Notes::new(self.notes.notes.dir.clone(), files);
+        self.notes.notes.set_embedded(files);
         self.notes.refresh();
     }
 
@@ -202,6 +203,7 @@ impl App {
         if is_markdown(rel) {
             dv.reading = Some(crate::reading::Reading::new());
         }
+        dv.side = true;
         self.docs.push(dv);
         self.activate(self.docs.len() - 1);
         true
@@ -290,9 +292,9 @@ impl App {
         Some(out)
     }
 
-    /// Where the active tab wants its picture: a PNG note, kitty, nothing over the editor.
+    /// Where the notes panel's tab wants its picture: a PNG note, kitty, nothing over the editor.
     pub(crate) fn wanted_image(&self, body: Rect) -> Option<(PathBuf, Rect)> {
-        let dv = self.active_doc()?;
+        let dv = self.docs.get(self.shown_in(true)?)?;
         let path = &dv.doc.path;
         let png = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png"));
         if !self.graphics
@@ -332,6 +334,7 @@ impl App {
         let mut dv = DocView::new(Document::new(path, text));
         dv.doc.read_only = Some(reason.to_string());
         dv.note = Some(NoteLock::Derived);
+        dv.side = true;
         self.docs.push(dv);
         self.activate(self.docs.len() - 1);
         self.set_status(reason);
@@ -365,6 +368,7 @@ impl App {
             Ok(l) => {
                 let mut dv = DocView::new(Document::from_loaded(path, l));
                 dv.note = Some(NoteLock::Editable);
+                dv.side = self.docs[i].side;
                 self.docs[i] = dv;
                 true
             }
@@ -484,7 +488,7 @@ impl App {
         let Some(e) = self.notes.rows.get(i).cloned() else { return };
         self.notes.selected = i;
         self.notes.speed.clear();
-        let inner = Rect::new(area.x + 1, area.y, area.width.saturating_sub(1), area.height);
+        let inner = Rect::new(area.x, area.y, area.width.saturating_sub(1), area.height);
         let mx = myde_tui::tree::tree_marker_x(inner, e.depth);
         let now = Instant::now();
         let double = self.notes.last_click.is_some_and(|(t, j)| j == i && now.duration_since(t) <= DOUBLE_CLICK);

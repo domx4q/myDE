@@ -64,6 +64,8 @@ pub struct DocView {
     pub note: Option<crate::notes::NoteLock>,
     /// Markdown note shown rendered instead of the text (Spec 7.5).
     pub reading: Option<crate::reading::Reading>,
+    /// Shown in the notes panel on the right instead of the code area (Spec 7.7).
+    pub side: bool,
 }
 
 impl DocView {
@@ -93,6 +95,7 @@ impl DocView {
             brackets: None,
             note: None,
             reading: None,
+            side: false,
         }
     }
 

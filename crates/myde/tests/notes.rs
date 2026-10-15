@@ -81,18 +81,64 @@ fn notes_window_lists_folder_and_embedded() {
     assert!(lines.iter().any(|l| l.contains("e.md (eingebettet)")), "{lines:#?}");
     assert!(lines.iter().any(|l| l.contains(" Projekt")), "tree still open: {lines:#?}");
     let (t, n) = (a.layout_tree(), a.layout_notes());
-    assert_eq!((t.x, n.x + n.width), (0, 100), "tree left, notes right");
-    assert!(n.width >= 20);
+    assert_eq!((t.x, n.x, n.y), (0, 0, t.bottom()), "notes below the tree in the left column");
 }
 
 #[test]
-fn both_tree_windows_leave_room_for_the_editor() {
-    let (_, mut a) = notes_app("narrow");
+fn left_column_split_between_tree_and_notes() {
+    let (_, mut a) = notes_app("split");
     alt(&mut a, '1');
     alt(&mut a, '2');
-    screen(&mut a, 50, 12);
+    let lines = screen(&mut a, 90, 13);
     let (t, n) = (a.layout_tree(), a.layout_notes());
-    assert!(n.width == 0 || 50 - t.width - n.width >= 20, "tree {t:?}, notes {n:?}");
+    // 12 rows above the status bar: the tree gets the odd row.
+    assert_eq!((t.x, t.y, t.width, t.height), (0, 0, 30, 6), "{lines:#?}");
+    assert_eq!((n.x, n.y, n.width, n.height), (0, 6, 30, 6), "{lines:#?}");
+    assert!(lines[0].starts_with(" Projekt"), "{lines:#?}");
+    assert!(lines[6].starts_with(" Notizen"), "{lines:#?}");
+    assert!(lines[7].contains("▸ sub"), "{lines:#?}");
+    assert!(a.layout_editor().x >= 30, "editor right of the column");
+}
+
+#[test]
+fn notes_alone_take_the_full_left_column() {
+    let (_, mut a) = notes_app("alone");
+    alt(&mut a, '2');
+    let lines = screen(&mut a, 90, 13);
+    let (t, n) = (a.layout_tree(), a.layout_notes());
+    assert_eq!(t.width, 0);
+    assert_eq!((n.x, n.y, n.width, n.height), (0, 0, 30, 12), "{lines:#?}");
+    assert!(lines[0].starts_with(" Notizen"), "{lines:#?}");
+    assert_eq!(a.layout_editor().x, 30);
+}
+
+#[test]
+fn tree_alone_unchanged() {
+    let (_, mut a) = notes_app("treealone");
+    alt(&mut a, '1');
+    screen(&mut a, 90, 13);
+    let (t, n) = (a.layout_tree(), a.layout_notes());
+    assert_eq!((t.x, t.y, t.width, t.height), (0, 0, 30, 12));
+    assert_eq!(n.width, 0);
+}
+
+#[test]
+fn click_in_lower_notes_tree_selects_the_row() {
+    let (_, mut a) = notes_app("lowclick");
+    alt(&mut a, '1');
+    alt(&mut a, '2');
+    screen(&mut a, 90, 13);
+    let n = a.layout_notes();
+    // Row 2 of the notes body: "a.md".
+    a.handle_event(Event::Mouse(ratatui::crossterm::event::MouseEvent {
+        kind: ratatui::crossterm::event::MouseEventKind::Down(ratatui::crossterm::event::MouseButton::Left),
+        column: n.x + 4,
+        row: n.y + 2,
+        modifiers: M::NONE,
+    }));
+    a.after_event();
+    assert_eq!(a.notes.selected, 1);
+    assert!(a.notes_focused());
 }
 
 #[test]
@@ -182,7 +228,9 @@ fn mouse(a: &mut App, kind: MouseEventKind, x: u16, y: u16) {
 #[test]
 fn md_note_opens_in_the_reading_view() {
     let (_, mut a) = reading_app("read-open", LESEN);
-    let lines = screen(&mut a, 100, 20);
+    // The notes panel: right of its border.
+    let lines: Vec<String> =
+        screen(&mut a, 100, 20).iter().map(|l| l.rsplit('│').next().unwrap_or("").to_string()).collect();
     assert!(a.docs[a.active].reading.is_some());
     assert!(lines.iter().any(|l| l.trim_end() == "Titel"), "{lines:#?}");
     assert!(!lines.iter().any(|l| l.contains("# Titel")), "{lines:#?}");
@@ -205,7 +253,6 @@ fn reading_keys_move_select_and_copy() {
     assert_eq!(a.clipboard.get().0, "Titel\n\nEin Absatz mit fett.");
     key(&mut a, KeyCode::End, M::CONTROL);
     assert_eq!(cursor(&a), 10);
-    key(&mut a, KeyCode::Esc, M::NONE);
     key(&mut a, KeyCode::Char('c'), M::CONTROL);
     assert_eq!(a.clipboard.get().0, "Ende.", "no selection: the current line");
 }
@@ -413,6 +460,7 @@ fn goto_file_finds_notes() {
     key(&mut a, KeyCode::Enter, M::NONE);
     assert_eq!(a.docs[a.active].title(), "Notiz: b.c");
     assert!(a.docs[a.active].doc.read_only.is_some());
+    assert!(a.docs[a.active].side, "search hits open in the notes panel");
     key(&mut a, KeyCode::Char('n'), M::CONTROL | M::SHIFT);
     typ(&mut a, "e.md");
     key(&mut a, KeyCode::Enter, M::NONE);
@@ -433,6 +481,7 @@ fn find_in_path_scope_notes() {
     assert!(lines.iter().any(|l| l.contains("Bereich: Notizen")), "{lines:#?}");
     key(&mut a, KeyCode::Enter, M::NONE);
     assert_eq!(a.docs[a.active].title(), "Notiz: e.md");
+    assert!(a.docs[a.active].side, "Find in Path hits on notes open in the notes panel");
     screen(&mut a, 100, 20);
     assert_eq!(a.docs[a.active].reading.as_ref().unwrap().cursor, 0);
     a.open(&d.join("main.c"));
@@ -505,7 +554,7 @@ fn hidden_notes_window_does_not_keep_the_keys() {
     let (_, mut a) = notes_app("hidden");
     alt(&mut a, '1');
     alt(&mut a, '2');
-    screen(&mut a, 50, 12);
+    screen(&mut a, 15, 12);
     assert_eq!(a.layout_notes().width, 0);
     assert!(!a.notes_focused(), "a window that is not shown cannot have the focus");
     assert!(a.status().is_some_and(|s| s.contains("zu schmal")), "{:?}", a.status());
@@ -542,4 +591,42 @@ fn f4_with_an_open_conflict_explains() {
     key(&mut a, KeyCode::F(4), M::NONE);
     assert!(a.status().is_some_and(|s| s.contains("Konflikt")), "{:?}", a.status());
     assert!(a.docs[i].reading.is_none(), "stays editable until the conflict is decided");
+}
+
+#[test]
+fn project_notes_folder_is_listed() {
+    let (d, _) = notes_app("projnotes");
+    fs::create_dir_all(d.join("notes")).unwrap();
+    fs::write(d.join("notes/projekt.md"), "# P\n").unwrap();
+    fs::write(d.join("notes/a.md"), "# Projekt gewinnt\n").unwrap();
+    // The app was built before the folder existed: a new app sees it.
+    let mut a2 = App::new(Options {
+        files: vec![d.join("main.c")],
+        state_dir: d.join("state2"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    alt(&mut a2, '2');
+    let lines = screen(&mut a2, 100, 20).join("\n");
+    assert!(lines.contains("projekt.md"), "{lines}");
+    assert!(lines.contains("a.md"), "{lines}");
+    assert!(a2.open_note("a.md"));
+    assert_eq!(a2.docs[a2.active].doc.path, d.join("notes/a.md"));
+}
+
+#[test]
+fn empty_notes_hint_names_all_folders() {
+    let d = tmp("hintall");
+    fs::create_dir_all(d.join("config")).unwrap();
+    fs::write(d.join("config/config.toml"), "[lsp]\ncommand = []\n").unwrap();
+    fs::write(d.join("main.c"), "int x;\n").unwrap();
+    let mut a = App::new(Options {
+        files: vec![d.join("main.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    alt(&mut a, '2');
+    let all = screen(&mut a, 120, 20).join("\n");
+    assert!(all.contains("im Projekt"), "{all}");
 }

@@ -41,10 +41,18 @@ Nach einem Absturz: myDE neu starten, es bietet die Wiederherstellung an (oder `
 
 ## Notizen
 
-Eigene Notizen (Markdown `.md`, C-Beispiele `.c`/`.h`, Text) liegen in `notes/` neben dem Programm,
-sonst in `~/.config/myde/notes/`; Unterordner sind erlaubt.
+Eigene Notizen (Markdown `.md`, C-Beispiele `.c`/`.h`, Text, PDFs, Bilder) kommen aus diesen Quellen,
+Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weiter oben:
 
-- `Alt+2` öffnet das Notizfenster rechts (der Projektbaum `Alt+1` bleibt links sichtbar).
+1. `notes/` im geöffneten Projekt (neben deinen C-Dateien),
+2. `notes/` neben dem Programm, sonst `~/.config/myde/notes/`,
+3. die ins Programm eingebetteten Notizen (`scripts/release.sh --embed-notes`).
+
+- Links teilen sich Projektbaum (`Alt+1`, oben) und Notizbaum (`Alt+2`, unten) die Spalte; ist nur einer
+  offen, bekommt er die ganze Höhe.
+- Eine Notiz öffnet sich rechts im **Notizbereich** neben dem Code, mit eigenen Tabs. `Alt+3` springt
+  hinein, noch einmal `Alt+3` blendet ihn aus (die Notizen bleiben offen), `Esc` springt zurück zum Code,
+  `Shift+Esc` blendet aus. Breite: Rand mit der Maus ziehen oder `Ctrl+Alt+Shift+←/→`.
 - `.md`-Notizen erscheinen als Leseansicht: Überschriften, Listen, Tabellen und Codeblöcke formatiert.
   `Ctrl+C` in einem Codeblock kopiert den ganzen Block; `Shift+↑/↓` markiert Zeilen;
   `Ctrl+F` sucht, `Ctrl+F12` springt zu Überschriften.
@@ -79,7 +87,8 @@ sonst in `~/.config/myde/notes/`; Unterordner sind erlaubt.
 | Ctrl+F / Ctrl+R | Suchen / Ersetzen |
 | Ctrl+Shift+F / Ctrl+Shift+R | in Dateien suchen / ersetzen |
 | Alt+1 | Projektbaum |
-| Alt+2 | Notizen |
+| Alt+2 | Notizbaum |
+| Alt+3 | Notizbereich rechts |
 | F4 | Notiz bearbeiten / Leseansicht |
 | Alt+6 | Probleme |
 | Shift+F10 | Bauen und Starten |

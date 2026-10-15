@@ -165,6 +165,9 @@ pub const IMPLEMENTED: &[&str] = &[
     "FileStructurePopup",
     "ActivateProjectToolWindow",
     "ActivateBookmarksToolWindow",
+    "ActivateFindToolWindow",
+    "ResizeToolWindowLeft",
+    "ResizeToolWindowRight",
     "EditSource",
     "SelectIn",
     "NewFile",
@@ -462,7 +465,8 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         "SelectAllOccurrences" => sels(app, |d, _| carets::select_all_occurrences(d)),
         "EditorAddCaretPerSelectedLine" => sels(app, |d, _| Some(carets::caret_per_line(d))),
         "EditorEscape" => {
-            app.active_doc().and_then(|dv| carets::escape(&dv.doc)).is_some() && sels(app, |d, _| carets::escape(d))
+            (app.active_doc().and_then(|dv| carets::escape(&dv.doc)).is_some() && sels(app, |d, _| carets::escape(d)))
+                || app.leave_locked_note()
         }
         "EditorBackSpace" => edit_op(app, |d, st| Some(edit::backspace(d, st))),
         "$Delete" => edit_op(app, |d, _| Some(edit::delete(d))),
@@ -630,6 +634,12 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
             app.toggle_notes();
             true
         }
+        "ActivateFindToolWindow" => {
+            app.toggle_side();
+            true
+        }
+        "ResizeToolWindowLeft" => app.resize_side(2),
+        "ResizeToolWindowRight" => app.resize_side(-2),
         "ActivateProjectToolWindow" => {
             app.toggle_tree();
             true
