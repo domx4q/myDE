@@ -118,6 +118,25 @@ impl ViewState {
         target.map_or(pos, |r| v.pos_in_row(rope, r, x))
     }
 
+    /// `n` screen rows up (< 0) or down from `pos` at column `x` (wrap mode; stops at the ends).
+    pub fn rows_step(&self, rope: &Rope, pos: usize, n: isize, x: usize, tab: usize) -> usize {
+        (0..n.unsigned_abs()).fold(pos, |p, _| self.row_step(rope, p, n.signum(), x, tab))
+    }
+
+    /// Scrolls so that the screen row of `pos` is in the middle (wrap mode).
+    pub fn center_on(&mut self, rope: &Rope, pos: usize, tab: usize) {
+        self.tab = tab;
+        let mut r = self.row_of(rope, pos.min(rope.len_chars()));
+        for _ in 0..self.height / 2 {
+            match self.prev_row(rope, r) {
+                Some(p) => r = p,
+                None => break,
+            }
+        }
+        (self.top, self.top_sub) = r;
+        self.follow = false;
+    }
+
     fn ensure_visible_wrapped(&mut self, rope: &Rope, pos: usize) {
         self.left = 0;
         let caret = self.row_of(rope, pos);

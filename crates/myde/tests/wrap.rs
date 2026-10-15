@@ -103,3 +103,50 @@ fn reading_view_says_it_always_wraps() {
     key(&mut a, KeyCode::F(4), M::NONE);
     assert!(active_wrap(&a));
 }
+
+/// 60 lines that each take two screen rows at width 40 (36 text columns).
+fn paged_app(name: &str) -> App {
+    let (d, mut a) = wrap_app(name);
+    let line = format!("{}\n", "wort ".repeat(10));
+    fs::write(d.join("lang.c"), line.repeat(60)).unwrap();
+    a.open(&d.join("lang.c"));
+    key(&mut a, KeyCode::Char('z'), M::ALT);
+    screen(&mut a, 40, 20);
+    a
+}
+
+fn caret_line(a: &App) -> usize {
+    let dv = &a.docs[a.active];
+    dv.doc.rope().char_to_line(dv.doc.sels().primary().head)
+}
+
+#[test]
+fn page_down_shows_the_next_screen() {
+    let mut a = paged_app("pagedown");
+    // 18 text rows = 9 lines of 2 rows.
+    assert!(myde::actions::dispatch(&mut a, "EditorPageDown"));
+    screen(&mut a, 40, 20);
+    let top = a.docs[a.active].view.top;
+    assert!((8..=9).contains(&top), "no unseen lines skipped: top {top}");
+    assert!((9..=10).contains(&caret_line(&a)), "caret one screen lower: {}", caret_line(&a));
+    assert!(myde::actions::dispatch(&mut a, "EditorPageUp"));
+    screen(&mut a, 40, 20);
+    assert_eq!(a.docs[a.active].view.top, 0);
+}
+
+#[test]
+fn page_bottom_and_center_keep_the_caret_on_screen() {
+    let mut a = paged_app("pageedge");
+    assert!(myde::actions::dispatch(&mut a, "EditorMoveToPageBottom"));
+    assert!((7..=8).contains(&caret_line(&a)), "last visible line: {}", caret_line(&a));
+    for _ in 0..30 {
+        key(&mut a, KeyCode::Down, M::NONE);
+    }
+    screen(&mut a, 40, 20);
+    let line = caret_line(&a);
+    assert!(myde::actions::dispatch(&mut a, "EditorScrollToCenter"));
+    screen(&mut a, 40, 20);
+    let v = &a.docs[a.active].view;
+    assert!(v.top <= line && line <= v.top + 8, "caret line {line} visible from {}", v.top);
+    assert!(line - v.top >= 3, "about centered: top {} line {line}", v.top);
+}
