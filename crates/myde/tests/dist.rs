@@ -113,6 +113,18 @@ fn launcher_falls_back_to_the_current_terminal_without_kitty() {
 }
 
 #[test]
+fn launcher_falls_back_when_kitty_cannot_open_a_window() {
+    let root = checkout("brokenkitty");
+    // e.g. no OpenGL 3.3 on an old graphics card or in a VM
+    script(&root.join("bin/kitty"), "#!/bin/sh\necho 'GLFW error: GLX: Failed to create context' >&2\nexit 1\n");
+    script(&root.join("dist/myde"), "#!/bin/sh\necho \"myde-direkt $*\"\n");
+    let out = launch(&root);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "myde-direkt test.c\n");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("kitty ließ sich nicht starten"));
+}
+
+#[test]
 fn launcher_uses_kitty_conf_beside_it() {
     let root = checkout("beside");
     fs::write(root.join("dist/kitty.conf"), "# archive\n").unwrap();

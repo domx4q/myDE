@@ -74,8 +74,13 @@ fn system_set(text: &str) {
         let spawned =
             Command::new(cmd).args(args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
         let Ok(mut child) = spawned else { continue };
+        // Written from a thread: a tool that never reads (hung X server) would block on a pipe
+        // fuller than 64 KiB; the timeout kills it, which ends the write.
         if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(text.as_bytes());
+            let data = text.as_bytes().to_vec();
+            std::thread::spawn(move || {
+                let _ = stdin.write_all(&data);
+            });
         }
         if wait_with_timeout(&mut child, TIMEOUT) {
             return;

@@ -31,10 +31,20 @@ if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
     exec "$editor" "$@"
 fi
 if command -v kitty >/dev/null 2>&1; then
+    # Not exec: kitty may fail to open a window at all (e.g. no OpenGL 3.3 on old graphics or in a
+    # VM). A quick failure falls back to this terminal; a later exit code is myDE's own.
+    start=$(date +%s)
     if [ -n "$conf" ]; then
-        exec kitty --config "$conf" --title myDE "$editor" "$@"
+        kitty --config "$conf" --title myDE "$editor" "$@"
+    else
+        kitty --title myDE "$editor" "$@"
     fi
-    exec kitty --title myDE "$editor" "$@"
+    code=$?
+    if [ "$code" -eq 0 ] || [ $(($(date +%s) - start)) -gt 3 ]; then
+        exit "$code"
+    fi
+    echo "kitty ließ sich nicht starten – myDE startet im aktuellen Terminal (manche Tasten fehlen, siehe ./myde --check)" >&2
+    exec "$editor" "$@"
 fi
 echo "kitty nicht gefunden – myDE startet im aktuellen Terminal (manche Tasten fehlen, siehe ./myde --check)" >&2
 exec "$editor" "$@"

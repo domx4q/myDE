@@ -271,6 +271,21 @@ mod tests {
     }
 
     #[test]
+    fn moving_whole_lines_down_and_up_is_a_round_trip() {
+        // Whole lines selected (ends at the next line start); the last line has no newline.
+        // (A block ending in an empty line moved onto the last line cannot keep that line selected:
+        // its end is then the end of the text, which also means "up to the last line break".)
+        for start in ["«a\nb\n»c", "x\n«a\nb\n»c", "«a\n»b"] {
+            let mut d = doc(start);
+            let e = move_lines(&d, false).unwrap();
+            d.apply(e).unwrap();
+            let e = move_lines(&d, true).unwrap();
+            d.apply(e).unwrap();
+            assert_eq!(show(&d).replace(['«', '»'], ""), start.replace(['«', '»'], ""), "from {start:?}");
+        }
+    }
+
+    #[test]
     fn join() {
         assert_eq!(run("foo|\n    bar", join_lines), "foo| bar");
         assert_eq!(run("«a\nb\nc»", join_lines), "a| b c");
