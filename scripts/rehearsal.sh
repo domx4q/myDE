@@ -20,6 +20,7 @@ check
 [ "$code" = 0 ] || { echo "FEHLER: erster Lauf endet mit $code" >&2; exit 1; }
 if grep -q '^✗' /tmp/check.txt; then echo "FEHLER: ✗ im ersten Lauf" >&2; exit 1; fi
 grep -q 'nicht geprüft (kein Terminal)' /tmp/check.txt || { echo "FEHLER: Terminal-Punkt" >&2; exit 1; }
+grep -q '^✓ man-Seiten' /tmp/check.txt || { echo "FEHLER: man-Seiten fehlen" >&2; exit 1; }
 apt-get remove -y -qq clangd >/dev/null
 check
 [ "$code" = 1 ] || { echo "FEHLER: ohne clangd endet --check mit $code" >&2; exit 1; }
