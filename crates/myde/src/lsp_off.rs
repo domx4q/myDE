@@ -10,7 +10,7 @@ pub use crate::docview::lsp_doc;
 pub struct Lsp;
 
 impl Lsp {
-    pub fn new(_cmd: Vec<String>, _root: PathBuf) -> Self {
+    pub fn new(_cmds: Vec<(&'static str, Vec<String>)>, _root: PathBuf) -> Self {
         Lsp
     }
 
@@ -28,7 +28,7 @@ impl Lsp {
 
     pub fn tick(&mut self, _now: Instant) {}
 
-    pub fn label(&self) -> Option<&'static str> {
+    pub fn label_for(&self, _dv: &DocView) -> Option<String> {
         None
     }
 }

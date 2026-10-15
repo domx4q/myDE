@@ -1,12 +1,16 @@
-//! Language server lifecycle and document sync. One server (clangd) for C files.
+//! Language servers (Spec 11.2): one server per command, started when a file of one of its
+//! languages is open (clangd for C and C++, rust-analyzer for Rust, …). `Lsp` is the pool the app
+//! talks to; requests go to the server of the file they name.
 
 use crate::docview::DocView;
-use myde_lsp::protocol::{initialize_params, path_to_uri, semantic_legend};
+use myde_core::Lang;
+use myde_core::textpos::Enc;
+use myde_lsp::protocol::{initialize_params, path_to_uri, semantic_legend, uri_to_path};
 use myde_lsp::serde_json::{Value, json};
 use myde_lsp::{LspClient, LspEvent};
 use std::collections::HashMap;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -82,10 +86,15 @@ const STALL: Duration = Duration::from_secs(20);
 
 pub use crate::docview::lsp_doc;
 
-pub struct Lsp {
-    pub state: LspState,
+/// One server process (restarted on crashes) and the documents it knows.
+struct Server {
+    /// Languages (ids) this server's command is configured for.
+    langs: Vec<&'static str>,
+    /// How the server counts characters (from `initialize`).
+    enc: Enc,
+    state: LspState,
     /// Semantic token type and modifier names announced by the server.
-    pub legend: (Vec<String>, Vec<String>),
+    legend: (Vec<String>, Vec<String>),
     client: Option<LspClient>,
     cmd: Vec<String>,
     root: PathBuf,
@@ -99,11 +108,13 @@ pub struct Lsp {
     waker: Arc<OnceLock<Waker>>,
 }
 
-impl Lsp {
-    pub fn new(cmd: Vec<String>, root: PathBuf) -> Self {
+impl Server {
+    fn new(cmd: Vec<String>, langs: Vec<&'static str>, root: PathBuf, waker: Arc<OnceLock<Waker>>) -> Self {
         let (tx, rx) = mpsc::channel();
         let state = if cmd.is_empty() { LspState::Disabled } else { LspState::Off };
         Self {
+            langs,
+            enc: Enc::Utf32,
             state,
             legend: (Vec::new(), Vec::new()),
             client: None,
@@ -116,21 +127,21 @@ impl Lsp {
             last_rx: Instant::now(),
             tx,
             rx,
-            waker: Arc::new(OnceLock::new()),
+            waker,
         }
     }
 
-    /// Called from server threads after each message so the event loop wakes up.
-    pub fn set_waker(&self, w: Waker) {
-        let _ = self.waker.set(w);
+    /// One of this server's documents.
+    fn owns(&self, dv: &DocView) -> bool {
+        lsp_doc(dv) && self.langs.contains(&dv.doc.lang.id)
     }
 
-    pub fn is_ready(&self) -> bool {
+    fn is_ready(&self) -> bool {
         self.state == LspState::Ready
     }
 
     /// Starts the server again on the next tick (e.g. after compile_flags.txt appeared).
-    pub fn restart(&mut self) {
+    fn restart(&mut self) {
         if matches!(self.state, LspState::Disabled | LspState::Missing) {
             return;
         }
@@ -140,8 +151,8 @@ impl Lsp {
         self.state = LspState::Off;
     }
 
-    pub fn ensure_started(&mut self, docs: &[DocView]) {
-        if self.state == LspState::Off && docs.iter().any(lsp_doc) {
+    fn ensure_started(&mut self, docs: &[DocView]) {
+        if self.state == LspState::Off && docs.iter().any(|d| self.owns(d)) {
             self.start();
         }
     }
@@ -180,7 +191,7 @@ impl Lsp {
     }
 
     /// Next event of the current server process; events of replaced processes are dropped.
-    pub fn poll(&mut self) -> Option<LspEvent> {
+    fn poll(&mut self) -> Option<LspEvent> {
         loop {
             let (generation, ev) = self.rx.try_recv().ok()?;
             if generation == self.generation {
@@ -191,7 +202,7 @@ impl Lsp {
     }
 
     /// Protocol housekeeping. Returns responses the app has to act on.
-    pub fn handle(&mut self, ev: LspEvent, docs: &[DocView]) -> Option<(u64, Pending, Result<Value, String>)> {
+    fn handle(&mut self, ev: LspEvent, docs: &[DocView]) -> Option<(u64, Pending, Result<Value, String>)> {
         match ev {
             LspEvent::Response { id, result } => {
                 let (p, _) = self.pending.remove(&id)?;
@@ -199,7 +210,10 @@ impl Lsp {
                     return Some((id, p, result));
                 }
                 match &result {
-                    Ok(v) => self.legend = semantic_legend(v),
+                    Ok(v) => {
+                        self.legend = semantic_legend(v);
+                        self.enc = Enc::from_name(v["capabilities"]["positionEncoding"].as_str());
+                    }
                     Err(_) => {
                         self.schedule_restart(Instant::now());
                         return None;
@@ -232,7 +246,7 @@ impl Lsp {
         }
     }
 
-    pub fn request(&mut self, method: &str, params: Value, kind: Pending) -> Option<u64> {
+    fn request(&mut self, method: &str, params: Value, kind: Pending) -> Option<u64> {
         if !self.is_ready() {
             return None;
         }
@@ -241,34 +255,35 @@ impl Lsp {
         Some(id)
     }
 
-    pub fn notify(&self, method: &str, params: Value) {
+    fn notify(&self, method: &str, params: Value) {
         if let Some(c) = &self.client {
             c.notify(method, params);
         }
     }
 
     /// Answers a request the server sent.
-    pub fn respond(&self, id: Value, result: Value) {
+    fn respond(&self, id: Value, result: Value) {
         if let Some(c) = &self.client {
             c.respond(id, result);
         }
     }
 
-    /// Sends opened, changed and closed C documents (full text).
-    pub fn sync(&mut self, docs: &[DocView]) {
+    /// Sends opened, changed and closed documents of this server's languages (full text).
+    fn sync(&mut self, docs: &[DocView]) {
         if !self.is_ready() {
             return;
         }
+        let mine: Vec<&DocView> = docs.iter().filter(|d| self.owns(d)).collect();
         let Some(c) = &self.client else { return };
         let mut open = Vec::new();
-        for dv in docs.iter().filter(|d| lsp_doc(d)) {
+        for dv in mine {
             let path = dv.doc.path.clone();
             let v = dv.doc.version();
             let uri = path_to_uri(&path);
             match self.synced.get(&path) {
                 None => c.notify(
                     "textDocument/didOpen",
-                    json!({"textDocument": {"uri": uri, "languageId": "c", "version": v, "text": dv.doc.rope().to_string()}}),
+                    json!({"textDocument": {"uri": uri, "languageId": dv.doc.lang.id, "version": v, "text": dv.doc.rope().to_string()}}),
                 ),
                 Some(&old) if old != v => c.notify(
                     "textDocument/didChange",
@@ -286,7 +301,7 @@ impl Lsp {
         }
     }
 
-    pub fn tick(&mut self, now: Instant) {
+    fn tick(&mut self, now: Instant) {
         match self.state {
             LspState::Restarting(at) if now >= at => self.start(),
             LspState::Starting | LspState::Ready => {
@@ -301,13 +316,181 @@ impl Lsp {
         }
     }
 
-    pub fn label(&self) -> Option<&'static str> {
+    /// Status bar text: name of the program and its state.
+    fn label(&self) -> Option<String> {
+        let name = self.cmd.first().map_or("", |c| c.rsplit('/').next().unwrap_or(c));
         match self.state {
             LspState::Off | LspState::Disabled => None,
-            LspState::Starting => Some("clangd startet…"),
-            LspState::Ready => Some("clangd"),
-            LspState::Restarting(_) => Some("clangd startet neu…"),
-            LspState::Missing => Some("clangd fehlt (apt install clangd)"),
+            LspState::Starting => Some(format!("{name} startet…")),
+            LspState::Ready => Some(name.to_string()),
+            LspState::Restarting(_) => Some(format!("{name} startet neu…")),
+            LspState::Missing => Some(format!("{name} fehlt ({})", install_hint(name))),
+        }
+    }
+}
+
+/// Where a missing language server comes from.
+fn install_hint(name: &str) -> String {
+    match name {
+        "clangd" => "apt install clangd".into(),
+        "pylsp" => "apt install python3-pylsp".into(),
+        "gopls" => "apt install gopls".into(),
+        "rust-analyzer" => "rustup component add rust-analyzer".into(),
+        "typescript-language-server" | "bash-language-server" => format!("npm install -g {name}"),
+        "jdtls" => "Eclipse JDT Language Server".into(),
+        other => format!("{other} installieren"),
+    }
+}
+
+/// Ids are unique across servers: the server's index sits in the upper bits.
+const ID_SHIFT: u32 = 48;
+
+/// The language servers of all open files.
+pub struct Lsp {
+    /// Language id → command (empty: switched off).
+    cmds: Vec<(&'static str, Vec<String>)>,
+    servers: Vec<Server>,
+    root: PathBuf,
+    waker: Arc<OnceLock<Waker>>,
+    /// Server of the event being handled (answers to server requests go there).
+    current: usize,
+    /// Next server `poll` looks at first (no server starves the others).
+    next_poll: usize,
+}
+
+impl Lsp {
+    /// `cmds`: the command for each language id that has a server.
+    pub fn new(cmds: Vec<(&'static str, Vec<String>)>, root: PathBuf) -> Self {
+        Self { cmds, servers: Vec::new(), root, waker: Arc::new(OnceLock::new()), current: 0, next_poll: 0 }
+    }
+
+    /// Called from server threads after each message so the event loop wakes up.
+    pub fn set_waker(&self, w: Waker) {
+        let _ = self.waker.set(w);
+    }
+
+    fn cmd_of(&self, lang: &str) -> Option<&Vec<String>> {
+        self.cmds.iter().find(|(l, _)| *l == lang).map(|(_, c)| c).filter(|c| !c.is_empty())
+    }
+
+    /// The server for language `lang`, created on first use.
+    fn server_for(&mut self, lang: &'static str) -> Option<usize> {
+        let cmd = self.cmd_of(lang)?.clone();
+        if let Some(i) = self.servers.iter().position(|s| s.cmd == cmd) {
+            return Some(i);
+        }
+        let langs = self.cmds.iter().filter(|(_, c)| *c == cmd).map(|(l, _)| *l).collect();
+        self.servers.push(Server::new(cmd, langs, self.root.clone(), Arc::clone(&self.waker)));
+        Some(self.servers.len() - 1)
+    }
+
+    /// The server of `path`: the one it was sent to, else the one for its language.
+    fn server_of(&self, path: &Path) -> Option<usize> {
+        self.servers.iter().position(|s| s.synced.contains_key(path)).or_else(|| {
+            let cmd = self.cmd_of(Lang::from_path(path).id)?;
+            self.servers.iter().position(|s| s.cmd == *cmd)
+        })
+    }
+
+    fn server_of_params(&self, params: &Value) -> Option<usize> {
+        let uri = params["textDocument"]["uri"].as_str()?;
+        self.server_of(&uri_to_path(uri)?)
+    }
+
+    /// Some server is ready.
+    pub fn is_ready(&self) -> bool {
+        self.servers.iter().any(Server::is_ready)
+    }
+
+    pub fn is_ready_for(&self, path: &Path) -> bool {
+        self.server_of(path).is_some_and(|i| self.servers[i].is_ready())
+    }
+
+    /// How the server of `path` counts characters (UTF-32 when there is none).
+    pub fn enc_of(&self, path: &Path) -> Enc {
+        self.server_of(path).map_or(Enc::Utf32, |i| self.servers[i].enc)
+    }
+
+    /// Semantic token names of the server of `path`.
+    pub fn legend_of(&self, path: &Path) -> Option<&(Vec<String>, Vec<String>)> {
+        self.server_of(path).map(|i| &self.servers[i].legend).filter(|l| !l.0.is_empty())
+    }
+
+    /// Status bar text for a document: its server's name and state.
+    pub fn label_for(&self, dv: &DocView) -> Option<String> {
+        if !lsp_doc(dv) {
+            return None;
+        }
+        let cmd = self.cmd_of(dv.doc.lang.id)?;
+        self.servers.iter().find(|s| s.cmd == *cmd)?.label()
+    }
+
+    /// Starts the servers again on the next tick (e.g. after compile_flags.txt appeared).
+    pub fn restart(&mut self) {
+        for s in &mut self.servers {
+            s.restart();
+        }
+    }
+
+    pub fn ensure_started(&mut self, docs: &[DocView]) {
+        for dv in docs.iter().filter(|d| lsp_doc(d)) {
+            if let Some(i) = self.server_for(dv.doc.lang.id) {
+                self.servers[i].ensure_started(docs);
+            }
+        }
+    }
+
+    pub fn sync(&mut self, docs: &[DocView]) {
+        for s in &mut self.servers {
+            s.sync(docs);
+        }
+    }
+
+    pub fn tick(&mut self, now: Instant) {
+        for s in &mut self.servers {
+            s.tick(now);
+        }
+    }
+
+    /// Next event of any server; `handle` and `respond` then refer to that server.
+    pub fn poll(&mut self) -> Option<LspEvent> {
+        let n = self.servers.len();
+        for k in 0..n {
+            let i = (self.next_poll + k) % n;
+            if let Some(ev) = self.servers[i].poll() {
+                self.current = i;
+                self.next_poll = (i + 1) % n;
+                return Some(ev);
+            }
+        }
+        None
+    }
+
+    /// Protocol housekeeping for the event `poll` returned; ids come back pool-wide.
+    pub fn handle(&mut self, ev: LspEvent, docs: &[DocView]) -> Option<(u64, Pending, Result<Value, String>)> {
+        let i = self.current;
+        let (id, p, r) = self.servers.get_mut(i)?.handle(ev, docs)?;
+        Some(((i as u64) << ID_SHIFT | id, p, r))
+    }
+
+    /// Sends a request to the server of the document in `params` (else the one last heard from).
+    pub fn request(&mut self, method: &str, params: Value, kind: Pending) -> Option<u64> {
+        let i = self.server_of_params(&params).unwrap_or(self.current);
+        let id = self.servers.get_mut(i)?.request(method, params, kind)?;
+        Some((i as u64) << ID_SHIFT | id)
+    }
+
+    pub fn notify(&self, method: &str, params: Value) {
+        let i = self.server_of_params(&params).unwrap_or(self.current);
+        if let Some(s) = self.servers.get(i) {
+            s.notify(method, params);
+        }
+    }
+
+    /// Answers a request the server of the current event sent.
+    pub fn respond(&self, id: Value, result: Value) {
+        if let Some(s) = self.servers.get(self.current) {
+            s.respond(id, result);
         }
     }
 }

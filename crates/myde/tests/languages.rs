@@ -205,3 +205,96 @@ fn a_program_that_cannot_start_is_not_an_apt_package() {
     }
     assert!(!a.run.console.text().contains("apt install"), "{}", a.run.console.text());
 }
+
+// ---- language servers (M6b2) ----
+
+#[cfg(all(feature = "lsp", feature = "lang-python"))]
+mod servers {
+    use super::*;
+    use myde_lsp::serde_json::{Value, json};
+    use std::path::Path;
+
+    /// `examples/fake_lsp` with `script`, recording into `<dir>/<name>.txt`; returns the command.
+    pub fn fake(d: &Path, name: &str, script: &Value) -> (String, PathBuf) {
+        let exe = std::env::current_exe().unwrap();
+        let bin = exe.parent().unwrap().parent().unwrap().join("examples/fake_lsp");
+        let record = d.join(format!("{name}.txt"));
+        let mut script = script.clone();
+        script["record"] = json!(record.display().to_string());
+        let path = d.join(format!("{name}.json"));
+        fs::write(&path, script.to_string()).unwrap();
+        (format!("[{:?}, {:?}]", bin.display().to_string(), path.display().to_string()), record)
+    }
+
+    pub fn pump(a: &mut App, cond: impl Fn(&App) -> bool) -> bool {
+        for _ in 0..500 {
+            a.tick(std::time::Instant::now());
+            a.poll_lsp();
+            a.after_event();
+            if cond(a) {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        false
+    }
+
+    pub fn recorded(p: &Path) -> String {
+        fs::read_to_string(p).unwrap_or_default()
+    }
+
+    /// C and Python files open, each language with its own fake server.
+    pub fn two_servers(name: &str, py_script: Value) -> (PathBuf, App, PathBuf, PathBuf) {
+        let d = tmp(name);
+        let (c_cmd, c_rec) = fake(&d, "c", &json!({}));
+        let (py_cmd, py_rec) = fake(&d, "py", &py_script);
+        fs::write(
+            d.join("config/config.toml"),
+            format!("[lsp]\ncommand = {c_cmd}\n\n[lsp.python]\ncommand = {py_cmd}\n"),
+        )
+        .unwrap();
+        fs::write(d.join("main.c"), "int main(void) { return 0; }\n").unwrap();
+        fs::write(d.join("t.py"), "s = '😀'; x = 1\n").unwrap();
+        let mut a = App::new(Options {
+            files: vec![d.join("main.c"), d.join("t.py")],
+            state_dir: d.join("state"),
+            config_dir: d.join("config"),
+            system_clipboard: false,
+        });
+        assert!(pump(&mut a, |_| recorded(&c_rec).contains("didOpen") && recorded(&py_rec).contains("didOpen")));
+        (d, a, c_rec, py_rec)
+    }
+
+    #[test]
+    fn each_language_gets_its_own_server() {
+        let (_, _, c_rec, py_rec) = two_servers("two", json!({}));
+        let (c, py) = (recorded(&c_rec), recorded(&py_rec));
+        assert!(c.contains("languageId\tc") && !c.contains("languageId\tpython"), "{c}");
+        assert!(py.contains("languageId\tpython") && !py.contains("main.c"), "{py}");
+        assert!(py.contains("utf-32") && py.contains("utf-16"), "both encodings offered: {py}");
+    }
+
+    #[test]
+    fn requests_go_to_the_server_of_the_file() {
+        let (_, mut a, c_rec, py_rec) = two_servers("route", json!({"textDocument/hover": {"contents": "py-doc"}}));
+        a.activate(a.docs.iter().position(|d| d.doc.path.ends_with("t.py")).unwrap());
+        key(&mut a, KeyCode::Char('q'), M::CONTROL);
+        assert!(pump(&mut a, |_| recorded(&py_rec).contains("textDocument/hover")));
+        assert!(!recorded(&c_rec).contains("textDocument/hover"));
+        assert!(pump(
+            &mut a,
+            |a| matches!(&a.overlay, Overlay::Doc(d) if d.lines.iter().any(|l| l.contains("py-doc")))
+        ));
+    }
+
+    #[test]
+    fn a_language_without_a_server_starts_none() {
+        let d = tmp("no-server");
+        let (cmd, rec) = fake(&d, "py", &json!({}));
+        fs::write(d.join("config/config.toml"), format!("[lsp]\ncommand = []\n\n[lsp.python]\ncommand = {cmd}\n"))
+            .unwrap();
+        let mut a = app(&d, "notes.txt", "hallo\n");
+        pump(&mut a, |_| false);
+        assert!(recorded(&rec).is_empty(), "a text file needs no server");
+    }
+}

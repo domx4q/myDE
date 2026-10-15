@@ -426,13 +426,14 @@ impl App {
                 (None, None, Some(h)) => (Some(h.as_str()), false),
                 _ => (None, false),
             };
+            let lsp_label = self.active_doc().and_then(|d| self.lsp.label_for(d));
             let info = StatusInfo {
                 message,
                 error,
                 position: position.map(|p| (p.0, p.1)),
                 line_ending: position.map_or("", |p| p.2),
                 read_only: position.is_some_and(|p| p.3),
-                lsp: self.lsp.label(),
+                lsp: lsp_label.as_deref(),
             };
             chrome::render_status(buf, status, &info, &self.theme);
 

@@ -30,11 +30,11 @@ pub fn sem_kind(legend: &(Vec<String>, Vec<String>), kind: u32, mods: u32) -> Op
 impl App {
     /// Asks for fresh semantic tokens of the active C document once the user paused typing.
     pub fn request_semantic(&mut self, now: Instant) {
-        if self.lsp.legend.0.is_empty() || !self.lsp.is_ready() {
-            return;
-        }
         let i = self.active;
         let Some(dv) = self.docs.get(i) else { return };
+        if self.lsp.legend_of(&dv.doc.path).is_none() || !self.lsp.is_ready_for(&dv.doc.path) {
+            return;
+        }
         let v = dv.doc.version();
         let idle = dv.last_edit.is_none_or(|t| now.saturating_duration_since(t) >= IDLE);
         let asked = dv.sem_asked.is_some_and(|(av, t)| av == v && now.saturating_duration_since(t) < RETRY);
@@ -54,7 +54,7 @@ impl App {
     }
 
     pub(crate) fn on_semantic(&mut self, result: Value, doc: PathBuf, version: u64) {
-        let legend = self.lsp.legend.clone();
+        let Some(legend) = self.lsp.legend_of(&doc).cloned() else { return };
         let Some(dv) = self.docs.iter_mut().find(|d| d.doc.path == doc) else { return };
         dv.sem_asked = None;
         if dv.doc.version() != version {
