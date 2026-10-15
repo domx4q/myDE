@@ -332,6 +332,80 @@ fn local_history_revert() {
 }
 
 #[test]
+fn local_history_restore_keeps_crlf_single() {
+    let (d, mut a) = file("history-crlf", "one\r\ntwo\r\n");
+    ch(&mut a, 'X');
+    ctrl(&mut a, 's');
+    ch(&mut a, 'Y');
+    ctrl(&mut a, 's');
+    key(&mut a, KeyCode::Char('h'), M::ALT | M::SHIFT);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    ctrl(&mut a, 's');
+    assert_eq!(fs::read_to_string(d.join("a.c")).unwrap(), "Xone\r\ntwo\r\n");
+}
+
+#[test]
+fn unreadable_history_entry_is_not_restored_as_empty() {
+    let (d, mut a) = file("history-bad", "one");
+    ch(&mut a, 'X');
+    ctrl(&mut a, 's');
+    for e in fs::read_dir(d.join("state").join("history")).unwrap().flatten() {
+        for f in fs::read_dir(e.path()).unwrap().flatten() {
+            for z in fs::read_dir(f.path()).into_iter().flatten().flatten() {
+                fs::write(z.path(), [0x28, 0xb5]).unwrap();
+            }
+        }
+    }
+    key(&mut a, KeyCode::Char('h'), M::ALT | M::SHIFT);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), "Xone");
+}
+
+#[test]
+fn second_close_closes_tab_whose_save_keeps_failing() {
+    let d = tmp("close-fail");
+    let proj = d.join("proj");
+    fs::create_dir_all(&proj).unwrap();
+    fs::write(proj.join("a.c"), "a").unwrap();
+    fs::write(proj.join("b.c"), "b").unwrap();
+    let mut a = app_in(&d, &["proj/a.c", "proj/b.c"]);
+    a.activate(0);
+    ch(&mut a, 'X');
+    a.after_event();
+    // Folder and file become read-only (e.g. a USB stick remounted read-only): saving fails.
+    use std::os::unix::fs::PermissionsExt;
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    fs::set_permissions(proj.join("a.c"), fs::Permissions::from_mode(0o444)).unwrap();
+    fs::set_permissions(&proj, fs::Permissions::from_mode(0o555)).unwrap();
+    key(&mut a, KeyCode::F(4), M::CONTROL);
+    assert_eq!(a.docs.len(), 2, "first Ctrl+F4 keeps the tab and reports the error");
+    assert!(a.status().unwrap().contains("trotzdem schließen"));
+    key(&mut a, KeyCode::F(4), M::CONTROL);
+    assert_eq!(a.docs.len(), 1, "second Ctrl+F4 closes it");
+    drop(a);
+    let b = app_in(&d, &[]);
+    fs::set_permissions(&proj, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(matches!(b.overlay, Overlay::Recovery(_)), "edits stay in the journal");
+}
+
+#[test]
+fn deleted_file_conflict_never_empties_the_buffer() {
+    let (d, mut a) = file("deleted", "keep me");
+    ch(&mut a, 'X');
+    fs::remove_file(d.join("a.c")).unwrap();
+    ctrl(&mut a, 's');
+    assert!(matches!(a.overlay, Overlay::ExternalChange(0)));
+    key(&mut a, KeyCode::Char('r'), M::NONE);
+    assert_eq!(text(&a), "Xkeep me", "reloading a deleted file must not empty the buffer");
+    ctrl(&mut a, 's');
+    key(&mut a, KeyCode::Char('k'), M::NONE);
+    assert_eq!(fs::read_to_string(d.join("a.c")).unwrap(), "Xkeep me", "K writes the file again");
+}
+
+#[test]
 fn recovery_dialog_keys() {
     let d = tmp("reckeys");
     fs::write(d.join("a.c"), "orig").unwrap();

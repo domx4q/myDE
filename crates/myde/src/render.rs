@@ -546,10 +546,17 @@ impl App {
                     cursor = None;
                 }
                 Overlay::ExternalChange(i) => {
-                    let name = self.docs.get(*i).map_or(String::new(), |d| d.doc.path.display().to_string());
-                    let text = format!(
-                        "{name}\nwurde außerhalb von myDE geändert; hier gibt es ungespeicherte Änderungen.\n\n[R] Neu laden (eigene Änderungen verwerfen)\n[K] Meine Version behalten (überschreibt die Datei)"
-                    );
+                    let path = self.docs.get(*i).map(|d| d.doc.path.clone()).unwrap_or_default();
+                    let name = path.display();
+                    let text = if path.exists() {
+                        format!(
+                            "{name}\nwurde außerhalb von myDE geändert; hier gibt es ungespeicherte Änderungen.\n\n[R] Neu laden (eigene Änderungen verwerfen)\n[K] Meine Version behalten (überschreibt die Datei)"
+                        )
+                    } else {
+                        format!(
+                            "{name}\nwurde außerhalb von myDE gelöscht oder verschoben; hier gibt es ungespeicherte Änderungen.\n\n[K] Datei mit meiner Version neu anlegen\n[Esc] Später entscheiden"
+                        )
+                    };
                     overlays::render_message(buf, area, "Datei extern geändert", &text, &self.theme);
                     cursor = None;
                 }
