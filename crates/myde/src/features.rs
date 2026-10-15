@@ -17,6 +17,7 @@ pub enum Feature {
     EmbeddedNotes,
     Debugger,
     Git,
+    Vim,
 }
 
 /// Whether a feature works in this program with these settings.
@@ -56,6 +57,7 @@ impl Feature {
         Feature::EmbeddedNotes,
         Feature::Debugger,
         Feature::Git,
+        Feature::Vim,
     ];
 
     /// Cargo feature name.
@@ -72,6 +74,7 @@ impl Feature {
             Feature::EmbeddedNotes => "embedded-notes",
             Feature::Debugger => "debugger",
             Feature::Git => "git",
+            Feature::Vim => "vim",
         }
     }
 
@@ -88,6 +91,7 @@ impl Feature {
             Feature::EmbeddedNotes => "Eingebettete Notizen",
             Feature::Debugger => "Debugger",
             Feature::Git => "Git",
+            Feature::Vim => "Vim-Modus",
         }
     }
 
@@ -104,6 +108,7 @@ impl Feature {
             Feature::EmbeddedNotes => "Notizen im Programm (release.sh --embed-notes)",
             Feature::Debugger => "Shift+F9, Haltepunkt Ctrl+F8, F7/F8/F9, Debug-Fenster Alt+5 (gdb ≥ 14)",
             Feature::Git => "Änderungen am Rand, Commit Ctrl+K, Push Ctrl+Shift+K, Diff, Annotate",
+            Feature::Vim => "Vim-Bedienung im Editor; an/aus: Ctrl+Shift+A „Vim“, beim Start: [editor] vim = true",
         }
     }
 
@@ -129,6 +134,7 @@ impl Feature {
             Feature::EmbeddedNotes => cfg!(feature = "embedded-notes"),
             Feature::Debugger => cfg!(feature = "debugger"),
             Feature::Git => cfg!(feature = "git"),
+            Feature::Vim => cfg!(feature = "vim"),
         }
     }
 
@@ -186,6 +192,7 @@ impl Feature {
                 "VcsShowPrevChangeMarker",
                 "Vcs.QuickListPopupAction",
             ],
+            Feature::Vim => &["VimPluginToggle"],
         }
     }
 
@@ -203,6 +210,7 @@ impl Feature {
             Feature::EmbeddedNotes => f.embedded_notes,
             Feature::Debugger => f.debugger,
             Feature::Git => f.git,
+            Feature::Vim => f.vim,
         }
     }
 }

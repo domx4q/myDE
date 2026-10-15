@@ -27,6 +27,8 @@ pub struct Deco<'a> {
     pub changes: &'a [(usize, Mark)],
     /// Annotate: text per line left of the line numbers (empty: no column).
     pub blame: &'a [String],
+    /// Vim Normal/Visual mode: block caret on this char instead of the terminal cursor.
+    pub block: Option<usize>,
 }
 
 pub fn gutter_width(rope: &Rope) -> u16 {
@@ -246,8 +248,14 @@ pub fn render_editor(
                 cursor = Some((x0 + (vc - base) as u16, y));
             }
         }
+        if let Some(b) = deco.block.filter(|&b| b >= ls && b <= le && on_row(b)) {
+            let vc = visual_col(rope, b, st.tab_width);
+            if vc >= base && vc < base + text_w {
+                buf[(x0 + (vc - base) as u16, y)].modifier.insert(Modifier::REVERSED);
+            }
+        }
     }
-    cursor
+    if deco.block.is_some() { None } else { cursor }
 }
 
 #[cfg(test)]
@@ -335,6 +343,23 @@ mod tests {
         let deco = Deco { changes: &top, ..Default::default() };
         render_editor(&mut buf, area, &d, &mut view, &mut hl, &deco, &t, &Settings::default());
         assert_eq!(buffer_lines(&buf)[0].chars().take(4).collect::<String>(), " 1▔a");
+    }
+
+    #[test]
+    fn vim_block_caret_is_a_reversed_cell_without_terminal_cursor() {
+        let d = doc("|ab\n\ncd");
+        let mut buf = Buffer::empty(Rect::new(0, 0, 12, 3));
+        let mut view = ViewState::default();
+        let mut hl = Highlighter::new(d.lang);
+        for (block, at) in [(1, (4, 0)), (3, (3, 1))] {
+            let deco = Deco { block: Some(block), ..Default::default() };
+            let area = buf.area;
+            let cur =
+                render_editor(&mut buf, area, &d, &mut view, &mut hl, &deco, &Theme::darcula(), &Settings::default());
+            assert_eq!(cur, None);
+            assert!(buf[at].modifier.contains(Modifier::REVERSED), "block at {at:?}");
+            assert!(!buf[(3, 0)].modifier.contains(Modifier::REVERSED) || block == 0);
+        }
     }
 
     #[test]

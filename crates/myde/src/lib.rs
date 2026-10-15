@@ -85,3 +85,8 @@ pub mod terminal;
 #[path = "terminal_off.rs"]
 pub mod terminal;
 pub mod tree;
+#[cfg(feature = "vim")]
+pub mod vim;
+#[cfg(not(feature = "vim"))]
+#[path = "vim_off.rs"]
+pub mod vim;

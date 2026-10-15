@@ -58,6 +58,9 @@ impl App {
                 self.handle_key(self.legacy_key(with_caps_lock(k)))
             }
             Event::Mouse(m) => self.handle_mouse(m),
+            Event::Paste(text) if self.vim_cmdline().is_some() => {
+                self.vim_paste(&text);
+            }
             Event::Paste(text) => match self.overlay {
                 #[cfg(feature = "terminal")]
                 Overlay::None if self.terminal_focused() => {
@@ -145,6 +148,9 @@ impl App {
             return;
         }
         if self.problems_key(&k) {
+            return;
+        }
+        if self.vim_key(&k) {
             return;
         }
         let pending = self.pending.take();

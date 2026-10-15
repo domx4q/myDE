@@ -132,6 +132,8 @@ pub struct App {
     pub debug: crate::debug::DebugState,
     /// Repository, file states, running commit or push (Spec 11.5).
     pub git: crate::git::GitState,
+    /// Vim mode (Spec 11.6).
+    pub vim: crate::vim::VimState,
     pub(crate) file_undo: Vec<crate::fileops::FileUndo>,
     /// Tree clipboard: path and whether it was cut.
     pub(crate) tree_clip: Option<(PathBuf, bool)>,
@@ -261,6 +263,7 @@ impl App {
             run: Default::default(),
             debug: Default::default(),
             git: Default::default(),
+            vim: Default::default(),
             file_undo: Vec::new(),
             tree_clip: None,
             trash: myde_core::fileops::Trash::new(opts.state_dir.join("trash"), myde_core::fileops::TRASH_MAX),
@@ -299,6 +302,7 @@ impl App {
         }
         app.lsp.ensure_started(&app.docs);
         app.git_start();
+        app.vim_start();
         app.check_recovery();
         app
     }
@@ -535,6 +539,7 @@ impl App {
             if log.is_empty() {
                 continue;
             }
+            self.vim.map_marks(&dv.doc.path, &log);
             let min_from = log.iter().flatten().map(|c| c.from).min().unwrap_or(0);
             let rope = dv.doc.rope();
             dv.hl.invalidate_from(rope.char_to_line(min_from.min(rope.len_chars())));
@@ -581,6 +586,7 @@ impl App {
             }
             return self.after_event();
         }
+        self.vim_sync();
         self.lsp.sync(&self.docs);
     }
 

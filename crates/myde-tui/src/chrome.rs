@@ -63,6 +63,8 @@ pub struct StatusInfo<'a> {
     pub lsp: Option<&'a str>,
     /// Git branch of the project.
     pub branch: Option<&'a str>,
+    /// Vim mode with a started command (Spec 11.6).
+    pub mode: Option<&'a str>,
 }
 
 pub fn render_status(buf: &mut Buffer, area: Rect, info: &StatusInfo, theme: &Theme) {
@@ -71,6 +73,9 @@ pub fn render_status(buf: &mut Buffer, area: Rect, info: &StatusInfo, theme: &Th
     let mut lsp = info.lsp.map(|l| format!("{l}  ")).unwrap_or_default();
     if let Some(b) = info.branch {
         lsp = format!("Git: {b}  {lsp}");
+    }
+    if let Some(m) = info.mode {
+        lsp = format!("{m}  {lsp}");
     }
     let right = match info.position {
         Some((l, c)) => format!(
@@ -120,6 +125,7 @@ mod tests {
             read_only: false,
             lsp: None,
             branch: None,
+            mode: None,
         };
         render_status(&mut buf, area, &info, &Theme::darcula());
         let line = &buffer_lines(&buf)[0];
@@ -139,9 +145,10 @@ mod tests {
             read_only: false,
             lsp: Some("clangd"),
             branch: Some("main"),
+            mode: Some("NORMAL"),
         };
         render_status(&mut buf, area, &info, &Theme::darcula());
-        assert!(buffer_lines(&buf)[0].contains("Git: main  clangd  1:1  LF"));
+        assert!(buffer_lines(&buf)[0].contains("NORMAL  Git: main  clangd  1:1  LF"));
     }
 
     #[test]

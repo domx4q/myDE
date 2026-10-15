@@ -204,6 +204,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "VcsShowNextChangeMarker",
     "VcsShowPrevChangeMarker",
     "Vcs.QuickListPopupAction",
+    "VimPluginToggle",
 ];
 
 pub fn type_char(app: &mut App, c: char) {
@@ -867,6 +868,7 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
             app.vcs_menu();
             true
         }
+        "VimPluginToggle" => app.feature_on(crate::features::Feature::Vim) && app.vim_toggle(),
         _ => false,
     }
 }
