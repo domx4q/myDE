@@ -167,15 +167,18 @@ pub fn comment_line(doc: &Document, st: &Settings) -> Option<Edit> {
     let targets = if content.is_empty() { lines } else { content };
     let uncomment = targets.iter().all(|&l| line_string(rope, l).trim_start().starts_with(prefix));
     let plen = prefix.chars().count();
+    // `#` comments (Python, Shell, …) get a space after the mark, as PEP 8 and shellcheck want.
+    let spaced = prefix == "#";
     let changes = targets
         .iter()
         .map(|&l| {
             if uncomment {
                 let p = first_non_ws(rope, l);
-                Change { from: p, to: p + plen, text: String::new() }
+                let space = spaced && rope.get_char(p + plen) == Some(' ');
+                Change { from: p, to: p + plen + usize::from(space), text: String::new() }
             } else {
                 let ls = line_start(rope, l);
-                Change { from: ls, to: ls, text: prefix.into() }
+                Change { from: ls, to: ls, text: if spaced { "# ".into() } else { prefix.into() } }
             }
         })
         .collect();
@@ -217,6 +220,17 @@ pub fn comment_block(doc: &Document) -> Option<Edit> {
 mod tests {
     use super::*;
     use crate::testutil::{doc, run, show, st};
+
+    #[cfg(feature = "lang-python")]
+    #[test]
+    fn hash_comments_get_a_space() {
+        use crate::testutil::run_in;
+        let cl = |s: &str| run_in("t.py", s, |d| comment_line(d, &st()));
+        assert_eq!(cl("x|\ny"), "# x\ny|");
+        assert_eq!(cl("# x|\ny"), "x\ny|");
+        assert_eq!(cl("#x|\ny"), "x\ny|");
+        assert!(run_in("t.py", "|x", comment_block).ends_with("|x"), "Python has no block comment");
+    }
 
     #[test]
     fn duplicate_line_and_selection() {
