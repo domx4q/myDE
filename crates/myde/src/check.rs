@@ -540,6 +540,31 @@ fn language_tools(cfg: &Config, dir: &Path) -> Vec<Item> {
     items
 }
 
+/// Language servers of the built-in languages besides C (Spec 11.2): checked when switched on in
+/// `[lsp.<id>]`, otherwise how to switch them on (they may run project code).
+#[cfg(feature = "lsp")]
+fn server_items(cfg: &Config, dir: &Path) -> Vec<Item> {
+    let mut items: Vec<Item> = Vec::new();
+    for lang in myde_core::lang::all().into_iter().filter(|l| l.server_runs_code) {
+        let default = lang.server.first().copied().unwrap_or("");
+        match cfg.lsp.languages.get(lang.id).map(|c| c.command.clone()) {
+            Some(cmd) if cmd.is_empty() => {
+                items.push(Item::ok(default, format!("abgeschaltet ([lsp.{}] command = [])", lang.id)))
+            }
+            Some(cmd) => {
+                let name: &'static str = Box::leak(cmd[0].clone().into_boxed_str());
+                items.push(version(name, &cmd[0], &format!("keine Sprachfunktionen für {}", lang.name), dir));
+            }
+            None if items.iter().any(|i| i.name == default) => {}
+            None => items.push(Item::ok(
+                default,
+                format!("aus – einschalten: config.toml [lsp.{}] command = [\"{default}\"…]", lang.id),
+            )),
+        }
+    }
+    items
+}
+
 /// The tools of the switched-on features.
 fn tool_items(cfg: &Config, dir: &Path) -> Vec<Item> {
     let on = |f| features::on(f, cfg);
@@ -555,6 +580,7 @@ fn tool_items(cfg: &Config, dir: &Path) -> Vec<Item> {
     #[cfg(feature = "lsp")]
     if on(Feature::Lsp) {
         items.push(clangd(cfg, dir, CLANGD_LIMIT));
+        items.extend(server_items(cfg, dir));
     }
     #[cfg(feature = "format")]
     if on(Feature::Format) {
@@ -629,6 +655,19 @@ mod tests {
         let off = Config { features: toml::from_str("run = false\n").unwrap(), ..Config::default() };
         let names: Vec<&str> = tool_items(&off, &d).iter().map(|i| i.name).collect();
         assert!(!names.contains(&"python3"), "only for Shift+F10: {names:?}");
+    }
+
+    #[cfg(all(feature = "lsp", feature = "lang-python"))]
+    #[test]
+    fn language_servers_are_named_and_checked_when_switched_on() {
+        let d = tmp("servers");
+        let items = server_items(&Config::default(), &d);
+        let py = items.iter().find(|i| i.name == "pylsp").expect("pylsp listed");
+        assert!(py.result.contains("[lsp.python]"), "how to switch it on: {}", py.result);
+        let cfg: Config = toml::from_str("[lsp.python]\ncommand = [\"myde-no-such-server\"]\n").unwrap();
+        let items = server_items(&cfg, &d);
+        let py = items.iter().find(|i| i.name == "myde-no-such-server").expect("own command");
+        assert_eq!(py.level, Level::Warn);
     }
 
     #[test]
