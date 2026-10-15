@@ -19,6 +19,9 @@
   <action id="GotoClass">
     <keyboard-shortcut first-keystroke="control T" />
   </action>
+  <action id="EditorToggleUseSoftWraps">
+    <keyboard-shortcut first-keystroke="alt Z" />
+  </action>
   <action id="NewFile">
     <keyboard-shortcut first-keystroke="control N" />
   </action>
