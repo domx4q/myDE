@@ -691,6 +691,58 @@ fn crashed_server_restarts() {
     assert!(pump(&mut a, |_| recorded(&rec).matches("textDocument/didOpen").count() == 2));
 }
 
+fn lsp_label(a: &App) -> String {
+    a.lsp.label_for(&a.docs[0]).unwrap_or_default()
+}
+
+#[test]
+fn server_crashing_at_every_start_is_given_up() {
+    let d = tmp("lsp-crashloop");
+    fs::write(d.join("a.c"), "int x;").unwrap();
+    let rec = fake_lsp(&d, &json!({"exit_on": "textDocument/didOpen"}));
+    let mut a = App::new(Options {
+        files: vec![d.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    for n in 1..=5 {
+        let down = pump(&mut a, |a| lsp_label(a).ends_with("neu…") || lsp_label(a).contains("abgestürzt"));
+        assert!(down, "crash {n}: {}", lsp_label(&a));
+        if n < 5 {
+            assert!(lsp_label(&a).ends_with("neu…"), "crash {n}: {}", lsp_label(&a));
+            a.tick(Instant::now() + Duration::from_secs(31));
+        }
+    }
+    assert_eq!(lsp_label(&a), "fake_lsp abgestürzt");
+    a.tick(Instant::now() + Duration::from_secs(120));
+    a.after_event();
+    assert_eq!(lsp_label(&a), "fake_lsp abgestürzt", "no further start");
+    assert_eq!(recorded(&rec).matches("textDocument/didOpen").count(), 5);
+}
+
+#[test]
+fn server_that_ran_a_while_is_restarted_again() {
+    let d = tmp("lsp-stable");
+    fs::write(d.join("a.c"), "int x;").unwrap();
+    fake_lsp(&d, &json!({"exit_on": "textDocument/didChange"}));
+    let mut a = App::new(Options {
+        files: vec![d.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    for n in 1..=7 {
+        assert!(pump(&mut a, |a| a.lsp.is_ready()), "start {n}: {}", lsp_label(&a));
+        // A minute of service: the crashes before do not count against it.
+        a.tick(Instant::now() + Duration::from_secs(61));
+        ch(&mut a, 'y');
+        assert!(pump(&mut a, |a| !a.lsp.is_ready()));
+        assert!(lsp_label(&a).ends_with("neu…"), "crash {n}: {}", lsp_label(&a));
+        a.tick(Instant::now() + Duration::from_secs(31));
+    }
+}
+
 #[test]
 fn missing_server_reported() {
     let d = tmp("lsp-missing");
