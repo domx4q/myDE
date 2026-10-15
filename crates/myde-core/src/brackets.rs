@@ -28,7 +28,7 @@ pub fn scan_lines(rope: &Rope, lang: Lang, first: usize, last: usize, state: Lex
         let text = line_string(rope, line);
         let ls = line_start(rope, line);
         let chars: Vec<char> = text.chars().collect();
-        if lang == Lang::Plain {
+        if !lang.is_code() {
             out.extend(chars.iter().enumerate().filter(|(_, c)| is_bracket(**c)).map(|(i, c)| (ls + i, *c)));
             continue;
         }

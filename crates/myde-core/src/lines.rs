@@ -283,7 +283,7 @@ mod tests {
     #[test]
     fn plain_text_has_no_comments() {
         let mut d = doc("a|");
-        d.lang = crate::Lang::Plain;
+        d.lang = crate::Lang::PLAIN;
         assert!(comment_line(&d, &st()).is_none());
     }
 
