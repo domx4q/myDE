@@ -8,6 +8,8 @@ target=x86_64-unknown-linux-musl
 dir=target/feature-sizes
 all=(lsp format templates run terminal find-in-path notes media debugger)
 langs=(lang-cpp lang-rust lang-python lang-shell lang-go lang-js lang-java lang-data)
+# Everyday functions outside the exam preset.
+extras=(git)
 # Features that need another one (Cargo would add it back).
 needs_of() {
     case $1 in
@@ -52,7 +54,16 @@ for l in "${langs[@]}"; do
     langrows+=("| \`$l\` | $name | $added KB |")
     echo "mit $l: $size Bytes"
 done
-all_langs=$(build "${all[*]} ${langs[*]}")
+extrarows=()
+for e in "${extras[@]}"; do
+    size=$(build "${all[*]} $e")
+    label=$(printf '%s\n' "$overview" | awk -v f="$e" '$1 == f { $1 = $2 = $3 = ""; sub(/^ +/, ""); print; exit }')
+    added=$(((size - full + 512) / 1024))
+    if [ "$added" -lt 4 ]; then added="unter 4"; fi
+    extrarows+=("| \`$e\` | ${label%%:*} | $added KB |")
+    echo "mit $e: $size Bytes"
+done
+all_langs=$(build "${all[*]} ${langs[*]} ${extras[*]}")
 {
     echo "# Funktionen und Programmgröße"
     echo
@@ -73,7 +84,13 @@ all_langs=$(build "${all[*]} ${langs[*]}")
     echo "| Sprache | Umfang | Programm größer um |"
     echo "|---|---|---|"
     printf '%s\n' "${langrows[@]}"
-    echo "| alle zusammen (\`alltag\`) | | $(((all_langs - full + 512) / 1024)) KB |"
+    echo
+    echo "Weitere Funktionen nur in \`alltag\`, jeweils zusätzlich zu \`klausur\`:"
+    echo
+    echo "| Feature | Funktion | Programm größer um |"
+    echo "|---|---|---|"
+    printf '%s\n' "${extrarows[@]}"
+    echo "| alles zusammen (\`alltag\`) | | $(((all_langs - full + 512) / 1024)) KB |"
     echo
     echo "Die Summe der Zeilen ist kleiner als der Unterschied zwischen beiden Programmen: Code, den"
     echo "mehrere Funktionen gemeinsam nutzen (z. B. Terminal und Run das Konsolenfenster), fällt erst weg,"
