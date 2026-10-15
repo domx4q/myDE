@@ -6,7 +6,7 @@ use crate::docview::Diag;
 use crate::overlay::PickKind;
 use crate::overlay::{Overlay, PickState};
 use myde_core::Selections;
-use myde_core::textpos::{LspPos, from_lsp};
+use myde_core::textpos::{LspPos, from_lsp_in};
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use std::path::PathBuf;
 
@@ -81,7 +81,8 @@ impl App {
             self.back.push(h);
             self.forward.clear();
         }
-        let p = from_lsp(self.docs[i].doc.rope(), pos);
+        // Places from a server count like that server; others (compilers) count chars.
+        let p = from_lsp_in(self.docs[i].doc.rope(), pos, self.lsp.enc_of(&path));
         self.jump(i, p);
     }
 

@@ -28,6 +28,10 @@ impl Lsp {
 
     pub fn tick(&mut self, _now: Instant) {}
 
+    pub fn enc_of(&self, _path: &std::path::Path) -> myde_core::textpos::Enc {
+        myde_core::textpos::Enc::Utf32
+    }
+
     pub fn label_for(&self, _dv: &DocView) -> Option<String> {
         None
     }
