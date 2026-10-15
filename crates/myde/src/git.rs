@@ -829,9 +829,7 @@ impl App {
     /// Pasted text goes into the commit message (first line).
     pub(crate) fn commit_paste(&mut self, t: &str) {
         if let Overlay::Commit(c) = &mut self.overlay {
-            for ch in t.lines().next().unwrap_or("").chars() {
-                c.message.apply(myde_tui::field::FieldKey::Char(ch));
-            }
+            c.message.paste(t);
         }
     }
 
