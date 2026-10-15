@@ -1,11 +1,10 @@
-//! The bottom slot (Problems, Run, Terminal: one visible at a time) and the terminal tool
-//! window (Alt+F12): a shell on a pseudo terminal that gets every key except tool-window keys.
+//! The terminal tool window (Alt+F12): a shell on a pseudo terminal that gets every key except
+//! tool-window keys.
 
 use crate::app::App;
-use myde_keymap::Lookup;
 use myde_term::console::Console;
 use myde_term::proc::{Proc, Spec};
-use myde_tui::{input, termkeys};
+use myde_tui::termkeys;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::time::Instant;
 
@@ -19,9 +18,6 @@ const TERM_GLOBAL: &[&str] = &[
     "ActivateProblemsViewToolWindow",
 ];
 
-/// Console size (rows, columns) before the first frame.
-pub const DEFAULT_SIZE: (u16, u16) = (12, 200);
-
 #[derive(Default)]
 pub struct TermState {
     pub console: Option<Console>,
@@ -30,33 +26,6 @@ pub struct TermState {
 }
 
 impl App {
-    /// Actions bound to `k` (without prefix keys).
-    pub(crate) fn key_actions(&self, k: &KeyEvent) -> Vec<String> {
-        input::candidates(k)
-            .into_iter()
-            .flat_map(|ks| match self.keymap.lookup(None, ks) {
-                Lookup::Actions(v) => v,
-                _ => Vec::new(),
-            })
-            .collect()
-    }
-
-    /// Hides Problems, Run and Terminal and takes the focus from every tool window.
-    pub(crate) fn clear_bottom(&mut self) {
-        self.problems = None;
-        self.term.open = false;
-        self.term.focused = false;
-        self.run.open = false;
-        self.run.focused = false;
-        self.tree.focused = false;
-        self.notes.focused = false;
-    }
-
-    /// Size of the bottom slot's screen (rows, columns).
-    pub(crate) fn console_size(&self) -> (u16, u16) {
-        self.layout.console_size.unwrap_or(DEFAULT_SIZE)
-    }
-
     pub fn terminal_focused(&self) -> bool {
         self.term.open && self.term.focused
     }
@@ -120,25 +89,13 @@ impl App {
     }
 
     /// Feeds terminal output to its screen; `exit` in the shell closes the terminal.
-    pub(crate) fn poll_consoles(&mut self, now: Instant) {
+    pub(crate) fn poll_terminal(&mut self, now: Instant) {
         if let Some(c) = &mut self.term.console
             && c.poll(now).is_some()
         {
             self.term.console = None;
             self.term.open = false;
             self.term.focused = false;
-        }
-        self.poll_run(now);
-    }
-
-    /// A click into the bottom slot's console (`y`: screen row).
-    pub(crate) fn console_click(&mut self, y: u16) {
-        if self.term.open {
-            self.tree.focused = false;
-            self.notes.focused = false;
-            self.term.focused = true;
-        } else if self.run.open {
-            self.run_click(y);
         }
     }
 }

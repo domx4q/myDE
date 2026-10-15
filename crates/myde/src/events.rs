@@ -59,11 +59,13 @@ impl App {
             }
             Event::Mouse(m) => self.handle_mouse(m),
             Event::Paste(text) => match self.overlay {
+                #[cfg(feature = "terminal")]
                 Overlay::None if self.terminal_focused() => {
                     if let Some(c) = &mut self.term.console {
                         c.paste(&text)
                     }
                 }
+                #[cfg(feature = "run")]
                 Overlay::None if self.run_focused() => {
                     if self.run.phase == crate::run::Phase::Running {
                         self.run.console.paste(&text)
@@ -119,9 +121,11 @@ impl App {
         if self.overlay_key(&k) {
             return;
         }
+        #[cfg(feature = "terminal")]
         if self.term_key(&k) {
             return;
         }
+        #[cfg(feature = "run")]
         if self.run_key(&k) {
             return;
         }
@@ -452,11 +456,16 @@ impl App {
         }
         if self.layout.console.contains(pos) {
             let delta = if down { -3 } else { 3 };
+            #[cfg(feature = "terminal")]
             if let Some(c) = self.term.console.as_mut().filter(|_| self.term.open) {
                 c.scroll(delta);
-            } else if self.run.open {
+                return;
+            }
+            #[cfg(feature = "run")]
+            if self.run.open {
                 self.run.console.scroll(delta);
             }
+            let _ = delta;
             return;
         }
         if self.layout.problems.contains(pos) {

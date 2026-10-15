@@ -746,19 +746,24 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
             app.select_in_tree();
             true
         }
+        #[cfg(feature = "terminal")]
         "ActivateTerminalToolWindow" => {
             app.toggle_terminal();
             true
         }
+        #[cfg(feature = "run")]
         "ActivateRunToolWindow" => {
             app.toggle_run();
             true
         }
+        #[cfg(feature = "run")]
         "CompileDirty" | "Run" | "Rerun" => {
             app.build_and_run(id != "CompileDirty", id == "Rerun");
             true
         }
+        #[cfg(feature = "run")]
         "Stop" => app.stop_run(),
+        #[cfg(feature = "run")]
         "NextOccurence" | "PreviousOccurence" => {
             app.next_place(id == "NextOccurence");
             true

@@ -174,6 +174,7 @@ impl App {
                     self.run_code_action(a);
                 }
             }
+            #[cfg(feature = "run")]
             PickKind::Program(list) => {
                 if let Some(p) = list.get(p.selected).cloned() {
                     self.program_chosen(p);
