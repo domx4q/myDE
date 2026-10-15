@@ -26,7 +26,8 @@ Diese Pakete vorher installieren lassen:
 1. Archiv entpacken (`myde.zip` oder `myde.tar.gz`).
 2. Im Ordner `myde`: `./myde --check | tee check.txt`
 3. Jede Zeile zeigt ✓ (geht), ⚠ (geht eingeschränkt) oder ✗ (geht nicht) und was fehlt.
-   `check.txt` mitnehmen oder fotografieren – besonders die Zeile „Terminal“.
+   `check.txt` mitnehmen oder fotografieren – besonders die Zeilen „Terminal“ und „Fenster (GUI)“
+   (sagt, ob `myde-gui` dort laufen könnte: glibc-Version, Desktop-Sitzung, Bibliotheken, Schrift).
 
 ## Starten
 
