@@ -28,6 +28,29 @@ fn event(code: KeyCode, modifiers: KeyModifiers, kind: KeyEventKind) -> KeyEvent
     KeyEvent { code, modifiers, kind, state: KeyEventState::NONE }
 }
 
+/// The events of one key: what it typed when no shortcut modifier is held (dead keys and compose
+/// give `^`, `^x`, `é` as text), else the key itself (`key_event`).
+pub fn key_events(
+    key: &Key,
+    location: KeyLocation,
+    state: ElementState,
+    mods: ModifiersState,
+    text: Option<&str>,
+) -> Vec<KeyEvent> {
+    let lone_modifier =
+        matches!(key, Key::Named(NamedKey::Shift | NamedKey::Control | NamedKey::Alt | NamedKey::Super));
+    if state == ElementState::Pressed
+        && !lone_modifier
+        && !mods.control_key()
+        && !mods.alt_key()
+        && let Some(t) = text.filter(|t| !t.is_empty() && !t.chars().any(char::is_control))
+    {
+        let m = modifiers(mods) & KeyModifiers::SHIFT;
+        return t.chars().map(|c| event(KeyCode::Char(c), m, KeyEventKind::Press)).collect();
+    }
+    key_event(key, location, state, mods, text).into_iter().collect()
+}
+
 /// One key press or release; `text` is what the key typed (for AltGr characters). Lone modifier
 /// keys report press and release (Double-Shift), other keys presses only.
 pub fn key_event(
@@ -55,7 +78,15 @@ pub fn key_event(
     }
     let code = match key {
         Key::Character(s) => {
-            let c = s.chars().next()?;
+            let mut c = s.chars().next()?;
+            // Caps Lock changes the reported letter; for shortcuts only Shift decides its case.
+            if (mods.control_key() || mods.alt_key()) && c.is_alphabetic() {
+                let cased: Vec<char> =
+                    if mods.shift_key() { c.to_uppercase().collect() } else { c.to_lowercase().collect() };
+                if let [one] = cased[..] {
+                    c = one;
+                }
+            }
             // AltGr (reported as Alt or Ctrl+Alt) types characters like @ { \ on many layouts.
             let altgr = mods.alt_key() && !c.is_alphanumeric() && text.is_some_and(|t| t.starts_with(c));
             let m = if altgr { m - KeyModifiers::ALT - KeyModifiers::CONTROL } else { m };
@@ -186,6 +217,46 @@ mod tests {
         // A real Alt+letter shortcut stays one.
         let e = press(ch("z"), ModifiersState::ALT, Some("z")).unwrap();
         assert_eq!(e.modifiers, KeyModifiers::ALT);
+    }
+
+    fn all(key: Key, mods: ModifiersState, text: Option<&str>) -> Vec<(KeyCode, KeyModifiers)> {
+        key_events(&key, KeyLocation::Standard, ElementState::Pressed, mods, text)
+            .into_iter()
+            .map(|e| (e.code, e.modifiers))
+            .collect()
+    }
+
+    #[test]
+    fn dead_keys_type_their_text() {
+        // German layout: ^ then Space types ^; ^ then x types ^x; ` is Shift+´ then Space.
+        assert_eq!(
+            all(Key::Named(NamedKey::Space), ModifiersState::empty(), Some("^")),
+            [(KeyCode::Char('^'), KeyModifiers::NONE)]
+        );
+        assert_eq!(
+            all(ch("x"), ModifiersState::empty(), Some("^x")),
+            [(KeyCode::Char('^'), KeyModifiers::NONE), (KeyCode::Char('x'), KeyModifiers::NONE)]
+        );
+        assert_eq!(
+            all(Key::Named(NamedKey::Space), ModifiersState::SHIFT, Some("`")),
+            [(KeyCode::Char('`'), KeyModifiers::SHIFT)]
+        );
+        // Control characters as text (Enter, Tab) stay named keys.
+        assert_eq!(
+            all(Key::Named(NamedKey::Enter), ModifiersState::empty(), Some("\r")),
+            [(KeyCode::Enter, KeyModifiers::NONE)]
+        );
+    }
+
+    #[test]
+    fn caps_lock_does_not_turn_shortcuts_into_shift_shortcuts() {
+        // Caps Lock on: winit reports Z for Ctrl+Z.
+        let e = press(ch("Z"), ModifiersState::CONTROL, None).unwrap();
+        assert_eq!((e.code, e.modifiers), (KeyCode::Char('z'), KeyModifiers::CONTROL));
+        let e = press(ch("z"), ModifiersState::CONTROL | ModifiersState::SHIFT, None).unwrap();
+        assert_eq!(e.code, KeyCode::Char('Z'), "Shift still counts");
+        // Typing keeps the Caps Lock case.
+        assert_eq!(press(ch("A"), ModifiersState::empty(), Some("A")).unwrap().code, KeyCode::Char('A'));
     }
 
     #[test]

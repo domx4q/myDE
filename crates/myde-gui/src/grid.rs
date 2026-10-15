@@ -59,10 +59,13 @@ impl Backend for GridBackend {
     {
         for (x, y, c) in content {
             if x < self.cols && y < self.rows {
-                self.cells[usize::from(y) * usize::from(self.cols) + usize::from(x)] = c.clone();
+                let cell = &mut self.cells[usize::from(y) * usize::from(self.cols) + usize::from(x)];
+                if cell != c {
+                    *cell = c.clone();
+                    self.dirty = true;
+                }
             }
         }
-        self.dirty = true;
         Ok(())
     }
 
@@ -140,6 +143,20 @@ mod tests {
         assert_eq!(g.cell(4, 0).unwrap().symbol(), "o");
         assert_eq!((g.cursor, g.cursor_shown), (Position::new(2, 1), true));
         assert!(g.cell(10, 0).is_none());
+    }
+
+    #[test]
+    fn drawing_the_same_screen_again_changes_nothing() {
+        let mut t = Terminal::new(GridBackend::new(6, 2)).unwrap();
+        t.draw(|f| f.render_widget(Paragraph::new("ab"), f.area())).unwrap();
+        t.backend_mut().dirty = false;
+        let cell = t.backend().cell(0, 0).unwrap().clone();
+        t.backend_mut().draw([(0u16, 0u16, &cell)].into_iter()).unwrap();
+        assert!(!t.backend().dirty, "an unchanged cell needs no repaint");
+        let mut other = cell.clone();
+        other.set_symbol("x");
+        t.backend_mut().draw([(0u16, 0u16, &other)].into_iter()).unwrap();
+        assert!(t.backend().dirty);
     }
 
     #[test]

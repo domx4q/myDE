@@ -97,7 +97,7 @@ impl Painter {
                 let Some(c) = cell.symbol().chars().next().filter(|c| !c.is_whitespace()) else { continue };
                 let bold = cell.modifier.contains(Modifier::BOLD);
                 let ascent = self.ascent;
-                let (m, bitmap) = self.glyph(c).clone();
+                let (m, bitmap) = self.glyph(c);
                 let top = (y0 + ascent) as isize - (m.height as isize + m.ymin as isize);
                 for pass in 0..if bold { 2 } else { 1 } {
                     let left = x0 as isize + m.xmin as isize + pass;
