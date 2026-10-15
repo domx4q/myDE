@@ -12,6 +12,7 @@ Aufruf:
   myde --recover       ungespeicherte Änderungen als <datei>.recovered sichern
   myde --list-unbound  Keymap-Actions anzeigen, die myDE noch nicht umsetzt
   myde --check         prüfen, ob dieser Rechner alles für myDE hat (vor der Klausur!)
+  myde --features      eingebaute und eingeschaltete Funktionen anzeigen
   myde --version
 
 Alle JetBrains-Kürzel (auch Strg+Umschalt+…) in kitty: myde-kitty [DATEI…]
@@ -70,6 +71,15 @@ fn main() -> ExitCode {
             }
         }
         Some("--check") => return myde::check::main(),
+        Some("--features") => {
+            let dir = paths::config_dir();
+            let (cfg, err) = myde::config::Config::load(&dir);
+            print!("{}", myde::features::overview(&cfg, &dir.join("config.toml")));
+            if let Some(e) = err {
+                eprintln!("{e}");
+                return ExitCode::FAILURE;
+            }
+        }
         Some(a) if a.starts_with("--") => {
             eprint!("Unbekannte Option {a}\n\n{HELP}");
             return ExitCode::FAILURE;

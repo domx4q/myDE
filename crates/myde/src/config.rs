@@ -15,6 +15,40 @@ pub struct Config {
     pub terminal: TerminalConfig,
     pub build: BuildConfig,
     pub notes: NotesConfig,
+    pub features: FeaturesConfig,
+}
+
+/// `[features]`: turns built-in functions off (Spec 11.1). Unknown keys are an error, so a typo
+/// does not silently keep a function on.
+#[cfg_attr(test, derive(serde::Serialize))]
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct FeaturesConfig {
+    pub lsp: bool,
+    pub format: bool,
+    pub templates: bool,
+    pub run: bool,
+    pub terminal: bool,
+    pub find_in_path: bool,
+    pub notes: bool,
+    pub media: bool,
+    pub embedded_notes: bool,
+}
+
+impl Default for FeaturesConfig {
+    fn default() -> Self {
+        Self {
+            lsp: true,
+            format: true,
+            templates: true,
+            run: true,
+            terminal: true,
+            find_in_path: true,
+            notes: true,
+            media: true,
+            embedded_notes: true,
+        }
+    }
 }
 
 #[cfg_attr(test, derive(serde::Serialize))]

@@ -1,0 +1,224 @@
+//! Feature switches (Spec 11.1): which functions are built into this program and which the
+//! settings turn off. The single source for `myde --features`, the key handling, Find Action,
+//! the fallback keys and `--check`.
+
+use crate::config::Config;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Feature {
+    Lsp,
+    Format,
+    Templates,
+    Run,
+    Terminal,
+    FindInPath,
+    Notes,
+    Media,
+    EmbeddedNotes,
+}
+
+/// Whether a feature works in this program with these settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    On,
+    /// Left out when the program was built.
+    NotBuilt,
+    /// Turned off in `config.toml`, `[features]`.
+    Disabled,
+    /// Its prerequisite is off.
+    Needs(Feature),
+}
+
+impl State {
+    /// Status bar text when an action of `f` is used.
+    pub fn message(self, f: Feature) -> String {
+        match self {
+            State::On => format!("{} ist eingeschaltet", f.label()),
+            State::NotBuilt => format!("{} ist in diesem Programm nicht enthalten", f.label()),
+            State::Disabled => format!("{} ist abgeschaltet (config.toml, [features])", f.label()),
+            State::Needs(n) => format!("{} ist abgeschaltet, weil {} aus ist", f.label(), n.label()),
+        }
+    }
+}
+
+impl Feature {
+    pub const ALL: &[Feature] = &[
+        Feature::Lsp,
+        Feature::Format,
+        Feature::Templates,
+        Feature::Run,
+        Feature::Terminal,
+        Feature::FindInPath,
+        Feature::Notes,
+        Feature::Media,
+        Feature::EmbeddedNotes,
+    ];
+
+    /// Cargo feature name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Feature::Lsp => "lsp",
+            Feature::Format => "format",
+            Feature::Templates => "templates",
+            Feature::Run => "run",
+            Feature::Terminal => "terminal",
+            Feature::FindInPath => "find-in-path",
+            Feature::Notes => "notes",
+            Feature::Media => "media",
+            Feature::EmbeddedNotes => "embedded-notes",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Feature::Lsp => "Sprachserver",
+            Feature::Format => "Formatieren",
+            Feature::Templates => "Live Templates",
+            Feature::Run => "Bauen und Ausführen",
+            Feature::Terminal => "Terminal",
+            Feature::FindInPath => "Suchen in Dateien",
+            Feature::Notes => "Notizen",
+            Feature::Media => "PDFs und Bilder",
+            Feature::EmbeddedNotes => "Eingebettete Notizen",
+        }
+    }
+
+    pub fn about(self) -> &'static str {
+        match self {
+            Feature::Lsp => "Completion, Parameter-Info, Go-to, Usages, Rename, Alt+Enter, Fehleranzeige",
+            Feature::Format => "Ctrl+Alt+L mit clang-format",
+            Feature::Templates => "Kürzel + Tab, Ctrl+J",
+            Feature::Run => "Shift+F10, Ctrl+F9, Run-Fenster Alt+4",
+            Feature::Terminal => "Alt+F12",
+            Feature::FindInPath => "Ctrl+Shift+F / Ctrl+Shift+R",
+            Feature::Notes => "Notizbaum Alt+2, Notizbereich Alt+3, Markdown-Leseansicht",
+            Feature::Media => "PDFs als Text, Bilder in kitty, externer Betrachter",
+            Feature::EmbeddedNotes => "Notizen im Programm (release.sh --embed-notes)",
+        }
+    }
+
+    pub fn needs(self) -> Option<Feature> {
+        match self {
+            Feature::Media | Feature::EmbeddedNotes => Some(Feature::Notes),
+            _ => None,
+        }
+    }
+
+    /// Built into this program.
+    pub fn built(self) -> bool {
+        match self {
+            Feature::Lsp => cfg!(feature = "lsp"),
+            Feature::Format => cfg!(feature = "format"),
+            Feature::Templates => cfg!(feature = "templates"),
+            Feature::Run => cfg!(feature = "run"),
+            Feature::Terminal => cfg!(feature = "terminal"),
+            Feature::FindInPath => cfg!(feature = "find-in-path"),
+            Feature::Notes => cfg!(feature = "notes"),
+            Feature::Media => cfg!(feature = "media"),
+            Feature::EmbeddedNotes => cfg!(feature = "embedded-notes"),
+        }
+    }
+
+    /// The JetBrains actions that belong to this feature.
+    pub fn actions(self) -> &'static [&'static str] {
+        match self {
+            Feature::Lsp => &[
+                "CodeCompletion",
+                "SmartTypeCompletion",
+                "ParameterInfo",
+                "GotoDeclaration",
+                "GotoImplementation",
+                "GotoTypeDeclaration",
+                "FindUsages",
+                "ShowUsages",
+                "RenameElement",
+                "ShowIntentionActions",
+                "ActivateProblemsViewToolWindow",
+                "GotoNextError",
+                "GotoPreviousError",
+            ],
+            Feature::Format => &["ReformatCode"],
+            Feature::Templates => &["ExpandLiveTemplateByTab", "InsertLiveTemplate"],
+            Feature::Run => {
+                &["ActivateRunToolWindow", "CompileDirty", "Run", "Rerun", "Stop", "NextOccurence", "PreviousOccurence"]
+            }
+            Feature::Terminal => &["ActivateTerminalToolWindow"],
+            Feature::FindInPath => &["FindInPath", "ReplaceInPath"],
+            Feature::Notes => &[
+                "ActivateBookmarksToolWindow",
+                "ActivateFindToolWindow",
+                "ResizeToolWindowLeft",
+                "ResizeToolWindowRight",
+            ],
+            Feature::Media | Feature::EmbeddedNotes => &[],
+        }
+    }
+
+    fn enabled_in(self, cfg: &Config) -> bool {
+        let f = &cfg.features;
+        match self {
+            Feature::Lsp => f.lsp,
+            Feature::Format => f.format,
+            Feature::Templates => f.templates,
+            Feature::Run => f.run,
+            Feature::Terminal => f.terminal,
+            Feature::FindInPath => f.find_in_path,
+            Feature::Notes => f.notes,
+            Feature::Media => f.media,
+            Feature::EmbeddedNotes => f.embedded_notes,
+        }
+    }
+}
+
+/// The feature an action belongs to; `None` for the core.
+pub fn feature_of(action: &str) -> Option<Feature> {
+    Feature::ALL.iter().copied().find(|f| f.actions().contains(&action))
+}
+
+pub fn state(f: Feature, cfg: &Config) -> State {
+    if !f.built() {
+        return State::NotBuilt;
+    }
+    if !f.enabled_in(cfg) {
+        return State::Disabled;
+    }
+    match f.needs() {
+        Some(n) if state(n, cfg) != State::On => State::Needs(n),
+        _ => State::On,
+    }
+}
+
+pub fn on(f: Feature, cfg: &Config) -> bool {
+    state(f, cfg) == State::On
+}
+
+/// Text of `myde --features`.
+pub fn overview(cfg: &Config, config_file: &std::path::Path) -> String {
+    let mut out = format!(
+        "myDE {} – Funktionen\nEinstellungen: {}\n\n{:<16}{:<11}{:<7}Funktion\n",
+        env!("CARGO_PKG_VERSION"),
+        config_file.display(),
+        "Feature",
+        "eingebaut",
+        "aktiv"
+    );
+    for f in Feature::ALL {
+        let st = state(*f, cfg);
+        let built = if f.built() { "ja" } else { "nein" };
+        let on = match st {
+            State::On => "ja",
+            State::NotBuilt => "–",
+            _ => "nein",
+        };
+        let why = match st {
+            State::Needs(n) => format!(" (braucht {})", n.name()),
+            State::Disabled => " (abgeschaltet)".to_string(),
+            _ => String::new(),
+        };
+        out += &format!("{:<16}{:<11}{:<7}{}: {}{why}\n", f.name(), built, on, f.label(), f.about());
+    }
+    out += "\nAbschalten: config.toml, Abschnitt [features], z. B. terminal = false\n";
+    out += "Weglassen beim Bauen: cargo build --release --no-default-features --features \"lsp run …\"\n";
+    out += "(Voreinstellungen: klausur, alltag; Größen: docs/features.md)\n";
+    out
+}

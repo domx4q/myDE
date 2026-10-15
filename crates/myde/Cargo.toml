@@ -15,9 +15,30 @@ toml.workspace = true
 signal-hook.workspace = true
 libc.workspace = true
 
+# Every function that can be left out (Spec 11.1); `myde --features` lists them, the table in
+# src/features.rs must match. Presets: `klausur` (exam archive), `alltag` (everyday, default).
 [features]
+default = ["alltag"]
+klausur = ["lsp", "format", "templates", "run", "terminal", "find-in-path", "notes", "media"]
+alltag = ["klausur"]
+# Language server: completion, go-to, usages, rename, diagnostics.
+lsp = []
+# Ctrl+Alt+L with clang-format.
+format = []
+# Live templates (abbreviation + Tab, Ctrl+J).
+templates = []
+# Build and run, Run window.
+run = []
+# Terminal window (Alt+F12).
+terminal = []
+# Find/Replace in Path.
+find-in-path = []
+# Notes tree and panel, Markdown reading view.
+notes = []
+# PDFs and pictures in the notes.
+media = ["notes"]
 # Notes from the folder in MYDE_EMBED_NOTES are compressed into the program (Spec 7.5).
-embedded-notes = ["dep:zstd"]
+embedded-notes = ["notes", "dep:zstd"]
 
 [build-dependencies]
 zstd = { version = "0.13", optional = true }
