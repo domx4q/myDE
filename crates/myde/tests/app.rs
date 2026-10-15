@@ -570,7 +570,7 @@ fn lsp_open_and_change_are_synced() {
     assert!(pump(&mut a, |_| recorded(&rec).contains("textDocument/didOpen\tint x;")));
     ch(&mut a, 'y');
     assert!(pump(&mut a, |_| recorded(&rec).contains("textDocument/didChange\tyint x;")));
-    assert_eq!(a.lsp.label(), Some("clangd"));
+    assert_eq!(a.lsp.label_for(&a.docs[0]).as_deref(), Some("fake_lsp"), "the server program by name");
 }
 
 #[test]
@@ -605,7 +605,7 @@ fn missing_server_reported() {
         config_dir: d.join("config"),
         system_clipboard: false,
     });
-    assert!(a.lsp.label().unwrap().contains("fehlt"));
+    assert!(a.lsp.label_for(&a.docs[0]).unwrap().contains("fehlt"));
 }
 
 #[test]
@@ -621,7 +621,7 @@ fn plain_text_files_start_no_server() {
     });
     pump(&mut a, |_| false);
     assert_eq!(recorded(&rec), "");
-    assert_eq!(a.lsp.label(), None);
+    assert_eq!(a.lsp.label_for(&a.docs[0]), None);
 }
 
 fn diag_script() -> Value {
@@ -1888,7 +1888,7 @@ fn semantic_tokens_color_and_follow_edits() {
     let data = json!({"data": [0, 4, 5, 0, 2, 1, 4, 1, 1, 1, 0, 20, 9, 2, 0]});
     let (_, mut a) =
         lsp_app_at(&d, json!({"capabilities": sem_legend_caps(), "textDocument/semanticTokens/full": data}));
-    assert_eq!(a.lsp.legend.0.len(), 3);
+    assert_eq!(a.lsp.legend_of(&a.docs[0].doc.path).unwrap().0.len(), 3);
     a.tick(Instant::now() + Duration::from_secs(1));
     assert!(pump(&mut a, |a| !a.docs[0].sem.is_empty()));
     assert_eq!(a.docs[0].sem[0], (4, 9, myde_core::lexer::Sem::GlobalVar));

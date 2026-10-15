@@ -37,6 +37,12 @@ fn main() {
                 .unwrap_or("");
             if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(rec) {
                 let _ = writeln!(f, "{method}\t{}", text.escape_default());
+                if let Some(id) = msg["params"]["textDocument"]["languageId"].as_str() {
+                    let _ = writeln!(f, "languageId\t{id}");
+                }
+                if let Some(enc) = msg["params"]["capabilities"]["general"]["positionEncodings"].as_array() {
+                    let _ = writeln!(f, "positionEncodings\t{enc:?}");
+                }
             }
         }
         if script.get("exit_on").and_then(Value::as_str) == Some(method.as_str()) {

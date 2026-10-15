@@ -140,6 +140,27 @@ pub struct App {
 /// Wakes the event loop from a background thread.
 pub type Waker = std::sync::Arc<dyn Fn() + Send + Sync>;
 
+/// The language server command of each built-in language that has one (Spec 11.2): `[lsp] command`
+/// for C and C++, `[lsp.<id>] command` or the table's default for the others. An empty command
+/// keeps that server off, as does the switched-off `lsp` feature.
+fn server_commands(config: &Config) -> Vec<(&'static str, Vec<String>)> {
+    let on = crate::features::on(crate::features::Feature::Lsp, config);
+    myde_core::lang::all()
+        .into_iter()
+        .filter(|l| !l.server.is_empty())
+        .map(|l| {
+            let own = config.lsp.languages.get(l.id).map(|c| c.command.clone());
+            let cmd = match own {
+                _ if !on => Vec::new(),
+                Some(c) => c,
+                None if l.id == "c" || l.id == "cpp" => config.lsp.command.clone(),
+                None => l.server.iter().map(|s| s.to_string()).collect(),
+            };
+            (l.id, cmd)
+        })
+        .collect()
+}
+
 pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
@@ -173,13 +194,7 @@ impl App {
             Some(f) => project_root(f),
             None => std::env::current_dir().unwrap_or_default(),
         };
-        // An empty command keeps the server off, as `[lsp] command = []` does.
-        let lsp_cmd = if crate::features::on(crate::features::Feature::Lsp, &config) {
-            config.lsp.command.clone()
-        } else {
-            Vec::new()
-        };
-        let lsp = Lsp::new(lsp_cmd, root.clone());
+        let lsp = Lsp::new(server_commands(&config), root.clone());
         let history = LocalHistory::new(
             opts.state_dir.join("history").join(hash_path(&root)),
             config.history.max_versions,

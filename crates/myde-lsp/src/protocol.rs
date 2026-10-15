@@ -58,7 +58,7 @@ pub fn initialize_params(root: &Path) -> Value {
         "processId": std::process::id(),
         "rootUri": path_to_uri(root),
         "capabilities": {
-            "general": { "positionEncodings": ["utf-32"] },
+            "general": { "positionEncodings": ["utf-32", "utf-16"] },
             "workspace": { "applyEdit": true, "workspaceEdit": { "documentChanges": true } },
             "textDocument": {
                 "synchronization": { "didSave": false },

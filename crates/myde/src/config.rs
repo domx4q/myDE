@@ -162,7 +162,18 @@ pub struct TerminalConfig {
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct LspConfig {
-    /// Server command for C files; an empty list disables language features.
+    /// Server command for C (and C++) files; an empty list disables language features.
+    pub command: Vec<String>,
+    /// `[lsp.<id>] command = […]` for other languages (`rust`, `python`, …); `[]` switches one off.
+    #[serde(flatten)]
+    pub languages: std::collections::BTreeMap<String, CommandConfig>,
+}
+
+/// A command for one language (`[lsp.rust]`, `[format.python]`).
+#[cfg_attr(test, derive(serde::Serialize))]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct CommandConfig {
     pub command: Vec<String>,
 }
 
@@ -175,7 +186,7 @@ impl Default for LspConfig {
             "--function-arg-placeholders=0",
             "--log=error",
         ];
-        Self { command: args.map(String::from).to_vec() }
+        Self { command: args.map(String::from).to_vec(), languages: Default::default() }
     }
 }
 
