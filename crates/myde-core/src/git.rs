@@ -166,7 +166,9 @@ fn harmless(key: &str, value: &str) -> bool {
         (
             "hook" | "uploadpack" | "sequence" | "pager" | "alias" | "interactive" | "tar" | "sendemail" | "difftool"
             | "mergetool" | "man" | "web" | "browser" | "instaweb" | "gui" | "guitool" | "imap" | "trace2" | "ssh"
-            | "gitcvs" | "svn" | "svn-remote" | "p4",
+            | "gitcvs" | "svn" | "svn-remote" | "p4"
+            // Included files can change with a checkout or pull, after the check.
+            | "include" | "includeif",
             _,
             _,
         ) => false,
@@ -355,6 +357,7 @@ filename a.c
             ("local", "submodule.active", "."),
             ("local", "core.worktree", "../../../cli"),
             ("local", "core.hookspath", ".husky"),
+            ("local", "includeif.onbranch:feature.path", "evil.cfg"),
         ]);
         assert_eq!(
             risky_config(&out),
@@ -370,6 +373,7 @@ filename a.c
                 "submodule.recurse",
                 "hook.lint.command",
                 "remote.origin.uploadpack",
+                "includeif.onbranch:feature.path",
             ]
         );
         assert!(risky_config(&cfg(&[("global", "core.sshcommand", "ssh -i k")])).is_empty(), "own settings count");

@@ -24,8 +24,10 @@ use std::time::{Duration, Instant, SystemTime};
 const POLL: Duration = Duration::from_secs(2);
 /// Limit for quick commands (status, show, blame).
 const QUICK: Duration = Duration::from_secs(10);
-/// Limit for commit (hooks) and push (network).
+/// Limit for push (network) and `git add` (large or LFS files).
 const SLOW: Duration = Duration::from_secs(120);
+/// Limit for commit: hooks (tests, linters) may take long.
+const HOOKS: Duration = Duration::from_secs(600);
 /// Larger files get no diff preview.
 const PREVIEW_MAX: u64 = 2 * 1024 * 1024;
 
@@ -55,8 +57,6 @@ pub fn git(dir: &Path, args: &[&str], input: Option<Vec<u8>>, limit: Duration) -
         .current_dir(dir)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
-        // File names are names: `:(glob)*` must not pick up other files.
-        .env("GIT_LITERAL_PATHSPECS", "1")
         .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -78,13 +78,15 @@ pub fn git(dir: &Path, args: &[&str], input: Option<Vec<u8>>, limit: Duration) -
         });
     }
     let pipe = |r: Option<Box<dyn Read + Send>>| {
+        let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
             let mut buf = Vec::new();
             if let Some(mut r) = r {
                 let _ = r.read_to_end(&mut buf);
             }
-            buf
-        })
+            let _ = tx.send(buf);
+        });
+        rx
     };
     let out = pipe(child.stdout.take().map(|s| Box::new(s) as Box<dyn Read + Send>));
     let err = pipe(child.stderr.take().map(|s| Box::new(s) as Box<dyn Read + Send>));
@@ -94,17 +96,29 @@ pub fn git(dir: &Path, args: &[&str], input: Option<Vec<u8>>, limit: Duration) -
             Ok(Some(s)) => break s,
             Ok(None) if start.elapsed() < limit => std::thread::sleep(Duration::from_millis(5)),
             _ => {
+                // SIGTERM first: git removes its lock files (index.lock) on it; SIGKILL if it stays.
+                let group = -(child.id() as i32);
                 // SAFETY: plain kill(2) of the process group the child leads.
                 unsafe {
-                    libc::kill(-(child.id() as i32), libc::SIGKILL);
+                    libc::kill(group, libc::SIGTERM);
+                }
+                let term = Instant::now();
+                while child.try_wait().ok().flatten().is_none() && term.elapsed() < Duration::from_secs(2) {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                // SAFETY: as above; also ends what git started (hooks, ssh).
+                unsafe {
+                    libc::kill(group, libc::SIGKILL);
                 }
                 let _ = child.wait();
                 return Err(format!("git antwortet nicht (nach {} s abgebrochen)", limit.as_secs()));
             }
         }
     };
-    let stdout = out.join().unwrap_or_default();
-    let stderr = String::from_utf8_lossy(&err.join().unwrap_or_default()).into_owned();
+    // A process git left running (a hook's `sleep &`) may keep the pipes open: do not wait for it.
+    let grace = Duration::from_secs(1);
+    let stdout = out.recv_timeout(grace).unwrap_or_default();
+    let stderr = String::from_utf8_lossy(&err.recv_timeout(grace).unwrap_or_default()).into_owned();
     Ok(Out { ok: status.success(), stdout, stderr })
 }
 
@@ -158,8 +172,7 @@ impl Repo {
         let mut lines = t.lines();
         let (Some(root), Some(git_dir), true) = (lines.next(), lines.next(), out.ok) else { return Err(NONE.into()) };
         // Reading settings starts nothing; `status` could, through the repository's own settings.
-        let cfg = git(project, &["config", "--list", "--show-scope", "--includes", "-z"], None, QUICK)?;
-        trusted(&cfg)?;
+        check_settings(project)?;
         let project_real = std::fs::canonicalize(project).unwrap_or_else(|_| project.to_path_buf());
         Ok(Repo { root: root.into(), git_dir: git_dir.into(), project: project.to_path_buf(), project_real })
     }
@@ -184,16 +197,26 @@ impl Repo {
         (!parts.is_empty()).then(|| parts.join("/"))
     }
 
-    fn stamps(&self) -> [Option<SystemTime>; 2] {
+    /// `logs/HEAD` also moves on commits and resets that leave the index alone.
+    fn stamps(&self) -> [Option<SystemTime>; 4] {
         let m = |f: &str| std::fs::metadata(self.git_dir.join(f)).and_then(|m| m.modified()).ok();
-        [m("HEAD"), m("index")]
+        [m("HEAD"), m("index"), m("logs/HEAD"), m("config")]
     }
 
-    /// The `HEAD` version of a repository path; `None` when it is not in `HEAD`.
     fn head_text(&self, rel: &str) -> Option<String> {
-        let out = git(&self.root, &["cat-file", "-p", &format!("HEAD:{rel}")], None, QUICK).ok()?;
-        out.ok.then(|| text(&out.stdout))
+        head_text(&self.root, rel)
     }
+}
+
+/// The `HEAD` version of a repository path; `None` when it is not in `HEAD`.
+fn head_text(root: &Path, rel: &str) -> Option<String> {
+    let out = git(root, &["cat-file", "-p", &format!("HEAD:{rel}")], None, QUICK).ok()?;
+    out.ok.then(|| text(&out.stdout))
+}
+
+/// Settings of the repository at `dir` are trusted (see `trusted`).
+fn check_settings(dir: &Path) -> Result<(), String> {
+    trusted(&git(dir, &["config", "--list", "--show-scope", "--includes", "-z"], None, QUICK)?)
 }
 
 /// The real path of a file that may not exist yet (its folder's real path plus its name).
@@ -207,9 +230,14 @@ fn real_path(path: &Path) -> PathBuf {
     }
 }
 
+/// `HEAD` texts read for a generation: (file, text; `None` when not in `HEAD`).
+type Bases = (u64, Vec<(PathBuf, Option<String>)>);
+
 /// A commit or push running in the background: its result for the status bar.
 struct Task {
     rx: Receiver<Result<String, String>>,
+    /// A commit: its message is dropped only once it succeeded.
+    commit: bool,
 }
 
 #[derive(Default)]
@@ -221,7 +249,9 @@ pub struct GitState {
     pub dirs: HashMap<PathBuf, FileState>,
     /// Bumped whenever `HEAD` or the index may have changed: the tabs reload their `HEAD` text.
     generation: u64,
-    stamps: [Option<SystemTime>; 2],
+    stamps: [Option<SystemTime>; 4],
+    /// `HEAD` texts being read for this generation.
+    bases_job: Option<Receiver<Bases>>,
     checked: Option<Instant>,
     status_job: Option<Receiver<Result<Out, String>>>,
     status_wanted: bool,
@@ -296,6 +326,8 @@ pub struct CommitState {
     /// Keys go to the file list (Space toggles) instead of the message.
     pub list_focus: bool,
     pub amend: bool,
+    /// Amend: the old message's lines after the subject (kept, the field holds one line).
+    pub body: String,
     pub diff: Vec<DiffLine>,
     pub note: Option<String>,
 }
@@ -353,6 +385,18 @@ impl App {
         self.git.repo = Some(r);
     }
 
+    /// The repository is no longer trusted: no signs, colors or git calls.
+    fn git_off(&mut self, why: String) {
+        self.git.repo = None;
+        self.git.files.clear();
+        self.git.dirs.clear();
+        self.git.branch.clear();
+        for dv in &mut self.docs {
+            dv.git = DocGit::default();
+        }
+        self.set_error(why);
+    }
+
     fn git_on(&self) -> bool {
         self.feature_on(crate::features::Feature::Git)
     }
@@ -368,19 +412,47 @@ impl App {
             self.git.checked = Some(now);
             let stamps = repo.stamps();
             if stamps != self.git.stamps {
+                // A checkout or pull may bring other settings (also through included files).
+                if let Err(e) = check_settings(&repo.root) {
+                    self.git_off(e);
+                    return;
+                }
                 self.git.stamps = stamps;
                 self.git.generation += 1;
                 self.git.status_wanted = true;
             }
         }
         let generation = self.git.generation;
-        for dv in &mut self.docs {
-            if dv.git.generation != generation {
-                dv.git.generation = generation;
-                dv.git.base = repo.rel(&dv.doc.path).and_then(|r| repo.head_text(&r));
-                dv.git.hunks = None;
+        let Some(repo) = &self.git.repo else { return };
+        if self.git.bases_job.is_none() {
+            let wanted: Vec<(PathBuf, Option<String>)> = self
+                .docs
+                .iter()
+                .filter(|d| d.git.generation != generation)
+                .map(|d| (d.doc.path.clone(), repo.rel(&d.doc.path)))
+                .collect();
+            if !wanted.is_empty() {
+                let root = repo.root.clone();
+                self.git.bases_job = Some(spawn(self.waker.clone(), move || {
+                    let texts =
+                        wanted.into_iter().map(|(p, rel)| (p, rel.and_then(|r| head_text(&root, &r)))).collect();
+                    (generation, texts)
+                }));
             }
         }
+        if let Some(rx) = &self.git.bases_job
+            && let Ok((g, texts)) = rx.try_recv()
+        {
+            self.git.bases_job = None;
+            for (path, base) in texts {
+                for dv in self.docs.iter_mut().filter(|d| d.doc.path == path && d.git.generation != g) {
+                    dv.git.generation = g;
+                    dv.git.base = base.clone();
+                    dv.git.hunks = None;
+                }
+            }
+        }
+        let Some(repo) = &self.git.repo else { return };
         if self.git.status_job.is_none() && self.git.status_wanted {
             self.git.status_wanted = false;
             let root = repo.root.clone();
@@ -406,11 +478,23 @@ impl App {
         if let Some(t) = &self.git.task
             && let Ok(r) = t.rx.try_recv()
         {
+            let commit = t.commit;
             self.git.task = None;
             self.git.status_wanted = true;
             self.git.generation += 1;
             match r {
-                Ok(m) => self.set_status(m),
+                Ok(m) => {
+                    // "Commit …: …" also after a failed push in Ctrl+Alt+K: the commit is made.
+                    if commit {
+                        self.git.message.clear();
+                    }
+                    self.set_status(m)
+                }
+                // Commit made, push failed (Ctrl+Alt+K).
+                Err(e) if commit && e.starts_with("Commit ") && !e.starts_with("Commit fehlgeschlagen") => {
+                    self.git.message.clear();
+                    self.set_error(e)
+                }
                 Err(e) => self.set_error(e),
             }
         }
@@ -614,7 +698,10 @@ impl App {
         if !self.repo_or_say() {
             return;
         }
-        self.save_all();
+        // A file that cannot be saved (e.g. changed outside) would be committed in its disk version.
+        if !self.save_all() {
+            return self.set_error("Commit abgebrochen: nicht alle Dateien gespeichert");
+        }
         let repo = self.git.repo.as_ref().expect("checked");
         let st = match git(
             &repo.root,
@@ -635,6 +722,7 @@ impl App {
             message: TextField::new(&self.git.message),
             list_focus: false,
             amend: false,
+            body: String::new(),
             diff: Vec::new(),
             note: None,
         };
@@ -696,12 +784,16 @@ impl App {
             }
             KeyCode::Char('m' | 'M') if alt && !ctrl => {
                 c.amend = !c.amend;
+                c.body.clear();
                 if c.amend && c.message.text.trim().is_empty() {
                     let root = self.git.repo.as_ref().map(|r| r.root.clone()).unwrap_or_default();
-                    if let Ok(out) = git(&root, &["log", "-1", "--format=%s"], None, QUICK)
+                    if let Ok(out) = git(&root, &["log", "-1", "--format=%B"], None, QUICK)
                         && out.ok
                     {
-                        c.message = TextField::new(text(&out.stdout).trim());
+                        let full = text(&out.stdout);
+                        let (subject, body) = full.trim().split_once('\n').unwrap_or((full.trim(), ""));
+                        c.message = TextField::new(subject.trim());
+                        c.body = body.trim().to_string();
                     }
                 }
                 return true;
@@ -746,10 +838,11 @@ impl App {
     /// Commits the ticked files in the background (then pushes with `push`).
     fn commit(&mut self, push: bool) {
         let Overlay::Commit(c) = &mut self.overlay else { return };
-        let msg = c.message.text.trim().to_string();
-        if msg.is_empty() {
+        let subject = c.message.text.trim().to_string();
+        if subject.is_empty() {
             return self.set_error("Commit-Nachricht fehlt");
         }
+        let msg = if c.amend && !c.body.is_empty() { format!("{subject}\n\n{}", c.body) } else { subject };
         let picked: Vec<Entry> = c.files.iter().filter(|f| f.on).map(|f| f.entry.clone()).collect();
         if picked.is_empty() && !c.amend {
             return self.set_error("Keine Datei ausgewählt (Tab, dann Space)");
@@ -760,14 +853,19 @@ impl App {
         let amend = c.amend;
         let Some(repo) = &self.git.repo else { return };
         let root = repo.root.clone();
-        self.git.message = String::new();
+        // Kept until the commit succeeded: a rejecting hook must not cost the message.
+        self.git.message = c.message.text.clone();
         self.overlay = Overlay::None;
         self.set_status(if push { "Commit und Push …" } else { "Commit …" });
         let rx = spawn(self.waker.clone(), move || {
             let m = commit_files(&root, &picked, &msg, amend)?;
-            if push { push_branch(&root).map(|p| format!("{m} · {p}")) } else { Ok(m) }
+            if push {
+                push_branch(&root).map(|p| format!("{m} · {p}")).map_err(|e| format!("{m} · {e}"))
+            } else {
+                Ok(m)
+            }
         });
-        self.git.task = Some(Task { rx });
+        self.git.task = Some(Task { rx, commit: true });
     }
 
     /// `Vcs.Push` (Ctrl+Shift+K).
@@ -781,7 +879,7 @@ impl App {
         let root = self.git.repo.as_ref().expect("checked").root.clone();
         self.set_status("Push …");
         let rx = spawn(self.waker.clone(), move || push_branch(&root));
-        self.git.task = Some(Task { rx });
+        self.git.task = Some(Task { rx, commit: false });
     }
 
     // ---- diff ----
@@ -884,8 +982,18 @@ fn spawn<T: Send + 'static>(wake: Option<Waker>, f: impl FnOnce() -> T + Send + 
 /// `HEAD` against the working tree for one status entry; `Err` with a note instead of a diff.
 fn file_diff(repo: &Repo, e: &Entry) -> Result<Vec<DiffLine>, String> {
     let path = repo.root.join(&e.path);
-    if std::fs::metadata(&path).is_ok_and(|m| m.len() > PREVIEW_MAX) {
-        return Err("Datei zu groß für die Vorschau".into());
+    // Not through links: `/dev/zero` or a FIFO would hang or fill the memory.
+    if let Ok(m) = std::fs::symlink_metadata(&path) {
+        if m.file_type().is_symlink() {
+            let to = std::fs::read_link(&path).map(|t| t.display().to_string()).unwrap_or_default();
+            return Err(format!("Symbolischer Link → {to}"));
+        }
+        if !m.is_file() {
+            return Err("Keine normale Datei".into());
+        }
+        if m.len() > PREVIEW_MAX {
+            return Err("Datei zu groß für die Vorschau".into());
+        }
     }
     let old = match e.state {
         FileState::Added | FileState::Untracked => String::new(),
@@ -893,7 +1001,11 @@ fn file_diff(repo: &Repo, e: &Entry) -> Result<Vec<DiffLine>, String> {
     };
     let new = match e.state {
         FileState::Deleted => String::new(),
-        _ => std::fs::read(&path).map(|b| text(&b)).unwrap_or_default(),
+        _ => {
+            let mut b = Vec::new();
+            let _ = std::fs::File::open(&path).and_then(|f| f.take(PREVIEW_MAX).read_to_end(&mut b));
+            text(&b)
+        }
     };
     if old.contains('\0') || new.contains('\0') {
         return Err("Binärdatei".into());
@@ -903,29 +1015,34 @@ fn file_diff(repo: &Repo, e: &Entry) -> Result<Vec<DiffLine>, String> {
 
 /// `git add` for new files, then `git commit` of exactly these paths. Ok: status text.
 pub fn commit_files(root: &Path, files: &[Entry], msg: &str, amend: bool) -> Result<String, String> {
-    let new: Vec<&str> = files.iter().filter(|e| e.state == FileState::Untracked).map(|e| e.path.as_str()).collect();
+    // File names are names: a file `*.c` must not pick up the others (not via the environment:
+    // hooks would inherit it and lose their own patterns).
+    let literal = |p: &str| format!(":(literal){p}");
+    let new: Vec<String> = files.iter().filter(|e| e.state == FileState::Untracked).map(|e| literal(&e.path)).collect();
     if !new.is_empty() {
         let mut args = vec!["add", "--"];
-        args.extend(new);
-        let out = git(root, &args, None, QUICK)?;
+        args.extend(new.iter().map(String::as_str));
+        let out = git(root, &args, None, SLOW)?;
         if !out.ok {
             return Err(format!("git add: {}", out.reason()));
         }
     }
-    let mut args = vec!["commit", "-m", msg];
+    // `--only`: exactly these paths, also for an amend without files (nothing staged elsewhere slips in).
+    let mut args: Vec<String> = vec!["commit".into(), "--only".into(), "-m".into(), msg.into()];
     if amend {
-        args.push("--amend");
+        args.push("--amend".into());
     }
     if !files.is_empty() {
-        args.push("--");
+        args.push("--".into());
         for e in files {
-            args.push(&e.path);
+            args.push(literal(&e.path));
             if let Some(o) = &e.orig {
-                args.push(o);
+                args.push(literal(o));
             }
         }
     }
-    let out = git(root, &args, None, SLOW)?;
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = git(root, &args, None, HOOKS)?;
     if !out.ok {
         return Err(format!("Commit fehlgeschlagen: {}", out.reason()));
     }
