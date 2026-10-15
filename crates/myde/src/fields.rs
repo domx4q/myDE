@@ -2,7 +2,7 @@
 //! Part of the core: the rename works without the `templates` feature.
 
 use crate::app::App;
-use myde_core::Selections;
+use myde_core::{Rope, Selections};
 
 impl App {
     /// `NextTemplateVariable` / `PreviousTemplateVariable`. False without a session.
@@ -45,4 +45,10 @@ impl App {
             dv.template.as_ref().is_some_and(|s| !p.is_empty() && s.contains(p.from()) && s.contains(p.to()))
         })
     }
+}
+
+/// Text of a place, clamped to the document.
+pub(crate) fn place_text(rope: &Rope, (a, b): (usize, usize)) -> String {
+    let n = rope.len_chars();
+    rope.slice(a.min(n)..b.clamp(a.min(n), n)).to_string()
 }

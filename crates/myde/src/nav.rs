@@ -2,7 +2,9 @@
 
 use crate::app::App;
 use crate::docview::Diag;
-use crate::overlay::{Overlay, PickKind, PickState};
+#[cfg(any(feature = "lsp", feature = "run"))]
+use crate::overlay::PickKind;
+use crate::overlay::{Overlay, PickState};
 use myde_core::Selections;
 use myde_core::textpos::{LspPos, from_lsp};
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
@@ -107,11 +109,13 @@ impl App {
 
     fn choose(&mut self, p: PickState) {
         match p.kind {
+            #[cfg(feature = "lsp")]
             PickKind::Usages(list) => {
                 if let Some((path, pos)) = list.get(p.selected).cloned() {
                     self.go_to_lsp_place(path, pos);
                 }
             }
+            #[cfg(feature = "lsp")]
             PickKind::Actions(list) => {
                 if let Some(a) = list.get(p.selected).cloned() {
                     self.run_code_action(a);

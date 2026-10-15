@@ -251,3 +251,24 @@ fn fallback_keys_skip_switched_off_actions() {
     assert!(!a.keymap.shortcuts("FindInPath").iter().any(|s| s.0 == alt_shift_f));
     assert!(!a.hint.clone().unwrap_or_default().contains("F Suchen"));
 }
+
+#[test]
+fn the_core_edits_saves_and_navigates_in_every_build() {
+    let (d, mut a) = app_with("core", "", "int main(void) {\n    return 0;\n}\n");
+    key(&mut a, KeyCode::Char('x'), M::NONE);
+    assert_eq!(text(&a), "xint main(void) {\n    return 0;\n}\n");
+    key(&mut a, KeyCode::Char('s'), M::CONTROL);
+    assert_eq!(fs::read_to_string(d.join("main.c")).unwrap(), "xint main(void) {\n    return 0;\n}\n");
+    // Ctrl+F12 lists the file's functions (scanner without a language server).
+    key(&mut a, KeyCode::F(12), M::CONTROL);
+    let Overlay::Goto(st) = &a.overlay else { panic!("no structure popup: {:?}", a.status()) };
+    assert!(st.items.iter().any(|i| i.name.contains("main")));
+    key(&mut a, KeyCode::Esc, M::NONE);
+    // Ctrl+W selects the word without server ranges.
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::End, M::NONE);
+    key(&mut a, KeyCode::Left, M::NONE);
+    key(&mut a, KeyCode::Char('w'), M::CONTROL);
+    let s = a.docs[a.active].doc.sels().primary();
+    assert!(!s.is_empty());
+}

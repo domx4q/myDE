@@ -2,6 +2,10 @@
 
 pub mod actions;
 pub mod app;
+#[cfg(feature = "lsp")]
+pub mod assist;
+#[cfg(not(feature = "lsp"))]
+#[path = "assist_off.rs"]
 pub mod assist;
 pub mod bottom;
 pub mod check;
@@ -20,6 +24,10 @@ pub mod findpath;
 pub mod format;
 pub mod goto;
 pub mod legacy;
+#[cfg(feature = "lsp")]
+pub mod lsp;
+#[cfg(not(feature = "lsp"))]
+#[path = "lsp_off.rs"]
 pub mod lsp;
 #[cfg(feature = "media")]
 pub mod media;
@@ -37,6 +45,10 @@ pub mod reading;
 #[cfg(not(feature = "notes"))]
 #[path = "reading_off.rs"]
 pub mod reading;
+#[cfg(feature = "lsp")]
+pub mod refactor;
+#[cfg(not(feature = "lsp"))]
+#[path = "refactor_off.rs"]
 pub mod refactor;
 pub mod render;
 #[cfg(feature = "run")]
@@ -45,6 +57,10 @@ pub mod run;
 #[path = "run_off.rs"]
 pub mod run;
 pub mod runtime;
+#[cfg(feature = "lsp")]
+pub mod semantic;
+#[cfg(not(feature = "lsp"))]
+#[path = "semantic_off.rs"]
 pub mod semantic;
 pub mod side;
 pub mod symindex;

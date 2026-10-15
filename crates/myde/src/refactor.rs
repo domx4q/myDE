@@ -2,6 +2,7 @@
 
 use crate::app::App;
 use crate::docview::{DocView, InplaceRename};
+use crate::fields::place_text;
 use crate::lsp::Pending;
 use crate::overlay::RenameState;
 use crate::overlay::{Overlay, PickKind, PickState};
@@ -368,11 +369,6 @@ impl App {
 fn is_c_identifier(name: &str) -> bool {
     name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
-
-pub(crate) fn place_text(rope: &Rope, (a, b): (usize, usize)) -> String {
-    let n = rope.len_chars();
-    rope.slice(a.min(n)..b.clamp(a.min(n), n)).to_string()
 }
 
 /// Puts the old name back at every place that still holds the typed one; the caret goes to the

@@ -1,7 +1,7 @@
 //! Without the `templates` feature (Spec 11.1): no templates, nothing to expand.
 
 use crate::app::App;
-use myde_lsp::protocol::CompletionItem;
+use myde_core::textpos::CompletionItem;
 use std::path::Path;
 
 #[derive(Default)]

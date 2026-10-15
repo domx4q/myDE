@@ -488,9 +488,13 @@ impl App {
                     popups::render_doc(buf, area, &d.title, &d.lines, d.scroll, &self.theme);
                     cursor = None;
                 }
+                // Without lsp and run no choice list exists (`PickKind` has no variant).
+                #[cfg_attr(not(any(feature = "lsp", feature = "run")), allow(unreachable_code, unused_variables))]
                 Overlay::Pick(p) => {
                     let help = match p.kind {
+                        #[cfg(feature = "lsp")]
                         crate::overlay::PickKind::Usages(_) => " ↑↓ wählen · Enter springen · Esc schließen",
+                        #[cfg(feature = "lsp")]
                         crate::overlay::PickKind::Actions(_) => " ↑↓ wählen · Enter ausführen · Esc schließen",
                         #[cfg(feature = "run")]
                         crate::overlay::PickKind::Program(_) => " ↑↓ wählen · Enter starten · Esc abbrechen",
@@ -498,6 +502,7 @@ impl App {
                     popups::render_pick(buf, area, &p.title, &p.rows, p.selected, help, &self.theme);
                     cursor = None;
                 }
+                #[cfg(feature = "lsp")]
                 Overlay::Rename(st) => {
                     cursor =
                         Some(overlays::render_prompt(buf, area, "Umbenennen", " Neuer Name: ", &st.field, &self.theme));

@@ -1,0 +1,34 @@
+//! Without the `lsp` feature (Spec 11.1): no language server; the editor works on its own.
+
+use crate::docview::DocView;
+use std::path::PathBuf;
+use std::time::Instant;
+
+pub use crate::app::Waker;
+pub use crate::docview::lsp_doc;
+
+pub struct Lsp;
+
+impl Lsp {
+    pub fn new(_cmd: Vec<String>, _root: PathBuf) -> Self {
+        Lsp
+    }
+
+    pub fn set_waker(&self, _w: Waker) {}
+
+    pub fn is_ready(&self) -> bool {
+        false
+    }
+
+    pub fn restart(&mut self) {}
+
+    pub fn ensure_started(&mut self, _docs: &[DocView]) {}
+
+    pub fn sync(&mut self, _docs: &[DocView]) {}
+
+    pub fn tick(&mut self, _now: Instant) {}
+
+    pub fn label(&self) -> Option<&'static str> {
+        None
+    }
+}

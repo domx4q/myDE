@@ -131,6 +131,7 @@ pub struct App {
     pub(crate) tree_clip: Option<(PathBuf, bool)>,
     pub(crate) trash: myde_core::fileops::Trash,
     /// Document versions when a server command (code action) was sent; its edits must match them.
+    #[cfg(feature = "lsp")]
     pub(crate) command_versions: Option<Vec<(PathBuf, u64)>>,
     pub(crate) back: Vec<(PathBuf, usize)>,
     pub(crate) forward: Vec<(PathBuf, usize)>,
@@ -232,6 +233,7 @@ impl App {
             file_undo: Vec::new(),
             tree_clip: None,
             trash: myde_core::fileops::Trash::new(opts.state_dir.join("trash"), myde_core::fileops::TRASH_MAX),
+            #[cfg(feature = "lsp")]
             command_versions: None,
             back: Vec::new(),
             forward: Vec::new(),
@@ -476,7 +478,7 @@ impl App {
             // the name, a click, an edit elsewhere) it is committed below.
             if let (Some(r), Some(s)) = (dv.rename.as_mut(), &dv.template) {
                 r.places = s.places().to_vec();
-                r.name = crate::refactor::place_text(dv.doc.rope(), r.places[0]);
+                r.name = crate::fields::place_text(dv.doc.rope(), r.places[0]);
                 if i != self.active {
                     dv.template = None;
                 }
