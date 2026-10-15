@@ -304,7 +304,7 @@ fn toggle_status_and_block_caret() {
     t.draw(|f| a.render(f)).unwrap();
     let b = t.backend().buffer().clone();
     let last: String = (0..40).map(|x| b[(x, 5)].symbol()).collect();
-    assert!(last.starts_with(" /fo"), "{last}");
+    assert_eq!(last.trim_end(), " /fo", "the command line covers the status bar");
     keys(&mut a, "<Esc>i");
     assert!(a.vim_status().unwrap().ends_with("INSERT"));
     keys(&mut a, "<Esc>");

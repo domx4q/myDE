@@ -482,7 +482,7 @@ impl App {
                 let room = (status.width - 2) as usize;
                 let skip = at.saturating_sub(room - 1);
                 let style = ratatui::style::Style::default().bg(self.theme.status_bg).fg(self.theme.status_fg);
-                buf.set_style(status, style);
+                buf.set_stringn(status.x, status.y, " ".repeat(status.width as usize), status.width as usize, style);
                 let shown: String = line.chars().skip(skip).collect();
                 buf.set_stringn(status.x + 1, status.y, &shown, room, style);
                 cursor = Some((status.x + 1 + (at - skip) as u16, status.y));
