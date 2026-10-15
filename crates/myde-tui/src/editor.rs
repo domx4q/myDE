@@ -53,7 +53,8 @@ pub fn render_editor(
     let gw = gutter_width(rope).min(area.width);
     let text_w = (area.width - gw) as usize;
     view.height = area.height as usize;
-    view.width = text_w.max(1);
+    // With wrap one column stays free: a caret after a full row is still on screen.
+    view.width = if view.wrap { text_w.saturating_sub(1).max(1) } else { text_w.max(1) };
     view.tab = st.tab_width;
     if view.wrap {
         view.left = 0;
@@ -237,10 +238,20 @@ mod tests {
     #[test]
     fn soft_wrap_continues_long_lines_below() {
         let (lines, cur) = draw_wrapped("aaa bbb c|cc\nz", 11, 4, true);
-        assert_eq!(lines, [" 1 aaa bbb ", "   ccc     ", " 2 z       ", "           "]);
-        assert_eq!(cur, Some((4, 1)), "caret in the continuation row");
+        // 8 text columns, one kept free for the caret: rows of at most 7.
+        assert_eq!(lines, [" 1 aaa     ", "   bbb ccc ", " 2 z       ", "           "]);
+        assert_eq!(cur, Some((8, 1)), "caret in the continuation row");
         let (lines, _) = draw_wrapped("aaa bbb c|cc\nz", 11, 4, false);
         assert!(lines[1].starts_with(" 2 "), "without wrap: one row per line: {lines:?}");
+    }
+
+    #[test]
+    fn soft_wrap_caret_at_a_full_row_end_stays_visible() {
+        // 8 text columns: a line of exactly 8 chars must not hide the caret after it.
+        let (_, cur) = draw_wrapped("xxxxxxxx|", 11, 3, true);
+        assert!(cur.is_some(), "caret visible");
+        let (_, cur) = draw_wrapped("aaa bbbb ccc dddd|", 11, 4, true);
+        assert!(cur.is_some(), "caret visible after a word-wrapped full row");
     }
 
     #[test]
