@@ -4,6 +4,10 @@
 //! the focus; each area shows its most recently used tab.
 
 use crate::app::App;
+use ratatui::layout::Rect;
+
+pub const MIN_SIDE: u16 = 30;
+pub const MIN_CODE: u16 = 40;
 
 #[derive(Default)]
 pub struct SideState {
@@ -87,5 +91,28 @@ impl App {
     pub(crate) fn leave_locked_note(&mut self) -> bool {
         let locked = self.active_doc().is_some_and(|d| d.side && d.doc.read_only.is_some());
         locked && self.focus_code()
+    }
+
+    /// Widths of code and panel in `room` columns: the user's width or 45 %, panel ≥ 30, code ≥ 40;
+    /// too little room for both → the focused one alone.
+    pub(crate) fn pane_widths(&self, room: u16) -> (u16, u16) {
+        if !self.side_visible() {
+            return (room, 0);
+        }
+        if room < MIN_SIDE + MIN_CODE {
+            return if self.active_doc().is_some_and(|d| d.side) { (0, room) } else { (room, 0) };
+        }
+        let w = self.side.width.unwrap_or(room * 45 / 100).clamp(MIN_SIDE, room - MIN_CODE);
+        (room - w, w)
+    }
+
+    /// Text areas of code and panel from the last frame (width 0 = not shown).
+    pub fn pane_bodies(&self) -> (Rect, Rect) {
+        (self.layout.code.body, self.layout.side.body)
+    }
+
+    /// Where the kitty image goes (last frame).
+    pub fn image_area(&self) -> Option<Rect> {
+        self.image_want.as_ref().map(|(_, r)| *r)
     }
 }

@@ -42,10 +42,22 @@ pub(crate) struct Layout {
     pub tree: Rect,
     /// Run window or terminal panel.
     pub console: Rect,
-    /// Notes window on the right.
+    /// Notes tree in the left column.
     pub notes: Rect,
     /// Rows and columns of the bottom slot's screen (last frame).
     pub console_size: Option<(u16, u16)>,
+    /// Code area and notes panel (Spec 7.7); `tabs`/`editor`/`gutter`/`tab_hits` above are the focused one's.
+    pub code: Pane,
+    pub side: Pane,
+}
+
+/// One editor area: tab bar, text, gutter width, tab hits (`docs` indices).
+#[derive(Default, Clone)]
+pub(crate) struct Pane {
+    pub tabs: Rect,
+    pub body: Rect,
+    pub gutter: u16,
+    pub tab_hits: Vec<(u16, u16, usize)>,
 }
 
 #[derive(Default)]

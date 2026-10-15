@@ -228,7 +228,9 @@ fn mouse(a: &mut App, kind: MouseEventKind, x: u16, y: u16) {
 #[test]
 fn md_note_opens_in_the_reading_view() {
     let (_, mut a) = reading_app("read-open", LESEN);
-    let lines = screen(&mut a, 100, 20);
+    // The notes panel: right of its border.
+    let lines: Vec<String> =
+        screen(&mut a, 100, 20).iter().map(|l| l.rsplit('│').next().unwrap_or("").to_string()).collect();
     assert!(a.docs[a.active].reading.is_some());
     assert!(lines.iter().any(|l| l.trim_end() == "Titel"), "{lines:#?}");
     assert!(!lines.iter().any(|l| l.contains("# Titel")), "{lines:#?}");

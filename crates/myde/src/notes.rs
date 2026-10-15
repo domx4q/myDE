@@ -292,9 +292,9 @@ impl App {
         Some(out)
     }
 
-    /// Where the active tab wants its picture: a PNG note, kitty, nothing over the editor.
+    /// Where the notes panel's tab wants its picture: a PNG note, kitty, nothing over the editor.
     pub(crate) fn wanted_image(&self, body: Rect) -> Option<(PathBuf, Rect)> {
-        let dv = self.active_doc()?;
+        let dv = self.docs.get(self.shown_in(true)?)?;
         let path = &dv.doc.path;
         let png = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png"));
         if !self.graphics

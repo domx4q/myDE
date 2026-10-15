@@ -223,3 +223,129 @@ fn panel_cannot_hide_without_code_tab() {
     key(&mut a, KeyCode::Esc, M::NONE);
     assert!(a.side_focused(), "Esc has nowhere to go");
 }
+
+// ---- drawing (Task 4) ----
+
+fn screen(a: &mut App, w: u16, h: u16) -> Vec<String> {
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    myde_tui::buffer_lines(term.backend().buffer())
+}
+
+fn png(w: u32, h: u32) -> Vec<u8> {
+    let mut v = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+    v.extend_from_slice(&w.to_be_bytes());
+    v.extend_from_slice(&h.to_be_bytes());
+    v.extend_from_slice(&[8, 6, 0, 0, 0]);
+    v.extend(std::iter::repeat_n(0u8, 300));
+    v
+}
+
+#[test]
+fn side_panel_beside_code() {
+    let (_, mut a) = side_app("draw", &["main.c"]);
+    a.open_note("a.md");
+    let lines = screen(&mut a, 120, 20);
+    let (code, side) = a.pane_bodies();
+    // 45 % of 120 = 54 columns for the panel, its first column is the border.
+    assert_eq!((code.x, code.width), (0, 66), "{lines:#?}");
+    assert_eq!((side.x, side.width), (67, 53), "{lines:#?}");
+    let col = |l: &str, x: usize| l.chars().nth(x).unwrap();
+    assert_eq!(col(&lines[3], 66), '│', "{lines:#?}");
+    assert!(lines[0].contains("main.c") && lines[0].contains("Notiz: a.md"), "{lines:#?}");
+    let tab_side: String = lines[0].chars().skip(67).collect();
+    assert!(tab_side.contains("Notiz: a.md") && !tab_side.contains("main.c"), "{lines:#?}");
+    assert!(lines[1].contains("// main.c"), "{lines:#?}");
+    let body_side: String = lines.iter().map(|l| l.chars().skip(67).collect::<String>()).collect::<Vec<_>>().join("\n");
+    assert!(body_side.contains("Text"), "{lines:#?}");
+    assert_eq!(a.layout_editor(), side, "the focused pane");
+}
+
+#[test]
+fn hidden_side_panel_gives_code_full_width() {
+    let (_, mut a) = side_app("drawhidden", &["main.c"]);
+    a.open_note("a.md");
+    key(&mut a, KeyCode::Esc, M::SHIFT);
+    let lines = screen(&mut a, 120, 20);
+    let (code, side) = a.pane_bodies();
+    assert_eq!((code.width, side.width), (120, 0), "{lines:#?}");
+    assert!(!lines[0].contains("Notiz"), "{lines:#?}");
+}
+
+#[test]
+fn narrow_terminal_shows_focused_area_only() {
+    let (_, mut a) = side_app("drawnarrow", &["main.c"]);
+    a.open_note("a.md");
+    let lines = screen(&mut a, 60, 16);
+    let (code, side) = a.pane_bodies();
+    assert_eq!(code.width, 0, "{lines:#?}");
+    assert!(side.width >= 58, "{lines:#?}");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    let lines = screen(&mut a, 60, 16);
+    let (code, side) = a.pane_bodies();
+    assert_eq!((code.width, side.width), (60, 0), "{lines:#?}");
+}
+
+#[test]
+fn find_bar_over_the_focused_area() {
+    let (_, mut a) = side_app("drawfind", &["main.c"]);
+    a.open_note("sub/c.c");
+    key(&mut a, KeyCode::Char('f'), M::CONTROL);
+    let lines = screen(&mut a, 120, 20);
+    let (_, side) = a.pane_bodies();
+    assert!(lines[1].contains("// main.c"), "code keeps its first line: {lines:#?}");
+    assert_eq!(side.y, 2, "panel body below the find bar: {lines:#?}");
+}
+
+#[test]
+fn stored_width_is_clamped_after_resize() {
+    let (_, mut a) = side_app("drawclamp", &["main.c"]);
+    a.open_note("a.md");
+    a.side.width = Some(100);
+    screen(&mut a, 120, 20);
+    let (code, side) = a.pane_bodies();
+    assert_eq!((code.width, side.width + 1), (40, 80), "code keeps 40 columns");
+    a.side.width = Some(5);
+    screen(&mut a, 120, 20);
+    assert_eq!(a.pane_bodies().1.width + 1, 30, "panel keeps 30 columns");
+    a.side.width = Some(100);
+    screen(&mut a, 80, 20);
+    assert_eq!(a.pane_bodies().0.width, 40);
+}
+
+#[test]
+fn image_is_placed_in_the_side_panel() {
+    let (d, mut a) = side_app("drawimg", &["main.c"]);
+    fs::write(d.join("config/notes/bild.png"), png(80, 40)).unwrap();
+    a.graphics = true;
+    a.open_note("bild.png");
+    screen(&mut a, 120, 30);
+    let (_, side) = a.pane_bodies();
+    let img = a.image_area().expect("image wanted");
+    assert!(img.x >= side.x && img.right() <= side.right(), "{img:?} in {side:?}");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    screen(&mut a, 120, 30);
+    assert!(a.image_area().is_some(), "code focused: the panel still shows the image");
+}
+
+#[test]
+fn overlay_or_hide_removes_side_image() {
+    let (d, mut a) = side_app("drawimggone", &["main.c"]);
+    fs::write(d.join("config/notes/bild.png"), png(80, 40)).unwrap();
+    a.graphics = true;
+    a.open_note("bild.png");
+    screen(&mut a, 120, 30);
+    assert!(a.graphics_update().is_some());
+    key(&mut a, KeyCode::Char('n'), M::CONTROL | M::SHIFT);
+    screen(&mut a, 120, 30);
+    assert_eq!(a.image_area(), None);
+    assert!(String::from_utf8(a.graphics_update().unwrap()).unwrap().contains("a=d"));
+    key(&mut a, KeyCode::Esc, M::NONE);
+    screen(&mut a, 120, 30);
+    assert!(a.graphics_update().is_some(), "back");
+    alt(&mut a, '3');
+    screen(&mut a, 120, 30);
+    assert!(!a.side_visible());
+    assert_eq!(a.image_area(), None);
+    assert!(String::from_utf8(a.graphics_update().unwrap()).unwrap().contains("a=d"));
+}
