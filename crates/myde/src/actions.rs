@@ -444,6 +444,9 @@ pub fn is_mutating(id: &str) -> bool {
 
 /// Keys of the completion popup, parameter info and template fields; tried before the normal keymap.
 pub fn dispatch_popup(app: &mut App, id: &str) -> bool {
+    if !app.action_on(id) {
+        return false;
+    }
     if id == "ExpandLiveTemplateByTab" {
         return app.expand_template_at_caret();
     }
@@ -488,6 +491,10 @@ pub fn dispatch_popup(app: &mut App, id: &str) -> bool {
 
 /// Runs a JetBrains action. Returns false if it does not apply in the current context.
 pub fn dispatch(app: &mut App, id: &str) -> bool {
+    // A switched-off feature leaves the key to the next action bound to it (Spec 11.1).
+    if !app.action_on(id) {
+        return false;
+    }
     if let Some(done) = app.reading_dispatch(id) {
         return done;
     }
@@ -613,6 +620,7 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
             app.cycle_tab(-1);
             true
         }
+        #[cfg(feature = "lsp")]
         "GotoDeclaration" | "GotoImplementation" | "GotoTypeDeclaration" => {
             app.goto_declaration();
             true
@@ -653,6 +661,7 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
             app.nav_forward();
             true
         }
+        #[cfg(feature = "format")]
         "ReformatCode" => {
             app.reformat();
             true
@@ -680,18 +689,22 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         "ExpandLiveTemplateByTab" => app.expand_template_at_caret(),
         "NextTemplateVariable" => app.template_step(true),
         "PreviousTemplateVariable" => app.template_step(false),
+        #[cfg(feature = "templates")]
         "InsertLiveTemplate" => {
             app.show_templates();
             true
         }
+        #[cfg(feature = "lsp")]
         "FindUsages" | "ShowUsages" => {
             app.find_usages();
             true
         }
+        #[cfg(feature = "lsp")]
         "RenameElement" => {
             app.rename();
             true
         }
+        #[cfg(feature = "lsp")]
         "ShowIntentionActions" => {
             app.show_intentions();
             true
@@ -702,6 +715,7 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         }
         "HideActiveWindow" => app.hide_tool_window(),
         "EditSource" => app.edit_note(),
+        #[cfg(feature = "notes")]
         "ActivateBookmarksToolWindow" => {
             app.toggle_notes();
             true
@@ -720,6 +734,7 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
             app.toggle_tree();
             true
         }
+        #[cfg(feature = "find-in-path")]
         "FindInPath" | "ReplaceInPath" => {
             app.open_find_path(id == "ReplaceInPath");
             true
@@ -736,19 +751,24 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
             app.select_in_tree();
             true
         }
+        #[cfg(feature = "terminal")]
         "ActivateTerminalToolWindow" => {
             app.toggle_terminal();
             true
         }
+        #[cfg(feature = "run")]
         "ActivateRunToolWindow" => {
             app.toggle_run();
             true
         }
+        #[cfg(feature = "run")]
         "CompileDirty" | "Run" | "Rerun" => {
             app.build_and_run(id != "CompileDirty", id == "Rerun");
             true
         }
+        #[cfg(feature = "run")]
         "Stop" => app.stop_run(),
+        #[cfg(feature = "run")]
         "NextOccurence" | "PreviousOccurence" => {
             app.next_place(id == "NextOccurence");
             true

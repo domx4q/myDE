@@ -68,6 +68,7 @@ pub(crate) struct Mouse {
     /// The notes panel's border is being dragged (Spec 7.7).
     pub resizing: bool,
     /// Last click on a Find in Path row (double click opens it).
+    #[cfg(feature = "find-in-path")]
     pub last_find_click: Option<(Instant, usize)>,
 }
 
@@ -107,7 +108,7 @@ pub struct App {
     pub(crate) mouse: Mouse,
     pub lsp: Lsp,
     /// Wakes the event loop from background work (project search).
-    pub waker: Option<crate::findpath::Waker>,
+    pub waker: Option<Waker>,
     pub completion: Option<crate::completion::CompletionState>,
     pub signature: Option<crate::completion::SignatureState>,
     pub problems: Option<crate::overlay::ProblemsState>,
@@ -130,10 +131,14 @@ pub struct App {
     pub(crate) tree_clip: Option<(PathBuf, bool)>,
     pub(crate) trash: myde_core::fileops::Trash,
     /// Document versions when a server command (code action) was sent; its edits must match them.
+    #[cfg(feature = "lsp")]
     pub(crate) command_versions: Option<Vec<(PathBuf, u64)>>,
     pub(crate) back: Vec<(PathBuf, usize)>,
     pub(crate) forward: Vec<(PathBuf, usize)>,
 }
+
+/// Wakes the event loop from a background thread.
+pub type Waker = std::sync::Arc<dyn Fn() + Send + Sync>;
 
 pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
@@ -159,14 +164,22 @@ impl App {
         let (config, cfg_err) = Config::load(&opts.config_dir);
         let user_keymap = std::fs::read_to_string(opts.config_dir.join("keymap.xml")).ok();
         let (keymap, km_err) = Keymap::load(user_keymap.as_deref());
-        let (templates, tpl_err) = Templates::load(&opts.config_dir);
+        let use_templates = crate::features::on(crate::features::Feature::Templates, &config);
+        let (templates, tpl_err) =
+            if use_templates { Templates::load(&opts.config_dir) } else { (Templates::default(), None) };
         let files: Vec<PathBuf> =
             opts.files.iter().map(|f| std::path::absolute(f).unwrap_or_else(|_| f.clone())).collect();
         let root = match files.first() {
             Some(f) => project_root(f),
             None => std::env::current_dir().unwrap_or_default(),
         };
-        let lsp = Lsp::new(config.lsp.command.clone(), root.clone());
+        // An empty command keeps the server off, as `[lsp] command = []` does.
+        let lsp_cmd = if crate::features::on(crate::features::Feature::Lsp, &config) {
+            config.lsp.command.clone()
+        } else {
+            Vec::new()
+        };
+        let lsp = Lsp::new(lsp_cmd, root.clone());
         let history = LocalHistory::new(
             opts.state_dir.join("history").join(hash_path(&root)),
             config.history.max_versions,
@@ -220,6 +233,7 @@ impl App {
             file_undo: Vec::new(),
             tree_clip: None,
             trash: myde_core::fileops::Trash::new(opts.state_dir.join("trash"), myde_core::fileops::TRASH_MAX),
+            #[cfg(feature = "lsp")]
             command_versions: None,
             back: Vec::new(),
             forward: Vec::new(),
@@ -235,6 +249,11 @@ impl App {
             recent_file,
             last_shift: None,
         };
+        // Switched off in the settings: the built-in notes are not shown.
+        #[cfg(feature = "embedded-notes")]
+        if !app.feature_on(crate::features::Feature::EmbeddedNotes) {
+            app.notes.notes.set_embedded(Vec::new());
+        }
         for f in files.iter().filter(|f| !f.is_dir()) {
             app.open(f);
         }
@@ -459,7 +478,7 @@ impl App {
             // the name, a click, an edit elsewhere) it is committed below.
             if let (Some(r), Some(s)) = (dv.rename.as_mut(), &dv.template) {
                 r.places = s.places().to_vec();
-                r.name = crate::refactor::place_text(dv.doc.rope(), r.places[0]);
+                r.name = crate::fields::place_text(dv.doc.rope(), r.places[0]);
                 if i != self.active {
                     dv.template = None;
                 }
@@ -554,6 +573,7 @@ impl App {
         }
         self.tick_tree(now);
         self.tick_notes(now);
+        #[cfg(feature = "find-in-path")]
         self.poll_find_path(now);
         self.poll_consoles(now);
     }

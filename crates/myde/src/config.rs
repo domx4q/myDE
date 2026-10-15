@@ -15,6 +15,52 @@ pub struct Config {
     pub terminal: TerminalConfig,
     pub build: BuildConfig,
     pub notes: NotesConfig,
+    pub features: FeaturesConfig,
+}
+
+/// `[features]`: turns built-in functions off (Spec 11.1). Keys as in Cargo (`find-in-path`) work
+/// too; unknown keys are reported by `Config::load` without dropping the other settings.
+#[cfg_attr(test, derive(serde::Serialize))]
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct FeaturesConfig {
+    pub lsp: bool,
+    pub format: bool,
+    pub templates: bool,
+    pub run: bool,
+    pub terminal: bool,
+    #[serde(alias = "find-in-path")]
+    pub find_in_path: bool,
+    pub notes: bool,
+    pub media: bool,
+    #[serde(alias = "embedded-notes")]
+    pub embedded_notes: bool,
+}
+
+/// Keys in `[features]` that name no feature (a typo would otherwise keep a function on).
+fn unknown_features(text: &str) -> Option<String> {
+    let table: toml::Table = toml::from_str(text).ok()?;
+    let features = table.get("features")?.as_table()?;
+    let known =
+        |k: &str| crate::features::Feature::ALL.iter().any(|f| f.name() == k || f.name().replace('-', "_") == k);
+    let bad: Vec<&str> = features.keys().map(String::as_str).filter(|k| !known(k)).collect();
+    (!bad.is_empty()).then(|| format!("config.toml [features]: unbekannt: {} (myde --features)", bad.join(", ")))
+}
+
+impl Default for FeaturesConfig {
+    fn default() -> Self {
+        Self {
+            lsp: true,
+            format: true,
+            templates: true,
+            run: true,
+            terminal: true,
+            find_in_path: true,
+            notes: true,
+            media: true,
+            embedded_notes: true,
+        }
+    }
 }
 
 #[cfg_attr(test, derive(serde::Serialize))]
@@ -130,7 +176,7 @@ impl Config {
     pub fn load(dir: &Path) -> (Config, Option<String>) {
         match std::fs::read_to_string(dir.join("config.toml")) {
             Ok(s) => match toml::from_str(&s) {
-                Ok(c) => (c, None),
+                Ok(c) => (c, unknown_features(&s)),
                 Err(e) => (Config::default(), Some(format!("config.toml: {e}"))),
             },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Config::default(), None),

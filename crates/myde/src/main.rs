@@ -12,6 +12,7 @@ Aufruf:
   myde --recover       ungespeicherte Änderungen als <datei>.recovered sichern
   myde --list-unbound  Keymap-Actions anzeigen, die myDE noch nicht umsetzt
   myde --check         prüfen, ob dieser Rechner alles für myDE hat (vor der Klausur!)
+  myde --features      eingebaute und eingeschaltete Funktionen anzeigen
   myde --version
 
 Alle JetBrains-Kürzel (auch Strg+Umschalt+…) in kitty: myde-kitty [DATEI…]
@@ -48,7 +49,9 @@ fn main() -> ExitCode {
             let user = std::fs::read_to_string(paths::config_dir().join("keymap.xml")).ok();
             let (km, _) = Keymap::load(user.as_deref());
             for id in km.action_ids() {
-                if !km.shortcuts(id).is_empty() && !IMPLEMENTED.contains(&id.as_str()) {
+                if !km.shortcuts(id).is_empty()
+                    && !(IMPLEMENTED.contains(&id.as_str()) && myde::features::built_action(id))
+                {
                     println!("{id}\t{}", km.label(id).unwrap_or_default());
                 }
             }
@@ -70,6 +73,15 @@ fn main() -> ExitCode {
             }
         }
         Some("--check") => return myde::check::main(),
+        Some("--features") => {
+            let dir = paths::config_dir();
+            let (cfg, err) = myde::config::Config::load(&dir);
+            print!("{}", myde::features::overview(&cfg, &dir.join("config.toml")));
+            if let Some(e) = err {
+                eprintln!("{e}");
+                return ExitCode::FAILURE;
+            }
+        }
         Some(a) if a.starts_with("--") => {
             eprint!("Unbekannte Option {a}\n\n{HELP}");
             return ExitCode::FAILURE;

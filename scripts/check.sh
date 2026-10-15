@@ -5,7 +5,13 @@ cd "$(dirname "$0")/.."
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace -q
-cargo build --release --target x86_64-unknown-linux-musl -p myde -q
+# Every feature can be left out (Spec 11.1): without any, and with each one alone.
+for f in "" lsp format templates run terminal find-in-path notes media; do
+    cargo clippy -p myde --lib --bins --no-default-features --features "$f" -q -- -D warnings
+done
+cargo test -p myde -q --no-default-features --test features
+# The exam program: the preset release.sh builds.
+cargo build --release --target x86_64-unknown-linux-musl -p myde -q --no-default-features --features klausur
 bin=target/x86_64-unknown-linux-musl/release/myde
 size=$(stat -c %s "$bin")
 limit=$((5 * 1024 * 1024))

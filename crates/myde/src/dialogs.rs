@@ -58,11 +58,10 @@ impl App {
             Err(e) => fs.error = Some(e),
         }
         fs.computed_for = Some((active, dv.doc.version()));
-        fs.reading_width = dv.reading.as_ref().map(|r| r.width);
+        fs.reading_width = dv.reading.as_ref().map(|r| r.width());
         if let Some(r) = &mut dv.reading {
-            if jump && let Some(i) = search::next_index(&fs.matches, r.line_start(r.cursor), true) {
-                fs.current = Some(i);
-                r.move_to(r.line_of(fs.matches[i].0), false);
+            if jump {
+                fs.current = r.jump_to_match(&fs.matches);
             }
             return;
         }
@@ -87,7 +86,7 @@ impl App {
         let Overlay::Find(fs) = &self.overlay else { return false };
         self.active_doc().is_some_and(|d| {
             fs.computed_for != Some((self.active, d.doc.version()))
-                || fs.reading_width != d.reading.as_ref().map(|r| r.width)
+                || fs.reading_width != d.reading.as_ref().map(|r| r.width())
         })
     }
 

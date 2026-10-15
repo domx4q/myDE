@@ -1,7 +1,6 @@
 //! Language server lifecycle and document sync. One server (clangd) for C files.
 
 use crate::docview::DocView;
-use myde_core::Lang;
 use myde_lsp::protocol::{initialize_params, path_to_uri, semantic_legend};
 use myde_lsp::serde_json::{Value, json};
 use myde_lsp::{LspClient, LspEvent};
@@ -81,12 +80,7 @@ pub enum Pending {
 
 const STALL: Duration = Duration::from_secs(20);
 
-pub fn lsp_doc(dv: &DocView) -> bool {
-    if dv.note.is_some() {
-        return false;
-    }
-    dv.doc.lang == Lang::C
-}
+pub use crate::docview::lsp_doc;
 
 pub struct Lsp {
     pub state: LspState,

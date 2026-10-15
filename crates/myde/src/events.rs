@@ -59,11 +59,13 @@ impl App {
             }
             Event::Mouse(m) => self.handle_mouse(m),
             Event::Paste(text) => match self.overlay {
+                #[cfg(feature = "terminal")]
                 Overlay::None if self.terminal_focused() => {
                     if let Some(c) = &mut self.term.console {
                         c.paste(&text)
                     }
                 }
+                #[cfg(feature = "run")]
                 Overlay::None if self.run_focused() => {
                     if self.run.phase == crate::run::Phase::Running {
                         self.run.console.paste(&text)
@@ -79,6 +81,7 @@ impl App {
                     actions::edit_op(self, |d, _| Some(edit::insert_text(d, &text)));
                 }
                 Overlay::Find(_) => self.paste_into_find(&text),
+                #[cfg(feature = "find-in-path")]
                 Overlay::FindPath(_) => self.paste_into_find_path(&text),
                 Overlay::FileOp(ref mut st) => {
                     for c in text.lines().next().unwrap_or("").chars() {
@@ -118,15 +121,18 @@ impl App {
         if self.overlay_key(&k) {
             return;
         }
+        #[cfg(feature = "terminal")]
         if self.term_key(&k) {
             return;
         }
+        #[cfg(feature = "run")]
         if self.run_key(&k) {
             return;
         }
         if self.tree_key(&k) {
             return;
         }
+        #[cfg(feature = "notes")]
         if self.notes_key(&k) {
             return;
         }
@@ -149,6 +155,10 @@ impl App {
                             }
                             return;
                         }
+                    }
+                    if let Some(msg) = ids.iter().find_map(|id| self.action_off_message(id)) {
+                        self.set_status(msg);
+                        return;
                     }
                 }
                 Lookup::Prefix => {
@@ -176,10 +186,12 @@ impl App {
             Overlay::History(_) => self.history_key(k),
             Overlay::Doc(_) => self.doc_key(k),
             Overlay::Pick(_) => self.pick_key(k),
+            #[cfg(feature = "lsp")]
             Overlay::Rename(_) => self.rename_key(k),
             Overlay::Goto(_) => self.goto_popup_key(k),
             Overlay::FileOp(_) => self.fileop_key(k),
             Overlay::Confirm(_) => self.confirm_key(k),
+            #[cfg(feature = "find-in-path")]
             Overlay::FindPath(_) => self.find_path_key(k),
             Overlay::ExternalChange(i) => {
                 // Only the plain letters answer: a shortcut must never reload and drop edits.
@@ -271,6 +283,7 @@ impl App {
             }
             return;
         }
+        #[cfg(feature = "find-in-path")]
         if matches!(self.overlay, Overlay::FindPath(_)) {
             if let (MouseEventKind::Down(MouseButton::Left), Some((rows, first))) = (m.kind, self.layout.find_rows)
                 && rows.contains(Position::new(x, y))
@@ -293,6 +306,7 @@ impl App {
             }
             return;
         }
+        #[cfg(feature = "notes")]
         if !modal && self.notes.open && self.layout.notes.contains(Position::new(x, y)) {
             if let MouseEventKind::Down(MouseButton::Left) = m.kind {
                 self.notes_click(x, y);
@@ -343,7 +357,10 @@ impl App {
                 if m.modifiers.contains(KeyModifiers::CONTROL) {
                     dv.doc.set_sels(Selections::caret(pos));
                     self.mouse.drag_anchor = None;
-                    self.goto_declaration();
+                    #[cfg(feature = "lsp")]
+                    if self.action_on("GotoDeclaration") {
+                        self.goto_declaration();
+                    }
                     return;
                 }
                 let cur = dv.doc.sels().clone();
@@ -400,6 +417,7 @@ impl App {
             Overlay::Pick(p) => Some((p.selected, p.rows.len())),
             Overlay::Recovery(r) => Some((r.selected, r.items.len())),
             Overlay::History(h) => Some((h.selected, h.entries.len())),
+            #[cfg(feature = "find-in-path")]
             Overlay::FindPath(st) => Some((st.selected, st.hits.len())),
             _ => None,
         }
@@ -439,16 +457,22 @@ impl App {
         if self.tree.open && self.layout.tree.contains(pos) {
             return self.tree_wheel(down);
         }
+        #[cfg(feature = "notes")]
         if self.notes.open && self.layout.notes.contains(pos) {
             return self.notes_wheel(down);
         }
         if self.layout.console.contains(pos) {
             let delta = if down { -3 } else { 3 };
+            #[cfg(feature = "terminal")]
             if let Some(c) = self.term.console.as_mut().filter(|_| self.term.open) {
                 c.scroll(delta);
-            } else if self.run.open {
+                return;
+            }
+            #[cfg(feature = "run")]
+            if self.run.open {
                 self.run.console.scroll(delta);
             }
+            let _ = delta;
             return;
         }
         if self.layout.problems.contains(pos) {

@@ -6,6 +6,7 @@ use crate::overlay::{FileOpKind, Overlay};
 use myde_core::text::visual_col;
 use myde_tui::chrome::{self, StatusInfo, TabInfo};
 use myde_tui::editor;
+#[cfg(feature = "find-in-path")]
 use myde_tui::findpath::{FindPathView, PathRow, PreviewKind, PreviewLine, render_find_path};
 use myde_tui::goto::{GotoView, render_goto};
 use myde_tui::overlays::{self, FindBar, ListDialog};
@@ -34,6 +35,9 @@ impl App {
     ) -> (Option<(u16, u16)>, Option<StatusPos>, u16) {
         let active = i == self.active;
         let Some(dv) = self.docs.get_mut(i) else { return (None, None, 0) };
+        #[cfg(not(feature = "notes"))]
+        let _ = focused;
+        #[cfg(feature = "notes")]
         if let Some(r) = &mut dv.reading {
             r.sync(&dv.doc, body.width as usize);
             r.height = body.height as usize;
@@ -96,9 +100,11 @@ impl App {
             self.image_want = None;
             return;
         }
+        #[cfg(feature = "find-in-path")]
         self.update_find_preview();
         let mut cursor = None;
         let mut goto_rows = None;
+        #[cfg_attr(not(feature = "find-in-path"), allow(unused_mut))]
         let mut find_rows = None;
         {
             let buf = f.buffer_mut();
@@ -229,7 +235,10 @@ impl App {
             self.layout.editor = focused_pane.body;
             self.layout.gutter = focused_pane.gutter;
             self.layout.tab_hits = focused_pane.tab_hits.clone();
-            self.image_want = if side_pane.body.width > 0 { self.wanted_image(side_pane.body) } else { None };
+            #[cfg(feature = "media")]
+            {
+                self.image_want = if side_pane.body.width > 0 { self.wanted_image(side_pane.body) } else { None };
+            }
             self.layout.code = code_pane;
             self.layout.side = side_pane;
 
@@ -269,6 +278,7 @@ impl App {
                     cursor = None;
                 }
             }
+            #[cfg(feature = "notes")]
             if nw > 0 {
                 let active = self
                     .active_doc()
@@ -370,6 +380,7 @@ impl App {
                     cursor = None;
                 }
             }
+            #[cfg(feature = "terminal")]
             if self.term.open
                 && panel_h > 0
                 && self.problems.is_none()
@@ -389,6 +400,7 @@ impl App {
                     cursor = at;
                 }
             }
+            #[cfg(feature = "run")]
             if self.run.open && !self.term.open && panel_h > 0 && self.problems.is_none() {
                 self.run.console.resize(panel_h - 1, panel.width);
                 let marks = self.run_marks();
@@ -476,15 +488,21 @@ impl App {
                     popups::render_doc(buf, area, &d.title, &d.lines, d.scroll, &self.theme);
                     cursor = None;
                 }
+                // Without lsp and run no choice list exists (`PickKind` has no variant).
+                #[cfg_attr(not(any(feature = "lsp", feature = "run")), allow(unreachable_code, unused_variables))]
                 Overlay::Pick(p) => {
                     let help = match p.kind {
+                        #[cfg(feature = "lsp")]
                         crate::overlay::PickKind::Usages(_) => " ↑↓ wählen · Enter springen · Esc schließen",
+                        #[cfg(feature = "lsp")]
                         crate::overlay::PickKind::Actions(_) => " ↑↓ wählen · Enter ausführen · Esc schließen",
+                        #[cfg(feature = "run")]
                         crate::overlay::PickKind::Program(_) => " ↑↓ wählen · Enter starten · Esc abbrechen",
                     };
                     popups::render_pick(buf, area, &p.title, &p.rows, p.selected, help, &self.theme);
                     cursor = None;
                 }
+                #[cfg(feature = "lsp")]
                 Overlay::Rename(st) => {
                     cursor =
                         Some(overlays::render_prompt(buf, area, "Umbenennen", " Neuer Name: ", &st.field, &self.theme));
@@ -520,11 +538,12 @@ impl App {
                     overlays::render_message(buf, area, "Bitte bestätigen", &c.text, &self.theme);
                     cursor = None;
                 }
+                #[cfg(feature = "find-in-path")]
                 Overlay::FindPath(st) => {
                     let places: Vec<String> = st
                         .hits
                         .iter()
-                        .map(|h| match self.notes.notes.rel_of(&h.path) {
+                        .map(|h| match self.note_rel(&h.path) {
                             Some(rel) => format!("Notiz: {rel}:{}", h.line + 1),
                             None => format!(
                                 "{}:{}",
@@ -623,6 +642,7 @@ impl App {
         }
         self.layout.goto_rows = goto_rows;
         self.layout.find_rows = find_rows;
+        #[cfg(feature = "find-in-path")]
         if let (Overlay::FindPath(st), Some((_, first))) = (&mut self.overlay, find_rows) {
             st.first = first;
         }
