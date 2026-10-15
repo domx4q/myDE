@@ -18,7 +18,7 @@ pub struct InplaceRename {
     /// The places in this file, the primary one first; kept mapped after the session ended.
     pub places: Vec<(usize, usize)>,
     /// Places in other files; renamed when the rename is committed.
-    pub others: Vec<(PathBuf, Vec<myde_lsp::protocol::LspRange>)>,
+    pub others: Vec<(PathBuf, Vec<myde_core::textpos::LspRange>)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -28,11 +28,32 @@ pub struct Diag {
     pub severity: u8,
     pub message: String,
     /// The diagnostic as the server published it (sent back with code action requests).
+    #[cfg(feature = "lsp")]
     pub lsp: myde_lsp::serde_json::Value,
 }
 
 /// Ctrl+W ranges from the language server: document version, caret position, ranges (innermost first).
 pub type SelectionRanges = (u64, usize, Vec<(usize, usize)>);
+
+/// Documents the language server sees: C files that are not notes.
+pub fn lsp_doc(dv: &DocView) -> bool {
+    if dv.note.is_some() {
+        return false;
+    }
+    dv.doc.lang == myde_core::Lang::C
+}
+
+pub const NOTE_RO: &str = "Notiz – F4 zum Bearbeiten";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoteLock {
+    /// Read-only until F4.
+    Locked,
+    /// Unlocked with F4: a normal editor tab.
+    Editable,
+    /// PDF or image: the tab shows text made from the file; F4 opens the original.
+    Derived,
+}
 
 pub struct DocView {
     pub doc: Document,
@@ -61,7 +82,7 @@ pub struct DocView {
     pub lsp_ranges: Option<SelectionRanges>,
     brackets: Option<(u64, Vec<(usize, char)>)>,
     /// A note (Spec 7.5): locked until F4, or unlocked.
-    pub note: Option<crate::notes::NoteLock>,
+    pub note: Option<NoteLock>,
     /// Markdown note shown rendered instead of the text (Spec 7.5).
     pub reading: Option<crate::reading::Reading>,
     /// Shown in the notes panel on the right instead of the code area (Spec 7.7).

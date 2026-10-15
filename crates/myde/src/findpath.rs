@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-pub type Waker = Arc<dyn Fn() + Send + Sync>;
+pub use crate::app::Waker;
 
 pub struct SearchJob {
     pub root: PathBuf,
@@ -306,7 +306,7 @@ impl App {
             let line = h.line.min(rope.len_lines().saturating_sub(1));
             let at = (rope.line_to_char(line) + h.col).min(rope.len_chars());
             let before = rope.slice(..at).to_string().matches(h.matched.as_str()).count();
-            r.goto_text = Some((h.matched.clone(), before));
+            r.set_goto_text(h.matched.clone(), before);
         }
         let Some(dv) = self.docs.get_mut(i).filter(|d| d.doc.path == h.path) else { return };
         let rope = dv.doc.rope();
@@ -352,7 +352,7 @@ impl App {
             .or_else(|| std::fs::read_to_string(&h.path).ok())
             .or_else(|| {
                 let rel = self.note_rel(&h.path)?;
-                String::from_utf8(self.notes.notes.read(&rel)?).ok()
+                String::from_utf8(self.note_bytes(&rel)?).ok()
             })
             .unwrap_or_default();
         let from = h.line.saturating_sub(3);

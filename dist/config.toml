@@ -38,3 +38,15 @@
 ## PDFs in den Notizen als Text (apt: poppler-utils) und Betrachter für F4 (apt: xdg-utils).
 # pdf_text = ["pdftotext", "-layout"]
 # viewer = ["xdg-open"]
+
+[features]
+## Funktionen abschalten (false); "myde --features" zeigt, was eingebaut und aktiv ist.
+# lsp = true
+# format = true
+# templates = true
+# run = true
+# terminal = true
+# find_in_path = true
+# notes = true
+# media = true
+# embedded_notes = true

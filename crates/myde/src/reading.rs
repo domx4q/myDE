@@ -25,6 +25,22 @@ pub struct Reading {
 }
 
 impl Reading {
+    pub fn width(&self) -> usize {
+        self.width
+    }
+
+    /// After a jump from a search hit: show the `nth` occurrence of `text` (next frame).
+    pub fn set_goto_text(&mut self, text: String, nth: usize) {
+        self.goto_text = Some((text, nth));
+    }
+
+    /// Moves to the first match from the cursor line on; returns its index.
+    pub fn jump_to_match(&mut self, matches: &[(usize, usize)]) -> Option<usize> {
+        let i = myde_core::search::next_index(matches, self.line_start(self.cursor), true)?;
+        self.move_to(self.line_of(matches[i].0), false);
+        Some(i)
+    }
+
     pub fn new() -> Reading {
         Reading::default()
     }

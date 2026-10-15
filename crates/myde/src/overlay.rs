@@ -3,7 +3,8 @@
 use myde_core::diff::DiffLine;
 use myde_core::journal::Recovered;
 use myde_core::search::Query;
-use myde_lsp::protocol::{CodeAction, LspPos};
+#[cfg(feature = "lsp")]
+use myde_core::textpos::LspPos;
 use myde_tui::field::TextField;
 use std::path::PathBuf;
 
@@ -53,18 +54,23 @@ pub enum Overlay {
     Message(String),
     Doc(DocState),
     Pick(PickState),
+    #[cfg(feature = "lsp")]
     Rename(RenameState),
     Goto(crate::goto::GotoState),
     FileOp(FileOpState),
     Confirm(ConfirmState),
+    #[cfg(feature = "find-in-path")]
     FindPath(FindPathState),
 }
 
 pub enum PickKind {
     /// Places in LSP coordinates (the file may not be open yet).
+    #[cfg(feature = "lsp")]
     Usages(Vec<(PathBuf, LspPos)>),
-    Actions(Vec<CodeAction>),
+    #[cfg(feature = "lsp")]
+    Actions(Vec<myde_lsp::protocol::CodeAction>),
     /// Programs after a make/CMake build.
+    #[cfg(feature = "run")]
     Program(Vec<PathBuf>),
 }
 
@@ -118,8 +124,10 @@ pub enum ConfirmKind {
     Trash(PathBuf),
     Delete(PathBuf),
     /// Replace in Path: the popup comes back on Esc.
+    #[cfg(feature = "find-in-path")]
     ReplaceAll(Box<FindPathState>),
     /// Create compile_flags.txt, then build (and run).
+    #[cfg(feature = "run")]
     CompileFlags {
         run: bool,
     },
@@ -130,6 +138,7 @@ pub struct ConfirmState {
     pub kind: ConfirmKind,
 }
 
+#[cfg(feature = "find-in-path")]
 pub struct FindPathState {
     pub query: TextField,
     pub replace: Option<TextField>,

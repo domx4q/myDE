@@ -29,6 +29,7 @@ pub mod symbols;
 pub mod template;
 pub mod testutil;
 pub mod text;
+pub mod textpos;
 pub mod transaction;
 pub mod tree;
 

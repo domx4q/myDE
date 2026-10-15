@@ -1,12 +1,13 @@
 //! Code formatting with `clang-format` (clangd only accepts style names as fallback style).
 
+use crate::app::App;
 use crate::clipboard::wait_with_timeout;
-use myde_core::Settings;
+use myde_core::{Assoc, Change, Edit, Selection, Settings, Transaction};
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// One replacement from `--output-replacements-xml`, in bytes of the formatted text.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -137,6 +138,67 @@ pub fn run(
         });
     }
     parse_replacements(&out.join().unwrap_or_default())
+}
+
+/// clang-format's byte replacements as char changes; `None` when one does not fit the text.
+fn replacement_changes(rope: &myde_core::Rope, repls: Vec<crate::format::Repl>) -> Option<Vec<Change>> {
+    let mut changes = Vec::new();
+    for r in repls {
+        let end = r.offset.checked_add(r.len).filter(|&e| e <= rope.len_bytes())?;
+        let (from, to) = (rope.byte_to_char(r.offset), rope.byte_to_char(end));
+        if rope.char_to_byte(from) != r.offset || rope.char_to_byte(to) != end {
+            return None;
+        }
+        // Documents keep LF inside; a CRLF style must not put `\r` into the text.
+        changes.push(Change { from, to, text: r.text.replace('\r', "") });
+    }
+    changes.sort_by_key(|c| (c.from, c.to));
+    if changes.windows(2).any(|w| w[0].to > w[1].from) {
+        return None;
+    }
+    Some(changes)
+}
+
+impl App {
+    /// Ctrl+Alt+L: clang-format on the file or the selected lines, applied as one undo step.
+    pub fn reformat(&mut self) {
+        let Some(dv) = self.active_doc() else { return };
+        if !crate::lsp::lsp_doc(dv) {
+            self.set_status("Formatieren gibt es nur für C-Dateien");
+            return;
+        }
+        let rope = dv.doc.rope();
+        let p = dv.doc.sels().primary();
+        let range = (!p.is_empty()).then(|| (rope.char_to_byte(p.from()), rope.char_to_byte(p.to())));
+        let style = crate::format::style_arg(&dv.doc.path, &self.config.format.style, &self.settings);
+        let result = crate::format::run(&self.config.format.command, &style, &dv.doc.path, &rope.to_string(), range);
+        let repls = match result {
+            Ok(r) => r,
+            Err(e) => return self.set_error(e),
+        };
+        let Some(changes) = self.active_doc().and_then(|dv| replacement_changes(dv.doc.rope(), repls)) else {
+            return self.set_error("clang-format: Antwort passt nicht zur Datei");
+        };
+        if changes.is_empty() {
+            self.set_status("Bereits formatiert");
+            return;
+        }
+        let Some(dv) = self.docs.get_mut(self.active) else { return };
+        let tx = Transaction::new(dv.doc.rope(), changes);
+        let sels = dv
+            .doc
+            .sels()
+            .map(|s| Selection::new(tx.map_pos(s.anchor, Assoc::Before), tx.map_pos(s.head, Assoc::Before)));
+        // Formatting moves text around fields: end a live-template session.
+        dv.template = None;
+        match dv.doc.apply(Edit::new(tx, sels)) {
+            Ok(()) => {
+                dv.last_edit = Some(Instant::now());
+                dv.view.follow = true;
+            }
+            Err(r) => self.set_error(format!("Schreibgeschützt: {}", r.0)),
+        }
+    }
 }
 
 #[cfg(test)]
