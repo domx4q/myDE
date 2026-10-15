@@ -182,12 +182,14 @@ impl App {
             Overlay::Confirm(_) => self.confirm_key(k),
             Overlay::FindPath(_) => self.find_path_key(k),
             Overlay::ExternalChange(i) => {
+                // Only the plain letters answer: a shortcut must never reload and drop edits.
+                let plain = (k.modifiers & !KeyModifiers::SHIFT).is_empty();
                 match k.code {
-                    KeyCode::Char('r' | 'R') => {
+                    KeyCode::Char('r' | 'R') if plain => {
                         self.overlay = Overlay::None;
                         self.reload(i);
                     }
-                    KeyCode::Char('k' | 'K') => {
+                    KeyCode::Char('k' | 'K') if plain => {
                         self.overlay = Overlay::None;
                         self.keep_mine(i);
                     }
