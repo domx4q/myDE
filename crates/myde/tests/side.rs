@@ -693,3 +693,93 @@ fn wheel_over_the_panel_tab_bar_leaves_the_code_alone() {
     mouse(&mut a, MouseEventKind::ScrollDown, code.x + 3, code.y - 1);
     assert_eq!(a.docs[a.active].view.top, 3, "over the code's own tab bar it scrolls");
 }
+
+#[test]
+fn tiny_terminal_or_cleared_screen_drops_the_image() {
+    let (d, mut a) = side_app("imgtiny", &["main.c"]);
+    fs::write(d.join("config/notes/bild.png"), png(80, 40)).unwrap();
+    a.graphics = true;
+    a.open_note("bild.png");
+    screen(&mut a, 120, 30);
+    assert!(a.graphics_update().is_some());
+    screen(&mut a, 8, 2);
+    assert_eq!(a.image_area(), None, "nothing is drawn in a tiny terminal");
+    assert!(String::from_utf8(a.graphics_update().unwrap()).unwrap().contains("a=d"));
+    screen(&mut a, 120, 30);
+    assert!(a.graphics_update().is_some());
+    // After a drawing error the screen is cleared: the picture is placed again.
+    assert!(String::from_utf8(a.screen_cleared().unwrap()).unwrap().contains("a=d"));
+    assert!(a.graphics_update().is_some_and(|b| String::from_utf8_lossy(&b).contains("a=T")));
+}
+
+#[test]
+fn hidden_bottom_window_gives_up_the_focus() {
+    let (_, mut a) = side_app_with("lowterm", &["main.c"], "[terminal]\nshell = [\"/bin/sh\"]\n");
+    key(&mut a, KeyCode::F(12), M::ALT);
+    assert!(a.term.focused);
+    screen(&mut a, 120, 9);
+    assert!(!a.term.focused, "too low for the terminal: keys must not go to a hidden shell");
+    key(&mut a, KeyCode::Char('x'), M::NONE);
+    assert!(text(&a, a.active).starts_with('x'), "typed into the editor");
+    alt(&mut a, '6');
+    screen(&mut a, 120, 9);
+    assert!(!a.problems.as_ref().is_some_and(|p| p.focused), "Problems hidden: not focused either");
+}
+
+#[test]
+fn shift_insert_pastes_into_a_running_program() {
+    if std::process::Command::new("gcc").arg("--version").output().is_err() {
+        return;
+    }
+    let (d, _) = side_app_with("runpaste", &[], "[build]\ncflags = [\"-Wall\"]\n");
+    fs::write(d.join("compile_flags.txt"), "-Wall\n").unwrap();
+    let src = "#include <stdio.h>\nint main(void) { int x; if (scanf(\"%d\", &x) == 1) printf(\"doppelt %d\\n\", 2 * x); return 0; }\n";
+    fs::write(d.join("main.c"), src).unwrap();
+    let mut a = App::new(Options {
+        files: vec![d.join("main.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    a.clipboard.set("21\n".into(), false);
+    key(&mut a, KeyCode::F(10), M::SHIFT);
+    let wait = |a: &mut App, what: &str, f: &dyn Fn(&mut App) -> bool| {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !f(a) {
+            assert!(std::time::Instant::now() < end, "{what}: {}", a.run.console.text());
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            a.tick(std::time::Instant::now());
+            a.after_event();
+        }
+    };
+    wait(&mut a, "start", &|a| a.run.phase == myde::run::Phase::Running);
+    key(&mut a, KeyCode::Insert, M::SHIFT);
+    wait(&mut a, "pasted input", &|a| a.run.console.text().contains("doppelt 42"));
+}
+
+#[test]
+fn goto_from_a_focused_tool_window_focuses_the_editor() {
+    let (_, mut a) = side_app("gotofocus", &["main.c", "other.c"]);
+    alt(&mut a, '6');
+    assert!(a.problems.as_ref().is_some_and(|p| p.focused));
+    key(&mut a, KeyCode::Char('N'), M::CONTROL | M::SHIFT);
+    for c in "other".chars() {
+        key(&mut a, KeyCode::Char(c), M::NONE);
+    }
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(active_name(&a), "other.c");
+    assert!(!a.problems.as_ref().is_some_and(|p| p.focused), "the opened file gets the keys");
+    key(&mut a, KeyCode::Char('x'), M::NONE);
+    assert!(text(&a, a.active).starts_with('x'));
+}
+
+#[test]
+fn click_on_the_gutter_returns_the_focus_to_the_editor() {
+    let (_, mut a) = side_app("gutterclick", &["main.c"]);
+    alt(&mut a, '1');
+    assert!(a.tree_focused());
+    screen(&mut a, 120, 20);
+    let code = a.pane_bodies().0;
+    click(&mut a, code.x, code.y);
+    assert!(!a.tree_focused(), "a click on the line numbers");
+}

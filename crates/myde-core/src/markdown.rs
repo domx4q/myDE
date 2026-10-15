@@ -100,8 +100,14 @@ struct Styles {
     underline: usize,
 }
 
+/// Lists, items and quotes deeper than this are flattened into the level above: layout and drop
+/// recurse once per level, and no note needs more.
+const MAX_NEST: usize = 32;
+
 struct Builder {
     stack: Vec<Frame>,
+    /// Lists, items and quotes opened beyond `MAX_NEST` and not closed yet.
+    deep: usize,
     inl: Option<(InlKind, Inl)>,
     styles: Styles,
     links: Vec<(String, usize)>,
@@ -157,6 +163,11 @@ impl Builder {
     }
 
     fn start(&mut self, tag: Tag) {
+        if matches!(tag, Tag::List(_) | Tag::Item | Tag::BlockQuote(_)) && self.stack.len() > MAX_NEST {
+            self.flush();
+            self.deep += 1;
+            return;
+        }
         match tag {
             Tag::Paragraph => {
                 self.flush();
@@ -220,6 +231,11 @@ impl Builder {
     }
 
     fn end(&mut self, tag: TagEnd) {
+        if matches!(tag, TagEnd::List(_) | TagEnd::Item | TagEnd::BlockQuote(_)) && self.deep > 0 {
+            self.flush();
+            self.deep -= 1;
+            return;
+        }
         match tag {
             TagEnd::Paragraph | TagEnd::HtmlBlock => {
                 if let Some((_, inl)) = &mut self.inl {
@@ -314,6 +330,7 @@ impl Builder {
 fn parse(src: &str) -> Vec<Block> {
     let mut b = Builder {
         stack: vec![Frame::Blocks(Vec::new())],
+        deep: 0,
         inl: None,
         styles: Styles::default(),
         links: Vec::new(),
@@ -585,7 +602,14 @@ fn table_lines(head: &[Inl], rows: &[Vec<Inl>], w: usize) -> Vec<Line> {
     }
     let sep = 3 * (n - 1);
     let all = std::iter::once(head).chain(rows.iter().map(Vec::as_slice));
-    if w < sep + n {
+    // A column is never narrower than its widest character (2 for CJK and emoji).
+    let mut least = vec![1usize; n];
+    for row in all.clone() {
+        for (i, cell) in row.iter().enumerate() {
+            least[i] = least[i].max(cell.iter().map(|(c, _)| cw(*c)).max().unwrap_or(1));
+        }
+    }
+    if w < sep + least.iter().sum::<usize>() {
         // Too narrow for columns: every row as one wrapped line.
         let mut out = Vec::new();
         for row in all {
@@ -609,9 +633,9 @@ fn table_lines(head: &[Inl], rows: &[Vec<Inl>], w: usize) -> Vec<Line> {
     let total: usize = widths.iter().sum();
     let avail = w - sep;
     if total > avail {
-        let mut shrunk: Vec<usize> = widths.iter().map(|&c| (c * avail / total).max(1)).collect();
+        let mut shrunk: Vec<usize> = (0..n).map(|i| (widths[i] * avail / total).max(least[i])).collect();
         while shrunk.iter().sum::<usize>() > avail {
-            let i = (0..n).max_by_key(|&i| shrunk[i]).expect("columns");
+            let i = (0..n).filter(|&i| shrunk[i] > least[i]).max_by_key(|&i| shrunk[i]).expect("room checked");
             shrunk[i] -= 1;
         }
         let left = avail - shrunk.iter().sum::<usize>();
@@ -745,6 +769,19 @@ mod tests {
     }
 
     #[test]
+    fn very_deep_nesting_is_flattened() {
+        // Run on a small stack: the renderer must not recurse once per level.
+        let src = format!("{}tief\n\n{}unten\n", ">".repeat(20_000), "- ".repeat(5_000));
+        let r = std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(move || render(&src, 120).texts())
+            .unwrap()
+            .join()
+            .expect("no stack overflow");
+        assert!(r.iter().any(|l| l.contains("tief")) && r.iter().any(|l| l.contains("unten")), "{r:?}");
+    }
+
+    #[test]
     fn copy_joins_paragraph_lines() {
         let r = render("# Titel\n\nEin langer Absatz mit vielen Wörtern.\n", 20);
         assert_eq!(r.copy(0, 3), "Titel\n\nEin langer Absatz mit vielen Wörtern.");
@@ -757,6 +794,16 @@ mod tests {
                    - Liste\n  - innen mit Text\n    1. tief\n\n> Zitat > mit Text\n\n```c\nint x = 1; // Kommentar\n\tif (x) {}\n```\n\n\
                    | Kopf | Zweiter Kopf |\n|---|---|\n| Zelle | lange Zelle mit Text |\n\n---\n\n[Link](http://example.org/sehr/lang)\n";
         for w in 1..=40 {
+            for t in render(doc, w).texts() {
+                assert!(unicode_width::UnicodeWidthStr::width(t.as_str()) <= w, "width {w}: {t:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn wide_characters_in_tables_stay_inside_the_width() {
+        let doc = "| 名前 | 😀 | x |\n|---|---|---|\n| 漢字漢字 | 😀😀 | 日本 |\n";
+        for w in 2..=40 {
             for t in render(doc, w).texts() {
                 assert!(unicode_width::UnicodeWidthStr::width(t.as_str()) <= w, "width {w}: {t:?}");
             }

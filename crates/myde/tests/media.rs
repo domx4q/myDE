@@ -128,6 +128,54 @@ fn notes_search_finds_pdf_text() {
     assert_eq!(dv.doc.rope().char_to_line(dv.doc.sels().primary().from()), 2);
 }
 
+/// Notes search (Ctrl+Shift+F from the notes window) for `query`: names of the files with hits.
+fn notes_search(a: &mut App, query: &str) -> Vec<String> {
+    key(a, KeyCode::Char('2'), M::ALT);
+    key(a, KeyCode::Char('f'), M::CONTROL | M::SHIFT);
+    for c in query.chars() {
+        key(a, KeyCode::Char(c), M::NONE);
+    }
+    let t0 = Instant::now();
+    loop {
+        a.tick(Instant::now() + Duration::from_secs(1));
+        if let Overlay::FindPath(st) = &a.overlay
+            && st.done
+            && st.due.is_none()
+        {
+            assert!(st.notes, "notes scope");
+            let mut names: Vec<String> =
+                st.hits.iter().map(|h| h.path.file_name().unwrap().to_string_lossy().into_owned()).collect();
+            names.dedup();
+            return names;
+        }
+        assert!(t0.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn notes_search_skips_image_info_and_huge_files() {
+    let (d, mut a) = media_app("search-img", "pdf_text = [\"myde-gibt-es-nicht\"]");
+    fs::write(d.join("config/notes/bild.png"), png(4, 4)).unwrap();
+    fs::write(d.join("config/notes/riesig.txt"), "Betrachter\n".repeat(1_000_000)).unwrap();
+    fs::write(d.join("config/notes/klein.md"), "Betrachter\n").unwrap();
+    assert!(a.open_note("bild.png"));
+    assert_eq!(notes_search(&mut a, "Betrachter"), ["klein.md"], "not the info line of the open picture");
+}
+
+#[test]
+fn notes_search_hit_in_the_reading_view_goes_to_that_occurrence() {
+    let (d, mut a) = media_app("search-nth", "pdf_text = [\"myde-gibt-es-nicht\"]");
+    fs::write(d.join("config/notes/z.md"), "# Titel\n\nErst Zombie hier.\n\nText\n\nDann **Zombie** dort.\n").unwrap();
+    assert_eq!(notes_search(&mut a, "Zombie"), ["z.md"]);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    draw(&mut a);
+    let r = a.docs[a.active].reading.as_ref().expect("reading view");
+    let line = &r.out.texts()[r.cursor];
+    assert!(line.contains("Dann"), "second hit, not the first line with the word: {line:?}");
+}
+
 // ---- images (Task 2) ----
 
 /// A PNG header claiming `w`×`h` pixels (enough for the info line and kitty, which decodes it).
@@ -230,11 +278,11 @@ fn embedded_media_is_copied_privately() {
 }
 
 #[test]
-fn missing_viewer_says_which_package() {
+fn missing_own_viewer_points_to_the_setting() {
     let (_, mut a) = media_app("noviewer", "pdf_text = [\"myde-gibt-es-nicht\"]\nviewer = [\"myde-kein-betrachter\"]");
     assert!(a.open_note("doc.pdf"));
     key(&mut a, KeyCode::F(4), M::NONE);
-    assert!(a.status().unwrap().contains("apt: xdg-utils"), "{:?}", a.status());
+    assert!(a.status().unwrap().contains("[notes] viewer"), "{:?}", a.status());
 }
 
 #[test]

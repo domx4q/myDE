@@ -46,7 +46,8 @@ impl App {
             .or_else(|| self.docs.iter().rposition(|d| d.side == side))
     }
 
-    fn unfocus_tools(&mut self) {
+    /// No tool window has the keys any more: the editor gets them.
+    pub(crate) fn unfocus_tools(&mut self) {
         self.tree.focused = false;
         self.notes.focused = false;
         self.term.focused = false;
