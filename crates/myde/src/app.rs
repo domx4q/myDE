@@ -247,9 +247,9 @@ impl App {
             recent_file,
             last_shift: None,
         };
-        // Without the feature built in there is nothing embedded; unpacking stays lazy.
-        let embedded = crate::features::Feature::EmbeddedNotes;
-        if embedded.built() && !app.feature_on(embedded) {
+        // Switched off in the settings: the built-in notes are not shown.
+        #[cfg(feature = "embedded-notes")]
+        if !app.feature_on(crate::features::Feature::EmbeddedNotes) {
             app.notes.notes.set_embedded(Vec::new());
         }
         for f in files.iter().filter(|f| !f.is_dir()) {

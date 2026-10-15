@@ -132,6 +132,7 @@ impl App {
         if self.tree_key(&k) {
             return;
         }
+        #[cfg(feature = "notes")]
         if self.notes_key(&k) {
             return;
         }
@@ -304,6 +305,7 @@ impl App {
             }
             return;
         }
+        #[cfg(feature = "notes")]
         if !modal && self.notes.open && self.layout.notes.contains(Position::new(x, y)) {
             if let MouseEventKind::Down(MouseButton::Left) = m.kind {
                 self.notes_click(x, y);
@@ -451,6 +453,7 @@ impl App {
         if self.tree.open && self.layout.tree.contains(pos) {
             return self.tree_wheel(down);
         }
+        #[cfg(feature = "notes")]
         if self.notes.open && self.layout.notes.contains(pos) {
             return self.notes_wheel(down);
         }

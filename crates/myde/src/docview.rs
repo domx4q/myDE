@@ -34,6 +34,18 @@ pub struct Diag {
 /// Ctrl+W ranges from the language server: document version, caret position, ranges (innermost first).
 pub type SelectionRanges = (u64, usize, Vec<(usize, usize)>);
 
+pub const NOTE_RO: &str = "Notiz – F4 zum Bearbeiten";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoteLock {
+    /// Read-only until F4.
+    Locked,
+    /// Unlocked with F4: a normal editor tab.
+    Editable,
+    /// PDF or image: the tab shows text made from the file; F4 opens the original.
+    Derived,
+}
+
 pub struct DocView {
     pub doc: Document,
     pub view: ViewState,
@@ -61,7 +73,7 @@ pub struct DocView {
     pub lsp_ranges: Option<SelectionRanges>,
     brackets: Option<(u64, Vec<(usize, char)>)>,
     /// A note (Spec 7.5): locked until F4, or unlocked.
-    pub note: Option<crate::notes::NoteLock>,
+    pub note: Option<NoteLock>,
     /// Markdown note shown rendered instead of the text (Spec 7.5).
     pub reading: Option<crate::reading::Reading>,
     /// Shown in the notes panel on the right instead of the code area (Spec 7.7).

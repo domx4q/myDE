@@ -711,6 +711,7 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         }
         "HideActiveWindow" => app.hide_tool_window(),
         "EditSource" => app.edit_note(),
+        #[cfg(feature = "notes")]
         "ActivateBookmarksToolWindow" => {
             app.toggle_notes();
             true
