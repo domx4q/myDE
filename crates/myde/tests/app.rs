@@ -349,6 +349,18 @@ fn latin1_file_keeps_its_encoding_until_a_char_does_not_fit() {
 }
 
 #[test]
+fn the_same_file_by_another_spelling_opens_one_tab() {
+    let d = tmp("spelling");
+    fs::create_dir_all(d.join("build")).unwrap();
+    fs::write(d.join("a.c"), "x").unwrap();
+    let mut a = app_in(&d, &["build/../a.c"]);
+    a.open(&d.join("./a.c"));
+    a.open(&d.join("a.c"));
+    assert_eq!(a.docs.len(), 1);
+    assert_eq!(a.docs[0].doc.path, d.join("a.c"));
+}
+
+#[test]
 fn paste_with_cr_line_breaks_becomes_lines() {
     // GNOME Terminal and xterm send pasted line breaks as CR.
     let (_, mut a) = file("paste-cr", "");
