@@ -311,3 +311,111 @@ fn a_step_into_waiting_for_input_gives_the_console_the_keys() {
     key(&mut a, KeyCode::F(2), M::CONTROL);
     until(&mut a, "end", |a| !a.debug_active());
 }
+
+const BIG_PROG: &str = "#include <stdio.h>
+int main(void) {
+    int big[100000];
+    for (int i = 0; i < 100000; i++) big[i] = i;
+    printf(\"%d\\n\", big[5]);
+    return 0;
+}
+";
+
+#[test]
+fn a_big_array_opens_a_page_at_a_time_and_the_session_lives_on() {
+    if myde::debug::gdb_check().is_err() {
+        return;
+    }
+    let d = tmp("bigarray");
+    let mut a = app(&d, "main.c", BIG_PROG);
+    // Breakpoint on the printf line (index 4).
+    for _ in 0..4 {
+        key(&mut a, KeyCode::Down, M::NONE);
+    }
+    key(&mut a, KeyCode::F(8), M::CONTROL);
+    key(&mut a, KeyCode::F(9), M::SHIFT);
+    until(&mut a, "stop", |a| a.debug.vars.iter().any(|v| v.name == "big"));
+    a.debug.open = true;
+    a.debug.focused = true;
+    a.debug.view = myde::debug::View::Vars;
+    a.debug.var = a.debug.vars.iter().position(|v| v.name == "big").unwrap();
+    let started = std::time::Instant::now();
+    key(&mut a, KeyCode::Right, M::NONE);
+    until(&mut a, "first page", |a| a.debug.vars.iter().any(|v| v.name.starts_with("… weitere")));
+    assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
+    let names: Vec<&str> = a.debug.vars.iter().map(|v| v.name.as_str()).collect();
+    let at = names.iter().position(|n| *n == "big").unwrap();
+    assert_eq!(names[at + 1], "0");
+    assert_eq!(names[at + 100], "99");
+    assert_eq!(names[at + 101], "… weitere 99900");
+    assert_eq!(a.debug.vars[at + 6].value, "5");
+    // Enter on the "more" row loads the next page in its place.
+    a.debug.var = at + 101;
+    key(&mut a, KeyCode::Enter, M::NONE);
+    until(&mut a, "second page", |a| a.debug.vars.iter().any(|v| v.name == "… weitere 99800"));
+    let names: Vec<&str> = a.debug.vars.iter().map(|v| v.name.as_str()).collect();
+    assert_eq!(names[at + 101], "100");
+    assert_eq!(names[at + 200], "199");
+    assert_eq!(names.iter().filter(|n| n.starts_with('…')).count(), 1);
+    assert_eq!(a.debug.phase, myde::debug::Phase::Stopped, "{:?}", a.status());
+    key(&mut a, KeyCode::F(9), M::NONE);
+    until(&mut a, "end", |a| !a.debug_active());
+    let text = console_text(&mut a);
+    assert!(text.contains("Programm beendet (Code 0)"), "{text}");
+}
+
+/// The gdb debugging the program built in `d`: the parent of `d/build/main`.
+fn gdb_of(d: &Path) -> String {
+    let exe = fs::canonicalize(d.join("build/main")).unwrap();
+    for e in fs::read_dir("/proc").unwrap().flatten() {
+        if fs::read_link(e.path().join("exe")).ok().as_ref() == Some(&exe) {
+            let stat = fs::read_to_string(e.path().join("stat")).unwrap();
+            // pid (comm) state ppid …
+            let rest = &stat[stat.rfind(')').unwrap() + 2..];
+            return rest.split(' ').nth(1).unwrap().to_string();
+        }
+    }
+    panic!("no debugged program");
+}
+
+fn signal(pid: &str, sig: &str) -> bool {
+    std::process::Command::new("kill").args([sig, pid]).status().unwrap().success()
+}
+
+#[test]
+fn a_slow_variables_answer_does_not_end_the_session() {
+    if myde::debug::gdb_check().is_err() {
+        return;
+    }
+    let d = tmp("slowvars");
+    let mut a = app(&d, "main.c", BIG_PROG);
+    for _ in 0..4 {
+        key(&mut a, KeyCode::Down, M::NONE);
+    }
+    key(&mut a, KeyCode::F(8), M::CONTROL);
+    key(&mut a, KeyCode::F(9), M::SHIFT);
+    until(&mut a, "stop", |a| a.debug.vars.iter().any(|v| v.name == "big"));
+    let gdb = gdb_of(&d);
+    a.debug.open = true;
+    a.debug.focused = true;
+    a.debug.view = myde::debug::View::Vars;
+    let big = a.debug.vars.iter().position(|v| v.name == "big").unwrap();
+    a.debug.var = big;
+    // gdb is busy (frozen) while the elements are asked for; the answer is overdue.
+    assert!(signal(&gdb, "-STOP"));
+    key(&mut a, KeyCode::Right, M::NONE);
+    a.tick(std::time::Instant::now() + std::time::Duration::from_secs(11));
+    signal(&gdb, "-CONT");
+    assert!(a.debug_active(), "{:?}", a.status());
+    assert_eq!(a.debug.phase, myde::debug::Phase::Stopped);
+    assert!(a.status().is_some_and(|s| s.contains("zu langsam")), "{:?}", a.status());
+    assert!(!a.debug.vars[big].expanded, "the row closes again");
+    // The late answer is dropped; Right asks again.
+    key(&mut a, KeyCode::Right, M::NONE);
+    until(&mut a, "elements", |a| a.debug.vars.iter().any(|v| v.name.starts_with("… weitere")));
+    assert_eq!(a.debug.vars.iter().filter(|v| v.name == "0").count(), 1, "one page, not two");
+    key(&mut a, KeyCode::F(9), M::NONE);
+    until(&mut a, "end", |a| !a.debug_active());
+    let text = console_text(&mut a);
+    assert!(text.contains("Programm beendet (Code 0)"), "{text}");
+}
