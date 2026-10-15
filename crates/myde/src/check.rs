@@ -2,6 +2,7 @@
 //! Every point prints ✓, ⚠ or ✗; problems name the effect on myDE and the apt package.
 
 use crate::config::Config;
+use crate::features::{self, Feature, State};
 use crate::format;
 use myde_core::paths::{self, StateDir};
 use std::fs::File;
@@ -493,23 +494,67 @@ fn notes_tools(cfg: &Config, dir: &Path) -> Vec<Item> {
     vec![pdf, viewer]
 }
 
-pub fn run_all(cfg: &Config, config_dir: &Path, dir: &Path) -> Vec<Item> {
-    let mut items = vec![gcc(cfg, dir)];
-    if items[0].level == Level::Ok {
-        items.push(build_flags(cfg, dir));
+/// Features that are off or left out (Spec 11.1): a note, never a problem.
+fn features_item(cfg: &Config) -> Item {
+    let (mut off, mut missing) = (Vec::new(), Vec::new());
+    for f in Feature::ALL {
+        match features::state(*f, cfg) {
+            State::On => {}
+            State::NotBuilt => missing.push(f.name()),
+            State::Disabled | State::Needs(_) => off.push(f.name()),
+        }
     }
-    items.push(clangd(cfg, dir, CLANGD_LIMIT));
-    items.push(clang_format(cfg, dir));
+    let mut parts = Vec::new();
+    if !off.is_empty() {
+        parts.push(format!("aus: {}", off.join(", ")));
+    }
+    if !missing.is_empty() {
+        parts.push(format!("nicht enthalten: {}", missing.join(", ")));
+    }
+    let result = if parts.is_empty() { "alle eingebaut und eingeschaltet".to_string() } else { parts.join("; ") };
+    Item::ok("Funktionen", format!("{result} (myde --features)"))
+}
+
+/// The tools of the switched-on features.
+fn tool_items(cfg: &Config, dir: &Path) -> Vec<Item> {
+    let on = |f| features::on(f, cfg);
+    let mut items = Vec::new();
+    if on(Feature::Run) {
+        let gcc = gcc(cfg, dir);
+        let ok = gcc.level == Level::Ok;
+        items.push(gcc);
+        if ok {
+            items.push(build_flags(cfg, dir));
+        }
+    }
+    if on(Feature::Lsp) {
+        items.push(clangd(cfg, dir, CLANGD_LIMIT));
+    }
+    if on(Feature::Format) {
+        items.push(clang_format(cfg, dir));
+    }
     items.push(man_pages(dir));
-    items.push(version("make", "make", "Makefile-Projekte lassen sich nicht bauen (apt: make)", dir));
-    items.push(version("cmake", "cmake", "CMake-Projekte lassen sich nicht bauen (apt: cmake)", dir));
+    if on(Feature::Run) {
+        items.push(version("make", "make", "Makefile-Projekte lassen sich nicht bauen (apt: make)", dir));
+        items.push(version("cmake", "cmake", "CMake-Projekte lassen sich nicht bauen (apt: cmake)", dir));
+    }
     items.push(version("kitty", "kitty", "myDE läuft im vorhandenen Terminal; manche Tasten fehlen (apt: kitty)", dir));
-    items.extend(notes_tools(cfg, dir));
+    if on(Feature::Media) {
+        items.extend(notes_tools(cfg, dir));
+    }
+    items
+}
+
+pub fn run_all(cfg: &Config, config_dir: &Path, dir: &Path) -> Vec<Item> {
+    let mut items = tool_items(cfg, dir);
     items.push(terminal_item(query_tty(), std::env::var("TERM").ok(), std::env::var("COLORTERM").ok()));
     items.push(utf8());
     items.push(backups());
     items.push(settings(config_dir));
-    items.push(notes(config_dir));
+    if features::on(Feature::Notes, cfg) {
+        items.push(notes(config_dir));
+    }
+    items.push(features_item(cfg));
     items
 }
 
@@ -543,6 +588,26 @@ mod tests {
         let d = std::env::temp_dir().join(format!("myde-check-{name}-{}-{nanos}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn switched_off_features_skip_their_tools_and_are_named() {
+        let d = tmp("features-off");
+        let cfg = Config {
+            features: toml::from_str(
+            "lsp = false\nformat = false\nrun = false\nterminal = false\nnotes = false\nfind_in_path = false\ntemplates = false\n",
+            )
+            .unwrap(),
+            ..Config::default()
+        };
+        let names: Vec<&str> = tool_items(&cfg, &d).iter().map(|i| i.name).collect();
+        for gone in ["gcc", "clangd", "clang-format", "make", "cmake", "pdftotext", "Betrachter"] {
+            assert!(!names.contains(&gone), "{gone} in {names:?}");
+        }
+        let f = features_item(&cfg);
+        assert_eq!(f.level, Level::Ok);
+        assert!(f.result.contains("lsp") && f.result.contains("media"), "{}", f.result);
+        assert!(!features_item(&Config::default()).result.contains("aus:"));
     }
 
     #[test]

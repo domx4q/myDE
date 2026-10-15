@@ -182,12 +182,13 @@ impl App {
             self.set_error(format!("{rel} gibt es nicht mehr"));
             return false;
         };
-        if crate::media::is_image(rel) {
+        let media = self.feature_on(crate::features::Feature::Media);
+        if media && crate::media::is_image(rel) {
             let text = crate::media::image_info(&name, &bytes);
             self.push_derived(path, &text, crate::media::IMAGE_RO);
             return true;
         }
-        if crate::media::is_pdf(rel) {
+        if media && crate::media::is_pdf(rel) {
             let text = self.pdf_text(rel, &bytes);
             self.push_derived(path, &text, crate::media::PDF_RO);
             return true;
@@ -351,6 +352,10 @@ impl App {
 
     /// Every note that is text, with the open buffer's text where a note is open (Find in Path).
     pub(crate) fn note_texts(&self) -> Vec<(PathBuf, String)> {
+        if !self.feature_on(crate::features::Feature::Notes) {
+            return Vec::new();
+        }
+        let media = self.feature_on(crate::features::Feature::Media);
         self.notes
             .notes
             .list()
@@ -369,7 +374,7 @@ impl App {
                 let prepared = || self.notes.notes.prepared_text(&n.rel).map(|t| crate::media::page_breaks(&t));
                 let text = match open {
                     Some(t) => t,
-                    None if crate::media::is_pdf(&n.rel) => prepared()?,
+                    None if media && crate::media::is_pdf(&n.rel) => prepared()?,
                     None => displayable(&self.notes.notes.read(&n.rel)?)?,
                 };
                 Some((path, text))
@@ -398,6 +403,10 @@ impl App {
 
     /// The note behind `path`, if it lies in the notes folder.
     pub(crate) fn note_rel(&self, path: &Path) -> Option<String> {
+        // Notes switched off: files in the notes folder are ordinary files (Spec 11.1).
+        if !self.feature_on(crate::features::Feature::Notes) {
+            return None;
+        }
         self.notes.notes.rel_of(path)
     }
 

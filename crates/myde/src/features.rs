@@ -188,6 +188,11 @@ pub fn state(f: Feature, cfg: &Config) -> State {
     }
 }
 
+/// The action is built into this program (its feature, if any, was not left out).
+pub fn built_action(id: &str) -> bool {
+    feature_of(id).is_none_or(Feature::built)
+}
+
 pub fn on(f: Feature, cfg: &Config) -> bool {
     state(f, cfg) == State::On
 }
@@ -221,4 +226,22 @@ pub fn overview(cfg: &Config, config_file: &std::path::Path) -> String {
     out += "Weglassen beim Bauen: cargo build --release --no-default-features --features \"lsp run …\"\n";
     out += "(Voreinstellungen: klausur, alltag; Größen: docs/features.md)\n";
     out
+}
+
+impl crate::app::App {
+    pub fn feature_on(&self, f: Feature) -> bool {
+        on(f, &self.config)
+    }
+
+    /// False when the action belongs to a feature that is not built or switched off.
+    pub fn action_on(&self, id: &str) -> bool {
+        feature_of(id).is_none_or(|f| self.feature_on(f))
+    }
+
+    /// Why the action does nothing, for the status bar.
+    pub(crate) fn action_off_message(&self, id: &str) -> Option<String> {
+        let f = feature_of(id)?;
+        let st = state(f, &self.config);
+        (st != State::On).then(|| st.message(f))
+    }
 }

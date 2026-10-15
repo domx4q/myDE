@@ -444,6 +444,9 @@ pub fn is_mutating(id: &str) -> bool {
 
 /// Keys of the completion popup, parameter info and template fields; tried before the normal keymap.
 pub fn dispatch_popup(app: &mut App, id: &str) -> bool {
+    if !app.action_on(id) {
+        return false;
+    }
     if id == "ExpandLiveTemplateByTab" {
         return app.expand_template_at_caret();
     }
@@ -488,6 +491,10 @@ pub fn dispatch_popup(app: &mut App, id: &str) -> bool {
 
 /// Runs a JetBrains action. Returns false if it does not apply in the current context.
 pub fn dispatch(app: &mut App, id: &str) -> bool {
+    // A switched-off feature leaves the key to the next action bound to it (Spec 11.1).
+    if !app.action_on(id) {
+        return false;
+    }
     if let Some(done) = app.reading_dispatch(id) {
         return done;
     }

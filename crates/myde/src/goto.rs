@@ -245,6 +245,7 @@ impl App {
     fn action_items(&self) -> Vec<GotoItem> {
         let mut items: Vec<GotoItem> = crate::actions::IMPLEMENTED
             .iter()
+            .filter(|id| self.action_on(id))
             .map(|id| GotoItem {
                 kind: 'A',
                 name: action_name(id),
@@ -261,7 +262,9 @@ impl App {
     fn file_items(&self) -> (Vec<GotoItem>, bool) {
         let list = project::list_files(&self.root, MAX_FILES);
         let mut items: Vec<GotoItem> = list.files.iter().map(|rel| file_item(rel, self.root.join(rel))).collect();
-        items.extend(self.notes.list.iter().map(|n| GotoItem {
+        let notes: &[myde_core::notes::Note] =
+            if self.feature_on(crate::features::Feature::Notes) { &self.notes.list } else { &[] };
+        items.extend(notes.iter().map(|n| GotoItem {
             kind: 'F',
             name: n.rel.rsplit('/').next().unwrap_or(&n.rel).to_string(),
             detail: format!("Notiz: {}", n.rel),
