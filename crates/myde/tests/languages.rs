@@ -58,3 +58,109 @@ fn goto_symbol_finds_rust_functions_in_the_project() {
     let names = popup_names(&a);
     assert!(names.iter().any(|n| n == "helper_one"), "{names:?}");
 }
+
+// ---- Shift+F10 per language ----
+
+fn has(tool: &str) -> bool {
+    std::process::Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
+}
+
+#[cfg(feature = "run")]
+fn run_output(a: &mut App, want: &str) -> String {
+    key(a, KeyCode::F(10), M::SHIFT);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        a.tick(std::time::Instant::now());
+        a.after_event();
+        let text = a.run.console.text();
+        if text.contains(want) && a.run.phase == myde::run::Phase::Idle {
+            return text;
+        }
+        assert!(std::time::Instant::now() < end, "timeout, Run:\n{text}\nStatus: {:?}", a.status());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[cfg(all(feature = "run", feature = "lang-python"))]
+#[test]
+fn python_runs_with_python3() {
+    if !has("python3") {
+        return eprintln!("python3 fehlt – übersprungen");
+    }
+    let d = tmp("py-run");
+    let mut a = app(&d, "hallo.py", "import sys\nprint('hallo von', sys.argv[0].rsplit('/', 1)[-1])\n");
+    let out = run_output(&mut a, "hallo von hallo.py");
+    assert!(out.contains("python3"), "the command is shown: {out}");
+}
+
+#[cfg(all(feature = "run", feature = "lang-shell"))]
+#[test]
+fn shell_script_runs_with_its_shebang() {
+    let d = tmp("sh-run");
+    let mut a = app(&d, "t.sh", "#!/bin/sh\necho \"shell: $0\"\n");
+    let out = run_output(&mut a, "shell: ");
+    assert!(out.contains("$ sh "), "{out}");
+}
+
+#[cfg(all(feature = "run", feature = "lang-rust"))]
+#[test]
+fn single_rust_file_is_compiled_with_rustc() {
+    if !has("rustc") {
+        return eprintln!("rustc fehlt – übersprungen");
+    }
+    let d = tmp("rs-run");
+    let mut a = app(&d, "hello.rs", "fn main() {\n    println!(\"hi aus rust\");\n}\n");
+    run_output(&mut a, "hi aus rust");
+    assert!(d.join("build/hello").is_file());
+}
+
+#[cfg(all(feature = "run", feature = "lang-cpp"))]
+#[test]
+fn cpp_file_is_compiled_with_gpp() {
+    if !has("g++") {
+        return eprintln!("g++ fehlt – übersprungen");
+    }
+    let d = tmp("cpp-run");
+    fs::write(d.join("greet.hpp"), "void greet();\n").unwrap();
+    fs::write(
+        d.join("greet.cpp"),
+        "#include <cstdio>\n#include \"greet.hpp\"\nvoid greet() { std::puts(\"hallo c++\"); }\n",
+    )
+    .unwrap();
+    let mut a = app(&d, "main.cpp", "#include \"greet.hpp\"\nint main() { greet(); }\n");
+    let out = run_output(&mut a, "hallo c++");
+    assert!(out.contains("g++"), "{out}");
+}
+
+#[cfg(all(feature = "run", feature = "lang-data"))]
+#[test]
+fn markdown_has_nothing_to_run() {
+    let d = tmp("md-run");
+    let mut a = app(&d, "a.md", "# x\n");
+    key(&mut a, KeyCode::F(10), M::SHIFT);
+    assert!(a.status().is_some_and(|s| s.contains("Markdown")), "{:?}", a.status());
+}
+
+#[cfg(all(feature = "templates", feature = "lang-rust"))]
+#[test]
+fn own_templates_per_language() {
+    let d = tmp("tpl-lang");
+    fs::write(
+        d.join("config/templates.toml"),
+        "[[template]]\nabbr = \"pfn\"\nlang = \"rust\"\ntext = \"pub fn $NAME$() {\\n    $END$\\n}\"\n",
+    )
+    .unwrap();
+    let mut a = app(&d, "lib.rs", "");
+    for c in "pfn".chars() {
+        key(&mut a, KeyCode::Char(c), M::NONE);
+    }
+    key(&mut a, KeyCode::Tab, M::NONE);
+    assert_eq!(a.docs[a.active].doc.rope().to_string(), "pub fn NAME() {\n    \n}");
+    // C templates stay in C files.
+    let mut b = app(&d, "main.rs", "");
+    for c in "fori".chars() {
+        key(&mut b, KeyCode::Char(c), M::NONE);
+    }
+    key(&mut b, KeyCode::Tab, M::NONE);
+    assert_eq!(b.docs[b.active].doc.rope().to_string(), "fori    ");
+}

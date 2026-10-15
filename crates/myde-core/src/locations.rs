@@ -29,14 +29,32 @@ fn place_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r"(?:^|[\s(\[])((?:[\w.+\-]*/)*(?:[\w.+\-]+\.(?:c|h|cc|cpp|cxx|hpp)|Makefile|makefile|GNUmakefile|CMakeLists\.txt)):(\d+)(?::(\d+))?",
+            r"(?:^|[\s(\[])((?:[\w.+\-]*/)*(?:[\w.+\-]+\.(?:c|h|cc|cpp|cxx|hpp|hh|hxx|rs|py|go|java|js|mjs|cjs|ts|mts|sh)|Makefile|makefile|GNUmakefile|CMakeLists\.txt)):(\d+)(?::(\d+))?",
         )
         .expect("valid regex")
     })
 }
 
+/// `File "x.py", line 3` in a Python traceback.
+fn python_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r#"File "([^"]+)", line (\d+)"#).expect("valid regex"))
+}
+
 /// The first place in `line`, if any.
 pub fn find(line: &str) -> Option<Loc> {
+    if let Some(c) = python_re().captures(line) {
+        let path = c.get(1)?;
+        let end = c.get(0)?.end();
+        return Some(Loc {
+            start: line[..path.start()].chars().count(),
+            end: line[..end].chars().count(),
+            path: path.as_str().to_string(),
+            line: c.get(2)?.as_str().parse::<usize>().ok()?.max(1),
+            col: 1,
+            severity: Severity::Error,
+        });
+    }
     let c = place_re().captures(line)?;
     let path = c.get(1)?;
     let number: usize = c.get(2)?.as_str().parse().ok()?;
@@ -96,6 +114,21 @@ mod tests {
 
     fn loc(line: &str) -> Loc {
         find(line).unwrap_or_else(|| panic!("no place in {line:?}"))
+    }
+
+    #[test]
+    fn places_of_other_languages() {
+        let r = loc("  --> src/main.rs:2:5");
+        assert_eq!((r.path.as_str(), r.line, r.col), ("src/main.rs", 2, 5));
+        let p = loc("  File \"/home/s/x.py\", line 3, in <module>");
+        assert_eq!((p.path.as_str(), p.line, p.col, p.severity), ("/home/s/x.py", 3, 1, Severity::Error));
+        let j = loc("Main.java:3: error: ';' expected");
+        assert_eq!((j.path.as_str(), j.line, j.severity), ("Main.java", 3, Severity::Error));
+        let g = loc("./main.go:7:2: undefined: x");
+        assert_eq!((g.path.as_str(), g.line, g.col), ("./main.go", 7, 2));
+        let c = loc("a.cpp:1:1: error: x");
+        assert_eq!(c.path, "a.cpp");
+        assert!(find("    at Object.<anonymous> (/t/a.js:4:9)").is_some_and(|l| l.path == "/t/a.js" && l.line == 4));
     }
 
     #[test]

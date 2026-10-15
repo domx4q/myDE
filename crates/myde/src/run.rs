@@ -5,7 +5,8 @@ use crate::actions;
 use crate::app::App;
 use crate::bottom::DEFAULT_SIZE;
 use crate::overlay::{ConfirmKind, ConfirmState, Overlay, PickKind, PickState};
-use myde_core::build::{self, Choice, Kind};
+use myde_core::Lang;
+use myde_core::build::{self, Choice, Kind, Launch};
 use myde_core::locations::{self, Loc, Severity};
 use myde_core::symbols::SymKind;
 use myde_term::console::Console;
@@ -51,6 +52,8 @@ pub struct Target {
     pub steps: Vec<Step>,
     /// Program to start; make/CMake: found after the build.
     pub program: Option<PathBuf>,
+    /// Command to start instead of a program (interpreter, `cargo run`, `go run`).
+    pub command: Option<Vec<String>>,
     /// File name without extension where Shift+F10 was pressed (`aufgabe1.c` → `aufgabe1`).
     pub stem: Option<String>,
     /// Working directory of the program.
@@ -158,13 +161,15 @@ impl App {
         }
         let target = if rerun { self.replan_last() } else { self.plan_target().or_else(|| self.replan_last()) };
         let Some(target) = target else {
-            return self.set_status(if rerun {
-                "Noch nichts gestartet"
-            } else {
-                "Keine main()-Funktion in dieser Datei"
+            let lang = self.active_doc().map(|d| d.doc.lang);
+            return self.set_status(match lang {
+                _ if rerun => "Noch nichts gestartet".to_string(),
+                Some(l) if l != Lang::C && l.id != "cpp" => format!("{}-Dateien kann myDE nicht ausführen", l.name),
+                _ => "Keine main()-Funktion in dieser Datei".to_string(),
             });
         };
-        if target.kind == Kind::Auto && !self.run.flags_asked && !self.has_compile_db() {
+        let c_file = self.lang_of(&target.file) == Lang::C;
+        if target.kind == Kind::Auto && c_file && !self.run.flags_asked && !self.has_compile_db() {
             self.run.flags_asked = true;
             self.overlay = Overlay::Confirm(ConfirmState {
                 text:
@@ -198,16 +203,45 @@ impl App {
             .or_else(|| std::fs::read_to_string(p).ok())
     }
 
+    /// Language of `path`: the open tab's, else from the name and the first line.
+    fn lang_of(&self, path: &Path) -> Lang {
+        match self.docs.iter().find(|d| d.doc.path == path) {
+            Some(d) => d.doc.lang,
+            None => Lang::detect(path, self.read_text(path).as_deref().and_then(|t| t.lines().next()).unwrap_or("")),
+        }
+    }
+
     /// Target for `path` with the project as it is now.
     fn plan_for(&mut self, path: &Path) -> Option<Target> {
         let path = path.to_path_buf();
         let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned());
+        let lang = self.lang_of(&path);
+        let cpp = lang.id == "cpp";
+        if lang != Lang::C && !cpp {
+            let text = self.read_text(&path).unwrap_or_default();
+            let plan = build::language_plan(lang.id, &path, &self.root, text.lines().next().unwrap_or(""))?;
+            let (program, command, cwd) = match plan.launch {
+                Launch::Program(p) => (Some(p), None, path.parent().unwrap_or(&self.root).to_path_buf()),
+                Launch::Command(c) => (None, Some(c), plan.cwd.clone()),
+            };
+            return Some(Target {
+                kind: Kind::Script,
+                steps: plan.steps.into_iter().map(|argv| Step { argv, cwd: plan.cwd.clone() }).collect(),
+                program,
+                command,
+                stem,
+                cwd,
+                file: path,
+                sources: Vec::new(),
+            });
+        }
         match build::detect(&self.root) {
             Kind::Make => Some(Target {
                 file: path,
                 kind: Kind::Make,
                 steps: vec![Step { argv: vec!["make".into()], cwd: self.root.clone() }],
                 program: None,
+                command: None,
                 stem,
                 cwd: self.root.clone(),
                 sources: Vec::new(),
@@ -235,24 +269,29 @@ impl App {
                     kind: Kind::CMake,
                     steps,
                     program: None,
+                    command: None,
                     stem,
                     cwd: self.root.clone(),
                     sources: Vec::new(),
                 })
             }
-            Kind::Auto => {
+            Kind::Auto | Kind::Script => {
                 let text = self.read_text(&path).unwrap_or_default();
-                if path.extension().is_none_or(|e| e != "c") || !build::has_main(&text) {
+                let source = path.extension().is_some_and(|e| if cpp { e != "h" && e != "hpp" } else { e == "c" });
+                if !source || !build::has_main(&text) {
                     return None;
                 }
                 let read = |p: &Path| self.read_text(p);
-                let src = build::auto_sources(&path, &self.root, &read);
+                let exts = if cpp { build::CPP_SOURCES } else { build::C_SOURCES };
+                let src = build::auto_sources_ext(&path, &self.root, &read, exts);
                 let b = &self.config.build;
-                let (argv, out) = build::auto_command(&b.cc, &b.cflags, &b.ldflags, &src.files, &self.root);
+                let cc = if cpp { &b.cxx } else { &b.cc };
+                let (argv, out) = build::auto_command(cc, &b.cflags, &b.ldflags, &src.files, &self.root);
                 Some(Target {
                     kind: Kind::Auto,
                     steps: vec![Step { argv, cwd: self.root.clone() }],
                     program: Some(out),
+                    command: None,
                     stem,
                     cwd: path.parent().unwrap_or(&self.root).to_path_buf(),
                     file: path,
@@ -271,10 +310,10 @@ impl App {
         self.run.run_after = run;
         self.run.stopped = false;
         self.run.selected = None;
-        let auto = target.kind == Kind::Auto;
+        // The automatic build and rustc write to build/ (Spec 7.3: created when needed).
+        let auto = target.program.as_ref().is_some_and(|p| p.starts_with(self.root.join("build")));
         self.run.target = Some(target);
         self.show_run(run);
-        // The automatic build writes to build/ (Spec 7.3: created when needed).
         if auto && let Err(e) = std::fs::create_dir_all(self.root.join("build")) {
             self.run.console.print(&format!("\x1b[31mbuild/: {e}\x1b[0m\n"));
             return self.build_failed(None);
@@ -352,6 +391,10 @@ impl App {
             return self.set_status(msg);
         }
         let Some(t) = self.run.target.clone() else { return };
+        if let Some(cmd) = t.command.clone() {
+            self.run.phase = Phase::Idle;
+            return self.launch_argv(cmd);
+        }
         let program = match t.program.clone() {
             Some(p) => Some(p),
             None => self.find_program(&t),
@@ -447,12 +490,18 @@ impl App {
 
     /// Starts `program` on a pseudo terminal in the Run window.
     pub(crate) fn launch(&mut self, program: PathBuf) {
+        self.launch_argv(vec![program.display().to_string()]);
+    }
+
+    /// Starts `argv` on a pseudo terminal in the Run window; paths below the project show short.
+    fn launch_argv(&mut self, argv: Vec<String>) {
         let cwd = self.run.target.as_ref().map_or_else(|| self.root.clone(), |t| t.cwd.clone());
-        let shown = printable(&program.strip_prefix(&self.root).unwrap_or(&program).display().to_string());
+        let short =
+            |a: &String| Path::new(a).strip_prefix(&self.root).map_or_else(|_| a.clone(), |p| p.display().to_string());
+        let shown = printable(&argv.iter().map(short).collect::<Vec<_>>().join(" "));
         self.run.console.line_start();
         self.run.console.print(&format!("\x1b[90m$ {shown}\x1b[0m\n"));
         self.run.program_from = self.run.console.cursor_row();
-        let argv = [program.display().to_string()];
         let (rows, cols) = self.run.console.size();
         let spec = Spec { argv: &argv, cwd: &cwd, env: &[], env_remove: &[] };
         match Proc::program(&spec, rows, cols, self.waker.clone()) {
@@ -462,7 +511,13 @@ impl App {
             }
             Err(e) => {
                 self.run.phase = Phase::Idle;
-                self.run.console.print(&format!("\x1b[31m{shown}: {e}\x1b[0m\n"));
+                let msg = if e.kind() == std::io::ErrorKind::NotFound {
+                    build::missing_tool(argv.first().map_or("", String::as_str))
+                } else {
+                    format!("{shown}: {e}")
+                };
+                self.run.console.print(&format!("\x1b[31m{}\x1b[0m\n", printable(&msg)));
+                self.set_error(msg);
             }
         }
     }

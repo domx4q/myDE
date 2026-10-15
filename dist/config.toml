@@ -31,6 +31,8 @@
 ## Automatischer Bau (Shift+F10) ohne Makefile/CMakeLists.txt.
 ## Meldet "myde --check" Probleme mit der Speicherprüfung: "-fsanitize=address,undefined" entfernen.
 # cc = "gcc"
+## Für C++-Dateien (in der Alltags-Ausgabe):
+# cxx = "g++"
 # cflags = ["-Wall", "-Wextra", "-O3", "-g", "-fsanitize=address,undefined"]
 # ldflags = ["-lm"]
 
