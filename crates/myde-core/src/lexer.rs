@@ -1,35 +1,9 @@
 //! Small line-based lexer for highlighting (C first). LSP semantic tokens refine it later.
 
+pub use crate::lang::Lang;
+use crate::lang::Syntax;
 use crate::text::{is_word_char, line_string};
 use ropey::Rope;
-use std::path::Path;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Lang {
-    C,
-    Plain,
-}
-
-impl Lang {
-    pub fn from_path(path: &Path) -> Lang {
-        match path.extension().and_then(|e| e.to_str()) {
-            Some("c" | "h") => Lang::C,
-            _ => Lang::Plain,
-        }
-    }
-    pub fn line_comment(&self) -> Option<&'static str> {
-        match self {
-            Lang::C => Some("//"),
-            Lang::Plain => None,
-        }
-    }
-    pub fn block_comment(&self) -> Option<(&'static str, &'static str)> {
-        match self {
-            Lang::C => Some(("/*", "*/")),
-            Lang::Plain => None,
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tok {
@@ -73,80 +47,6 @@ pub enum LexState {
     Preproc,
 }
 
-const KEYWORDS: &[&str] = &[
-    "auto",
-    "break",
-    "case",
-    "const",
-    "continue",
-    "default",
-    "do",
-    "else",
-    "enum",
-    "extern",
-    "for",
-    "goto",
-    "if",
-    "inline",
-    "register",
-    "restrict",
-    "return",
-    "sizeof",
-    "static",
-    "struct",
-    "switch",
-    "typedef",
-    "union",
-    "volatile",
-    "while",
-    "_Alignas",
-    "_Alignof",
-    "_Atomic",
-    "_Generic",
-    "_Noreturn",
-    "_Static_assert",
-    "_Thread_local",
-    "alignas",
-    "alignof",
-    "constexpr",
-    "false",
-    "nullptr",
-    "static_assert",
-    "thread_local",
-    "true",
-    "typeof",
-    "NULL",
-    "EOF",
-];
-const TYPES: &[&str] = &[
-    "void",
-    "char",
-    "short",
-    "int",
-    "long",
-    "float",
-    "double",
-    "signed",
-    "unsigned",
-    "bool",
-    "_Bool",
-    "_Complex",
-    "size_t",
-    "ssize_t",
-    "ptrdiff_t",
-    "intptr_t",
-    "uintptr_t",
-    "int8_t",
-    "int16_t",
-    "int32_t",
-    "int64_t",
-    "uint8_t",
-    "uint16_t",
-    "uint32_t",
-    "uint64_t",
-    "FILE",
-];
-
 fn find_seq(chars: &[char], from: usize, a: char, b: char) -> Option<usize> {
     (from..chars.len().saturating_sub(1)).find(|&i| chars[i] == a && chars[i + 1] == b)
 }
@@ -171,7 +71,7 @@ pub fn lex_line(lang: Lang, line: &str, state: LexState) -> (Vec<Span>, LexState
     let chars: Vec<char> = line.chars().collect();
     let n = chars.len();
     let mut spans = Vec::new();
-    if lang == Lang::Plain {
+    if lang.syntax == Syntax::Plain {
         if n > 0 {
             spans.push(Span { start: 0, end: n, tok: Tok::Text });
         }
@@ -270,9 +170,9 @@ pub fn lex_line(lang: Lang, line: &str, state: LexState) -> (Vec<Span>, LexState
             while k < n && chars[k] == ' ' {
                 k += 1;
             }
-            let tok = if KEYWORDS.contains(&word.as_str()) {
+            let tok = if lang.keywords.contains(&word.as_str()) {
                 Tok::Keyword
-            } else if TYPES.contains(&word.as_str()) {
+            } else if lang.types.contains(&word.as_str()) {
                 Tok::Type
             } else if chars.get(k) == Some(&'(') {
                 Tok::Function
@@ -396,12 +296,5 @@ mod tests {
         rope.insert(0, "/*");
         h.invalidate_from(0);
         assert_eq!(h.line_spans(&rope, 1)[0].tok, Tok::Comment);
-    }
-
-    #[test]
-    fn lang_from_path() {
-        assert_eq!(Lang::from_path(Path::new("a/b.h")), Lang::C);
-        assert_eq!(Lang::from_path(Path::new("notes.md")), Lang::Plain);
-        assert_eq!(Lang::C.line_comment(), Some("//"));
     }
 }

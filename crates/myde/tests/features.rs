@@ -30,7 +30,8 @@ fn names(v: &toml::Value) -> Vec<String> {
 #[test]
 fn table_matches_cargo_features() {
     let cargo = cargo_features();
-    let mut declared: Vec<&str> = cargo.keys().map(String::as_str).filter(|k| !PRESETS.contains(k)).collect();
+    let mut declared: Vec<&str> =
+        cargo.keys().map(String::as_str).filter(|k| !PRESETS.contains(k) && !k.starts_with("lang-")).collect();
     declared.sort_unstable();
     let mut table: Vec<&str> = Feature::ALL.iter().map(|f| f.name()).collect();
     table.sort_unstable();
@@ -40,6 +41,36 @@ fn table_matches_cargo_features() {
         if let Some(n) = f.needs() {
             assert!(names(&cargo[f.name()]).contains(&n.name().to_string()), "{} needs {}", f.name(), n.name());
         }
+    }
+}
+
+#[test]
+fn language_features_match_the_catalog_and_stay_out_of_the_exam_build() {
+    let cargo = cargo_features();
+    let mut declared: Vec<&str> = cargo.keys().map(String::as_str).filter(|k| k.starts_with("lang-")).collect();
+    declared.sort_unstable();
+    let mut catalog: Vec<&str> = myde_core::lang::CATALOG.iter().map(|(f, _)| *f).collect();
+    catalog.sort_unstable();
+    assert_eq!(declared, catalog);
+    let alltag = names(&cargo["alltag"]);
+    for f in &catalog {
+        assert!(alltag.contains(&f.to_string()), "{f} in alltag");
+        assert!(!names(&cargo["klausur"]).contains(&f.to_string()), "{f} not in klausur");
+        assert_eq!(names(&cargo[*f]), [format!("myde-core/{f}")]);
+    }
+}
+
+#[test]
+fn features_command_lists_the_languages() {
+    let d = tmp("langs");
+    let out = Command::new(EXE).arg("--features").env("MYDE_CONFIG_DIR", &d).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("Sprachen"), "{text}");
+    for (f, name) in myde_core::lang::CATALOG {
+        let row = text.lines().find(|l| l.split_whitespace().next() == Some(*f)).unwrap_or_else(|| panic!("{f}"));
+        let built = if myde_core::lang::built(f) { "ja" } else { "nein" };
+        assert_eq!(row.split_whitespace().nth(1), Some(built), "{row}");
+        assert!(row.contains(name), "{row}");
     }
 }
 

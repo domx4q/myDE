@@ -12,6 +12,7 @@ pub mod fileops;
 pub mod fuzzy;
 pub mod history;
 pub mod journal;
+pub mod lang;
 pub mod lexer;
 pub mod lines;
 pub mod local_history;
