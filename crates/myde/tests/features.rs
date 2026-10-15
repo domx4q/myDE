@@ -89,12 +89,22 @@ fn settings_switch_features_and_prerequisites_off() {
 }
 
 #[test]
-fn unknown_feature_key_is_reported() {
+fn unknown_feature_key_is_reported_and_the_rest_still_counts() {
     let d = tmp("unknown");
-    fs::write(d.join("config.toml"), "[features]\nlsb = false\n").unwrap();
+    fs::write(d.join("config.toml"), "[editor]\ntab_width = 8\n\n[features]\nlsb = false\nterminal = false\n").unwrap();
     let (c, e) = Config::load(&d);
-    assert_eq!(c, Config::default());
     assert!(e.unwrap().contains("lsb"));
+    assert_eq!(c.editor.tab_width, 8, "a typo in [features] must not reset the other sections");
+    assert!(!c.features.terminal);
+}
+
+#[test]
+fn feature_names_as_printed_by_myde_features_work_too() {
+    let d = tmp("hyphen");
+    fs::write(d.join("config.toml"), "[features]\nfind-in-path = false\nembedded-notes = false\n").unwrap();
+    let (c, e) = Config::load(&d);
+    assert_eq!(e, None);
+    assert!(!c.features.find_in_path && !c.features.embedded_notes);
 }
 
 #[test]
