@@ -115,6 +115,25 @@ fn reason(text: &str) -> String {
     telling.or(lines.first()).map_or("git meldet einen Fehler", |l| l).to_string()
 }
 
+/// The repository's own settings start no program. Fails closed: settings git could not list
+/// (e.g. git older than 2.26 without `--show-scope`) count as untrusted.
+fn trusted(cfg: &Out) -> Result<(), String> {
+    if !cfg.ok {
+        return Err(format!(
+            "Git aus: Einstellungen des Repositorys nicht lesbar ({}) – myDE führt hier kein git aus",
+            cfg.reason()
+        ));
+    }
+    let bad = parse::risky_config(&cfg.stdout);
+    if bad.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "Git aus: .git/config dieses Repositorys startet Programme ({}) – myDE führt hier kein git aus",
+        bad.join(", ")
+    ))
+}
+
 /// Text from git with Windows line ends made plain.
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).replace("\r\n", "\n")
@@ -140,13 +159,7 @@ impl Repo {
         let (Some(root), Some(git_dir), true) = (lines.next(), lines.next(), out.ok) else { return Err(NONE.into()) };
         // Reading settings starts nothing; `status` could, through the repository's own settings.
         let cfg = git(project, &["config", "--list", "--show-scope", "--includes", "-z"], None, QUICK)?;
-        let bad = parse::risky_config(&cfg.stdout);
-        if !bad.is_empty() {
-            return Err(format!(
-                "Git aus: .git/config dieses Repositorys startet Programme ({}) – myDE führt hier kein git aus",
-                bad.join(", ")
-            ));
-        }
+        trusted(&cfg)?;
         let project_real = std::fs::canonicalize(project).unwrap_or_else(|_| project.to_path_buf());
         Ok(Repo { root: root.into(), git_dir: git_dir.into(), project: project.to_path_buf(), project_real })
     }
@@ -947,6 +960,15 @@ pub fn base_of(dv: &DocView) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unreadable_settings_are_not_trusted() {
+        let out = |ok, stdout: &[u8], stderr: &str| Out { ok, stdout: stdout.to_vec(), stderr: stderr.into() };
+        let old = trusted(&out(false, b"", "error: unknown option `show-scope'"));
+        assert!(old.unwrap_err().contains("nicht lesbar"));
+        assert!(trusted(&out(true, b"local\0core.bare\nfalse\0", "")).is_ok());
+        assert!(trusted(&out(true, b"local\0core.fsmonitor\n./x\0", "")).unwrap_err().contains("core.fsmonitor"));
+    }
 
     #[test]
     fn the_telling_error_line_is_shown() {
