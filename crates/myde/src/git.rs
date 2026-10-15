@@ -55,6 +55,8 @@ pub fn git(dir: &Path, args: &[&str], input: Option<Vec<u8>>, limit: Duration) -
         .current_dir(dir)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
+        // File names are names: `:(glob)*` must not pick up other files.
+        .env("GIT_LITERAL_PATHSPECS", "1")
         .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -129,17 +131,24 @@ pub struct Repo {
 
 impl Repo {
     /// Finds the repository around `project`; `None` without git or outside a repository.
-    pub fn find(project: &Path) -> Option<Repo> {
-        let out = git(project, &["rev-parse", "--show-toplevel", "--absolute-git-dir"], None, QUICK).ok()?;
-        if !out.ok {
-            return None;
-        }
+    /// Err: why Git stays off ("Kein Git-Repository", "git nicht gefunden", settings that start programs).
+    pub fn find(project: &Path) -> Result<Repo, String> {
+        const NONE: &str = "Kein Git-Repository";
+        let out = git(project, &["rev-parse", "--show-toplevel", "--absolute-git-dir"], None, QUICK)?;
         let t = text(&out.stdout);
         let mut lines = t.lines();
-        let root = PathBuf::from(lines.next()?);
-        let git_dir = PathBuf::from(lines.next()?);
+        let (Some(root), Some(git_dir), true) = (lines.next(), lines.next(), out.ok) else { return Err(NONE.into()) };
+        // Reading settings starts nothing; `status` could, through the repository's own settings.
+        let cfg = git(project, &["config", "--list", "--show-scope", "--includes", "-z"], None, QUICK)?;
+        let bad = parse::risky_config(&cfg.stdout);
+        if !bad.is_empty() {
+            return Err(format!(
+                "Git aus: .git/config dieses Repositorys startet Programme ({}) – myDE führt hier kein git aus",
+                bad.join(", ")
+            ));
+        }
         let project_real = std::fs::canonicalize(project).unwrap_or_else(|_| project.to_path_buf());
-        Some(Repo { root, git_dir, project: project.to_path_buf(), project_real })
+        Ok(Repo { root: root.into(), git_dir: git_dir.into(), project: project.to_path_buf(), project_real })
     }
 
     /// A repository path (`/`-separated) as myDE shows it.
@@ -317,12 +326,18 @@ impl App {
         if !self.git_on() {
             return;
         }
-        self.git.repo = Repo::find(&self.root);
-        if let Some(r) = &self.git.repo {
-            self.git.stamps = r.stamps();
-            self.git.generation = 1;
-            self.git.status_wanted = true;
+        match Repo::find(&self.root) {
+            Ok(r) => self.use_repo(r),
+            Err(e) if e.starts_with("Git aus") => self.set_error(e),
+            Err(_) => {}
         }
+    }
+
+    fn use_repo(&mut self, r: Repo) {
+        self.git.stamps = r.stamps();
+        self.git.generation += 1;
+        self.git.status_wanted = true;
+        self.git.repo = Some(r);
     }
 
     fn git_on(&self) -> bool {
@@ -357,7 +372,12 @@ impl App {
             self.git.status_wanted = false;
             let root = repo.root.clone();
             self.git.status_job = Some(spawn(self.waker.clone(), move || {
-                git(&root, &["status", "--porcelain=v1", "-z", "--branch", "-uall"], None, QUICK)
+                git(
+                    &root,
+                    &["status", "--porcelain=v1", "-z", "--branch", "-uall", "--ignore-submodules=all"],
+                    None,
+                    QUICK,
+                )
             }));
         }
         if let Some(rx) = &self.git.status_job
@@ -431,10 +451,17 @@ impl App {
         if self.git.repo.is_some() {
             return true;
         }
-        let why =
-            if Repo::find(&self.root).is_none() && which_git() { "Kein Git-Repository" } else { "git nicht gefunden" };
-        self.set_error(why);
-        false
+        // `git init` after the start: the repository is used from now on.
+        match Repo::find(&self.root) {
+            Ok(r) => {
+                self.use_repo(r);
+                true
+            }
+            Err(e) => {
+                self.set_error(e);
+                false
+            }
+        }
     }
 
     // ---- change blocks ----
@@ -576,7 +603,12 @@ impl App {
         }
         self.save_all();
         let repo = self.git.repo.as_ref().expect("checked");
-        let st = match git(&repo.root, &["status", "--porcelain=v1", "-z", "--branch", "-uall"], None, QUICK) {
+        let st = match git(
+            &repo.root,
+            &["status", "--porcelain=v1", "-z", "--branch", "-uall", "--ignore-submodules=all"],
+            None,
+            QUICK,
+        ) {
             Ok(out) if out.ok => parse::parse_status(&out.stdout),
             Ok(out) => return self.set_error(out.reason()),
             Err(e) => return self.set_error(e),
@@ -822,11 +854,6 @@ impl App {
             kind: PickKind::Vcs(ids),
         });
     }
-}
-
-/// `git` is on the PATH.
-fn which_git() -> bool {
-    Command::new("git").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok()
 }
 
 /// Runs `f` on its own thread; wakes the event loop when it is done.

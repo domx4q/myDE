@@ -388,3 +388,49 @@ fn outside_a_repository_git_actions_say_so() {
     let l = lines(&draw(&mut a, 40, 6));
     assert!(!l.last().unwrap().contains("Git:"));
 }
+
+#[test]
+fn a_repository_whose_settings_start_programs_gets_no_git() {
+    let d = tmp("unsafe");
+    let r = repo(&d, &[("a.c", SRC)]);
+    let marker = d.join("ran");
+    git(&r, &["config", "core.fsmonitor", &format!("touch {}", marker.display())]);
+    fs::write(r.join("a.c"), "int changed;\n").unwrap();
+    let mut a = app(&r.join("a.c"), &d);
+    assert!(a.status().is_some_and(|s| s.starts_with("Git aus") && s.contains("core.fsmonitor")), "{:?}", a.status());
+    for _ in 0..30 {
+        a.tick(Instant::now());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    key(&mut a, KeyCode::Char('k'), M::CONTROL);
+    assert!(matches!(a.overlay, Overlay::None));
+    assert!(a.status().is_some_and(|s| s.starts_with("Git aus")), "{:?}", a.status());
+    assert!(!marker.exists(), "git status ran the repository's fsmonitor");
+    // The same repository with git's own monitor is fine.
+    git(&r, &["config", "core.fsmonitor", "false"]);
+    let mut a = app(&r.join("a.c"), &d);
+    loaded(&mut a);
+}
+
+#[test]
+fn file_names_are_not_patterns() {
+    let d = tmp("literal");
+    let r = repo(&d, &[("a.c", SRC), ("b.c", SRC)]);
+    fs::write(r.join("a.c"), "int a2;\n").unwrap();
+    fs::write(r.join("*.c"), "int star;\n").unwrap();
+    let mut a = app(&r.join("b.c"), &d);
+    loaded(&mut a);
+    key(&mut a, KeyCode::Char('k'), M::CONTROL);
+    assert_eq!(commit_files(&a), vec![("a.c".into(), true), ("*.c".into(), false)]);
+    // Only the file named `*.c`.
+    key(&mut a, KeyCode::Tab, M::NONE);
+    key(&mut a, KeyCode::Char(' '), M::NONE);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Char(' '), M::NONE);
+    key(&mut a, KeyCode::Tab, M::NONE);
+    typing(&mut a, "Stern");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    wait(&mut a, "commit", |a| a.status().is_some_and(|s| s.contains("Stern") || s.contains("fehl")));
+    assert_eq!(git(&r, &["show", "--name-only", "--format=", "HEAD"]), "*.c\n", "{:?}", a.status());
+    assert_eq!(git(&r, &["status", "--porcelain"]), " M a.c\n");
+}
