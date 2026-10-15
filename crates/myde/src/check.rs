@@ -468,6 +468,7 @@ fn query_tty() -> Option<Replies> {
     Some(parse_replies(&got))
 }
 
+#[cfg(feature = "notes")]
 fn notes(config_dir: &Path) -> Item {
     let n = crate::notes::load_notes(config_dir, None);
     let (folder, embedded) = (n.folder_count(), n.embedded_count());
@@ -478,6 +479,7 @@ fn notes(config_dir: &Path) -> Item {
 }
 
 /// PDF text and viewer as set in `[notes]`; an empty command is switched off.
+#[cfg(feature = "media")]
 fn notes_tools(cfg: &Config, dir: &Path) -> Vec<Item> {
     let pdf = match cfg.notes.pdf_text.first() {
         None => Item::ok("pdftotext", "abgeschaltet ([notes] pdf_text = [])"),
@@ -542,6 +544,7 @@ fn tool_items(cfg: &Config, dir: &Path) -> Vec<Item> {
         items.push(version("cmake", "cmake", "CMake-Projekte lassen sich nicht bauen (apt: cmake)", dir));
     }
     items.push(version("kitty", "kitty", "myDE läuft im vorhandenen Terminal; manche Tasten fehlen (apt: kitty)", dir));
+    #[cfg(feature = "media")]
     if on(Feature::Media) {
         items.extend(notes_tools(cfg, dir));
     }
@@ -554,6 +557,7 @@ pub fn run_all(cfg: &Config, config_dir: &Path, dir: &Path) -> Vec<Item> {
     items.push(utf8());
     items.push(backups());
     items.push(settings(config_dir));
+    #[cfg(feature = "notes")]
     if features::on(Feature::Notes, cfg) {
         items.push(notes(config_dir));
     }

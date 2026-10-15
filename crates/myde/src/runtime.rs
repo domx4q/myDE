@@ -100,6 +100,7 @@ fn guarded(app: &mut App, f: impl FnOnce(&mut App)) {
 pub fn run(opts: Options) -> io::Result<()> {
     let mut app = App::new(opts);
     install_panic_hook(app.crash_log.clone());
+    #[cfg(feature = "media")]
     crate::media::sweep_stale(&std::env::temp_dir());
     let stop = Arc::new(AtomicBool::new(false));
     for sig in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGHUP] {
@@ -151,6 +152,7 @@ pub fn run(opts: Options) -> io::Result<()> {
             break;
         }
         match panic::catch_unwind(AssertUnwindSafe(|| term.draw(|f| app.render(f)).map(|_| ()))) {
+            #[cfg(feature = "media")]
             Ok(Ok(())) => {
                 let mut update = None;
                 guarded(&mut app, |a| update = a.graphics_update());
@@ -159,14 +161,18 @@ pub fn run(opts: Options) -> io::Result<()> {
                     let _ = out.write_all(&bytes).and_then(|()| out.flush());
                 }
             }
+            #[cfg(not(feature = "media"))]
+            Ok(Ok(())) => {}
             Ok(Err(e)) => {
                 app.force_quit();
+                #[cfg(feature = "media")]
                 crate::media::cleanup();
                 return Err(e);
             }
             Err(_) => {
                 app.set_error("Darstellungsfehler – Details im crash.log");
                 let _ = term.clear();
+                #[cfg(feature = "media")]
                 if let Some(bytes) = app.screen_cleared() {
                     let mut out = io::stdout();
                     let _ = out.write_all(&bytes).and_then(|()| out.flush());
@@ -180,6 +186,7 @@ pub fn run(opts: Options) -> io::Result<()> {
     }
     drop(term);
     drop(guard);
+    #[cfg(feature = "media")]
     crate::media::cleanup();
     Ok(())
 }

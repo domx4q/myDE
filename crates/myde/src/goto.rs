@@ -213,6 +213,7 @@ impl App {
         self.completion = None;
         self.signature = None;
         if matches!(tab, GotoTab::All | GotoTab::Files) {
+            #[cfg(feature = "notes")]
             self.notes.refresh();
         }
         let (items, truncated) = self.goto_items(tab);
@@ -262,8 +263,11 @@ impl App {
     fn file_items(&self) -> (Vec<GotoItem>, bool) {
         let list = project::list_files(&self.root, MAX_FILES);
         let mut items: Vec<GotoItem> = list.files.iter().map(|rel| file_item(rel, self.root.join(rel))).collect();
+        #[cfg(feature = "notes")]
         let notes: &[myde_core::notes::Note] =
             if self.feature_on(crate::features::Feature::Notes) { &self.notes.list } else { &[] };
+        #[cfg(not(feature = "notes"))]
+        let notes: &[myde_core::notes::Note] = &[];
         items.extend(notes.iter().map(|n| GotoItem {
             kind: 'F',
             name: n.rel.rsplit('/').next().unwrap_or(&n.rel).to_string(),
@@ -455,6 +459,7 @@ impl App {
     /// `FileStructurePopup` (Ctrl+F12): clangd's outline of the file, without clangd the scanner's.
     pub fn file_structure(&mut self) {
         let Some(dv) = self.active_doc() else { return };
+        #[cfg(feature = "notes")]
         if let Some(r) = &dv.reading {
             let items: Vec<GotoItem> = r
                 .out

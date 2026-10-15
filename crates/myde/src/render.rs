@@ -35,6 +35,9 @@ impl App {
     ) -> (Option<(u16, u16)>, Option<StatusPos>, u16) {
         let active = i == self.active;
         let Some(dv) = self.docs.get_mut(i) else { return (None, None, 0) };
+        #[cfg(not(feature = "notes"))]
+        let _ = focused;
+        #[cfg(feature = "notes")]
         if let Some(r) = &mut dv.reading {
             r.sync(&dv.doc, body.width as usize);
             r.height = body.height as usize;
@@ -232,7 +235,10 @@ impl App {
             self.layout.editor = focused_pane.body;
             self.layout.gutter = focused_pane.gutter;
             self.layout.tab_hits = focused_pane.tab_hits.clone();
-            self.image_want = if side_pane.body.width > 0 { self.wanted_image(side_pane.body) } else { None };
+            #[cfg(feature = "media")]
+            {
+                self.image_want = if side_pane.body.width > 0 { self.wanted_image(side_pane.body) } else { None };
+            }
             self.layout.code = code_pane;
             self.layout.side = side_pane;
 
@@ -272,6 +278,7 @@ impl App {
                     cursor = None;
                 }
             }
+            #[cfg(feature = "notes")]
             if nw > 0 {
                 let active = self
                     .active_doc()
@@ -531,7 +538,7 @@ impl App {
                     let places: Vec<String> = st
                         .hits
                         .iter()
-                        .map(|h| match self.notes.notes.rel_of(&h.path) {
+                        .map(|h| match self.note_rel(&h.path) {
                             Some(rel) => format!("Notiz: {rel}:{}", h.line + 1),
                             None => format!(
                                 "{}:{}",
