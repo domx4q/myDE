@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-pub type Waker = Arc<dyn Fn() + Send + Sync>;
+pub use crate::app::Waker;
 
 pub struct SearchJob {
     pub root: PathBuf,

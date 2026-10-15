@@ -79,6 +79,7 @@ impl App {
                     actions::edit_op(self, |d, _| Some(edit::insert_text(d, &text)));
                 }
                 Overlay::Find(_) => self.paste_into_find(&text),
+                #[cfg(feature = "find-in-path")]
                 Overlay::FindPath(_) => self.paste_into_find_path(&text),
                 Overlay::FileOp(ref mut st) => {
                     for c in text.lines().next().unwrap_or("").chars() {
@@ -184,6 +185,7 @@ impl App {
             Overlay::Goto(_) => self.goto_popup_key(k),
             Overlay::FileOp(_) => self.fileop_key(k),
             Overlay::Confirm(_) => self.confirm_key(k),
+            #[cfg(feature = "find-in-path")]
             Overlay::FindPath(_) => self.find_path_key(k),
             Overlay::ExternalChange(i) => {
                 // Only the plain letters answer: a shortcut must never reload and drop edits.
@@ -275,6 +277,7 @@ impl App {
             }
             return;
         }
+        #[cfg(feature = "find-in-path")]
         if matches!(self.overlay, Overlay::FindPath(_)) {
             if let (MouseEventKind::Down(MouseButton::Left), Some((rows, first))) = (m.kind, self.layout.find_rows)
                 && rows.contains(Position::new(x, y))
@@ -404,6 +407,7 @@ impl App {
             Overlay::Pick(p) => Some((p.selected, p.rows.len())),
             Overlay::Recovery(r) => Some((r.selected, r.items.len())),
             Overlay::History(h) => Some((h.selected, h.entries.len())),
+            #[cfg(feature = "find-in-path")]
             Overlay::FindPath(st) => Some((st.selected, st.hits.len())),
             _ => None,
         }

@@ -6,6 +6,7 @@ use crate::overlay::{FileOpKind, Overlay};
 use myde_core::text::visual_col;
 use myde_tui::chrome::{self, StatusInfo, TabInfo};
 use myde_tui::editor;
+#[cfg(feature = "find-in-path")]
 use myde_tui::findpath::{FindPathView, PathRow, PreviewKind, PreviewLine, render_find_path};
 use myde_tui::goto::{GotoView, render_goto};
 use myde_tui::overlays::{self, FindBar, ListDialog};
@@ -96,9 +97,11 @@ impl App {
             self.image_want = None;
             return;
         }
+        #[cfg(feature = "find-in-path")]
         self.update_find_preview();
         let mut cursor = None;
         let mut goto_rows = None;
+        #[cfg_attr(not(feature = "find-in-path"), allow(unused_mut))]
         let mut find_rows = None;
         {
             let buf = f.buffer_mut();
@@ -520,6 +523,7 @@ impl App {
                     overlays::render_message(buf, area, "Bitte bestätigen", &c.text, &self.theme);
                     cursor = None;
                 }
+                #[cfg(feature = "find-in-path")]
                 Overlay::FindPath(st) => {
                     let places: Vec<String> = st
                         .hits
@@ -623,6 +627,7 @@ impl App {
         }
         self.layout.goto_rows = goto_rows;
         self.layout.find_rows = find_rows;
+        #[cfg(feature = "find-in-path")]
         if let (Overlay::FindPath(st), Some((_, first))) = (&mut self.overlay, find_rows) {
             st.first = first;
         }

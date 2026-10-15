@@ -3,6 +3,7 @@
 
 use crate::config::Config;
 use crate::features::{self, Feature, State};
+#[cfg(feature = "format")]
 use crate::format;
 use myde_core::paths::{self, StateDir};
 use std::fs::File;
@@ -211,6 +212,7 @@ fn version_with(name: &'static str, exe: &str, flag: &str, effect: &str, dir: &P
     }
 }
 
+#[cfg(feature = "format")]
 fn clang_format(cfg: &Config, dir: &Path) -> Item {
     let effect = "kein Ctrl+Alt+L (apt: clang-format)";
     let file = dir.join("format.c");
@@ -530,6 +532,7 @@ fn tool_items(cfg: &Config, dir: &Path) -> Vec<Item> {
     if on(Feature::Lsp) {
         items.push(clangd(cfg, dir, CLANGD_LIMIT));
     }
+    #[cfg(feature = "format")]
     if on(Feature::Format) {
         items.push(clang_format(cfg, dir));
     }

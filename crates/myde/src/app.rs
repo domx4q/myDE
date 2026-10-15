@@ -68,6 +68,7 @@ pub(crate) struct Mouse {
     /// The notes panel's border is being dragged (Spec 7.7).
     pub resizing: bool,
     /// Last click on a Find in Path row (double click opens it).
+    #[cfg(feature = "find-in-path")]
     pub last_find_click: Option<(Instant, usize)>,
 }
 
@@ -107,7 +108,7 @@ pub struct App {
     pub(crate) mouse: Mouse,
     pub lsp: Lsp,
     /// Wakes the event loop from background work (project search).
-    pub waker: Option<crate::findpath::Waker>,
+    pub waker: Option<Waker>,
     pub completion: Option<crate::completion::CompletionState>,
     pub signature: Option<crate::completion::SignatureState>,
     pub problems: Option<crate::overlay::ProblemsState>,
@@ -134,6 +135,9 @@ pub struct App {
     pub(crate) back: Vec<(PathBuf, usize)>,
     pub(crate) forward: Vec<(PathBuf, usize)>,
 }
+
+/// Wakes the event loop from a background thread.
+pub type Waker = std::sync::Arc<dyn Fn() + Send + Sync>;
 
 pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
@@ -567,6 +571,7 @@ impl App {
         }
         self.tick_tree(now);
         self.tick_notes(now);
+        #[cfg(feature = "find-in-path")]
         self.poll_find_path(now);
         self.poll_consoles(now);
     }

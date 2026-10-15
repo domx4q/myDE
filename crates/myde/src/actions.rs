@@ -660,6 +660,7 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
             app.nav_forward();
             true
         }
+        #[cfg(feature = "format")]
         "ReformatCode" => {
             app.reformat();
             true
@@ -687,6 +688,7 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         "ExpandLiveTemplateByTab" => app.expand_template_at_caret(),
         "NextTemplateVariable" => app.template_step(true),
         "PreviousTemplateVariable" => app.template_step(false),
+        #[cfg(feature = "templates")]
         "InsertLiveTemplate" => {
             app.show_templates();
             true
@@ -727,6 +729,7 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
             app.toggle_tree();
             true
         }
+        #[cfg(feature = "find-in-path")]
         "FindInPath" | "ReplaceInPath" => {
             app.open_find_path(id == "ReplaceInPath");
             true

@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// Notes larger than this are left out of the notes search.
+#[cfg(feature = "find-in-path")]
 const MAX_SEARCH_BYTES: u64 = 8 * 1024 * 1024;
 
 pub const NOTE_RO: &str = "Notiz – F4 zum Bearbeiten";
@@ -351,6 +352,7 @@ impl App {
     }
 
     /// Every note that is text, with the open buffer's text where a note is open (Find in Path).
+    #[cfg(feature = "find-in-path")]
     pub(crate) fn note_texts(&self) -> Vec<(PathBuf, String)> {
         if !self.feature_on(crate::features::Feature::Notes) {
             return Vec::new();

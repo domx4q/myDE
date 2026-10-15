@@ -320,6 +320,7 @@ impl App {
             KeyCode::Esc => {
                 if let Overlay::Confirm(c) = std::mem::replace(&mut self.overlay, Overlay::None) {
                     match c.kind {
+                        #[cfg(feature = "find-in-path")]
                         ConfirmKind::ReplaceAll(st) => self.overlay = Overlay::FindPath(*st),
                         ConfirmKind::CompileFlags { run } => self.compile_flags_answer(false, run),
                         _ => {}
@@ -333,6 +334,7 @@ impl App {
 
     fn confirmed(&mut self, kind: ConfirmKind) {
         match kind {
+            #[cfg(feature = "find-in-path")]
             ConfirmKind::ReplaceAll(st) => self.replace_all_confirmed(*st),
             ConfirmKind::CompileFlags { run } => self.compile_flags_answer(true, run),
             ConfirmKind::Trash(p) => {

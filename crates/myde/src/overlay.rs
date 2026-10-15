@@ -57,6 +57,7 @@ pub enum Overlay {
     Goto(crate::goto::GotoState),
     FileOp(FileOpState),
     Confirm(ConfirmState),
+    #[cfg(feature = "find-in-path")]
     FindPath(FindPathState),
 }
 
@@ -118,6 +119,7 @@ pub enum ConfirmKind {
     Trash(PathBuf),
     Delete(PathBuf),
     /// Replace in Path: the popup comes back on Esc.
+    #[cfg(feature = "find-in-path")]
     ReplaceAll(Box<FindPathState>),
     /// Create compile_flags.txt, then build (and run).
     CompileFlags {
@@ -130,6 +132,7 @@ pub struct ConfirmState {
     pub kind: ConfirmKind,
 }
 
+#[cfg(feature = "find-in-path")]
 pub struct FindPathState {
     pub query: TextField,
     pub replace: Option<TextField>,
