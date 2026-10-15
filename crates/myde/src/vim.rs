@@ -1585,9 +1585,7 @@ impl App {
 
     pub(crate) fn vim_paste(&mut self, text: &str) -> bool {
         let Some(c) = &mut self.vim.cmdline else { return false };
-        for ch in text.lines().next().unwrap_or("").chars() {
-            c.field.apply(FieldKey::Char(ch));
-        }
+        c.field.paste(text);
         true
     }
 

@@ -35,7 +35,7 @@ const TICK: Duration = Duration::from_millis(100);
 const HELP: &str = "myde-gui – myDE im eigenen Fenster
 
 Aufruf: myde-gui [DATEI…]
-Schrift: MYDE_GUI_FONT=/pfad/schrift.ttf, Größe: MYDE_GUI_SIZE=18 (Pixel)
+Schrift: MYDE_GUI_FONT=/pfad/schrift.ttf, Größe: MYDE_GUI_SIZE=18 (Pixel bei 100 % Skalierung)
 ";
 
 struct View {
@@ -49,10 +49,15 @@ struct Gui {
     app: App,
     term: Terminal<GridBackend>,
     painter: Painter,
+    /// Font file and size in logical pixels; the painter uses them times the display scale.
+    font: Vec<u8>,
+    px: f32,
     view: Option<View>,
     mods: ModifiersState,
     pointer: (u16, u16),
     held: Option<MouseButton>,
+    /// Wheel movement below one line, kept for the next wheel event.
+    wheel: f64,
     stop: Arc<AtomicBool>,
     error: Option<String>,
     /// When the app ticks next (autosave, journal sync), also during continuous input.
@@ -78,6 +83,16 @@ impl Gui {
     fn redraw(&self) {
         if let Some(v) = &self.view {
             v.window.request_redraw();
+        }
+    }
+
+    /// HiDPI: the font follows the display scale (200 % → twice the pixels).
+    fn rescale(&mut self, scale: f64) {
+        if let Ok(p) = Painter::new(&self.font, self.px * scale as f32) {
+            self.painter = p;
+        }
+        if let Some(size) = self.view.as_ref().map(|v| v.window.inner_size()) {
+            self.resize(size.width, size.height);
         }
     }
 
@@ -157,7 +172,7 @@ impl ApplicationHandler<()> for Gui {
         let (cw, ch) = (self.painter.cell_w as u32, self.painter.cell_h as u32);
         let attrs = Window::default_attributes()
             .with_title("myDE")
-            .with_inner_size(winit::dpi::PhysicalSize::new(cw * 120, ch * 36));
+            .with_inner_size(winit::dpi::LogicalSize::new(cw * 120, ch * 36));
         let window = match el.create_window(attrs) {
             Ok(w) => Rc::new(w),
             Err(e) => {
@@ -170,8 +185,13 @@ impl ApplicationHandler<()> for Gui {
         match surface {
             Ok(surface) => {
                 let size = window.inner_size();
+                let scale = window.scale_factor();
                 self.view = Some(View { window, surface, size: (0, 0) });
-                self.resize(size.width, size.height);
+                if scale == 1.0 {
+                    self.resize(size.width, size.height);
+                } else {
+                    self.rescale(scale);
+                }
             }
             Err(e) => {
                 self.error = Some(format!("Zeichenfläche lässt sich nicht anlegen: {e}"));
@@ -196,6 +216,7 @@ impl ApplicationHandler<()> for Gui {
                 }
             }
             WindowEvent::Resized(size) => self.resize(size.width, size.height),
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => self.rescale(scale_factor),
             // Destroyed from outside (window manager, xkill): save what we can and leave.
             WindowEvent::Destroyed => {
                 self.app.force_quit();
@@ -226,10 +247,11 @@ impl ApplicationHandler<()> for Gui {
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                let lines = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => y.round() as i32,
-                    MouseScrollDelta::PixelDelta(p) => (p.y / self.painter.cell_h as f64).round() as i32,
+                let delta = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => f64::from(y),
+                    MouseScrollDelta::PixelDelta(p) => p.y / self.painter.cell_h as f64,
                 };
+                let lines = keys::wheel_lines(&mut self.wheel, delta);
                 let (c, r) = self.pointer;
                 for m in keys::wheel(lines, c, r, self.mods) {
                     self.send(Event::Mouse(m));
@@ -281,7 +303,14 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
     let px = std::env::var("MYDE_GUI_SIZE").ok().and_then(|s| s.parse::<f32>().ok()).unwrap_or(16.0).clamp(6.0, 96.0);
-    let painter = match std::fs::read(&font_path).map_err(|e| e.to_string()).and_then(|b| Painter::new(&b, px)) {
+    let font = match std::fs::read(&font_path) {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!("myde-gui: {}: {e}", font_path.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    let painter = match Painter::new(&font, px) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("myde-gui: {}: {e}", font_path.display());
@@ -325,10 +354,13 @@ fn main() -> ExitCode {
         app,
         term,
         painter,
+        font,
+        px,
         view: None,
         mods: ModifiersState::empty(),
         pointer: (0, 0),
         held: None,
+        wheel: 0.0,
         stop,
         error: None,
         next_tick: Instant::now(),

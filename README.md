@@ -222,7 +222,7 @@ allen Tasten ohne kitty: `Ctrl+Shift+…`, Doppel-Shift, AltGr-Zeichen. Bauen:
     cargo build --release -p myde-gui     # target/release/myde-gui (glibc, nicht für die Klausur)
 
 Schrift: `fc-match monospace`, sonst DejaVu/Noto/Liberation Mono; eigene mit
-`MYDE_GUI_FONT=/pfad/schrift.ttf`, Größe `MYDE_GUI_SIZE=18` (Pixel). Fenster schließen = Beenden wie
+`MYDE_GUI_FONT=/pfad/schrift.ttf`, Größe `MYDE_GUI_SIZE=18` (Pixel bei 100 % Bildschirm-Skalierung; HiDPI vergrößert passend). Fenster schließen = Beenden wie
 `Ctrl+Shift+Q`. Bilder in Notizen zeigt nur kitty.
 
 Im Fenster sehen Dialoge, Popups, Tabs und Eingabefelder wie Fensterelemente aus: Schatten, runde

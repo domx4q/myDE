@@ -332,6 +332,14 @@ fn local_history_revert() {
 }
 
 #[test]
+fn paste_with_cr_line_breaks_becomes_lines() {
+    // GNOME Terminal and xterm send pasted line breaks as CR.
+    let (_, mut a) = file("paste-cr", "");
+    a.handle_event(Event::Paste("int a;\rint b;\r\nint c;\r".to_string()));
+    assert_eq!(text(&a), "int a;\nint b;\nint c;\n");
+}
+
+#[test]
 fn local_history_restore_keeps_crlf_single() {
     let (d, mut a) = file("history-crlf", "one\r\ntwo\r\n");
     ch(&mut a, 'X');
@@ -374,7 +382,6 @@ fn second_close_closes_tab_whose_save_keeps_failing() {
     ch(&mut a, 'X');
     a.after_event();
     // Folder and file become read-only (e.g. a USB stick remounted read-only): saving fails.
-    use std::os::unix::fs::PermissionsExt;
     if unsafe { libc::geteuid() } == 0 {
         return;
     }
@@ -1162,6 +1169,19 @@ fn click_and_paste_close_completion_so_enter_cannot_delete_text() {
     assert!(a.completion.is_none());
     key(&mut a, KeyCode::Enter, M::NONE);
     assert!(text(&a).contains("int important = 42;"));
+}
+
+#[test]
+fn drag_in_an_editor_without_rows_does_not_panic() {
+    let (_, mut a) = file("drag-tiny", "one\ntwo\n");
+    let mut term = Terminal::new(TestBackend::new(47, 10)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    let mouse = |kind, row| Event::Mouse(MouseEvent { kind, column: 20, row, modifiers: M::NONE });
+    a.handle_event(mouse(MouseEventKind::Down(MouseButton::Left), 3));
+    ctrl(&mut a, 'f');
+    let mut term = Terminal::new(TestBackend::new(47, 3)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    a.handle_event(mouse(MouseEventKind::Drag(MouseButton::Left), 1));
 }
 
 #[test]

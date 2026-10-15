@@ -6,7 +6,7 @@ use myde_core::pathsearch::{self, Hit, MAX_BYTES, MAX_HITS};
 use myde_core::project::{self, MAX_FILES};
 use myde_core::search::Regex;
 use myde_keymap::Lookup;
-use myde_tui::field::{FieldKey, TextField};
+use myde_tui::field::TextField;
 use myde_tui::input;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::path::{Path, PathBuf};
@@ -276,9 +276,7 @@ impl App {
         let Overlay::FindPath(st) = &mut self.overlay else { return };
         let in_replace = st.focus_replace;
         let field = if in_replace { st.replace.get_or_insert_with(TextField::default) } else { &mut st.query };
-        for c in text.lines().next().unwrap_or("").chars() {
-            field.apply(FieldKey::Char(c));
-        }
+        field.paste(text);
         if !in_replace {
             self.find_path_changed();
         }

@@ -184,10 +184,29 @@ pub fn wheel(lines: i32, col: u16, row: u16, mods: ModifiersState) -> Vec<MouseE
         .collect()
 }
 
+/// Whole lines out of a fractional wheel delta; the remainder stays in `acc` for the next event
+/// (touchpads and smooth wheels send many deltas below one line).
+pub fn wheel_lines(acc: &mut f64, delta: f64) -> i32 {
+    *acc += delta;
+    // The tolerance keeps 10 × 0.3 from summing to 2.999…
+    let whole = (*acc + acc.signum() * 1e-9).trunc();
+    *acc -= whole;
+    whole as i32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use winit::keyboard::SmolStr;
+
+    #[test]
+    fn small_wheel_deltas_add_up() {
+        let mut acc = 0.0;
+        let up: i32 = (0..10).map(|_| wheel_lines(&mut acc, 0.3)).sum();
+        assert_eq!(up, 3);
+        let down: i32 = (0..4).map(|_| wheel_lines(&mut acc, -0.3)).sum();
+        assert_eq!(down, -1);
+    }
 
     fn press(key: Key, mods: ModifiersState, text: Option<&str>) -> Option<KeyEvent> {
         key_event(&key, KeyLocation::Standard, ElementState::Pressed, mods, text)
