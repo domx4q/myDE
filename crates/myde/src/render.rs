@@ -20,7 +20,62 @@ use std::path::Path;
 const TEMPLATE_HINT: &str = "Vorlage: Tab nächstes Feld · Shift+Tab zurück · Esc fertig";
 const RENAME_HINT: &str = "Umbenennen: Enter übernehmen · Esc abbrechen · Shift+F6 Dialog";
 
+/// Caret position for the status bar: line, column, line ending, read-only.
+type StatusPos = (usize, usize, &'static str, bool);
+
 impl App {
+    /// One tab's text (reading view or editor) in `body`: terminal cursor, status position, gutter width.
+    fn draw_doc(
+        &mut self,
+        buf: &mut ratatui::buffer::Buffer,
+        i: usize,
+        body: Rect,
+        focused: bool,
+    ) -> (Option<(u16, u16)>, Option<StatusPos>, u16) {
+        let active = i == self.active;
+        let Some(dv) = self.docs.get_mut(i) else { return (None, None, 0) };
+        if let Some(r) = &mut dv.reading {
+            r.sync(&dv.doc, body.width as usize);
+            r.height = body.height as usize;
+            let (hits, current) = match &self.overlay {
+                Overlay::Find(fs) if active && fs.reading_width == Some(r.width) => (r.hits(&fs.matches), fs.current),
+                _ => (Vec::new(), None),
+            };
+            let v = myde_tui::reading::ReadingView {
+                lines: &r.out.lines,
+                cursor: r.cursor,
+                sel: r.sel(),
+                top: r.top,
+                hits: &hits,
+                current,
+                focused,
+            };
+            r.top = myde_tui::reading::render_reading(buf, body, &v, &self.theme);
+            return (None, Some((r.cursor + 1, 1, dv.doc.line_ending.label(), true)), 0);
+        }
+        let brace = dv.brace_match();
+        let (matches, current) = match &self.overlay {
+            Overlay::Find(fs) if active => (fs.matches.as_slice(), fs.current),
+            _ => (&[][..], None),
+        };
+        let diags: Vec<(usize, usize, u8)> = dv.diags.iter().map(|d| (d.from, d.to, d.severity)).collect();
+        let sem = std::mem::take(&mut dv.sem);
+        let deco = editor::Deco { matches, current, brace, diags: &diags, sem: &sem };
+        let gutter = editor::gutter_width(dv.doc.rope());
+        let cursor =
+            editor::render_editor(buf, body, &dv.doc, &mut dv.view, &mut dv.hl, &deco, &self.theme, &self.settings);
+        dv.sem = sem;
+        let rope = dv.doc.rope();
+        let head = dv.doc.sels().primary().head;
+        let pos = (
+            rope.char_to_line(head) + 1,
+            visual_col(rope, head, self.settings.tab_width) + 1,
+            dv.doc.line_ending.label(),
+            dv.doc.read_only.is_some(),
+        );
+        (cursor, Some(pos), gutter)
+    }
+
     pub fn render(&mut self, f: &mut Frame) {
         let caret_line = self.active_doc().map(|d| d.doc.rope().char_to_line(d.doc.sels().primary().head));
         if self.signature.as_ref().is_some_and(|s| Some(s.line) != caret_line) {
@@ -45,114 +100,119 @@ impl App {
         let mut find_rows = None;
         {
             let buf = f.buffer_mut();
-            let tw = if self.tree.open && area.width >= 20 { 30.min(area.width / 3) } else { 0 };
-            let tree_area = Rect::new(area.x, area.y, tw, area.height - 1);
-            // Notes on the right, only while the editor keeps 20 columns.
-            let nw = 30.min(area.width / 3);
-            let nw = if self.notes.open && area.width.saturating_sub(tw + nw) >= 20 { nw } else { 0 };
+            // Left column (Spec 7.7): project tree above, notes tree below; one alone takes the full height.
+            let cw = if (self.tree.open || self.notes.open) && area.width >= 20 { 30.min(area.width / 3) } else { 0 };
+            let col_h = area.height - 1;
+            let tree_h = match (self.tree.open, self.notes.open) {
+                (true, true) => col_h.div_ceil(2),
+                (true, false) => col_h,
+                _ => 0,
+            };
+            let tw = if self.tree.open { cw } else { 0 };
+            let nw = if self.notes.open { cw } else { 0 };
             if nw == 0 && self.notes_focused() {
                 // Hidden for lack of room: it must not swallow keys unseen.
                 self.notes.focused = false;
                 self.status = Some(("Fenster zu schmal für das Notizfenster".into(), false));
             }
-            let notes_area = Rect::new(area.right() - nw, area.y, nw, area.height - 1);
-            let main = Rect::new(area.x + tw, area.y, area.width - tw - nw, area.height);
-            let tabs = Rect::new(main.x, main.y, main.width, 1);
-            let status = Rect::new(area.x, area.bottom() - 1, area.width, 1);
+            let tree_area = Rect::new(area.x, area.y, tw, tree_h);
+            let notes_area = Rect::new(area.x, area.y + tree_h, nw, col_h - tree_h);
             self.layout.notes = notes_area;
-            let body_full = Rect::new(main.x, main.y + 1, main.width, main.height - 2);
+            let status = Rect::new(area.x, area.bottom() - 1, area.width, 1);
+            // Code and notes panel side by side (Spec 7.7); the panel's first column is its border.
+            let main = Rect::new(area.x + cw, area.y, area.width - cw, area.height - 1);
+            let (code_w, side_w) = self.pane_widths(main.width);
+            let code_r = Rect::new(main.x, main.y, code_w, main.height);
+            // Alone (narrow terminal) the panel needs no border.
+            let border = u16::from(code_w > 0);
+            let side_r = Rect::new(main.x + code_w + border, main.y, side_w.saturating_sub(border), main.height);
+            if side_w > 0 && code_w > 0 {
+                let border = Style::default().bg(self.theme.gutter_bg).fg(self.theme.dialog_border);
+                for y in main.y..main.bottom() {
+                    buf.set_string(main.x + code_w, y, "│", border);
+                }
+            }
+            let side_focus = self.active_doc().is_some_and(|d| d.side);
             let find_h = match &self.overlay {
                 Overlay::Find(fs) if fs.replace.is_some() => 2,
                 Overlay::Find(_) => 1,
                 _ => 0,
             }
-            .min(body_full.height);
-            let find_area = Rect::new(body_full.x, body_full.y, body_full.width, find_h);
-            let rest = Rect::new(body_full.x, body_full.y + find_h, body_full.width, body_full.height - find_h);
-            // Problems, Run and Terminal share one slot: a third of the height, at least 6 rows.
+            .min(main.height.saturating_sub(1));
+            // The find bar sits over the focused pane.
+            let below_tabs = |r: Rect, find: u16| {
+                let full = Rect::new(r.x, r.y + 1, r.width, r.height.saturating_sub(1));
+                let find = find.min(full.height);
+                (
+                    Rect::new(full.x, full.y, full.width, find),
+                    Rect::new(full.x, full.y + find, full.width, full.height - find),
+                )
+            };
+            let (code_find, rest) = below_tabs(code_r, if side_focus { 0 } else { find_h });
+            let (side_find, side_body) = below_tabs(side_r, if side_focus { find_h } else { 0 });
+            // Problems, Run and Terminal share one slot under the code: a third of the height, at least 6 rows.
             let slot_h = (rest.height / 3).max(6).min(rest.height.saturating_sub(2));
             self.layout.console_size = Some((slot_h.saturating_sub(1).max(1), rest.width.max(1)));
             let bottom = self.problems.is_some() || self.term.open || self.run.open;
-            let panel_h = if bottom && rest.height >= 8 { slot_h } else { 0 };
-            let body = Rect::new(rest.x, rest.y, rest.width, rest.height - panel_h);
-            let panel = Rect::new(rest.x, body.bottom(), rest.width, panel_h);
+            let panel_h = if bottom && rest.height >= 8 && rest.width > 0 { slot_h } else { 0 };
+            let code_body = Rect::new(rest.x, rest.y, rest.width, rest.height - panel_h);
+            let panel = Rect::new(rest.x, code_body.bottom(), rest.width, panel_h);
             self.layout.problems = if panel_h > 0 && self.problems.is_some() { panel } else { Rect::default() };
             self.layout.console = if panel_h > 0 && self.problems.is_none() { panel } else { Rect::default() };
+            let (body, find_area) = if side_focus { (side_body, side_find) } else { (code_body, code_find) };
 
-            let infos: Vec<TabInfo> =
-                self.docs.iter().map(|d| TabInfo { title: d.title(), dirty: d.doc.is_dirty() }).collect();
-            self.layout.tab_hits = chrome::render_tabs(buf, tabs, &infos, self.active, &self.theme);
-            self.layout.tabs = tabs;
-            self.layout.editor = body;
-            self.image_want = self.wanted_image(body);
-
+            let editor_focused = !self.tool_focused();
             let mut position = None;
-            let editor_focused = !(self.tree.focused
-                || self.notes.focused
-                || self.term.focused
-                || self.run.focused
-                || self.problems.as_ref().is_some_and(|p| p.focused));
-            if let Some(dv) = self.docs.get_mut(self.active)
-                && let Some(r) = &mut dv.reading
-            {
-                r.sync(&dv.doc, body.width as usize);
-                r.height = body.height as usize;
-                let (hits, current) = match &self.overlay {
-                    Overlay::Find(fs) if fs.reading_width == Some(r.width) => (r.hits(&fs.matches), fs.current),
-                    _ => (Vec::new(), None),
-                };
-                let v = myde_tui::reading::ReadingView {
-                    lines: &r.out.lines,
-                    cursor: r.cursor,
-                    sel: r.sel(),
-                    top: r.top,
-                    hits: &hits,
-                    current,
-                    focused: editor_focused,
-                };
-                r.top = myde_tui::reading::render_reading(buf, body, &v, &self.theme);
-                self.layout.gutter = 0;
-                cursor = None;
-                position = Some((r.cursor + 1, 1, dv.doc.line_ending.label(), true));
-            } else if let Some(dv) = self.docs.get_mut(self.active) {
-                let brace = dv.brace_match();
-                let (matches, current) = match &self.overlay {
-                    Overlay::Find(fs) => (fs.matches.as_slice(), fs.current),
-                    _ => (&[][..], None),
-                };
-                let diags: Vec<(usize, usize, u8)> = dv.diags.iter().map(|d| (d.from, d.to, d.severity)).collect();
-                let sem = std::mem::take(&mut dv.sem);
-                let deco = editor::Deco { matches, current, brace, diags: &diags, sem: &sem };
-                self.layout.gutter = editor::gutter_width(dv.doc.rope());
-                cursor = editor::render_editor(
-                    buf,
-                    body,
-                    &dv.doc,
-                    &mut dv.view,
-                    &mut dv.hl,
-                    &deco,
-                    &self.theme,
-                    &self.settings,
-                );
-                dv.sem = sem;
-                let rope = dv.doc.rope();
-                let head = dv.doc.sels().primary().head;
-                position = Some((
-                    rope.char_to_line(head) + 1,
-                    visual_col(rope, head, self.settings.tab_width) + 1,
-                    dv.doc.line_ending.label(),
-                    dv.doc.read_only.is_some(),
-                ));
-            } else {
-                buf.set_style(body, Style::default().bg(self.theme.bg).fg(self.theme.fg));
-                overlays::render_message(
-                    buf,
-                    body,
-                    "myDE",
-                    "Keine Datei geöffnet.\n\nStart: myde <datei.c>\nBeenden: Ctrl+F4 oder Ctrl+Shift+Q",
-                    &self.theme,
-                );
+            let mut panes = [crate::app::Pane::default(), crate::app::Pane::default()];
+            for (k, (r, b)) in [(code_r, code_body), (side_r, side_body)].into_iter().enumerate() {
+                if r.width == 0 {
+                    continue;
+                }
+                let side = k == 1;
+                let tabs = Rect::new(r.x, r.y, r.width, 1);
+                let idx: Vec<usize> = (0..self.docs.len()).filter(|&i| self.docs[i].side == side).collect();
+                let infos: Vec<TabInfo> = idx
+                    .iter()
+                    .map(|&i| TabInfo { title: self.docs[i].title(), dirty: self.docs[i].doc.is_dirty() })
+                    .collect();
+                let shown = self.shown_in(side);
+                let at = idx.iter().position(|&i| Some(i) == shown).unwrap_or(0);
+                let hits = chrome::render_tabs(buf, tabs, &infos, at, &self.theme);
+                let pane = &mut panes[k];
+                pane.tabs = tabs;
+                pane.body = b;
+                pane.tab_hits = hits.into_iter().map(|(x0, x1, j)| (x0, x1, idx[j])).collect();
+                match shown {
+                    Some(i) => {
+                        let focused = editor_focused && i == self.active;
+                        let (c, p, g) = self.draw_doc(buf, i, b, focused);
+                        panes[k].gutter = g;
+                        if i == self.active {
+                            cursor = c;
+                            position = p;
+                        }
+                    }
+                    None => {
+                        buf.set_style(b, Style::default().bg(self.theme.bg).fg(self.theme.fg));
+                        overlays::render_message(
+                            buf,
+                            b,
+                            "myDE",
+                            "Keine Datei geöffnet.\n\nStart: myde <datei.c>\nBeenden: Ctrl+F4 oder Ctrl+Shift+Q",
+                            &self.theme,
+                        );
+                    }
+                }
             }
+            let [code_pane, side_pane] = panes;
+            let focused_pane = if side_focus { &side_pane } else { &code_pane };
+            self.layout.tabs = focused_pane.tabs;
+            self.layout.editor = focused_pane.body;
+            self.layout.gutter = focused_pane.gutter;
+            self.layout.tab_hits = focused_pane.tab_hits.clone();
+            self.image_want = if side_pane.body.width > 0 { self.wanted_image(side_pane.body) } else { None };
+            self.layout.code = code_pane;
+            self.layout.side = side_pane;
 
             self.layout.tree = tree_area;
             if tw > 0 {
@@ -203,7 +263,7 @@ impl App {
                     .collect();
                 let v = TreeView {
                     title: "Notizen",
-                    border_left: true,
+                    border_left: false,
                     rows: &rows,
                     selected: self.notes.selected,
                     focused: self.notes.focused,
@@ -215,7 +275,12 @@ impl App {
                 drop(rows);
                 self.notes.first = first;
                 if self.notes.rows.is_empty() {
-                    let hint = ["Keine Notizen.", "Ordner notes/ neben myde", "oder ~/.config/myde/notes", "anlegen."];
+                    let hint = [
+                        "Keine Notizen.",
+                        "Ordner notes/ im Projekt,",
+                        "neben myde oder in",
+                        "~/.config/myde anlegen.",
+                    ];
                     let style = ratatui::style::Style::default().fg(self.theme.gutter_fg).bg(self.theme.gutter_bg);
                     for (i, h) in hint.iter().enumerate().take(notes_area.height.saturating_sub(1) as usize) {
                         let w = notes_area.width.saturating_sub(2) as usize;

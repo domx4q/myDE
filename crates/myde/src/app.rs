@@ -42,10 +42,22 @@ pub(crate) struct Layout {
     pub tree: Rect,
     /// Run window or terminal panel.
     pub console: Rect,
-    /// Notes window on the right.
+    /// Notes tree in the left column.
     pub notes: Rect,
     /// Rows and columns of the bottom slot's screen (last frame).
     pub console_size: Option<(u16, u16)>,
+    /// Code area and notes panel (Spec 7.7); `tabs`/`editor`/`gutter`/`tab_hits` above are the focused one's.
+    pub code: Pane,
+    pub side: Pane,
+}
+
+/// One editor area: tab bar, text, gutter width, tab hits (`docs` indices).
+#[derive(Default, Clone)]
+pub(crate) struct Pane {
+    pub tabs: Rect,
+    pub body: Rect,
+    pub gutter: u16,
+    pub tab_hits: Vec<(u16, u16, usize)>,
 }
 
 #[derive(Default)]
@@ -53,6 +65,8 @@ pub(crate) struct Mouse {
     pub last_click: Option<(Instant, u16, u16)>,
     pub clicks: u8,
     pub drag_anchor: Option<usize>,
+    /// The notes panel's border is being dragged (Spec 7.7).
+    pub resizing: bool,
     /// Last click on a Find in Path row (double click opens it).
     pub last_find_click: Option<(Instant, usize)>,
 }
@@ -98,6 +112,8 @@ pub struct App {
     /// Project tree tool window (Alt+1).
     pub tree: crate::overlay::TreeState,
     pub notes: crate::notes::NotesState,
+    /// Notes panel on the right (Spec 7.7).
+    pub side: crate::side::SideState,
     /// The terminal shows pictures (kitty graphics protocol).
     pub graphics: bool,
     /// Picture wanted by the last frame and picture on screen: note path and cell area.
@@ -191,7 +207,8 @@ impl App {
                 refreshed: now,
                 last_click: None,
             },
-            notes: crate::notes::NotesState::new(&opts.config_dir),
+            notes: crate::notes::NotesState::new(&opts.config_dir, Some(&root)),
+            side: Default::default(),
             graphics: false,
             image_want: None,
             image_shown: None,
@@ -239,8 +256,11 @@ impl App {
             self.activate(i);
             return;
         }
-        // Notes always open as notes (read-only), also from Recent Files or the project tree.
-        if let Some(rel) = self.note_rel(path) {
+        // Notes open as notes (read-only), also from Recent Files; notes inside the project are
+        // ordinary files when opened from the project tree (Spec 7.7).
+        if !path.starts_with(self.root.join("notes"))
+            && let Some(rel) = self.note_rel(path)
+        {
             self.open_note(&rel);
             return;
         }
@@ -291,6 +311,9 @@ impl App {
         self.term.focused = false;
         self.run.focused = false;
         self.notes.focused = false;
+        if self.docs[i].side {
+            self.side.hidden = false;
+        }
         self.active = i;
         let p = self.docs[i].doc.path.clone();
         self.mru.retain(|x| *x != p);
@@ -312,21 +335,33 @@ impl App {
         self.overlay = Overlay::None;
         self.completion = None;
         self.signature = None;
-        self.active = self.mru.first().and_then(|p| self.docs.iter().position(|d| d.doc.path == *p)).unwrap_or(0);
+        // The same area keeps the focus while it has tabs (Spec 7.7).
+        self.active = self.shown_in(dv.side).or_else(|| self.shown_in(!dv.side)).unwrap_or(0);
         if let Some(dv) = self.docs.get_mut(self.active) {
             dv.view.follow = true;
+            if dv.side {
+                self.side.hidden = false;
+            }
         }
     }
 
+    /// Next or previous tab of the focused area.
     pub fn cycle_tab(&mut self, delta: isize) {
-        let n = self.docs.len() as isize;
-        if n > 0 {
-            self.activate((self.active as isize + delta).rem_euclid(n) as usize);
-        }
+        let Some(side) = self.active_doc().map(|d| d.side) else { return };
+        let area: Vec<usize> = (0..self.docs.len()).filter(|&i| self.docs[i].side == side).collect();
+        let Some(at) = area.iter().position(|&i| i == self.active) else { return };
+        let n = area.len() as isize;
+        self.activate(area[(at as isize + delta).rem_euclid(n) as usize]);
     }
 
+    /// Ctrl+Tab: the previously used tab of the focused area.
     pub fn switch_recent(&mut self) {
-        let target = self.mru.get(1).and_then(|p| self.docs.iter().position(|d| d.doc.path == *p));
+        let Some(cur) = self.active_doc().map(|d| (d.side, d.doc.path.clone())) else { return };
+        let target = self
+            .mru
+            .iter()
+            .filter(|p| **p != cur.1)
+            .find_map(|p| self.docs.iter().position(|d| d.doc.path == *p && d.side == cur.0));
         if let Some(i) = target {
             self.activate(i);
         }
@@ -409,6 +444,10 @@ impl App {
 
     /// Writes pending changes to the journals and invalidates highlighting. Call after every event.
     pub fn after_event(&mut self) {
+        // Keys go to the focused tab: it must never sit in a hidden panel (Spec 7.7).
+        if self.active_doc().is_some_and(|d| d.side) {
+            self.side.hidden = false;
+        }
         let mut errors = Vec::new();
         let mut renamed = Vec::new();
         for (i, dv) in self.docs.iter_mut().enumerate() {

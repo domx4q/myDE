@@ -241,11 +241,19 @@ impl App {
             }
         }
         let (x, y) = (m.column, m.row);
-        let ed = self.layout.editor;
-        let text_x = ed.x + self.layout.gutter;
         if matches!(m.kind, MouseEventKind::ScrollDown | MouseEventKind::ScrollUp) {
             return self.wheel(m.kind == MouseEventKind::ScrollDown, x, y);
         }
+        if self.side_border_mouse(m.kind, x, y) {
+            return;
+        }
+        if let MouseEventKind::Down(MouseButton::Left) = m.kind
+            && matches!(self.overlay, Overlay::None | Overlay::Find(_))
+        {
+            self.focus_pane_at(x, y);
+        }
+        let ed = self.layout.editor;
+        let text_x = ed.x + self.layout.gutter;
         if matches!(self.overlay, Overlay::Goto(_)) {
             // The popup is modal: a click on a hit opens it, everything else is ignored.
             if let (MouseEventKind::Down(MouseButton::Left), Some((rows, first))) = (m.kind, self.layout.goto_rows)
@@ -448,12 +456,19 @@ impl App {
             }
             return;
         }
-        if self.reading_wheel(down) {
-            return;
-        }
-        let i = self.active;
-        if let Some(dv) = self.docs.get_mut(i) {
-            dv.view.scroll(if down { 3 } else { -3 }, dv.doc.rope());
+        // The pane under the pointer scrolls; the focus stays.
+        let i = if self.layout.side.body.contains(pos) {
+            self.shown_in(true)
+        } else if self.layout.code.body.contains(pos) {
+            self.shown_in(false)
+        } else {
+            Some(self.active)
+        };
+        if let Some(dv) = i.and_then(|i| self.docs.get_mut(i)) {
+            match &mut dv.reading {
+                Some(r) => r.scroll(if down { 3 } else { -3 }),
+                None => dv.view.scroll(if down { 3 } else { -3 }, dv.doc.rope()),
+            }
         }
     }
 }

@@ -1,4 +1,5 @@
-//! Notes: a folder plus notes embedded in the program; the folder wins (Spec 7.5).
+//! Notes: `<project>/notes`, the program's or settings' folder and the notes embedded in the
+//! program; earlier sources win (Spec 7.5, 7.7).
 
 use crate::notes_pack::{safe_rel, unpack};
 use crate::tree::Entry;
@@ -17,7 +18,10 @@ pub struct Note {
 }
 
 pub struct Notes {
+    /// Home folder: notes beside the program or in the settings; F4 copies embedded notes here.
     pub dir: PathBuf,
+    /// `<project>/notes` when it exists and is not `dir`; wins over `dir`.
+    project: Option<PathBuf>,
     /// Compressed notes; unpacked on first use (Spec 7.5), not at program start.
     blob: &'static [u8],
     unpacked: std::cell::OnceCell<Vec<(String, Vec<u8>)>>,
@@ -31,12 +35,38 @@ fn safe_only(mut files: Vec<(String, Vec<u8>)>) -> Vec<(String, Vec<u8>)> {
 
 impl Notes {
     pub fn new(dir: PathBuf, embedded: Vec<(String, Vec<u8>)>) -> Notes {
-        Notes { dir, blob: &[], unpacked: std::cell::OnceCell::from(safe_only(embedded)) }
+        Notes { dir, project: None, blob: &[], unpacked: std::cell::OnceCell::from(safe_only(embedded)) }
     }
 
     /// Notes from a zstd-compressed pack (see `decode_embedded`), unpacked when first needed.
     pub fn lazy(dir: PathBuf, blob: &'static [u8]) -> Notes {
-        Notes { dir, blob, unpacked: std::cell::OnceCell::new() }
+        Notes { dir, project: None, blob, unpacked: std::cell::OnceCell::new() }
+    }
+
+    /// Adds `<project>/notes` in front of the home folder (skipped when missing or the same folder).
+    pub fn with_project(mut self, project: Option<PathBuf>) -> Notes {
+        let canon = |p: &Path| std::fs::canonicalize(p).ok();
+        self.project = project
+            .map(|p| p.join("notes"))
+            .filter(|p| p.is_dir())
+            .filter(|p| canon(p).is_none_or(|c| Some(c) != canon(&self.dir)));
+        self
+    }
+
+    /// Replaces the embedded notes (tests).
+    pub fn set_embedded(&mut self, embedded: Vec<(String, Vec<u8>)>) {
+        self.blob = &[];
+        self.unpacked = std::cell::OnceCell::from(safe_only(embedded));
+    }
+
+    /// Note folders, the winning one first.
+    pub fn dirs(&self) -> Vec<&Path> {
+        self.project.iter().map(PathBuf::as_path).chain([self.dir.as_path()]).collect()
+    }
+
+    /// The folder holding `rel` as a file.
+    fn source_of(&self, rel: &str) -> Option<&Path> {
+        self.dirs().into_iter().find(|d| d.join(rel).is_file())
     }
 
     fn embedded(&self) -> &[(String, Vec<u8>)] {
@@ -48,7 +78,7 @@ impl Notes {
         self.unpacked.get().is_some()
     }
 
-    fn folder_files(&self) -> Vec<String> {
+    fn folder_files(dir: &Path) -> Vec<String> {
         fn walk(dir: &Path, rel: &str, out: &mut Vec<String>) {
             let Ok(rd) = std::fs::read_dir(dir) else { return };
             for e in rd.flatten() {
@@ -65,7 +95,7 @@ impl Notes {
             }
         }
         let mut out = Vec::new();
-        walk(&self.dir, "", &mut out);
+        walk(dir, "", &mut out);
         out
     }
 
@@ -76,8 +106,10 @@ impl Notes {
         for (rel, _) in self.embedded().iter().filter(|(r, _)| !r.split('/').any(|c| c.starts_with('.'))) {
             all.insert(key(rel), Note { rel: rel.clone(), embedded: true });
         }
-        for rel in self.folder_files() {
-            all.insert(key(&rel), Note { rel, embedded: false });
+        for dir in self.dirs().into_iter().rev() {
+            for rel in Self::folder_files(dir) {
+                all.insert(key(&rel), Note { rel, embedded: false });
+            }
         }
         all.into_values().take(MAX_NOTES).collect()
     }
@@ -96,15 +128,15 @@ impl Notes {
     /// text belongs to embedded PDFs only.
     pub fn prepared_text(&self, rel: &str) -> Option<String> {
         let text_rel = format!(".text/{rel}.txt");
-        let pdf = self.path(rel);
         if !safe_rel(rel) {
             return None;
         }
-        if pdf.is_file() {
+        if let Some(dir) = self.source_of(rel) {
+            let (pdf, text) = (dir.join(rel), dir.join(&text_rel));
             let mtime = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-            let (pdf_time, text_time) = (mtime(&pdf)?, mtime(&self.path(&text_rel))?);
+            let (pdf_time, text_time) = (mtime(&pdf)?, mtime(&text)?);
             return (text_time >= pdf_time)
-                .then(|| std::fs::read(self.path(&text_rel)).ok())
+                .then(|| std::fs::read(&text).ok())
                 .flatten()
                 .and_then(|b| String::from_utf8(b).ok());
         }
@@ -112,12 +144,13 @@ impl Notes {
         String::from_utf8(data).ok()
     }
 
+    /// Where `rel` lives: the first folder that has it, else the home folder.
     pub fn path(&self, rel: &str) -> PathBuf {
-        self.dir.join(rel)
+        self.source_of(rel).unwrap_or(&self.dir).join(rel)
     }
 
     pub fn rel_of(&self, path: &Path) -> Option<String> {
-        let rel = path.strip_prefix(&self.dir).ok()?;
+        let rel = self.dirs().into_iter().find_map(|d| path.strip_prefix(d).ok())?;
         let parts: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
         let rel = parts.join("/");
         safe_rel(&rel).then_some(rel)
@@ -133,7 +166,8 @@ impl Notes {
     }
 
     pub fn folder_count(&self) -> usize {
-        self.folder_files().len()
+        let all: HashSet<String> = self.dirs().into_iter().flat_map(Self::folder_files).collect();
+        all.len()
     }
 }
 
@@ -229,6 +263,78 @@ mod tests {
         assert_eq!(n.path("sub/b.c"), d.join("sub/b.c"));
         let missing = Notes::new(d.join("gibt-es-nicht"), vec![]);
         assert!(missing.list().is_empty());
+    }
+
+    #[test]
+    fn project_notes_win_over_program_notes() {
+        let (home, proj) = (tmp("home"), tmp("proj"));
+        fs::create_dir_all(proj.join("notes")).unwrap();
+        fs::write(home.join("a.md"), "Programm").unwrap();
+        fs::write(home.join("b.md"), "nur Programm").unwrap();
+        fs::write(proj.join("notes/a.md"), "Projekt").unwrap();
+        let n =
+            Notes::new(home.clone(), vec![f("a.md", "eingebettet"), f("e.md", "E")]).with_project(Some(proj.clone()));
+        let list: Vec<(String, bool)> = n.list().into_iter().map(|n| (n.rel, n.embedded)).collect();
+        assert_eq!(list, [("a.md".into(), false), ("b.md".into(), false), ("e.md".into(), true)]);
+        assert_eq!(n.read("a.md").unwrap(), b"Projekt");
+        assert_eq!(n.read("b.md").unwrap(), b"nur Programm");
+        assert_eq!(n.path("a.md"), proj.join("notes/a.md"));
+        assert_eq!(n.path("b.md"), home.join("b.md"));
+        // Embedded notes are copied to the home folder on F4.
+        assert_eq!(n.path("e.md"), home.join("e.md"));
+        assert_eq!(n.folder_count(), 2);
+        assert_eq!(n.dirs(), [proj.join("notes").as_path(), home.as_path()]);
+    }
+
+    #[test]
+    fn same_folder_counts_once() {
+        let proj = tmp("same");
+        fs::create_dir_all(proj.join("notes")).unwrap();
+        fs::create_dir_all(proj.join("sub")).unwrap();
+        fs::write(proj.join("notes/a.md"), "x").unwrap();
+        let n = Notes::new(proj.join("notes"), vec![]).with_project(Some(proj.join("sub/..")));
+        assert_eq!(n.dirs().len(), 1);
+        assert_eq!(n.list().len(), 1);
+        let none = Notes::new(proj.join("notes"), vec![]).with_project(Some(tmp("ohne")));
+        assert_eq!(none.dirs().len(), 1, "a project without notes/ adds nothing");
+    }
+
+    #[test]
+    fn prepared_text_from_the_pdfs_own_folder() {
+        let (home, proj) = (tmp("pt-home"), tmp("pt-proj"));
+        fs::create_dir_all(proj.join("notes")).unwrap();
+        fs::create_dir_all(home.join(".text")).unwrap();
+        fs::write(proj.join("notes/s.pdf"), "%PDF").unwrap();
+        // Text for a PDF of the same name in another folder must not be used.
+        fs::write(home.join(".text/s.pdf.txt"), "fremd").unwrap();
+        let n = Notes::new(home.clone(), vec![]).with_project(Some(proj.clone()));
+        assert_eq!(n.prepared_text("s.pdf"), None);
+        fs::create_dir_all(proj.join("notes/.text")).unwrap();
+        fs::write(proj.join("notes/.text/s.pdf.txt"), "eigen").unwrap();
+        assert_eq!(n.prepared_text("s.pdf").as_deref(), Some("eigen"));
+    }
+
+    #[test]
+    fn rel_of_any_folder() {
+        let (home, proj) = (tmp("rel-home"), tmp("rel-proj"));
+        fs::create_dir_all(proj.join("notes/sub")).unwrap();
+        let n = Notes::new(home.clone(), vec![]).with_project(Some(proj.clone()));
+        assert_eq!(n.rel_of(&proj.join("notes/sub/x.c")).as_deref(), Some("sub/x.c"));
+        assert_eq!(n.rel_of(&home.join("y.md")).as_deref(), Some("y.md"));
+        assert_eq!(n.rel_of(&proj.join("main.c")), None);
+    }
+
+    #[test]
+    fn hidden_folders_stay_hidden_in_all_sources() {
+        let (home, proj) = (tmp("hid-home"), tmp("hid-proj"));
+        fs::create_dir_all(proj.join("notes/.text")).unwrap();
+        fs::create_dir_all(home.join(".git")).unwrap();
+        fs::write(proj.join("notes/.text/a.txt"), "x").unwrap();
+        fs::write(home.join(".git/b"), "x").unwrap();
+        fs::write(proj.join("notes/ok.md"), "x").unwrap();
+        let n = Notes::new(home, vec![f(".text/c.pdf.txt", "x")]).with_project(Some(proj));
+        let list: Vec<String> = n.list().into_iter().map(|n| n.rel).collect();
+        assert_eq!(list, ["ok.md"]);
     }
 
     #[test]

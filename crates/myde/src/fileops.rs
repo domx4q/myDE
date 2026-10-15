@@ -217,13 +217,19 @@ impl App {
 
     /// Closes the (already saved) tabs at or below `p` without asking.
     fn close_docs_under(&mut self, p: &Path) {
-        let active = self.docs.get(self.active).map(|d| d.doc.path.clone());
+        let active = self.docs.get(self.active).map(|d| (d.doc.path.clone(), d.side));
         self.docs.retain(|d| !d.doc.path.starts_with(p));
         self.mru.retain(|m| !m.starts_with(p));
+        let side = active.as_ref().is_some_and(|a| a.1);
+        // Like closing a tab: the same area keeps the focus while it has tabs (Spec 7.7).
         self.active = active
-            .and_then(|a| self.docs.iter().position(|d| d.doc.path == a))
-            .or_else(|| self.mru.first().and_then(|m| self.docs.iter().position(|d| d.doc.path == *m)))
+            .and_then(|a| self.docs.iter().position(|d| d.doc.path == a.0))
+            .or_else(|| self.shown_in(side))
+            .or_else(|| self.shown_in(!side))
             .unwrap_or(0);
+        if self.docs.get(self.active).is_some_and(|d| d.side) {
+            self.side.hidden = false;
+        }
         self.completion = None;
         self.signature = None;
     }

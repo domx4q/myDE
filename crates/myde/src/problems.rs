@@ -47,6 +47,10 @@ impl App {
             self.notes.focused = false;
             return true;
         }
+        if self.side_focused() {
+            self.hide_side();
+            return true;
+        }
         if self.run.open {
             self.run.open = false;
             self.run.focused = false;
