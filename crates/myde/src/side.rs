@@ -189,4 +189,19 @@ impl App {
         self.layout.gutter = gutter;
         self.layout.tab_hits = hits;
     }
+
+    /// `EditorToggleUseSoftWraps` (Alt+Z): soft wrap of the active tab on or off (Spec 7.9).
+    pub fn toggle_soft_wrap(&mut self) {
+        let Some(dv) = self.docs.get_mut(self.active) else { return };
+        dv.view.wrap = !dv.view.wrap;
+        dv.view.top_sub = 0;
+        dv.view.left = 0;
+        dv.view.follow = true;
+        let msg = match (dv.reading.is_some(), dv.view.wrap) {
+            (true, _) => "Leseansicht bricht immer um – gilt nach F4",
+            (false, true) => "Zeilenumbruch an",
+            (false, false) => "Zeilenumbruch aus",
+        };
+        self.set_status(msg);
+    }
 }
