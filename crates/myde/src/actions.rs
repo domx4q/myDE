@@ -166,6 +166,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "ActivateProjectToolWindow",
     "ActivateBookmarksToolWindow",
     "ActivateFindToolWindow",
+    "EditorToggleUseSoftWraps",
     "ResizeToolWindowLeft",
     "ResizeToolWindowRight",
     "EditSource",
@@ -198,6 +199,28 @@ pub fn type_char(app: &mut App, c: char) {
     }
     edit_op(app, |d, st| Some(edit::type_char(d, st, c)));
     app.after_typed(c);
+}
+
+/// ↑/↓ with soft wrap: one screen row, keeping the column within the row (Spec 7.9).
+fn wrapped_vertical(
+    d: &Document,
+    view: &myde_tui::view::ViewState,
+    tab: usize,
+    extend: bool,
+    delta: isize,
+) -> Selections {
+    let rope = d.rope();
+    d.sels().map(|s| {
+        let x = s.goal.unwrap_or_else(|| view.x_of(rope, s.head, tab));
+        let head = view.row_step(rope, s.head, delta, x, tab);
+        let mut n = if extend {
+            myde_core::selection::Selection { anchor: s.anchor, head, goal: None }
+        } else {
+            myde_core::selection::Selection::caret(head)
+        };
+        n.goal = Some(x);
+        n
+    })
 }
 
 fn sels(app: &mut App, f: impl FnOnce(&Document, &Settings) -> Option<Selections>) -> bool {
@@ -431,6 +454,11 @@ pub fn dispatch(app: &mut App, id: &str) -> bool {
     match base {
         "EditorLeft" => sels(app, |d, _| Some(mv::left(d, extend))),
         "EditorRight" => sels(app, |d, _| Some(mv::right(d, extend))),
+        "EditorUp" | "EditorDown" if app.active_doc().is_some_and(|d| d.view.wrap) => {
+            let delta = if base == "EditorUp" { -1 } else { 1 };
+            let view = app.active_doc().map(|d| d.view.clone()).unwrap_or_default();
+            sels(app, |d, st| Some(wrapped_vertical(d, &view, st.tab_width, extend, delta)))
+        }
         "EditorUp" => sels(app, |d, st| Some(mv::vertical(d, st, extend, -1))),
         "EditorDown" => sels(app, |d, st| Some(mv::vertical(d, st, extend, 1))),
         "EditorPreviousWord" => sels(app, |d, _| Some(mv::word_left(d, extend))),
@@ -636,6 +664,10 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         }
         "ActivateFindToolWindow" => {
             app.toggle_side();
+            true
+        }
+        "EditorToggleUseSoftWraps" => {
+            app.toggle_soft_wrap();
             true
         }
         "ResizeToolWindowLeft" => app.resize_side(2),

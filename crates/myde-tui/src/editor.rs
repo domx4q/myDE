@@ -1,7 +1,7 @@
 //! Renders a document: gutter, highlighted text, selections, carets, search matches.
 
 use crate::theme::Theme;
-use crate::view::ViewState;
+use crate::view::{ViewState, wrap_starts};
 use myde_core::lexer::{Highlighter, Sem, Tok};
 use myde_core::text::{char_cols, last_line, line_end, line_start, visual_col};
 use myde_core::{Document, Rope, Settings};
@@ -54,6 +54,12 @@ pub fn render_editor(
     let text_w = (area.width - gw) as usize;
     view.height = area.height as usize;
     view.width = text_w.max(1);
+    view.tab = st.tab_width;
+    if view.wrap {
+        view.left = 0;
+        let top = view.top.min(last_line(rope));
+        view.top_sub = view.top_sub.min(wrap_starts(rope, top, view.width, st.tab_width).len() - 1);
+    }
     let primary = doc.sels().primary();
     if view.follow {
         view.ensure_visible(rope, primary.head, st.tab_width);
@@ -68,14 +74,32 @@ pub fn render_editor(
         let i = deco.sem.partition_point(|s| s.1 <= pos);
         deco.sem.get(i).filter(|s| s.0 <= pos).map(|s| s.2)
     };
-    for row in 0..area.height as usize {
-        let line = view.top + row;
-        if line > last_line(rope) {
-            break;
+    // Screen rows: (line, first char, end char, first column shown, last row of the line).
+    let mut rows = Vec::with_capacity(area.height as usize);
+    let (mut line, mut sub) = (view.top, if view.wrap { view.top_sub } else { 0 });
+    while rows.len() < area.height as usize && line <= last_line(rope) {
+        let (ls, le) = (line_start(rope, line), line_end(rope, line));
+        if !view.wrap {
+            rows.push((line, sub, ls, le, view.left, true));
+            line += 1;
+            continue;
         }
+        let starts = wrap_starts(rope, line, view.width, st.tab_width);
+        let from = ls + starts[sub];
+        let last = sub + 1 >= starts.len();
+        let to = if last { le } else { ls + starts[sub + 1] };
+        rows.push((line, sub, from, to, visual_col(rope, from, st.tab_width), last));
+        if last {
+            (line, sub) = (line + 1, 0);
+        } else {
+            sub += 1;
+        }
+    }
+    for (row, &(line, sub, from, to, base, last)) in rows.iter().enumerate() {
         let y = area.y + row as u16;
         let gutter = Style::default().fg(theme.gutter_fg).bg(theme.gutter_bg);
-        buf.set_stringn(area.x, y, format!("{:>w$} ", line + 1, w = digits + 1), gw as usize, gutter);
+        let number = if sub == 0 { (line + 1).to_string() } else { String::new() };
+        buf.set_stringn(area.x, y, format!("{number:>w$} ", w = digits + 1), gw as usize, gutter);
         let (ls, le) = (line_start(rope, line), line_end(rope, line));
         let line_bg = if line == caret_line && primary.is_empty() { theme.current_line } else { theme.bg };
         if text_w > 0 {
@@ -89,10 +113,13 @@ pub fn render_editor(
             .filter(|(a, b, _)| *a <= le && *b > ls)
             .collect();
         let diag_color = |pos: usize| line_diags.iter().find(|(a, b, _)| pos >= *a && pos < *b).map(|d| d.2);
+        // A caret on a row start belongs to that row; the line end to the last row.
+        let on_row = |p: usize| p >= from && (p < to || (last && p == le));
         let spans = hl.line_spans(rope, line);
         let mut span_i = 0;
-        let mut col = 0usize;
-        for (i, c) in rope.slice(ls..le).chars().enumerate() {
+        let mut col = visual_col(rope, from, st.tab_width);
+        for (i, c) in rope.slice(from..to).chars().enumerate() {
+            let i = i + (from - ls);
             let w = char_cols(c, col, st.tab_width);
             while span_i < spans.len() && spans[span_i].end <= i {
                 span_i += 1;
@@ -111,8 +138,8 @@ pub fn render_editor(
             if let Some(c) = diag_color(ls + i) {
                 style = style.add_modifier(Modifier::UNDERLINED).underline_color(c);
             }
-            if col >= view.left && col + w <= view.left + text_w {
-                let x = x0 + (col - view.left) as u16;
+            if col >= base && col + w <= base + text_w {
+                let x = x0 + (col - base) as u16;
                 if c == '\t' {
                     buf.set_stringn(x, y, " ".repeat(w), w, style);
                 } else {
@@ -121,40 +148,42 @@ pub fn render_editor(
                 }
             }
             col += w;
-            if col >= view.left + text_w {
+            if col >= base + text_w {
                 break;
             }
         }
         // A diagnostic at the line end (e.g. a missing semicolon) marks the cell after the text.
         if let Some(c) = diag_color(le)
-            && col >= view.left
-            && col < view.left + text_w
+            && last
+            && col >= base
+            && col < base + text_w
         {
-            let cell = &mut buf[(x0 + (col - view.left) as u16, y)];
+            let cell = &mut buf[(x0 + (col - base) as u16, y)];
             cell.set_style(Style::default().add_modifier(Modifier::UNDERLINED).underline_color(c));
             cell.set_symbol(" ");
         }
         // A selected line break is shown as one highlighted cell.
-        if le < rope.len_chars()
+        if last
+            && le < rope.len_chars()
             && doc.sels().ranges().iter().any(|s| le >= s.from() && le < s.to())
-            && col >= view.left
-            && col < view.left + text_w
+            && col >= base
+            && col < base + text_w
         {
-            buf[(x0 + (col - view.left) as u16, y)].set_bg(theme.selection);
+            buf[(x0 + (col - base) as u16, y)].set_bg(theme.selection);
         }
         for s in doc.sels().ranges() {
-            if *s == primary || s.head < ls || s.head > le {
+            if *s == primary || !on_row(s.head) {
                 continue;
             }
             let vc = visual_col(rope, s.head, st.tab_width);
-            if vc >= view.left && vc < view.left + text_w {
-                buf[(x0 + (vc - view.left) as u16, y)].set_bg(theme.secondary_caret).set_fg(theme.bg);
+            if vc >= base && vc < base + text_w {
+                buf[(x0 + (vc - base) as u16, y)].set_bg(theme.secondary_caret).set_fg(theme.bg);
             }
         }
-        if line == caret_line {
+        if line == caret_line && on_row(primary.head) {
             let vc = visual_col(rope, primary.head, st.tab_width);
-            if vc >= view.left && vc < view.left + text_w {
-                cursor = Some((x0 + (vc - view.left) as u16, y));
+            if vc >= base && vc < base + text_w {
+                cursor = Some((x0 + (vc - base) as u16, y));
             }
         }
     }
@@ -191,6 +220,27 @@ mod tests {
         let (buf, cur, _) = draw("|ab\ncd", 12, 3);
         assert_eq!(buffer_lines(&buf), vec![" 1 ab       ", " 2 cd       ", "            "]);
         assert_eq!(cur, Some((3, 0)));
+    }
+
+    fn draw_wrapped(src: &str, w: u16, h: u16, wrap: bool) -> (Vec<String>, Option<(u16, u16)>) {
+        let d = doc(src);
+        let mut buf = Buffer::empty(Rect::new(0, 0, w, h));
+        let mut view = ViewState { wrap, ..Default::default() };
+        let mut hl = Highlighter::new(d.lang);
+        let deco = Deco { matches: &[], current: None, brace: None, diags: &[], sem: &[] };
+        let st = Settings::default();
+        let area = buf.area;
+        let cur = render_editor(&mut buf, area, &d, &mut view, &mut hl, &deco, &Theme::darcula(), &st);
+        (buffer_lines(&buf), cur)
+    }
+
+    #[test]
+    fn soft_wrap_continues_long_lines_below() {
+        let (lines, cur) = draw_wrapped("aaa bbb c|cc\nz", 11, 4, true);
+        assert_eq!(lines, [" 1 aaa bbb ", "   ccc     ", " 2 z       ", "           "]);
+        assert_eq!(cur, Some((4, 1)), "caret in the continuation row");
+        let (lines, _) = draw_wrapped("aaa bbb c|cc\nz", 11, 4, false);
+        assert!(lines[1].starts_with(" 2 "), "without wrap: one row per line: {lines:?}");
     }
 
     #[test]

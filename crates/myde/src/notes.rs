@@ -369,6 +369,7 @@ impl App {
                 let mut dv = DocView::new(Document::from_loaded(path, l));
                 dv.note = Some(NoteLock::Editable);
                 dv.side = self.docs[i].side;
+                dv.view.wrap = self.docs[i].view.wrap;
                 self.docs[i] = dv;
                 true
             }
