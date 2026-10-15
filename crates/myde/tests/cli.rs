@@ -71,8 +71,11 @@ fn config_beside_the_program_is_used() {
     fs::create_dir_all(d.join("config")).unwrap();
     fs::copy(EXE, d.join("myde")).unwrap();
     // An empty action entry removes the shortcut, so ShowSettings is no longer listed.
-    fs::write(d.join("config/keymap.xml"), r#"<keymap name="k" parent="$default"><action id="ShowSettings"/></keymap>"#)
-        .unwrap();
+    fs::write(
+        d.join("config/keymap.xml"),
+        r#"<keymap name="k" parent="$default"><action id="ShowSettings"/></keymap>"#,
+    )
+    .unwrap();
     // A thread forking while the copy's write handle is open makes exec fail with ETXTBSY: retry.
     let out = (0..100)
         .find_map(|_| match Command::new(d.join("myde")).arg("--list-unbound").env_remove("MYDE_CONFIG_DIR").output() {

@@ -8,7 +8,7 @@ Ein Programm (~3 MB), keine eigenen Abhängigkeiten; Completion, Fehleranzeige u
 Der Rechner in der Klausur ist offline – was fehlt, lässt sich dort nicht nachinstallieren.
 Diese Pakete vorher installieren lassen:
 
-    sudo apt install gcc make cmake clangd clang-format man-db manpages-dev kitty poppler-utils xdg-utils
+    sudo apt install gcc gdb make cmake clangd clang-format man-db manpages-dev kitty poppler-utils xdg-utils
 
 | Paket | bringt | ohne es |
 |---|---|---|
@@ -126,12 +126,29 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
 | Ctrl+F5 | Erneut starten |
 | Ctrl+F2 | Stoppen |
 | Alt+4 | Run-Fenster |
+| Shift+F9 | Debuggen (gdb ≥ 14) |
+| Ctrl+F8 / Klick in den Rand | Haltepunkt setzen / entfernen |
+| F8 / F7 / Shift+F8 | Schritt / hinein / heraus |
+| F9 | weiter bis zum nächsten Haltepunkt |
+| Alt+F9 | weiter bis zum Caret |
+| Alt+F8 | Ausdruck auswerten |
+| Alt+5 | Debug-Fenster |
 | Alt+F12 | Terminal |
 | Ctrl+D / Ctrl+Y | Zeile duplizieren / löschen |
 | Ctrl+/ | Kommentar umschalten |
 | Ctrl+W | Auswahl erweitern |
 | Ctrl+G | Gehe zu Zeile |
 | Alt+Z | Zeilenumbruch (Soft-Wrap) im aktiven Tab an/aus |
+
+## Debugger (C und C++)
+
+`Ctrl+F8` (oder ein Klick in den linken Rand) setzt einen Haltepunkt (rotes `●`). `Shift+F9` baut ohne
+Optimierung (`-O0 -g`) und startet das Programm unter gdb. Ein- und Ausgabe des Programms laufen im
+Debug-Fenster („Konsole“) – dort auch `scanf`-Eingaben tippen. Hält das Programm an, springt der Editor
+zur Zeile (blau, `▶`); das Debug-Fenster zeigt Aufrufstapel und Variablen (`→`/Enter klappt structs und
+Arrays auf, `←` zu). `Tab` wechselt zwischen Aufrufen, Variablen und Konsole.
+
+Braucht gdb ab Version 14 (Debian 13: 16; Debian 12 hat nur 13 – dann meldet `myde --check` das).
 
 ## Für den eigenen Rechner
 
