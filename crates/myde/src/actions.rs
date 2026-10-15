@@ -195,6 +195,15 @@ pub const IMPLEMENTED: &[&str] = &[
     "ActivateDebugToolWindow",
     "NextOccurence",
     "PreviousOccurence",
+    "CheckinProject",
+    "ActivateCommitToolWindow",
+    "Vcs.Push",
+    "Vcs.ShowDiff",
+    "Annotate",
+    "Vcs.RollbackChangedLines",
+    "VcsShowNextChangeMarker",
+    "VcsShowPrevChangeMarker",
+    "Vcs.QuickListPopupAction",
 ];
 
 pub fn type_char(app: &mut App, c: char) {
@@ -821,6 +830,41 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         #[cfg(feature = "run")]
         "NextOccurence" | "PreviousOccurence" => {
             app.next_place(id == "NextOccurence");
+            true
+        }
+        #[cfg(feature = "git")]
+        "CheckinProject" | "ActivateCommitToolWindow" => {
+            app.open_commit();
+            true
+        }
+        #[cfg(feature = "git")]
+        "Vcs.Push" => {
+            app.push();
+            true
+        }
+        #[cfg(feature = "git")]
+        "Vcs.ShowDiff" => {
+            app.show_diff();
+            true
+        }
+        #[cfg(feature = "git")]
+        "Annotate" => {
+            app.toggle_annotate();
+            true
+        }
+        #[cfg(feature = "git")]
+        "Vcs.RollbackChangedLines" => {
+            app.rollback_lines();
+            true
+        }
+        #[cfg(feature = "git")]
+        "VcsShowNextChangeMarker" | "VcsShowPrevChangeMarker" => {
+            app.goto_change(id == "VcsShowNextChangeMarker");
+            true
+        }
+        #[cfg(feature = "git")]
+        "Vcs.QuickListPopupAction" => {
+            app.vcs_menu();
             true
         }
         _ => false,

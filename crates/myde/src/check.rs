@@ -722,6 +722,9 @@ fn tool_items(cfg: &Config, dir: &Path) -> Vec<Item> {
     if on(Feature::Debugger) {
         items.push(gdb(dir));
     }
+    if on(Feature::Git) {
+        items.push(version("git", "git", "Git-Funktionen (Ctrl+K, Änderungen am Rand) fehlen (apt: git)", dir));
+    }
     items.push(version("kitty", "kitty", "myDE läuft im vorhandenen Terminal; manche Tasten fehlen (apt: kitty)", dir));
     #[cfg(feature = "media")]
     if on(Feature::Media) {

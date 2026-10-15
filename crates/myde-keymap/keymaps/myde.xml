@@ -22,6 +22,12 @@
   <action id="EditorToggleUseSoftWraps">
     <keyboard-shortcut first-keystroke="alt Z" />
   </action>
+  <action id="CheckinProject">
+    <keyboard-shortcut first-keystroke="control K" />
+  </action>
+  <action id="Vcs.Push">
+    <keyboard-shortcut first-keystroke="control shift K" />
+  </action>
   <action id="NewFile">
     <keyboard-shortcut first-keystroke="control N" />
   </action>

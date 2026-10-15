@@ -4,7 +4,7 @@ use crate::shapes::{self, Shape};
 use crate::theme::Theme;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 
 pub struct TreeRow<'a> {
     pub depth: usize,
@@ -12,6 +12,8 @@ pub struct TreeRow<'a> {
     pub dir: bool,
     pub expanded: bool,
     pub dimmed: bool,
+    /// Name color (Git state).
+    pub color: Option<Color>,
 }
 
 pub struct TreeView<'a> {
@@ -80,6 +82,8 @@ pub fn render_tree(buf: &mut Buffer, area: Rect, v: &TreeView, theme: &Theme) ->
         let mut s = style.bg(bg);
         if r.dimmed {
             s = s.fg(theme.gutter_fg);
+        } else if let Some(c) = r.color {
+            s = s.fg(c);
         }
         if v.active == Some(i) {
             s = s.add_modifier(Modifier::BOLD);
@@ -106,10 +110,10 @@ mod tests {
 
     fn rows() -> Vec<TreeRow<'static>> {
         vec![
-            TreeRow { depth: 0, name: "proj", dir: true, expanded: true, dimmed: false },
-            TreeRow { depth: 1, name: "build", dir: true, expanded: false, dimmed: true },
-            TreeRow { depth: 1, name: "src", dir: true, expanded: true, dimmed: false },
-            TreeRow { depth: 2, name: "main.c", dir: false, expanded: false, dimmed: false },
+            TreeRow { depth: 0, name: "proj", dir: true, expanded: true, dimmed: false, color: None },
+            TreeRow { depth: 1, name: "build", dir: true, expanded: false, dimmed: true, color: None },
+            TreeRow { depth: 1, name: "src", dir: true, expanded: true, dimmed: false, color: None },
+            TreeRow { depth: 2, name: "main.c", dir: false, expanded: false, dimmed: false, color: Some(Color::Blue) },
         ]
     }
 
@@ -138,6 +142,7 @@ mod tests {
         assert_eq!(first, 0);
         assert_eq!(buf[(8, 4)].bg, Theme::darcula().selection);
         assert_eq!(buf[(6, 2)].fg, Theme::darcula().gutter_fg, "dimmed");
+        assert_eq!(buf[(8, 4)].fg, Color::Blue, "Git color");
         assert_eq!(tree_marker_x(area, 1), 3);
     }
 
@@ -190,8 +195,14 @@ mod tests {
     fn control_characters_in_names_never_reach_the_terminal() {
         let area = Rect::new(0, 0, 30, 3);
         let mut buf = Buffer::empty(area);
-        let r =
-            vec![TreeRow { depth: 0, name: "a\x1b]0;x\x07b\u{9b}c.md", dir: false, expanded: false, dimmed: false }];
+        let r = vec![TreeRow {
+            depth: 0,
+            name: "a\x1b]0;x\x07b\u{9b}c.md",
+            dir: false,
+            expanded: false,
+            dimmed: false,
+            color: None,
+        }];
         let v = TreeView {
             title: "Notizen\x1b[2J",
             border_left: true,

@@ -4,11 +4,13 @@ use crate::shapes::{self, Shape};
 use crate::theme::Theme;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 
 pub struct TabInfo {
     pub title: String,
     pub dirty: bool,
+    /// Name color (Git state of the file).
+    pub color: Option<Color>,
 }
 
 /// Returns hit ranges `(x_start, x_end, tab_index)` for mouse clicks.
@@ -29,11 +31,14 @@ pub fn render_tabs(
         if w == 0 {
             break;
         }
-        let style = if i == active {
+        let mut style = if i == active {
             Style::default().bg(theme.tab_active_bg).fg(theme.fg).add_modifier(Modifier::BOLD)
         } else {
             base
         };
+        if let Some(c) = t.color {
+            style = style.fg(c);
+        }
         buf.set_stringn(x, area.y, &label, w as usize, style);
         let tab = Rect::new(x, area.y, w, 1);
         let sep = x + w < area.right();
@@ -56,12 +61,17 @@ pub struct StatusInfo<'a> {
     pub line_ending: &'a str,
     pub read_only: bool,
     pub lsp: Option<&'a str>,
+    /// Git branch of the project.
+    pub branch: Option<&'a str>,
 }
 
 pub fn render_status(buf: &mut Buffer, area: Rect, info: &StatusInfo, theme: &Theme) {
     let base = Style::default().bg(theme.status_bg).fg(theme.status_fg);
     buf.set_style(area, base);
-    let lsp = info.lsp.map(|l| format!("{l}  ")).unwrap_or_default();
+    let mut lsp = info.lsp.map(|l| format!("{l}  ")).unwrap_or_default();
+    if let Some(b) = info.branch {
+        lsp = format!("Git: {b}  {lsp}");
+    }
     let right = match info.position {
         Some((l, c)) => format!(
             "{lsp}{l}:{c}  {}  UTF-8{} ",
@@ -89,7 +99,10 @@ mod tests {
     fn tabs_and_hits() {
         let area = Rect::new(0, 0, 30, 1);
         let mut buf = Buffer::empty(Rect::new(0, 0, 30, 1));
-        let tabs = [TabInfo { title: "a.c".into(), dirty: false }, TabInfo { title: "b.c".into(), dirty: true }];
+        let tabs = [
+            TabInfo { title: "a.c".into(), dirty: false, color: None },
+            TabInfo { title: "b.c".into(), dirty: true, color: None },
+        ];
         let hits = render_tabs(&mut buf, area, &tabs, 0, &Theme::darcula());
         assert!(buffer_lines(&buf)[0].starts_with(" a.c │ *b.c "));
         assert_eq!(hits, vec![(0, 5, 0), (6, 12, 1)]);
@@ -106,6 +119,7 @@ mod tests {
             line_ending: "LF",
             read_only: false,
             lsp: None,
+            branch: None,
         };
         render_status(&mut buf, area, &info, &Theme::darcula());
         let line = &buffer_lines(&buf)[0];
@@ -124,8 +138,23 @@ mod tests {
             line_ending: "LF",
             read_only: false,
             lsp: Some("clangd"),
+            branch: Some("main"),
         };
         render_status(&mut buf, area, &info, &Theme::darcula());
-        assert!(buffer_lines(&buf)[0].contains("clangd  1:1  LF"));
+        assert!(buffer_lines(&buf)[0].contains("Git: main  clangd  1:1  LF"));
+    }
+
+    #[test]
+    fn a_tab_name_takes_its_git_color() {
+        let t = Theme::darcula();
+        let area = Rect::new(0, 0, 30, 1);
+        let mut buf = Buffer::empty(area);
+        let tabs = [
+            TabInfo { title: "a.c".into(), dirty: false, color: Some(t.vcs_modified) },
+            TabInfo { title: "b.c".into(), dirty: false, color: None },
+        ];
+        render_tabs(&mut buf, area, &tabs, 0, &t);
+        assert_eq!(buf[(1, 0)].fg, t.vcs_modified, "active tab");
+        assert_eq!(buf[(7, 0)].fg, t.tab_fg);
     }
 }

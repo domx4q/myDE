@@ -164,6 +164,22 @@ pub fn kind_char(k: SymKind) -> char {
 
 /// `ReformatCode` → `Reformat Code`; `.` and `_` become spaces.
 pub fn action_name(id: &str) -> String {
+    // JetBrains shows these under other names.
+    let known = match id {
+        "CheckinProject" => Some("Commit"),
+        "ActivateCommitToolWindow" => Some("Commit Tool Window"),
+        "Vcs.Push" => Some("Push"),
+        "Vcs.ShowDiff" => Some("Show Diff (Git)"),
+        "Annotate" => Some("Annotate with Git Blame"),
+        "Vcs.RollbackChangedLines" => Some("Rollback Lines"),
+        "VcsShowNextChangeMarker" => Some("Next Change"),
+        "VcsShowPrevChangeMarker" => Some("Previous Change"),
+        "Vcs.QuickListPopupAction" => Some("VCS Operations Popup"),
+        _ => None,
+    };
+    if let Some(n) = known {
+        return n.to_string();
+    }
     let chars: Vec<char> = id.chars().collect();
     let mut out = String::new();
     for (i, &c) in chars.iter().enumerate() {

@@ -64,6 +64,12 @@ pub enum Overlay {
     /// Alt+F8 in a debug session: the expression to evaluate.
     #[cfg(feature = "debugger")]
     Evaluate(TextField),
+    /// Commit dialog (Ctrl+K).
+    #[cfg(feature = "git")]
+    Commit(Box<crate::git::CommitState>),
+    /// A diff in full screen.
+    #[cfg(feature = "git")]
+    Diff(crate::git::DiffState),
 }
 
 pub enum PickKind {
@@ -76,6 +82,9 @@ pub enum PickKind {
     /// Programs after a make/CMake build.
     #[cfg(feature = "run")]
     Program(Vec<PathBuf>),
+    /// The Git menu (Alt+`): action IDs.
+    #[cfg(feature = "git")]
+    Vcs(Vec<&'static str>),
 }
 
 pub struct PickState {
