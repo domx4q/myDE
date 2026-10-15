@@ -349,6 +349,8 @@ const ID_SHIFT: u32 = 48;
 pub struct Lsp {
     /// Language id → command (empty: switched off).
     cmds: Vec<(&'static str, Vec<String>)>,
+    /// Languages whose default server may run project code and was not switched on.
+    gated: Vec<&'static str>,
     servers: Vec<Server>,
     root: PathBuf,
     waker: Arc<OnceLock<Waker>>,
@@ -360,8 +362,8 @@ pub struct Lsp {
 
 impl Lsp {
     /// `cmds`: the command for each language id that has a server.
-    pub fn new(cmds: Vec<(&'static str, Vec<String>)>, root: PathBuf) -> Self {
-        Self { cmds, servers: Vec::new(), root, waker: Arc::new(OnceLock::new()), current: 0, next_poll: 0 }
+    pub fn new(cmds: Vec<(&'static str, Vec<String>)>, gated: Vec<&'static str>, root: PathBuf) -> Self {
+        Self { cmds, gated, servers: Vec::new(), root, waker: Arc::new(OnceLock::new()), current: 0, next_poll: 0 }
     }
 
     /// Called from server threads after each message so the event loop wakes up.
@@ -421,7 +423,15 @@ impl Lsp {
         if !lsp_doc(dv) {
             return None;
         }
-        let cmd = self.cmd_of(dv.doc.lang.id)?;
+        let lang = dv.doc.lang;
+        if self.gated.contains(&lang.id) {
+            let name = lang.server.first().copied().unwrap_or("");
+            return Some(format!(
+                "{name} aus (kann Projektcode ausführen) – einschalten: config.toml [lsp.{}] command = [\"{name}\"…]",
+                lang.id
+            ));
+        }
+        let cmd = self.cmd_of(lang.id)?;
         self.servers.iter().find(|s| s.cmd == *cmd)?.label()
     }
 

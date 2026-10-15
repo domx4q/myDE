@@ -84,6 +84,9 @@ pub struct LangDef {
     pub indent_after_colon: bool,
     /// Default language server command (`[lsp.<id>] command` replaces it; C: `[lsp] command`).
     pub server: &'static [&'static str],
+    /// The default server may run code of the opened project (build scripts, `node_modules`,
+    /// Gradle): it starts only once `[lsp.<id>]` names it.
+    pub server_runs_code: bool,
     /// Default formatter: reads the text on stdin, writes it formatted to stdout; `{file}` is
     /// replaced by the file path (`[format.<id>] command` replaces it; C: clang-format).
     pub formatter: &'static [&'static str],
@@ -131,6 +134,7 @@ static PLAIN_DEF: LangDef = LangDef {
     rules: C_RULES,
     indent_after_colon: false,
     server: &[],
+    server_runs_code: false,
     formatter: &[],
 };
 
@@ -226,6 +230,7 @@ static C_DEF: LangDef = LangDef {
     rules: C_RULES,
     indent_after_colon: false,
     server: &["clangd"],
+    server_runs_code: false,
     formatter: &[],
 };
 
@@ -319,6 +324,7 @@ static CPP_DEF: LangDef = LangDef {
     rules: C_RULES,
     indent_after_colon: false,
     server: &["clangd"],
+    server_runs_code: false,
     formatter: &[],
 };
 
@@ -356,6 +362,7 @@ static RUST_DEF: LangDef = LangDef {
     },
     indent_after_colon: false,
     server: &["rust-analyzer"],
+    server_runs_code: true,
     formatter: &["rustfmt", "--emit", "stdout", "--edition", "2021"],
 };
 
@@ -381,6 +388,7 @@ static PYTHON_DEF: LangDef = LangDef {
     rules: Rules { preproc: false, triple_quotes: true, at_annotations: true, ..C_RULES },
     indent_after_colon: true,
     server: &["pylsp"],
+    server_runs_code: false,
     formatter: &["black", "-q", "-"],
 };
 
@@ -406,6 +414,7 @@ static SHELL_DEF: LangDef = LangDef {
     rules: Rules { preproc: false, multiline_double: true, comment_after_space: true, dollar_vars: true, ..C_RULES },
     indent_after_colon: false,
     server: &["bash-language-server", "start"],
+    server_runs_code: false,
     formatter: &["shfmt"],
 };
 
@@ -479,6 +488,7 @@ static GO_DEF: LangDef = LangDef {
     rules: Rules { preproc: false, backtick: true, ..C_RULES },
     indent_after_colon: false,
     server: &["gopls"],
+    server_runs_code: true,
     formatter: &["gofmt"],
 };
 
@@ -549,6 +559,7 @@ static JS_DEF: LangDef = LangDef {
     rules: Rules { preproc: false, backtick: true, ..C_RULES },
     indent_after_colon: false,
     server: &["typescript-language-server", "--stdio"],
+    server_runs_code: true,
     formatter: &["prettier", "--stdin-filepath", "{file}"],
 };
 
@@ -645,6 +656,7 @@ const JS_DEF_BASE: LangDef = LangDef {
     rules: C_RULES,
     indent_after_colon: false,
     server: &["typescript-language-server", "--stdio"],
+    server_runs_code: true,
     formatter: &["prettier", "--stdin-filepath", "{file}"],
 };
 
@@ -716,6 +728,7 @@ static JAVA_DEF: LangDef = LangDef {
     rules: Rules { preproc: false, at_annotations: true, ..C_RULES },
     indent_after_colon: false,
     server: &["jdtls"],
+    server_runs_code: true,
     formatter: &[],
 };
 
@@ -737,6 +750,7 @@ static MARKDOWN_DEF: LangDef = LangDef {
     rules: C_RULES,
     indent_after_colon: false,
     server: &[],
+    server_runs_code: false,
     formatter: &["prettier", "--stdin-filepath", "{file}"],
 };
 
@@ -758,6 +772,7 @@ static TOML_DEF: LangDef = LangDef {
     rules: Rules { preproc: false, triple_quotes: true, ..C_RULES },
     indent_after_colon: false,
     server: &[],
+    server_runs_code: false,
     formatter: &[],
 };
 
@@ -779,6 +794,7 @@ static JSON_DEF: LangDef = LangDef {
     rules: Rules { preproc: false, single_quote: false, ..C_RULES },
     indent_after_colon: false,
     server: &[],
+    server_runs_code: false,
     formatter: &["prettier", "--stdin-filepath", "{file}"],
 };
 
@@ -800,6 +816,7 @@ static YAML_DEF: LangDef = LangDef {
     rules: Rules { preproc: false, comment_after_space: true, ..C_RULES },
     indent_after_colon: true,
     server: &[],
+    server_runs_code: false,
     formatter: &["prettier", "--stdin-filepath", "{file}"],
 };
 
@@ -824,6 +841,7 @@ static MAKE_DEF: LangDef = LangDef {
     rules: Rules { preproc: false, single_quote: false, dollar_vars: true, ..C_RULES },
     indent_after_colon: false,
     server: &[],
+    server_runs_code: false,
     formatter: &[],
 };
 
@@ -859,6 +877,7 @@ static CMAKE_DEF: LangDef = LangDef {
     rules: Rules { preproc: false, single_quote: false, ..C_RULES },
     indent_after_colon: false,
     server: &[],
+    server_runs_code: false,
     formatter: &[],
 };
 

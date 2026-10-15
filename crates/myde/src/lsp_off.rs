@@ -10,7 +10,7 @@ pub use crate::docview::lsp_doc;
 pub struct Lsp;
 
 impl Lsp {
-    pub fn new(_cmds: Vec<(&'static str, Vec<String>)>, _root: PathBuf) -> Self {
+    pub fn new(_cmds: Vec<(&'static str, Vec<String>)>, _gated: Vec<&'static str>, _root: PathBuf) -> Self {
         Lsp
     }
 
