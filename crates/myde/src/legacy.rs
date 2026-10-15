@@ -1,0 +1,51 @@
+//! Terminals without the kitty keyboard protocol (Spec 7.11): Ctrl+Shift+letter arrives as
+//! Ctrl+letter and lone Shift presses are not reported, so actions reachable only that way get
+//! Alt+Shift with the same letter, and Search Everywhere (double Shift) gets Alt+Shift+S.
+
+use crate::app::App;
+use myde_keymap::{Key, KeyStroke, Mods};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+/// The replacements the start hint names, in this order.
+const HINTED: &[(&str, &str)] = &[
+    ("GotoFile", "Datei"),
+    ("FindInPath", "Suchen"),
+    ("GotoAction", "Aktion"),
+    ("SearchEverywhere", "Überall"),
+    ("Exit", "Ende"),
+];
+
+impl App {
+    /// Switches to the keys a legacy terminal can send; called once at start when the terminal
+    /// has no kitty keyboard protocol.
+    pub fn use_legacy_keys(&mut self) {
+        let alt_shift_s = KeyStroke::new(Mods::ALT.with(Mods::SHIFT), Key::Char('s'));
+        let added = self.keymap.add_legacy_fallbacks(
+            &|id| crate::actions::IMPLEMENTED.contains(&id),
+            &[("SearchEverywhere", alt_shift_s)],
+        );
+        self.legacy_keys = true;
+        // Short for the status bar: "F Suchen" after "Alt+Shift+N Datei" means Alt+Shift+F.
+        let named: Vec<String> = HINTED
+            .iter()
+            .filter_map(|(id, what)| {
+                let (_, k) = added.iter().find(|(a, _)| a == id)?;
+                let Key::Char(c) = k.key else { return None };
+                Some(format!("{} {what}", c.to_ascii_uppercase()))
+            })
+            .collect();
+        self.hint = Some(format!("Ohne kitty: Alt+Shift+{} (README)", named.join(", ")));
+    }
+
+    /// What a legacy terminal sends, read as meant: ^H is Backspace, ^_ (Ctrl+/ and Ctrl+7) is Ctrl+/.
+    pub(crate) fn legacy_key(&self, mut k: KeyEvent) -> KeyEvent {
+        if self.legacy_keys && k.modifiers == KeyModifiers::CONTROL {
+            match k.code {
+                KeyCode::Char('h') => k = KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE),
+                KeyCode::Char('7') => k.code = KeyCode::Char('/'),
+                _ => {}
+            }
+        }
+        k
+    }
+}

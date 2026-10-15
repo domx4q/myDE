@@ -39,6 +39,32 @@ Sicherungen (Absturz-Journal, Local History, Papierkorb) liegen in `~/.local/sta
 ist der Ordner nicht beschreibbar, in `state/` neben dem Programm.
 Nach einem Absturz: myDE neu starten, es bietet die Wiederherstellung an (oder `./myde --recover`).
 
+## Terminal ohne kitty
+
+Viele Terminals (GNOME Terminal, xterm, Konsole …) melden `Ctrl+Shift+Buchstabe` wie `Ctrl+Buchstabe`
+und einzelne Shift-Tasten gar nicht. myDE merkt das beim Start und nimmt dann zusätzlich diese Tasten
+(die Statuszeile nennt die wichtigsten):
+
+| Ersatz | sonst | Aktion |
+|---|---|---|
+| Alt+Shift+S | Shift, Shift | Überall suchen |
+| Alt+Shift+N | Ctrl+Shift+N | Datei öffnen |
+| Alt+Shift+F | Ctrl+Shift+F | In Dateien suchen |
+| Alt+Shift+R | Ctrl+Shift+R | In Dateien ersetzen |
+| Alt+Shift+A | Ctrl+Shift+A | Aktion suchen |
+| Alt+Shift+Z | Ctrl+Shift+Z | Wiederherstellen (Redo) |
+| Alt+Shift+Q | Ctrl+Shift+Q | Beenden |
+| Alt+Shift+B | Ctrl+Shift+B | Zur Typdeklaration |
+| Alt+Shift+M | Ctrl+Shift+M | Zur passenden Klammer |
+| Alt+Shift+U | Ctrl+Shift+U | Groß/klein umschalten |
+| Alt+Shift+W | Ctrl+Shift+W | Auswahl verkleinern |
+| Alt+Shift+C | Ctrl+Shift+C | Pfad kopieren |
+
+`Ctrl+/` (Kommentar) und Backspace gehen auch dort. Einfügen im Terminal/Run-Fenster: `Shift+Einfg`.
+Vorsicht: `Ctrl+Shift+Z` kommt dort als `Ctrl+Z` an (Rückgängig) – für Redo `Alt+Shift+Z`.
+Ohne Ersatz bleiben u. a. `Shift+Enter`, `Ctrl+Enter`, `Ctrl+Tab`, `Shift+Esc`, `Ctrl+Shift+J` und
+`Ctrl+Shift+Space` – über `Alt+Shift+A` (Aktion suchen) gehen sie trotzdem; Tabs wechseln mit `Ctrl+E`.
+
 ## Notizen
 
 Eigene Notizen (Markdown `.md`, C-Beispiele `.c`/`.h`, Text, PDFs, Bilder) kommen aus diesen Quellen,

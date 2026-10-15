@@ -107,9 +107,7 @@ pub fn run(opts: Options) -> io::Result<()> {
     }
     let guard = TerminalGuard::enter()?;
     if !guard.kitty {
-        app.hint = Some(
-            "Terminal ohne kitty-Tastaturprotokoll: Strg+Umschalt-Kürzel fehlen (kitty/foot empfohlen). Beenden: Ctrl+F4 (Tabs schließen, dann myDE)".into(),
-        );
+        app.use_legacy_keys();
     }
     app.graphics =
         std::env::var("TERM").is_ok_and(|t| t == "xterm-kitty") || std::env::var_os("KITTY_WINDOW_ID").is_some();
