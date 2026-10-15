@@ -1051,12 +1051,26 @@ impl App {
 
 /// gdb is there and new enough for DAP; otherwise the message for the status bar.
 pub fn gdb_check() -> Result<u32, String> {
-    let out = std::process::Command::new("gdb")
+    use std::io::Read;
+    use std::process::Stdio;
+    let mut child = std::process::Command::new("gdb")
         .arg("--version")
-        .stdin(std::process::Stdio::null())
-        .output()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
         .map_err(|_| "gdb fehlt – Debuggen braucht gdb ≥ 14 (apt: gdb)".to_string())?;
-    let text = String::from_utf8_lossy(&out.stdout);
+    // Read aside and give up after a few seconds: this runs on the UI thread.
+    let mut stdout = child.stdout.take().ok_or("gdb: keine Ausgabe")?;
+    let reader = std::thread::spawn(move || {
+        let mut s = String::new();
+        let _ = stdout.read_to_string(&mut s);
+        s
+    });
+    if !crate::clipboard::wait_with_timeout(&mut child, std::time::Duration::from_secs(5)) {
+        return Err("gdb antwortet nicht auf --version".into());
+    }
+    let text = reader.join().unwrap_or_default();
     match gdb_major(&text) {
         Some(v) if v >= GDB_DAP => Ok(v),
         Some(v) => Err(format!("gdb {v} kann kein DAP – Debuggen braucht gdb ≥ {GDB_DAP}")),
