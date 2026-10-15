@@ -496,7 +496,7 @@ impl App {
                         #[cfg(feature = "lsp")]
                         crate::overlay::PickKind::Usages(_) => " ↑↓ wählen · Enter springen · Esc schließen",
                         #[cfg(feature = "lsp")]
-                        crate::overlay::PickKind::Actions(_) => " ↑↓ wählen · Enter ausführen · Esc schließen",
+                        crate::overlay::PickKind::Actions(..) => " ↑↓ wählen · Enter ausführen · Esc schließen",
                         #[cfg(feature = "run")]
                         crate::overlay::PickKind::Program(_) => " ↑↓ wählen · Enter starten · Esc abbrechen",
                     };

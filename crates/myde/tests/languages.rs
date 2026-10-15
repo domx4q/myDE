@@ -309,6 +309,69 @@ mod servers {
         assert!(recorded(&rec).is_empty(), "a text file needs no server");
     }
 
+    #[test]
+    fn a_file_without_a_server_asks_no_other_server() {
+        let d = tmp("no-fallback");
+        let (c_cmd, c_rec) = fake(&d, "c", &json!({}));
+        fs::write(d.join("config/config.toml"), format!("[lsp]\ncommand = {c_cmd}\n")).unwrap();
+        fs::write(d.join("main.c"), "int main(void) { return 0; }\n").unwrap();
+        fs::write(d.join("t.py"), "x = 1\n").unwrap();
+        let mut a = App::new(Options {
+            files: vec![d.join("main.c"), d.join("t.py")],
+            state_dir: d.join("state"),
+            config_dir: d.join("config"),
+            system_clipboard: false,
+        });
+        assert!(pump(&mut a, |_| recorded(&c_rec).contains("didOpen")));
+        a.activate(1);
+        key(&mut a, KeyCode::Char('q'), M::CONTROL);
+        key(&mut a, KeyCode::Esc, M::NONE);
+        key(&mut a, KeyCode::F(6), M::SHIFT);
+        pump(&mut a, |_| false);
+        let c = recorded(&c_rec);
+        assert!(!c.contains("hover") && !c.contains("prepareRename"), "{c}");
+    }
+
+    #[test]
+    fn a_chosen_code_action_runs_on_the_server_that_offered_it() {
+        let action = json!([{"title": "Tweak", "command": {"command": "c.tweak", "arguments": []}}]);
+        let diag = json!([{"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}},
+                            "severity": 1, "message": "py"}]);
+        let d = tmp("command-route");
+        let (c_cmd, c_rec) = fake(&d, "c", &json!({"textDocument/codeAction": action}));
+        let (py_cmd, py_rec) = fake(&d, "py", &json!({"diagnostics": diag}));
+        fs::write(
+            d.join("config/config.toml"),
+            format!("[lsp]\ncommand = {c_cmd}\n\n[lsp.python]\ncommand = {py_cmd}\n"),
+        )
+        .unwrap();
+        fs::write(d.join("main.c"), "int main(void) { return 0; }\n").unwrap();
+        fs::write(d.join("t.py"), "x = 1\n").unwrap();
+        let mut a = App::new(Options {
+            files: vec![d.join("t.py"), d.join("main.c")],
+            state_dir: d.join("state"),
+            config_dir: d.join("config"),
+            system_clipboard: false,
+        });
+        assert!(pump(&mut a, |_| recorded(&c_rec).contains("didOpen") && recorded(&py_rec).contains("didOpen")));
+        let c = a.docs.iter().position(|d| d.doc.path.ends_with("main.c")).unwrap();
+        a.activate(c);
+        key(&mut a, KeyCode::Enter, M::ALT);
+        assert!(pump(&mut a, |a| matches!(a.overlay, Overlay::Pick(_))));
+        // Meanwhile the Python server speaks last (diagnostics after a change).
+        let py = a.docs.iter().position(|d| d.doc.path.ends_with("t.py")).unwrap();
+        let e = myde_core::edit::insert_text(&a.docs[py].doc, "y");
+        a.docs[py].doc.apply(e).unwrap();
+        a.after_event();
+        assert!(pump(&mut a, |_| recorded(&py_rec).contains("didChange")));
+        // Its diagnostics for the change are the last event handled.
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        a.poll_lsp();
+        key(&mut a, KeyCode::Enter, M::NONE);
+        assert!(pump(&mut a, |_| recorded(&c_rec).contains("workspace/executeCommand")), "C:\n{}", recorded(&c_rec));
+        assert!(!recorded(&py_rec).contains("workspace/executeCommand"));
+    }
+
     /// Servers that may run project code (build.rs, node_modules, Gradle) start only when the
     /// settings name them; until then the status bar says how.
     #[cfg(feature = "lang-rust")]
@@ -366,6 +429,14 @@ mod formatters {
         let mut b = with_formatter("fmt-missing", r#"["myde-no-such-formatter"]"#, "x = 1\n");
         key(&mut b, KeyCode::Char('l'), M::CONTROL | M::ALT);
         assert!(b.status().is_some_and(|s| s.contains("myde-no-such-formatter")), "{:?}", b.status());
+    }
+
+    #[test]
+    fn a_formatter_without_output_leaves_the_text_alone() {
+        let mut a = with_formatter("fmt-silent", r#"["sh", "-c", "cat > /dev/null"]"#, "x = 1\n");
+        key(&mut a, KeyCode::Char('l'), M::CONTROL | M::ALT);
+        assert_eq!(text(&a), "x = 1\n");
+        assert!(a.status().is_some_and(|s| s.contains("keine Ausgabe")), "{:?}", a.status());
     }
 
     #[test]

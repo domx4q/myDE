@@ -117,9 +117,9 @@ impl App {
                 }
             }
             #[cfg(feature = "lsp")]
-            PickKind::Actions(list) => {
+            PickKind::Actions(path, list) => {
                 if let Some(a) = list.get(p.selected).cloned() {
-                    self.run_code_action(a);
+                    self.run_code_action(&path, a);
                 }
             }
             #[cfg(feature = "run")]
