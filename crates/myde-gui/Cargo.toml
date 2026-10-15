@@ -1,0 +1,19 @@
+[package]
+name = "myde-gui"
+version.workspace = true
+edition.workspace = true
+
+# The window front end (Spec 11.3): the same App drawn as a cell grid. glibc only; the exam
+# program `myde` does not depend on it.
+[[bin]]
+name = "myde-gui"
+path = "src/main.rs"
+
+[dependencies]
+myde = { path = "../myde" }
+myde-core.workspace = true
+ratatui.workspace = true
+signal-hook.workspace = true
+winit = { version = "0.30", default-features = false, features = ["x11", "wayland", "wayland-dlopen", "rwh_06"] }
+softbuffer = { version = "0.4", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
+fontdue = "0.9"

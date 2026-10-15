@@ -180,6 +180,17 @@ Projekt-Konfiguration) oder shfmt – ersetzbar mit `[format.<sprache>] command 
 
 Eigene Vorlagen je Sprache in `templates.toml` mit `lang`, z. B. `lang = "rust"` (ohne Angabe: C).
 
+## Eigenes Fenster (myde-gui, Alltags-Ausgabe)
+
+`myde-gui [DATEI…]` zeigt dieselbe Oberfläche in einem eigenen Fenster (X11 oder Wayland) – mit
+allen Tasten ohne kitty: `Ctrl+Shift+…`, Doppel-Shift, AltGr-Zeichen. Bauen:
+
+    cargo build --release -p myde-gui     # target/release/myde-gui (glibc, nicht für die Klausur)
+
+Schrift: `fc-match monospace`, sonst DejaVu/Noto/Liberation Mono; eigene mit
+`MYDE_GUI_FONT=/pfad/schrift.ttf`, Größe `MYDE_GUI_SIZE=18` (Pixel). Fenster schließen = Beenden wie
+`Ctrl+Shift+Q`. Bilder in Notizen zeigt nur kitty.
+
 ## Funktionen ein- und ausschalten
 
 `./myde --features` zeigt, welche Funktionen im Programm stecken und welche eingeschaltet sind.
