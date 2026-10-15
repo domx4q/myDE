@@ -103,6 +103,7 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
 | Ctrl+/ | Kommentar umschalten |
 | Ctrl+W | Auswahl erweitern |
 | Ctrl+G | Gehe zu Zeile |
+| Alt+Z | Zeilenumbruch (Soft-Wrap) im aktiven Tab an/aus |
 
 ## Für den eigenen Rechner
 

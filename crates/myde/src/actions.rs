@@ -166,6 +166,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "ActivateProjectToolWindow",
     "ActivateBookmarksToolWindow",
     "ActivateFindToolWindow",
+    "EditorToggleUseSoftWraps",
     "ResizeToolWindowLeft",
     "ResizeToolWindowRight",
     "EditSource",
@@ -198,6 +199,28 @@ pub fn type_char(app: &mut App, c: char) {
     }
     edit_op(app, |d, st| Some(edit::type_char(d, st, c)));
     app.after_typed(c);
+}
+
+/// ↑/↓ with soft wrap: one screen row, keeping the column within the row (Spec 7.9).
+fn wrapped_vertical(
+    d: &Document,
+    view: &myde_tui::view::ViewState,
+    tab: usize,
+    extend: bool,
+    delta: isize,
+) -> Selections {
+    let rope = d.rope();
+    d.sels().map(|s| {
+        let x = s.goal.unwrap_or_else(|| view.x_of(rope, s.head, tab));
+        let head = view.row_step(rope, s.head, delta, x, tab);
+        let mut n = if extend {
+            myde_core::selection::Selection { anchor: s.anchor, head, goal: None }
+        } else {
+            myde_core::selection::Selection::caret(head)
+        };
+        n.goal = Some(x);
+        n
+    })
 }
 
 fn sels(app: &mut App, f: impl FnOnce(&Document, &Settings) -> Option<Selections>) -> bool {
@@ -263,6 +286,26 @@ fn page(app: &mut App, dir: isize, extend: bool) -> bool {
     let i = app.active;
     let Some(dv) = app.docs.get_mut(i) else { return false };
     let h = dv.view.height.max(1) as isize;
+    if dv.view.wrap {
+        // Screen rows: the view and the carets move by one screen (Spec 7.9).
+        dv.view.scroll(dir * h, dv.doc.rope());
+        let view = dv.view.clone();
+        let rope = dv.doc.rope().clone();
+        let s = dv.doc.sels().map(|s| {
+            let x = s.goal.unwrap_or_else(|| view.x_of(&rope, s.head, st.tab_width));
+            let head = view.rows_step(&rope, s.head, dir * h, x, st.tab_width);
+            let mut n = if extend {
+                myde_core::selection::Selection { anchor: s.anchor, head, goal: None }
+            } else {
+                myde_core::selection::Selection::caret(head)
+            };
+            n.goal = Some(x);
+            n
+        });
+        dv.doc.set_sels(s);
+        dv.view.follow = true;
+        return true;
+    }
     let last = last_line(dv.doc.rope()) as isize;
     dv.view.top = (dv.view.top as isize + dir * h).clamp(0, last) as usize;
     let s = mv::vertical(&dv.doc, &st, extend, dir * h);
@@ -275,6 +318,24 @@ fn page_edge(app: &mut App, top: bool, extend: bool) -> bool {
     let st = app.settings.clone();
     let i = app.active;
     let Some(dv) = app.docs.get_mut(i) else { return false };
+    if dv.view.wrap {
+        let view = dv.view.clone();
+        let rope = dv.doc.rope().clone();
+        let y = if top { 0 } else { view.height.saturating_sub(1) };
+        let s = dv.doc.sels().map(|s| {
+            let x = s.goal.unwrap_or_else(|| view.x_of(&rope, s.head, st.tab_width));
+            let head = view.pos_at(&rope, x, y, st.tab_width);
+            let mut n = if extend {
+                myde_core::selection::Selection { anchor: s.anchor, head, goal: None }
+            } else {
+                myde_core::selection::Selection::caret(head)
+            };
+            n.goal = Some(x);
+            n
+        });
+        dv.doc.set_sels(s);
+        return true;
+    }
     let line = if top { dv.view.top } else { dv.view.top + dv.view.height.saturating_sub(1) };
     let s = mv::to_line(&dv.doc, &st, line, extend);
     dv.doc.set_sels(s);
@@ -289,9 +350,15 @@ fn scroll(app: &mut App, delta: isize) -> bool {
 }
 
 fn center(app: &mut App) -> bool {
+    let tab = app.settings.tab_width;
     let i = app.active;
     let Some(dv) = app.docs.get_mut(i) else { return false };
-    let line = dv.doc.rope().char_to_line(dv.doc.sels().primary().head);
+    let head = dv.doc.sels().primary().head;
+    if dv.view.wrap {
+        dv.view.center_on(dv.doc.rope(), head, tab);
+        return true;
+    }
+    let line = dv.doc.rope().char_to_line(head);
     dv.view.top = line.saturating_sub(dv.view.height / 2);
     dv.view.follow = false;
     true
@@ -431,6 +498,11 @@ pub fn dispatch(app: &mut App, id: &str) -> bool {
     match base {
         "EditorLeft" => sels(app, |d, _| Some(mv::left(d, extend))),
         "EditorRight" => sels(app, |d, _| Some(mv::right(d, extend))),
+        "EditorUp" | "EditorDown" if app.active_doc().is_some_and(|d| d.view.wrap) => {
+            let delta = if base == "EditorUp" { -1 } else { 1 };
+            let view = app.active_doc().map(|d| d.view.clone()).unwrap_or_default();
+            sels(app, |d, st| Some(wrapped_vertical(d, &view, st.tab_width, extend, delta)))
+        }
         "EditorUp" => sels(app, |d, st| Some(mv::vertical(d, st, extend, -1))),
         "EditorDown" => sels(app, |d, st| Some(mv::vertical(d, st, extend, 1))),
         "EditorPreviousWord" => sels(app, |d, _| Some(mv::word_left(d, extend))),
@@ -636,6 +708,10 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         }
         "ActivateFindToolWindow" => {
             app.toggle_side();
+            true
+        }
+        "EditorToggleUseSoftWraps" => {
+            app.toggle_soft_wrap();
             true
         }
         "ResizeToolWindowLeft" => app.resize_side(2),
