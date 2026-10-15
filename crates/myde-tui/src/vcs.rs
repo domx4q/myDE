@@ -28,7 +28,7 @@ pub struct CommitView<'a> {
 }
 
 pub const COMMIT_HELP: &str =
-    " Enter Commit · Ctrl+Alt+K Commit und Push · Space an/aus · Ctrl+D Diff · Alt+M Amend · Esc";
+    " Enter Commit · Ctrl+Alt+K mit Push · Tab Liste/Nachricht · Space an/aus · Ctrl+D Diff · Alt+M Amend · Esc";
 
 /// Draws the commit dialog; returns the cursor position in the message field.
 pub fn render_commit(buf: &mut Buffer, area: Rect, v: &CommitView, theme: &Theme) -> (u16, u16) {
@@ -55,7 +55,9 @@ pub fn render_commit(buf: &mut Buffer, area: Rect, v: &CommitView, theme: &Theme
         }
         let text = format!(" [{}] {} {}", if f.on { 'x' } else { ' ' }, f.state, f.path);
         let w = list_w as usize;
-        buf.set_stringn(body.x, y, format!("{text:<w$}"), w, Style::default().bg(bg).fg(f.color));
+        // On the selection the Git color would vanish in the blue.
+        let fg = if sel { theme.fg } else { f.color };
+        buf.set_stringn(body.x, y, format!("{text:<w$}"), w, Style::default().bg(bg).fg(fg));
     }
     if v.rows.is_empty() {
         buf.set_stringn(body.x, body.y, " Keine Änderungen", list_w as usize, style.fg(theme.gutter_fg));
@@ -165,6 +167,9 @@ mod tests {
         assert_eq!(cur.1 as usize, y);
         let x = l[y].chars().position(|c| c == 'F').unwrap() as u16;
         assert_eq!(cur.0, x + 3, "after the text");
+        let sy = l.iter().position(|r| r.contains("src/a.c")).unwrap() as u16;
+        let sx = l[sy as usize].chars().position(|c| c == 's').unwrap() as u16;
+        assert_eq!(buf[(sx, sy)].fg, t.fg, "readable on the selection");
         let ny = l.iter().position(|r| r.contains("neu.c")).unwrap() as u16;
         let nx = l[ny as usize].chars().position(|c| c == 'n').unwrap() as u16;
         assert_eq!(buf[(nx, ny)].fg, t.vcs_untracked);

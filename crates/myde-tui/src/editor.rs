@@ -141,8 +141,8 @@ pub fn render_editor(
         let i = deco.changes.partition_point(|c| c.0 < line);
         let sign = deco.changes.get(i).filter(|c| c.0 == line).map(|c| c.1);
         let sign = match sign {
-            Some(Mark::Added) => Some(("▎", theme.vcs_added)),
-            Some(Mark::Modified) => Some(("▎", theme.vcs_modified)),
+            Some(Mark::Added) => Some(("▍", theme.vcs_added)),
+            Some(Mark::Modified) => Some(("▍", theme.vcs_modified)),
             Some(Mark::DeletedBelow) if last => Some(("▁", theme.vcs_deleted)),
             Some(Mark::DeletedAbove) if sub == 0 => Some(("▔", theme.vcs_deleted)),
             _ => None,
@@ -323,8 +323,8 @@ mod tests {
         let t = Theme::darcula();
         let cur = render_editor(&mut buf, area, &d, &mut view, &mut hl, &deco, &t, &Settings::default());
         let l = buffer_lines(&buf);
-        assert_eq!(l[0], "2025-10-15 Ann  1▎a ");
-        assert_eq!(l[1], "               ●2▎b ");
+        assert_eq!(l[0], "2025-10-15 Ann  1▍a ");
+        assert_eq!(l[1], "               ●2▍b ");
         assert_eq!(l[2], "                3▁c ");
         assert_eq!(l[3], "                4 d ");
         assert_eq!(buf[(17, 0)].fg, t.vcs_added);
