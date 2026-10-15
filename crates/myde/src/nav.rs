@@ -1,0 +1,128 @@
+//! Navigation (impl App): jumps with Back/Forward, error places, choice lists. Part of the core.
+
+use crate::app::App;
+use crate::docview::Diag;
+use crate::overlay::{Overlay, PickKind, PickState};
+use myde_core::Selections;
+use myde_core::textpos::{LspPos, from_lsp};
+use ratatui::crossterm::event::{KeyCode, KeyEvent};
+use std::path::PathBuf;
+
+impl App {
+    /// Error or warning under the primary caret.
+    pub fn diag_at_caret(&self) -> Option<&Diag> {
+        let dv = self.active_doc()?;
+        let head = dv.doc.sels().primary().head;
+        dv.diags.iter().find(|d| d.severity <= 2 && d.from <= head && head <= d.to.max(d.from + 1))
+    }
+
+    pub fn goto_error(&mut self, forward: bool) {
+        let i = self.active;
+        let Some(dv) = self.docs.get_mut(i) else { return };
+        let head = dv.doc.sels().primary().head;
+        let errs: Vec<&Diag> = dv.diags.iter().filter(|d| d.severity <= 2).collect();
+        let target = if forward {
+            errs.iter().find(|d| d.from > head).or(errs.first())
+        } else {
+            errs.iter().rev().find(|d| d.from < head).or(errs.last())
+        };
+        let Some(d) = target.map(|d| (d.from, d.message.clone())) else {
+            self.set_status("Keine Fehler gefunden");
+            return;
+        };
+        dv.doc.set_sels(Selections::caret(d.0));
+        dv.view.follow = true;
+        self.set_status(d.1);
+    }
+
+    pub(crate) fn jump(&mut self, i: usize, pos: usize) {
+        self.activate(i);
+        let dv = &mut self.docs[i];
+        let pos = pos.min(dv.doc.rope().len_chars());
+        dv.doc.set_sels(Selections::caret(pos));
+        dv.view.follow = true;
+    }
+
+    pub(crate) fn current_place(&self) -> Option<(PathBuf, usize)> {
+        self.active_doc().map(|d| (d.doc.path.clone(), d.doc.sels().primary().head))
+    }
+
+    pub(crate) fn go_to_place(&mut self, (path, pos): (PathBuf, usize)) {
+        self.open(&path);
+        if let Some(i) = self.docs.iter().position(|d| d.doc.path == path) {
+            self.jump(i, pos);
+        }
+    }
+
+    pub fn nav_back(&mut self) {
+        let Some(target) = self.back.pop() else { return };
+        if let Some(here) = self.current_place() {
+            self.forward.push(here);
+        }
+        self.go_to_place(target);
+    }
+
+    pub fn nav_forward(&mut self) {
+        let Some(target) = self.forward.pop() else { return };
+        if let Some(here) = self.current_place() {
+            self.back.push(here);
+        }
+        self.go_to_place(target);
+    }
+
+    /// Jumps to an LSP place (opening the file if needed); the old place goes on the Back stack.
+    pub(crate) fn go_to_lsp_place(&mut self, path: PathBuf, pos: LspPos) {
+        let here = self.current_place();
+        self.open(&path);
+        let Some(i) = self.docs.iter().position(|d| d.doc.path == path) else { return };
+        if let Some(h) = here {
+            self.back.push(h);
+            self.forward.clear();
+        }
+        let p = from_lsp(self.docs[i].doc.rope(), pos);
+        self.jump(i, p);
+    }
+
+    /// Keys of a choice list: arrows, Enter chooses, Esc closes; everything else is swallowed.
+    pub(crate) fn pick_key(&mut self, k: &KeyEvent) -> bool {
+        let Overlay::Pick(p) = &mut self.overlay else { return false };
+        let last = p.rows.len().saturating_sub(1);
+        match k.code {
+            KeyCode::Up => p.selected = p.selected.checked_sub(1).unwrap_or(last),
+            KeyCode::Down => p.selected = if p.selected >= last { 0 } else { p.selected + 1 },
+            KeyCode::PageUp => p.selected = p.selected.saturating_sub(10),
+            KeyCode::PageDown => p.selected = (p.selected + 10).min(last),
+            KeyCode::Home => p.selected = 0,
+            KeyCode::End => p.selected = last,
+            KeyCode::Esc => self.overlay = Overlay::None,
+            KeyCode::Enter => {
+                if let Overlay::Pick(p) = std::mem::replace(&mut self.overlay, Overlay::None) {
+                    self.choose(p);
+                }
+            }
+            _ => {}
+        }
+        true
+    }
+
+    fn choose(&mut self, p: PickState) {
+        match p.kind {
+            PickKind::Usages(list) => {
+                if let Some((path, pos)) = list.get(p.selected).cloned() {
+                    self.go_to_lsp_place(path, pos);
+                }
+            }
+            PickKind::Actions(list) => {
+                if let Some(a) = list.get(p.selected).cloned() {
+                    self.run_code_action(a);
+                }
+            }
+            #[cfg(feature = "run")]
+            PickKind::Program(list) => {
+                if let Some(p) = list.get(p.selected).cloned() {
+                    self.program_chosen(p);
+                }
+            }
+        }
+    }
+}
