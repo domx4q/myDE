@@ -332,6 +332,122 @@ fn local_history_revert() {
 }
 
 #[test]
+fn latin1_file_keeps_its_encoding_until_a_char_does_not_fit() {
+    let d = tmp("latin1");
+    fs::write(d.join("a.c"), b"// Gr\xfc\xdfe\n").unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    ch(&mut a, 'X');
+    ctrl(&mut a, 's');
+    assert_eq!(fs::read(d.join("a.c")).unwrap(), b"X// Gr\xfc\xdfe\n");
+    let mut term = Terminal::new(TestBackend::new(80, 6)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    assert!(format!("{:?}", term.backend().buffer()).contains("ISO-8859-1"));
+    ch(&mut a, '€');
+    ctrl(&mut a, 's');
+    assert_eq!(fs::read_to_string(d.join("a.c")).unwrap(), "X€// Grüße\n", "saved as UTF-8 instead");
+    assert!(a.status().unwrap().contains("UTF-8"));
+}
+
+#[test]
+fn the_same_file_by_another_spelling_opens_one_tab() {
+    let d = tmp("spelling");
+    fs::create_dir_all(d.join("build")).unwrap();
+    fs::write(d.join("a.c"), "x").unwrap();
+    let mut a = app_in(&d, &["build/../a.c"]);
+    a.open(&d.join("./a.c"));
+    a.open(&d.join("a.c"));
+    assert_eq!(a.docs.len(), 1);
+    assert_eq!(a.docs[0].doc.path, d.join("a.c"));
+}
+
+#[test]
+fn mixed_line_endings_are_announced() {
+    let (_, a) = file("mixed", "a\r\nb\nc\n");
+    assert!(a.status().unwrap().contains("gemischte Zeilenenden"), "{:?}", a.status());
+}
+
+#[test]
+fn paste_with_cr_line_breaks_becomes_lines() {
+    // GNOME Terminal and xterm send pasted line breaks as CR.
+    let (_, mut a) = file("paste-cr", "");
+    a.handle_event(Event::Paste("int a;\rint b;\r\nint c;\r".to_string()));
+    assert_eq!(text(&a), "int a;\nint b;\nint c;\n");
+}
+
+#[test]
+fn local_history_restore_keeps_crlf_single() {
+    let (d, mut a) = file("history-crlf", "one\r\ntwo\r\n");
+    ch(&mut a, 'X');
+    ctrl(&mut a, 's');
+    ch(&mut a, 'Y');
+    ctrl(&mut a, 's');
+    key(&mut a, KeyCode::Char('h'), M::ALT | M::SHIFT);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    ctrl(&mut a, 's');
+    assert_eq!(fs::read_to_string(d.join("a.c")).unwrap(), "Xone\r\ntwo\r\n");
+}
+
+#[test]
+fn unreadable_history_entry_is_not_restored_as_empty() {
+    let (d, mut a) = file("history-bad", "one");
+    ch(&mut a, 'X');
+    ctrl(&mut a, 's');
+    for e in fs::read_dir(d.join("state").join("history")).unwrap().flatten() {
+        for f in fs::read_dir(e.path()).unwrap().flatten() {
+            for z in fs::read_dir(f.path()).into_iter().flatten().flatten() {
+                fs::write(z.path(), [0x28, 0xb5]).unwrap();
+            }
+        }
+    }
+    key(&mut a, KeyCode::Char('h'), M::ALT | M::SHIFT);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), "Xone");
+}
+
+#[test]
+fn second_close_closes_tab_whose_save_keeps_failing() {
+    let d = tmp("close-fail");
+    let proj = d.join("proj");
+    fs::create_dir_all(&proj).unwrap();
+    fs::write(proj.join("a.c"), "a").unwrap();
+    fs::write(proj.join("b.c"), "b").unwrap();
+    let mut a = app_in(&d, &["proj/a.c", "proj/b.c"]);
+    a.activate(0);
+    ch(&mut a, 'X');
+    a.after_event();
+    // Folder and file become read-only (e.g. a USB stick remounted read-only): saving fails.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    fs::set_permissions(proj.join("a.c"), fs::Permissions::from_mode(0o444)).unwrap();
+    fs::set_permissions(&proj, fs::Permissions::from_mode(0o555)).unwrap();
+    key(&mut a, KeyCode::F(4), M::CONTROL);
+    assert_eq!(a.docs.len(), 2, "first Ctrl+F4 keeps the tab and reports the error");
+    assert!(a.status().unwrap().contains("trotzdem schließen"));
+    key(&mut a, KeyCode::F(4), M::CONTROL);
+    assert_eq!(a.docs.len(), 1, "second Ctrl+F4 closes it");
+    drop(a);
+    let b = app_in(&d, &[]);
+    fs::set_permissions(&proj, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(matches!(b.overlay, Overlay::Recovery(_)), "edits stay in the journal");
+}
+
+#[test]
+fn deleted_file_conflict_never_empties_the_buffer() {
+    let (d, mut a) = file("deleted", "keep me");
+    ch(&mut a, 'X');
+    fs::remove_file(d.join("a.c")).unwrap();
+    ctrl(&mut a, 's');
+    assert!(matches!(a.overlay, Overlay::ExternalChange(0)));
+    key(&mut a, KeyCode::Char('r'), M::NONE);
+    assert_eq!(text(&a), "Xkeep me", "reloading a deleted file must not empty the buffer");
+    ctrl(&mut a, 's');
+    key(&mut a, KeyCode::Char('k'), M::NONE);
+    assert_eq!(fs::read_to_string(d.join("a.c")).unwrap(), "Xkeep me", "K writes the file again");
+}
+
+#[test]
 fn recovery_dialog_keys() {
     let d = tmp("reckeys");
     fs::write(d.join("a.c"), "orig").unwrap();
@@ -591,6 +707,58 @@ fn crashed_server_restarts() {
     a.tick(Instant::now() + Duration::from_secs(31));
     assert!(pump(&mut a, |a| a.lsp.is_ready()));
     assert!(pump(&mut a, |_| recorded(&rec).matches("textDocument/didOpen").count() == 2));
+}
+
+fn lsp_label(a: &App) -> String {
+    a.lsp.label_for(&a.docs[0]).unwrap_or_default()
+}
+
+#[test]
+fn server_crashing_at_every_start_is_given_up() {
+    let d = tmp("lsp-crashloop");
+    fs::write(d.join("a.c"), "int x;").unwrap();
+    let rec = fake_lsp(&d, &json!({"exit_on": "textDocument/didOpen"}));
+    let mut a = App::new(Options {
+        files: vec![d.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    for n in 1..=5 {
+        let down = pump(&mut a, |a| lsp_label(a).ends_with("neu…") || lsp_label(a).contains("abgestürzt"));
+        assert!(down, "crash {n}: {}", lsp_label(&a));
+        if n < 5 {
+            assert!(lsp_label(&a).ends_with("neu…"), "crash {n}: {}", lsp_label(&a));
+            a.tick(Instant::now() + Duration::from_secs(31));
+        }
+    }
+    assert_eq!(lsp_label(&a), "fake_lsp abgestürzt");
+    a.tick(Instant::now() + Duration::from_secs(120));
+    a.after_event();
+    assert_eq!(lsp_label(&a), "fake_lsp abgestürzt", "no further start");
+    assert_eq!(recorded(&rec).matches("textDocument/didOpen").count(), 5);
+}
+
+#[test]
+fn server_that_ran_a_while_is_restarted_again() {
+    let d = tmp("lsp-stable");
+    fs::write(d.join("a.c"), "int x;").unwrap();
+    fake_lsp(&d, &json!({"exit_on": "textDocument/didChange"}));
+    let mut a = App::new(Options {
+        files: vec![d.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    for n in 1..=7 {
+        assert!(pump(&mut a, |a| a.lsp.is_ready()), "start {n}: {}", lsp_label(&a));
+        // A minute of service: the crashes before do not count against it.
+        a.tick(Instant::now() + Duration::from_secs(61));
+        ch(&mut a, 'y');
+        assert!(pump(&mut a, |a| !a.lsp.is_ready()));
+        assert!(lsp_label(&a).ends_with("neu…"), "crash {n}: {}", lsp_label(&a));
+        a.tick(Instant::now() + Duration::from_secs(31));
+    }
 }
 
 #[test]
@@ -1088,6 +1256,19 @@ fn click_and_paste_close_completion_so_enter_cannot_delete_text() {
     assert!(a.completion.is_none());
     key(&mut a, KeyCode::Enter, M::NONE);
     assert!(text(&a).contains("int important = 42;"));
+}
+
+#[test]
+fn drag_in_an_editor_without_rows_does_not_panic() {
+    let (_, mut a) = file("drag-tiny", "one\ntwo\n");
+    let mut term = Terminal::new(TestBackend::new(47, 10)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    let mouse = |kind, row| Event::Mouse(MouseEvent { kind, column: 20, row, modifiers: M::NONE });
+    a.handle_event(mouse(MouseEventKind::Down(MouseButton::Left), 3));
+    ctrl(&mut a, 'f');
+    let mut term = Terminal::new(TestBackend::new(47, 3)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    a.handle_event(mouse(MouseEventKind::Drag(MouseButton::Left), 1));
 }
 
 #[test]
@@ -3324,6 +3505,26 @@ fn build_errors_are_counted_selected_and_open_on_enter() {
     key(&mut a, KeyCode::Enter, M::NONE);
     assert!(!a.run.focused);
     assert_eq!(caret_line(&a), 2);
+}
+
+#[test]
+fn a_build_error_after_tabs_and_umlauts_opens_at_its_column() {
+    if !has("gcc") {
+        return;
+    }
+    // gcc counts a tab up to the next multiple of 8 unless told to count bytes.
+    let line = "\t\tconst char *s = \"ä\"; int x = y;";
+    let (_d, mut a) =
+        c_project("run-col", &[("main.c", &format!("int main(void)\n{{\n{line}\n\treturn 0;\n}}\n"))], FAST);
+    ctrl_f(&mut a, 9);
+    wait_for(&mut a, "build end", |a| a.run.phase == Phase::Idle);
+    let text = run_text(&mut a);
+    assert!(text.contains("Bauen fehlgeschlagen"), "{text}");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    let dv = &a.docs[a.active];
+    let head = dv.doc.sels().primary().head;
+    let y = line.chars().position(|c| c == 'y').unwrap();
+    assert_eq!(head - dv.doc.rope().line_to_char(2), y, "{text}");
 }
 
 #[test]

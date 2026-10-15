@@ -25,6 +25,8 @@ pub enum LspState {
     Ready,
     Restarting(Instant),
     Missing,
+    /// Crashed again and again soon after starting: not restarted any more.
+    Crashed,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -83,6 +85,10 @@ pub enum Pending {
 }
 
 const STALL: Duration = Duration::from_secs(20);
+/// A server ready this long counts as stable: its earlier crashes are forgiven.
+const STABLE: Duration = Duration::from_secs(60);
+/// Crashes in a row without a stable phase before the server is given up.
+const MAX_CRASHES: u32 = 5;
 
 pub use crate::docview::lsp_doc;
 
@@ -101,7 +107,9 @@ struct Server {
     generation: u64,
     pending: HashMap<u64, (Pending, Instant)>,
     synced: HashMap<PathBuf, u64>,
+    /// Crashes since the server was last stable.
     restarts: u32,
+    ready_since: Option<Instant>,
     last_rx: Instant,
     tx: Sender<(u64, LspEvent)>,
     rx: Receiver<(u64, LspEvent)>,
@@ -124,6 +132,7 @@ impl Server {
             pending: HashMap::new(),
             synced: HashMap::new(),
             restarts: 0,
+            ready_since: None,
             last_rx: Instant::now(),
             tx,
             rx,
@@ -145,6 +154,11 @@ impl Server {
         if matches!(self.state, LspState::Disabled | LspState::Missing) {
             return;
         }
+        // Asked for explicitly: a server given up gets another chance.
+        if self.state == LspState::Crashed {
+            self.restarts = 0;
+        }
+        self.ready_since = None;
         self.client = None;
         self.pending.clear();
         self.synced.clear();
@@ -185,9 +199,22 @@ impl Server {
         self.client = None;
         self.pending.clear();
         self.synced.clear();
+        self.forgive(now);
+        self.ready_since = None;
         self.restarts += 1;
+        if self.restarts >= MAX_CRASHES {
+            self.state = LspState::Crashed;
+            return;
+        }
         let secs = (1u64 << self.restarts.min(5)).min(30);
         self.state = LspState::Restarting(now + Duration::from_secs(secs));
+    }
+
+    /// Resets the crash count once the server has been ready for `STABLE`.
+    fn forgive(&mut self, now: Instant) {
+        if self.ready_since.is_some_and(|t| now.saturating_duration_since(t) >= STABLE) {
+            self.restarts = 0;
+        }
     }
 
     /// Next event of the current server process; events of replaced processes are dropped.
@@ -223,7 +250,7 @@ impl Server {
                     c.notify("initialized", json!({}));
                 }
                 self.state = LspState::Ready;
-                self.restarts = 0;
+                self.ready_since = Some(Instant::now());
                 self.sync(docs);
                 None
             }
@@ -305,6 +332,7 @@ impl Server {
         match self.state {
             LspState::Restarting(at) if now >= at => self.start(),
             LspState::Starting | LspState::Ready => {
+                self.forgive(now);
                 let waiting = self.pending.values().any(|(_, t)| now.saturating_duration_since(*t) > STALL);
                 let silent = now.saturating_duration_since(self.last_rx) > STALL;
                 let dead = self.client.as_ref().is_some_and(|c| !c.is_alive());
@@ -325,6 +353,7 @@ impl Server {
             LspState::Ready => Some(name.to_string()),
             LspState::Restarting(_) => Some(format!("{name} startet neu…")),
             LspState::Missing => Some(format!("{name} fehlt ({})", install_hint(name))),
+            LspState::Crashed => Some(format!("{name} abgestürzt")),
         }
     }
 }

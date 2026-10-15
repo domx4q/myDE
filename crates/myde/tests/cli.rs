@@ -23,6 +23,34 @@ fn version_help_and_unknown_option() {
 }
 
 #[test]
+fn non_utf8_arguments_do_not_panic() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::process::CommandExt;
+    let out = Command::new(EXE).arg(OsStr::from_bytes(b"--a\xff")).output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Unbekannte Option"));
+    // A file name: without a terminal (own session) the start fails cleanly instead.
+    let d = tmp("nonutf8");
+    let mut cmd = Command::new(EXE);
+    cmd.arg(d.join(OsStr::from_bytes(b"a\xff.c")))
+        .env("MYDE_STATE_DIR", d.join("state"))
+        .env("MYDE_CONFIG_DIR", d.join("config"))
+        .stdin(std::process::Stdio::null());
+    // SAFETY: setsid is async-signal-safe.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    let out = cmd.output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!err.contains("panicked"), "{err}");
+    assert_eq!(out.status.code(), Some(1), "{err}");
+}
+
+#[test]
 fn recover_writes_recovered_files() {
     let d = tmp("recover");
     let state = d.join("state");

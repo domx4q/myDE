@@ -2,6 +2,7 @@ use myde::actions::IMPLEMENTED;
 use myde::app::Options;
 use myde_core::{journal, paths};
 use myde_keymap::Keymap;
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -41,8 +42,9 @@ fn write_new_private(base: &str, text: &str) -> std::io::Result<PathBuf> {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    match args.first().map(String::as_str) {
+    // File names need not be UTF-8; options are.
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    match args.first().map(|a| a.to_string_lossy()).as_deref() {
         Some("--version" | "-V") => println!("myde {}", env!("CARGO_PKG_VERSION")),
         Some("--help" | "-h") => print!("{HELP}"),
         Some("--list-unbound") => {

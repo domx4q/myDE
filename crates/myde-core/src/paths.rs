@@ -154,8 +154,26 @@ pub fn config_dir() -> PathBuf {
 
 const MARKERS: [&str; 4] = [".git", "CMakeLists.txt", "Makefile", "compile_commands.json"];
 
+/// Absolute, with `.` and `..` resolved by name (symlinks are kept), so one file has one spelling:
+/// `build/../a.c` and `./a.c` are both `<cwd>/a.c`.
+pub fn clean(p: &Path) -> PathBuf {
+    use std::path::Component;
+    let abs = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+    let mut out = PathBuf::new();
+    for c in abs.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 pub fn project_root(start: &Path) -> PathBuf {
-    let start = std::path::absolute(start).unwrap_or_else(|_| start.to_path_buf());
+    let start = clean(start);
     let dir = if start.is_dir() { start.clone() } else { start.parent().map_or(start.clone(), Path::to_path_buf) };
     dir.ancestors().find(|a| MARKERS.iter().any(|m| a.join(m).exists())).map_or(dir.clone(), Path::to_path_buf)
 }
@@ -163,6 +181,13 @@ pub fn project_root(start: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clean_resolves_dots_by_name() {
+        assert_eq!(clean(Path::new("/x/build/../a.c")), Path::new("/x/a.c"));
+        assert_eq!(clean(Path::new("/x/./a.c")), Path::new("/x/a.c"));
+        assert_eq!(clean(Path::new("/../a.c")), Path::new("/a.c"));
+    }
 
     #[test]
     fn fnv_is_stable() {

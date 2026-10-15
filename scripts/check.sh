@@ -2,6 +2,12 @@
 # Single quality gate: format, lint, tests, release build, size limit.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Tests leave their temp folders behind (copies of the debug binary included): kept in one folder
+# that each run empties, so /tmp (often a small tmpfs) never fills up. Not inside the repository:
+# tests look for project roots upwards.
+export TMPDIR=${XDG_CACHE_HOME:-$HOME/.cache}/myde-tests
+rm -rf "$TMPDIR"
+mkdir -p "$TMPDIR"
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace -q

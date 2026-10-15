@@ -28,8 +28,9 @@ impl LocalHistory {
     }
 
     pub fn snapshot(&self, doc: &Path, content: &str, now_ms: u64) -> io::Result<bool> {
+        // An unreadable newest entry (cut off by a crash) must not stop new snapshots.
         if let Some(&last) = self.list(doc)?.first()
-            && self.load(doc, last)? == content
+            && self.load(doc, last).is_ok_and(|s| s == content)
         {
             return Ok(false);
         }
@@ -40,7 +41,10 @@ impl LocalHistory {
         while dir.join(format!("{ts}.zst")).exists() {
             ts += 1;
         }
-        write_private(&dir.join(format!("{ts}.zst")), &compress_to_vec(content.as_bytes(), CompressionLevel::Fastest))?;
+        // Temp file + rename: a crash or full disk never leaves a cut-off snapshot behind.
+        let tmp = dir.join(format!("{ts}.zst.tmp"));
+        write_private(&tmp, &compress_to_vec(content.as_bytes(), CompressionLevel::Fastest))?;
+        fs::rename(&tmp, dir.join(format!("{ts}.zst")))?;
         self.prune(doc)?;
         Ok(true)
     }
@@ -113,6 +117,18 @@ mod tests {
         assert_eq!(h.list(p).unwrap(), vec![3000, 1000]);
         assert_eq!(h.load(p, 3000).unwrap(), "v2 ünïcödé");
         assert!(h.list(Path::new("/other.c")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn damaged_newest_snapshot_does_not_block_new_ones() {
+        let r = root("damaged");
+        let h = LocalHistory::new(r.clone(), 50, 1 << 20);
+        let p = Path::new("/x/a.c");
+        h.snapshot(p, "v1", 1).unwrap();
+        // Crash or full disk while writing: a cut-off file.
+        fs::write(r.join(crate::paths::hash_path(p)).join("2.zst"), [0x28, 0xb5]).unwrap();
+        assert!(h.snapshot(p, "v2", 3).unwrap());
+        assert_eq!(h.load(p, 3).unwrap(), "v2");
     }
 
     #[test]

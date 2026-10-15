@@ -45,13 +45,17 @@ pub(crate) fn field(
     }
     let bold = style.add_modifier(Modifier::BOLD);
     let room = w.saturating_sub(lw) as usize;
-    buf.set_stringn(x + lw, y, &f.text, room, bold);
-    if f.selected && f.sel_from < room {
+    let (shown, skip, at) = f.view(room);
+    buf.set_stringn(x + lw, y, &shown, room, bold);
+    if f.selected && f.sel_from >= skip {
+        let before: String = f.text.chars().skip(skip).take(f.sel_from - skip).collect();
+        let sx = unicode_width::UnicodeWidthStr::width(before.as_str());
         let sel: String = f.text.chars().skip(f.sel_from).take(f.cursor.saturating_sub(f.sel_from)).collect();
-        let sx = x + lw + f.sel_from as u16;
-        buf.set_stringn(sx, y, &sel, room - f.sel_from, bold.add_modifier(Modifier::REVERSED));
+        if sx < room {
+            buf.set_stringn(x + lw + sx as u16, y, &sel, room - sx, bold.add_modifier(Modifier::REVERSED));
+        }
     }
-    x + lw + (f.cursor as u16).min(w.saturating_sub(lw + 1))
+    x + lw + (at as u16).min(w.saturating_sub(lw + 1))
 }
 
 pub fn render_find_bar(buf: &mut Buffer, area: Rect, fb: &FindBar, theme: &Theme) -> (u16, u16) {

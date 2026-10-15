@@ -34,7 +34,8 @@ pub struct HistoryState {
     pub doc: usize,
     pub entries: Vec<u64>,
     pub selected: usize,
-    pub snapshot: String,
+    /// None: the stored version cannot be read (damaged file).
+    pub snapshot: Option<String>,
     pub diff: Vec<DiffLine>,
 }
 
