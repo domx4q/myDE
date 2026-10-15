@@ -1,5 +1,6 @@
 //! Tab bar and status bar.
 
+use crate::shapes::{self, Shape};
 use crate::theme::Theme;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -34,9 +35,12 @@ pub fn render_tabs(
             base
         };
         buf.set_stringn(x, area.y, &label, w as usize, style);
+        let tab = Rect::new(x, area.y, w, 1);
+        let sep = x + w < area.right();
+        shapes::record(Shape::Tab { area: tab, active: i == active, accent: theme.accent, sep });
         hits.push((x, x + w, i));
         x += w;
-        if x < area.right() {
+        if sep {
             buf.set_stringn(x, area.y, "│", 1, base.fg(theme.gutter_fg));
             x += 1;
         }

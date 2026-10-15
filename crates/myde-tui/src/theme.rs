@@ -34,6 +34,8 @@ pub struct Theme {
     pub diff_delete: Color,
     /// Background of the line where the debugger stopped.
     pub exec_line: Color,
+    /// Focus color of a graphical front end (active tab, input fields).
+    pub accent: Color,
 }
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color {
@@ -71,6 +73,7 @@ impl Theme {
             diff_insert: rgb(41, 68, 54),
             diff_delete: rgb(92, 61, 61),
             exec_line: rgb(45, 96, 153),
+            accent: rgb(74, 136, 199),
         }
     }
 

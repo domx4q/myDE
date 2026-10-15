@@ -26,7 +26,8 @@ Diese Pakete vorher installieren lassen:
 1. Archiv entpacken (`myde.zip` oder `myde.tar.gz`).
 2. Im Ordner `myde`: `./myde --check | tee check.txt`
 3. Jede Zeile zeigt ✓ (geht), ⚠ (geht eingeschränkt) oder ✗ (geht nicht) und was fehlt.
-   `check.txt` mitnehmen oder fotografieren – besonders die Zeile „Terminal“.
+   `check.txt` mitnehmen oder fotografieren – besonders die Zeilen „Terminal“ und „Fenster (GUI)“
+   (sagt, ob `myde-gui` dort laufen könnte: glibc-Version, Desktop-Sitzung, Bibliotheken, Schrift).
 
 ## Starten
 
@@ -207,6 +208,10 @@ allen Tasten ohne kitty: `Ctrl+Shift+…`, Doppel-Shift, AltGr-Zeichen. Bauen:
 Schrift: `fc-match monospace`, sonst DejaVu/Noto/Liberation Mono; eigene mit
 `MYDE_GUI_FONT=/pfad/schrift.ttf`, Größe `MYDE_GUI_SIZE=18` (Pixel). Fenster schließen = Beenden wie
 `Ctrl+Shift+Q`. Bilder in Notizen zeigt nur kitty.
+
+Im Fenster sehen Dialoge, Popups, Tabs und Eingabefelder wie Fensterelemente aus: Schatten, runde
+Ecken, Kopfleiste, durchgehende Linien, blaue Linie unter dem aktiven Tab. Der Text bleibt im
+festen Raster der Monospace-Schrift.
 
 ## Funktionen ein- und ausschalten
 
