@@ -15,11 +15,17 @@
 # max_mb = 20
 
 [lsp]
-## Sprachserver für C; [] schaltet Completion, Fehleranzeige und Navigation ab.
+## Sprachserver für C (und C++); [] schaltet Completion, Fehleranzeige und Navigation ab.
+## Andere Sprachen (Alltags-Ausgabe) starten ihren Server erst, wenn er hier steht – er kann
+## Code des geöffneten Projekts ausführen (build.rs, node_modules, Gradle), z. B. (je zwei Zeilen,
+## am Dateiende): [lsp.rust]  /  command = ["rust-analyzer"]
+## Weitere: pylsp (python), gopls (go), typescript-language-server --stdio (typescript, javascript).
 # command = ["clangd", "--header-insertion=never", "--header-insertion-decorators=0", "--function-arg-placeholders=0", "--log=error"]
 
 [format]
 ## Ctrl+Alt+L; style z. B. "Google" oder "{BasedOnStyle: LLVM, IndentWidth: 4}".
+## Andere Sprachen: Text über stdin/stdout, {file} = Dateipfad, z. B. (zwei Zeilen, am Dateiende):
+## [format.python]  /  command = ["ruff", "format", "-"]
 # command = ["clang-format"]
 # style = ""
 

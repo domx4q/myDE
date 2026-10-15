@@ -82,6 +82,15 @@ pub struct LangDef {
     pub rules: Rules,
     /// Enter after a line ending in `:` indents (Python).
     pub indent_after_colon: bool,
+    /// Default language server command (`[lsp.<id>] command` replaces it; C: `[lsp] command`).
+    pub server: &'static [&'static str],
+    /// The default server may run code of the opened project (build scripts, `node_modules`,
+    /// Gradle, plugins or interpreters named in project files): it starts only once `[lsp.<id>]`
+    /// names it. Only clangd (C, C++) starts on its own.
+    pub server_runs_code: bool,
+    /// Default formatter: reads the text on stdin, writes it formatted to stdout; `{file}` is
+    /// replaced by the file path (`[format.<id>] command` replaces it; C: clang-format).
+    pub formatter: &'static [&'static str],
 }
 
 /// A language: a cheap handle to its table entry.
@@ -125,6 +134,9 @@ static PLAIN_DEF: LangDef = LangDef {
     syntax: Syntax::Plain,
     rules: C_RULES,
     indent_after_colon: false,
+    server: &[],
+    server_runs_code: false,
+    formatter: &[],
 };
 
 const C_KEYWORDS: &[&str] = &[
@@ -218,6 +230,9 @@ static C_DEF: LangDef = LangDef {
     syntax: Syntax::Code,
     rules: C_RULES,
     indent_after_colon: false,
+    server: &["clangd"],
+    server_runs_code: false,
+    formatter: &[],
 };
 
 #[cfg(feature = "lang-cpp")]
@@ -309,6 +324,9 @@ static CPP_DEF: LangDef = LangDef {
     syntax: Syntax::Code,
     rules: C_RULES,
     indent_after_colon: false,
+    server: &["clangd"],
+    server_runs_code: false,
+    formatter: &[],
 };
 
 #[cfg(feature = "lang-rust")]
@@ -344,6 +362,9 @@ static RUST_DEF: LangDef = LangDef {
         ..C_RULES
     },
     indent_after_colon: false,
+    server: &["rust-analyzer"],
+    server_runs_code: true,
+    formatter: &["rustfmt", "--emit", "stdout", "--edition", "2021"],
 };
 
 #[cfg(feature = "lang-python")]
@@ -367,6 +388,9 @@ static PYTHON_DEF: LangDef = LangDef {
     syntax: Syntax::Code,
     rules: Rules { preproc: false, triple_quotes: true, at_annotations: true, ..C_RULES },
     indent_after_colon: true,
+    server: &["pylsp"],
+    server_runs_code: true,
+    formatter: &["black", "-q", "-"],
 };
 
 #[cfg(feature = "lang-shell")]
@@ -390,6 +414,9 @@ static SHELL_DEF: LangDef = LangDef {
     syntax: Syntax::Code,
     rules: Rules { preproc: false, multiline_double: true, comment_after_space: true, dollar_vars: true, ..C_RULES },
     indent_after_colon: false,
+    server: &["bash-language-server", "start"],
+    server_runs_code: true,
+    formatter: &["shfmt"],
 };
 
 #[cfg(feature = "lang-go")]
@@ -461,6 +488,9 @@ static GO_DEF: LangDef = LangDef {
     syntax: Syntax::Code,
     rules: Rules { preproc: false, backtick: true, ..C_RULES },
     indent_after_colon: false,
+    server: &["gopls"],
+    server_runs_code: true,
+    formatter: &["gofmt"],
 };
 
 #[cfg(feature = "lang-js")]
@@ -529,6 +559,9 @@ static JS_DEF: LangDef = LangDef {
     syntax: Syntax::Code,
     rules: Rules { preproc: false, backtick: true, ..C_RULES },
     indent_after_colon: false,
+    server: &["typescript-language-server", "--stdio"],
+    server_runs_code: true,
+    formatter: &["prettier", "--no-config", "--stdin-filepath", "{file}"],
 };
 
 #[cfg(feature = "lang-js")]
@@ -623,6 +656,9 @@ const JS_DEF_BASE: LangDef = LangDef {
     syntax: Syntax::Code,
     rules: C_RULES,
     indent_after_colon: false,
+    server: &["typescript-language-server", "--stdio"],
+    server_runs_code: true,
+    formatter: &["prettier", "--no-config", "--stdin-filepath", "{file}"],
 };
 
 #[cfg(feature = "lang-java")]
@@ -692,6 +728,9 @@ static JAVA_DEF: LangDef = LangDef {
     syntax: Syntax::Code,
     rules: Rules { preproc: false, at_annotations: true, ..C_RULES },
     indent_after_colon: false,
+    server: &["jdtls"],
+    server_runs_code: true,
+    formatter: &[],
 };
 
 #[cfg(feature = "lang-data")]
@@ -711,6 +750,9 @@ static MARKDOWN_DEF: LangDef = LangDef {
     syntax: Syntax::Markdown,
     rules: C_RULES,
     indent_after_colon: false,
+    server: &[],
+    server_runs_code: false,
+    formatter: &["prettier", "--no-config", "--stdin-filepath", "{file}"],
 };
 
 #[cfg(feature = "lang-data")]
@@ -730,6 +772,9 @@ static TOML_DEF: LangDef = LangDef {
     syntax: Syntax::Data,
     rules: Rules { preproc: false, triple_quotes: true, ..C_RULES },
     indent_after_colon: false,
+    server: &[],
+    server_runs_code: false,
+    formatter: &[],
 };
 
 #[cfg(feature = "lang-data")]
@@ -749,6 +794,9 @@ static JSON_DEF: LangDef = LangDef {
     syntax: Syntax::Code,
     rules: Rules { preproc: false, single_quote: false, ..C_RULES },
     indent_after_colon: false,
+    server: &[],
+    server_runs_code: false,
+    formatter: &["prettier", "--no-config", "--stdin-filepath", "{file}"],
 };
 
 #[cfg(feature = "lang-data")]
@@ -768,6 +816,9 @@ static YAML_DEF: LangDef = LangDef {
     syntax: Syntax::Data,
     rules: Rules { preproc: false, comment_after_space: true, ..C_RULES },
     indent_after_colon: true,
+    server: &[],
+    server_runs_code: false,
+    formatter: &["prettier", "--no-config", "--stdin-filepath", "{file}"],
 };
 
 #[cfg(feature = "lang-data")]
@@ -790,6 +841,9 @@ static MAKE_DEF: LangDef = LangDef {
     syntax: Syntax::Make,
     rules: Rules { preproc: false, single_quote: false, dollar_vars: true, ..C_RULES },
     indent_after_colon: false,
+    server: &[],
+    server_runs_code: false,
+    formatter: &[],
 };
 
 #[cfg(feature = "lang-data")]
@@ -823,6 +877,9 @@ static CMAKE_DEF: LangDef = LangDef {
     syntax: Syntax::Code,
     rules: Rules { preproc: false, single_quote: false, ..C_RULES },
     indent_after_colon: false,
+    server: &[],
+    server_runs_code: false,
+    formatter: &[],
 };
 
 /// Every language feature, built in or not (for `myde --features`): feature, names.

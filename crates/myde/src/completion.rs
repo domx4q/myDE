@@ -6,10 +6,12 @@ use crate::app::App;
 use crate::lsp::Pending;
 use myde_core::lexer::Tok;
 use myde_core::text::{is_word_char, line_start, line_string};
-use myde_core::textpos::{CompletionItem, Signature, from_lsp, strip_snippet};
+#[cfg(feature = "lsp")]
+use myde_core::textpos::to_lsp_in;
+use myde_core::textpos::{CompletionItem, Signature, from_lsp_in, strip_snippet};
 use myde_core::{Change, Edit, Selection, Selections, Transaction};
 #[cfg(feature = "lsp")]
-use myde_lsp::protocol::{parse_completion, parse_signature_help, path_to_uri, pos_json, to_lsp};
+use myde_lsp::protocol::{parse_completion, parse_signature_help, path_to_uri, pos_json};
 #[cfg(feature = "lsp")]
 use myde_lsp::serde_json::{Value, json};
 use myde_tui::popups::TEMPLATE_KIND;
@@ -119,7 +121,9 @@ impl App {
                 Some(c) => json!({"triggerKind": 2, "triggerCharacter": c.to_string()}),
                 None => json!({"triggerKind": 1}),
             };
-            let params = json!({"textDocument": {"uri": path_to_uri(&doc)}, "position": pos_json(to_lsp(rope, head)), "context": context});
+            let pos = to_lsp_in(rope, head, self.lsp.enc_of(&doc));
+            let params =
+                json!({"textDocument": {"uri": path_to_uri(&doc)}, "position": pos_json(pos), "context": context});
             self.lsp.request("textDocument/completion", params, Pending::Completion)
         };
         #[cfg(not(feature = "lsp"))]
@@ -206,10 +210,11 @@ impl App {
         let opens_call = text.chars().nth(caret.wrapping_sub(1)) == Some('(');
         // In a linked template field every caret gets the same replacement.
         let linked = self.in_template();
+        let enc = self.lsp.enc_of(&c.doc);
         actions::edit_op(self, |d, _| {
             let rope = d.rope();
             let head = d.sels().primary().head;
-            let start = item.range.map_or(c.anchor, |r| from_lsp(rope, r.0)).min(head);
+            let start = item.range.map_or(c.anchor, |r| from_lsp_in(rope, r.0, enc)).min(head);
             let mut end = head;
             if replace {
                 while end < rope.len_chars() && is_word_char(rope.char(end)) {
@@ -285,7 +290,7 @@ impl App {
         let doc = dv.doc.path.clone();
         let head = dv.doc.sels().primary().head;
         let line = dv.doc.rope().char_to_line(head);
-        let pos = to_lsp(dv.doc.rope(), head);
+        let pos = to_lsp_in(dv.doc.rope(), head, self.lsp.enc_of(&doc));
         self.lsp.sync(&self.docs);
         let params = json!({"textDocument": {"uri": path_to_uri(&doc)}, "position": pos_json(pos)});
         if let Some(id) = self.lsp.request("textDocument/signatureHelp", params, Pending::Signature) {

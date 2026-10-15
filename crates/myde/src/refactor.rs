@@ -8,10 +8,11 @@ use crate::overlay::RenameState;
 use crate::overlay::{Overlay, PickKind, PickState};
 use myde_core::template::Session;
 use myde_core::text::{last_line, line_string, word_at};
+use myde_core::textpos::{edits_to_changes_in, from_lsp_in, to_lsp_in};
 use myde_core::{Assoc, Change, Edit, Rope, Selection, Selections, Transaction};
+use myde_lsp::protocol::FileEdits;
 use myde_lsp::protocol::{CodeAction, parse_code_actions};
-use myde_lsp::protocol::{FileEdits, edits_to_changes};
-use myde_lsp::protocol::{LspPos, LspRange, from_lsp, parse_locations, path_to_uri, pos_json, to_lsp};
+use myde_lsp::protocol::{LspPos, LspRange, parse_locations, path_to_uri, pos_json};
 use myde_lsp::protocol::{parse_prepare_rename, parse_workspace_edit};
 use myde_lsp::serde_json::{Value, json};
 use myde_tui::field::TextField;
@@ -59,8 +60,9 @@ impl App {
         }
         let mut count = 0;
         for (i, edits) in targets {
+            let enc = self.lsp.enc_of(&self.docs[i].doc.path);
             let dv = &mut self.docs[i];
-            let changes = edits_to_changes(dv.doc.rope(), edits);
+            let changes = edits_to_changes_in(dv.doc.rope(), edits, enc);
             count += changes.len();
             let tx = Transaction::new(dv.doc.rope(), changes);
             let sels = dv
@@ -86,7 +88,8 @@ impl App {
         let head = dv.doc.sels().primary().head;
         let (a, b) = word_at(rope, head);
         let word = rope.slice(a..b).to_string();
-        let params = json!({"textDocument": {"uri": path_to_uri(&dv.doc.path)}, "position": pos_json(to_lsp(rope, head)),
+        let pos = to_lsp_in(rope, head, self.lsp.enc_of(&dv.doc.path));
+        let params = json!({"textDocument": {"uri": path_to_uri(&dv.doc.path)}, "position": pos_json(pos),
                             "context": {"includeDeclaration": true}});
         let pending = Pending::References { word, from: (dv.doc.path.clone(), head) };
         self.lsp.sync(&self.docs);
@@ -142,8 +145,8 @@ impl App {
         let head = dv.doc.sels().primary().head;
         let (a, b) = word_at(rope, head);
         let word = rope.slice(a..b).to_string();
-        let params =
-            json!({"textDocument": {"uri": path_to_uri(&dv.doc.path)}, "position": pos_json(to_lsp(rope, head))});
+        let pos = to_lsp_in(rope, head, self.lsp.enc_of(&dv.doc.path));
+        let params = json!({"textDocument": {"uri": path_to_uri(&dv.doc.path)}, "position": pos_json(pos)});
         let pending = Pending::PrepareRename { word, from: (dv.doc.path.clone(), head) };
         self.lsp.sync(&self.docs);
         if self.lsp.request("textDocument/prepareRename", params, pending).is_none() {
@@ -159,14 +162,15 @@ impl App {
             self.set_status("Hier gibt es nichts umzubenennen");
             return;
         };
+        let enc = self.lsp.enc_of(&from.0);
         let in_range = range.and_then(|r| {
             let rope = self.active_doc()?.doc.rope();
-            let (a, b) = (from_lsp(rope, r.0), from_lsp(rope, r.1));
+            let (a, b) = (from_lsp_in(rope, r.0, enc), from_lsp_in(rope, r.1, enc));
             Some(rope.slice(a..b.max(a)).to_string())
         });
         let old = placeholder.or(in_range).filter(|s| !s.is_empty()).unwrap_or(word);
         let Some(dv) = self.active_doc() else { return };
-        let params = json!({"textDocument": {"uri": path_to_uri(&from.0)}, "position": pos_json(to_lsp(dv.doc.rope(), from.1)),
+        let params = json!({"textDocument": {"uri": path_to_uri(&from.0)}, "position": pos_json(to_lsp_in(dv.doc.rope(), from.1, enc)),
                             "context": {"includeDeclaration": true}});
         let pending = Pending::InplaceRename { old: old.clone(), from: from.clone(), version: dv.doc.version() };
         if self.lsp.request("textDocument/references", params, pending).is_none() {
@@ -191,12 +195,13 @@ impl App {
         if self.docs[i].doc.read_only.is_some() {
             return self.set_error(format!("{} ist schreibgeschützt", self.docs[i].title()));
         }
+        let enc = self.lsp.enc_of(&from.0);
         let rope = self.docs[i].doc.rope();
         let mut places = Vec::new();
         let mut others: Vec<(PathBuf, Vec<LspRange>)> = Vec::new();
         for (path, r) in parse_locations(&result) {
             if path == from.0 {
-                let (a, b) = (from_lsp(rope, r.0), from_lsp(rope, r.1));
+                let (a, b) = (from_lsp_in(rope, r.0, enc), from_lsp_in(rope, r.1, enc));
                 if a < b && rope.slice(a..b) == old.as_str() {
                     places.push((a, b));
                 }
@@ -291,8 +296,11 @@ impl App {
         for (file, ranges) in &r.others {
             let open = self.docs.iter().find(|d| d.doc.path == *file).map(|d| d.doc.rope().clone());
             let rope = open.or_else(|| std::fs::read_to_string(file).ok().map(|s| Rope::from_str(&s)));
+            let enc = self.lsp.enc_of(file);
             let fits = rope.is_some_and(|rope| {
-                ranges.iter().all(|&(a, b)| place_text(&rope, (from_lsp(&rope, a), from_lsp(&rope, b))) == r.old)
+                ranges
+                    .iter()
+                    .all(|&(a, b)| place_text(&rope, (from_lsp_in(&rope, a, enc), from_lsp_in(&rope, b, enc))) == r.old)
             });
             if !fits {
                 let shown =
@@ -338,7 +346,8 @@ impl App {
             return;
         }
         let Some(dv) = self.docs.iter().find(|d| d.doc.path == st.doc) else { return };
-        let params = json!({"textDocument": {"uri": path_to_uri(&st.doc)}, "position": pos_json(to_lsp(dv.doc.rope(), st.pos)),
+        let pos = to_lsp_in(dv.doc.rope(), st.pos, self.lsp.enc_of(&st.doc));
+        let params = json!({"textDocument": {"uri": path_to_uri(&st.doc)}, "position": pos_json(pos),
                             "newName": name});
         let versions = self.docs.iter().map(|d| (d.doc.path.clone(), d.doc.version())).collect();
         self.lsp.sync(&self.docs);
@@ -410,7 +419,9 @@ impl App {
             .filter(|d| rope.char_to_line(d.from.min(len)) <= line && line <= rope.char_to_line(d.to.min(len)))
             .map(|d| d.lsp.clone())
             .collect();
-        let range = json!({"start": pos_json(to_lsp(rope, p.from())), "end": pos_json(to_lsp(rope, p.to()))});
+        let enc = self.lsp.enc_of(&dv.doc.path);
+        let range =
+            json!({"start": pos_json(to_lsp_in(rope, p.from(), enc)), "end": pos_json(to_lsp_in(rope, p.to(), enc))});
         let params = json!({"textDocument": {"uri": path_to_uri(&dv.doc.path)}, "range": range, "context": {"diagnostics": diags}});
         let pending = Pending::CodeActions { from: (dv.doc.path.clone(), p.head), version: dv.doc.version() };
         self.lsp.sync(&self.docs);
@@ -421,7 +432,7 @@ impl App {
 
     pub(crate) fn on_code_actions(&mut self, result: Value, from: (PathBuf, usize), version: u64) {
         let here = self.active_doc().map(|d| (d.doc.path.clone(), d.doc.sels().primary().head, d.doc.version()));
-        if here != Some((from.0, from.1, version)) || !matches!(self.overlay, Overlay::None) {
+        if here != Some((from.0.clone(), from.1, version)) || !matches!(self.overlay, Overlay::None) {
             return; // the user moved on or typed
         }
         let actions = parse_code_actions(&result);
@@ -430,12 +441,16 @@ impl App {
             return;
         }
         let rows = actions.iter().map(|a| a.title.clone()).collect();
-        self.overlay =
-            Overlay::Pick(PickState { title: "Aktionen".into(), rows, selected: 0, kind: PickKind::Actions(actions) });
+        self.overlay = Overlay::Pick(PickState {
+            title: "Aktionen".into(),
+            rows,
+            selected: 0,
+            kind: PickKind::Actions(from.0, actions),
+        });
     }
 
     /// Applies the action's edit, then runs its command on the server (whose edits come back as applyEdit).
-    pub fn run_code_action(&mut self, a: CodeAction) {
+    pub fn run_code_action(&mut self, path: &Path, a: CodeAction) {
         if !a.edit.is_empty() {
             if let Err(e) = self.apply_workspace_edit(&a.edit) {
                 self.set_error(e);
@@ -446,7 +461,7 @@ impl App {
         if let Some(cmd) = a.command {
             self.command_versions = Some(self.docs.iter().map(|d| (d.doc.path.clone(), d.doc.version())).collect());
             self.lsp.sync(&self.docs);
-            if self.lsp.request("workspace/executeCommand", cmd, Pending::Command).is_none() {
+            if self.lsp.request_for(path, "workspace/executeCommand", cmd, Pending::Command).is_none() {
                 self.set_status("clangd nicht bereit");
             }
         }

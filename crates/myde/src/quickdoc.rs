@@ -71,8 +71,9 @@ impl App {
         let word = rope.slice(a..b).to_string();
         #[cfg(feature = "lsp")]
         {
-            use myde_lsp::protocol::{path_to_uri, pos_json, to_lsp};
-            let params = myde_lsp::serde_json::json!({"textDocument": {"uri": path_to_uri(&dv.doc.path)}, "position": pos_json(to_lsp(rope, head))});
+            use myde_core::textpos::to_lsp_in;
+            use myde_lsp::protocol::{path_to_uri, pos_json};
+            let params = myde_lsp::serde_json::json!({"textDocument": {"uri": path_to_uri(&dv.doc.path)}, "position": pos_json(to_lsp_in(rope, head, self.lsp.enc_of(&dv.doc.path)))});
             let pending = crate::lsp::Pending::Hover {
                 word: word.clone(),
                 doc: dv.doc.path.clone(),

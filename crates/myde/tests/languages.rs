@@ -205,3 +205,244 @@ fn a_program_that_cannot_start_is_not_an_apt_package() {
     }
     assert!(!a.run.console.text().contains("apt install"), "{}", a.run.console.text());
 }
+
+// ---- language servers (M6b2) ----
+
+#[cfg(all(feature = "lsp", feature = "lang-python"))]
+mod servers {
+    use super::*;
+    use myde_lsp::serde_json::{Value, json};
+    use std::path::Path;
+
+    /// `examples/fake_lsp` with `script`, recording into `<dir>/<name>.txt`; returns the command.
+    pub fn fake(d: &Path, name: &str, script: &Value) -> (String, PathBuf) {
+        let exe = std::env::current_exe().unwrap();
+        let bin = exe.parent().unwrap().parent().unwrap().join("examples/fake_lsp");
+        let record = d.join(format!("{name}.txt"));
+        let mut script = script.clone();
+        script["record"] = json!(record.display().to_string());
+        let path = d.join(format!("{name}.json"));
+        fs::write(&path, script.to_string()).unwrap();
+        (format!("[{:?}, {:?}]", bin.display().to_string(), path.display().to_string()), record)
+    }
+
+    pub fn pump(a: &mut App, cond: impl Fn(&App) -> bool) -> bool {
+        for _ in 0..500 {
+            a.tick(std::time::Instant::now());
+            a.poll_lsp();
+            a.after_event();
+            if cond(a) {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        false
+    }
+
+    pub fn recorded(p: &Path) -> String {
+        fs::read_to_string(p).unwrap_or_default()
+    }
+
+    /// C and Python files open, each language with its own fake server.
+    pub fn two_servers(name: &str, py_script: Value) -> (PathBuf, App, PathBuf, PathBuf) {
+        let d = tmp(name);
+        let (c_cmd, c_rec) = fake(&d, "c", &json!({}));
+        let (py_cmd, py_rec) = fake(&d, "py", &py_script);
+        fs::write(
+            d.join("config/config.toml"),
+            format!("[lsp]\ncommand = {c_cmd}\n\n[lsp.python]\ncommand = {py_cmd}\n"),
+        )
+        .unwrap();
+        fs::write(d.join("main.c"), "int main(void) { return 0; }\n").unwrap();
+        fs::write(d.join("t.py"), "s = '😀'; x = 1\n").unwrap();
+        let mut a = App::new(Options {
+            files: vec![d.join("main.c"), d.join("t.py")],
+            state_dir: d.join("state"),
+            config_dir: d.join("config"),
+            system_clipboard: false,
+        });
+        assert!(pump(&mut a, |_| recorded(&c_rec).contains("didOpen") && recorded(&py_rec).contains("didOpen")));
+        (d, a, c_rec, py_rec)
+    }
+
+    #[test]
+    fn each_language_gets_its_own_server() {
+        let (_, _, c_rec, py_rec) = two_servers("two", json!({}));
+        let (c, py) = (recorded(&c_rec), recorded(&py_rec));
+        assert!(c.contains("languageId\tc") && !c.contains("languageId\tpython"), "{c}");
+        assert!(py.contains("languageId\tpython") && !py.contains("main.c"), "{py}");
+        assert!(py.contains("utf-32") && py.contains("utf-16"), "both encodings offered: {py}");
+    }
+
+    #[test]
+    fn requests_go_to_the_server_of_the_file() {
+        let (_, mut a, c_rec, py_rec) = two_servers("route", json!({"textDocument/hover": {"contents": "py-doc"}}));
+        a.activate(a.docs.iter().position(|d| d.doc.path.ends_with("t.py")).unwrap());
+        key(&mut a, KeyCode::Char('q'), M::CONTROL);
+        assert!(pump(&mut a, |_| recorded(&py_rec).contains("textDocument/hover")));
+        assert!(!recorded(&c_rec).contains("textDocument/hover"));
+        assert!(pump(
+            &mut a,
+            |a| matches!(&a.overlay, Overlay::Doc(d) if d.lines.iter().any(|l| l.contains("py-doc")))
+        ));
+    }
+
+    #[test]
+    fn utf16_servers_count_an_emoji_twice() {
+        // No positionEncoding in the answer: UTF-16, the LSP default. `x` is char 9, UTF-16 unit 10.
+        let diag = json!([{"range": {"start": {"line": 0, "character": 10}, "end": {"line": 0, "character": 11}},
+                            "severity": 1, "message": "x unbekannt"}]);
+        let (_, mut a, _, _) = two_servers("utf16", json!({"capabilities": {}, "diagnostics": diag}));
+        let py = a.docs.iter().position(|d| d.doc.path.ends_with("t.py")).unwrap();
+        assert!(pump(&mut a, |a| !a.docs[py].diags.is_empty()));
+        assert_eq!((a.docs[py].diags[0].from, a.docs[py].diags[0].to), (9, 10));
+    }
+
+    #[test]
+    fn a_language_without_a_server_starts_none() {
+        let d = tmp("no-server");
+        let (cmd, rec) = fake(&d, "py", &json!({}));
+        fs::write(d.join("config/config.toml"), format!("[lsp]\ncommand = []\n\n[lsp.python]\ncommand = {cmd}\n"))
+            .unwrap();
+        let mut a = app(&d, "notes.txt", "hallo\n");
+        pump(&mut a, |_| false);
+        assert!(recorded(&rec).is_empty(), "a text file needs no server");
+    }
+
+    #[test]
+    fn a_file_without_a_server_asks_no_other_server() {
+        let d = tmp("no-fallback");
+        let (c_cmd, c_rec) = fake(&d, "c", &json!({}));
+        fs::write(d.join("config/config.toml"), format!("[lsp]\ncommand = {c_cmd}\n")).unwrap();
+        fs::write(d.join("main.c"), "int main(void) { return 0; }\n").unwrap();
+        fs::write(d.join("t.py"), "x = 1\n").unwrap();
+        let mut a = App::new(Options {
+            files: vec![d.join("main.c"), d.join("t.py")],
+            state_dir: d.join("state"),
+            config_dir: d.join("config"),
+            system_clipboard: false,
+        });
+        assert!(pump(&mut a, |_| recorded(&c_rec).contains("didOpen")));
+        a.activate(1);
+        key(&mut a, KeyCode::Char('q'), M::CONTROL);
+        key(&mut a, KeyCode::Esc, M::NONE);
+        key(&mut a, KeyCode::F(6), M::SHIFT);
+        pump(&mut a, |_| false);
+        let c = recorded(&c_rec);
+        assert!(!c.contains("hover") && !c.contains("prepareRename"), "{c}");
+    }
+
+    #[test]
+    fn a_chosen_code_action_runs_on_the_server_that_offered_it() {
+        let action = json!([{"title": "Tweak", "command": {"command": "c.tweak", "arguments": []}}]);
+        let diag = json!([{"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}},
+                            "severity": 1, "message": "py"}]);
+        let d = tmp("command-route");
+        let (c_cmd, c_rec) = fake(&d, "c", &json!({"textDocument/codeAction": action}));
+        let (py_cmd, py_rec) = fake(&d, "py", &json!({"diagnostics": diag}));
+        fs::write(
+            d.join("config/config.toml"),
+            format!("[lsp]\ncommand = {c_cmd}\n\n[lsp.python]\ncommand = {py_cmd}\n"),
+        )
+        .unwrap();
+        fs::write(d.join("main.c"), "int main(void) { return 0; }\n").unwrap();
+        fs::write(d.join("t.py"), "x = 1\n").unwrap();
+        let mut a = App::new(Options {
+            files: vec![d.join("t.py"), d.join("main.c")],
+            state_dir: d.join("state"),
+            config_dir: d.join("config"),
+            system_clipboard: false,
+        });
+        assert!(pump(&mut a, |_| recorded(&c_rec).contains("didOpen") && recorded(&py_rec).contains("didOpen")));
+        let c = a.docs.iter().position(|d| d.doc.path.ends_with("main.c")).unwrap();
+        a.activate(c);
+        key(&mut a, KeyCode::Enter, M::ALT);
+        assert!(pump(&mut a, |a| matches!(a.overlay, Overlay::Pick(_))));
+        // Meanwhile the Python server speaks last (diagnostics after a change).
+        let py = a.docs.iter().position(|d| d.doc.path.ends_with("t.py")).unwrap();
+        let e = myde_core::edit::insert_text(&a.docs[py].doc, "y");
+        a.docs[py].doc.apply(e).unwrap();
+        a.after_event();
+        assert!(pump(&mut a, |_| recorded(&py_rec).contains("didChange")));
+        // Its diagnostics for the change are the last event handled.
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        a.poll_lsp();
+        key(&mut a, KeyCode::Enter, M::NONE);
+        assert!(pump(&mut a, |_| recorded(&c_rec).contains("workspace/executeCommand")), "C:\n{}", recorded(&c_rec));
+        assert!(!recorded(&py_rec).contains("workspace/executeCommand"));
+    }
+
+    /// Servers that may run project code (build.rs, node_modules, Gradle) start only when the
+    /// settings name them; until then the status bar says how.
+    #[cfg(feature = "lang-rust")]
+    #[test]
+    fn code_running_servers_wait_for_the_settings() {
+        let d = tmp("trust");
+        fs::write(d.join("config/config.toml"), "[lsp]\ncommand = []\n").unwrap();
+        let mut a = app(&d, "main.rs", "fn main() {}\n");
+        pump(&mut a, |_| false);
+        let label = a.lsp.label_for(&a.docs[0]).unwrap_or_default();
+        assert!(label.contains("[lsp.rust]"), "{label}");
+        // Only clangd starts on its own: Python's server could run project plugins too.
+        let py = app(&d, "t.py", "x = 1\n");
+        assert!(py.lsp.label_for(&py.docs[0]).unwrap_or_default().contains("[lsp.python]"));
+        assert!(!a.lsp.is_ready());
+        let (cmd, rec) = fake(&d, "rs", &json!({}));
+        fs::write(d.join("config/config.toml"), format!("[lsp.rust]\ncommand = {cmd}\n")).unwrap();
+        let mut b = app(&d, "lib.rs", "pub fn f() {}\n");
+        assert!(pump(&mut b, |_| recorded(&rec).contains("languageId\trust")));
+    }
+}
+
+// ---- Ctrl+Alt+L per language ----
+
+#[cfg(all(feature = "format", feature = "lang-python"))]
+mod formatters {
+    use super::*;
+
+    fn with_formatter(name: &str, cmd: &str, text: &str) -> App {
+        let d = tmp(name);
+        fs::write(d.join("config/config.toml"), format!("[lsp]\ncommand = []\n\n[format.python]\ncommand = {cmd}\n"))
+            .unwrap();
+        app(&d, "t.py", text)
+    }
+
+    fn text(a: &App) -> String {
+        a.docs[a.active].doc.rope().to_string()
+    }
+
+    #[test]
+    fn the_formatter_gets_the_text_on_stdin_and_one_undo_reverts_it() {
+        let mut a = with_formatter("fmt-ok", r#"["sh", "-c", "tr a-z A-Z"]"#, "x = 1\nprint(x)\n");
+        key(&mut a, KeyCode::Char('l'), M::CONTROL | M::ALT);
+        assert_eq!(text(&a), "X = 1\nPRINT(X)\n", "{:?}", a.status());
+        key(&mut a, KeyCode::Char('z'), M::CONTROL);
+        assert_eq!(text(&a), "x = 1\nprint(x)\n");
+    }
+
+    #[test]
+    fn a_failing_formatter_changes_nothing_and_says_why() {
+        let mut a = with_formatter("fmt-fail", r#"["sh", "-c", "echo kaputt >&2; exit 1"]"#, "x = 1\n");
+        key(&mut a, KeyCode::Char('l'), M::CONTROL | M::ALT);
+        assert_eq!(text(&a), "x = 1\n");
+        assert!(a.status().is_some_and(|s| s.contains("kaputt")), "{:?}", a.status());
+        let mut b = with_formatter("fmt-missing", r#"["myde-no-such-formatter"]"#, "x = 1\n");
+        key(&mut b, KeyCode::Char('l'), M::CONTROL | M::ALT);
+        assert!(b.status().is_some_and(|s| s.contains("myde-no-such-formatter")), "{:?}", b.status());
+    }
+
+    #[test]
+    fn a_formatter_without_output_leaves_the_text_alone() {
+        let mut a = with_formatter("fmt-silent", r#"["sh", "-c", "cat > /dev/null"]"#, "x = 1\n");
+        key(&mut a, KeyCode::Char('l'), M::CONTROL | M::ALT);
+        assert_eq!(text(&a), "x = 1\n");
+        assert!(a.status().is_some_and(|s| s.contains("keine Ausgabe")), "{:?}", a.status());
+    }
+
+    #[test]
+    fn the_file_name_is_passed_where_asked() {
+        let mut a = with_formatter("fmt-file", r#"["sh", "-c", "echo \"$1\"", "sh", "{file}"]"#, "x\n");
+        key(&mut a, KeyCode::Char('l'), M::CONTROL | M::ALT);
+        assert!(text(&a).trim_end().ends_with("t.py"), "{}", text(&a));
+    }
+}
