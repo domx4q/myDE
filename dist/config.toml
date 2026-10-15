@@ -8,6 +8,8 @@
 # use_tabs = false
 ## Automatisch speichern nach so vielen Millisekunden ohne Tastendruck:
 # autosave_idle_ms = 2000
+## Vim-Modus beim Start (nur Alltags-Ausgabe; umschalten: Ctrl+Shift+A „Vim Emulator“):
+# vim = false
 
 [history]
 ## Local History: Versionen je Datei und Größe insgesamt.
@@ -60,3 +62,4 @@
 # embedded_notes = true
 # debugger = true
 # git = true
+# vim = true

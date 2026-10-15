@@ -235,6 +235,29 @@ Annotate (Autor und Datum je Zeile, Klick zeigt den Commit) und den Diff der akt
 über das Git-Menü oder `Ctrl+Shift+A` („Annotate“, „Show Diff“). Braucht das Programm `git`; Passwörter
 fragt myDE nicht ab – für Push einen SSH-Agenten oder Credential-Helper einrichten.
 
+## Vim-Modus (Alltags-Ausgabe)
+
+Wie IdeaVim in JetBrains: Vim-Bedienung im Editor, die IDE-Tasten bleiben. Aus beim Start; einschalten
+mit `Ctrl+Shift+A` „Vim Emulator“ (gilt bis zum Beenden) oder dauerhaft in `config.toml`:
+`[editor]` `vim = true`. Die Statusleiste zeigt rechts den Modus (`NORMAL`, `INSERT`, `VISUAL`, …);
+in Normal und Visual ist der Caret ein Block.
+
+- **Insert-Modus** ist der gewohnte myDE-Editor (Completion, Live Templates, Klammerpaare, alle
+  Ctrl-Tasten); `Esc` (oder `Ctrl+[`) geht nach Normal.
+- **Normal/Visual:** Vim bekommt alle Tasten ohne Ctrl/Alt und `Ctrl+R` `Ctrl+D` `Ctrl+U` `Ctrl+O`
+  `Ctrl+I` `Ctrl+V` `Ctrl+A` `Ctrl+X` (in Visual sind `Ctrl+A`/`Ctrl+X` Alles auswählen/Ausschneiden);
+  alles andere (`Ctrl+S`, `Ctrl+Shift+A`, `Ctrl+B`, `Ctrl+E`, `Alt+…`, `F…`, Doppel-Shift) bleibt IDE.
+  Mehrere Auswahlen (`Alt+J`), Live Templates und Umbenennen schalten auf Insert: Tippen ersetzt.
+- Bewegungen, Operatoren (`d c y > < gu gU g~ gc`) mit Textobjekten (`iw`, `i(`, `a"`, `ip` …), Zähler,
+  `.`, Register (`"a`…; das unbenannte Register ist die Zwischenablage), Makros `qa`…`q` / `@a`,
+  Marken `ma` / `` `a ``, Suche `/` `?` `n` `N` `*` `#` (Muster in Regex-Syntax wie bei `Ctrl+F`,
+  `\<` `\>` gehen), Visual `v` `V` `Ctrl+V` (Block: `I`/`A` schreiben auf allen Zeilen).
+- Wie nvim: `Y` = `y$`, `gcc`/`gc` kommentieren, `gd` Deklaration, `K` Doku, `grn` umbenennen, `grr`
+  Verwendungen, `gra` Alt+Enter, `gO` Struktur, `[d` `]d` Fehler, `gt` `gT` Tabs, `Ctrl+O`/`Ctrl+I`.
+- `:w` `:q` `:wq` `:x` `:wa` `:qa` `:12` `:e datei` `:bn` `:bp` `:noh` `:s/alt/neu/g` (mit `%`,
+  `'<,'>`, `3,7`). `:q` schließt den Tab. **`:q!` verwirft nichts** – myDE speichert immer.
+- Ein Vim-Befehl samt getipptem Text ist ein Schritt für `u` (und `Ctrl+Z`).
+
 ## Funktionen ein- und ausschalten
 
 `./myde --features` zeigt, welche Funktionen im Programm stecken und welche eingeschaltet sind.

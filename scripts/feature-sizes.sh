@@ -9,7 +9,7 @@ dir=target/feature-sizes
 all=(lsp format templates run terminal find-in-path notes media debugger)
 langs=(lang-cpp lang-rust lang-python lang-shell lang-go lang-js lang-java lang-data)
 # Everyday functions outside the exam preset.
-extras=(git)
+extras=(git vim)
 # Features that need another one (Cargo would add it back).
 needs_of() {
     case $1 in

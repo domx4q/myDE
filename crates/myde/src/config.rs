@@ -37,6 +37,7 @@ pub struct FeaturesConfig {
     pub embedded_notes: bool,
     pub debugger: bool,
     pub git: bool,
+    pub vim: bool,
 }
 
 /// Keys in `[features]` that name no feature (a typo would otherwise keep a function on).
@@ -63,6 +64,7 @@ impl Default for FeaturesConfig {
             embedded_notes: true,
             debugger: true,
             git: true,
+            vim: true,
         }
     }
 }
@@ -91,11 +93,13 @@ pub struct EditorConfig {
     pub indent_size: usize,
     pub use_tabs: bool,
     pub autosave_idle_ms: u64,
+    /// Vim mode at start (feature `vim`, Spec 11.6).
+    pub vim: bool,
 }
 
 impl Default for EditorConfig {
     fn default() -> Self {
-        Self { tab_width: 4, indent_size: 4, use_tabs: false, autosave_idle_ms: 2000 }
+        Self { tab_width: 4, indent_size: 4, use_tabs: false, autosave_idle_ms: 2000, vim: false }
     }
 }
 

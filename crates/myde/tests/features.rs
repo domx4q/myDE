@@ -79,14 +79,15 @@ fn presets_cover_the_exam_build() {
     let cargo = cargo_features();
     let mut klausur = names(&cargo["klausur"]);
     klausur.sort_unstable();
-    // Git is for everyday use only (Spec 11.5): the exam computer has no repository.
-    let everyday = [Feature::EmbeddedNotes, Feature::Git];
+    // Git and Vim are for everyday use only (Spec 11.5, 11.6): the exam stays as it was.
+    let everyday = [Feature::EmbeddedNotes, Feature::Git, Feature::Vim];
     let mut want: Vec<String> =
         Feature::ALL.iter().filter(|f| !everyday.contains(f)).map(|f| f.name().to_string()).collect();
     want.sort_unstable();
     assert_eq!(klausur, want);
     assert!(names(&cargo["alltag"]).contains(&"klausur".to_string()));
     assert!(names(&cargo["alltag"]).contains(&"git".to_string()));
+    assert!(names(&cargo["alltag"]).contains(&"vim".to_string()));
     assert_eq!(names(&cargo["default"]), ["alltag"]);
 }
 
