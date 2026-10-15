@@ -98,7 +98,7 @@ fn open_pty(rows: u16, cols: u16) -> io::Result<(File, File, PathBuf)> {
 }
 
 fn set_size(master: &File, rows: u16, cols: u16) {
-    let ws = libc::winsize { ws_row: rows.max(1), ws_col: cols.max(1), ws_xpixel: 0, ws_ypixel: 0 };
+    let ws = libc::winsize { ws_row: rows.max(2), ws_col: cols.max(2), ws_xpixel: 0, ws_ypixel: 0 };
     // SAFETY: TIOCSWINSZ only reads the winsize behind the pointer.
     unsafe {
         libc::ioctl(master.as_raw_fd(), libc::TIOCSWINSZ, &ws);
