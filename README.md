@@ -60,6 +60,7 @@ und einzelne Shift-Tasten gar nicht. myDE merkt das beim Start und nimmt dann zu
 | Alt+Shift+U | Ctrl+Shift+U | Groß/klein umschalten |
 | Alt+Shift+W | Ctrl+Shift+W | Auswahl verkleinern |
 | Alt+Shift+C | Ctrl+Shift+C | Pfad kopieren |
+| Alt+Shift+K | Ctrl+Shift+K | Push (Git, Alltags-Ausgabe) |
 
 `Ctrl+/` (Kommentar) und Backspace gehen auch dort. Einfügen im Terminal/Run-Fenster: `Shift+Einfg`.
 Vorsicht: `Ctrl+Shift+Z` kommt dort als `Ctrl+Z` an (Rückgängig) – für Redo `Alt+Shift+Z`.
