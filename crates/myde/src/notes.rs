@@ -485,7 +485,7 @@ impl App {
         let Some(e) = self.notes.rows.get(i).cloned() else { return };
         self.notes.selected = i;
         self.notes.speed.clear();
-        let inner = Rect::new(area.x + 1, area.y, area.width.saturating_sub(1), area.height);
+        let inner = Rect::new(area.x, area.y, area.width.saturating_sub(1), area.height);
         let mx = myde_tui::tree::tree_marker_x(inner, e.depth);
         let now = Instant::now();
         let double = self.notes.last_click.is_some_and(|(t, j)| j == i && now.duration_since(t) <= DOUBLE_CLICK);
