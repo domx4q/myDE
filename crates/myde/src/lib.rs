@@ -3,6 +3,7 @@
 pub mod actions;
 pub mod app;
 pub mod assist;
+pub mod bottom;
 pub mod check;
 pub mod clipboard;
 pub mod completion;
@@ -27,6 +28,10 @@ pub mod problems;
 pub mod reading;
 pub mod refactor;
 pub mod render;
+#[cfg(feature = "run")]
+pub mod run;
+#[cfg(not(feature = "run"))]
+#[path = "run_off.rs"]
 pub mod run;
 pub mod runtime;
 pub mod semantic;
@@ -37,5 +42,9 @@ pub mod templates;
 #[cfg(not(feature = "templates"))]
 #[path = "templates_off.rs"]
 pub mod templates;
+#[cfg(feature = "terminal")]
+pub mod terminal;
+#[cfg(not(feature = "terminal"))]
+#[path = "terminal_off.rs"]
 pub mod terminal;
 pub mod tree;

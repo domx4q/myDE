@@ -322,6 +322,7 @@ impl App {
                     match c.kind {
                         #[cfg(feature = "find-in-path")]
                         ConfirmKind::ReplaceAll(st) => self.overlay = Overlay::FindPath(*st),
+                        #[cfg(feature = "run")]
                         ConfirmKind::CompileFlags { run } => self.compile_flags_answer(false, run),
                         _ => {}
                     }
@@ -336,6 +337,7 @@ impl App {
         match kind {
             #[cfg(feature = "find-in-path")]
             ConfirmKind::ReplaceAll(st) => self.replace_all_confirmed(*st),
+            #[cfg(feature = "run")]
             ConfirmKind::CompileFlags { run } => self.compile_flags_answer(true, run),
             ConfirmKind::Trash(p) => {
                 if !self.save_under(&p) {

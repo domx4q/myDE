@@ -373,6 +373,7 @@ impl App {
                     cursor = None;
                 }
             }
+            #[cfg(feature = "terminal")]
             if self.term.open
                 && panel_h > 0
                 && self.problems.is_none()
@@ -392,6 +393,7 @@ impl App {
                     cursor = at;
                 }
             }
+            #[cfg(feature = "run")]
             if self.run.open && !self.term.open && panel_h > 0 && self.problems.is_none() {
                 self.run.console.resize(panel_h - 1, panel.width);
                 let marks = self.run_marks();
@@ -483,6 +485,7 @@ impl App {
                     let help = match p.kind {
                         crate::overlay::PickKind::Usages(_) => " ↑↓ wählen · Enter springen · Esc schließen",
                         crate::overlay::PickKind::Actions(_) => " ↑↓ wählen · Enter ausführen · Esc schließen",
+                        #[cfg(feature = "run")]
                         crate::overlay::PickKind::Program(_) => " ↑↓ wählen · Enter starten · Esc abbrechen",
                     };
                     popups::render_pick(buf, area, &p.title, &p.rows, p.selected, help, &self.theme);

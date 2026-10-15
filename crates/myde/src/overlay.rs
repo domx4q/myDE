@@ -66,6 +66,7 @@ pub enum PickKind {
     Usages(Vec<(PathBuf, LspPos)>),
     Actions(Vec<CodeAction>),
     /// Programs after a make/CMake build.
+    #[cfg(feature = "run")]
     Program(Vec<PathBuf>),
 }
 
@@ -122,6 +123,7 @@ pub enum ConfirmKind {
     #[cfg(feature = "find-in-path")]
     ReplaceAll(Box<FindPathState>),
     /// Create compile_flags.txt, then build (and run).
+    #[cfg(feature = "run")]
     CompileFlags {
         run: bool,
     },

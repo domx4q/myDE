@@ -3,8 +3,8 @@
 
 use crate::actions;
 use crate::app::App;
+use crate::bottom::DEFAULT_SIZE;
 use crate::overlay::{ConfirmKind, ConfirmState, Overlay, PickKind, PickState};
-use crate::terminal::DEFAULT_SIZE;
 use myde_core::build::{self, Choice, Kind};
 use myde_core::locations::{self, Loc, Severity};
 use myde_core::symbols::SymKind;
