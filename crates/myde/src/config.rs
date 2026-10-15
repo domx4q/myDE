@@ -118,11 +118,15 @@ pub struct FormatConfig {
     /// clang-format style (`Google` or `{BasedOnStyle: LLVM, ...}`); empty: LLVM with the editor's indent.
     /// A `.clang-format` in the project always wins.
     pub style: String,
+    /// `[format.<id>] command = […]` for other languages: text on stdin, formatted on stdout,
+    /// `{file}` is the file's path; `[]` switches one off.
+    #[serde(flatten)]
+    pub languages: std::collections::BTreeMap<String, CommandConfig>,
 }
 
 impl Default for FormatConfig {
     fn default() -> Self {
-        Self { command: vec!["clang-format".into()], style: String::new() }
+        Self { command: vec!["clang-format".into()], style: String::new(), languages: Default::default() }
     }
 }
 

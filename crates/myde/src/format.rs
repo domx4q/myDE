@@ -163,9 +163,14 @@ impl App {
     /// Ctrl+Alt+L: clang-format on the file or the selected lines, applied as one undo step.
     pub fn reformat(&mut self) {
         let Some(dv) = self.active_doc() else { return };
-        if !crate::lsp::lsp_doc(dv) {
-            self.set_status("Formatieren gibt es nur für C-Dateien");
+        if dv.note.is_some() {
+            self.set_status("Notizen werden nicht formatiert");
             return;
+        }
+        // C and C++ with clang-format (selection only, style rules); other languages through
+        // their formatter (Spec 11.2).
+        if !matches!(dv.doc.lang.id, "c" | "cpp") {
+            return self.reformat_with_formatter();
         }
         let rope = dv.doc.rope();
         let p = dv.doc.sels().primary();
@@ -199,6 +204,91 @@ impl App {
             Err(r) => self.set_error(format!("Schreibgeschützt: {}", r.0)),
         }
     }
+}
+
+impl App {
+    /// Ctrl+Alt+L outside C: the language's formatter (`[format.<id>] command` or the table's)
+    /// gets the whole text on stdin; its output replaces the text as one undo step.
+    fn reformat_with_formatter(&mut self) {
+        let Some(dv) = self.active_doc() else { return };
+        let lang = dv.doc.lang;
+        let cmd: Vec<String> = match self.config.format.languages.get(lang.id) {
+            Some(c) => c.command.clone(),
+            None => lang.formatter.iter().map(|a| a.to_string()).collect(),
+        };
+        if cmd.is_empty() {
+            return self.set_status(format!("Kein Formatierer für {} ([format.{}] command)", lang.name, lang.id));
+        }
+        let file = dv.doc.path.display().to_string();
+        let argv: Vec<String> = cmd.iter().map(|a| a.replace("{file}", &file)).collect();
+        let cwd = dv.doc.path.parent().map_or_else(|| self.root.clone(), Path::to_path_buf);
+        let text = dv.doc.rope().to_string();
+        let formatted = match pipe(&argv, &text, &cwd) {
+            Ok(t) => t,
+            Err(e) => return self.set_error(e),
+        };
+        if formatted == text {
+            return self.set_status("Bereits formatiert");
+        }
+        let Some(dv) = self.docs.get_mut(self.active) else { return };
+        // Only the part that differs is replaced: carets before and after it keep their place.
+        let old: Vec<char> = text.chars().collect();
+        let new: Vec<char> = formatted.replace('\r', "").chars().collect();
+        let head = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+        let tail = old[head..].iter().rev().zip(new[head..].iter().rev()).take_while(|(a, b)| a == b).count();
+        let change = Change { from: head, to: old.len() - tail, text: new[head..new.len() - tail].iter().collect() };
+        let tx = Transaction::new(dv.doc.rope(), vec![change]);
+        let sels = dv
+            .doc
+            .sels()
+            .map(|s| Selection::new(tx.map_pos(s.anchor, Assoc::Before), tx.map_pos(s.head, Assoc::Before)));
+        dv.template = None;
+        match dv.doc.apply(Edit::new(tx, sels)) {
+            Ok(()) => {
+                dv.last_edit = Some(Instant::now());
+                dv.view.follow = true;
+            }
+            Err(r) => self.set_error(format!("Schreibgeschützt: {}", r.0)),
+        }
+    }
+}
+
+/// Runs `argv` with `input` on stdin and returns stdout; a failure gives the first error line.
+pub fn pipe(argv: &[String], input: &str, cwd: &Path) -> Result<String, String> {
+    let Some((exe, args)) = argv.split_first() else { return Err("kein Formatierer".into()) };
+    let mut c = Command::new(exe);
+    c.args(args).current_dir(cwd).process_group(0);
+    let mut child = match c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
+        Ok(ch) => ch,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(format!("{exe} nicht gefunden – installieren oder [format.…] command ändern"));
+        }
+        Err(e) => return Err(format!("{exe}: {e}")),
+    };
+    let (mut stdin, mut stdout, mut stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+    let text = input.to_owned();
+    std::thread::spawn(move || stdin.as_mut().map(|i| i.write_all(text.as_bytes())));
+    let out = std::thread::spawn(move || {
+        let mut s = String::new();
+        stdout.as_mut().map(|o| o.read_to_string(&mut s));
+        s
+    });
+    let err = std::thread::spawn(move || {
+        let mut s = String::new();
+        stderr.as_mut().map(|e| e.read_to_string(&mut s));
+        s
+    });
+    let ok = wait_with_timeout(&mut child, Duration::from_secs(10));
+    // SAFETY: plain kill(2) on the group this call created; its leader is reaped already.
+    unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+    if !ok {
+        let msg = err.join().unwrap_or_default();
+        return Err(match msg.lines().find(|l| !l.trim().is_empty()) {
+            Some(l) => format!("{exe}: {}", l.trim()),
+            None => format!("{exe} antwortet nicht oder ist fehlgeschlagen"),
+        });
+    }
+    Ok(out.join().unwrap_or_default())
 }
 
 #[cfg(test)]
