@@ -455,7 +455,7 @@ impl App {
         let argv = [program.display().to_string()];
         let (rows, cols) = self.run.console.size();
         let spec = Spec { argv: &argv, cwd: &cwd, env: &[], env_remove: &[] };
-        match Proc::pty(&spec, rows, cols, self.waker.clone()) {
+        match Proc::program(&spec, rows, cols, self.waker.clone()) {
             Ok(p) => {
                 self.run.console.attach(p, false);
                 self.run.phase = Phase::Running;
