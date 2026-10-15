@@ -128,7 +128,9 @@ impl Mask {
         let t = self.light();
         let sx: f32 = if arms[RIGHT] > 0 { 1.0 } else { -1.0 };
         let sy: f32 = if arms[DOWN] > 0 { 1.0 } else { -1.0 };
-        let (lx, ly) = ((self.w / 2) as f32 + 0.5, (self.h / 2) as f32 + 0.5);
+        // The center of a line of width `t` drawn from `w/2 - t/2`.
+        let half = (t % 2) as f32 * 0.5;
+        let (lx, ly) = ((self.w / 2) as f32 + half, (self.h / 2) as f32 + half);
         let r = (self.w.min(self.h) / 2) as f32;
         let (ax, ay) = (lx + sx * r, ly + sy * r);
         for y in 0..self.h {
@@ -154,6 +156,23 @@ impl Mask {
             self.fill(cx - t / 2, ey, cx - t / 2 + t, self.h, 255)
         } else {
             self.fill(cx - t / 2, 0, cx - t / 2 + t, ey, 255)
+        }
+        // Where the arc leaves the cell it must match the straight line next door exactly.
+        let edge_x = if sx > 0.0 { self.w - 1 } else { 0 };
+        let edge_y = if sy > 0.0 { self.h - 1 } else { 0 };
+        for y in 0..self.h {
+            let on = y >= cy - t / 2 && y < cy - t / 2 + t;
+            self.set(edge_x, y, if on { 255 } else { 0 });
+        }
+        for x in 0..self.w {
+            let on = x >= cx - t / 2 && x < cx - t / 2 + t;
+            self.set(x, edge_y, if on { 255 } else { 0 });
+        }
+    }
+
+    fn set(&mut self, x: isize, y: isize, a: u8) {
+        if x >= 0 && y >= 0 && x < self.w && y < self.h {
+            self.px[(y * self.w + x) as usize] = a;
         }
     }
 
@@ -285,6 +304,19 @@ mod tests {
         assert!(shade.iter().all(|&a| a > 0 && a < 255));
         assert!(mask('a', CW, CH).is_none());
         assert!(mask('╱', CW, CH).is_none(), "diagonals stay with the font");
+    }
+
+    #[test]
+    fn rounded_corners_meet_straight_lines_at_large_sizes() {
+        let (cw, ch) = (20, 30);
+        let line = mask('─', cw, ch).unwrap();
+        let rows_at = |m: &[u8], x: usize| (0..ch).filter(|&y| m[y * cw + x] > 0).collect::<Vec<_>>();
+        let corner = mask('╭', cw, ch).unwrap();
+        assert_eq!(rows_at(&corner, cw - 1), rows_at(&line, 0), "joins ─ on the right");
+        assert!(rows_at(&corner, cw - 1).iter().all(|&y| corner[y * cw + cw - 1] == 255), "no seam");
+        let vertical = mask('│', cw, ch).unwrap();
+        let cols_at = |m: &[u8], y: usize| (0..cw).filter(|&x| m[y * cw + x] > 0).collect::<Vec<_>>();
+        assert_eq!(cols_at(&corner, ch - 1), cols_at(&vertical, 0), "joins │ below");
     }
 
     #[test]
