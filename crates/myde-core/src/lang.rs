@@ -85,7 +85,8 @@ pub struct LangDef {
     /// Default language server command (`[lsp.<id>] command` replaces it; C: `[lsp] command`).
     pub server: &'static [&'static str],
     /// The default server may run code of the opened project (build scripts, `node_modules`,
-    /// Gradle): it starts only once `[lsp.<id>]` names it.
+    /// Gradle, plugins or interpreters named in project files): it starts only once `[lsp.<id>]`
+    /// names it. Only clangd (C, C++) starts on its own.
     pub server_runs_code: bool,
     /// Default formatter: reads the text on stdin, writes it formatted to stdout; `{file}` is
     /// replaced by the file path (`[format.<id>] command` replaces it; C: clang-format).
@@ -388,7 +389,7 @@ static PYTHON_DEF: LangDef = LangDef {
     rules: Rules { preproc: false, triple_quotes: true, at_annotations: true, ..C_RULES },
     indent_after_colon: true,
     server: &["pylsp"],
-    server_runs_code: false,
+    server_runs_code: true,
     formatter: &["black", "-q", "-"],
 };
 
@@ -414,7 +415,7 @@ static SHELL_DEF: LangDef = LangDef {
     rules: Rules { preproc: false, multiline_double: true, comment_after_space: true, dollar_vars: true, ..C_RULES },
     indent_after_colon: false,
     server: &["bash-language-server", "start"],
-    server_runs_code: false,
+    server_runs_code: true,
     formatter: &["shfmt"],
 };
 
@@ -560,7 +561,7 @@ static JS_DEF: LangDef = LangDef {
     indent_after_colon: false,
     server: &["typescript-language-server", "--stdio"],
     server_runs_code: true,
-    formatter: &["prettier", "--stdin-filepath", "{file}"],
+    formatter: &["prettier", "--no-config", "--stdin-filepath", "{file}"],
 };
 
 #[cfg(feature = "lang-js")]
@@ -657,7 +658,7 @@ const JS_DEF_BASE: LangDef = LangDef {
     indent_after_colon: false,
     server: &["typescript-language-server", "--stdio"],
     server_runs_code: true,
-    formatter: &["prettier", "--stdin-filepath", "{file}"],
+    formatter: &["prettier", "--no-config", "--stdin-filepath", "{file}"],
 };
 
 #[cfg(feature = "lang-java")]
@@ -751,7 +752,7 @@ static MARKDOWN_DEF: LangDef = LangDef {
     indent_after_colon: false,
     server: &[],
     server_runs_code: false,
-    formatter: &["prettier", "--stdin-filepath", "{file}"],
+    formatter: &["prettier", "--no-config", "--stdin-filepath", "{file}"],
 };
 
 #[cfg(feature = "lang-data")]
@@ -795,7 +796,7 @@ static JSON_DEF: LangDef = LangDef {
     indent_after_colon: false,
     server: &[],
     server_runs_code: false,
-    formatter: &["prettier", "--stdin-filepath", "{file}"],
+    formatter: &["prettier", "--no-config", "--stdin-filepath", "{file}"],
 };
 
 #[cfg(feature = "lang-data")]
@@ -817,7 +818,7 @@ static YAML_DEF: LangDef = LangDef {
     indent_after_colon: true,
     server: &[],
     server_runs_code: false,
-    formatter: &["prettier", "--stdin-filepath", "{file}"],
+    formatter: &["prettier", "--no-config", "--stdin-filepath", "{file}"],
 };
 
 #[cfg(feature = "lang-data")]

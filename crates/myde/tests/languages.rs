@@ -320,6 +320,9 @@ mod servers {
         pump(&mut a, |_| false);
         let label = a.lsp.label_for(&a.docs[0]).unwrap_or_default();
         assert!(label.contains("[lsp.rust]"), "{label}");
+        // Only clangd starts on its own: Python's server could run project plugins too.
+        let py = app(&d, "t.py", "x = 1\n");
+        assert!(py.lsp.label_for(&py.docs[0]).unwrap_or_default().contains("[lsp.python]"));
         assert!(!a.lsp.is_ready());
         let (cmd, rec) = fake(&d, "rs", &json!({}));
         fs::write(d.join("config/config.toml"), format!("[lsp.rust]\ncommand = {cmd}\n")).unwrap();
