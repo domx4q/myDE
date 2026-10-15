@@ -133,3 +133,121 @@ fn features_command_lists_every_feature_with_its_state() {
     let help = Command::new(EXE).arg("--help").output().unwrap();
     assert!(String::from_utf8_lossy(&help.stdout).contains("--features"));
 }
+
+// ---- switched off at run time (Spec 11.1) ----
+
+use myde::app::{App, Options};
+use myde::goto::{GotoTab, Target};
+use myde::overlay::Overlay;
+use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers as M};
+
+/// App in a fresh folder with `main.c` = `text` and these `[features]` lines.
+fn app_with(name: &str, features: &str, text: &str) -> (std::path::PathBuf, App) {
+    let d = tmp(name);
+    fs::create_dir_all(d.join("config")).unwrap();
+    fs::write(d.join("config/config.toml"), format!("[lsp]\ncommand = []\n\n[features]\n{features}")).unwrap();
+    fs::write(d.join("main.c"), text).unwrap();
+    let a = App::new(Options {
+        files: vec![d.join("main.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    (d, a)
+}
+
+fn key(a: &mut App, code: KeyCode, mods: M) {
+    a.handle_event(Event::Key(KeyEvent::new(code, mods)));
+    a.after_event();
+}
+
+fn text(a: &App) -> String {
+    a.docs[a.active].doc.rope().to_string()
+}
+
+#[test]
+fn a_switched_off_window_says_why_and_stays_closed() {
+    let (_, mut a) = app_with("term-off", "terminal = false\n", "");
+    key(&mut a, KeyCode::F(12), M::ALT);
+    let want = state(Feature::Terminal, &a.config).message(Feature::Terminal);
+    assert_eq!(a.status(), Some(want.as_str()));
+    assert!(!a.term.open);
+    assert!(!a.action_on("ActivateTerminalToolWindow"));
+    assert!(a.action_on("EditorBackSpace"));
+}
+
+#[test]
+fn tab_still_indents_without_templates() {
+    let (_, mut a) = app_with("tpl-off", "templates = false\n", "");
+    for c in "fori".chars() {
+        key(&mut a, KeyCode::Char(c), M::NONE);
+    }
+    key(&mut a, KeyCode::Tab, M::NONE);
+    assert_eq!(text(&a), "fori    ");
+    assert_eq!(a.status(), None, "another action of the key did the work");
+}
+
+#[test]
+fn find_action_hides_switched_off_actions() {
+    let (_, mut a) = app_with("goto-off", "terminal = false\nfind_in_path = false\n", "");
+    a.open_goto(GotoTab::Actions);
+    let Overlay::Goto(st) = &a.overlay else { panic!("no popup") };
+    let ids: Vec<&str> = st
+        .items
+        .iter()
+        .filter_map(|i| match &i.target {
+            Target::Action(id) => Some(id.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(ids.contains(&"EditorBackSpace"));
+    assert!(!ids.contains(&"ActivateTerminalToolWindow"));
+    assert!(!ids.contains(&"FindInPath"));
+}
+
+#[test]
+fn no_language_server_starts_when_lsp_is_off() {
+    let d = tmp("lsp-off");
+    fs::create_dir_all(d.join("config")).unwrap();
+    let mark = d.join("STARTED");
+    let cmd = format!("touch '{}'; sleep 2", mark.display());
+    fs::write(
+        d.join("config/config.toml"),
+        format!("[lsp]\ncommand = [\"/bin/sh\", \"-c\", {cmd:?}]\n\n[features]\nlsp = false\n"),
+    )
+    .unwrap();
+    fs::write(d.join("main.c"), "int x;\n").unwrap();
+    let mut a = App::new(Options {
+        files: vec![d.join("main.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    a.tick(std::time::Instant::now());
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(!mark.exists(), "server was started");
+}
+
+#[test]
+fn notes_off_opens_files_of_the_notes_folder_as_files() {
+    let (d, mut a) = app_with("notes-off", "notes = false\n", "");
+    fs::create_dir_all(d.join("config/notes")).unwrap();
+    fs::write(d.join("config/notes/a.md"), "# A\n").unwrap();
+    a.open(&d.join("config/notes/a.md"));
+    let dv = &a.docs[a.active];
+    assert_eq!(dv.doc.path, d.join("config/notes/a.md"));
+    assert!(dv.doc.read_only.is_none(), "not locked like a note");
+    assert!(!dv.side, "opens in the code area");
+    key(&mut a, KeyCode::Char('2'), M::ALT);
+    assert!(a.status().unwrap().contains("Notizen"));
+}
+
+#[test]
+fn fallback_keys_skip_switched_off_actions() {
+    let (_, mut a) = app_with("legacy-off", "find_in_path = false\n", "");
+    a.use_legacy_keys();
+    let alt_shift_f =
+        myde_keymap::KeyStroke::new(myde_keymap::Mods::ALT.with(myde_keymap::Mods::SHIFT), myde_keymap::Key::Char('f'));
+    assert!(!a.keymap.shortcuts("FindInPath").iter().any(|s| s.0 == alt_shift_f));
+    assert!(!a.hint.clone().unwrap_or_default().contains("F Suchen"));
+}

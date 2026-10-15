@@ -150,6 +150,10 @@ impl App {
                             return;
                         }
                     }
+                    if let Some(msg) = ids.iter().find_map(|id| self.action_off_message(id)) {
+                        self.set_status(msg);
+                        return;
+                    }
                 }
                 Lookup::Prefix => {
                     self.pending = Some(ks);

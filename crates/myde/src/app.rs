@@ -159,14 +159,22 @@ impl App {
         let (config, cfg_err) = Config::load(&opts.config_dir);
         let user_keymap = std::fs::read_to_string(opts.config_dir.join("keymap.xml")).ok();
         let (keymap, km_err) = Keymap::load(user_keymap.as_deref());
-        let (templates, tpl_err) = Templates::load(&opts.config_dir);
+        let use_templates = crate::features::on(crate::features::Feature::Templates, &config);
+        let (templates, tpl_err) =
+            if use_templates { Templates::load(&opts.config_dir) } else { (Templates::default(), None) };
         let files: Vec<PathBuf> =
             opts.files.iter().map(|f| std::path::absolute(f).unwrap_or_else(|_| f.clone())).collect();
         let root = match files.first() {
             Some(f) => project_root(f),
             None => std::env::current_dir().unwrap_or_default(),
         };
-        let lsp = Lsp::new(config.lsp.command.clone(), root.clone());
+        // An empty command keeps the server off, as `[lsp] command = []` does.
+        let lsp_cmd = if crate::features::on(crate::features::Feature::Lsp, &config) {
+            config.lsp.command.clone()
+        } else {
+            Vec::new()
+        };
+        let lsp = Lsp::new(lsp_cmd, root.clone());
         let history = LocalHistory::new(
             opts.state_dir.join("history").join(hash_path(&root)),
             config.history.max_versions,
@@ -235,6 +243,11 @@ impl App {
             recent_file,
             last_shift: None,
         };
+        // Without the feature built in there is nothing embedded; unpacking stays lazy.
+        let embedded = crate::features::Feature::EmbeddedNotes;
+        if embedded.built() && !app.feature_on(embedded) {
+            app.notes.notes.set_embedded(Vec::new());
+        }
         for f in files.iter().filter(|f| !f.is_dir()) {
             app.open(f);
         }

@@ -49,7 +49,9 @@ fn main() -> ExitCode {
             let user = std::fs::read_to_string(paths::config_dir().join("keymap.xml")).ok();
             let (km, _) = Keymap::load(user.as_deref());
             for id in km.action_ids() {
-                if !km.shortcuts(id).is_empty() && !IMPLEMENTED.contains(&id.as_str()) {
+                if !km.shortcuts(id).is_empty()
+                    && !(IMPLEMENTED.contains(&id.as_str()) && myde::features::built_action(id))
+                {
                     println!("{id}\t{}", km.label(id).unwrap_or_default());
                 }
             }
