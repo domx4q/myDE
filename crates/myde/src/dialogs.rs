@@ -335,9 +335,13 @@ impl App {
                 self.overlay = Overlay::History(st);
             }
             KeyCode::Enter => {
+                let Some(snapshot) = st.snapshot else {
+                    self.set_error("Diese Version ist beschädigt und lässt sich nicht lesen");
+                    return true;
+                };
                 let Some(dv) = self.docs.get_mut(st.doc) else { return true };
                 dv.end_sessions();
-                match dv.doc.replace_all(&st.snapshot) {
+                match dv.doc.replace_all(&snapshot) {
                     Ok(()) => {
                         dv.last_edit = Some(Instant::now());
                         dv.view.follow = true;

@@ -65,6 +65,10 @@ pub fn load(path: &Path) -> io::Result<Loaded> {
     if meta.is_dir() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "ist ein Verzeichnis"));
     }
+    // Opening a FIFO would block until a writer appears; devices are no text either.
+    if !meta.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "keine normale Datei (Pipe oder Gerät)"));
+    }
     let mut read_only = None;
     let mut bytes = Vec::new();
     File::open(path)?.take(MAX_EDITABLE).read_to_end(&mut bytes)?;
@@ -81,7 +85,7 @@ pub fn load(path: &Path) -> io::Result<Loaded> {
             String::from_utf8_lossy(e.as_bytes()).into_owned()
         }
     };
-    if meta.permissions().readonly() {
+    if meta.permissions().readonly() || !writable(path) {
         read_only.get_or_insert_with(|| "Datei ist schreibgeschützt".to_string());
     }
     let crlf = text.matches("\r\n").count();
@@ -89,6 +93,13 @@ pub fn load(path: &Path) -> io::Result<Loaded> {
     let line_ending = if crlf > lf { LineEnding::CrLf } else { LineEnding::Lf };
     let text = if crlf > 0 { text.replace("\r\n", "\n") } else { text };
     Ok(Loaded { text, line_ending, read_only, stamp: Some(Stamp::of(&meta)) })
+}
+
+/// Whether this user may write the file: the mode bits alone say nothing about the owner
+/// (e.g. /usr/include/stdio.h is 644 but belongs to root).
+fn writable(path: &Path) -> bool {
+    let Ok(c) = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()) else { return false };
+    unsafe { libc::access(c.as_ptr(), libc::W_OK) == 0 }
 }
 
 /// Writes via temp file + fsync + rename. Falls back to in-place write only
@@ -165,6 +176,24 @@ mod tests {
         assert_eq!(l.text, "");
         assert!(l.stamp.is_none());
         assert!(l.read_only.is_none());
+    }
+
+    #[test]
+    fn file_owned_by_someone_else_is_read_only() {
+        // 644 and owned by root: the mode has a write bit, but not for us.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let l = load(Path::new("/etc/passwd")).unwrap();
+        assert!(l.read_only.is_some());
+    }
+
+    #[test]
+    fn fifo_is_refused_without_blocking() {
+        let p = tmp("fifo").join("pipe");
+        let c = std::ffi::CString::new(p.as_os_str().as_encoded_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        assert!(load(&p).is_err());
     }
 
     #[test]
