@@ -38,6 +38,8 @@ Schrift: MYDE_GUI_FONT=/pfad/schrift.ttf, Größe: MYDE_GUI_SIZE=18 (Pixel)
 struct View {
     window: Rc<Window>,
     surface: softbuffer::Surface<Rc<Window>, Rc<Window>>,
+    /// Size the surface was last resized to (asking the window can fail once it is gone).
+    size: (u32, u32),
 }
 
 struct Gui {
@@ -50,6 +52,8 @@ struct Gui {
     held: Option<MouseButton>,
     stop: Arc<AtomicBool>,
     error: Option<String>,
+    /// When the app ticks next (autosave, journal sync), also during continuous input.
+    next_tick: Instant,
 }
 
 impl Gui {
@@ -79,30 +83,57 @@ impl Gui {
             g.resize(cols, rows);
         }
         if let Some(v) = &mut self.view
-            && let (Some(w), Some(h)) = (NonZeroU32::new(w), NonZeroU32::new(h))
+            && let (Some(nw), Some(nh)) = (NonZeroU32::new(w), NonZeroU32::new(h))
+            && v.surface.resize(nw, nh).is_ok()
         {
-            let _ = v.surface.resize(w, h);
+            v.size = (w, h);
         }
         self.redraw();
     }
 
-    fn paint(&mut self) {
+    /// Lays the app out on the grid; true when the window has to be painted again.
+    fn layout(&mut self) -> bool {
         let Gui { app, term, .. } = self;
         let drawn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| term.draw(|f| app.render(f)).map(|_| ())));
         if drawn.is_err() {
             self.app.set_error("Darstellungsfehler – Details im crash.log");
             let _ = self.term.clear();
         }
-        let Some(v) = &mut self.view else { return };
-        let size = v.window.inner_size();
-        let (Some(_), Some(_)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else { return };
-        let Ok(mut buf) = v.surface.buffer_mut() else { return };
-        let (w, h) = (size.width as usize, size.height as usize);
-        if buf.len() >= w * h {
-            self.painter.paint(self.term.backend(), &mut buf, w, h);
-            let _ = buf.present();
+        self.term.backend().dirty
+    }
+
+    /// Autosave, journal sync, server timeouts; repaints only what changed.
+    fn tick(&mut self) {
+        guarded(&mut self.app, App::poll_lsp);
+        guarded(&mut self.app, |a| a.tick(Instant::now()));
+        guarded(&mut self.app, App::after_event);
+        if self.layout() {
+            self.redraw();
         }
-        self.term.backend_mut().dirty = false;
+    }
+
+    fn paint(&mut self) {
+        self.layout();
+        let Some(v) = &mut self.view else { return };
+        let (w, h) = (v.size.0 as usize, v.size.1 as usize);
+        if w == 0 || h == 0 {
+            return;
+        }
+        let painter = &mut self.painter;
+        let grid = self.term.backend();
+        let painted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let Ok(mut buf) = v.surface.buffer_mut() else { return false };
+            if buf.len() < w * h {
+                return false;
+            }
+            painter.paint(grid, &mut buf, w, h);
+            buf.present().is_ok()
+        }));
+        match painted {
+            Ok(true) => self.term.backend_mut().dirty = false,
+            Ok(false) => {}
+            Err(_) => self.app.set_error("Zeichenfehler – Details im crash.log"),
+        }
     }
 }
 
@@ -127,7 +158,7 @@ impl ApplicationHandler<()> for Gui {
         match surface {
             Ok(surface) => {
                 let size = window.inner_size();
-                self.view = Some(View { window, surface });
+                self.view = Some(View { window, surface, size: (0, 0) });
                 self.resize(size.width, size.height);
             }
             Err(e) => {
@@ -138,10 +169,7 @@ impl ApplicationHandler<()> for Gui {
     }
 
     fn user_event(&mut self, _el: &ActiveEventLoop, _wake: ()) {
-        guarded(&mut self.app, App::poll_lsp);
-        guarded(&mut self.app, |a| a.tick(Instant::now()));
-        guarded(&mut self.app, App::after_event);
-        self.redraw();
+        self.tick();
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, ev: WindowEvent) {
@@ -156,11 +184,16 @@ impl ApplicationHandler<()> for Gui {
                 }
             }
             WindowEvent::Resized(size) => self.resize(size.width, size.height),
+            // Destroyed from outside (window manager, xkill): save what we can and leave.
+            WindowEvent::Destroyed => {
+                self.app.force_quit();
+                el.exit();
+            }
             WindowEvent::Focused(false) => self.send(Event::FocusLost),
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
                 let text = event.text.as_deref();
-                if let Some(k) = keys::key_event(&event.logical_key, event.location, event.state, self.mods, text) {
+                for k in keys::key_events(&event.logical_key, event.location, event.state, self.mods, text) {
                     self.send(Event::Key(k));
                 }
             }
@@ -205,18 +238,13 @@ impl ApplicationHandler<()> for Gui {
         if self.app.should_exit() {
             return el.exit();
         }
-        el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + TICK));
-    }
-
-    fn new_events(&mut self, _el: &ActiveEventLoop, cause: winit::event::StartCause) {
-        if matches!(cause, winit::event::StartCause::ResumeTimeReached { .. }) {
-            guarded(&mut self.app, App::poll_lsp);
-            guarded(&mut self.app, |a| a.tick(Instant::now()));
-            guarded(&mut self.app, App::after_event);
-            if self.term.backend().dirty || self.app.status().is_some() {
-                self.redraw();
-            }
+        // A fixed schedule: continuous input (mouse motion, key repeat) must not delay autosave.
+        let now = Instant::now();
+        if now >= self.next_tick {
+            self.tick();
+            self.next_tick = now + TICK;
         }
+        el.set_control_flow(ControlFlow::WaitUntil(self.next_tick));
     }
 }
 
@@ -267,7 +295,13 @@ fn main() -> ExitCode {
     app.waker = Some(wake);
     app.graphics = false;
     let stop = Arc::new(AtomicBool::new(false));
-    for sig in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGHUP] {
+    // Ctrl+C in the terminal that started the window saves too.
+    for sig in [
+        signal_hook::consts::SIGTERM,
+        signal_hook::consts::SIGHUP,
+        signal_hook::consts::SIGINT,
+        signal_hook::consts::SIGQUIT,
+    ] {
         let _ = signal_hook::flag::register(sig, Arc::clone(&stop));
     }
     let term = match Terminal::new(GridBackend::new(80, 24)) {
@@ -284,8 +318,10 @@ fn main() -> ExitCode {
         held: None,
         stop,
         error: None,
+        next_tick: Instant::now(),
     };
-    let result = event_loop.run_app(&mut gui);
+    // A panic outside the guarded handlers (inside winit) still ends with everything saved.
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| event_loop.run_app(&mut gui)));
     // Whatever ended the loop: nothing unsaved stays behind.
     if !gui.app.should_exit() {
         gui.app.force_quit();
@@ -295,9 +331,16 @@ fn main() -> ExitCode {
         eprintln!("myde-gui: {e}");
         return ExitCode::FAILURE;
     }
-    if let Err(e) = result {
-        eprintln!("myde-gui: {e}");
-        return ExitCode::FAILURE;
+    match result {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => {
+            eprintln!("myde-gui: {e}");
+            return ExitCode::FAILURE;
+        }
+        Err(_) => {
+            eprintln!("myde-gui: interner Fehler – alles gespeichert, Details in {}", gui.app.crash_log.display());
+            return ExitCode::FAILURE;
+        }
     }
     ExitCode::SUCCESS
 }
