@@ -1,0 +1,358 @@
+//! Vim mode (Spec 11.6) over real key presses: motions, operators, insert, `.`, Visual,
+//! registers, search, `:` commands, macros, marks, display.
+#![cfg(feature = "vim")]
+
+use myde::app::{App, Options};
+use myde_core::testutil::{parse, show};
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers as M};
+use ratatui::style::Modifier;
+use std::fs;
+use std::path::PathBuf;
+
+fn tmp(name: &str) -> PathBuf {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let d = std::env::temp_dir().join(format!("myde-vim-{name}-{}-{nanos}", std::process::id()));
+    fs::create_dir_all(d.join("config")).unwrap();
+    fs::create_dir_all(d.join("work")).unwrap();
+    fs::write(d.join("config/config.toml"), "[lsp]\ncommand = []\n[editor]\nvim = true\n").unwrap();
+    d
+}
+
+/// An app with `marked` (`|` caret) in `a.c`, Vim mode on.
+fn vim_app(name: &str, marked: &str) -> (App, PathBuf) {
+    let d = tmp(name);
+    let (text, sels) = parse(marked);
+    let file = d.join("work/a.c");
+    fs::write(&file, &text).unwrap();
+    let mut a = App::new(Options {
+        files: vec![file.clone()],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    a.docs[0].doc.set_sels(sels);
+    a.after_event();
+    (a, file)
+}
+
+fn key(a: &mut App, code: KeyCode, mods: M) {
+    a.handle_event(Event::Key(KeyEvent::new(code, mods)));
+    a.after_event();
+}
+
+/// Keys in Vim notation: plain chars, `<Esc>`, `<CR>`, `<BS>`, `<Tab>`, `<C-x>`, arrows.
+fn keys(a: &mut App, s: &str) {
+    let mut rest = s;
+    while let Some(c) = rest.chars().next() {
+        let special = ["Esc", "CR", "BS", "Tab", "Down", "Up", "Left", "Right"];
+        if c == '<'
+            && let Some(end) = rest.find('>')
+            && (special.contains(&&rest[1..end]) || rest[1..end].starts_with("C-"))
+        {
+            let name = &rest[1..end];
+            let (code, mods) = match name {
+                "Esc" => (KeyCode::Esc, M::NONE),
+                "CR" => (KeyCode::Enter, M::NONE),
+                "BS" => (KeyCode::Backspace, M::NONE),
+                "Tab" => (KeyCode::Tab, M::NONE),
+                "Down" => (KeyCode::Down, M::NONE),
+                "Up" => (KeyCode::Up, M::NONE),
+                "Left" => (KeyCode::Left, M::NONE),
+                "Right" => (KeyCode::Right, M::NONE),
+                n if n.starts_with("C-") => (KeyCode::Char(n.chars().nth(2).unwrap()), M::CONTROL),
+                n => panic!("unknown key {n}"),
+            };
+            key(a, code, mods);
+            rest = &rest[end + 1..];
+            continue;
+        }
+        key(a, KeyCode::Char(c), M::NONE);
+        rest = &rest[c.len_utf8()..];
+    }
+}
+
+fn text(a: &App) -> String {
+    a.docs[0].doc.rope().to_string()
+}
+
+fn shown(a: &App) -> String {
+    show(&a.docs[0].doc)
+}
+
+/// Runs `k` on `marked` and returns the text with the caret.
+fn run(marked: &str, k: &str) -> String {
+    let (mut a, _) = vim_app("run", marked);
+    keys(&mut a, k);
+    shown(&a)
+}
+
+#[test]
+fn motions_move_the_caret() {
+    assert_eq!(run("|foo bar baz", "w"), "foo |bar baz");
+    assert_eq!(run("|foo bar baz", "2w"), "foo bar |baz");
+    assert_eq!(run("|foo bar baz", "$"), "foo bar ba|z", "on the last char, not after it");
+    assert_eq!(run("  foo b|ar", "0"), "|  foo bar");
+    assert_eq!(run("  foo b|ar", "^"), "  |foo bar");
+    assert_eq!(run("a\nb\n|c", "gg"), "|a\nb\nc");
+    assert_eq!(run("|a\nb\nc\n", "G"), "a\nb\n|c\n");
+    assert_eq!(run("|a\nb\nc\n", "2G"), "a\n|b\nc\n");
+    assert_eq!(run("|a,b,c", "f,;"), "a,b|,c");
+    assert_eq!(run("|a,b,c", "t,"), "|a,b,c", "t stops before the comma");
+    assert_eq!(run("|abc\nx\nabcdef", "$jj"), "abc\nx\nabcde|f", "$ keeps the line end");
+    assert_eq!(run("ab|cd\nx\nabcdef", "jj"), "abcd\nx\nab|cdef", "j keeps the column");
+    assert_eq!(run("|f(a, b)", "%"), "f(a, b|)");
+    assert_eq!(run("f(|a, b)", "%"), "f|(a, b)", "the first bracket after the caret");
+    assert_eq!(run("|a\n\nb", "}"), "a\n|\nb");
+    assert_eq!(run("|ab", "l<Right>l"), "a|b", "never after the last char");
+}
+
+#[test]
+fn operators_with_motions_objects_and_lines() {
+    assert_eq!(run("|foo bar", "dw"), "|bar");
+    assert_eq!(run("foo |bar\nbaz", "dw"), "foo| \nbaz", "dw on the last word keeps the line break");
+    assert_eq!(run("a\n|b\nc\nd", "dd"), "a\n|c\nd");
+    assert_eq!(run("a\n|b\nc\nd", "2dd"), "a\n|d");
+    assert_eq!(run("a\n|b", "dd"), "|a");
+    assert_eq!(run("x = f(|1, 2);", "di("), "x = f(|);");
+    assert_eq!(run("x = f(|1, 2);", "da("), "x = f|;");
+    assert_eq!(run("say \"he|llo\" now", "di\""), "say \"|\" now");
+    assert_eq!(run("one tw|o three", "daw"), "one |three");
+    assert_eq!(run("|abc", "x"), "|bc");
+    assert_eq!(run("ab|c", "x"), "a|b");
+    assert_eq!(run("|abc def", "D"), "|");
+    assert_eq!(run("ab|cd", "X"), "a|cd");
+    assert_eq!(run("|a\nb\nc", "dj"), "|c");
+    assert_eq!(run("|a\n  b\n\nc", "d}"), "|\nc");
+    assert_eq!(run("|int a;\nint b;", ">>"), "    |int a;\nint b;");
+    assert_eq!(run("    |int a;", "<<"), "|int a;");
+    assert_eq!(run("|int a;", "gcc"), "|//int a;");
+    assert_eq!(run("|foo bar", "gUiw"), "|FOO bar");
+    assert_eq!(run("|aBc", "~~"), "Ab|c");
+    assert_eq!(run("|a\nb\nc", "J"), "a| b\nc");
+    assert_eq!(run("|abc", "rx"), "|xbc");
+    assert_eq!(run("|abc", "2rx"), "x|xc");
+    assert_eq!(run("x = |41;", "<C-a>"), "x = 4|2;");
+    assert_eq!(run("x = |41;", "5<C-x>"), "x = 3|6;");
+}
+
+#[test]
+fn change_and_insert() {
+    assert_eq!(run("|foo bar", "cwbaz<Esc>"), "ba|z bar", "cw changes the word only");
+    assert_eq!(run("f|oo bar", "ciwx<Esc>"), "|x bar");
+    assert_eq!(run("  |a\nb", "ccx<Esc>"), "  |x\nb", "cc keeps the indent");
+    assert_eq!(run("ab|c", "ix<Esc>"), "ab|xc");
+    assert_eq!(run("ab|c", "ax<Esc>"), "abc|x");
+    assert_eq!(run("  a|b", "Ix<Esc>"), "  |xab");
+    assert_eq!(run("a|b", "A;<Esc>"), "ab|;");
+    assert_eq!(run("a|b\nc", "ox<Esc>"), "ab\n|x\nc");
+    assert_eq!(run("a|b\nc", "Ox<Esc>"), "|x\nab\nc");
+    assert_eq!(run("|ab", "3ix<Esc>"), "xx|xab");
+    assert_eq!(run("|ab", "Rxyz<Esc>"), "xy|z");
+    assert_eq!(run("|abc", "sX<Esc>"), "|Xbc");
+    assert_eq!(run("|abc def", "Cx<Esc>"), "|x");
+}
+
+#[test]
+fn a_command_with_its_typed_text_is_one_undo_step() {
+    let (mut a, _) = vim_app("undo", "|foo bar");
+    keys(&mut a, "cwhello world<Esc>");
+    assert_eq!(text(&a), "hello world bar");
+    keys(&mut a, "u");
+    assert_eq!(shown(&a), "|foo bar");
+    keys(&mut a, "<C-r>");
+    assert_eq!(text(&a), "hello world bar");
+    keys(&mut a, "3ix<Esc>u");
+    assert_eq!(text(&a), "hello world bar", "3ix is one step too");
+}
+
+#[test]
+fn dot_repeats_the_last_change() {
+    assert_eq!(run("|a b c d", "dw."), "|c d");
+    assert_eq!(run("|a b c d", "dw2."), "|d", "a count replaces the old one");
+    assert_eq!(run("|foo foo foo", "ciwbar<Esc>w.w."), "bar bar ba|r");
+    assert_eq!(run("|a\nb", "A;<Esc>j."), "a;\nb|;");
+    assert_eq!(run("|a\nb\nc", "xj."), "\n|\nc");
+}
+
+#[test]
+fn visual_modes() {
+    assert_eq!(run("|abc def", "vld"), "|c def");
+    assert_eq!(run("a\n|b\nc\nd", "Vjd"), "a\n|d");
+    assert_eq!(run("f|oo bar", "viwd"), "| bar");
+    assert_eq!(run("|ab\ncd\nef", "<C-v>jlx"), "|\n\nef");
+    assert_eq!(run("|ab\ncd\nef", "<C-v>jIx<Esc>"), "|xab\nxcd\nef", "block insert on every line");
+    assert_eq!(run("|abc", "vlU"), "|ABc");
+    assert_eq!(run("|ab\ncd", "VJ").replace('|', ""), "ab cd");
+    assert_eq!(run("|abc", "vl<Esc>"), "a|bc");
+    assert_eq!(run("|a\nb\nc", "Vj>"), "    |a\n    b\nc");
+    assert_eq!(run("|abc", "vlrx"), "|xxc");
+}
+
+#[test]
+fn yank_and_put_use_the_clipboard_and_registers() {
+    let (mut a, _) = vim_app("regs", "|one\ntwo");
+    keys(&mut a, "yyjp");
+    assert_eq!(shown(&a), "one\ntwo\n|one");
+    assert_eq!(a.clipboard.get(), ("one\n".to_string(), true), "yy fills the clipboard as a whole line");
+    keys(&mut a, "gg\"ayw");
+    keys(&mut a, "G$\"ap");
+    assert_eq!(text(&a), "one\ntwo\noneone");
+    keys(&mut a, "ggP");
+    assert_eq!(text(&a), "one\none\ntwo\noneone", "P puts the line above");
+    // A deleted word can be put back elsewhere; "_ discards.
+    let (mut a, _) = vim_app("regs2", "|ab cd");
+    keys(&mut a, "dwwP");
+    assert_eq!(text(&a), "cab d");
+    let (mut a, _) = vim_app("regs3", "|ab cd");
+    keys(&mut a, "yiw\"_dwP");
+    assert_eq!(text(&a), "abcd");
+}
+
+#[test]
+fn search_and_star() {
+    assert_eq!(run("|x foo y foo", "/foo<CR>"), "x |foo y foo");
+    assert_eq!(run("|x foo y foo", "/foo<CR>n"), "x foo y |foo");
+    assert_eq!(run("|x foo y foo", "/foo<CR>nn"), "x |foo y foo", "wraps around");
+    assert_eq!(run("|x foo y foo", "/foo<CR>N"), "x foo y |foo");
+    assert_eq!(run("|ab x ab", "*"), "ab x |ab");
+    assert_eq!(run("a.b axb |c", "/a\\.b<CR>"), "|a.b axb c");
+    assert_eq!(run("|foobar foo", "/\\<foo\\><CR>"), "foobar |foo");
+}
+
+#[test]
+fn ex_commands() {
+    assert_eq!(run("|a a\na a\na", ":s/a/b/<CR>"), "|b a\na a\na");
+    assert_eq!(run("|a a\na a\na", ":%s/a/b/g<CR>"), "b b\nb b\n|b");
+    assert_eq!(run("|ab\nab\nab", "Vj:s/b/x/<CR>"), "ax\n|ax\nab");
+    assert_eq!(run("|foo(1)", ":s/\\((\\d)\\)/[\\1]/<CR>"), "|foo[1]");
+    assert_eq!(run("|a\nb\nc", ":3<CR>"), "a\nb\n|c");
+    let (mut a, file) = vim_app("write", "|a");
+    keys(&mut a, "x:w<CR>");
+    assert_eq!(fs::read_to_string(&file).unwrap(), "");
+    keys(&mut a, ":q<CR>");
+    assert!(a.docs.is_empty(), ":q closes the tab");
+    let (mut a, _) = vim_app("unknown", "|a");
+    keys(&mut a, ":frob<CR>");
+    assert_eq!(a.status(), Some("Unbekannter Befehl: :frob"));
+}
+
+#[test]
+fn macros_and_marks() {
+    assert_eq!(run("|a\nb\nc", "qaA;<Esc>jq@a@@"), "a;\nb;\nc|;");
+    assert_eq!(run("|a\nb\nc\nd", "qaA;<Esc>jq2@a"), "a;\nb;\nc;\n|d");
+    // A macro that calls itself ends.
+    let (mut a, _) = vim_app("loop", "|aaaa");
+    keys(&mut a, "qax@aq");
+    keys(&mut a, "@a");
+    assert_eq!(text(&a), "", "stops when x fails at the end");
+    // Marks follow edits above them.
+    assert_eq!(run("a\n|bc", "lmakggOx<Esc>`a"), "x\na\nb|c");
+    assert_eq!(run("a\n  |bc", "maggd'a").as_str(), "|");
+}
+
+#[test]
+fn counts_and_sizes_have_limits() {
+    let (mut a, _) = vim_app("limits", "|a");
+    a.clipboard.set("x".repeat(2000), false);
+    keys(&mut a, "9999p");
+    assert_eq!(text(&a), "a", "20 MB would not fit");
+    assert!(a.status().is_some_and(|s| s.contains("10 MB")));
+    keys(&mut a, "99999999x");
+    assert_eq!(text(&a), "");
+}
+
+#[test]
+fn ide_keys_keep_working_and_insert_mode_is_jetbrains() {
+    // Ctrl+D: half page in Normal mode, duplicate line in Insert mode.
+    let (mut a, _) = vim_app("ide", "|a");
+    keys(&mut a, "<C-d>");
+    assert_eq!(text(&a), "a");
+    keys(&mut a, "i");
+    key(&mut a, KeyCode::Char('d'), M::CONTROL);
+    assert_eq!(text(&a), "a\na");
+    // Auto-closing brackets while typing.
+    keys(&mut a, "<Esc>A(<Esc>");
+    assert!(text(&a).ends_with("a()"), "{}", text(&a));
+}
+
+#[test]
+fn a_mouse_or_ide_selection_switches_to_visual() {
+    let (mut a, _) = vim_app("sel", "|abc def");
+    key(&mut a, KeyCode::Char('w'), M::CONTROL);
+    assert!(a.vim_status().unwrap().ends_with("VISUAL"));
+    keys(&mut a, "d");
+    assert_eq!(text(&a), " def");
+    assert!(a.vim_status().unwrap().ends_with("NORMAL"));
+}
+
+#[test]
+fn toggle_status_and_block_caret() {
+    let (mut a, _) = vim_app("show", "a|bc");
+    let mut t = Terminal::new(TestBackend::new(40, 6)).unwrap();
+    t.draw(|f| a.render(f)).unwrap();
+    let b = t.backend().buffer().clone();
+    let last: String = (0..40).map(|x| b[(x, 5)].symbol()).collect();
+    assert!(last.contains("NORMAL"), "{last}");
+    let at = (0..40)
+        .flat_map(|x| (0..5).map(move |y| (x, y)))
+        .find(|&(x, y)| b[(x, y)].modifier.contains(Modifier::REVERSED))
+        .expect("block caret");
+    assert_eq!(b[at].symbol(), "b");
+    keys(&mut a, "/fo");
+    t.draw(|f| a.render(f)).unwrap();
+    let b = t.backend().buffer().clone();
+    let last: String = (0..40).map(|x| b[(x, 5)].symbol()).collect();
+    assert!(last.starts_with(" /fo"), "{last}");
+    keys(&mut a, "<Esc>i");
+    assert!(a.vim_status().unwrap().ends_with("INSERT"));
+    keys(&mut a, "<Esc>");
+    myde::actions::dispatch(&mut a, "VimPluginToggle");
+    assert_eq!(a.vim_status(), None);
+    keys(&mut a, "x");
+    assert_eq!(text(&a), "xabc", "off: keys type again");
+}
+
+#[test]
+fn random_keys_never_crash() {
+    const ALPHABET: &str = "hjklwbeWBE0^$gGfFtT;,%{}xXdcypPuJ~r.iaIAoOvV<>q@m`'\"*#nN/?:sSCDYR123 _-+zZ(){}";
+    let texts = ["", "\n", "a", "int main() {\n    return 0;\n}\n", "a b\n\n  c(d, \"e\")\n\tx\n", "äöü 日本\n<>[]"];
+    // More with MYDE_FUZZ_STEPS / MYDE_FUZZ_SEED.
+    let env = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<u64>().ok());
+    let steps = env("MYDE_FUZZ_STEPS").unwrap_or(4000);
+    let mut seed: u64 = env("MYDE_FUZZ_SEED").unwrap_or(0x2545_f491_4f6c_dd1d);
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let alphabet: Vec<char> = ALPHABET.chars().collect();
+    let mut t = Terminal::new(TestBackend::new(30, 8)).unwrap();
+    for (n, text) in texts.iter().enumerate() {
+        let (mut a, file) = vim_app(&format!("fuzz{n}"), &format!("|{text}"));
+        for step in 0..steps {
+            let r = next();
+            match r % 23 {
+                0 => key(&mut a, KeyCode::Esc, M::NONE),
+                1 => key(&mut a, KeyCode::Enter, M::NONE),
+                2 => key(&mut a, KeyCode::Backspace, M::NONE),
+                3 => {
+                    let c = ['r', 'v', 'd', 'u', 'a', 'x', 'o', 'w'][(r >> 8) as usize % 8];
+                    key(&mut a, KeyCode::Char(c), M::CONTROL);
+                }
+                _ => key(&mut a, KeyCode::Char(alphabet[(r >> 8) as usize % alphabet.len()]), M::NONE),
+            }
+            if a.docs.is_empty() {
+                a.open(&file);
+            }
+            let d = &a.docs[0].doc;
+            let len = d.rope().len_chars();
+            assert!(d.sels().ranges().iter().all(|s| s.head <= len && s.anchor <= len), "caret out of text");
+            if step % 50 == 0 {
+                t.draw(|f| a.render(f)).unwrap();
+            }
+        }
+    }
+}

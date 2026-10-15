@@ -36,6 +36,8 @@ impl App {
         let active = i == self.active;
         let exec = self.docs.get(i).and_then(|d| self.exec_line_in(&d.doc.path));
         let (changes, blame) = self.git_deco(i);
+        let vim_hits = self.vim_highlights(i);
+        let block = self.vim_block(i);
         let Some(dv) = self.docs.get_mut(i) else { return (None, None, 0) };
         #[cfg(not(feature = "notes"))]
         let _ = focused;
@@ -62,7 +64,7 @@ impl App {
         let brace = dv.brace_match();
         let (matches, current) = match &self.overlay {
             Overlay::Find(fs) if active => (fs.matches.as_slice(), fs.current),
-            _ => (&[][..], None),
+            _ => (vim_hits.as_slice(), None),
         };
         let diags: Vec<(usize, usize, u8)> = dv.diags.iter().map(|d| (d.from, d.to, d.severity)).collect();
         let sem = std::mem::take(&mut dv.sem);
@@ -77,6 +79,7 @@ impl App {
             exec,
             changes: &changes,
             blame: &blame,
+            block,
         };
         let gutter = editor::gutter_width(dv.doc.rope()) + editor::blame_width(&blame);
         let cursor =
@@ -460,6 +463,7 @@ impl App {
                 _ => (None, false),
             };
             let lsp_label = self.active_doc().and_then(|d| self.lsp.label_for(d));
+            let vim_mode = self.vim_status();
             let info = StatusInfo {
                 message,
                 error,
@@ -468,8 +472,21 @@ impl App {
                 read_only: position.is_some_and(|p| p.3),
                 lsp: lsp_label.as_deref(),
                 branch: self.git_branch(),
+                mode: vim_mode.as_deref(),
             };
             chrome::render_status(buf, status, &info, &self.theme);
+            if let Some((line, at)) = self.vim_cmdline()
+                && status.width > 2
+            {
+                // Vim command line over the status bar; a long line shows its end.
+                let room = (status.width - 2) as usize;
+                let skip = at.saturating_sub(room - 1);
+                let style = ratatui::style::Style::default().bg(self.theme.status_bg).fg(self.theme.status_fg);
+                buf.set_style(status, style);
+                let shown: String = line.chars().skip(skip).collect();
+                buf.set_stringn(status.x + 1, status.y, &shown, room, style);
+                cursor = Some((status.x + 1 + (at - skip) as u16, status.y));
+            }
 
             match &self.overlay {
                 #[cfg(feature = "git")]
