@@ -36,10 +36,11 @@ pub fn render_tabs(
         };
         buf.set_stringn(x, area.y, &label, w as usize, style);
         let tab = Rect::new(x, area.y, w, 1);
-        shapes::record(Shape::Tab { area: tab, active: i == active, accent: theme.accent });
+        let sep = x + w < area.right();
+        shapes::record(Shape::Tab { area: tab, active: i == active, accent: theme.accent, sep });
         hits.push((x, x + w, i));
         x += w;
-        if x < area.right() {
+        if sep {
             buf.set_stringn(x, area.y, "│", 1, base.fg(theme.gutter_fg));
             x += 1;
         }

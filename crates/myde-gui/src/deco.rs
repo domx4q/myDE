@@ -61,6 +61,7 @@ impl Canvas<'_> {
     }
 
     /// Blends `color` with coverage `a` (0–1) onto pixel (`x`, `y`).
+    #[inline]
     pub fn blend(&mut self, x: isize, y: isize, color: u32, a: f32) {
         if a <= 0.0 {
             return;
@@ -72,7 +73,15 @@ impl Canvas<'_> {
 
     pub fn fill(&mut self, r: PxRect, color: u32) {
         let b = self.bounds(r);
+        if b.empty() {
+            return;
+        }
         for y in b.y0..b.y1 {
+            if self.clip.iter().all(|c| y < c.y0 || y >= c.y1 || b.x1 <= c.x0 || b.x0 >= c.x1) {
+                let row = y as usize * self.w;
+                self.buf[row + b.x0 as usize..row + b.x1 as usize].fill(color);
+                continue;
+            }
             for x in b.x0..b.x1 {
                 self.blend(x, y, color, 1.0);
             }
@@ -115,8 +124,8 @@ impl Canvas<'_> {
         }
     }
 
-    /// Rounds the corners of `r` (pixels outside the rounding get `outside`) and strokes a 1-pixel
-    /// `border` along its inner edge.
+    /// Rounds the corners of `r` and strokes a 1-pixel `border` along its inner edge. With `outside`,
+    /// pixels outside the rounding take the color beside `r` on their row (`outside` past the buffer).
     pub fn frame(&mut self, r: PxRect, radius: f32, border: Option<u32>, outside: Option<u32>) {
         let b = self.bounds(r);
         for y in b.y0..b.y1 {
@@ -130,8 +139,11 @@ impl Canvas<'_> {
                     continue;
                 }
                 let s = r.depth(radius, x, y);
-                if let Some(o) = outside {
-                    self.blend(x, y, o, 0.5 - s);
+                if let Some(fallback) = outside
+                    && s < 0.5
+                {
+                    let beside = if x - r.x0 < r.x1 - x { self.get(r.x0 - 1, y) } else { self.get(r.x1, y) };
+                    self.blend(x, y, beside.unwrap_or(fallback), 0.5 - s);
                 }
                 if let Some(c) = border {
                     self.blend(x, y, c, (s + 0.5).min(1.5 - s));
@@ -192,12 +204,15 @@ mod tests {
     #[test]
     fn frame_rounds_corners_and_strokes_the_edge() {
         let mut buf = vec![0x0000_00FF; 40 * 40];
+        buf[10 * 40 + 9] = 0x0000_FF00; // beside the top left corner
         let mut c = canvas(&mut buf, 40, 40);
-        c.frame(R, 4.0, Some(0x00FF_0000), Some(0x0000_FF00));
-        assert_eq!(c.get(10, 10), Some(0x0000_FF00), "corner takes the outside color");
+        c.frame(R, 4.0, Some(0x00FF_0000), Some(0x0012_3456));
+        assert_eq!(c.get(10, 10), Some(0x0000_FF00), "corner takes the color beside it");
         assert_eq!(c.get(20, 10), Some(0x00FF_0000), "top edge stroked");
         assert_eq!(c.get(20, 15), Some(0x0000_00FF), "inside untouched");
         assert_eq!(c.get(5, 5), Some(0x0000_00FF), "outside the rectangle untouched");
+        c.frame(PxRect { x0: 0, y0: 0, x1: 20, y1: 10 }, 4.0, None, Some(0x0012_3456));
+        assert_eq!(c.get(0, 0), Some(0x0012_3456), "past the buffer: the fallback");
     }
 
     #[test]

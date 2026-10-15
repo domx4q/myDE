@@ -12,8 +12,8 @@ pub enum Shape {
     Dialog { area: Rect, bg: Color, border: Color },
     /// A borderless popup next to the caret (completion, parameter info).
     Popup { area: Rect, bg: Color, border: Color },
-    /// One tab of the tab bar.
-    Tab { area: Rect, active: bool, accent: Color },
+    /// One tab of the tab bar; `sep`: a `│` separator follows in the next cell.
+    Tab { area: Rect, active: bool, accent: Color, sep: bool },
     /// A one-line input field; `color` marks the focused one.
     Field { area: Rect, color: Color },
     /// The selected row of a list: `fill` on `base`.
@@ -122,6 +122,23 @@ mod tests {
             })
             .collect();
         assert_eq!(actives, vec![(0, 5, false), (6, 6, true)]);
+    }
+
+    #[test]
+    fn only_drawn_tab_separators_are_reported() {
+        on();
+        let area = Rect::new(0, 0, 12, 1);
+        let mut buf = Buffer::empty(area);
+        let tabs = [TabInfo { title: "eins.c".into(), dirty: false }, TabInfo { title: "zwei.c".into(), dirty: false }];
+        render_tabs(&mut buf, area, &tabs, 0, &Theme::darcula());
+        let seps: Vec<bool> = take()
+            .iter()
+            .map(|s| match s {
+                Shape::Tab { sep, .. } => *sep,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(seps, vec![true, false], "the clipped last tab has none");
     }
 
     #[test]

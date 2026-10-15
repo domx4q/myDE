@@ -96,16 +96,17 @@ impl Painter {
     /// Paints the grid into `buf` (`w`×`h` pixels, row by row): cell backgrounds, then the window-like
     /// decorations of `shapes` (Spec 11.3a), then glyphs and lines, then the cursor.
     pub fn paint(&mut self, grid: &GridBackend, shapes: &[Shape], buf: &mut [u32], w: usize, h: usize) {
-        let mut cv = Canvas { buf, w, h, clip: Vec::new() };
-        cv.fill(PxRect { x0: 0, y0: 0, x1: w as isize, y1: h as isize }, DEFAULT_BG);
+        let n = (w * h).min(buf.len());
+        buf[..n].fill(DEFAULT_BG);
         for gy in 0..grid.rows {
             for gx in 0..grid.cols {
                 let Some(cell) = grid.cell(gx, gy) else { continue };
-                let (_, bg) = colors(cell);
-                cv.fill(self.px(Rect::new(gx, gy, 1, 1)), bg);
+                let at = (usize::from(gx) * self.cell_w, usize::from(gy) * self.cell_h);
+                fill(buf, w, h, at, (self.cell_w, self.cell_h), colors(cell).1);
             }
         }
         let hidden = self.hidden_glyphs(grid, shapes);
+        let mut cv = Canvas { buf, w, h, clip: Vec::new() };
         // Shapes drawn later (dialogs, popups) cover the decorations of earlier ones.
         let covers: Vec<Option<PxRect>> = shapes
             .iter()
@@ -125,7 +126,7 @@ impl Painter {
             for gx in 0..grid.cols {
                 let Some(cell) = grid.cell(gx, gy) else { continue };
                 let (x0, y0) = (usize::from(gx) * self.cell_w, usize::from(gy) * self.cell_h);
-                if x0 >= w || y0 >= h || hidden.contains(&(gx, gy)) {
+                if x0 >= w || y0 >= h || hidden[usize::from(gy) * usize::from(grid.cols) + usize::from(gx)] {
                     continue;
                 }
                 let (fg, _) = colors(cell);
@@ -145,8 +146,9 @@ impl Painter {
     }
 
     /// Cells whose line characters the decorations replace: dialog borders and tab separators.
-    fn hidden_glyphs(&self, grid: &GridBackend, shapes: &[Shape]) -> std::collections::HashSet<(u16, u16)> {
-        let mut hidden = std::collections::HashSet::new();
+    fn hidden_glyphs(&self, grid: &GridBackend, shapes: &[Shape]) -> Vec<bool> {
+        let cols = usize::from(grid.cols);
+        let mut hidden = vec![false; cols * usize::from(grid.rows)];
         let line = |x: u16, y: u16| {
             grid.cell(x, y)
                 .and_then(|c| c.symbol().chars().next())
@@ -159,16 +161,12 @@ impl Painter {
                     for y in area.y..area.bottom().min(grid.rows) {
                         for x in area.x..area.right().min(grid.cols) {
                             let ring = x == area.x || y == area.y || x + 1 == area.right() || y + 1 == area.bottom();
-                            if dialog && ring && line(x, y) {
-                                hidden.insert((x, y));
-                            } else {
-                                hidden.remove(&(x, y));
-                            }
+                            hidden[usize::from(y) * cols + usize::from(x)] = dialog && ring && line(x, y);
                         }
                     }
                 }
-                Shape::Tab { area, .. } if line(area.right(), area.y) => {
-                    hidden.insert((area.right(), area.y));
+                Shape::Tab { area, sep: true, .. } if area.right() < grid.cols && line(area.right(), area.y) => {
+                    hidden[usize::from(area.y) * cols + usize::from(area.right())] = true;
                 }
                 _ => {}
             }
@@ -195,16 +193,14 @@ impl Painter {
                         cv.fill(PxRect { y0: head.y1 - 1, ..head.inset(1, 0) }, mix(bg, border, 140));
                     }
                 } else {
-                    // Outside the rounded corners: what lies left of the box, in its shadow.
-                    let outside =
-                        cv.get(r.x0 - 1, r.y0 + ch / 2).or_else(|| cv.get(r.x1, r.y0 + ch / 2)).unwrap_or(DEFAULT_BG);
+                    // Outside the rounded corners: what lies beside the box on the same pixel row.
                     let rr = if dialog { radius * 1.5 } else { radius };
-                    cv.frame(r, rr, Some(border), Some(outside));
+                    cv.frame(r, rr, Some(border), Some(DEFAULT_BG));
                 }
             }
             Shape::Pick { area, base, fill } if !stroke => {
                 let row = self.px(area);
-                let inset = (cw / 3).clamp(1, row.x1 - row.x0);
+                let inset = (cw / 3).min((row.x1 - row.x0) / 2).max(0);
                 cv.pill(row, row.inset(inset, 1), radius, rgb(fill, DEFAULT_BG), rgb(base, DEFAULT_BG));
             }
             Shape::Field { area, color } if stroke => {
@@ -212,13 +208,14 @@ impl Painter {
                 let f = PxRect { x0: r.x0 - cw / 2, x1: r.x1 + 2, ..r.inset(0, 1) };
                 cv.frame(f, radius, Some(rgb(color, DEFAULT_FG)), None);
             }
-            Shape::Tab { area, active, accent } if stroke => {
+            Shape::Tab { area, active, accent, sep } if stroke => {
                 let r = self.px(area);
                 if active {
                     cv.fill(PxRect { y0: r.y1 - 2, ..r }, rgb(accent, DEFAULT_FG));
                 }
                 // A short separator instead of the full-height line character.
-                if let Some(cell) = grid.cell(area.right(), area.y)
+                if sep
+                    && let Some(cell) = grid.cell(area.right(), area.y)
                     && cell.symbol().chars().next().is_some_and(|c| ('\u{2500}'..='\u{257F}').contains(&c))
                 {
                     let x = r.x1 + cw / 2;
@@ -295,14 +292,19 @@ fn colors(cell: &Cell) -> (u32, u32) {
 
 /// Fills `size` pixels at `at`, clipped to the `w`×`h` buffer.
 fn fill(buf: &mut [u32], w: usize, h: usize, (x0, y0): (usize, usize), (cw, ch): (usize, usize), color: u32) {
+    let x1 = (x0 + cw).min(w);
+    if x0 >= x1 {
+        return;
+    }
     for y in y0..(y0 + ch).min(h) {
-        for x in x0..(x0 + cw).min(w) {
-            buf[y * w + x] = color;
+        if let Some(row) = buf.get_mut(y * w + x0..y * w + x1) {
+            row.fill(color);
         }
     }
 }
 
 /// `over` on `under` with coverage `a` (0–255).
+#[inline]
 pub fn mix(under: u32, over: u32, a: u8) -> u32 {
     let a = u32::from(a);
     let ch = |s: u32| {
@@ -542,14 +544,81 @@ mod tests {
         let shapes = [
             Shape::Dialog { area: big, bg: c, border: c },
             Shape::Popup { area: big, bg: c, border: c },
-            Shape::Tab { area: big, active: true, accent: c },
+            Shape::Tab { area: big, active: true, accent: c, sep: true },
             Shape::Field { area: big, color: c },
             Shape::Pick { area: big, base: c, fill: c },
+            Shape::Pick { area: ratatui::layout::Rect::new(1, 1, 0, 1), base: c, fill: c },
             Shape::Dialog { area: ratatui::layout::Rect::new(0, 0, 1, 1), bg: c, border: c },
         ];
         let (w, h) = (p.cell_w * 4, p.cell_h * 2);
         let mut buf = vec![0u32; w * h];
         p.paint(t.backend(), &shapes, &mut buf, w, h);
+    }
+
+    #[test]
+    fn rounded_corners_take_the_color_beside_them_on_each_row() {
+        let Some(mut p) = painter() else { return };
+        let theme = Theme::darcula();
+        let (buf, w, shapes) = picture(&mut p, 40, 14, |b, a| {
+            for y in a.y..a.bottom() {
+                let bg = ratatui::style::Color::Rgb(10 * y as u8, 40, 40);
+                b.set_style(ratatui::layout::Rect::new(a.x, y, a.width, 1), ratatui::style::Style::default().bg(bg));
+            }
+            myde_tui::overlays::render_message(b, a, "Titel", "Hallo", &theme)
+        });
+        let Shape::Dialog { area, .. } = shapes[0] else { panic!("{shapes:?}") };
+        let (x0, y0) = cell_px(&p, area.x, area.y);
+        let (x1, y1) = cell_px(&p, area.right(), area.bottom());
+        assert_eq!(buf[y0 * w + x0], buf[y0 * w + x0 - 1], "top left");
+        assert_eq!(buf[y0 * w + x1 - 1], buf[y0 * w + x1], "top right");
+        assert_eq!(buf[(y1 - 1) * w + x0], buf[(y1 - 1) * w + x0 - 1], "bottom left");
+    }
+
+    #[test]
+    fn the_split_divider_next_to_clipped_tabs_stays_whole() {
+        let Some(mut p) = painter() else { return };
+        let theme = Theme::darcula();
+        let tabs = [
+            myde_tui::chrome::TabInfo { title: "eins.c".into(), dirty: false },
+            myde_tui::chrome::TabInfo { title: "zwei.c".into(), dirty: false },
+        ];
+        // Tabs fill columns 0..12, the divider of a split view sits in column 12.
+        let (buf, _, _) = picture(&mut p, 20, 2, |b, _| {
+            myde_tui::chrome::render_tabs(b, ratatui::layout::Rect::new(0, 0, 12, 1), &tabs, 0, &theme);
+            b.set_string(12, 0, "│", ratatui::style::Style::default().fg(theme.dialog_border));
+        });
+        let x = 12 * p.cell_w + p.cell_w / 2;
+        assert_eq!(buf[x], rgb(theme.dialog_border, 0), "the divider reaches the top of the row");
+    }
+
+    /// Release build: `cargo test --release -p myde-gui paint_is_fast -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn paint_is_fast_on_a_large_window() {
+        let Some(mut p) = painter() else { return };
+        let (cols, rows) = (256u16, 65u16);
+        let mut t = Terminal::new(GridBackend::new(cols, rows)).unwrap();
+        t.draw(|f| {
+            for y in 0..rows {
+                f.buffer_mut().set_string(
+                    0,
+                    y,
+                    "int main(void) { return printf(\"%d\", 42); } // ".repeat(6),
+                    Style::default(),
+                );
+            }
+        })
+        .unwrap();
+        let (w, h) = (2560usize, 1440usize);
+        let mut buf = vec![0u32; w * h];
+        p.paint(t.backend(), &[], &mut buf, w, h);
+        let start = std::time::Instant::now();
+        for _ in 0..10 {
+            p.paint(t.backend(), &[], &mut buf, w, h);
+        }
+        let per = start.elapsed() / 10;
+        println!("paint 2560x1440: {per:?}");
+        assert!(per < std::time::Duration::from_millis(15), "{per:?}");
     }
 
     #[test]
