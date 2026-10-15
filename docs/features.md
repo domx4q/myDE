@@ -5,19 +5,33 @@ Neu messen nach größeren Änderungen. Was eingebaut und eingeschaltet ist, zei
 
 | | Bytes |
 |---|---|
-| Voreinstellung `klausur` (alle Funktionen) | 3249024 |
-| ohne alle Funktionen (nur der Kern) | 2310944 |
+| Voreinstellung `klausur` (alle Funktionen) | 3306400 |
+| ohne alle Funktionen (nur der Kern) | 2347808 |
 
 | Weggelassen | Funktion | Programm kleiner um |
 |---|---|---|
-| `lsp` | Sprachserver | 232 KB |
-| `format` | Formatieren | 28 KB |
-| `templates` | Live Templates | 40 KB |
-| `run` | Bauen und Ausführen | 60 KB |
-| `terminal` | Terminal | unter 4 KB |
-| `find-in-path` | Suchen in Dateien | 40 KB |
-| `notes + media` | Notizen | 432 KB |
-| `media` | PDFs und Bilder | 24 KB |
+| `lsp` | Sprachserver | 240 KB |
+| `format` | Formatieren | 36 KB |
+| `templates` | Live Templates | 48 KB |
+| `run` | Bauen und Ausführen | 80 KB |
+| `terminal` | Terminal | 12 KB |
+| `find-in-path` | Suchen in Dateien | 52 KB |
+| `notes + media` | Notizen | 440 KB |
+| `media` | PDFs und Bilder | 36 KB |
+
+Sprachen außer C (Voreinstellung `alltag`), jeweils zusätzlich zu `klausur`:
+
+| Sprache | Umfang | Programm größer um |
+|---|---|---|
+| `lang-cpp` | C++ | unter 4 KB |
+| `lang-rust` | Rust | unter 4 KB |
+| `lang-python` | Python | unter 4 KB |
+| `lang-shell` | Shell | unter 4 KB |
+| `lang-go` | Go | unter 4 KB |
+| `lang-js` | JavaScript, TypeScript | unter 4 KB |
+| `lang-java` | Java | unter 4 KB |
+| `lang-data` | Markdown, TOML, JSON, YAML, Makefile, CMake | unter 4 KB |
+| alle zusammen (`alltag`) | | 28 KB |
 
 Die Summe der Zeilen ist kleiner als der Unterschied zwischen beiden Programmen: Code, den
 mehrere Funktionen gemeinsam nutzen (z. B. Terminal und Run das Konsolenfenster), fällt erst weg,

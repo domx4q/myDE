@@ -520,6 +520,26 @@ fn features_item(cfg: &Config) -> Item {
     Item::ok("Funktionen", format!("{result} (myde --features)"))
 }
 
+/// Compilers and interpreters of the built-in languages besides C (Shift+F10, Spec 11.2).
+// Which pushes exist depends on the built-in languages.
+#[allow(unused_mut, unused_variables, clippy::vec_init_then_push)]
+fn language_tools(cfg: &Config, dir: &Path) -> Vec<Item> {
+    let mut items = Vec::new();
+    #[cfg(feature = "lang-cpp")]
+    items.push(version("g++", &cfg.build.cxx, "C++-Dateien lassen sich nicht bauen (apt: g++)", dir));
+    #[cfg(feature = "lang-rust")]
+    items.push(version("cargo", "cargo", "Rust lässt sich nicht bauen (apt: cargo)", dir));
+    #[cfg(feature = "lang-python")]
+    items.push(version("python3", "python3", "Python-Dateien lassen sich nicht ausführen (apt: python3)", dir));
+    #[cfg(feature = "lang-go")]
+    items.push(version_with("go", "go", "version", "Go-Dateien lassen sich nicht ausführen (apt: golang-go)", dir));
+    #[cfg(feature = "lang-js")]
+    items.push(version("node", "node", "JavaScript/TypeScript lässt sich nicht ausführen (apt: nodejs)", dir));
+    #[cfg(feature = "lang-java")]
+    items.push(version("java", "java", "Java-Dateien lassen sich nicht ausführen (apt: default-jdk)", dir));
+    items
+}
+
 /// The tools of the switched-on features.
 fn tool_items(cfg: &Config, dir: &Path) -> Vec<Item> {
     let on = |f| features::on(f, cfg);
@@ -544,6 +564,7 @@ fn tool_items(cfg: &Config, dir: &Path) -> Vec<Item> {
     if on(Feature::Run) {
         items.push(version("make", "make", "Makefile-Projekte lassen sich nicht bauen (apt: make)", dir));
         items.push(version("cmake", "cmake", "CMake-Projekte lassen sich nicht bauen (apt: cmake)", dir));
+        items.extend(language_tools(cfg, dir));
     }
     items.push(version("kitty", "kitty", "myDE läuft im vorhandenen Terminal; manche Tasten fehlen (apt: kitty)", dir));
     #[cfg(feature = "media")]
@@ -597,6 +618,17 @@ mod tests {
         let d = std::env::temp_dir().join(format!("myde-check-{name}-{}-{nanos}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[cfg(all(feature = "run", feature = "lang-python", feature = "lang-go"))]
+    #[test]
+    fn language_tools_are_checked_when_built_in() {
+        let d = tmp("lang-tools");
+        let names: Vec<&str> = tool_items(&Config::default(), &d).iter().map(|i| i.name).collect();
+        assert!(names.contains(&"python3") && names.contains(&"go"), "{names:?}");
+        let off = Config { features: toml::from_str("run = false\n").unwrap(), ..Config::default() };
+        let names: Vec<&str> = tool_items(&off, &d).iter().map(|i| i.name).collect();
+        assert!(!names.contains(&"python3"), "only for Shift+F10: {names:?}");
     }
 
     #[test]
