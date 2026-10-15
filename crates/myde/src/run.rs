@@ -217,9 +217,13 @@ impl App {
         let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned());
         let lang = self.lang_of(&path);
         let cpp = lang.id == "cpp";
-        if lang != Lang::C && !cpp {
-            let text = self.read_text(&path).unwrap_or_default();
-            let plan = build::language_plan(lang.id, &path, &self.root, text.lines().next().unwrap_or(""))?;
+        // Other languages run with their own command; everything else (a Makefile, a text file
+        // in a C project) builds the project as before.
+        let text = if lang != Lang::C && !cpp { self.read_text(&path).unwrap_or_default() } else { String::new() };
+        let plan = (lang != Lang::C && !cpp)
+            .then(|| build::language_plan(lang.id, &path, &self.root, text.lines().next().unwrap_or("")))
+            .flatten();
+        if let Some(plan) = plan {
             let (program, command, cwd) = match plan.launch {
                 Launch::Program(p) => (Some(p), None, path.parent().unwrap_or(&self.root).to_path_buf()),
                 Launch::Command(c) => (None, Some(c), plan.cwd.clone()),
@@ -393,7 +397,7 @@ impl App {
         let Some(t) = self.run.target.clone() else { return };
         if let Some(cmd) = t.command.clone() {
             self.run.phase = Phase::Idle;
-            return self.launch_argv(cmd);
+            return self.launch_argv(cmd, true);
         }
         let program = match t.program.clone() {
             Some(p) => Some(p),
@@ -490,11 +494,12 @@ impl App {
 
     /// Starts `program` on a pseudo terminal in the Run window.
     pub(crate) fn launch(&mut self, program: PathBuf) {
-        self.launch_argv(vec![program.display().to_string()]);
+        self.launch_argv(vec![program.display().to_string()], false);
     }
 
     /// Starts `argv` on a pseudo terminal in the Run window; paths below the project show short.
-    fn launch_argv(&mut self, argv: Vec<String>) {
+    /// `tool`: `argv[0]` is a command to install (interpreter, cargo), not a built program.
+    fn launch_argv(&mut self, argv: Vec<String>, tool: bool) {
         let cwd = self.run.target.as_ref().map_or_else(|| self.root.clone(), |t| t.cwd.clone());
         let short =
             |a: &String| Path::new(a).strip_prefix(&self.root).map_or_else(|_| a.clone(), |p| p.display().to_string());
@@ -511,13 +516,15 @@ impl App {
             }
             Err(e) => {
                 self.run.phase = Phase::Idle;
-                let msg = if e.kind() == std::io::ErrorKind::NotFound {
+                let msg = if tool && e.kind() == std::io::ErrorKind::NotFound {
                     build::missing_tool(argv.first().map_or("", String::as_str))
                 } else {
                     format!("{shown}: {e}")
                 };
                 self.run.console.print(&format!("\x1b[31m{}\x1b[0m\n", printable(&msg)));
-                self.set_error(msg);
+                if tool {
+                    self.set_error(msg);
+                }
             }
         }
     }

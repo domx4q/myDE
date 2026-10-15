@@ -164,3 +164,44 @@ fn own_templates_per_language() {
     key(&mut b, KeyCode::Tab, M::NONE);
     assert_eq!(b.docs[b.active].doc.rope().to_string(), "fori    ");
 }
+
+// ---- review fixes ----
+
+#[cfg(feature = "run")]
+#[test]
+fn make_runs_from_the_makefile_tab_too() {
+    let d = tmp("make-tab");
+    let mut a = app(&d, "Makefile", "all:\n\t@echo gebaut-mit-make\n");
+    key(&mut a, KeyCode::F(9), M::CONTROL);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !a.run.console.text().contains("gebaut-mit-make") {
+        assert!(std::time::Instant::now() < end, "Run:\n{}\nStatus: {:?}", a.run.console.text(), a.status());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        a.tick(std::time::Instant::now());
+        a.after_event();
+    }
+}
+
+/// A built program that cannot start (its ELF loader is missing) is no tool to install.
+#[cfg(feature = "run")]
+#[test]
+fn a_program_that_cannot_start_is_not_an_apt_package() {
+    let Ok(mut elf) = fs::read("/bin/true") else { return };
+    let old = b"/lib64/ld-linux-x86-64.so.2";
+    let Some(at) = elf.windows(old.len()).position(|w| w == old) else { return };
+    elf[at..at + old.len()].copy_from_slice(b"/nonexist/ld-linux-gone.so2");
+    let d = tmp("no-loader");
+    fs::write(d.join("prog"), &elf).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(d.join("prog"), fs::Permissions::from_mode(0o755)).unwrap();
+    let mut a = app(&d, "Makefile", "all:\n\t@true\n");
+    key(&mut a, KeyCode::F(10), M::SHIFT);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !a.run.console.text().contains("prog:") {
+        assert!(std::time::Instant::now() < end, "Run:\n{}\nStatus: {:?}", a.run.console.text(), a.status());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        a.tick(std::time::Instant::now());
+        a.after_event();
+    }
+    assert!(!a.run.console.text().contains("apt install"), "{}", a.run.console.text());
+}
