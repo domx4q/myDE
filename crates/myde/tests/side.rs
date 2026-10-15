@@ -472,3 +472,30 @@ fn wheel_scrolls_the_pane_under_pointer() {
     assert_eq!(active_name(&a), "main.c", "the wheel does not move the focus");
     assert!(a.docs[note].reading.as_ref().unwrap().top > 0, "the note scrolled");
 }
+
+// ---- final review fixes ----
+
+#[test]
+fn deleting_the_code_file_never_leaves_keys_in_a_hidden_note() {
+    let (d, mut a) = side_app("delhidden", &["main.c"]);
+    a.open_note("sub/c.c");
+    key(&mut a, KeyCode::F(4), M::NONE);
+    key(&mut a, KeyCode::Esc, M::SHIFT);
+    assert!(!a.side_visible());
+    alt(&mut a, '1');
+    let i = a.tree.tree.index_of(std::path::Path::new("main.c")).expect("main.c in the tree");
+    a.tree.selected = i;
+    key(&mut a, KeyCode::Delete, M::NONE);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(!d.join("main.c").exists());
+    assert!(!a.docs[a.active].side || a.side_visible(), "the focused tab is always visible");
+}
+
+#[test]
+fn narrow_terminal_shows_a_focused_bottom_window() {
+    let (_, mut a) = side_app("narrowbottom", &["main.c"]);
+    a.open_note("a.md");
+    alt(&mut a, '6');
+    let lines = screen(&mut a, 60, 20);
+    assert!(lines.iter().any(|l| l.contains("Probleme")), "{lines:#?}");
+}

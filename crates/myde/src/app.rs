@@ -444,6 +444,10 @@ impl App {
 
     /// Writes pending changes to the journals and invalidates highlighting. Call after every event.
     pub fn after_event(&mut self) {
+        // Keys go to the focused tab: it must never sit in a hidden panel (Spec 7.7).
+        if self.active_doc().is_some_and(|d| d.side) {
+            self.side.hidden = false;
+        }
         let mut errors = Vec::new();
         let mut renamed = Vec::new();
         for (i, dv) in self.docs.iter_mut().enumerate() {

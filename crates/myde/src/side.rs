@@ -101,7 +101,8 @@ impl App {
             return (room, 0);
         }
         if room < MIN_SIDE + MIN_CODE {
-            return if self.active_doc().is_some_and(|d| d.side) { (0, room) } else { (room, 0) };
+            // A focused bottom window (Terminal, Run, Problems) lives under the code: code wins then.
+            return if self.side_focused() { (0, room) } else { (room, 0) };
         }
         let w = self.side.width.unwrap_or(room * 45 / 100).clamp(MIN_SIDE, room - MIN_CODE);
         (room - w, w)
