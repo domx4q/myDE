@@ -38,6 +38,8 @@ Einstellungen liegen in `config/` neben dem Programm (`config.toml`, `keymap.xml
 `templates.toml` für eigene Live Templates). Fehlt der Ordner, liest myDE `~/.config/myde`.
 Sicherungen (Absturz-Journal, Local History, Papierkorb) liegen in `~/.local/state/myde`;
 ist der Ordner nicht beschreibbar, in `state/` neben dem Programm.
+Dateien in UTF-8 oder Latin-1 (ISO-8859-1, z. B. alte Windows-Dateien mit Umlauten) bleiben beim
+Speichern in ihrer Kodierung; die Statusleiste zeigt sie an.
 Nach einem Absturz: myDE neu starten, es bietet die Wiederherstellung an (oder `./myde --recover`).
 
 ## Terminal ohne kitty
