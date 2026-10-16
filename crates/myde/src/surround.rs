@@ -12,6 +12,20 @@ pub(crate) fn c_like(app: &App) -> bool {
 }
 
 impl App {
+    /// The lines of the selection (the caret line without one); a selection ending at a line
+    /// start ends on the line before.
+    pub(crate) fn selected_lines(&self) -> Option<(usize, usize)> {
+        let dv = self.active_doc()?;
+        let rope = dv.doc.rope();
+        let s = dv.doc.sels().primary();
+        let first = rope.char_to_line(s.from());
+        let mut last = rope.char_to_line(s.to());
+        if last > first && rope.line_to_char(last) == s.to() {
+            last -= 1;
+        }
+        Some((first, last))
+    }
+
     /// A menu chose positions in document `version`: still the same text?
     pub(crate) fn menu_still_fits(&mut self, version: u64) -> bool {
         let fits = self.active_doc().is_some_and(|d| d.doc.version() == version);
@@ -27,15 +41,8 @@ impl App {
             self.set_status("Umgeben mit gibt es nur für C/C++");
             return true;
         }
+        let Some((first, last)) = self.selected_lines() else { return false };
         let Some(dv) = self.active_doc() else { return false };
-        let rope = dv.doc.rope();
-        let s = dv.doc.sels().primary();
-        let first = rope.char_to_line(s.from());
-        let mut last = rope.char_to_line(s.to());
-        // A selection ending at a line start ends on the line before.
-        if last > first && rope.line_to_char(last) == s.to() {
-            last -= 1;
-        }
         let rows = KINDS.iter().enumerate().map(|(i, k)| format!("{}  {}", i + 1, k.1)).collect();
         self.overlay = Overlay::Pick(PickState {
             title: "Umgeben mit".into(),
