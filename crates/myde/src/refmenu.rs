@@ -12,6 +12,7 @@ const ENTRIES: &[(&str, &str, &str, bool)] = &[
     ("SurroundWith", "Umgeben mit", "Ctrl+Alt+T", true),
     ("Unwrap", "Auspacken", "Ctrl+Shift+Entf", false),
     ("IntroduceConstant", "Konstante einführen", "Ctrl+Alt+C", true),
+    ("ChangeSignature", "Signatur ändern", "Ctrl+F6", false),
     ("SafeDelete", "Sicher löschen", "Alt+Entf", false),
     ("Inline", "Variable einbetten", "Ctrl+Alt+N", false),
     ("CallHierarchy", "Aufrufhierarchie", "Ctrl+Alt+H", false),

@@ -149,6 +149,42 @@ pub fn render_prompt(
     (field(buf, (inner.x, inner.y, inner.width), label, f, dialog(theme), theme.accent), inner.y)
 }
 
+/// A dialog with one text field per row (label before it); the selected row has the cursor,
+/// which is returned. The last line shows `help`.
+pub fn render_form(
+    buf: &mut Buffer,
+    area: Rect,
+    title: &str,
+    rows: &[(String, &TextField)],
+    selected: usize,
+    help: &str,
+    theme: &Theme,
+) -> Option<(u16, u16)> {
+    let h = rows.len().max(1) as u16 + 3;
+    let inner = draw_box(buf, centered(area, 72, h), title, theme);
+    if inner.height == 0 || inner.width == 0 {
+        return None;
+    }
+    let style = dialog(theme);
+    let lines = inner.height.saturating_sub(1) as usize;
+    if rows.is_empty() {
+        buf.set_stringn(inner.x + 1, inner.y, "(keine Parameter)", inner.width as usize, style);
+    }
+    // Long lists scroll so that the selected row stays visible.
+    let top = selected.saturating_sub(lines.saturating_sub(1));
+    let mut cursor = None;
+    for (i, (label, f)) in rows.iter().enumerate().skip(top).take(lines) {
+        let y = inner.y + (i - top) as u16;
+        let x = field(buf, (inner.x, y, inner.width), label, f, style, focus(theme, i == selected));
+        if i == selected {
+            cursor = Some((x, y));
+        }
+    }
+    let hy = inner.y + inner.height - 1;
+    buf.set_stringn(inner.x, hy, help, inner.width as usize, style.fg(theme.gutter_fg));
+    cursor
+}
+
 pub fn render_message(buf: &mut Buffer, area: Rect, title: &str, text: &str, theme: &Theme) {
     let lines: Vec<&str> = text.lines().collect();
     let w = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0).max(title.chars().count() + 4) as u16 + 4;

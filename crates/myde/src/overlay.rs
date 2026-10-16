@@ -59,6 +59,9 @@ pub enum Overlay {
     Pick(PickState),
     #[cfg(feature = "lsp")]
     Rename(RenameState),
+    /// Change Signature (Ctrl+F6).
+    #[cfg(feature = "lsp")]
+    Signature(Box<crate::signature::SignatureState>),
     Goto(crate::goto::GotoState),
     FileOp(FileOpState),
     Confirm(ConfirmState),
