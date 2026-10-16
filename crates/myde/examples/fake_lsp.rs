@@ -18,6 +18,7 @@ fn main() {
     let stdin = io::stdin();
     let mut input = stdin.lock();
     let mut out = io::stdout();
+    let mut calls: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     while let Ok(Some(msg)) = read_message(&mut input) {
         let method = msg.get("method").and_then(Value::as_str).unwrap_or("").to_string();
         let rec = script.get("record").and_then(Value::as_str);
@@ -52,7 +53,16 @@ fn main() {
             let result = if method == "initialize" {
                 json!({"capabilities": script.get("capabilities").cloned().unwrap_or(json!({"positionEncoding": "utf-32"}))})
             } else {
-                script.get(&method).cloned().unwrap_or(Value::Null)
+                let r = script.get(&method).cloned().unwrap_or(Value::Null);
+                // `{"__seq": [a, b]}`: answers in turn (a, b, a, …).
+                match r.get("__seq").and_then(Value::as_array) {
+                    Some(seq) if !seq.is_empty() => {
+                        let n = calls.entry(method.clone()).or_insert(0);
+                        *n += 1;
+                        seq[(*n - 1) % seq.len()].clone()
+                    }
+                    _ => r,
+                }
             };
             Some(match result.get("__error").and_then(Value::as_str) {
                 Some(e) => json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32001, "message": e}}),

@@ -503,3 +503,130 @@ fn usage_highlighting_can_be_switched_off() {
     key(&mut a, KeyCode::F(7), M::CONTROL | M::SHIFT);
     assert!(pump(&mut a, |a| usages(a).is_some()), "Ctrl+Shift+F7 still works");
 }
+
+// ---- Safe delete ----
+
+const TWICE_C: &str =
+    "#include \"b.h\"\n\n// Doubles.\nint twice(int n) {\n    return 2 * n;\n}\n\nint main(void) {\n    return 0;\n}\n";
+
+fn loc(file: &str, d: &Path, line: u32, a: u32, b: u32) -> Value {
+    json!({"uri": path_to_uri(&d.join(file)), "range": range(line, a, b)})
+}
+
+/// App on a.c (`TWICE_C`) and b.h with answers for references (uses, then all) and declaration.
+fn delete_app(name: &str, uses: Value, all: impl Fn(&Path) -> Value, decl: impl Fn(&Path) -> Value) -> (PathBuf, App) {
+    let d = tmp(name);
+    fs::write(d.join("b.h"), "int twice(int n);\n").unwrap();
+    let script = json!({"textDocument/references": {"__seq": [uses, all(&d)]}, "textDocument/declaration": decl(&d)});
+    fs::write(d.join("a.c"), TWICE_C).unwrap();
+    fake_lsp(&d, &script);
+    let mut a = App::new(Options {
+        files: vec![d.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    assert!(pump(&mut a, |a| a.lsp.is_ready()));
+    caret(&mut a, 3, 5);
+    (d, a)
+}
+
+fn doc_text(a: &App, d: &Path, file: &str) -> Option<String> {
+    a.docs.iter().find(|x| x.doc.path == d.join(file)).map(|x| x.doc.rope().to_string())
+}
+
+#[test]
+fn safe_delete_removes_definition_comment_and_prototype() {
+    let (d, mut a) =
+        delete_app("sdel", json!([]), |d| json!([loc("a.c", d, 3, 4, 9)]), |d| json!([loc("b.h", d, 0, 4, 9)]));
+    key(&mut a, KeyCode::Delete, M::ALT);
+    assert!(pump(&mut a, |a| !text(a).contains("twice")), "{} {}", text(&a), status(&a));
+    assert_eq!(doc_text(&a, &d, "a.c").unwrap(), "#include \"b.h\"\n\nint main(void) {\n    return 0;\n}\n");
+    assert_eq!(doc_text(&a, &d, "b.h").unwrap(), "");
+    assert_eq!(a.docs[a.active].doc.path, d.join("a.c"), "the tab stays");
+    assert!(status(&a).contains("twice"), "{}", status(&a));
+}
+
+#[test]
+fn safe_delete_lists_usages_and_deletes_on_the_second_press() {
+    let (d, mut a) = delete_app(
+        "sdel-uses",
+        Value::Null,
+        |d| json!([loc("a.c", d, 3, 4, 9), loc("a.c", d, 8, 11, 16)]),
+        |d| json!([loc("b.h", d, 0, 4, 9)]),
+    );
+    // The use: a call in main (the script's first answer is the list of uses).
+    let with_call = TWICE_C.replace("return 0;", "return twice(1);");
+    let uses = json!([loc("a.c", &d, 8, 11, 16)]);
+    let all = json!([loc("a.c", &d, 3, 4, 9), loc("a.c", &d, 8, 11, 16)]);
+    let script = json!({"textDocument/references": {"__seq": [uses, all]},
+                        "textDocument/declaration": [loc("b.h", &d, 0, 4, 9)]});
+    drop(a);
+    fs::write(d.join("a.c"), &with_call).unwrap();
+    fake_lsp(&d, &script);
+    a = App::new(Options {
+        files: vec![d.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    assert!(pump(&mut a, |a| a.lsp.is_ready()));
+    caret(&mut a, 3, 5);
+    key(&mut a, KeyCode::Delete, M::ALT);
+    assert!(pump(&mut a, |a| matches!(a.overlay, Overlay::Pick(_))), "{}", status(&a));
+    assert!(status(&a).contains("noch 1× verwendet"), "{}", status(&a));
+    assert_eq!(pick(&a).1.len(), 1);
+    assert_eq!(text(&a), with_call, "nothing deleted yet");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    key(&mut a, KeyCode::Delete, M::ALT);
+    assert!(pump(&mut a, |a| !text(a).contains("int twice")), "{} {}", text(&a), status(&a));
+    assert!(text(&a).contains("return twice(1);"), "the use stays: the user chose so");
+}
+
+#[test]
+fn safe_delete_refuses_parameters() {
+    let (_, mut a) = delete_app(
+        "sdel-param",
+        json!([]),
+        |d| json!([loc("a.c", d, 3, 14, 15)]),
+        |d| json!([loc("a.c", d, 3, 14, 15)]),
+    );
+    caret(&mut a, 3, 14);
+    key(&mut a, KeyCode::Delete, M::ALT);
+    assert!(pump(&mut a, |a| status(a).contains("Parameter")), "{}", status(&a));
+    assert_eq!(text(&a), TWICE_C);
+}
+
+#[test]
+fn safe_delete_finds_uses_in_closed_files_clangd_does_not_know() {
+    let (d, mut a) =
+        delete_app("sdel-closed", json!([]), |d| json!([loc("a.c", d, 3, 4, 9)]), |d| json!([loc("b.h", d, 0, 4, 9)]));
+    fs::write(d.join("c.c"), "#include \"b.h\"\n// twice\nint x(void) { return twice(2); }\n").unwrap();
+    key(&mut a, KeyCode::Delete, M::ALT);
+    assert!(pump(&mut a, |a| matches!(a.overlay, Overlay::Pick(_))), "{}", status(&a));
+    let rows = pick(&a).1;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(rows[0].contains("c.c:3"), "{rows:?}");
+    assert_eq!(text(&a), TWICE_C);
+}
+
+#[test]
+fn real_clangd_safe_deletes_an_unused_function_with_its_prototype() {
+    if !clangd_available() {
+        eprintln!("clangd fehlt – Test übersprungen");
+        return;
+    }
+    let src = "static int unused(void);\n\nstatic int unused(void) {\n    return 1;\n}\n\nint main(void) {\n    return 0;\n}\n";
+    let mut a = real_app("real-sdel", src);
+    let mut ok = false;
+    for _ in 0..6 {
+        caret(&mut a, 2, 12);
+        key(&mut a, KeyCode::Delete, M::ALT);
+        if pump(&mut a, |a| !text(a).contains("unused")) {
+            ok = true;
+            break;
+        }
+    }
+    assert!(ok, "{} {}", text(&a), status(&a));
+    assert_eq!(text(&a), "int main(void) {\n    return 0;\n}\n");
+}

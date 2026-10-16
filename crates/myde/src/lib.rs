@@ -74,6 +74,8 @@ pub mod run;
 pub mod run;
 pub mod runtime;
 #[cfg(feature = "lsp")]
+pub mod safedelete;
+#[cfg(feature = "lsp")]
 pub mod semantic;
 #[cfg(not(feature = "lsp"))]
 #[path = "semantic_off.rs"]

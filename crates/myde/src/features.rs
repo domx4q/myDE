@@ -157,6 +157,7 @@ impl Feature {
                 "ExpressionTypeInfo",
                 "OptimizeImports",
                 "HighlightUsagesInFile",
+                "SafeDelete",
                 "ActivateProblemsViewToolWindow",
                 "GotoNextError",
                 "GotoPreviousError",

@@ -159,6 +159,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "ExpressionTypeInfo",
     "OptimizeImports",
     "HighlightUsagesInFile",
+    "SafeDelete",
     "ActivateProblemsViewToolWindow",
     "HideActiveWindow",
     "GotoFile",
@@ -822,6 +823,11 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         #[cfg(feature = "lsp")]
         "HighlightUsagesInFile" => {
             app.highlight_usages_in_file();
+            true
+        }
+        #[cfg(feature = "lsp")]
+        "SafeDelete" => {
+            app.safe_delete();
             true
         }
         "ActivateProblemsViewToolWindow" => {
