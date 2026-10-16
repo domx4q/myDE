@@ -13,6 +13,9 @@ pub struct Theme {
     pub selection: Color,
     pub secondary_caret: Color,
     pub search_match: Color,
+    /// Places of the name at the caret: read, written (Spec 13.1).
+    pub usage_read: Color,
+    pub usage_write: Color,
     pub search_current: Color,
     pub brace: Color,
     pub keyword: Color,
@@ -59,6 +62,8 @@ impl Theme {
             selection: rgb(33, 66, 131),
             secondary_caret: rgb(187, 187, 187),
             search_match: rgb(50, 89, 61),
+            usage_read: rgb(52, 65, 52),
+            usage_write: rgb(64, 51, 43),
             search_current: rgb(59, 110, 168),
             brace: rgb(59, 81, 77),
             keyword: rgb(204, 120, 50),

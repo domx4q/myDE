@@ -21,6 +21,17 @@ pub struct InplaceRename {
     pub others: Vec<(PathBuf, Vec<myde_core::textpos::LspRange>)>,
 }
 
+/// Highlighted places of the name at the caret (Spec 13.1).
+pub struct Usages {
+    pub version: u64,
+    /// The name at the caret when asked; leaving it ends unpinned highlights.
+    pub word: (usize, usize),
+    /// (from, to, written there), sorted.
+    pub ranges: Vec<(usize, usize, bool)>,
+    /// Ctrl+Shift+F7: they stay (moving with edits) until Esc.
+    pub pinned: bool,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Diag {
     pub from: usize,
@@ -57,6 +68,7 @@ pub struct DocView {
     pub view: ViewState,
     /// Folded regions (Spec 12.2); `view.hidden` holds their lines.
     pub folds: Vec<myde_core::folds::Fold>,
+    pub usages: Option<Usages>,
     pub hl: Highlighter,
     pub journal: Option<Journal>,
     pub expand_stack: Vec<Selections>,
@@ -91,6 +103,15 @@ pub struct DocView {
 }
 
 impl DocView {
+    /// Esc: removes pinned usage highlights; `false` when there were none.
+    pub fn clear_pinned_usages(&mut self) -> bool {
+        let pinned = self.usages.as_ref().is_some_and(|u| u.pinned);
+        if pinned {
+            self.usages = None;
+        }
+        pinned
+    }
+
     /// The whole text is about to be replaced: field and rename places would point anywhere.
     pub fn end_sessions(&mut self) {
         self.template = None;
@@ -103,6 +124,7 @@ impl DocView {
             doc,
             view: ViewState::default(),
             folds: Vec::new(),
+            usages: None,
             journal: None,
             expand_stack: Vec::new(),
             last_edit: None,

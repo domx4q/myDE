@@ -64,13 +64,15 @@ und einzelne Shift-Tasten gar nicht. myDE merkt das beim Start und nimmt dann zu
 | Alt+Shift+C | Ctrl+Shift+C | Pfad kopieren |
 | Alt+Shift+K | Ctrl+Shift+K | Push (Git, Alltags-Ausgabe) |
 | Alt+Shift+E | Ctrl+Shift+E | Zuletzt besuchte Orte |
+| Alt+Shift+P | Ctrl+Shift+P | Typ anzeigen |
 
 `Ctrl+/` (Kommentar) und Backspace gehen auch dort. Einfügen im Terminal/Run-Fenster: `Shift+Einfg`.
 Vorsicht: `Ctrl+Shift+Z` kommt dort als `Ctrl+Z` an (Rückgängig) – für Redo `Alt+Shift+Z`.
 In xterm muss Alt ein Esc senden (`xterm -xrm 'XTerm*metaSendsEscape: true'`); in tmux `set -g escape-time 10`,
 sonst wird Esc + Großbuchstabe zu Alt+Shift. `Ctrl+Backspace` löscht dort nur ein Zeichen.
 Ohne Ersatz bleiben u. a. `Shift+Enter`, `Ctrl+Enter`, `Ctrl+Tab`, `Shift+Esc`, `Ctrl+Shift+J`,
-`Ctrl+Shift+Space`, `Ctrl+Shift+Enter`, `Ctrl+Shift+Backspace`, `Ctrl+0…9`, `Ctrl+Shift+0…9` und die
+`Ctrl+Shift+Space`, `Ctrl+Shift+Enter`, `Ctrl+Shift+Backspace`, `Ctrl+0…9`, `Ctrl+Shift+0…9`,
+`Ctrl+Alt+Shift+T` (kommt als `Ctrl+Alt+T`), `Ctrl+Alt+H` (in manchen Terminals als `Alt+Backspace`) und die
 Falt-Tasten (`Ctrl+-` kommt dort als `Ctrl+/` an: Kommentar) – über
 `Alt+Shift+A` (Aktion suchen) gehen sie trotzdem; Tabs wechseln mit `Ctrl+E`, Lesezeichen über `Shift+F11`.
 
@@ -114,6 +116,13 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
 | Alt+F7 | Verwendungen |
 | Shift+F6 | Umbenennen |
 | Alt+Enter | Schnellkorrektur |
+| Ctrl+Alt+V | Variable extrahieren (Ausdruck markieren, dann Namen tippen) |
+| Ctrl+Alt+H | Aufrufhierarchie (→ auf, ← zu, nochmals: aufgerufene Funktionen) |
+| Ctrl+Shift+P | Typ anzeigen |
+| Ctrl+Alt+O | unbenutzte Includes entfernen |
+| Ctrl+Shift+F7 | Verwendungen markiert lassen (`Esc`: weg) |
+| Alt+Entf | Sicher löschen (mit Verwendungen: erst Liste, nochmals: trotzdem) |
+| Ctrl+Alt+Shift+T | Refactor-Menü |
 | F2 / Shift+F2 | nächster / vorheriger Fehler |
 | Ctrl+Alt+L | Formatieren |
 | Shift Shift | Überall suchen |

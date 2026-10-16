@@ -92,6 +92,10 @@ impl App {
 
     /// Keys of a choice list: arrows, Enter chooses, Esc closes; everything else is swallowed.
     pub(crate) fn pick_key(&mut self, k: &KeyEvent) -> bool {
+        #[cfg(feature = "lsp")]
+        if self.calls_key(k) {
+            return true;
+        }
         let Overlay::Pick(p) = &mut self.overlay else { return false };
         let last = p.rows.len().saturating_sub(1);
         match k.code {
@@ -116,12 +120,19 @@ impl App {
     fn choose(&mut self, p: PickState) {
         match p.kind {
             PickKind::Paste => self.paste_from_history(p.selected),
+            PickKind::Menu(ids) => {
+                if let Some(id) = ids.get(p.selected) {
+                    crate::actions::dispatch(self, id);
+                }
+            }
             #[cfg(feature = "lsp")]
             PickKind::Usages(list) => {
                 if let Some((path, pos)) = list.get(p.selected).cloned() {
                     self.go_to_lsp_place(path, pos);
                 }
             }
+            #[cfg(feature = "lsp")]
+            PickKind::Calls(_, tree) => self.call_chosen(&tree, p.selected),
             #[cfg(feature = "lsp")]
             PickKind::Actions(path, list) => {
                 if let Some(a) = list.get(p.selected).cloned() {

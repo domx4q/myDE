@@ -95,11 +95,20 @@ pub struct EditorConfig {
     pub autosave_idle_ms: u64,
     /// Vim mode at start (feature `vim`, Spec 11.6).
     pub vim: bool,
+    /// Highlight the places of the name at the caret (Spec 13.1).
+    pub highlight_usages: bool,
 }
 
 impl Default for EditorConfig {
     fn default() -> Self {
-        Self { tab_width: 4, indent_size: 4, use_tabs: false, autosave_idle_ms: 2000, vim: false }
+        Self {
+            tab_width: 4,
+            indent_size: 4,
+            use_tabs: false,
+            autosave_idle_ms: 2000,
+            vim: false,
+            highlight_usages: true,
+        }
     }
 }
 
