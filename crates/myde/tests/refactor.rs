@@ -55,6 +55,15 @@ fn pump(a: &mut App, cond: impl Fn(&App) -> bool) -> bool {
     false
 }
 
+/// Gives a server answer that should not come 200 ms to arrive.
+fn settle(a: &mut App) {
+    for _ in 0..20 {
+        a.poll_lsp();
+        a.after_event();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// App on `d/a.c` with `content` and the fake server.
 fn lsp_app(name: &str, content: &str, script: Value) -> (PathBuf, PathBuf, App) {
     let d = tmp(name);
@@ -208,4 +217,109 @@ fn real_clangd_introduces_a_variable() {
     typ(&mut a, "doppelt");
     key(&mut a, KeyCode::Enter, M::NONE);
     assert!(text(&a).contains("int doppelt = i * 2;\n    return doppelt + 1;"), "{:?}", text(&a));
+}
+
+// ---- Call hierarchy ----
+
+const CALLS_C: &str = "int sum(int n) {\n    return n;\n}\nint main(void) {\n    return sum(1) + sum(2);\n}\n";
+
+fn item(name: &str, line: u32, a: u32, b: u32) -> Value {
+    json!({"name": name, "kind": 12, "uri": "$URI", "range": range(line, 0, 1), "selectionRange": range(line, a, b)})
+}
+
+fn calls_script(outgoing: Value) -> Value {
+    json!({
+        "textDocument/prepareCallHierarchy": [item("sum", 0, 4, 7)],
+        "callHierarchy/incomingCalls": [{"from": item("main", 3, 4, 8), "fromRanges": [range(4, 11, 14), range(4, 20, 23)]}],
+        "callHierarchy/outgoingCalls": outgoing,
+    })
+}
+
+fn pick(a: &App) -> (String, Vec<String>, usize) {
+    match &a.overlay {
+        Overlay::Pick(p) => (p.title.clone(), p.rows.clone(), p.selected),
+        _ => (String::new(), Vec::new(), 0),
+    }
+}
+
+#[test]
+fn call_hierarchy_lists_callers_expands_and_jumps() {
+    let (_, _, mut a) = lsp_app("calls", CALLS_C, calls_script(json!([])));
+    caret(&mut a, 0, 5);
+    key(&mut a, KeyCode::Char('h'), M::CONTROL | M::ALT);
+    assert!(pump(&mut a, |a| pick(a).1.len() == 2), "{:?} {}", pick(&a), status(&a));
+    let (title, rows, _) = pick(&a);
+    assert_eq!(title, "Aufrufer von sum");
+    assert_eq!(rows, ["sum  a.c:1", "  main  a.c:5 (2×)"]);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Right, M::NONE);
+    // main calls itself only through this fake answer: the repeat is marked, not expanded.
+    assert!(pump(&mut a, |a| pick(a).1.len() == 3), "{:?}", pick(&a));
+    assert_eq!(pick(&a).1[2], "    main  a.c:5 (2×) ↻");
+    key(&mut a, KeyCode::Right, M::NONE);
+    assert_eq!(pick(&a).2, 2, "→ on an expanded entry goes to its first child");
+    key(&mut a, KeyCode::Right, M::NONE);
+    settle(&mut a);
+    assert_eq!(pick(&a).1.len(), 3, "a repeat does not expand");
+    key(&mut a, KeyCode::Left, M::NONE);
+    assert_eq!(pick(&a).2, 1, "← on a leaf goes to the parent");
+    key(&mut a, KeyCode::Left, M::NONE);
+    assert_eq!(pick(&a).1.len(), 2, "← on an open entry closes it");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(matches!(a.overlay, Overlay::None));
+    let d = &a.docs[a.active].doc;
+    assert_eq!(d.sels().primary().head, d.rope().line_to_char(4) + 11, "the first call site");
+}
+
+#[test]
+fn call_hierarchy_switches_to_callees() {
+    let out = json!([{"to": item("sum", 0, 4, 7), "fromRanges": [range(4, 11, 14)]}]);
+    let (_, _, mut a) = lsp_app("callees", CALLS_C, calls_script(out));
+    caret(&mut a, 0, 5);
+    key(&mut a, KeyCode::Char('h'), M::CONTROL | M::ALT);
+    assert!(pump(&mut a, |a| pick(a).1.len() == 2));
+    key(&mut a, KeyCode::Char('h'), M::CONTROL | M::ALT);
+    assert!(pump(&mut a, |a| pick(a).0 == "Von sum aufgerufen" && pick(a).1.len() == 2), "{:?}", pick(&a));
+    assert_eq!(pick(&a).1, ["sum  a.c:1", "  sum  a.c:1 ↻"]);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    let d = &a.docs[a.active].doc;
+    assert_eq!(d.sels().primary().head, 4, "callees: to the function itself");
+}
+
+#[test]
+fn call_hierarchy_explains_old_servers_and_empty_places() {
+    let (_, _, mut a) = lsp_app("calls-old", CALLS_C, calls_script(json!({"__error": "method not found"})));
+    caret(&mut a, 0, 5);
+    key(&mut a, KeyCode::Char('h'), M::CONTROL | M::ALT);
+    assert!(pump(&mut a, |a| pick(a).1.len() == 2));
+    key(&mut a, KeyCode::Char('h'), M::CONTROL | M::ALT);
+    assert!(pump(&mut a, |a| status(a).contains("clangd 20")), "{}", status(&a));
+
+    let script = json!({"textDocument/prepareCallHierarchy": []});
+    let (_, _, mut b) = lsp_app("calls-none", CALLS_C, script);
+    caret(&mut b, 1, 0);
+    key(&mut b, KeyCode::Char('h'), M::CONTROL | M::ALT);
+    assert!(pump(&mut b, |a| status(a).contains("keine Funktion")), "{}", status(&b));
+}
+
+#[test]
+fn real_clangd_shows_callers() {
+    if !clangd_available() {
+        eprintln!("clangd fehlt – Test übersprungen");
+        return;
+    }
+    let mut a = real_app("real-calls", CALLS_C);
+    let mut ok = false;
+    for _ in 0..6 {
+        caret(&mut a, 0, 5);
+        key(&mut a, KeyCode::Char('h'), M::CONTROL | M::ALT);
+        if pump(&mut a, |a| pick(a).1.len() == 2) {
+            ok = true;
+            break;
+        }
+        a.overlay = Overlay::None;
+    }
+    assert!(ok, "{:?} {}", pick(&a), status(&a));
+    assert_eq!(pick(&a).1[1], "  main  main.c:5 (2×)");
 }

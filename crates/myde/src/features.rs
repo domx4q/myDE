@@ -153,6 +153,7 @@ impl Feature {
                 "RenameElement",
                 "ShowIntentionActions",
                 "IntroduceVariable",
+                "CallHierarchy",
                 "ActivateProblemsViewToolWindow",
                 "GotoNextError",
                 "GotoPreviousError",

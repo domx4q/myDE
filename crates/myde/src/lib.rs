@@ -9,6 +9,8 @@ pub mod assist;
 pub mod assist;
 pub mod bookmarks;
 pub mod bottom;
+#[cfg(feature = "lsp")]
+pub mod calls;
 pub mod check;
 pub mod clipboard;
 pub mod completion;
