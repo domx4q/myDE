@@ -18,6 +18,8 @@ pub enum ExtractError {
     Goto,
     /// `break`/`continue` whose loop or `switch` is not selected too.
     Jump,
+    /// `case`/`default` without its `switch`.
+    Case,
 }
 
 /// The selected lines inside their function.
@@ -32,8 +34,8 @@ pub struct Region {
     pub fn_start: usize,
     pub fn_open: usize,
     pub fn_close: usize,
-    /// The lines stand in a loop of the function.
-    pub in_loop: bool,
+    /// Start of the innermost loop of the function around the lines.
+    pub loop_start: Option<usize>,
 }
 
 /// Code spans (no comments, no preprocessor lines) as absolute (from, to, kind).
@@ -87,30 +89,97 @@ fn pairs(list: &[(usize, char)]) -> Vec<(usize, usize, char)> {
     out
 }
 
+/// The word that ends before `p` (spaces skipped) and where it starts.
+fn word_before(rope: &Rope, mut p: usize) -> (String, usize) {
+    while p > 0 && rope.char(p - 1).is_whitespace() {
+        p -= 1;
+    }
+    let end = p;
+    while p > 0 && crate::text::is_word_char(rope.char(p - 1)) {
+        p -= 1;
+    }
+    (rope.slice(p..end).to_string(), p)
+}
+
 /// The keyword that heads the block opening at `open` (`for`, `while`, `switch`, `if`, `do`,
-/// `else`) or the name before `(…) {` of a function.
-fn head(rope: &Rope, list: &[(usize, char)], pairs: &[(usize, usize, char)], open: usize) -> String {
+/// `else`) or the name before `(…) {` of a function, and where that word starts (`open` for a
+/// plain block). Comments between `)` and `{` do not matter (`list` has none).
+fn head(rope: &Rope, list: &[(usize, char)], pairs: &[(usize, usize, char)], open: usize) -> (String, usize) {
     let i = list.partition_point(|t| t.0 < open);
-    let word_before = |mut p: usize| {
-        while p > 0 && rope.char(p - 1).is_whitespace() {
-            p -= 1;
-        }
-        let end = p;
-        while p > 0 && crate::text::is_word_char(rope.char(p - 1)) {
-            p -= 1;
-        }
-        (rope.slice(p..end).to_string(), p)
-    };
-    if i > 0 && list[i - 1].1 == ')' && rope.slice(list[i - 1].0 + 1..open).chars().all(char::is_whitespace) {
+    if i > 0 && list[i - 1].1 == ')' {
         let close = list[i - 1].0;
         if let Some(&(o, _, _)) = pairs.iter().find(|p| p.1 == close && p.2 == '(') {
-            return word_before(o).0;
+            return word_before(rope, o);
         }
     }
-    word_before(open).0
+    let (w, at) = word_before(rope, open);
+    if w.is_empty() { (w, open) } else { (w, at) }
 }
 
 const LOOPS: [&str; 3] = ["for", "while", "do"];
+
+/// Start of the innermost loop (`for`, `while`, `do`, with or without braces) around the
+/// statement starting at `pos`, inside the function body opening at `fn_open`.
+fn enclosing_loop(
+    rope: &Rope,
+    list: &[(usize, char)],
+    pairs: &[(usize, usize, char)],
+    code: &[(usize, usize, Tok)],
+    fn_open: usize,
+    pos: usize,
+) -> Option<usize> {
+    let mut cur = pos;
+    for _ in 0..1000 {
+        let k = code.partition_point(|t| t.1 <= cur);
+        let prev = k.checked_sub(1).map(|j| (code[j].0, rope.slice(code[j].0..code[j].1).to_string()));
+        match prev {
+            // The single statement of a braceless head.
+            Some((p, t)) if t == ")" => {
+                let (w, at) = pairs.iter().find(|q| q.1 == p && q.2 == '(').map(|q| word_before(rope, q.0))?;
+                match w.as_str() {
+                    "for" | "while" => return Some(at),
+                    "if" | "switch" => {
+                        cur = at;
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+            Some((p, t)) if t == "do" => return Some(p),
+            Some((p, t)) if t == "else" => {
+                // Up to the `if` of this `else`.
+                let k = code.partition_point(|t| t.1 <= p);
+                let before = k.checked_sub(1).map(|j| code[j]);
+                match before {
+                    Some((q, _, _)) if rope.char(q) == '}' => {
+                        let open = pairs.iter().find(|x| x.1 == q && x.2 == '{')?.0;
+                        cur = head(rope, list, pairs, open).1;
+                    }
+                    _ => cur = p,
+                }
+                continue;
+            }
+            _ => {}
+        }
+        // The innermost block around: a loop ends the search, other blocks go outward.
+        let block = pairs.iter().filter(|q| q.2 == '{' && fn_open < q.0 && q.0 < cur && cur <= q.1).max_by_key(|q| q.0);
+        let (o, _, _) = *block?;
+        let (w, at) = head(rope, list, pairs, o);
+        if LOOPS.contains(&w.as_str()) {
+            return Some(at);
+        }
+        cur = at;
+    }
+    None
+}
+
+/// The line holding `colon` is a label: `case …:`, `default:` or `name:`.
+fn label_line(rope: &Rope, colon: usize) -> bool {
+    let line = line_string(rope, rope.char_to_line(colon));
+    let t = line.trim();
+    t.ends_with(':')
+        && (t.starts_with("case ") || t == "default:" || t[..t.len() - 1].chars().all(crate::text::is_word_char))
+}
 
 /// Checks lines `first..=last` of `rope`.
 pub fn region(rope: &Rope, lang: Lang, first: usize, last: usize) -> Result<Region, ExtractError> {
@@ -124,12 +193,22 @@ pub fn region(rope: &Rope, lang: Lang, first: usize, last: usize) -> Result<Regi
     let braces: Vec<(usize, usize)> = pairs.iter().filter(|p| p.2 == '{').map(|p| (p.0, p.1)).collect();
     let nested = |o: usize| braces.iter().any(|b| b.0 < o && o < b.1);
     let keyword = |h: &str| ["if", "for", "while", "switch", "do", "else"].contains(&h);
-    // The function: a top-level `{…}` after `name(…)`, with the lines strictly inside.
+    // The function: a top-level `{…}` right after `name(…)`, with the lines strictly inside.
+    let after_paren = |o: usize| {
+        let i = list.partition_point(|t| t.0 < o);
+        i > 0 && list[i - 1].1 == ')'
+    };
     let body = braces.iter().copied().find(|&(o, c)| {
-        !nested(o) && o < from && to <= c + 1 && rope.char_to_line(o) < first && last < rope.char_to_line(c) && {
-            let h = head(rope, &list, &pairs, o);
-            !h.is_empty() && !keyword(&h)
-        }
+        !nested(o)
+            && o < from
+            && to <= c + 1
+            && rope.char_to_line(o) < first
+            && last < rope.char_to_line(c)
+            && after_paren(o)
+            && {
+                let h = head(rope, &list, &pairs, o).0;
+                !h.is_empty() && !keyword(&h)
+            }
     });
     let Some((fn_open, fn_close)) = body else { return Err(ExtractError::OutsideFunction) };
     let code = spans(rope, lang);
@@ -139,7 +218,9 @@ pub fn region(rope: &Rope, lang: Lang, first: usize, last: usize) -> Result<Regi
     };
     // Brackets close inside, the lines start a statement and end one.
     let mut depth = 0i32;
-    for &(_, c) in list.iter().filter(|t| from <= t.0 && t.0 < to) {
+    // Ends of statements at the top level of the lines (`;` and a closing `}` of a block).
+    let mut ends_at: Vec<usize> = Vec::new();
+    for &(p, c) in list.iter().filter(|t| from <= t.0 && t.0 < to) {
         depth += match c {
             '(' | '[' | '{' => 1,
             ')' | ']' | '}' => -1,
@@ -148,40 +229,58 @@ pub fn region(rope: &Rope, lang: Lang, first: usize, last: usize) -> Result<Regi
         if depth < 0 {
             return Err(ExtractError::Partial);
         }
+        if depth == 0 && matches!(c, ';' | '}') {
+            ends_at.push(p);
+        }
     }
     let text_of = |t: &(usize, usize, Tok)| rope.slice(t.0..t.1).to_string();
-    let before = code.iter().rev().find(|s| s.1 <= first_tok.0).map(text_of).unwrap_or_default();
-    let starts = before.ends_with([';', '{', '}', ':', ')']) || before == "else" || before == "do";
+    let before_tok = code.iter().rev().find(|s| s.1 <= first_tok.0).copied();
+    let before = before_tok.as_ref().map(text_of).unwrap_or_default();
+    let label = before.ends_with(':') && before_tok.is_some_and(|t| label_line(rope, t.1 - 1));
+    let control = before == ")" || before == "else" || before == "do";
+    let starts = before.ends_with([';', '{', '}']) || label || control;
     let ends = text_of(&last_tok).ends_with([';', '}']);
     let after = code.iter().find(|s| s.0 >= to).map(text_of).unwrap_or_default();
     if depth != 0 || !starts || !ends || after == "else" {
         return Err(ExtractError::Partial);
     }
-    // Jumps out of the lines.
+    // The body of a braceless `if`/loop/`else` is one statement: more would become conditional.
+    if control {
+        let head_word = match before.as_str() {
+            ")" => {
+                let close = before_tok.map(|t| t.0).unwrap_or(0);
+                pairs.iter().find(|q| q.1 == close && q.2 == '(').map(|q| word_before(rope, q.0).0).unwrap_or_default()
+            }
+            w => w.to_string(),
+        };
+        let statements = ends_at.iter().filter(|&&e| {
+            // A `}` followed by `;` (struct/initializer) or `else`/`while` is no end of its own.
+            let next = code.iter().find(|s| s.0 > e).map(text_of).unwrap_or_default();
+            rope.char(e) == ';' || !(next == ";" || next == "else" || next == "while")
+        });
+        if ["if", "for", "while", "switch", "else", "do"].contains(&head_word.as_str()) && statements.count() > 1 {
+            return Err(ExtractError::Partial);
+        }
+    }
+    // Jumps out of the lines; labels without their switch.
     for t in &inside {
         let word = text_of(t);
+        let in_selected_block = |kinds: &[&str]| {
+            braces.iter().any(|&(o, c)| {
+                let h = head(rope, &list, &pairs, o).0;
+                from <= o && c < to && o < t.0 && t.0 < c && kinds.contains(&h.as_str())
+            })
+        };
         match word.as_str() {
             "return" => return Err(ExtractError::Return),
             "goto" => return Err(ExtractError::Goto),
-            "break" | "continue" => {
-                let ok = braces.iter().any(|&(o, c)| {
-                    let h = head(rope, &list, &pairs, o);
-                    from <= o
-                        && c < to
-                        && o < t.0
-                        && t.0 < c
-                        && (LOOPS.contains(&h.as_str()) || (h == "switch" && word == "break"))
-                });
-                if !ok {
-                    return Err(ExtractError::Jump);
-                }
-            }
+            "break" if !in_selected_block(&["for", "while", "do", "switch"]) => return Err(ExtractError::Jump),
+            "continue" if !in_selected_block(&LOOPS) => return Err(ExtractError::Jump),
+            "case" | "default" if !in_selected_block(&["switch"]) => return Err(ExtractError::Case),
             _ => {}
         }
     }
-    let in_loop = braces.iter().any(|&(o, c)| {
-        fn_open < o && o < from && to <= c + 1 && LOOPS.contains(&head(rope, &list, &pairs, o).as_str())
-    });
+    let loop_start = enclosing_loop(rope, &list, &pairs, &code, fn_open, first_tok.0);
     // The definition starts at the function's name (its comment and type included).
     let name_end = list.iter().rev().find(|t| t.0 < fn_open && t.1 == '(').map_or(fn_open, |t| t.0);
     let mut np = name_end;
@@ -190,28 +289,34 @@ pub fn region(rope: &Rope, lang: Lang, first: usize, last: usize) -> Result<Regi
     }
     let fn_start = crate::decl::decl_extent(rope, lang, np.saturating_sub(1))
         .map_or(line_start(rope, rope.char_to_line(np)), |e| e.from);
-    Ok(Region { from, to, first, last, fn_start, fn_open, fn_close, in_loop })
+    Ok(Region { from, to, first, last, fn_start, fn_open, fn_close, loop_start })
 }
 
-/// The names the region uses (not called functions, not fields after `.`/`->`, not tags after
-/// `struct`/`union`/`enum`), each with its first place, in order.
-pub fn names(rope: &Rope, lang: Lang, r: &Region) -> Vec<(String, usize)> {
+/// The names the region uses (not fields after `.`/`->`, not tags after `struct`/`union`/
+/// `enum`; called names too), each with all its places in the region, in order.
+pub fn names(rope: &Rope, lang: Lang, r: &Region) -> Vec<(String, Vec<usize>)> {
     let code = spans(rope, lang);
-    let mut out: Vec<(String, usize)> = Vec::new();
-    for (k, t) in code.iter().enumerate().filter(|(_, t)| r.from <= t.0 && t.1 <= r.to && t.2 == Tok::Ident) {
+    let mut out: Vec<(String, Vec<usize>)> = Vec::new();
+    for (k, t) in code
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| r.from <= t.0 && t.1 <= r.to && matches!(t.2, Tok::Ident | Tok::Function))
+    {
         let word = rope.slice(t.0..t.1).to_string();
         let prev = k.checked_sub(1).map(|j| rope.slice(code[j].0..code[j].1).to_string()).unwrap_or_default();
-        let next = code.get(k + 1).map(|n| rope.slice(n.0..n.1).to_string()).unwrap_or_default();
         let mut q = t.0;
         while q > 0 && rope.char(q - 1).is_whitespace() {
             q -= 1;
         }
         let field = q > 0 && (rope.char(q - 1) == '.' || (q > 1 && rope.char(q - 1) == '>' && rope.char(q - 2) == '-'));
         let tag = matches!(prev.as_str(), "struct" | "union" | "enum");
-        if field || tag || next.starts_with('(') || out.iter().any(|o| o.0 == word) {
+        if field || tag {
             continue;
         }
-        out.push((word, t.0));
+        match out.iter_mut().find(|o| o.0 == word) {
+            Some(o) => o.1.push(t.0),
+            None => out.push((word, vec![t.0])),
+        }
     }
     out
 }
@@ -346,9 +451,9 @@ mod tests {
             "    for (int i = 0; i < n; i++) {\n        s += i;\n        if (s > 100)\n            break;\n    }\n"
         );
         assert_eq!(r.fn_start, P.find("// Sum.").unwrap());
-        assert!(!r.in_loop);
+        assert_eq!(r.loop_start, None);
         let inner = reg(P, 6, 6).unwrap();
-        assert!(inner.in_loop, "s += i stands in the for loop");
+        assert_eq!(inner.loop_start, Some(P.find("for").unwrap()), "s += i stands in the for loop");
     }
 
     #[test]
@@ -422,6 +527,41 @@ mod tests {
         let t = "void f(struct p *q, int n) {\n    int k = n + q->n;\n    g(k, n);\n    q->x.n = k;\n}\n";
         let r = reg(t, 1, 3).unwrap();
         let got: Vec<String> = names(&Rope::from_str(t), Lang::C, &r).into_iter().map(|n| n.0).collect();
-        assert_eq!(got, ["k", "n", "q"]);
+        assert_eq!(got, ["k", "n", "q", "g"]);
+    }
+
+    #[test]
+    fn review_braceless_bodies_labels_and_struct_bodies() {
+        let t = "void f(int c) {\n    int a = 0, b = 0;\n    if (c)\n        a = 1;\n    b = 2;\n    else_x();\n}\n";
+        assert_eq!(reg(t, 3, 4), Err(ExtractError::Partial), "a second statement would become conditional");
+        assert!(reg(t, 3, 3).is_ok(), "the one statement of the if is fine");
+        let tern = "int f(int c) {\n    int x = c ? 1 :\n        2;\n    return x;\n}\n";
+        assert_eq!(reg(tern, 2, 2), Err(ExtractError::Partial));
+        let sw = "void f(int k) {\n    switch (k) {\n    case 1:\n        g();\n    case 2:\n        h();\n    }\n}\n";
+        assert_eq!(reg(sw, 2, 3), Err(ExtractError::Case));
+        assert!(reg(sw, 3, 3).is_ok(), "a statement after a case label");
+        assert!(reg(sw, 1, 6).is_ok(), "the whole switch");
+        assert_eq!(reg("struct P {\n    int x;\n};\n", 1, 1), Err(ExtractError::OutsideFunction));
+    }
+
+    #[test]
+    fn review_loops_without_braces_and_with_comments() {
+        let c = "void f(int n) {\n    int s = 0;\n    for (int i = 0; i < n; i++) // loop\n    {\n        s += i;\n    }\n}\n";
+        let r = reg(c, 4, 4).unwrap();
+        assert_eq!(r.loop_start, Some(c.find("for").unwrap()));
+        let b = "void f(int n) {\n    int s = 0;\n    for (int i = 0; i < n; i++)\n        if (i) {\n            s += i;\n        }\n}\n";
+        assert_eq!(reg(b, 4, 4).unwrap().loop_start, Some(b.find("for").unwrap()));
+        let w = "void f(int n) {\n    while (n) {\n        if (n > 2) {\n            n--;\n        }\n    }\n}\n";
+        assert_eq!(reg(w, 3, 3).unwrap().loop_start, Some(w.find("while").unwrap()));
+        assert_eq!(reg(P, 4, 4).unwrap().loop_start, None);
+    }
+
+    #[test]
+    fn review_names_with_calls_and_every_place() {
+        let t = "void f(int n) {\n    int k = n;\n    k = g(k) + n;\n}\n";
+        let r = reg(t, 1, 2).unwrap();
+        let got = names(&Rope::from_str(t), Lang::C, &r);
+        let words: Vec<(&str, usize)> = got.iter().map(|(w, p)| (w.as_str(), p.len())).collect();
+        assert_eq!(words, [("k", 3), ("n", 2), ("g", 1)]);
     }
 }
