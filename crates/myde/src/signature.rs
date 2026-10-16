@@ -44,8 +44,8 @@ struct Place {
     open: usize,
     close: usize,
     declaration: bool,
-    /// Argument or parameter texts.
-    parts: Vec<String>,
+    /// Ranges of the arguments or parameters.
+    parts: Vec<(usize, usize)>,
 }
 
 /// One file with places: its text when the dialog opened and the version of its tab.
@@ -156,7 +156,9 @@ impl App {
 
     fn open_signature(&mut self, flow: SigFlow) {
         let name = flow.word.clone();
-        // Places by file: clangd's and the project scan's (clangd knows only open files).
+        let n = name.chars().count();
+        // Places by file: clangd's, and outside open tabs also the project scan's (clangd knows
+        // only open files completely).
         let mut at: HashMap<PathBuf, Vec<usize>> = HashMap::new();
         let mut texts: HashMap<PathBuf, (Rope, Option<u64>)> = HashMap::new();
         for (path, pos) in &flow.places {
@@ -169,64 +171,106 @@ impl App {
             let rope = &texts[path].0;
             at.entry(path.clone()).or_default().push(from_lsp_in(rope, *pos, self.lsp.enc_of(path)));
         }
-        let files = project::list_files(&self.root, MAX_FILES).files;
-        for rel in files.into_iter().filter(|f| is_c_like(f)) {
+        let listing = project::list_files(&self.root, MAX_FILES);
+        for rel in listing.files.into_iter().filter(|f| is_c_like(f)) {
             let path = self.root.join(rel);
+            // An open tab clangd knows completely; other files it may know only in part.
+            if self.docs.iter().any(|d| d.doc.path == path) && at.contains_key(&path) {
+                continue;
+            }
             let Some(t) = texts.get(&path).cloned().or_else(|| self.text_of(&path)) else { continue };
             let text = t.0.to_string();
             if !text.contains(&name) {
                 continue;
             }
             for (line, col) in word_hits(&text, Lang::from_path(&path), &name) {
-                at.entry(path.clone()).or_default().push(t.0.line_to_char(line) + col);
+                let pos = t.0.line_to_char(line) + col;
+                // `p.sum`, `p->sum`: a member of the same name.
+                let mut q = pos;
+                while q > 0 && t.0.char(q - 1).is_whitespace() {
+                    q -= 1;
+                }
+                let member =
+                    q > 0 && (t.0.char(q - 1) == '.' || (q > 1 && t.0.char(q - 1) == '>' && t.0.char(q - 2) == '-'));
+                if !member {
+                    at.entry(path.clone()).or_default().push(pos);
+                }
             }
             texts.entry(path).or_insert(t);
         }
-        // Each place: the name stands there, then `(…)`.
-        let mut files: HashMap<PathBuf, FilePlaces> = HashMap::new();
-        let mut body = None;
-        let mut params: Option<Vec<String>> = None;
+        // Each place: the name stands there, then `(…)`; problems wait until it is clear which
+        // places belong to the function.
+        let mut found: Vec<(PathBuf, usize, Result<Place, String>)> = Vec::new();
+        let mut definitions: Vec<(PathBuf, usize, usize, bool)> = Vec::new();
         for (path, mut list) in at {
             list.sort();
             list.dedup();
-            let (rope, version) = texts[&path].clone();
+            let rope = texts[&path].0.clone();
             let lang = Lang::from_path(&path);
-            let mut places = Vec::new();
             for pos in list {
-                let n = name.chars().count();
                 if word_at(&rope, pos) != (pos, pos + n) || rope.slice(pos..pos + n) != name.as_str() {
                     let file = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
                     return self.set_error(format!("{file} wurde geändert – nichts gemacht, bitte nochmals"));
                 }
-                let Some((open, close)) = call_parens(&rope, lang, pos) else {
-                    return self.set_status(format!(
-                        "„{name}“ wird ohne Aufruf benutzt (Funktionszeiger) – Signatur bitte von Hand"
-                    ));
-                };
-                let declaration = is_declaration(&rope, lang, pos);
-                let texts: Vec<String> =
-                    parts(&rope, lang, open, close).into_iter().map(|(a, b)| rope.slice(a..b).to_string()).collect();
-                if declaration {
-                    let list: Vec<String> = if texts == ["void"] { Vec::new() } else { texts.clone() };
-                    if list.iter().any(|t| t == "...") {
-                        return self.set_status(format!("„{name}“ hat variable Argumente (...) – nicht änderbar"));
-                    }
-                    match &params {
-                        Some(p) if p.len() != list.len() => {
-                            return self.set_status(format!("Die Deklarationen von „{name}“ passen nicht zusammen"));
+                let place = match call_parens(&rope, lang, pos) {
+                    None => Err(format!(
+                        "„{name}“ steht ohne Aufruf da (Funktionszeiger, Makro oder gleichnamige Variable) – Signatur bitte von Hand"
+                    )),
+                    Some((open, close)) => {
+                        let declaration = is_declaration(&rope, lang, pos);
+                        if declaration && let Some((a, b)) = definition_body(&rope, lang, close) {
+                            let line_start = rope.line_to_char(rope.char_to_line(pos));
+                            let is_static =
+                                rope.slice(line_start..pos).to_string().split_whitespace().any(|w| w == "static");
+                            definitions.push((path.clone(), a, b, is_static));
                         }
-                        Some(_) => {}
-                        None => params = Some(list.clone()),
+                        Ok(Place { open, close, declaration, parts: parts(&rope, lang, open, close) })
                     }
-                    // A definition: `{` follows; prefer its parameter texts.
-                    if let Some(b) = definition_body(&rope, lang, close) {
-                        params = Some(list);
-                        body = Some((path.clone(), b.0, b.1));
-                    }
-                }
-                places.push(Place { open, close, declaration, parts: texts });
+                };
+                found.push((path.clone(), pos, place));
             }
-            files.insert(path, FilePlaces { rope, version, places });
+        }
+        if definitions.len() > 1 {
+            return self.set_status(format!(
+                "Mehrere Funktionen „{name}“ im Projekt (z. B. static in zwei Dateien) – nicht eindeutig, bitte von Hand"
+            ));
+        }
+        // A static function lives in its file only.
+        if let Some((def_file, _, _, true)) = definitions.first() {
+            let def_file = def_file.clone();
+            found.retain(|(p, _, _)| *p == def_file);
+        }
+        let mut files: HashMap<PathBuf, FilePlaces> = HashMap::new();
+        let mut params: Option<Vec<String>> = None;
+        for (path, _, place) in found {
+            let place = match place {
+                Ok(p) => p,
+                Err(msg) => return self.set_status(msg),
+            };
+            let entry = files.entry(path.clone()).or_insert_with(|| {
+                let (rope, version) = texts[&path].clone();
+                FilePlaces { rope, version, places: Vec::new() }
+            });
+            if place.declaration {
+                let rope = &entry.rope;
+                let list: Vec<String> = place.parts.iter().map(|&(a, b)| rope.slice(a..b).to_string()).collect();
+                let list = if list == ["void"] { Vec::new() } else { list };
+                if list.iter().any(|t| t == "...") {
+                    return self.set_status(format!("„{name}“ hat variable Argumente (...) – nicht änderbar"));
+                }
+                if list.is_empty() && place.parts.is_empty() {
+                    return self.set_status(format!("„{name}“ hat eine Deklaration ohne Parameterliste `()` – bitte erst `(void)` oder die Parameter eintragen"));
+                }
+                let is_def = definition_body(rope, Lang::from_path(&path), place.close).is_some();
+                match &params {
+                    Some(p) if p.len() != list.len() => {
+                        return self.set_status(format!("Die Deklarationen von „{name}“ passen nicht zusammen"));
+                    }
+                    _ if is_def || params.is_none() => params = Some(list),
+                    _ => {}
+                }
+            }
+            entry.places.push(place);
         }
         let Some(old) = params else {
             return self.set_status(format!("Keine Deklaration von „{name}“ gefunden"));
@@ -238,6 +282,7 @@ impl App {
                 ));
             }
         }
+        let body = definitions.first().map(|(p, a, b, _)| (p.clone(), *a, *b));
         let rows = old.iter().enumerate().map(|(i, t)| Row { field: TextField::new(t), origin: Some(i) }).collect();
         self.overlay = Overlay::Signature(Box::new(SignatureState { name, rows, selected: 0, old, files, body }));
     }
@@ -285,8 +330,12 @@ impl App {
         // New rows: `decl = value`.
         let mut decls = Vec::new();
         let mut values = Vec::new();
-        for r in &st.rows {
+        for (k, r) in st.rows.iter().enumerate() {
             let t = r.field.text.trim().to_string();
+            if t.is_empty() {
+                return self
+                    .set_status(format!("Zeile {} ist leer – Parameter eintragen oder mit Alt+Entf entfernen", k + 1));
+            }
             match (r.origin, t.rsplit_once(" = ")) {
                 (None, Some((d, v))) => {
                     decls.push(d.trim().to_string());
@@ -303,85 +352,128 @@ impl App {
                 }
             }
         }
-        // Removed parameters must be unused in the body; renamed ones get renamed there.
-        let mut renames: Vec<(String, String)> = Vec::new();
+        let names: Vec<Option<String>> = decls.iter().map(|d| param_name(d)).collect();
+        for (i, n) in names.iter().enumerate() {
+            if let Some(n) = n
+                && names[..i].contains(&Some(n.clone()))
+            {
+                return self.set_status(format!("Parameter „{n}“ steht zweimal in der Liste"));
+            }
+        }
+        // Removed parameters must be unused in the body; renamed and new ones must not meet a
+        // name the body already uses; renamed ones get renamed there.
         let body_text =
             st.body.as_ref().map(|(p, a, b)| st.files[p].rope.slice(*a..*b).to_string()).unwrap_or_default();
         let lang = st.body.as_ref().map_or(Lang::C, |(p, _, _)| Lang::from_path(p));
+        let used = |n: &str| !word_hits(&body_text, lang, n).is_empty();
+        let mut renames: Vec<(String, String)> = Vec::new();
         for (i, old) in st.old.iter().enumerate() {
             let Some(old_name) = param_name(old) else { continue };
             match st.rows.iter().position(|r| r.origin == Some(i)) {
-                None if !word_hits(&body_text, lang, &old_name).is_empty() => {
+                None if used(&old_name) => {
                     return self.set_status(format!(
                         "Parameter „{old_name}“ wird im Rumpf noch benutzt – erst dort entfernen"
                     ));
                 }
                 None => {}
                 Some(j) => {
-                    if let Some(new_name) = param_name(&decls[j])
+                    if let Some(new_name) = names[j].clone()
                         && new_name != old_name
                     {
+                        if used(&new_name) {
+                            return self
+                                .set_status(format!("„{new_name}“ gibt es im Rumpf schon – anderen Namen wählen"));
+                        }
                         renames.push((old_name, new_name));
                     }
                 }
             }
         }
-        // Open tabs must still hold the text the places were found in.
+        for (r, n) in st.rows.iter().zip(&names) {
+            if let (None, Some(n)) = (r.origin, n)
+                && used(n)
+            {
+                return self.set_status(format!(
+                    "„{n}“ gibt es im Rumpf schon – anderen Namen für den neuen Parameter wählen"
+                ));
+            }
+        }
+        // Every file must still hold the text the places were found in.
         for (path, f) in &st.files {
-            let now = self.docs.iter().find(|d| d.doc.path == *path).map(|d| d.doc.version());
-            if f.version.is_some() && now != f.version {
+            let changed = match f.version {
+                Some(v) => self.docs.iter().find(|d| d.doc.path == *path).map(|d| d.doc.version()) != Some(v),
+                None => self.text_of(path).map(|t| t.0) != Some(f.rope.clone()),
+            };
+            if changed {
                 return self.set_error("Datei wurde inzwischen geändert – bitte nochmals");
             }
         }
         let list = if decls.is_empty() { "void".to_string() } else { decls.join(", ") };
         let mut edits: Vec<FileEdits> = Vec::new();
-        let mut dropped = 0;
-        let mut count = 0;
+        let (mut dropped, mut reordered, mut count) = (0, 0, 0);
         for (path, f) in &st.files {
-            let enc = self.lsp.enc_of(path);
-            let lsp = |a: usize, b: usize| (to_lsp_in(&f.rope, a, enc), to_lsp_in(&f.rope, b, enc));
-            let mut list_edits = Vec::new();
+            let mut eds: Vec<Ed> = Vec::new();
             for p in &f.places {
-                let text = if p.declaration {
-                    list.clone()
-                } else {
-                    let args: Vec<String> = st
-                        .rows
-                        .iter()
-                        .zip(&values)
-                        .map(|(r, v)| match (r.origin, v) {
-                            (Some(i), _) => p.parts[i].clone(),
-                            (None, v) => v.clone().unwrap_or_default(),
-                        })
-                        .collect();
-                    dropped += (0..p.parts.len())
-                        .filter(|i| !st.rows.iter().any(|r| r.origin == Some(*i)) && side_effect(&p.parts[*i]))
-                        .count();
-                    args.join(", ")
-                };
-                list_edits.push((lsp(p.open + 1, p.close), text));
                 count += 1;
+                if p.declaration {
+                    eds.push(Ed { from: p.open + 1, to: p.close, kind: EdKind::Text(list.clone()) });
+                    continue;
+                }
+                let effect = |i: usize| side_effect(&f.rope.slice(p.parts[i].0..p.parts[i].1).to_string());
+                dropped +=
+                    (0..p.parts.len()).filter(|i| !st.rows.iter().any(|r| r.origin == Some(*i)) && effect(*i)).count();
+                let kept: Vec<usize> = st.rows.iter().filter_map(|r| r.origin).collect();
+                if kept.windows(2).any(|w| w[0] > w[1]) && kept.iter().filter(|&&i| effect(i)).count() > 1 {
+                    reordered += 1;
+                }
+                eds.push(Ed { from: p.open + 1, to: p.close, kind: EdKind::Call(p.parts.clone()) });
             }
             if let Some((bp, a, b)) = &st.body
                 && bp == path
             {
                 let text = f.rope.slice(*a..*b).to_string();
+                let body_rope = Rope::from_str(&text);
                 for (old, new) in &renames {
                     for (line, col) in word_hits(&text, Lang::from_path(path), old) {
-                        let start = *a + Rope::from_str(&text).line_to_char(line) + col;
-                        list_edits.push((lsp(start, start + old.chars().count()), new.clone()));
+                        let start = *a + body_rope.line_to_char(line) + col;
+                        // `p.a`, `p->a`: a member, not the parameter.
+                        let before = f.rope.slice(*a..start).to_string();
+                        let before = before.trim_end();
+                        if before.ends_with('.') || before.ends_with("->") {
+                            continue;
+                        }
+                        eds.push(Ed { from: start, to: start + old.chars().count(), kind: EdKind::Text(new.clone()) });
                     }
                 }
             }
-            edits.push((path.clone(), list_edits));
+            let args = |parts: &[String]| {
+                st.rows
+                    .iter()
+                    .zip(&values)
+                    .map(|(r, v)| match (r.origin, v) {
+                        (Some(i), _) => parts[i].clone(),
+                        (None, v) => v.clone().unwrap_or_default(),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            let Ok(top) = render_top(&f.rope, &eds, &args) else {
+                return self.set_error("Stellen überschneiden sich – Signatur bitte von Hand");
+            };
+            let enc = self.lsp.enc_of(path);
+            let lsp = |a: usize, b: usize| (to_lsp_in(&f.rope, a, enc), to_lsp_in(&f.rope, b, enc));
+            edits.push((path.clone(), top.into_iter().map(|(a, b, t)| (lsp(a, b), t)).collect()));
         }
         self.overlay = Overlay::None;
+        let mut warn = String::new();
+        if dropped > 0 {
+            warn.push_str(&format!(" – Achtung: {dropped} weggefallene Argumente hatten Nebenwirkungen"));
+        }
+        if reordered > 0 {
+            warn.push_str(&format!(" – Achtung: {reordered} Aufrufe mit Nebenwirkungen in neuer Reihenfolge"));
+        }
         match self.apply_workspace_edit(&edits) {
-            Ok(_) if dropped > 0 => self.set_status(format!(
-                "Signatur von „{}“ geändert ({count} Stellen) – Achtung: {dropped} weggefallene Argumente hatten Nebenwirkungen",
-                st.name
-            )),
-            Ok(_) => self.set_status(format!("Signatur von „{}“ geändert ({count} Stellen)", st.name)),
+            Ok(_) => self.set_status(format!("Signatur von „{}“ geändert ({count} Stellen){warn}", st.name)),
             Err(e) => self.set_error(e),
         }
     }
@@ -424,4 +516,78 @@ fn definition_body(rope: &Rope, lang: Lang, close: usize) -> Option<(usize, usiz
         }
     }
     None
+}
+
+/// One change of a Change Signature: replace `from..to` by a text, or rebuild a call's
+/// argument list from its argument ranges.
+struct Ed {
+    from: usize,
+    to: usize,
+    kind: EdKind,
+}
+
+enum EdKind {
+    Text(String),
+    Call(Vec<(usize, usize)>),
+}
+
+/// The text of `from..to` with the edits inside it applied (nested ones first); `Err` when two
+/// edits overlap without one containing the other.
+fn render(rope: &Rope, eds: &[Ed], from: usize, to: usize, args: &dyn Fn(&[String]) -> String) -> Result<String, ()> {
+    // An argument that is just a renamed name: the rename covers it exactly.
+    if let Some(t) = eds.iter().find_map(|e| match &e.kind {
+        EdKind::Text(t) if (e.from, e.to) == (from, to) => Some(t),
+        _ => None,
+    }) {
+        return Ok(t.clone());
+    }
+    let mut out = String::new();
+    let mut at = from;
+    for e in top_level(eds, from, to)? {
+        out.push_str(&rope.slice(at..e.from).to_string());
+        out.push_str(&edit_text(rope, eds, e, args)?);
+        at = e.to;
+    }
+    out.push_str(&rope.slice(at..to).to_string());
+    Ok(out)
+}
+
+fn edit_text(rope: &Rope, eds: &[Ed], e: &Ed, args: &dyn Fn(&[String]) -> String) -> Result<String, ()> {
+    match &e.kind {
+        EdKind::Text(t) => Ok(t.clone()),
+        EdKind::Call(parts) => {
+            let texts: Result<Vec<String>, ()> = parts.iter().map(|&(a, b)| render(rope, eds, a, b, args)).collect();
+            Ok(args(&texts?))
+        }
+    }
+}
+
+/// The edits inside `from..to` that no other edit inside it contains, by position.
+fn top_level(eds: &[Ed], from: usize, to: usize) -> Result<Vec<&Ed>, ()> {
+    let inside: Vec<&Ed> =
+        eds.iter().filter(|e| from <= e.from && e.to <= to && (e.from, e.to) != (from, to)).collect();
+    let mut top: Vec<&Ed> = inside
+        .iter()
+        .copied()
+        .filter(|e| {
+            !inside
+                .iter()
+                .any(|o| !std::ptr::eq(*o, *e) && o.from <= e.from && e.to <= o.to && (o.from, o.to) != (e.from, e.to))
+        })
+        .collect();
+    // Same range: the call first (a rename of its only argument applies inside it).
+    top.sort_by_key(|e| (e.from, e.to, matches!(e.kind, EdKind::Text(_))));
+    top.dedup_by_key(|e| (e.from, e.to));
+    if top.windows(2).any(|w| w[1].from < w[0].to) {
+        return Err(());
+    }
+    Ok(top)
+}
+
+/// The file's outermost edits with their new text.
+fn render_top(rope: &Rope, eds: &[Ed], args: &dyn Fn(&[String]) -> String) -> Result<Vec<(usize, usize, String)>, ()> {
+    top_level(eds, 0, rope.len_chars() + 1)?
+        .into_iter()
+        .map(|e| Ok((e.from, e.to, edit_text(rope, eds, e, args)?)))
+        .collect()
 }
