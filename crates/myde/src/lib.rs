@@ -79,6 +79,8 @@ pub mod run;
 #[cfg(not(feature = "run"))]
 #[path = "run_off.rs"]
 pub mod run;
+#[cfg(feature = "run")]
+pub mod runconfig;
 pub mod runtime;
 #[cfg(feature = "lsp")]
 pub mod safedelete;

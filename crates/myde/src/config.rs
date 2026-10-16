@@ -233,6 +233,28 @@ impl Config {
     }
 }
 
+/// `s` as a TOML basic string.
+pub fn toml_string(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() => out.push_str(&format!("\\u{:04X}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// `list` as a TOML array of strings.
+pub fn toml_strings(list: &[String]) -> String {
+    format!("[{}]", list.iter().map(|s| toml_string(s)).collect::<Vec<_>>().join(", "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -252,6 +274,14 @@ mod tests {
         let (c, e) = Config::load(&d);
         assert_eq!(c, Config::default());
         assert!(e.unwrap().starts_with("config.toml"));
+    }
+
+    #[test]
+    fn toml_strings_parse_back() {
+        let list: Vec<String> = ["", "a\"b", "c\\d", "zeile\nzwei\t", "\u{7f}\u{1}", "ä ö"].map(String::from).to_vec();
+        let t: toml::Table = toml::from_str(&format!("x = {}", toml_strings(&list))).unwrap();
+        let back: Vec<String> = t["x"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect();
+        assert_eq!(back, list);
     }
 
     #[test]
