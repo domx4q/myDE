@@ -152,6 +152,13 @@ impl App {
             }
             let (rope, list) = extents.get_mut(path).expect("inserted");
             let at = from_lsp_in(rope, *pos, self.lsp.enc_of(path));
+            // clangd's index may be older than the file: the name must stand there.
+            if word_at(rope, at) != (at, at + word.chars().count())
+                || rope.slice(at..at + word.chars().count()) != word.as_str()
+            {
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                return self.set_error(format!("{name} wurde geändert – nichts gelöscht, bitte nochmals"));
+            }
             match decl_extent(rope, Lang::from_path(path), at) {
                 Ok(e) => list.push(e),
                 Err(DeclError::Parameter) => {
@@ -165,6 +172,13 @@ impl App {
                 Err(DeclError::Unknown) => return self.set_status(format!("Deklaration von „{word}“ nicht erkannt")),
             }
         }
+        // Calls inside the declarations themselves (recursion) go with them.
+        sd.uses.retain(|(path, pos)| {
+            extents.get(path).is_none_or(|(rope, list)| {
+                let at = from_lsp_in(rope, *pos, self.lsp.enc_of(path));
+                !list.iter().any(|e| e.from <= at && at < e.to)
+            })
+        });
         // clangd only knows open files: look for the name in the whole project as well.
         if extents.values().any(|(_, l)| l.iter().any(|e| e.top_level)) {
             self.scan_project_uses(&mut sd, &extents);
@@ -218,8 +232,18 @@ impl App {
                 let inside = extents.get(&path).is_some_and(|(_, l)| l.iter().any(|e| e.from <= at && at < e.to));
                 let known = sd.uses.iter().any(|(p, pos)| *p == path && pos.0 as usize == line);
                 if !inside && !known {
-                    sd.uses.push((path.clone(), (line as u32, col as u32)));
+                    sd.uses.push((path.clone(), to_lsp_in(&rope, at, self.lsp.enc_of(&path))));
                 }
+            }
+        }
+    }
+
+    /// After a caret move or edit: a pending second press only counts at the same place.
+    pub(crate) fn safe_delete_after_event(&mut self) {
+        if self.safe_delete_armed.is_some() {
+            let here = self.active_doc().map(|d| (d.doc.path.clone(), d.doc.sels().primary().head, d.doc.version()));
+            if here != self.safe_delete_armed {
+                self.safe_delete_armed = None;
             }
         }
     }

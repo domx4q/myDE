@@ -662,6 +662,8 @@ impl App {
             #[cfg(feature = "lsp")]
             self.usages_after_event(i, log);
         }
+        #[cfg(feature = "lsp")]
+        self.safe_delete_after_event();
         for (_, path, log, active) in edited {
             self.places_after_edit(&path, &log, active);
         }
