@@ -155,6 +155,10 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
 | Ctrl+Shift+Backspace | zur letzten Änderung (wiederholt: weiter zurück) |
 | Ctrl+Alt+← / → | zurück / vor |
 | F10 | Header ↔ Quelldatei (`x.h` ↔ `x.c`) |
+| Ctrl+- / Ctrl+= | Block falten (nochmals: den äußeren) / aufklappen |
+| Ctrl+Shift+- / Ctrl+Shift+= | alles falten / alles aufklappen |
+| Ctrl+Shift+* dann 1…5 | alles bis Ebene n aufklappen (1: Funktionen offen, innere Blöcke zu) |
+| Ctrl+. | Auswahl falten / so eine Faltung aufklappen |
 
 GNOME Terminal belegt `F10` (Menü) und `F11` (Vollbild) selbst: in dessen Einstellungen abschalten
 oder `myde-kitty`/`myde-gui` nutzen; Lesezeichen gehen sonst über `Shift+F11`, beides über `Ctrl+Shift+A`.
