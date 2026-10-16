@@ -1073,3 +1073,63 @@ fn real_clangd_changes_a_signature_across_files() {
     assert_eq!(doc(&a, "sum.h").unwrap(), "int sum(int b, int a);\n");
     assert_eq!(doc(&a, "sum.c").unwrap(), "#include \"sum.h\"\nint sum(int b, int a) {\n    return a - b;\n}\n");
 }
+
+#[test]
+fn real_clangd_signature_reaches_calls_in_closed_headers() {
+    if !clangd_available() {
+        eprintln!("clangd fehlt – Test übersprungen");
+        return;
+    }
+    let main = "#include \"sum.h\"\nint main(void) {\n    return sum(5, 2) + twice(1);\n}\n";
+    let mut a = real_app("real-sig-header", main);
+    let d = a.docs[0].doc.path.parent().unwrap().to_path_buf();
+    fs::write(d.join("sum.h"), "int sum(int a, int b);\nstatic inline int twice(int x) { return sum(x, x + 1); }\n")
+        .unwrap();
+    fs::write(d.join("sum.c"), "#include \"sum.h\"\nint sum(int a, int b) {\n    return a - b;\n}\n").unwrap();
+    let mut ok = false;
+    for _ in 0..6 {
+        caret(&mut a, 2, 12);
+        key(&mut a, KeyCode::F(6), M::CONTROL);
+        if pump(&mut a, |a| sig_rows(a).len() == 2) {
+            ok = true;
+            break;
+        }
+    }
+    assert!(ok, "{}", status(&a));
+    key(&mut a, KeyCode::Down, M::ALT);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    let doc = |a: &App, f: &str| a.docs.iter().find(|x| x.doc.path == d.join(f)).map(|x| x.doc.rope().to_string());
+    assert!(doc(&a, "sum.h").unwrap().contains("return sum(x + 1, x);"), "{:?} {}", doc(&a, "sum.h"), status(&a));
+}
+
+#[test]
+fn real_clangd_signature_handles_recursion_and_nested_calls() {
+    if !clangd_available() {
+        eprintln!("clangd fehlt – Test übersprungen");
+        return;
+    }
+    let src = "int sum(int a, int b) {\n    if (a <= 0) return b;\n    return sum(a - 1, b + 2);\n}\nint main(void) {\n    return sum(sum(1, 2), 3);\n}\n";
+    let mut a = real_app("real-sig-nested", src);
+    let mut ok = false;
+    for _ in 0..6 {
+        caret(&mut a, 5, 12);
+        key(&mut a, KeyCode::F(6), M::CONTROL);
+        if pump(&mut a, |a| sig_rows(a).len() == 2) {
+            ok = true;
+            break;
+        }
+    }
+    assert!(ok, "{}", status(&a));
+    for _ in 0..5 {
+        key(&mut a, KeyCode::Backspace, M::NONE);
+    }
+    typ(&mut a, "int x");
+    key(&mut a, KeyCode::Down, M::ALT);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(
+        text(&a),
+        "int sum(int b, int x) {\n    if (x <= 0) return b;\n    return sum(b + 2, x - 1);\n}\nint main(void) {\n    return sum(3, sum(2, 1));\n}\n",
+        "{}",
+        status(&a)
+    );
+}

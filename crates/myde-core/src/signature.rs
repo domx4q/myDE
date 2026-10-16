@@ -32,11 +32,19 @@ fn trim(rope: &Rope, mut from: usize, mut to: usize) -> (usize, usize) {
         } else if at(from, "/*") {
             let end = (from + 2..to.saturating_sub(1)).find(|&p| at(p, "*/")).map_or(to, |p| p + 2);
             from = end;
+        } else if at(from, "//") {
+            from = (from..to).find(|&p| rope.char(p) == '\n').unwrap_or(to);
         } else {
             break;
         }
     }
     loop {
+        // A `//` comment on the last line (outside strings) ends there.
+        let line_from = (from..to).rev().find(|&p| rope.char(p) == '\n').map_or(from, |p| p + 1);
+        if let Some(c) = line_comment(&rope.slice(line_from..to).to_string()) {
+            to = line_from + c;
+            continue;
+        }
         if to > from && rope.char(to - 1).is_whitespace() {
             to -= 1;
         } else if to >= from + 2 && rope.slice(to - 2..to) == "*/" {
@@ -49,6 +57,25 @@ fn trim(rope: &Rope, mut from: usize, mut to: usize) -> (usize, usize) {
         }
     }
     (from, to.max(from))
+}
+
+/// Where a `//` comment starts in `line` (outside strings and characters).
+fn line_comment(line: &str) -> Option<usize> {
+    let c: Vec<char> = line.chars().collect();
+    let mut quote = None;
+    let mut i = 0;
+    while i < c.len() {
+        match (quote, c[i]) {
+            (Some(_), '\\') => i += 1,
+            (Some(q), ch) if ch == q => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') => quote = Some(c[i]),
+            (None, '/') if c.get(i + 1) == Some(&'/') => return Some(i),
+            _ => {}
+        }
+        i += 1;
+    }
+    None
 }
 
 /// The name a parameter declaration declares: `int n` → `n`, `char *s[]` → `s`,
@@ -114,7 +141,25 @@ pub fn is_declaration(rope: &Rope, lang: Lang, name_pos: usize) -> bool {
         .sum();
     let next = list.iter().find(|t| t.0 > close).map(|t| t.1);
     let (a, _) = trim(rope, close + 1, rope.len_chars());
-    depth == 0 && matches!(next, Some(';' | '{')) && a < rope.len_chars() && matches!(rope.char(a), ';' | '{')
+    // Inside a function only a prototype: a type word stands before the name (not `return`).
+    let (word, _) = {
+        let mut p = name_pos;
+        while p > 0 && rope.char(p - 1).is_whitespace() {
+            p -= 1;
+        }
+        let end = p;
+        while p > 0 && crate::text::is_word_char(rope.char(p - 1)) {
+            p -= 1;
+        }
+        (rope.slice(p..end).to_string(), p)
+    };
+    let typed = !word.is_empty() && !["return", "case", "else", "do", "sizeof", "goto"].contains(&word.as_str());
+    let mut q = name_pos;
+    while q > 0 && rope.char(q - 1).is_whitespace() {
+        q -= 1;
+    }
+    let pointer = q > 0 && rope.char(q - 1) == '*' && depth == 0;
+    (typed || pointer) && matches!(next, Some(';' | '{')) && a < rope.len_chars() && matches!(rope.char(a), ';' | '{')
 }
 
 /// Dropping this argument could drop an effect: a call, `++`, `--` or an assignment.
@@ -206,5 +251,23 @@ mod tests {
         for a in ["x", "1 + 2", "a == b", "\"(\"", "p->x", "a[i]", "x <= 2"] {
             assert!(!side_effect(a), "{a}");
         }
+    }
+
+    #[test]
+    fn review_line_comments_and_local_prototypes() {
+        let t = "int x = sum(1, /*first*/ 2 // second\n);\nint f(void) {\n    int sum(int, int);\n    return sum(1, 2);\n}\n";
+        let r = Rope::from_str(t);
+        let (o, c) = call_parens(&r, Lang::C, t.find("sum").unwrap()).unwrap();
+        assert_eq!(texts(&r, &parts(&r, Lang::C, o, c)), ["1", "2"]);
+        let local = t.match_indices("sum").nth(1).unwrap().0;
+        assert!(is_declaration(&r, Lang::C, local), "a prototype inside a function");
+        let call = t.match_indices("sum").nth(2).unwrap().0;
+        assert!(!is_declaration(&r, Lang::C, call));
+        assert!(!is_declaration(&r, Lang::C, t.find("sum").unwrap()), "an initializer calls it");
+        let ptr = Rope::from_str("static char *sum(int a);\n");
+        assert!(is_declaration(&ptr, Lang::C, 13));
+        let lead = Rope::from_str("sum( // a\n    1, 2);\n");
+        let (o, c) = call_parens(&lead, Lang::C, 0).unwrap();
+        assert_eq!(texts(&lead, &parts(&lead, Lang::C, o, c)), ["1", "2"]);
     }
 }
