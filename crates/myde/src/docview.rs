@@ -55,6 +55,8 @@ pub enum NoteLock {
 pub struct DocView {
     pub doc: Document,
     pub view: ViewState,
+    /// Folded regions (Spec 12.2); `view.hidden` holds their lines.
+    pub folds: Vec<myde_core::folds::Fold>,
     pub hl: Highlighter,
     pub journal: Option<Journal>,
     pub expand_stack: Vec<Selections>,
@@ -100,6 +102,7 @@ impl DocView {
             hl: Highlighter::new(doc.lang),
             doc,
             view: ViewState::default(),
+            folds: Vec::new(),
             journal: None,
             expand_stack: Vec::new(),
             last_edit: None,

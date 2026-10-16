@@ -387,6 +387,10 @@ impl App {
                     return self.reading_press((y - ed.y) as usize);
                 }
                 let clicks = self.mouse.clicks;
+                if clicks == 1 && m.modifiers.is_empty() && self.fold_click((x - text_x) as usize, (y - ed.y) as usize)
+                {
+                    return;
+                }
                 let tab = self.settings.tab_width;
                 let i = self.active;
                 let Some(dv) = self.docs.get_mut(i) else { return };
@@ -451,11 +455,7 @@ impl App {
     /// The line shown in screen row `row` of the active tab; `None` below the text.
     pub(crate) fn gutter_line(&self, row: usize) -> Option<usize> {
         let dv = self.active_doc()?;
-        let rope = dv.doc.rope();
-        if !dv.view.wrap && dv.view.top + row >= rope.len_lines() {
-            return None;
-        }
-        Some(rope.char_to_line(dv.view.pos_at(rope, 0, row, self.settings.tab_width)))
+        dv.view.line_at_row(dv.doc.rope(), row)
     }
 
     /// Selection and length of the open popup list (the wheel moves it like ↑/↓).

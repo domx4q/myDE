@@ -43,6 +43,8 @@ pub struct ViewState {
     pub top_sub: usize,
     /// Tab width of the last render (scrolling by screen rows needs it).
     pub tab: usize,
+    /// Folded lines: inclusive ranges, sorted, never line 0, never overlapping (Spec 12.2).
+    pub hidden: Vec<(usize, usize)>,
     pub(crate) memo: RowMemo,
 }
 
@@ -57,9 +59,24 @@ impl Default for ViewState {
             wrap: false,
             top_sub: 0,
             tab: 4,
+            hidden: Vec::new(),
             memo: RowMemo::default(),
         }
     }
+}
+
+/// One screen row of the editor: chars `from..to` of `line`, shown from visual column `col`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VisRow {
+    pub line: usize,
+    /// Row within the line (wrap).
+    pub sub: usize,
+    pub from: usize,
+    pub to: usize,
+    /// First visual column shown: the row start with wrap, the scroll column without.
+    pub col: usize,
+    /// The line's last row.
+    pub last: bool,
 }
 
 /// Char offsets (from the line start) where the screen rows of `line` begin when wrapped at
@@ -98,6 +115,9 @@ type Row = (usize, usize);
 
 const H_MARGIN: usize = 4;
 
+// The one mapping of lines to screen rows (Spec 12.2): soft wrap splits a line into rows, folded
+// lines have none. Everything that walks rows (drawing, arrows, paging, clicks, scrolling) goes
+// through `next_row`/`prev_row`.
 impl ViewState {
     fn rows(&self, rope: &Rope, line: usize) -> Rows {
         let mut memo = self.memo.0.borrow_mut();
@@ -112,77 +132,125 @@ impl ViewState {
         r
     }
 
+    /// Number of screen rows of `line` (1 without wrap).
+    fn row_count(&self, rope: &Rope, line: usize) -> usize {
+        if self.wrap { self.rows(rope, line).len() } else { 1 }
+    }
+
+    /// The folded range `line` lies in.
+    fn hidden_range(&self, line: usize) -> Option<(usize, usize)> {
+        let i = self.hidden.partition_point(|h| h.1 < line);
+        self.hidden.get(i).copied().filter(|h| h.0 <= line)
+    }
+
+    /// `line`, or the visible line its fold hangs from.
+    pub fn visible_line(&self, line: usize) -> usize {
+        self.hidden_range(line).map_or(line, |h| h.0.saturating_sub(1))
+    }
+
+    /// The next visible line above or below `line` (folds skipped); `None` past `last`.
+    pub fn step_line(&self, line: usize, down: bool, last: usize) -> Option<usize> {
+        if !down {
+            return line.checked_sub(1).map(|p| self.visible_line(p));
+        }
+        let next = self.hidden_range(line + 1).map_or(line + 1, |h| h.1 + 1);
+        (next <= last).then_some(next)
+    }
+
     /// A copy for one call: tab width `tab`, empty memo.
     fn fresh(&self, tab: usize) -> ViewState {
         ViewState { tab, memo: RowMemo::default(), ..self.clone() }
     }
 
-    /// The screen row holding `pos` (a position on a row start belongs to that row).
+    /// The first visible row: `top`, moved out of a fold and into the text.
+    fn top_row(&self, rope: &Rope) -> Row {
+        let line = self.visible_line(self.top.min(last_line(rope)));
+        let sub = if line == self.top { self.top_sub.min(self.row_count(rope, line) - 1) } else { 0 };
+        (line, sub)
+    }
+
+    /// The screen row holding `pos` (a position on a row start belongs to that row); a position
+    /// in folded lines belongs to the fold's last visible row.
     fn row_of(&self, rope: &Rope, pos: usize) -> Row {
         let line = rope.char_to_line(pos);
+        let shown = self.visible_line(line);
+        if shown != line {
+            return (shown, self.row_count(rope, shown) - 1);
+        }
+        if !self.wrap {
+            return (line, 0);
+        }
         let off = pos - line_start(rope, line);
         let sub = self.rows(rope, line).iter().rposition(|&s| s.0 <= off).unwrap_or(0);
         (line, sub)
     }
 
     fn next_row(&self, rope: &Rope, (line, sub): Row) -> Option<Row> {
-        if sub + 1 < self.rows(rope, line).len() {
-            Some((line, sub + 1))
-        } else {
-            (line < last_line(rope)).then_some((line + 1, 0))
+        if sub + 1 < self.row_count(rope, line) {
+            return Some((line, sub + 1));
         }
+        let next = match self.hidden_range(line + 1) {
+            Some(h) => h.1 + 1,
+            None => line + 1,
+        };
+        (next <= last_line(rope)).then_some((next, 0))
     }
 
     fn prev_row(&self, rope: &Rope, (line, sub): Row) -> Option<Row> {
-        match (sub, line) {
-            (0, 0) => None,
-            (0, _) => Some((line - 1, self.rows(rope, line - 1).len() - 1)),
-            _ => Some((line, sub - 1)),
+        if sub > 0 {
+            return Some((line, sub - 1));
         }
+        let prev = self.visible_line(line.checked_sub(1)?);
+        Some((prev, self.row_count(rope, prev) - 1))
     }
 
     /// First char of a screen row and its visual column.
     fn row_start(&self, rope: &Rope, (line, sub): Row) -> (usize, usize) {
+        if !self.wrap {
+            return (line_start(rope, line), 0);
+        }
         let (off, col) = self.rows(rope, line).get(sub).copied().unwrap_or((0, 0));
         (line_start(rope, line) + off, col)
     }
 
-    /// `pos` at column `x` of a screen row, never past the row's end.
+    /// `pos` at column `x` of a screen row (counted from the row start), never past the row's end.
     fn pos_in_row(&self, rope: &Rope, row: Row, x: usize) -> usize {
         let (_, col0) = self.row_start(rope, row);
         let pos = pos_at_col(rope, row.0, col0 + x, self.tab);
-        match self.rows(rope, row.0).get(row.1 + 1) {
-            Some(&(next, _)) => pos.min(line_start(rope, row.0) + next - 1),
+        match self.wrap.then(|| self.rows(rope, row.0).get(row.1 + 1).copied()).flatten() {
+            Some((next, _)) => pos.min(line_start(rope, row.0) + next - 1),
             None => pos,
         }
     }
 
-    /// Column of `pos` within its screen row (wrap mode).
+    /// Column of `pos` within its screen row (the visual column without wrap).
     pub fn x_of(&self, rope: &Rope, pos: usize, tab: usize) -> usize {
         let v = self.fresh(tab);
         let (_, col0) = v.row_start(rope, v.row_of(rope, pos));
-        visual_col(rope, pos, tab) - col0
+        visual_col(rope, pos, tab).saturating_sub(col0)
     }
 
-    /// One screen row up (`delta` < 0) or down from `pos`, at column `x` of that row (wrap mode).
+    /// One screen row up (`delta` < 0) or down from `pos`, at column `x` of that row.
     pub fn row_step(&self, rope: &Rope, pos: usize, delta: isize, x: usize, tab: usize) -> usize {
         self.rows_step(rope, pos, delta.signum(), x, tab)
     }
 
-    /// `n` screen rows up (< 0) or down from `pos` at column `x` (wrap mode; stops at the ends).
+    /// `n` screen rows up (< 0) or down from `pos` at column `x` (stops at the ends).
     pub fn rows_step(&self, rope: &Rope, pos: usize, n: isize, x: usize, tab: usize) -> usize {
         let v = self.fresh(tab);
-        let mut row = v.row_of(rope, pos);
+        let start = v.row_of(rope, pos);
+        let mut row = start;
         for _ in 0..n.unsigned_abs() {
             match if n < 0 { v.prev_row(rope, row) } else { v.next_row(rope, row) } {
                 Some(r) => row = r,
                 None => break,
             }
         }
-        if row == v.row_of(rope, pos) { pos } else { v.pos_in_row(rope, row, x) }
+        let inside = v.visible_line(rope.char_to_line(pos)) == rope.char_to_line(pos);
+        if row == start && inside { pos } else { v.pos_in_row(rope, row, x) }
     }
 
-    /// Scrolls so that the screen row of `pos` is in the middle (wrap mode).
+    /// Scrolls so that the screen row of `pos` is in the middle.
     pub fn center_on(&mut self, rope: &Rope, pos: usize, tab: usize) {
         self.tab = tab;
         self.memo = RowMemo::default();
@@ -198,16 +266,16 @@ impl ViewState {
         self.memo = RowMemo::default();
     }
 
-    fn ensure_visible_wrapped(&mut self, rope: &Rope, pos: usize) {
-        self.left = 0;
+    fn ensure_visible_rows(&mut self, rope: &Rope, pos: usize) {
         let caret = self.row_of(rope, pos);
-        self.top_sub = self.top_sub.min(self.rows(rope, self.top.min(last_line(rope))).len() - 1);
-        if caret < (self.top, self.top_sub) {
+        let top = self.top_row(rope);
+        if caret < top {
             (self.top, self.top_sub) = caret;
             return;
         }
+        (self.top, self.top_sub) = top;
         let h = self.height.max(1);
-        let mut r = (self.top, self.top_sub);
+        let mut r = top;
         for _ in 1..h {
             if r == caret {
                 return;
@@ -233,20 +301,14 @@ impl ViewState {
 
     pub fn ensure_visible(&mut self, rope: &Rope, pos: usize, tab: usize) {
         let pos = pos.min(rope.len_chars());
+        self.tab = tab;
+        self.memo = RowMemo::default();
+        self.ensure_visible_rows(rope, pos);
+        // Not kept in the stored view: the rows of a huge line would stay in memory.
+        self.memo = RowMemo::default();
         if self.wrap {
-            self.tab = tab;
-            self.memo = RowMemo::default();
-            self.ensure_visible_wrapped(rope, pos);
-            // Not kept in the stored view: the rows of a huge line would stay in memory.
-            self.memo = RowMemo::default();
+            self.left = 0;
             return;
-        }
-        let line = rope.char_to_line(pos);
-        let h = self.height.max(1);
-        if line < self.top {
-            self.top = line;
-        } else if line >= self.top + h {
-            self.top = line + 1 - h;
         }
         let col = visual_col(rope, pos, tab);
         let w = self.width.max(1);
@@ -257,42 +319,83 @@ impl ViewState {
         }
     }
 
+    /// Moves the view by `delta` screen rows.
     pub fn scroll(&mut self, delta: isize, rope: &Rope) {
-        if self.wrap {
-            self.memo = RowMemo::default();
-            let mut r = (self.top.min(last_line(rope)), self.top_sub);
-            for _ in 0..delta.unsigned_abs() {
-                let n = if delta < 0 { self.prev_row(rope, r) } else { self.next_row(rope, r) };
-                match n {
-                    Some(n) => r = n,
-                    None => break,
-                }
+        self.memo = RowMemo::default();
+        let mut r = self.top_row(rope);
+        for _ in 0..delta.unsigned_abs() {
+            let n = if delta < 0 { self.prev_row(rope, r) } else { self.next_row(rope, r) };
+            match n {
+                Some(n) => r = n,
+                None => break,
             }
-            (self.top, self.top_sub) = r;
-            self.follow = false;
-            self.memo = RowMemo::default();
-            return;
         }
-        let max = last_line(rope) as isize;
-        self.top = (self.top as isize + delta).clamp(0, max) as usize;
+        (self.top, self.top_sub) = r;
         self.follow = false;
+        self.memo = RowMemo::default();
     }
 
-    pub fn pos_at(&self, rope: &Rope, x: usize, y: usize, tab: usize) -> usize {
-        if self.wrap {
-            let v = self.fresh(tab);
-            let mut r = (self.top.min(last_line(rope)), self.top_sub);
-            for _ in 0..y {
-                match v.next_row(rope, r) {
-                    Some(n) => r = n,
-                    // Below the text: the last row, at the clicked column (as without wrap).
-                    None => break,
-                }
-            }
-            return v.pos_in_row(rope, r, x);
+    /// The screen row `y` (from the top of the view); `None` below the text.
+    fn row_at(&self, rope: &Rope, y: usize) -> Option<Row> {
+        let mut r = self.top_row(rope);
+        for _ in 0..y {
+            r = self.next_row(rope, r)?;
         }
-        let line = (self.top + y).min(last_line(rope));
-        pos_at_col(rope, line, self.left + x, tab)
+        Some(r)
+    }
+
+    /// The line on screen row `y`; `None` below the text.
+    pub fn line_at_row(&self, rope: &Rope, y: usize) -> Option<usize> {
+        self.fresh(self.tab).row_at(rope, y).map(|r| r.0)
+    }
+
+    /// `pos` at column `x` of screen row `y` counted from the row start (not the screen: without
+    /// wrap the scroll column is not added).
+    pub fn pos_in_screen_row(&self, rope: &Rope, x: usize, y: usize, tab: usize) -> usize {
+        let v = self.fresh(tab);
+        let mut r = v.top_row(rope);
+        for _ in 0..y {
+            match v.next_row(rope, r) {
+                Some(n) => r = n,
+                None => break,
+            }
+        }
+        v.pos_in_row(rope, r, x)
+    }
+
+    /// The char under screen cell (`x`, `y`); below the text: the last row at that column.
+    pub fn pos_at(&self, rope: &Rope, x: usize, y: usize, tab: usize) -> usize {
+        let v = self.fresh(tab);
+        let mut r = v.top_row(rope);
+        for _ in 0..y {
+            match v.next_row(rope, r) {
+                Some(n) => r = n,
+                None => break,
+            }
+        }
+        let x = if self.wrap { x } else { self.left + x };
+        v.pos_in_row(rope, r, x)
+    }
+
+    /// The rows the editor shows, from the top, at most `height`.
+    pub fn visible_rows(&self, rope: &Rope, tab: usize) -> Vec<VisRow> {
+        let v = self.fresh(tab);
+        let mut out = Vec::with_capacity(self.height);
+        let mut r = Some(v.top_row(rope));
+        while let Some(row) = r {
+            if out.len() >= self.height {
+                break;
+            }
+            let (line, sub) = row;
+            let (ls, le) = (line_start(rope, line), line_end(rope, line));
+            let n = v.row_count(rope, line);
+            let last = sub + 1 >= n;
+            let (from, col) = v.row_start(rope, row);
+            let to = if last { le } else { v.row_start(rope, (line, sub + 1)).0 };
+            out.push(VisRow { line, sub, from: from.max(ls), to, col: if self.wrap { col } else { self.left }, last });
+            r = v.next_row(rope, row);
+        }
+        out
     }
 }
 
@@ -368,6 +471,51 @@ mod tests {
         assert_eq!(v.row_step(&r, 12, -1, 0, 4), 8);
         assert_eq!(v.row_step(&r, 1, -1, 1, 4), 1, "first row: stays");
         assert_eq!(v.x_of(&r, 9, 4), 1);
+    }
+
+    /// Lines 2–4 hidden (folded under line 1).
+    fn folded(height: usize, wrap: bool) -> ViewState {
+        ViewState { height, width: 20, wrap, hidden: vec![(2, 4)], ..Default::default() }
+    }
+
+    #[test]
+    fn hidden_lines_are_skipped() {
+        let r = Rope::from_str("l0\nl1\nl2\nl3\nl4\nl5\nl6\n");
+        for wrap in [false, true] {
+            let mut v = folded(3, wrap);
+            let at = |l: usize| r.line_to_char(l);
+            assert_eq!(v.row_step(&r, at(1), 1, 0, 4), at(5), "wrap {wrap}");
+            assert_eq!(v.row_step(&r, at(5) + 1, -1, 1, 4), at(1) + 1);
+            assert_eq!(v.rows_step(&r, at(0), 3, 0, 4), at(6));
+            let lines: Vec<usize> = v.visible_rows(&r, 4).iter().map(|x| x.line).collect();
+            assert_eq!(lines, [0, 1, 5]);
+            assert_eq!(v.pos_at(&r, 0, 2, 4), at(5));
+            assert_eq!(v.line_at_row(&r, 2), Some(5));
+            assert_eq!(v.line_at_row(&r, 9), None, "below the text");
+            v.ensure_visible(&r, at(6), 4);
+            assert_eq!((v.top, v.top_sub), (1, 0), "rows 1, 5, 6");
+            v.scroll(1, &r);
+            assert_eq!(v.top, 5);
+            v.scroll(-1, &r);
+            assert_eq!(v.top, 1);
+            v.center_on(&r, at(5), 4);
+            assert_eq!(v.top, 1, "one row above line 5 is line 1");
+            // A position inside the hidden lines counts as the header's row.
+            assert_eq!(v.row_step(&r, at(3), 1, 0, 4), at(5));
+            // The top line itself hidden: the view starts at the header.
+            v.top = 3;
+            assert_eq!(v.visible_rows(&r, 4)[0].line, 1);
+        }
+    }
+
+    #[test]
+    fn visible_rows_without_wrap_start_at_the_scroll_column() {
+        let r = Rope::from_str("abcdef\nxy");
+        let v = ViewState { height: 5, width: 3, left: 2, ..Default::default() };
+        let rows = v.visible_rows(&r, 4);
+        assert_eq!(rows.len(), 2);
+        assert_eq!((rows[0].line, rows[0].from, rows[0].to, rows[0].col, rows[0].last), (0, 0, 6, 2, true));
+        assert_eq!(v.pos_at(&r, 1, 0, 4), 3, "left 2 + x 1");
     }
 
     #[test]
