@@ -71,16 +71,13 @@ pub fn dispatch(app: &mut App, id: &str) -> Option<bool> {
             app.open_goto(GotoTab::Bookmarks);
             true
         }
-        _ => {
-            if let Some(d) = digit(id, "ToggleBookmark") {
-                app.toggle_bookmark(Some(d))
-            } else if let Some(d) = digit(id, "GotoBookmark") {
-                app.goto_bookmark(d);
+        _ => match digit(id, "ToggleBookmark") {
+            Some(d) => app.toggle_bookmark(Some(d)),
+            None => {
+                app.goto_bookmark(digit(id, "GotoBookmark")?);
                 true
-            } else {
-                return None;
             }
-        }
+        },
     };
     Some(done)
 }

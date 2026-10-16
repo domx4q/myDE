@@ -147,6 +147,8 @@ pub struct App {
     pub(crate) forward: Vec<(PathBuf, usize)>,
     /// Bookmarks of files without a tab and the project's list file (Spec 12.1).
     pub(crate) bookmarks: crate::bookmarks::BookmarkState,
+    /// Recent jump and edit places (Spec 12.1).
+    pub(crate) places: crate::places::PlacesState,
 }
 
 /// Wakes the event loop from a background thread.
@@ -287,6 +289,7 @@ impl App {
             recent: crate::goto::load_recent(&recent_file),
             recent_file,
             bookmarks: crate::bookmarks::BookmarkState::load(bookmarks_file),
+            places: Default::default(),
             last_shift: None,
         };
         // Switched off in the settings: the built-in notes are not shown.
@@ -565,6 +568,8 @@ impl App {
         }
         let mut errors = Vec::new();
         let mut renamed = Vec::new();
+        let mut edited = Vec::new();
+        let active = self.active;
         for (i, dv) in self.docs.iter_mut().enumerate() {
             let log = dv.doc.drain_log();
             // An in-place rename follows its session; once that ended (another tab, the caret left
@@ -592,6 +597,7 @@ impl App {
                 continue;
             }
             self.vim.map_marks(&dv.doc.path, &log);
+            edited.push((dv.doc.path.clone(), log.clone(), i == active));
             let min_from = log.iter().flatten().map(|c| c.from).min().unwrap_or(0);
             let rope = dv.doc.rope();
             dv.hl.invalidate_from(rope.char_to_line(min_from.min(rope.len_chars())));
@@ -631,6 +637,9 @@ impl App {
         }
         if let Some(e) = errors.pop() {
             self.set_error(format!("Journal: {e}"));
+        }
+        for (path, log, active) in edited {
+            self.places_after_edit(&path, &log, active);
         }
         if !renamed.is_empty() {
             for i in renamed {
