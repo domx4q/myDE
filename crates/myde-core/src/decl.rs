@@ -23,9 +23,23 @@ pub struct Extent {
     pub top_level: bool,
 }
 
-/// `; , ( ) [ ] { }` outside comments and strings, by position; and the lexer state at the start
-/// of every line.
-fn structure(rope: &Rope, lang: Lang) -> (Vec<(usize, char)>, Vec<LexState>) {
+/// Preprocessor lines, with their `\\` continuations.
+fn preprocessor_lines(rope: &Rope) -> Vec<bool> {
+    let mut out = Vec::with_capacity(rope.len_lines());
+    let mut continued = false;
+    for line in 0..rope.len_lines() {
+        let text = line_string(rope, line);
+        let pp = continued || text.trim_start().starts_with('#');
+        continued = pp && text.trim_end().ends_with('\\');
+        out.push(pp);
+    }
+    out
+}
+
+/// `; , ( ) [ ] { }` and a lone `=` outside comments, strings and preprocessor lines, by
+/// position; the lexer state at the start of every line; the preprocessor lines.
+fn structure(rope: &Rope, lang: Lang) -> (Vec<(usize, char)>, Vec<LexState>, Vec<bool>) {
+    let pp = preprocessor_lines(rope);
     let mut out = Vec::new();
     let mut states = Vec::with_capacity(rope.len_lines());
     let mut state = LexState::Normal;
@@ -36,23 +50,28 @@ fn structure(rope: &Rope, lang: Lang) -> (Vec<(usize, char)>, Vec<LexState>) {
         let ls = line_start(rope, line);
         let (spans, next) = lex_line(lang, &text, state);
         state = next;
+        if pp[line] {
+            continue;
+        }
         for s in spans.iter().filter(|s| s.tok == Tok::Punct) {
             for (i, &c) in chars.iter().enumerate().take(s.end).skip(s.start) {
-                if matches!(c, ';' | ',' | '(' | ')' | '[' | ']' | '{' | '}') {
+                let op = |j: Option<usize>| j.and_then(|j| chars.get(j)).is_some_and(|c| "=!<>+-*/%&|^".contains(*c));
+                let lone_eq = c == '=' && !op(i.checked_sub(1)) && !op(Some(i + 1));
+                if matches!(c, ';' | ',' | '(' | ')' | '[' | ']' | '{' | '}') || lone_eq {
                     out.push((ls + i, c));
                 }
             }
         }
     }
-    (out, states)
+    (out, states, pp)
 }
 
 /// The first code at or after `from` (no space, comment or preprocessor line); `limit` if none.
-fn first_code(rope: &Rope, lang: Lang, states: &[LexState], from: usize, limit: usize) -> usize {
+fn first_code(rope: &Rope, lang: Lang, states: &[LexState], pp: &[bool], from: usize, limit: usize) -> usize {
     let lines = rope.char_to_line(from)..=rope.char_to_line(limit);
     for (line, &state) in states.iter().enumerate().take(*lines.end() + 1).skip(*lines.start()) {
         let text = line_string(rope, line);
-        if text.trim_start().starts_with('#') {
+        if pp[line] {
             continue;
         }
         let ls = line_start(rope, line);
@@ -70,6 +89,21 @@ fn first_code(rope: &Rope, lang: Lang, states: &[LexState], from: usize, limit: 
     limit
 }
 
+/// The `{` at `open` starts a function or statement body (after `)`, `else`, `do`, `;`, `{`,
+/// `}`, `:` or at the start), not a type body or an initializer.
+fn ends_statement(rope: &Rope, open: usize) -> bool {
+    let before = rope.slice(open.saturating_sub(80)..open).to_string();
+    let before = before.trim_end();
+    match before.chars().last() {
+        None => true,
+        Some(c) if ";{}:)".contains(c) => true,
+        Some(_) => {
+            let word = before.rsplit(|c: char| !(c.is_alphanumeric() || c == '_')).next().unwrap_or("");
+            word == "else" || word == "do"
+        }
+    }
+}
+
 fn opener(c: char) -> char {
     match c {
         ')' => '(',
@@ -80,21 +114,29 @@ fn opener(c: char) -> char {
 
 /// The declaration statement around the name at `pos`.
 pub fn decl_extent(rope: &Rope, lang: Lang, pos: usize) -> Result<Extent, DeclError> {
+    let (list, states, pp) = structure(rope, lang);
     let line = rope.char_to_line(pos);
-    if line_string(rope, line).trim_start().starts_with("#define") {
-        let mut last = line;
+    if pp[line] {
+        // The directive this line belongs to (a continuation line belongs to the one above).
+        let first = (0..=line).rev().find(|&l| line_string(rope, l).trim_start().starts_with('#')).unwrap_or(line);
+        let directive = line_string(rope, first);
+        if !directive.trim_start()[1..].trim_start().starts_with("define") {
+            return Err(DeclError::Unknown);
+        }
+        let mut last = first;
         while last + 1 < rope.len_lines() && line_string(rope, last).trim_end().ends_with('\\') {
             last += 1;
         }
-        return Ok(widen(rope, line_start(rope, line), crate::text::line_end(rope, last), true));
+        return Ok(widen(rope, line_start(rope, first), crate::text::line_end(rope, last), true));
     }
-    let (list, states) = structure(rope, lang);
     let at = list.partition_point(|t| t.0 < pos);
     // Backwards to the start of the statement.
     let mut stack: Vec<char> = Vec::new();
     let mut last_close = 0;
     let mut comma = false;
     let mut start = 0;
+    // A `{…}` before the name that belongs to the declaration (`struct p {…} v;`): its `{`.
+    let mut body = None;
     let mut i = at;
     while i > 0 {
         i -= 1;
@@ -108,16 +150,23 @@ pub fn decl_extent(rope: &Rope, lang: Lang, pos: usize) -> Result<Extent, DeclEr
             }
             '(' | '[' | '{' => match stack.pop() {
                 Some(close) if opener(close) == c => {
-                    // A function body ended there: the statement starts after it.
-                    if stack.is_empty() && c == '{' && i > 0 && list[i - 1].1 == ')' {
-                        start = last_close + 1;
-                        break;
+                    if stack.is_empty() && c == '{' {
+                        // A function or statement body ended there: the declaration starts after it.
+                        if ends_statement(rope, p) {
+                            start = last_close + 1;
+                            break;
+                        }
+                        body = Some(p);
                     }
                 }
                 Some(_) => return Err(DeclError::Unknown),
                 None if c == '{' => {
                     start = p + 1;
                     break;
+                }
+                // `int (*fp)(int)`: a declarator in parentheses, not a parameter.
+                None if c == '(' && rope.slice(p + 1..pos).to_string().trim().starts_with('*') => {
+                    return Err(DeclError::Unknown);
                 }
                 None => return Err(DeclError::Parameter),
             },
@@ -135,10 +184,12 @@ pub fn decl_extent(rope: &Rope, lang: Lang, pos: usize) -> Result<Extent, DeclEr
     // Forwards to its end.
     let mut depth = 0usize;
     let mut end = None;
+    let mut init = false;
     for (j, &(p, c)) in list.iter().enumerate().skip(at) {
         match c {
+            '=' if depth == 0 => init = true,
             '(' | '[' => depth += 1,
-            '{' if depth == 0 && j > 0 && list[j - 1].1 == ')' && list[j - 1].0 > pos => {
+            '{' if depth == 0 && !init && j > 0 && list[j - 1].1 == ')' && list[j - 1].0 > pos => {
                 // A function definition: its body closes it.
                 let mut d = 0usize;
                 end = list[j..].iter().find_map(|&(q, k)| {
@@ -180,7 +231,22 @@ pub fn decl_extent(rope: &Rope, lang: Lang, pos: usize) -> Result<Extent, DeclEr
         }
     }
     let top_level = !open.contains(&true);
-    let first = first_code(rope, lang, &states, start, pos);
+    let first = first_code(rope, lang, &states, &pp, start, pos);
+    // Only type words may stand before the name: no label, `case`, `else` …
+    let prefix = rope.slice(first..pos).to_string();
+    let words: Vec<&str> = prefix.split(|c: char| !(c.is_alphanumeric() || c == '_')).collect();
+    let statement = ["else", "do", "return", "case", "default", "goto", "if", "while", "for", "switch"];
+    if prefix.replace("::", "").contains(':') || words.iter().any(|w| statement.contains(w)) {
+        return Err(DeclError::Unknown);
+    }
+    // `struct p {…} v;` declares the type `p` as well.
+    if let Some(b) = body {
+        let head = rope.slice(first..b).to_string();
+        let head: Vec<&str> = head.split_whitespace().collect();
+        if head.len() >= 2 && ["struct", "union", "enum"].contains(&head[head.len() - 2]) {
+            return Err(DeclError::Several);
+        }
+    }
     Ok(widen(rope, first, end, top_level))
 }
 
@@ -218,7 +284,8 @@ fn widen(rope: &Rope, from: usize, to: usize, top_level: bool) -> Extent {
     let blank = |l: usize| line_string(rope, l).trim().is_empty();
     let after = rope.char_to_line(to);
     let lone = to == line_start(rope, after) && after + 1 < rope.len_lines() && blank(after);
-    let to = if lone && (from == 0 || blank(rope.char_to_line(from) - 1)) { line_start(rope, after + 1) } else { to };
+    let above_blank = from == 0 || rope.char_to_line(from).checked_sub(1).is_some_and(blank);
+    let to = if lone && above_blank { line_start(rope, after + 1) } else { to };
     Extent { from, to, top_level }
 }
 
@@ -298,6 +365,45 @@ mod tests {
     fn no_double_blank_line_is_left_behind() {
         assert_eq!(cut("int a;\n\nint b;\n\nint c;\n", "b", 0), Ok(("int b;\n\n".into(), true)));
         assert_eq!(cut("int a;\nint b;\n\nint c;\n", "b", 0), Ok(("int b;\n".into(), true)));
+    }
+
+    #[test]
+    fn review_first_line_mid_line_does_not_panic() {
+        assert_eq!(cut("int a; int b;\n\nint c;\n", "b", 0), Ok(("int b;\n".into(), true)));
+    }
+
+    #[test]
+    fn review_indented_defines_and_macro_continuations() {
+        assert_eq!(
+            cut("#ifndef X\n#  define LIMIT 4\n#endif\nint g;\n", "LIMIT", 0),
+            Ok(("#  define LIMIT 4\n".into(), true))
+        );
+        let t = "#define M(x) \\\n  do { f(x); } while (0)\nint g;\n";
+        assert_eq!(cut(t, "g;", 0), Ok(("int g;\n".into(), true)));
+    }
+
+    #[test]
+    fn review_statements_before_the_declaration_stay() {
+        let t = "void f(void) {\n  if (a) {\n    g();\n  } else {\n    h();\n  }\n  int y = 0;\n}\n";
+        assert_eq!(cut(t, "y", 0), Ok(("  int y = 0;\n".into(), false)));
+        let t = "void f(void) {\n  { int t = 1; }\n  int y = 0;\n}\n";
+        assert_eq!(cut(t, "y", 0), Ok(("  int y = 0;\n".into(), false)));
+        let t = "int f(a)\nint a;\n{\n  return a;\n}\nint g;\n";
+        assert_eq!(cut(t, "g;", 0), Ok(("int g;\n".into(), true)));
+        assert_eq!(cut("void f(void) {\nout:\n  int y;\n}\n", "y", 0), Err(DeclError::Unknown));
+        assert_eq!(
+            cut("void f(int k) {\n  switch (k) {\n  default: int y = 2;\n  }\n}\n", "y", 0),
+            Err(DeclError::Unknown)
+        );
+    }
+
+    #[test]
+    fn review_named_types_function_pointers_and_compound_literals() {
+        assert_eq!(cut("struct p { int x; } v;\n", "v", 0), Err(DeclError::Several));
+        assert_eq!(cut("typedef struct q { int x; } Q;\n", "Q", 0), Err(DeclError::Several));
+        assert_eq!(cut("int (*fp)(int) = 0;\n", "fp", 0), Err(DeclError::Unknown));
+        let t = "struct p v = (struct p){1, 2};\nint z;\n";
+        assert_eq!(cut(t, "v =", 0), Ok(("struct p v = (struct p){1, 2};\n".into(), true)));
     }
 
     #[test]
