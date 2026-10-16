@@ -74,6 +74,8 @@ pub enum Pending {
         version: u64,
         count: usize,
     },
+    /// One question of an Extract Function.
+    ExtractFn(Box<crate::extract::ExtractFn>),
     /// `documentHighlight` for Inline Variable at `head`.
     Inline {
         doc: PathBuf,
