@@ -147,6 +147,7 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
 | Shift+F10 | Bauen und Starten |
 | Ctrl+F9 | Bauen |
 | Ctrl+F5 | Erneut starten |
+| Alt+Shift+F10 | Run-Konfiguration wählen (Argumente, Eingabedatei) |
 | Ctrl+F2 | Stoppen |
 | Alt+4 | Run-Fenster |
 | Shift+F9 | Debuggen (gdb ≥ 14) |
@@ -288,6 +289,11 @@ Mehrere Server laufen gleichzeitig; die Statuszeile zeigt den der aktiven Datei.
 
 `Ctrl+Alt+L` formatiert C/C++ mit clang-format, sonst mit rustfmt, black, gofmt, prettier (ohne
 Projekt-Konfiguration) oder shfmt – ersetzbar mit `[format.<sprache>] command = [...]`.
+
+**Run-Konfigurationen** (`Alt+Shift+F10`): Argumente, Eingabedatei für stdin (`< eingabe.txt`),
+Umgebung (`NAME=wert`) und Arbeitsordner je Hauptdatei, gespeichert in `.myde/run.toml` im Projekt.
+In der Liste startet `Enter` und merkt die Wahl für `Shift+F10`, `F4` bearbeitet, `Entf` löscht.
+Argumente schreibt man wie in der Shell (`10 "zwei Wörter"`). `Shift+F9` (Debugger) nutzt sie auch.
 
 `Shift+F10` startet je nach Datei:
 
