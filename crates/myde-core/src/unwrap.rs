@@ -113,7 +113,25 @@ fn only_space_before(rope: &Rope, pos: usize) -> bool {
 }
 
 impl Block {
+    /// The block `open..=close`; a block with code after its `}` cannot be unwrapped (that code
+    /// would go with the line).
     fn read(rope: &Rope, open: usize, close: usize, paren_open: &dyn Fn(usize) -> Option<usize>) -> Option<Block> {
+        let mut b = Block::read_head(rope, open, close, paren_open)?;
+        let rest = rope.slice(close + 1..crate::text::line_end(rope, b.close_line)).to_string();
+        let rest = rest.trim();
+        let fits = match b.head {
+            Head::Function | Head::Skip => true,
+            Head::If => rest.is_empty() || rest.starts_with("else"),
+            Head::Keyword("do") => rest.starts_with("while") && rest.ends_with(';') && rest.matches(';').count() == 1,
+            _ => rest.is_empty(),
+        };
+        if !fits {
+            b.head = Head::Skip;
+        }
+        Some(b)
+    }
+
+    fn read_head(rope: &Rope, open: usize, close: usize, paren_open: &dyn Fn(usize) -> Option<usize>) -> Option<Block> {
         let (open_line, close_line) = (rope.char_to_line(open), rope.char_to_line(close));
         // `{` ends its line and `}` starts its line: otherwise there are no lines to keep.
         let ends_line = line_string(rope, open_line).trim_end().ends_with('{');
@@ -211,7 +229,8 @@ impl Block {
         }
         let &(o, c, _) = pairs.iter().find(|&&(o, _, k)| k == '{' && o == q).ok_or(())?;
         let close_line = rope.char_to_line(c);
-        if !only_space_before(rope, c) || rope.char_to_line(o) == close_line {
+        let after = rope.slice(c + 1..crate::text::line_end(rope, close_line)).to_string();
+        if !only_space_before(rope, c) || rope.char_to_line(o) == close_line || !after.trim().is_empty() {
             return Err(());
         }
         Ok(Some(Block { open: o, close: c, head: Head::Else(self.close), head_line: rope.char_to_line(o), close_line }))
@@ -294,5 +313,13 @@ mod tests {
         assert!(labels(chain, "b()").is_empty(), "else if");
         assert!(labels("void f(int k) {\n    switch (k) {\n    case 1:\n        a();\n    }\n}\n", "a()").is_empty());
         assert!(labels("struct p {\n    int x;\n};\n", "int x").is_empty());
+    }
+
+    #[test]
+    fn review_code_after_the_closing_brace_is_not_lost() {
+        assert!(labels("void f(void) {\n    while (x) {\n        a();\n    } c();\n}\n", "a()").is_empty());
+        let t = "void f(void) {\n    if (x) {\n        a();\n    } else {\n        b();\n    }}\n";
+        assert!(labels(t, "b()").is_empty(), "the function's brace follows");
+        assert!(labels("void f(void) {\n    while (x) {\n        a();\n    } // end\n}\n", "a()").is_empty());
     }
 }
