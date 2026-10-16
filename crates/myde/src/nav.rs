@@ -130,6 +130,11 @@ impl App {
         match p.kind {
             PickKind::Paste => self.paste_from_history(p.selected),
             PickKind::Surround(first, last) => self.apply_surround(first, last, p.selected),
+            PickKind::Unwrap(mut list) => {
+                if p.selected < list.len() {
+                    self.apply_unwrap(list.swap_remove(p.selected));
+                }
+            }
             PickKind::Menu(ids) => {
                 if let Some(id) = ids.get(p.selected) {
                     crate::actions::dispatch(self, id);

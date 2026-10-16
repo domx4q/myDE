@@ -110,3 +110,29 @@ fn surround_is_for_c_only() {
     assert!(status(&a).contains("nur für C"), "{}", status(&a));
     assert!(matches!(a.overlay, Overlay::None));
 }
+
+// ---- Unwrap ----
+
+const ELSE: &str = "void f(void) {\n    if (x) {\n        a();\n    } else {\n        b();\n    }\n}\n";
+
+#[test]
+fn unwrap_menu_offers_the_choices_and_applies_one() {
+    let mut a = app("unwrap", "main.c", ELSE);
+    caret(&mut a, 4, 9);
+    key(&mut a, KeyCode::Delete, M::CONTROL | M::SHIFT);
+    assert_eq!(rows(&a), ["else entfernen", "else auspacken"]);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), "void f(void) {\n    b();\n}\n");
+    key(&mut a, KeyCode::Char('z'), M::CONTROL);
+    assert_eq!(text(&a), ELSE, "one undo step");
+}
+
+#[test]
+fn unwrap_with_nothing_around_says_so() {
+    let mut a = app("unwrap-none", "main.c", ELSE);
+    caret(&mut a, 0, 2);
+    key(&mut a, KeyCode::Delete, M::CONTROL | M::SHIFT);
+    assert!(status(&a).contains("nichts auszupacken"), "{}", status(&a));
+    assert!(matches!(a.overlay, Overlay::None));
+}

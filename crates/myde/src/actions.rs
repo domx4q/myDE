@@ -162,6 +162,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "SafeDelete",
     "Refactorings.QuickListPopupAction",
     "SurroundWith",
+    "Unwrap",
     "ActivateProblemsViewToolWindow",
     "HideActiveWindow",
     "GotoFile",
@@ -834,6 +835,7 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         }
         "Refactorings.QuickListPopupAction" => app.refactor_menu(),
         "SurroundWith" => app.surround_with(),
+        "Unwrap" => app.unwrap_menu(),
         "ActivateProblemsViewToolWindow" => {
             app.toggle_problems();
             true
