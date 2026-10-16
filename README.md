@@ -180,7 +180,8 @@ Archiv selbst bauen (rustup, `zip`, `python3`):
     scripts/release.sh --embed-notes   # Notizen komprimiert ins Programm statt in notes/
     scripts/rehearsal.sh     # Generalprobe in Docker (debian:stable)
 
-Das Archiv enthält `PRUEFSUMME.txt` (SHA-256 von `myde`, Version, Funktionen) und
+Das Archiv enthält `PRUEFSUMME.txt` (SHA-256 von `myde`, Version, Funktionen), `LICENSE`,
+`myde-quellcode.tar.gz` (Quellcode des letzten Commits) und
 `THIRD-PARTY-LICENSES.txt` (Lizenzen aller eingebauten Fremdbausteine).
 
 ## Nachbauen und Prüfsumme
@@ -200,11 +201,20 @@ Archiv-Programm genauso.
 
 ## Lizenzen
 
+myDE ist freie Software unter der **GNU General Public License, Version 3 oder neuer**
+(GPL-3.0-or-later, Text in `LICENSE`): Jeder darf es nutzen, untersuchen, ändern und weitergeben –
+wer es weitergibt, auch in veränderter Form, muss den Quellcode unter derselben Lizenz mitgeben.
+Ohne jede Gewähr. Das Archiv enthält deshalb `LICENSE` und den Quellcode (`myde-quellcode.tar.gz`,
+derselbe Stand, aus dem `scripts/repro.sh` das Programm nachbaut).
+
 Die Fremdbausteine (crates.io) stehen unter MIT, Apache-2.0, Zlib, ISC, BSL-1.0 oder Unicode-3.0 –
 keine Copyleft-Lizenz (GPL/LGPL/MPL). Eingebaut sind außerdem die Rust-Standardbibliothek
 (MIT/Apache-2.0), musl (MIT) und die JetBrains-Tastenbelegungen aus IntelliJ IDEA Community
 (Apache-2.0, unverändert; Herkunft in `docs/reference/jetbrains-keymaps/README.md`). Die vollständigen
 Texte erzeugt `scripts/third-party.py` als `THIRD-PARTY-LICENSES.txt`.
+
+Herkunft des eigenen Codes: Abgleich mit der Open-Source-Datenbank SCANOSS, Protokoll und Rohdaten in
+`docs/oss-scan/` (`scripts/oss-scan.sh` wiederholt ihn).
 
 ## Andere Sprachen (Alltags-Ausgabe)
 

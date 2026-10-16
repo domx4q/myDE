@@ -45,7 +45,10 @@ fn main() -> ExitCode {
     // File names need not be UTF-8; options are.
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     match args.first().map(|a| a.to_string_lossy()).as_deref() {
-        Some("--version" | "-V") => println!("myde {}", env!("CARGO_PKG_VERSION")),
+        Some("--version" | "-V") => println!(
+            "myde {}\nLizenz: GPL-3.0-or-later – freie Software ohne jede Gewähr (LICENSE, Quellcode beiliegend)",
+            env!("CARGO_PKG_VERSION")
+        ),
         Some("--help" | "-h") => print!("{HELP}"),
         Some("--list-unbound") => {
             let user = std::fs::read_to_string(paths::config_dir().join("keymap.xml")).ok();

@@ -84,6 +84,12 @@ install -m 755 "$repo/dist/myde-kitty" "$pkg/myde-kitty"
 install -m 755 "$repo/dist/install.sh" "$pkg/install.sh"
 install -m 644 "$repo/dist/kitty/myde.conf" "$pkg/kitty.conf"
 install -m 644 "$repo/README.md" "$pkg/README.md"
+install -m 644 "$repo/LICENSE" "$pkg/LICENSE"
+# GPL: the source travels with the program – the committed state, from which repro.sh rebuilds it.
+if [ -n "$(git -C "$repo" status --porcelain --untracked-files=no 2>/dev/null)" ]; then
+    echo "Hinweis: ungespeicherte Änderungen – das Quellcode-Archiv enthält den letzten Commit"
+fi
+git -C "$repo" archive --prefix=myde-quellcode/ -o "$pkg/myde-quellcode.tar.gz" HEAD
 python3 -I "$repo/scripts/third-party.py" "$pkg/THIRD-PARTY-LICENSES.txt" --features "$features"
 {
     echo "myde $(git -C "$repo" describe --always --dirty 2>/dev/null || echo "(kein git)"), Funktionen: $label"
