@@ -433,7 +433,10 @@ fn hl_script() -> Value {
         {"range": range(2, 12, 17), "kind": 2}, {"range": range(3, 11, 16), "kind": 2}]})
 }
 
-fn usages(a: &App) -> Option<(Vec<(usize, usize, bool)>, bool)> {
+/// Highlighted places (from, to, written) and whether they are pinned.
+type Places = (Vec<(usize, usize, bool)>, bool);
+
+fn usages(a: &App) -> Option<Places> {
     a.docs[0].usages.as_ref().map(|u| (u.ranges.clone(), u.pinned))
 }
 
