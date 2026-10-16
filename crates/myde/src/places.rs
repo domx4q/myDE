@@ -29,6 +29,13 @@ pub struct PlacesState {
     step: Option<usize>,
 }
 
+impl PlacesState {
+    /// The files of all places (a renamed file takes its places along).
+    pub(crate) fn paths_mut(&mut self) -> impl Iterator<Item = &mut PathBuf> {
+        self.list.iter_mut().map(|p| &mut p.path)
+    }
+}
+
 /// The place actions; `None` for other ids.
 pub fn dispatch(app: &mut App, id: &str) -> Option<bool> {
     let done = match id {

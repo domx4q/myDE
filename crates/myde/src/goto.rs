@@ -345,7 +345,10 @@ impl App {
                 }
             }
             KeyCode::Esc => self.overlay = Overlay::None,
-            KeyCode::Delete if st.tab == GotoTab::Bookmarks => self.delete_listed_bookmark(),
+            // At the end of the search text Entf has nothing to delete there: it removes the bookmark.
+            KeyCode::Delete if st.tab == GotoTab::Bookmarks && st.field.cursor >= st.field.text.chars().count() => {
+                self.delete_listed_bookmark()
+            }
             KeyCode::Enter => {
                 if let Overlay::Goto(st) = std::mem::replace(&mut self.overlay, Overlay::None) {
                     self.goto_choose(st);

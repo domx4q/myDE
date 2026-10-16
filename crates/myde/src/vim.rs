@@ -1021,7 +1021,9 @@ impl App {
             Some('0') => {
                 self.vim.regs.insert('0', (text.clone(), linewise));
             }
-            _ => self.clipboard.set(text.clone(), linewise),
+            // Deletes (`x`, `dd`) would push every copied text out of the history.
+            _ if yank => self.clipboard.set(text.clone(), linewise),
+            _ => self.clipboard.set_quiet(text.clone(), linewise),
         }
         if yank && matches!(reg, None | Some('"' | '+' | '*')) {
             self.vim.regs.insert('0', (text, linewise));

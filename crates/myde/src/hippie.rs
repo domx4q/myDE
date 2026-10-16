@@ -34,6 +34,11 @@ pub fn dispatch(app: &mut App, id: &str) -> Option<bool> {
 impl App {
     fn hippie(&mut self, forward: bool) -> bool {
         let Some(dv) = self.docs.get(self.active) else { return false };
+        // Linked fields would get the word only at one place.
+        if dv.template.is_some() || dv.rename.is_some() {
+            self.set_status("Alt+/ geht nicht während einer Vorlage oder eines Umbenennens");
+            return true;
+        }
         let (path, head, version) = (dv.doc.path.clone(), dv.doc.sels().primary().head, dv.doc.version());
         let going = self.hippie.take().filter(|c| c.path == path && c.version == version && c.caret == head);
         let cycle = match going {
