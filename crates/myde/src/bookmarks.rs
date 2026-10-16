@@ -41,6 +41,18 @@ impl BookmarkState {
     }
 }
 
+impl BookmarkState {
+    /// Files without a tab that were renamed or moved (`map` gives the new path).
+    pub(crate) fn retarget(&mut self, map: &dyn Fn(&Path) -> Option<PathBuf>) {
+        let moved: Vec<PathBuf> = self.closed.keys().filter(|p| map(p).is_some()).cloned().collect();
+        for old in moved {
+            if let (Some(marks), Some(new)) = (self.closed.remove(&old), map(&old)) {
+                self.closed.insert(new, marks);
+            }
+        }
+    }
+}
+
 /// `0`–`9` and `A`–`Z`.
 fn valid(c: char) -> bool {
     c.is_ascii_digit() || c.is_ascii_uppercase()

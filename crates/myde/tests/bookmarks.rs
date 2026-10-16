@@ -152,3 +152,26 @@ fn shift_f11_lists_bookmarks_and_deletes() {
     key(&mut a, KeyCode::Enter, M::NONE);
     assert_eq!(caret_line(&a), 3);
 }
+
+#[test]
+fn bookmarks_follow_a_renamed_file() {
+    let d = tmp("rename");
+    fs::create_dir_all(d.join("p")).unwrap();
+    fs::write(d.join("p/a.c"), TEXT).unwrap();
+    let mut a = app(&d, &["p/a.c"]);
+    to_line(&mut a, 1);
+    assert!(dispatch(&mut a, "ToggleBookmark1"));
+    assert!(dispatch(&mut a, "CloseContent"));
+    key(&mut a, KeyCode::Char('1'), M::ALT);
+    key(&mut a, KeyCode::Down, M::NONE); // from p/ to a.c
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    key(&mut a, KeyCode::Char('b'), M::NONE);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(d.join("p/b.c").is_file());
+    let list = fs::read_dir(d.join("state/bookmarks")).unwrap().next().unwrap().unwrap().path();
+    let saved = fs::read_to_string(list).unwrap();
+    assert!(saved.contains("b.c\t2\t1") && !saved.contains("a.c"), "{saved}");
+    assert!(dispatch(&mut a, "GotoBookmark1"));
+    assert!(a.docs[a.active].doc.path.ends_with("b.c"));
+    assert_eq!(caret_line(&a), 1);
+}
