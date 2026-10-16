@@ -35,6 +35,8 @@ pub struct Deco<'a> {
     pub blame: &'a [String],
     /// Vim Normal/Visual mode: block caret on this char instead of the terminal cursor.
     pub block: Option<usize>,
+    /// Hint texts shown before chars (sorted); their widths are in `ViewState::inlays`.
+    pub inlays: &'a [(usize, String)],
 }
 
 pub fn gutter_width(rope: &Rope) -> u16 {
@@ -181,11 +183,25 @@ pub fn render_editor(
         }
         let spans = &spans.1;
         let mut span_i = 0;
-        // Without wrap `base` is the first column shown, not the column of `from`.
+        // Without wrap `base` is the first column shown, not the column of `from`. `col` counts
+        // the hints shown before chars, `pure` the text's own columns (tab stops).
         let mut col = if view.wrap { base } else { 0 };
+        let mut pure = if view.wrap { visual_col(rope, from, st.tab_width) } else { 0 };
+        let mut hint_i = deco.inlays.partition_point(|h| h.0 < from);
         for (i, c) in rope.slice(from..to).chars().enumerate() {
             let i = i + (from - ls);
-            let w = char_cols(c, col, st.tab_width);
+            while let Some((_, text)) = deco.inlays.get(hint_i).filter(|h| h.0 == ls + i) {
+                let style = Style::default().fg(theme.gutter_fg).bg(theme.dialog_bg);
+                for ch in text.chars() {
+                    if col >= base && col < base + text_w {
+                        buf.set_stringn(x0 + (col - base) as u16, y, ch.to_string(), 1, style);
+                    }
+                    col += 1;
+                }
+                hint_i += 1;
+            }
+            let w = char_cols(c, pure, st.tab_width);
+            pure += w;
             while span_i < spans.len() && spans[span_i].end <= i {
                 span_i += 1;
             }
@@ -249,19 +265,19 @@ pub fn render_editor(
             if *s == primary || !on_row(s.head) {
                 continue;
             }
-            let vc = visual_col(rope, s.head, st.tab_width);
+            let vc = view.display_col(rope, s.head, st.tab_width);
             if vc >= base && vc < base + text_w {
                 buf[(x0 + (vc - base) as u16, y)].set_bg(theme.secondary_caret).set_fg(theme.bg);
             }
         }
         if line == caret_line && on_row(primary.head) {
-            let vc = visual_col(rope, primary.head, st.tab_width);
+            let vc = view.display_col(rope, primary.head, st.tab_width);
             if vc >= base && vc < base + text_w {
                 cursor = Some((x0 + (vc - base) as u16, y));
             }
         }
         if let Some(b) = deco.block.filter(|&b| b >= ls && b <= le && on_row(b)) {
-            let vc = visual_col(rope, b, st.tab_width);
+            let vc = view.display_col(rope, b, st.tab_width);
             if vc >= base && vc < base + text_w {
                 buf[(x0 + (vc - base) as u16, y)].modifier.insert(Modifier::REVERSED);
             }
@@ -515,5 +531,30 @@ mod tests {
         assert_eq!(buf[(3 + 4, 0)].fg, t.sem(Sem::GlobalVar).0);
         assert!(buf[(3 + 4, 0)].modifier.contains(Modifier::ITALIC));
         assert_eq!(buf[(3 + 14, 0)].fg, t.comment, "comments keep their color");
+    }
+
+    #[test]
+    fn inlay_hints_are_drawn_before_their_argument() {
+        let d = doc("f(1, |2);");
+        let mut buf = Buffer::empty(Rect::new(0, 0, 30, 3));
+        let mut view = ViewState { inlays: vec![(2, 3), (5, 3)], ..Default::default() };
+        let mut hl = Highlighter::new(d.lang);
+        let hints = [(2, "a: ".to_string()), (5, "b: ".to_string())];
+        let deco = Deco { inlays: &hints, ..Default::default() };
+        let cur = render_editor(
+            &mut buf,
+            Rect::new(0, 0, 30, 3),
+            &d,
+            &mut view,
+            &mut hl,
+            &deco,
+            &Theme::darcula(),
+            &Settings::default(),
+        );
+        let lines = buffer_lines(&buf);
+        assert_eq!(lines[0].trim_end(), " 1 f(a: 1, b: 2);");
+        assert_eq!(cur, Some((3 + 11, 0)), "the caret stands after the hint");
+        let theme = Theme::darcula();
+        assert_eq!(buf[(3 + 2, 0)].fg, theme.gutter_fg, "hints are dimmed");
     }
 }
