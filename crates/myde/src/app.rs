@@ -145,6 +145,12 @@ pub struct App {
     pub(crate) command_versions: Option<Vec<(PathBuf, u64)>>,
     pub(crate) back: Vec<(PathBuf, usize)>,
     pub(crate) forward: Vec<(PathBuf, usize)>,
+    /// Bookmarks of files without a tab and the project's list file (Spec 12.1).
+    pub(crate) bookmarks: crate::bookmarks::BookmarkState,
+    /// Recent jump and edit places (Spec 12.1).
+    pub(crate) places: crate::places::PlacesState,
+    /// A running Alt+/ cycle.
+    pub(crate) hippie: Option<crate::hippie::Cycle>,
 }
 
 /// Wakes the event loop from a background thread.
@@ -220,6 +226,7 @@ impl App {
         let now = Instant::now();
         let tree_open = opts.files.is_empty() || opts.files.iter().any(|f| f.is_dir());
         let recent_file = opts.state_dir.join("recent").join(format!("{}.txt", hash_path(&root)));
+        let bookmarks_file = opts.state_dir.join("bookmarks").join(format!("{}.txt", hash_path(&root)));
         let mut app = App {
             docs: Vec::new(),
             active: 0,
@@ -283,6 +290,9 @@ impl App {
             symbols: Default::default(),
             recent: crate::goto::load_recent(&recent_file),
             recent_file,
+            bookmarks: crate::bookmarks::BookmarkState::load(bookmarks_file),
+            places: Default::default(),
+            hippie: None,
             last_shift: None,
         };
         // Switched off in the settings: the built-in notes are not shown.
@@ -341,6 +351,7 @@ impl App {
                 }
                 self.docs.push(DocView::new(doc));
                 self.restore_breakpoints(self.docs.len() - 1);
+                self.restore_bookmarks(self.docs.len() - 1);
                 self.lsp.ensure_started(&self.docs);
                 self.activate(self.docs.len() - 1);
             }
@@ -359,6 +370,7 @@ impl App {
             Ok(l) => {
                 self.docs.push(DocView::new(Document::from_loaded(path.to_path_buf(), l)));
                 self.restore_breakpoints(self.docs.len() - 1);
+                self.restore_bookmarks(self.docs.len() - 1);
                 self.lsp.ensure_started(&self.docs);
                 Some(self.docs.len() - 1)
             }
@@ -421,6 +433,7 @@ impl App {
         self.close_armed = None;
         let dv = self.docs.remove(self.active);
         self.remember_breakpoints(&dv);
+        self.remember_bookmarks(&dv);
         self.mru.retain(|p| *p != dv.doc.path);
         if let Some(j) = dv.journal
             && saved
@@ -522,6 +535,7 @@ impl App {
                     self.set_error(n);
                 }
                 self.git_saved();
+                self.save_bookmarks();
                 true
             }
             Err(e) => {
@@ -557,6 +571,8 @@ impl App {
         }
         let mut errors = Vec::new();
         let mut renamed = Vec::new();
+        let mut edited = Vec::new();
+        let active = self.active;
         for (i, dv) in self.docs.iter_mut().enumerate() {
             let log = dv.doc.drain_log();
             // An in-place rename follows its session; once that ended (another tab, the caret left
@@ -584,6 +600,7 @@ impl App {
                 continue;
             }
             self.vim.map_marks(&dv.doc.path, &log);
+            edited.push((dv.doc.path.clone(), log.clone(), i == active));
             let min_from = log.iter().flatten().map(|c| c.from).min().unwrap_or(0);
             let rope = dv.doc.rope();
             dv.hl.invalidate_from(rope.char_to_line(min_from.min(rope.len_chars())));
@@ -623,6 +640,9 @@ impl App {
         }
         if let Some(e) = errors.pop() {
             self.set_error(format!("Journal: {e}"));
+        }
+        for (path, log, active) in edited {
+            self.places_after_edit(&path, &log, active);
         }
         if !renamed.is_empty() {
             for i in renamed {

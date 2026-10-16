@@ -205,6 +205,36 @@ pub const IMPLEMENTED: &[&str] = &[
     "VcsShowPrevChangeMarker",
     "Vcs.QuickListPopupAction",
     "VimPluginToggle",
+    "ToggleBookmark",
+    "ToggleBookmarkWithMnemonic",
+    "ShowBookmarks",
+    "ToggleBookmark0",
+    "ToggleBookmark1",
+    "ToggleBookmark2",
+    "ToggleBookmark3",
+    "ToggleBookmark4",
+    "ToggleBookmark5",
+    "ToggleBookmark6",
+    "ToggleBookmark7",
+    "ToggleBookmark8",
+    "ToggleBookmark9",
+    "GotoBookmark0",
+    "GotoBookmark1",
+    "GotoBookmark2",
+    "GotoBookmark3",
+    "GotoBookmark4",
+    "GotoBookmark5",
+    "GotoBookmark6",
+    "GotoBookmark7",
+    "GotoBookmark8",
+    "GotoBookmark9",
+    "RecentLocations",
+    "JumpToLastChange",
+    "SwitchHeaderSource",
+    "EditorCompleteStatement",
+    "HippieCompletion",
+    "HippieBackwardCompletion",
+    "PasteMultiple",
 ];
 
 pub fn type_char(app: &mut App, c: char) {
@@ -420,6 +450,7 @@ fn cut(app: &mut App) -> bool {
 
 fn paste(app: &mut App) -> bool {
     let (text, whole) = app.clipboard.get();
+    app.clipboard.remember(&text, whole);
     edit_op(app, |d, _| Some(edit::paste(d, &text, whole)))
 }
 
@@ -437,6 +468,10 @@ pub fn is_mutating(id: &str) -> bool {
             | "EditorDeleteToWordEnd"
             | "EditorEnter"
             | "EditorStartNewLine"
+            | "EditorCompleteStatement"
+            | "HippieCompletion"
+            | "HippieBackwardCompletion"
+            | "PasteMultiple"
             | "EditorStartNewLineBefore"
             | "EditorSplitLine"
             | "EditorTab"
@@ -517,6 +552,12 @@ pub fn dispatch(app: &mut App, id: &str) -> bool {
     if let Some(done) = app.reading_dispatch(id) {
         return done;
     }
+    if let Some(done) = crate::bookmarks::dispatch(app, id)
+        .or_else(|| crate::places::dispatch(app, id))
+        .or_else(|| crate::hippie::dispatch(app, id))
+    {
+        return done;
+    }
     let (base, extend) = match id.strip_suffix("WithSelection") {
         Some(b) => (b, true),
         None => (id, false),
@@ -572,6 +613,7 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         "EditorDeleteToWordEnd" => edit_op(app, |d, _| Some(edit::delete_word_right(d))),
         "EditorEnter" => edit_op(app, |d, st| Some(edit::enter(d, st))),
         "EditorStartNewLine" => edit_op(app, |d, st| Some(edit::start_new_line(d, st))),
+        "EditorCompleteStatement" => edit_op(app, |d, st| Some(myde_core::statement::complete_statement(d, st))),
         "EditorStartNewLineBefore" => edit_op(app, |d, _| Some(edit::start_new_line_before(d))),
         "EditorSplitLine" => edit_op(app, |d, st| Some(edit::split_line(d, st))),
         "EditorTab" => edit_op(app, |d, st| Some(edit::tab(d, st))),

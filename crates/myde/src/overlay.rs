@@ -53,6 +53,8 @@ pub enum Overlay {
     History(HistoryState),
     ExternalChange(usize),
     Message(String),
+    /// Ctrl+F11: waits for the bookmark's mnemonic.
+    Mnemonic,
     Doc(DocState),
     Pick(PickState),
     #[cfg(feature = "lsp")]
@@ -86,6 +88,8 @@ pub enum PickKind {
     /// The Git menu (Alt+`): action IDs.
     #[cfg(feature = "git")]
     Vcs(Vec<&'static str>),
+    /// The clipboard history (Ctrl+Shift+V); rows match `Clipboard::history`.
+    Paste,
 }
 
 pub struct PickState {

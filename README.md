@@ -63,13 +63,15 @@ und einzelne Shift-Tasten gar nicht. myDE merkt das beim Start und nimmt dann zu
 | Alt+Shift+W | Ctrl+Shift+W | Auswahl verkleinern |
 | Alt+Shift+C | Ctrl+Shift+C | Pfad kopieren |
 | Alt+Shift+K | Ctrl+Shift+K | Push (Git, Alltags-Ausgabe) |
+| Alt+Shift+E | Ctrl+Shift+E | Zuletzt besuchte Orte |
 
 `Ctrl+/` (Kommentar) und Backspace gehen auch dort. Einfügen im Terminal/Run-Fenster: `Shift+Einfg`.
 Vorsicht: `Ctrl+Shift+Z` kommt dort als `Ctrl+Z` an (Rückgängig) – für Redo `Alt+Shift+Z`.
 In xterm muss Alt ein Esc senden (`xterm -xrm 'XTerm*metaSendsEscape: true'`); in tmux `set -g escape-time 10`,
 sonst wird Esc + Großbuchstabe zu Alt+Shift. `Ctrl+Backspace` löscht dort nur ein Zeichen.
-Ohne Ersatz bleiben u. a. `Shift+Enter`, `Ctrl+Enter`, `Ctrl+Tab`, `Shift+Esc`, `Ctrl+Shift+J` und
-`Ctrl+Shift+Space` – über `Alt+Shift+A` (Aktion suchen) gehen sie trotzdem; Tabs wechseln mit `Ctrl+E`.
+Ohne Ersatz bleiben u. a. `Shift+Enter`, `Ctrl+Enter`, `Ctrl+Tab`, `Shift+Esc`, `Ctrl+Shift+J`,
+`Ctrl+Shift+Space`, `Ctrl+Shift+Enter`, `Ctrl+Shift+Backspace`, `Ctrl+0…9` und `Ctrl+Shift+0…9` – über
+`Alt+Shift+A` (Aktion suchen) gehen sie trotzdem; Tabs wechseln mit `Ctrl+E`, Lesezeichen über `Shift+F11`.
 
 ## Notizen
 
@@ -143,6 +145,19 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
 | Ctrl+W | Auswahl erweitern |
 | Ctrl+G | Gehe zu Zeile |
 | Alt+Z | Zeilenumbruch (Soft-Wrap) im aktiven Tab an/aus |
+| Ctrl+Shift+Enter | Anweisung vervollständigen (`)`, `;`, `{ }`, Python `:`) |
+| Alt+/ (Alt+Shift+/) | Wort aus dem Text vervollständigen, nochmals: nächster (voriger) Vorschlag |
+| Ctrl+Shift+V | Aus dem Zwischenablage-Verlauf einfügen (letzte 20) |
+| F11 / Ctrl+F11 | Lesezeichen setzen / mit Kennung `0`–`9`, `A`–`Z` |
+| Ctrl+Shift+0…9 / Ctrl+0…9 | Lesezeichen mit Ziffer setzen / dorthin springen |
+| Shift+F11 | alle Lesezeichen (Entf entfernt) |
+| Ctrl+Shift+E | zuletzt besuchte Orte (nochmals: nur Änderungen) |
+| Ctrl+Shift+Backspace | zur letzten Änderung (wiederholt: weiter zurück) |
+| Ctrl+Alt+← / → | zurück / vor |
+| F10 | Header ↔ Quelldatei (`x.h` ↔ `x.c`) |
+
+GNOME Terminal belegt `F10` (Menü) und `F11` (Vollbild) selbst: in dessen Einstellungen abschalten
+oder `myde-kitty`/`myde-gui` nutzen; Lesezeichen gehen sonst über `Shift+F11`, beides über `Ctrl+Shift+A`.
 
 ## Debugger (C und C++)
 
