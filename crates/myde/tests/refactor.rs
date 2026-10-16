@@ -1079,7 +1079,7 @@ fn real_clangd_changes_a_signature_across_files() {
 const HINT_C: &str = "int sum(int n);\nint x(void) {\n    return sum(10);\n}\n";
 
 fn hint_script() -> Value {
-    json!({"textDocument/inlayHint": [
+    json!({"capabilities": {"positionEncoding": "utf-32", "inlayHintProvider": true}, "textDocument/inlayHint": [
         {"position": {"line": 2, "character": 15}, "label": "n:", "kind": 2, "paddingRight": true},
         {"position": {"line": 0, "character": 4}, "label": ": int", "kind": 1}]})
 }
@@ -1190,5 +1190,96 @@ fn real_clangd_signature_handles_recursion_and_nested_calls() {
         "int sum(int b, int x) {\n    if (x <= 0) return b;\n    return sum(b + 2, x - 1);\n}\nint main(void) {\n    return sum(3, sum(2, 1));\n}\n",
         "{}",
         status(&a)
+    );
+}
+
+const HINT2_C: &str =
+    "int sum(int n, int m);\nint x(void) {\n    int something_long = 1;\n    return sum(10, 20);\n}\n";
+
+fn hint2_app(name: &str, cfg: &str) -> (PathBuf, App) {
+    let script = json!({"capabilities": {"positionEncoding": "utf-32", "inlayHintProvider": true},
+        "textDocument/inlayHint": [
+            {"position": {"line": 3, "character": 15}, "label": "n:", "kind": 2, "paddingRight": true},
+            {"position": {"line": 3, "character": 19}, "label": "m:", "kind": 2, "paddingRight": true}]});
+    let (_, rec, mut a) = lsp_app_cfg(name, HINT2_C, script, &format!("[editor]\nhighlight_usages = false\n{cfg}"));
+    assert!(pump(&mut a, |a| a.docs[0].inlays.len() == 2));
+    editor_rows(&mut a);
+    (rec, a)
+}
+
+#[test]
+fn review_deleting_text_drops_its_hints() {
+    let (_, mut a) = hint2_app("hints-del", "");
+    select(&mut a, 3, 15, 19);
+    key(&mut a, KeyCode::Backspace, M::NONE);
+    let rows = editor_rows(&mut a);
+    assert!(rows.iter().any(|r| r.ends_with("return sum(m: 20);")), "{rows:?}");
+}
+
+#[test]
+fn review_up_keeps_the_screen_column_with_hints_also_before_a_render() {
+    let (_, mut a) = hint2_app("hints-up", "");
+    caret(&mut a, 3, 21);
+    key(&mut a, KeyCode::Up, M::NONE);
+    let d = &a.docs[0].doc;
+    assert_eq!(d.sels().primary().head, d.rope().line_to_char(2) + 27, "21 + 6 hint columns");
+    // An edit before the hints, then Up without drawing in between.
+    caret(&mut a, 3, 4);
+    typ(&mut a, "  ");
+    caret(&mut a, 3, 23);
+    key(&mut a, KeyCode::Up, M::NONE);
+    let d = &a.docs[0].doc;
+    assert_eq!(d.sels().primary().head, d.rope().line_to_char(2) + 27, "the hints moved with the edit");
+}
+
+#[test]
+fn review_a_failing_server_is_not_asked_again_and_again() {
+    let script = json!({"capabilities": {"positionEncoding": "utf-32", "inlayHintProvider": true},
+                        "textDocument/inlayHint": {"__error": "boom"}});
+    let (_, rec, mut a) = lsp_app_cfg("hints-err", HINT_C, script, "[editor]\nhighlight_usages = false\n");
+    for _ in 0..60 {
+        a.poll_lsp();
+        a.tick(std::time::Instant::now());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(recorded(&rec).matches("textDocument/inlayHint").count(), 1);
+    let (_, rec2, mut b) = lsp_app_cfg("hints-nocap", HINT_C, json!({}), "[editor]\nhighlight_usages = false\n");
+    settle(&mut b);
+    b.tick(std::time::Instant::now());
+    settle(&mut b);
+    assert!(!recorded(&rec2).contains("inlayHint"), "the server does not offer hints");
+}
+
+#[test]
+fn review_fold_placeholder_after_hints_opens_on_click() {
+    let src =
+        "int sum(int n, int m);\nint x(void) {\n    if (sum(1, 2)) {\n        return 1;\n    }\n    return 0;\n}\n";
+    let script = json!({"capabilities": {"positionEncoding": "utf-32", "inlayHintProvider": true},
+        "textDocument/inlayHint": [
+            {"position": {"line": 2, "character": 12}, "label": "n:", "kind": 2, "paddingRight": true},
+            {"position": {"line": 2, "character": 15}, "label": "m:", "kind": 2, "paddingRight": true}]});
+    let (_, _, mut a) = lsp_app_cfg("hints-fold", src, script, "[editor]\nhighlight_usages = false\n");
+    assert!(pump(&mut a, |a| a.docs[0].inlays.len() == 2));
+    caret(&mut a, 3, 8);
+    key(&mut a, KeyCode::Char('-'), M::CONTROL);
+    let rows = editor_rows(&mut a);
+    let row = rows.iter().position(|r| r.contains("if (sum(n: 1, m: 2)) { …}")).expect("folded with hints");
+    // Gutter 3 columns, header 20 text + 6 hint columns, placeholder one column after.
+    for kind in [
+        ratatui::crossterm::event::MouseEventKind::Down(ratatui::crossterm::event::MouseButton::Left),
+        ratatui::crossterm::event::MouseEventKind::Up(ratatui::crossterm::event::MouseButton::Left),
+    ] {
+        a.handle_event(Event::Mouse(ratatui::crossterm::event::MouseEvent {
+            kind,
+            column: 3 + 27,
+            row: row as u16,
+            modifiers: M::NONE,
+        }));
+        a.after_event();
+    }
+    assert!(
+        editor_rows(&mut a).iter().any(|r| r.trim_start().starts_with("4") && r.contains("return 1;")),
+        "{:?}",
+        editor_rows(&mut a)
     );
 }

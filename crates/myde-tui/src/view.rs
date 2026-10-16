@@ -230,6 +230,17 @@ impl ViewState {
         (line_start(rope, line) + off, col)
     }
 
+    /// Screen rows or columns differ from lines and text columns (wrap, folds or hints): moving
+    /// by rows must go through this mapping.
+    pub fn rows_differ(&self) -> bool {
+        self.wrap || !self.hidden.is_empty() || !self.inlays.is_empty()
+    }
+
+    /// Number of screen rows of `line` (hints and wrap counted).
+    pub fn line_rows(&self, rope: &Rope, line: usize, tab: usize) -> usize {
+        self.fresh(tab).row_count(rope, line)
+    }
+
     /// Column of `pos` on screen: its visual column plus the hints before it on its line (a
     /// hint at `pos` itself too: the caret stands after it).
     pub fn display_col(&self, rope: &Rope, pos: usize, tab: usize) -> usize {

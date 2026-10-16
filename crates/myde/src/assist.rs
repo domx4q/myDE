@@ -163,9 +163,11 @@ impl App {
                     Pending::SafeDelete(sd) => self.on_safe_delete(Err(e), *sd),
                     Pending::ExtractFn(st) => self.on_extract_fn(Err(e), *st),
                     Pending::ChangeSig(f) => self.on_signature_flow(Err(e), *f),
-                    Pending::Inlays { doc, .. } => {
+                    // Not again for this version: a failing server would be asked on every tick.
+                    Pending::Inlays { doc, version } => {
                         if let Some(dv) = self.docs.iter_mut().find(|d| d.doc.path == doc) {
                             dv.inlay_asked = None;
+                            dv.inlay_version = Some(version);
                         }
                     }
                     Pending::PrepareCalls { .. } => self.set_error(format!("Aufrufhierarchie nicht möglich: {e}")),
