@@ -9,6 +9,7 @@ pub mod diff;
 pub mod document;
 pub mod edit;
 pub mod expand;
+pub mod extract;
 pub mod fileio;
 pub mod fileops;
 pub mod folds;

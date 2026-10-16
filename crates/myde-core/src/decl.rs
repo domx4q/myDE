@@ -38,7 +38,7 @@ fn preprocessor_lines(rope: &Rope) -> Vec<bool> {
 
 /// `; , ( ) [ ] { }` and a lone `=` outside comments, strings and preprocessor lines, by
 /// position; the lexer state at the start of every line; the preprocessor lines.
-fn structure(rope: &Rope, lang: Lang) -> (Vec<(usize, char)>, Vec<LexState>, Vec<bool>) {
+pub(crate) fn structure(rope: &Rope, lang: Lang) -> (Vec<(usize, char)>, Vec<LexState>, Vec<bool>) {
     let pp = preprocessor_lines(rope);
     let mut out = Vec::new();
     let mut states = Vec::with_capacity(rope.len_lines());
