@@ -16,6 +16,7 @@ fn tmp(name: &str) -> std::path::PathBuf {
 fn version_help_and_unknown_option() {
     let out = Command::new(EXE).arg("--version").output().unwrap();
     assert!(String::from_utf8_lossy(&out.stdout).starts_with("myde "));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("GPL-3.0-or-later"), "license notice");
     let out = Command::new(EXE).arg("--help").output().unwrap();
     assert!(String::from_utf8_lossy(&out.stdout).contains("--recover"));
     assert!(String::from_utf8_lossy(&out.stdout).contains("--check"));

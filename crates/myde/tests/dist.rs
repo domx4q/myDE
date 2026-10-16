@@ -207,6 +207,8 @@ fn release_packs_everything_with_execute_bits() {
         "myde/notes/",
         "myde/THIRD-PARTY-LICENSES.txt",
         "myde/PRUEFSUMME.txt",
+        "myde/LICENSE",
+        "myde/myde-quellcode.tar.gz",
     ] {
         assert!(list.lines().any(|l| l.ends_with(f)), "{f} fehlt:\n{list}");
     }
@@ -218,6 +220,11 @@ fn release_packs_everything_with_execute_bits() {
     let sum = fs::read_to_string(out_dir.join("myde/PRUEFSUMME.txt")).unwrap();
     let want = Command::new("sha256sum").arg("myde").current_dir(out_dir.join("myde")).output().unwrap();
     assert!(sum.contains(String::from_utf8_lossy(&want.stdout).trim()), "{sum}");
+    let src = Command::new("tar").arg("-tzf").arg(out_dir.join("myde/myde-quellcode.tar.gz")).output().unwrap();
+    let src = String::from_utf8_lossy(&src.stdout);
+    for f in ["myde-quellcode/Cargo.lock", "myde-quellcode/LICENSE", "myde-quellcode/scripts/repro.sh"] {
+        assert!(src.lines().any(|l| l == f), "{f} fehlt im Quellcode-Archiv");
+    }
     let lic = fs::read_to_string(out_dir.join("myde/THIRD-PARTY-LICENSES.txt")).unwrap();
     for part in ["ratatui ", "Rust standard library", "musl libc", "IntelliJ IDEA Community", "Apache License"] {
         assert!(lic.contains(part), "{part} fehlt in den Lizenzen");
