@@ -90,6 +90,8 @@ pub enum PickKind {
     Vcs(Vec<&'static str>),
     /// The clipboard history (Ctrl+Shift+V); rows match `Clipboard::history`.
     Paste,
+    /// A menu of action IDs (Refactor menu).
+    Menu(Vec<&'static str>),
     /// Call hierarchy (Ctrl+Alt+H): the file it was asked in (its server) and the tree.
     #[cfg(feature = "lsp")]
     Calls(PathBuf, Box<crate::calls::CallTree>),
