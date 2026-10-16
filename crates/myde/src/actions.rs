@@ -154,6 +154,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "ShowUsages",
     "RenameElement",
     "ShowIntentionActions",
+    "IntroduceVariable",
     "ActivateProblemsViewToolWindow",
     "HideActiveWindow",
     "GotoFile",
@@ -791,6 +792,11 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         #[cfg(feature = "lsp")]
         "ShowIntentionActions" => {
             app.show_intentions();
+            true
+        }
+        #[cfg(feature = "lsp")]
+        "IntroduceVariable" => {
+            app.introduce_variable();
             true
         }
         "ActivateProblemsViewToolWindow" => {

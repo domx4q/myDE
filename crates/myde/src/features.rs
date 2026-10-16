@@ -152,6 +152,7 @@ impl Feature {
                 "ShowUsages",
                 "RenameElement",
                 "ShowIntentionActions",
+                "IntroduceVariable",
                 "ActivateProblemsViewToolWindow",
                 "GotoNextError",
                 "GotoPreviousError",

@@ -143,6 +143,9 @@ pub struct App {
     /// Document versions when a server command (code action) was sent; its edits must match them.
     #[cfg(feature = "lsp")]
     pub(crate) command_versions: Option<Vec<(PathBuf, u64)>>,
+    /// Introduce Variable: the server's edit is pending; once applied, rename the new name.
+    #[cfg(feature = "lsp")]
+    pub(crate) rename_after_edit: bool,
     pub(crate) back: Vec<(PathBuf, usize)>,
     pub(crate) forward: Vec<(PathBuf, usize)>,
     /// Bookmarks of files without a tab and the project's list file (Spec 12.1).
@@ -277,6 +280,8 @@ impl App {
             trash: myde_core::fileops::Trash::new(opts.state_dir.join("trash"), myde_core::fileops::TRASH_MAX),
             #[cfg(feature = "lsp")]
             command_versions: None,
+            #[cfg(feature = "lsp")]
+            rename_after_edit: false,
             back: Vec::new(),
             forward: Vec::new(),
             quit: false,
