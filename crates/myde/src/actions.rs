@@ -231,6 +231,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "RecentLocations",
     "JumpToLastChange",
     "SwitchHeaderSource",
+    "EditorCompleteStatement",
 ];
 
 pub fn type_char(app: &mut App, c: char) {
@@ -463,6 +464,7 @@ pub fn is_mutating(id: &str) -> bool {
             | "EditorDeleteToWordEnd"
             | "EditorEnter"
             | "EditorStartNewLine"
+            | "EditorCompleteStatement"
             | "EditorStartNewLineBefore"
             | "EditorSplitLine"
             | "EditorTab"
@@ -601,6 +603,7 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         "EditorDeleteToWordEnd" => edit_op(app, |d, _| Some(edit::delete_word_right(d))),
         "EditorEnter" => edit_op(app, |d, st| Some(edit::enter(d, st))),
         "EditorStartNewLine" => edit_op(app, |d, st| Some(edit::start_new_line(d, st))),
+        "EditorCompleteStatement" => edit_op(app, |d, st| Some(myde_core::statement::complete_statement(d, st))),
         "EditorStartNewLineBefore" => edit_op(app, |d, _| Some(edit::start_new_line_before(d))),
         "EditorSplitLine" => edit_op(app, |d, st| Some(edit::split_line(d, st))),
         "EditorTab" => edit_op(app, |d, st| Some(edit::tab(d, st))),

@@ -165,3 +165,18 @@ fn switch_header_source_by_name() {
     assert_eq!(file_name(&a), "lonely.c");
     assert_eq!(a.status(), Some("Kein Gegenstück zu lonely.c gefunden"));
 }
+
+#[test]
+fn ctrl_shift_enter_completes_the_statement_in_one_undo_step() {
+    let d = tmp("statement");
+    fs::write(d.join("main.c"), "int main(void) {\n    if (x > 0\n}\n").unwrap();
+    let mut a = app(&d, &["main.c"]);
+    to_line(&mut a, 1);
+    key(&mut a, KeyCode::Enter, M::CONTROL | M::SHIFT);
+    assert_eq!(a.docs[a.active].doc.rope().to_string(), "int main(void) {\n    if (x > 0) {\n        \n    }\n}\n");
+    assert_eq!(caret_line(&a), 2);
+    typ(&mut a, "y");
+    key(&mut a, KeyCode::Char('z'), M::CONTROL);
+    key(&mut a, KeyCode::Char('z'), M::CONTROL);
+    assert_eq!(a.docs[a.active].doc.rope().to_string(), "int main(void) {\n    if (x > 0\n}\n");
+}
