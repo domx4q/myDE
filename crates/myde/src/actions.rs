@@ -157,6 +157,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "IntroduceVariable",
     "CallHierarchy",
     "ExpressionTypeInfo",
+    "OptimizeImports",
     "ActivateProblemsViewToolWindow",
     "HideActiveWindow",
     "GotoFile",
@@ -809,6 +810,11 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         #[cfg(feature = "lsp")]
         "ExpressionTypeInfo" => {
             app.expression_type();
+            true
+        }
+        #[cfg(feature = "lsp")]
+        "OptimizeImports" => {
+            app.optimize_imports();
             true
         }
         "ActivateProblemsViewToolWindow" => {
