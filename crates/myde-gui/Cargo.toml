@@ -2,6 +2,7 @@
 name = "myde-gui"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 # The window front end (Spec 11.3): the same App drawn as a cell grid. glibc only; the exam
 # program `myde` does not depend on it.

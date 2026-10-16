@@ -1,0 +1,2587 @@
+{
+  "Cargo.lock": [
+    {
+      "component": "github.com/SWE-bench/swe-bench-multilingual-tasks",
+      "file": "tasks/tokio-rs__axum-2096/Dockerfile",
+      "file_hash": "7d08b08d40a85e3403f7b9b13e759a2a",
+      "file_url": " ",
+      "hits": 128,
+      "id": "snippet",
+      "latest": "v0.0.0-20260817004445-6e08cbcd763c",
+      "licenses": [],
+      "lines": "6-113,266-401,549-681,786-821,1058-1078,1289-1322,1684-1709,2110-2316",
+      "matched": "19%",
+      "oss_lines": "41-148,634-769,963-1095,1816-1851,2408-2428,2641-2674,2785-2810,3210-3416",
+      "purl": [
+        "pkg:golang/github.com/swe-bench/swe-bench-multilingual-tasks"
+      ],
+      "release_date": "2026-08-17",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      },
+      "source_hash": "f860931c227fbd650da70227dfd8440b",
+      "status": "pending",
+      "url": "https://proxy.golang.org/github.com/swe-bench/swe-bench-multilingual-tasks/@v/v0.0.0-20260817004445-6e08cbcd763c.zip",
+      "url_hash": "fb05fcbfc247d6589f1ebcff1a29b7e7",
+      "vendor": "golang",
+      "version": "v0.0.0-20260817004445-6e08cbcd763c"
+    }
+  ],
+  "Cargo.toml": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "README.md": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-core/Cargo.toml": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-core/src/brackets.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-core/src/build.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-core/src/carets.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-core/src/crc32.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-core/src/diff.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-core/src/document.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-core/src/edit.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-core/src/expand.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-core/src/fileio.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-core/src/fileops.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-core/src/fuzzy.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-core/src/git.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-core/src/history.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-core/src/journal.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-core/src/lang.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-core/src/lexer.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-core/src/lib.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-core/src/lines.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-core/src/local_history.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-core/src/locations.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-core/src/markdown.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-core/src/movement.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-core/src/notes.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-core/src/notes_pack.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-core/src/paths.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-core/src/pathsearch.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-core/src/project.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-core/src/search.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-core/src/selection.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-core/src/symbols.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-core/src/template.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-core/src/testutil.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-core/src/text.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-core/src/textpos.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-core/src/transaction.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-core/src/tree.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-core/src/vim.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-gui/Cargo.toml": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-gui/src/deco.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-gui/src/grid.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-gui/src/keys.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-gui/src/lines.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-gui/src/main.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-gui/src/paint.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-gui/tests/cli.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-keymap/Cargo.toml": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-keymap/keymaps/myde.xml": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-keymap/src/keystroke.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-keymap/src/lib.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-keymap/src/xml.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-lsp/Cargo.toml": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-lsp/src/client.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-lsp/src/dap.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-lsp/src/lib.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-lsp/src/protocol.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-lsp/src/rpc.rs": [
+    {
+      "component": "kakehashi",
+      "file": "src/lsp/wire_repair.rs",
+      "file_hash": "24065156f9c0194d8cf91319469575ce",
+      "file_url": " ",
+      "hits": 4,
+      "id": "snippet",
+      "latest": "v1.0.0",
+      "licenses": [
+        {
+          "checklist_url": "https://www.osadl.org/fileadmin/checklists/unreflicenses/MIT.txt",
+          "copyleft": "no",
+          "name": "MIT",
+          "osadl_updated": "2026-02-12T16:31:00+0000",
+          "patent_hints": "no",
+          "source": "component_declared",
+          "url": "https://spdx.org/licenses/MIT.html"
+        }
+      ],
+      "lines": "12-17",
+      "matched": "5%",
+      "oss_lines": "2231-2236",
+      "purl": [
+        "pkg:github/atusy/kakehashi"
+      ],
+      "release_date": "2026-08-10",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      },
+      "source_hash": "e5f5532860f0d17e7167cc8e74e91062",
+      "status": "pending",
+      "url": "https://github.com/atusy/kakehashi",
+      "url_hash": "fd89170847269c6233424641dda95e83",
+      "vendor": "atusy",
+      "version": "v0.10.0"
+    }
+  ],
+  "crates/myde-lsp/tests/clangd.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-term/Cargo.toml": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-term/src/console.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-term/src/lib.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-term/src/proc.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-tui/Cargo.toml": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-tui/src/chrome.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-tui/src/console.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-tui/src/debugwin.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-tui/src/editor.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-tui/src/field.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-tui/src/findpath.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-tui/src/goto.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-tui/src/graphics.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-tui/src/input.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-tui/src/lib.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-tui/src/overlays.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-tui/src/popups.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-tui/src/reading.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-tui/src/shapes.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-tui/src/termkeys.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-tui/src/theme.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-tui/src/toolwin.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-tui/src/tree.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-tui/src/vcs.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde-tui/src/view.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/Cargo.toml": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/build.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/actions.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/app.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/assist.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/assist_off.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/bottom.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/check.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/clipboard.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/completion.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/config.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/debug.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/debug_off.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/dialogs.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/docview.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/events.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/features.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/fields.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/fileops.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/findpath.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/format.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/git.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/git_off.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/goto.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/legacy.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/lib.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/lsp.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/lsp_off.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/main.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/media.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/nav.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/notes.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/notes_off.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/overlay.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/problems.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/quickdoc.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/reading.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/reading_off.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/refactor.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/refactor_off.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/render.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/run.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/run_off.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/runtime.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/semantic.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/semantic_off.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/side.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/symindex.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/templates.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/templates_off.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/terminal.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/terminal_off.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/tree.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/vim.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/src/vim_off.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/templates.toml": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/tests/app.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/tests/cli.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/tests/debugger.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/tests/dist.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/tests/features.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/tests/git.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/tests/languages.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/tests/legacy.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/tests/media.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/tests/notes.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/tests/side.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/tests/vim.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "crates/myde/tests/wrap.rs": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "dist/config.toml": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "dist/install.sh": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "dist/kitty/myde.conf": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "dist/licenses/intellij-keymaps.txt": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "dist/licenses/musl.txt": [
+    {
+      "component": "musl",
+      "file": "COPYRIGHT",
+      "file_hash": "f95ee848a08ad253c04723da00cedb01",
+      "file_url": " ",
+      "hits": 84,
+      "id": "snippet",
+      "latest": "1.2.0",
+      "licenses": [
+        {
+          "checklist_url": "https://www.osadl.org/fileadmin/checklists/unreflicenses/MIT.txt",
+          "copyleft": "no",
+          "name": "MIT",
+          "osadl_updated": "2026-02-12T16:31:00+0000",
+          "patent_hints": "no",
+          "source": "file_header",
+          "url": "https://spdx.org/licenses/MIT.html"
+        }
+      ],
+      "lines": "4-195",
+      "matched": "97%",
+      "oss_lines": "6-197",
+      "purl": [
+        "pkg:github/bminor/musl"
+      ],
+      "release_date": "2020-02-21",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      },
+      "source_hash": "b861935510789a0fb17f09ab6f1712ab",
+      "status": "pending",
+      "url": "https://github.com/bminor/musl",
+      "url_hash": "97866822052265cc2f0737a650e2a2d0",
+      "vendor": "bminor",
+      "version": "1.2.0"
+    }
+  ],
+  "dist/licenses/rust-std.txt": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "dist/myde-kitty": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "docs/features.md": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "docs/reference/jetbrains-keymaps/$default.xml": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "docs/reference/jetbrains-keymaps/Default for XWin.xml": [
+    {
+      "component": "intellij-community",
+      "file": "platform/platform-resources/src/keymaps/Default for XWin.xml",
+      "file_hash": "81db6603577054206855f0bf540b23b0",
+      "file_url": " ",
+      "id": "file",
+      "latest": "pycharm/2026.2-eap-4",
+      "licenses": [
+        {
+          "checklist_url": "https://www.osadl.org/fileadmin/checklists/unreflicenses/Apache-2.0.txt",
+          "copyleft": "no",
+          "name": "Apache-2.0",
+          "osadl_updated": "2026-02-12T16:31:00+0000",
+          "patent_hints": "yes",
+          "source": "component_declared",
+          "url": "https://spdx.org/licenses/Apache-2.0.html"
+        }
+      ],
+      "lines": "all",
+      "matched": "100%",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/jetbrains/intellij-community",
+        "pkg:maven/com.jetbrains.intellij.platform/icons-api-rendering",
+        "pkg:pypi/pydevd-pycharm",
+        "pkg:npm/ij-rpc-client"
+      ],
+      "release_date": "2024-05-14",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      },
+      "source_hash": "81db6603577054206855f0bf540b23b0",
+      "status": "pending",
+      "url": "https://github.com/jetbrains/intellij-community",
+      "url_hash": "2a58ac1f49768edc40132a7acfdb329b",
+      "vendor": "JetBrains",
+      "version": "idea/242.10180.25"
+    }
+  ],
+  "docs/reference/jetbrains-keymaps/README.md": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "docs/reference/jetbrains-keymaps/user-windows-copy.xml": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "docs/superpowers/handoff/2026-10-15-abend.md": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "docs/superpowers/handoff/2026-10-15-debugger.md": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "docs/superpowers/handoff/2026-10-15-git.md": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "docs/superpowers/handoff/2026-10-15-gui-aussehen.md": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "docs/superpowers/handoff/2026-10-15-gui.md": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "docs/superpowers/handoff/2026-10-15-nacht.md": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "docs/superpowers/handoff/2026-10-15-sprachen.md": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "docs/superpowers/handoff/2026-10-15-stabil.md": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "docs/superpowers/handoff/2026-10-15-unteres-fenster.md": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "docs/superpowers/handoff/2026-10-15-vim.md": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "docs/superpowers/handoff/2026-10-15.md": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "docs/superpowers/plans/2026-10-14-m1-editor-core.md": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "docs/superpowers/plans/2026-10-14-m2a-clangd.md": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "docs/superpowers/plans/2026-10-14-m2b1-live-templates.md": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "docs/superpowers/plans/2026-10-14-m2b2-clangd-refactoring.md": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "docs/superpowers/plans/2026-10-14-m3a-search.md": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "docs/superpowers/plans/2026-10-14-m3b-tree.md": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "docs/superpowers/plans/2026-10-14-m4-run.md": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "docs/superpowers/plans/2026-10-14-m5a-release.md": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "docs/superpowers/plans/2026-10-15-m5c-notes.md": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "docs/superpowers/plans/2026-10-15-m5d-media.md": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "docs/superpowers/plans/2026-10-15-m5e-layout.md": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "docs/superpowers/plans/2026-10-15-m6a-feature-switches.md": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "docs/superpowers/plans/2026-10-15-m6b1-languages.md": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "docs/superpowers/plans/2026-10-15-m6b2-language-servers.md": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "docs/superpowers/plans/2026-10-15-m6c-gui.md": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "docs/superpowers/plans/2026-10-15-m6c2-gui-look.md": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "docs/superpowers/plans/2026-10-15-m6d-debugger.md": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "docs/superpowers/specs/2026-10-14-myde-design.md": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "install.sh": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "rustfmt.toml": [
+    {
+      "component": "odonata",
+      "file": "rustfmt.toml",
+      "file_hash": "0ce37bf64acacd804c41b2ba1166586f",
+      "file_url": " ",
+      "id": "file",
+      "latest": "Prior-to-Move-enum-refactor",
+      "licenses": [
+        {
+          "name": "AGPL-3.0",
+          "source": "component_declared",
+          "url": "https://spdx.org/licenses/AGPL-3.0.html"
+        }
+      ],
+      "lines": "all",
+      "matched": "100%",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/akanalytics/odonata"
+      ],
+      "release_date": "2021-03-03",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      },
+      "source_hash": "0ce37bf64acacd804c41b2ba1166586f",
+      "status": "pending",
+      "url": "https://github.com/akanalytics/odonata",
+      "url_hash": "84a2ef50eefb6e0dd9c5a4fd2b098b01",
+      "vendor": "akanalytics",
+      "version": "Prior-to-Move-enum-refactor"
+    }
+  ],
+  "scripts/check.sh": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "scripts/feature-sizes.sh": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "scripts/rehearsal.sh": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "scripts/release.sh": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "scripts/repro.sh": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ],
+  "scripts/third-party.py": [
+    {
+      "id": "none",
+      "server": {
+        "kb_version": {
+          "daily": "26.10.15",
+          "monthly": "26.09"
+        },
+        "version": "5.4.27"
+      }
+    }
+  ]
+}
