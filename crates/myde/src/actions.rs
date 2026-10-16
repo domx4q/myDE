@@ -235,6 +235,24 @@ pub const IMPLEMENTED: &[&str] = &[
     "HippieCompletion",
     "HippieBackwardCompletion",
     "PasteMultiple",
+    "CollapseRegion",
+    "ExpandRegion",
+    "CollapseRegionRecursively",
+    "ExpandRegionRecursively",
+    "CollapseAllRegions",
+    "ExpandAllRegions",
+    "CollapseSelection",
+    "CollapseBlock",
+    "ExpandToLevel1",
+    "ExpandToLevel2",
+    "ExpandToLevel3",
+    "ExpandToLevel4",
+    "ExpandToLevel5",
+    "ExpandAllToLevel1",
+    "ExpandAllToLevel2",
+    "ExpandAllToLevel3",
+    "ExpandAllToLevel4",
+    "ExpandAllToLevel5",
 ];
 
 pub fn type_char(app: &mut App, c: char) {
@@ -335,7 +353,7 @@ fn page(app: &mut App, dir: isize, extend: bool) -> bool {
     let i = app.active;
     let Some(dv) = app.docs.get_mut(i) else { return false };
     let h = dv.view.height.max(1) as isize;
-    if dv.view.wrap {
+    if dv.view.wrap || !dv.view.hidden.is_empty() {
         // Screen rows: the view and the carets move by one screen (Spec 7.9).
         dv.view.scroll(dir * h, dv.doc.rope());
         let view = dv.view.clone();
@@ -367,7 +385,7 @@ fn page_edge(app: &mut App, top: bool, extend: bool) -> bool {
     let st = app.settings.clone();
     let i = app.active;
     let Some(dv) = app.docs.get_mut(i) else { return false };
-    if dv.view.wrap {
+    if dv.view.wrap || !dv.view.hidden.is_empty() {
         let view = dv.view.clone();
         let rope = dv.doc.rope().clone();
         let y = if top { 0 } else { view.height.saturating_sub(1) };
@@ -403,7 +421,7 @@ fn center(app: &mut App) -> bool {
     let i = app.active;
     let Some(dv) = app.docs.get_mut(i) else { return false };
     let head = dv.doc.sels().primary().head;
-    if dv.view.wrap {
+    if dv.view.wrap || !dv.view.hidden.is_empty() {
         dv.view.center_on(dv.doc.rope(), head, tab);
         return true;
     }
@@ -555,6 +573,7 @@ pub fn dispatch(app: &mut App, id: &str) -> bool {
     if let Some(done) = crate::bookmarks::dispatch(app, id)
         .or_else(|| crate::places::dispatch(app, id))
         .or_else(|| crate::hippie::dispatch(app, id))
+        .or_else(|| crate::folding::dispatch(app, id))
     {
         return done;
     }
@@ -565,7 +584,7 @@ pub fn dispatch(app: &mut App, id: &str) -> bool {
     match base {
         "EditorLeft" => sels(app, |d, _| Some(mv::left(d, extend))),
         "EditorRight" => sels(app, |d, _| Some(mv::right(d, extend))),
-        "EditorUp" | "EditorDown" if app.active_doc().is_some_and(|d| d.view.wrap) => {
+        "EditorUp" | "EditorDown" if app.active_doc().is_some_and(|d| d.view.wrap || !d.view.hidden.is_empty()) => {
             let delta = if base == "EditorUp" { -1 } else { 1 };
             let view = app.active_doc().map(|d| d.view.clone()).unwrap_or_default();
             sels(app, |d, st| Some(wrapped_vertical(d, &view, st.tab_width, extend, delta)))

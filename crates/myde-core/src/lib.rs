@@ -9,6 +9,7 @@ pub mod edit;
 pub mod expand;
 pub mod fileio;
 pub mod fileops;
+pub mod folds;
 pub mod fuzzy;
 pub mod git;
 pub mod hippie;
