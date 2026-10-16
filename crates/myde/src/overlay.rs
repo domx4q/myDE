@@ -53,6 +53,8 @@ pub enum Overlay {
     History(HistoryState),
     ExternalChange(usize),
     Message(String),
+    /// Ctrl+F11: waits for the bookmark's mnemonic.
+    Mnemonic,
     Doc(DocState),
     Pick(PickState),
     #[cfg(feature = "lsp")]

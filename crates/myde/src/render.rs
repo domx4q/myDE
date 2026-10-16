@@ -69,6 +69,7 @@ impl App {
         let diags: Vec<(usize, usize, u8)> = dv.diags.iter().map(|d| (d.from, d.to, d.severity)).collect();
         let sem = std::mem::take(&mut dv.sem);
         let marks = dv.doc.mark_lines();
+        let bookmarks = dv.doc.bookmarks();
         let deco = editor::Deco {
             matches,
             current,
@@ -76,6 +77,7 @@ impl App {
             diags: &diags,
             sem: &sem,
             marks: &marks,
+            bookmarks: &bookmarks,
             exec,
             changes: &changes,
             blame: &blame,
@@ -545,6 +547,11 @@ impl App {
                 }
                 Overlay::Message(m) => {
                     overlays::render_message(buf, area, "myDE", m, &self.theme);
+                    cursor = None;
+                }
+                Overlay::Mnemonic => {
+                    let text = "Kennung für das Lesezeichen: 0–9 oder A–Z\n(Esc: abbrechen)";
+                    overlays::render_message(buf, area, "Lesezeichen", text, &self.theme);
                     cursor = None;
                 }
                 Overlay::ExternalChange(i) => {

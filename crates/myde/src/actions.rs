@@ -205,6 +205,29 @@ pub const IMPLEMENTED: &[&str] = &[
     "VcsShowPrevChangeMarker",
     "Vcs.QuickListPopupAction",
     "VimPluginToggle",
+    "ToggleBookmark",
+    "ToggleBookmarkWithMnemonic",
+    "ShowBookmarks",
+    "ToggleBookmark0",
+    "ToggleBookmark1",
+    "ToggleBookmark2",
+    "ToggleBookmark3",
+    "ToggleBookmark4",
+    "ToggleBookmark5",
+    "ToggleBookmark6",
+    "ToggleBookmark7",
+    "ToggleBookmark8",
+    "ToggleBookmark9",
+    "GotoBookmark0",
+    "GotoBookmark1",
+    "GotoBookmark2",
+    "GotoBookmark3",
+    "GotoBookmark4",
+    "GotoBookmark5",
+    "GotoBookmark6",
+    "GotoBookmark7",
+    "GotoBookmark8",
+    "GotoBookmark9",
 ];
 
 pub fn type_char(app: &mut App, c: char) {
@@ -515,6 +538,9 @@ pub fn dispatch(app: &mut App, id: &str) -> bool {
         return false;
     }
     if let Some(done) = app.reading_dispatch(id) {
+        return done;
+    }
+    if let Some(done) = crate::bookmarks::dispatch(app, id) {
         return done;
     }
     let (base, extend) = match id.strip_suffix("WithSelection") {

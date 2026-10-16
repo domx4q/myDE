@@ -28,6 +28,7 @@ pub enum GotoTab {
     Actions,
     Recent,
     Structure,
+    Bookmarks,
 }
 
 impl GotoTab {
@@ -43,6 +44,7 @@ impl GotoTab {
             GotoTab::Actions => "Aktionen",
             GotoTab::Recent => "Zuletzt geöffnet",
             GotoTab::Structure => "Struktur",
+            GotoTab::Bookmarks => "Lesezeichen",
         }
     }
 
@@ -140,7 +142,11 @@ impl GotoState {
     pub fn footer(&self) -> String {
         let count = if self.more { format!("{MAX_SHOWN}+") } else { self.shown.len().to_string() };
         let cut = if self.truncated { " (Dateiliste gekürzt)" } else { "" };
-        let tabs = if GotoTab::CYCLE.contains(&self.tab) { " · Tab Reiter" } else { "" };
+        let tabs = match self.tab {
+            t if GotoTab::CYCLE.contains(&t) => " · Tab Reiter",
+            GotoTab::Bookmarks => " · Entf entfernen",
+            _ => "",
+        };
         format!(" {count} Treffer{cut}{tabs} · Enter öffnen · Esc schließen")
     }
 }
@@ -209,7 +215,7 @@ pub fn load_recent(file: &Path) -> Vec<PathBuf> {
 }
 
 /// Writes `text` readable only by the user, via a temporary file and rename.
-fn save_private_atomic(file: &Path, text: &str) -> std::io::Result<()> {
+pub(crate) fn save_private_atomic(file: &Path, text: &str) -> std::io::Result<()> {
     let dir = file.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
     myde_core::paths::create_private_dir(dir)?;
     let tmp = file.with_extension("tmp");
@@ -253,6 +259,7 @@ impl App {
             GotoTab::Symbols => (self.symbol_items(false), false),
             GotoTab::Actions => (self.action_items(), false),
             GotoTab::Recent => (self.recent_items(), false),
+            GotoTab::Bookmarks => (self.bookmark_items(), false),
             GotoTab::All => {
                 let (mut items, truncated) = self.file_items();
                 items.extend(self.symbol_items(false));
@@ -324,6 +331,7 @@ impl App {
                 }
             }
             KeyCode::Esc => self.overlay = Overlay::None,
+            KeyCode::Delete if st.tab == GotoTab::Bookmarks => self.delete_listed_bookmark(),
             KeyCode::Enter => {
                 if let Overlay::Goto(st) = std::mem::replace(&mut self.overlay, Overlay::None) {
                     self.goto_choose(st);

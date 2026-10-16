@@ -145,6 +145,8 @@ pub struct App {
     pub(crate) command_versions: Option<Vec<(PathBuf, u64)>>,
     pub(crate) back: Vec<(PathBuf, usize)>,
     pub(crate) forward: Vec<(PathBuf, usize)>,
+    /// Bookmarks of files without a tab and the project's list file (Spec 12.1).
+    pub(crate) bookmarks: crate::bookmarks::BookmarkState,
 }
 
 /// Wakes the event loop from a background thread.
@@ -220,6 +222,7 @@ impl App {
         let now = Instant::now();
         let tree_open = opts.files.is_empty() || opts.files.iter().any(|f| f.is_dir());
         let recent_file = opts.state_dir.join("recent").join(format!("{}.txt", hash_path(&root)));
+        let bookmarks_file = opts.state_dir.join("bookmarks").join(format!("{}.txt", hash_path(&root)));
         let mut app = App {
             docs: Vec::new(),
             active: 0,
@@ -283,6 +286,7 @@ impl App {
             symbols: Default::default(),
             recent: crate::goto::load_recent(&recent_file),
             recent_file,
+            bookmarks: crate::bookmarks::BookmarkState::load(bookmarks_file),
             last_shift: None,
         };
         // Switched off in the settings: the built-in notes are not shown.
@@ -341,6 +345,7 @@ impl App {
                 }
                 self.docs.push(DocView::new(doc));
                 self.restore_breakpoints(self.docs.len() - 1);
+                self.restore_bookmarks(self.docs.len() - 1);
                 self.lsp.ensure_started(&self.docs);
                 self.activate(self.docs.len() - 1);
             }
@@ -359,6 +364,7 @@ impl App {
             Ok(l) => {
                 self.docs.push(DocView::new(Document::from_loaded(path.to_path_buf(), l)));
                 self.restore_breakpoints(self.docs.len() - 1);
+                self.restore_bookmarks(self.docs.len() - 1);
                 self.lsp.ensure_started(&self.docs);
                 Some(self.docs.len() - 1)
             }
@@ -421,6 +427,7 @@ impl App {
         self.close_armed = None;
         let dv = self.docs.remove(self.active);
         self.remember_breakpoints(&dv);
+        self.remember_bookmarks(&dv);
         self.mru.retain(|p| *p != dv.doc.path);
         if let Some(j) = dv.journal
             && saved
@@ -522,6 +529,7 @@ impl App {
                     self.set_error(n);
                 }
                 self.git_saved();
+                self.save_bookmarks();
                 true
             }
             Err(e) => {
