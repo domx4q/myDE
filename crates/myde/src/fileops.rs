@@ -200,11 +200,14 @@ impl App {
             .iter_mut()
             .chain(self.back.iter_mut().map(|b| &mut b.0))
             .chain(self.forward.iter_mut().map(|b| &mut b.0))
+            .chain(self.places.paths_mut())
         {
             if let Some(n) = map(p) {
                 *p = n;
             }
         }
+        self.bookmarks.retarget(&map);
+        self.save_bookmarks();
     }
 
     pub(crate) fn reveal_in_tree(&mut self, p: &Path) {

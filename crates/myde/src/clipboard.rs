@@ -23,10 +23,15 @@ impl Clipboard {
     }
 
     pub fn set(&mut self, text: String, whole_line: bool) {
+        self.remember(&text, whole_line);
+        self.set_quiet(text, whole_line);
+    }
+
+    /// Like `set`, without an entry in the history.
+    pub fn set_quiet(&mut self, text: String, whole_line: bool) {
         if self.system {
             system_set(&text);
         }
-        self.remember(&text, whole_line);
         self.text = text;
         self.whole_line = whole_line;
     }
