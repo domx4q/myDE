@@ -283,7 +283,8 @@ mod tests {
     #[test]
     fn pipe_output_gets_line_breaks_and_exit_status() {
         let argv: Vec<String> = ["sh", "-c", "printf 'x\\ny\\n'; exit 4"].map(String::from).to_vec();
-        let p = Proc::pipe(&Spec { argv: &argv, cwd: Path::new("/"), env: &[], env_remove: &[] }, None).unwrap();
+        let p = Proc::pipe(&Spec { argv: &argv, cwd: Path::new("/"), env: &[], env_remove: &[], stdin: None }, None)
+            .unwrap();
         let mut c = Console::new(5, 20);
         c.attach(p, true);
         assert!(c.running());
@@ -309,7 +310,8 @@ mod tests {
     fn screen_panic_keeps_the_exit_status() {
         // vt100 panics when a wide char wrapped before a resize gets more output.
         let argv: Vec<String> = ["sh", "-c", "printf 'mehr\\nzeilen\\n'; exit 3"].map(String::from).to_vec();
-        let p = Proc::pipe(&Spec { argv: &argv, cwd: Path::new("/"), env: &[], env_remove: &[] }, None).unwrap();
+        let p = Proc::pipe(&Spec { argv: &argv, cwd: Path::new("/"), env: &[], env_remove: &[], stdin: None }, None)
+            .unwrap();
         let mut c = Console::new(5, 54);
         c.print(&format!("{}😀你", "x".repeat(22)));
         c.resize(5, 25);
@@ -323,7 +325,9 @@ mod tests {
     #[test]
     fn stop_ends_a_program_on_the_terminal() {
         let argv: Vec<String> = ["sh", "-c", "echo los; sleep 30"].map(String::from).to_vec();
-        let p = Proc::pty(&Spec { argv: &argv, cwd: Path::new("/"), env: &[], env_remove: &[] }, 5, 20, None).unwrap();
+        let p =
+            Proc::pty(&Spec { argv: &argv, cwd: Path::new("/"), env: &[], env_remove: &[], stdin: None }, 5, 20, None)
+                .unwrap();
         let mut c = Console::new(5, 20);
         c.attach(p, false);
         c.stop();
@@ -336,7 +340,9 @@ mod tests {
         let script = "stty -icanon -echo; printf '\\033[5n\\033[6n\\033[c'; \
                       r=$(dd bs=1 count=17 2>/dev/null); printf '%s' \"$r\" | tr '\\033' E";
         let argv: Vec<String> = ["sh", "-c", script].map(String::from).to_vec();
-        let p = Proc::pty(&Spec { argv: &argv, cwd: Path::new("/"), env: &[], env_remove: &[] }, 5, 40, None).unwrap();
+        let p =
+            Proc::pty(&Spec { argv: &argv, cwd: Path::new("/"), env: &[], env_remove: &[], stdin: None }, 5, 40, None)
+                .unwrap();
         let mut c = Console::new(5, 40);
         c.attach(p, false);
         assert_eq!(run_to_end(&mut c).code(), Some(0));

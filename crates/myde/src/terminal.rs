@@ -46,7 +46,7 @@ impl App {
                 self.config.terminal.shell.clone()
             };
             let (rows, cols) = self.console_size();
-            let spec = Spec { argv: &shell, cwd: &self.root, env: &[], env_remove: &[] };
+            let spec = Spec { argv: &shell, cwd: &self.root, env: &[], env_remove: &[], stdin: None };
             match Proc::pty(&spec, rows, cols, self.waker.clone()) {
                 Ok(p) => {
                     let mut c = Console::new(rows, cols);

@@ -38,6 +38,8 @@ pub struct Spec<'a> {
     pub cwd: &'a Path,
     pub env: &'a [(&'a str, &'a str)],
     pub env_remove: &'a [&'a str],
+    /// Standard input from this file instead of the terminal (`prog < file`); output stays there.
+    pub stdin: Option<&'a Path>,
 }
 
 pub struct Proc {
@@ -269,11 +271,16 @@ impl Proc {
         let (master, slave, _) = open_pty(rows, cols)?;
         let child = {
             let mut cmd = command(spec)?;
-            cmd.env("TERM", "xterm-256color").stdin(slave.try_clone()?).stdout(slave.try_clone()?).stderr(slave);
+            let stdin = match spec.stdin {
+                Some(p) => Stdio::from(File::open(p)?),
+                None => Stdio::from(slave.try_clone()?),
+            };
+            cmd.env("TERM", "xterm-256color").stdin(stdin).stdout(slave.try_clone()?).stderr(slave);
             // SAFETY: only async-signal-safe calls between fork and exec.
             unsafe {
                 cmd.pre_exec(move || {
-                    if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY, 0) < 0 {
+                    // Through stdout: stdin may be a file.
+                    if libc::setsid() < 0 || libc::ioctl(1, libc::TIOCSCTTY, 0) < 0 {
                         return Err(io::Error::last_os_error());
                     }
                     if keeper { keep_session() } else { Ok(()) }
@@ -453,7 +460,7 @@ mod tests {
     }
 
     fn spec(argv: &[String]) -> Spec<'_> {
-        Spec { argv, cwd: Path::new("/"), env: &[], env_remove: &[] }
+        Spec { argv, cwd: Path::new("/"), env: &[], env_remove: &[], stdin: None }
     }
 
     fn until(p: &mut Proc, out: &mut String, what: &str) {
@@ -504,6 +511,20 @@ mod tests {
         assert!(p.poll_exit(Instant::now()).is_none(), "no program, no end");
         p.stop();
         assert_eq!(p.id(), 0);
+    }
+
+    #[test]
+    fn program_reads_stdin_from_a_file_and_writes_to_the_terminal() {
+        let file = std::env::temp_dir().join(format!("myde-stdin-{}", std::process::id()));
+        std::fs::write(&file, "zeile 1\nzeile 2\n").unwrap();
+        let argv = sh("[ -t 0 ] || echo kein-terminal; [ -t 1 ] && echo ausgabe-terminal; cat; echo ende");
+        let spec = Spec { stdin: Some(&file), ..spec(&argv) };
+        let mut p = Proc::program(&spec, 24, 80, None).unwrap();
+        let mut out = String::new();
+        assert_eq!(finish(&mut p, &mut out).code(), Some(0));
+        assert!(out.contains("kein-terminal") && out.contains("ausgabe-terminal"), "{out:?}");
+        assert!(out.contains("zeile 1\r\nzeile 2\r\nende"), "{out:?}");
+        let _ = std::fs::remove_file(&file);
     }
 
     #[test]
