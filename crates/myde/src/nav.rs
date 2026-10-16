@@ -106,6 +106,17 @@ impl App {
             KeyCode::Home => p.selected = 0,
             KeyCode::End => p.selected = last,
             KeyCode::Esc => self.overlay = Overlay::None,
+            // Surround With: the digit picks the entry at once.
+            KeyCode::Char(c @ '1'..='9')
+                if k.modifiers.is_empty()
+                    && matches!(p.kind, PickKind::Surround(..))
+                    && (c as usize - '1' as usize) < p.rows.len() =>
+            {
+                p.selected = c as usize - '1' as usize;
+                if let Overlay::Pick(p) = std::mem::replace(&mut self.overlay, Overlay::None) {
+                    self.choose(p);
+                }
+            }
             KeyCode::Delete if matches!(p.kind, PickKind::Paste) => self.forget_history_entry(),
             KeyCode::Enter => {
                 if let Overlay::Pick(p) = std::mem::replace(&mut self.overlay, Overlay::None) {
@@ -120,6 +131,21 @@ impl App {
     fn choose(&mut self, p: PickState) {
         match p.kind {
             PickKind::Paste => self.paste_from_history(p.selected),
+            PickKind::Surround(first, last, version) => {
+                if self.menu_still_fits(version) {
+                    self.apply_surround(first, last, p.selected);
+                }
+            }
+            PickKind::Constant(mut lists, at, version) => {
+                if p.selected < lists.len() && self.menu_still_fits(version) {
+                    self.apply_constant(lists.swap_remove(p.selected), at);
+                }
+            }
+            PickKind::Unwrap(mut list, version) => {
+                if p.selected < list.len() && self.menu_still_fits(version) {
+                    self.apply_unwrap(list.swap_remove(p.selected));
+                }
+            }
             PickKind::Menu(ids) => {
                 if let Some(id) = ids.get(p.selected) {
                     crate::actions::dispatch(self, id);

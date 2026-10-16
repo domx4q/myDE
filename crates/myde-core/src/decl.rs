@@ -309,6 +309,125 @@ pub fn word_hits(text: &str, lang: Lang, word: &str) -> Vec<(usize, usize)> {
     out
 }
 
+/// Why a declaration's start value cannot be used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InitError {
+    /// No `=` after the name.
+    None,
+    /// `= {…}` (array or struct).
+    Braced,
+}
+
+/// The start value of the declaration of the name at `pos` that ends at `end` (its `;`
+/// included): the text between `=` and `;`, without surrounding space.
+pub fn initializer(rope: &Rope, lang: Lang, pos: usize, end: usize) -> Result<(usize, usize), InitError> {
+    let (list, _, _) = structure(rope, lang);
+    let mut depth = 0usize;
+    let mut eq = None;
+    for &(p, c) in list.iter().filter(|t| t.0 > pos && t.0 < end) {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            '=' if depth == 0 => {
+                eq = Some(p);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let eq = eq.ok_or(InitError::None)?;
+    let stop = if end > 0 && rope.char(end - 1) == ';' { end - 1 } else { end };
+    let mut a = eq + 1;
+    while a < stop && rope.char(a).is_whitespace() {
+        a += 1;
+    }
+    let mut b = stop;
+    while b > a && rope.char(b - 1).is_whitespace() {
+        b -= 1;
+    }
+    if a == b {
+        return Err(InitError::None);
+    }
+    if rope.char(a) == '{' {
+        return Err(InitError::Braced);
+    }
+    Ok((a, b))
+}
+
+/// The value needs parentheses where the name stood (not for one name, number, string, call or
+/// an already fully parenthesized value).
+pub fn needs_parens(value: &str) -> bool {
+    let c: Vec<char> = value.trim().chars().collect();
+    let ident = |i: usize| i < c.len() && (c[i].is_alphanumeric() || c[i] == '_');
+    // The index after the bracket group opening at `i`, honouring quotes.
+    let group_end = |mut i: usize| -> Option<usize> {
+        let mut depth = 0usize;
+        let mut quote = None;
+        while i < c.len() {
+            match (quote, c[i]) {
+                (Some(_), '\\') => i += 1,
+                (Some(q), ch) if ch == q => quote = None,
+                (Some(_), _) => {}
+                (None, '"' | '\'') => quote = Some(c[i]),
+                (None, '(' | '[') => depth += 1,
+                (None, ')' | ']') => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(i + 1);
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        None
+    };
+    if c.is_empty() {
+        return true;
+    }
+    // A string or character literal.
+    if matches!(c[0], '"' | '\'') {
+        let mut i = 1;
+        while i < c.len() && c[i] != c[0] {
+            i += if c[i] == '\\' { 2 } else { 1 };
+        }
+        return i + 1 != c.len();
+    }
+    if c[0] == '(' {
+        return group_end(0) != Some(c.len());
+    }
+    // A name or number with calls, indexes and members after it.
+    let mut i = 0;
+    if !ident(0) {
+        return true;
+    }
+    while ident(i) || (i > 0 && c.get(i) == Some(&'.') && ident(i + 1)) {
+        i += 1;
+    }
+    loop {
+        match c.get(i) {
+            None => return false,
+            Some('(' | '[') => match group_end(i) {
+                Some(j) => i = j,
+                None => return true,
+            },
+            Some('.') if ident(i + 1) => {
+                i += 1;
+                while ident(i) {
+                    i += 1;
+                }
+            }
+            Some('-') if c.get(i + 1) == Some(&'>') && ident(i + 2) => {
+                i += 2;
+                while ident(i) {
+                    i += 1;
+                }
+            }
+            Some(_) => return true,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -404,6 +523,32 @@ mod tests {
         assert_eq!(cut("int (*fp)(int) = 0;\n", "fp", 0), Err(DeclError::Unknown));
         let t = "struct p v = (struct p){1, 2};\nint z;\n";
         assert_eq!(cut(t, "v =", 0), Ok(("struct p v = (struct p){1, 2};\n".into(), true)));
+    }
+
+    #[test]
+    fn initializers() {
+        let r = Rope::from_str("    int d = i * (2 + k);\n    int e;\n    int a[] = {1, 2};\n    char *s = \"a;b\";\n");
+        let init = |name: &str| {
+            let text = r.to_string();
+            let pos = r.byte_to_char(text.find(name).unwrap());
+            let e = decl_extent(&r, Lang::C, pos).unwrap();
+            let end = (e.from..e.to).rev().find(|&p| r.char(p) == ';').unwrap() + 1;
+            initializer(&r, Lang::C, pos, end).map(|(a, b)| r.slice(a..b).to_string())
+        };
+        assert_eq!(init("d ="), Ok("i * (2 + k)".into()));
+        assert_eq!(init("e;"), Err(InitError::None));
+        assert_eq!(init("a[]"), Err(InitError::Braced));
+        assert_eq!(init("s ="), Ok("\"a;b\"".into()));
+    }
+
+    #[test]
+    fn parentheses_only_where_needed() {
+        for v in ["x", "42", "\"a b\"", "f(a, b)", "(a + b)", "'c'", "p->x", "a[2]"] {
+            assert!(!needs_parens(v), "{v}");
+        }
+        for v in ["a + b", "i * 2", "(a) + (b)", "-x", "f(a) + 1", "x ? 1 : 2"] {
+            assert!(needs_parens(v), "{v}");
+        }
     }
 
     #[test]

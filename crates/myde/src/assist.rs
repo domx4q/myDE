@@ -188,6 +188,7 @@ impl App {
             Pending::Extract { from, version } => self.on_extract(v, from, version),
             Pending::PrepareCalls { from } => self.on_prepare_calls(v, from),
             Pending::SafeDelete(sd) => self.on_safe_delete(Ok(v), *sd),
+            Pending::Inline { doc, version, head } => self.on_inline(v, (doc, head, version)),
             Pending::TypeInfo { from, version } => self.on_type_info(v, from, version),
             Pending::Highlight { doc, version, head, pin } => self.on_highlight(v, (doc, head, version), pin),
             Pending::Imports { doc, version, count } => self.on_imports(v, doc, version, count),

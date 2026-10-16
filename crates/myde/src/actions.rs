@@ -161,6 +161,10 @@ pub const IMPLEMENTED: &[&str] = &[
     "HighlightUsagesInFile",
     "SafeDelete",
     "Refactorings.QuickListPopupAction",
+    "SurroundWith",
+    "Unwrap",
+    "IntroduceConstant",
+    "Inline",
     "ActivateProblemsViewToolWindow",
     "HideActiveWindow",
     "GotoFile",
@@ -827,11 +831,19 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
             true
         }
         #[cfg(feature = "lsp")]
+        "Inline" => {
+            app.inline_variable();
+            true
+        }
+        #[cfg(feature = "lsp")]
         "SafeDelete" => {
             app.safe_delete();
             true
         }
         "Refactorings.QuickListPopupAction" => app.refactor_menu(),
+        "SurroundWith" => app.surround_with(),
+        "Unwrap" => app.unwrap_menu(),
+        "IntroduceConstant" => app.introduce_constant(),
         "ActivateProblemsViewToolWindow" => {
             app.toggle_problems();
             true

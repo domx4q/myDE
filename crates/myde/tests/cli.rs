@@ -52,6 +52,16 @@ fn non_utf8_arguments_do_not_panic() {
     assert_eq!(out.status.code(), Some(1), "{err}");
 }
 
+/// Waits until `--recover` would see the journals in `state` (at most 2 s): a program another
+/// test thread starts holds a copy of a journal's lock until its exec, so the lock can outlive
+/// the drop briefly and the journal would count as in use.
+fn journals_settle(state: &std::path::Path) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while myde_core::journal::scan(&state.join("journal")).is_empty() && std::time::Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
 #[test]
 fn recover_writes_recovered_files() {
     let d = tmp("recover");
@@ -59,6 +69,7 @@ fn recover_writes_recovered_files() {
     let mut j = Journal::create(&state.join("journal"), &d.join("x.c"), "hello").unwrap();
     j.append(&[Change { from: 5, to: 5, text: "!".into() }]).unwrap();
     drop(j);
+    journals_settle(&state);
     let out = Command::new(EXE).arg("--recover").env("MYDE_STATE_DIR", &state).output().unwrap();
     assert!(out.status.success());
     assert_eq!(fs::read_to_string(d.join("x.c.recovered")).unwrap(), "hello!");
@@ -87,6 +98,7 @@ fn recover_never_follows_planted_files() {
     drop(j);
     fs::write(d.join("victim"), "keep").unwrap();
     std::os::unix::fs::symlink(d.join("victim"), d.join("x.c.recovered")).unwrap();
+    journals_settle(&state);
     let out = Command::new(EXE).arg("--recover").env("MYDE_STATE_DIR", &state).output().unwrap();
     assert!(out.status.success());
     assert_eq!(fs::read_to_string(d.join("victim")).unwrap(), "keep");
