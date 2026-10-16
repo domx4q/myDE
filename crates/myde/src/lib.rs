@@ -38,6 +38,8 @@ pub mod git;
 pub mod git;
 pub mod goto;
 pub mod hippie;
+#[cfg(feature = "lsp")]
+pub mod inline;
 pub mod legacy;
 #[cfg(feature = "lsp")]
 pub mod lsp;
@@ -82,6 +84,7 @@ pub mod semantic;
 #[path = "semantic_off.rs"]
 pub mod semantic;
 pub mod side;
+pub mod surround;
 pub mod symindex;
 #[cfg(feature = "templates")]
 pub mod templates;

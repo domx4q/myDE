@@ -8,7 +8,11 @@ use crate::overlay::{Overlay, PickKind, PickState};
 const ENTRIES: &[(&str, &str, &str, bool)] = &[
     ("RenameElement", "Umbenennen", "Shift+F6", false),
     ("IntroduceVariable", "Variable extrahieren", "Ctrl+Alt+V", true),
+    ("SurroundWith", "Umgeben mit", "Ctrl+Alt+T", true),
+    ("Unwrap", "Auspacken", "Ctrl+Shift+Entf", false),
+    ("IntroduceConstant", "Konstante einführen", "Ctrl+Alt+C", true),
     ("SafeDelete", "Sicher löschen", "Alt+Entf", false),
+    ("Inline", "Variable einbetten", "Ctrl+Alt+N", false),
     ("CallHierarchy", "Aufrufhierarchie", "Ctrl+Alt+H", false),
     ("ExpressionTypeInfo", "Typ anzeigen", "Ctrl+Shift+P", false),
     ("HighlightUsagesInFile", "Verwendungen markieren", "Ctrl+Shift+F7", false),

@@ -84,6 +84,27 @@ pub fn pos_at_col(rope: &Rope, line: usize, target: usize, tab: usize) -> usize 
     pos
 }
 
+/// The operator at `pos` (`-`, `&`, `*`) is unary: before it stands nothing, an operator, an
+/// opening bracket, a separator or `return`/`case`/`sizeof` – not a value.
+pub fn unary_operator(rope: &Rope, pos: usize) -> bool {
+    let mut p = pos;
+    while p > 0 && rope.char(p - 1).is_whitespace() {
+        p -= 1;
+    }
+    if p == 0 {
+        return true;
+    }
+    let c = rope.char(p - 1);
+    if is_word_char(c) {
+        let mut q = p;
+        while q > 0 && is_word_char(rope.char(q - 1)) {
+            q -= 1;
+        }
+        return matches!(rope.slice(q..p).to_string().as_str(), "return" | "case" | "sizeof");
+    }
+    !matches!(c, ')' | ']' | '"' | '\'')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

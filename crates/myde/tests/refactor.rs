@@ -754,3 +754,115 @@ fn call_hierarchy_answers_land_under_the_entry_that_asked() {
     settle(&mut a);
     assert_eq!(pick(&a).1, ["sum  a.c:1"], "{:?}", pick(&a));
 }
+
+// ---- Inline variable ----
+
+const INLINE_C: &str = "int f(int i) {\n    int d = i * 2;\n    return d + d;\n}\n";
+
+fn hl(spots: &[(u32, u32, u32, u32)]) -> Value {
+    Value::Array(spots.iter().map(|&(l, a, b, k)| json!({"range": range(l, a, b), "kind": k})).collect())
+}
+
+fn inline_app(name: &str, content: &str, spots: Value) -> App {
+    let (_, _, mut a) = lsp_app_cfg(
+        name,
+        content,
+        json!({"textDocument/documentHighlight": spots}),
+        "[editor]\nhighlight_usages = false\n",
+    );
+    caret(&mut a, 2, 11);
+    a
+}
+
+#[test]
+fn inline_variable_puts_the_value_in_and_removes_the_declaration() {
+    let mut a = inline_app("inline", INLINE_C, hl(&[(1, 8, 9, 1), (2, 11, 12, 2), (2, 15, 16, 2)]));
+    key(&mut a, KeyCode::Char('n'), M::CONTROL | M::ALT);
+    assert!(pump(&mut a, |a| !text(a).contains("int d")), "{} {}", text(&a), status(&a));
+    assert_eq!(text(&a), "int f(int i) {\n    return (i * 2) + (i * 2);\n}\n");
+    key(&mut a, KeyCode::Char('z'), M::CONTROL);
+    assert_eq!(text(&a), INLINE_C, "one undo step");
+}
+
+#[test]
+fn inline_variable_refusals() {
+    let mut a = inline_app("inline-write", INLINE_C, hl(&[(1, 8, 9, 1), (2, 11, 12, 3), (2, 15, 16, 2)]));
+    key(&mut a, KeyCode::Char('n'), M::CONTROL | M::ALT);
+    assert!(pump(&mut a, |a| status(a).contains("geändert")), "{}", status(&a));
+
+    let addr = "int f(int i) {\n    int d = i * 2;\n    return *(&d);\n}\n";
+    let mut b = inline_app("inline-addr", addr, hl(&[(1, 8, 9, 1), (2, 14, 15, 2)]));
+    caret(&mut b, 2, 14);
+    key(&mut b, KeyCode::Char('n'), M::CONTROL | M::ALT);
+    assert!(pump(&mut b, |a| status(a).contains("Adresse")), "{}", status(&b));
+
+    let global = "int d = 2;\nint f(void) {\n    return d;\n}\n";
+    let mut c = inline_app("inline-global", global, hl(&[(0, 4, 5, 1), (2, 11, 12, 2)]));
+    key(&mut c, KeyCode::Char('n'), M::CONTROL | M::ALT);
+    assert!(pump(&mut c, |a| status(a).contains("lokale")), "{}", status(&c));
+
+    let none = "int f(void) {\n    int d;\n    return d;\n}\n";
+    let mut e = inline_app("inline-none", none, hl(&[(1, 8, 9, 1), (2, 11, 12, 2)]));
+    key(&mut e, KeyCode::Char('n'), M::CONTROL | M::ALT);
+    assert!(pump(&mut e, |a| status(a).contains("Startwert")), "{}", status(&e));
+    assert_eq!(text(&e), none);
+}
+
+#[test]
+fn real_clangd_inlines_a_variable() {
+    if !clangd_available() {
+        eprintln!("clangd fehlt – Test übersprungen");
+        return;
+    }
+    let mut a = real_app("real-inline", "int g(int x);\nint f(int i) {\n    int d = g(i);\n    return d;\n}\n");
+    let mut ok = false;
+    for _ in 0..6 {
+        caret(&mut a, 3, 11);
+        key(&mut a, KeyCode::Char('n'), M::CONTROL | M::ALT);
+        if pump(&mut a, |a| !text(a).contains("int d")) {
+            ok = true;
+            break;
+        }
+    }
+    assert!(ok, "{} {}", text(&a), status(&a));
+    assert_eq!(text(&a), "int g(int x);\nint f(int i) {\n    return g(i);\n}\n");
+}
+
+#[test]
+fn review_inline_refuses_macros_member_writes_arrays_and_later_changes() {
+    // A use inside a macro: clangd reports the macro's name.
+    let mac = "#define USE (d + 1)\nint f(int i) {\n    int d = i * 2;\n    return USE;\n}\n";
+    let mut a = inline_app("inline-macro", mac, hl(&[(2, 8, 9, 1), (3, 11, 14, 1)]));
+    caret(&mut a, 2, 8);
+    key(&mut a, KeyCode::Char('n'), M::CONTROL | M::ALT);
+    assert!(pump(&mut a, |a| status(a).contains("Makro")), "{}", status(&a));
+
+    let member = "struct P { int x; };\nint f(struct P q) {\n    struct P p = q;\n    p.x = 1;\n    return p.x;\n}\n";
+    let mut b = inline_app("inline-member", member, hl(&[(2, 13, 14, 1), (3, 4, 5, 1), (4, 11, 12, 2)]));
+    caret(&mut b, 2, 13);
+    key(&mut b, KeyCode::Char('n'), M::CONTROL | M::ALT);
+    assert!(pump(&mut b, |a| status(a).contains("geändert")), "{}", status(&b));
+
+    let arr = "int f(void) {\n    char s[] = \"abc\";\n    return s[0];\n}\n";
+    let mut c = inline_app("inline-array", arr, hl(&[(1, 9, 10, 1), (2, 11, 12, 2)]));
+    caret(&mut c, 1, 9);
+    key(&mut c, KeyCode::Char('n'), M::CONTROL | M::ALT);
+    assert!(pump(&mut c, |a| status(a).contains("Array")), "{}", status(&c));
+
+    let swap = "void f(int a, int b) {\n    int t = a;\n    a = b;\n    b = t;\n}\n";
+    let mut e = inline_app("inline-swap", swap, hl(&[(1, 8, 9, 1), (3, 8, 9, 2)]));
+    caret(&mut e, 1, 8);
+    key(&mut e, KeyCode::Char('n'), M::CONTROL | M::ALT);
+    assert!(pump(&mut e, |a| status(a).contains("„a“")), "{}", status(&e));
+    assert_eq!(text(&e), swap);
+}
+
+#[test]
+fn review_inline_allows_a_logical_and() {
+    let t = "int f(int i, int k) {\n    int d = i * 2;\n    return k && d;\n}\n";
+    let mut a = inline_app("inline-and", t, hl(&[(1, 8, 9, 1), (2, 16, 17, 2)]));
+    caret(&mut a, 2, 16);
+    key(&mut a, KeyCode::Char('n'), M::CONTROL | M::ALT);
+    assert!(pump(&mut a, |a| !text(a).contains("int d")), "{}", status(&a));
+    assert_eq!(text(&a), "int f(int i, int k) {\n    return k && (i * 2);\n}\n");
+}

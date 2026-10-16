@@ -72,7 +72,7 @@ In xterm muss Alt ein Esc senden (`xterm -xrm 'XTerm*metaSendsEscape: true'`); i
 sonst wird Esc + Großbuchstabe zu Alt+Shift. `Ctrl+Backspace` löscht dort nur ein Zeichen.
 Ohne Ersatz bleiben u. a. `Shift+Enter`, `Ctrl+Enter`, `Ctrl+Tab`, `Shift+Esc`, `Ctrl+Shift+J`,
 `Ctrl+Shift+Space`, `Ctrl+Shift+Enter`, `Ctrl+Shift+Backspace`, `Ctrl+0…9`, `Ctrl+Shift+0…9`,
-`Ctrl+Alt+Shift+T` (kommt als `Ctrl+Alt+T`), `Ctrl+Alt+H` (in manchen Terminals als `Alt+Backspace`) und die
+`Ctrl+Alt+Shift+T` (kommt als `Ctrl+Alt+T`: Umgeben mit), `Ctrl+Alt+H` (in manchen Terminals als `Alt+Backspace`) und die
 Falt-Tasten (`Ctrl+-` kommt dort als `Ctrl+/` an: Kommentar) – über
 `Alt+Shift+A` (Aktion suchen) gehen sie trotzdem; Tabs wechseln mit `Ctrl+E`, Lesezeichen über `Shift+F11`.
 
@@ -123,6 +123,10 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
 | Ctrl+Shift+F7 | Verwendungen markiert lassen (`Esc`: weg) |
 | Alt+Entf | Sicher löschen (mit Verwendungen: erst Liste, nochmals: trotzdem) |
 | Ctrl+Alt+Shift+T | Refactor-Menü |
+| Ctrl+Alt+T | Umgeben mit (if, Schleife, Block, `#if 0` …; Ziffer wählt) |
+| Ctrl+Shift+Entf | Auspacken (if/else, Schleife, Block entfernen) |
+| Ctrl+Alt+C | Konstante einführen (`#define`, Name gleich tippen) |
+| Ctrl+Alt+N | Variable einbetten |
 | F2 / Shift+F2 | nächster / vorheriger Fehler |
 | Ctrl+Alt+L | Formatieren |
 | Shift Shift | Überall suchen |

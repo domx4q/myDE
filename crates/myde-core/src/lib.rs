@@ -2,6 +2,7 @@
 pub mod brackets;
 pub mod build;
 pub mod carets;
+pub mod constant;
 pub mod crc32;
 pub mod decl;
 pub mod diff;
@@ -31,6 +32,7 @@ pub mod project;
 pub mod search;
 pub mod selection;
 pub mod statement;
+pub mod surround;
 pub mod symbols;
 pub mod template;
 pub mod testutil;
@@ -38,6 +40,7 @@ pub mod text;
 pub mod textpos;
 pub mod transaction;
 pub mod tree;
+pub mod unwrap;
 pub mod vim;
 
 pub use document::{Document, Edit, ReadOnly};

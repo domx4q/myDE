@@ -90,6 +90,13 @@ pub enum PickKind {
     Vcs(Vec<&'static str>),
     /// The clipboard history (Ctrl+Shift+V); rows match `Clipboard::history`.
     Paste,
+    /// Surround With for lines `.0..=.1`; rows are `myde_core::surround::KINDS`.
+    Surround(usize, usize, u64),
+    /// Introduce Constant: the places per row (only this / all), where the caret's literal
+    /// starts, the document version.
+    Constant(Vec<Vec<(usize, usize)>>, usize, u64),
+    /// Unwrap: one change per row; the document version.
+    Unwrap(Vec<myde_core::Change>, u64),
     /// A menu of action IDs (Refactor menu).
     Menu(Vec<&'static str>),
     /// Call hierarchy (Ctrl+Alt+H): the file it was asked in (its server) and the tree.

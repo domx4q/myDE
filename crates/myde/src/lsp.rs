@@ -74,6 +74,12 @@ pub enum Pending {
         version: u64,
         count: usize,
     },
+    /// `documentHighlight` for Inline Variable at `head`.
+    Inline {
+        doc: PathBuf,
+        version: u64,
+        head: usize,
+    },
     /// One of the three questions of a Safe Delete.
     SafeDelete(Box<crate::safedelete::SafeDelete>),
     /// `documentHighlight` at `head`; `pin`: Ctrl+Shift+F7.
