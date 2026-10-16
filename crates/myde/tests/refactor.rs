@@ -948,3 +948,37 @@ fn extract_refuses_return_without_asking_the_server() {
     assert!(status(&a).contains("return"), "{}", status(&a));
     assert!(!recorded(&rec).contains("textDocument/definition"));
 }
+
+#[test]
+fn real_clangd_refuses_types_of_the_function() {
+    if !clangd_available() {
+        eprintln!("clangd fehlt – Test übersprungen");
+        return;
+    }
+    let src = "int f(void) {\n    struct Q { int v; } q;\n    q.v = 1;\n    q.v += 2;\n    return q.v;\n}\n";
+    let a = real_extract("real-extract-local-struct", src, 2, 3);
+    assert!(status(&a).contains("„q“"), "{}", status(&a));
+    assert_eq!(text(&a), src);
+}
+
+#[test]
+fn real_clangd_extract_keeps_loop_state_and_refuses_sizeof_of_arrays() {
+    if !clangd_available() {
+        eprintln!("clangd fehlt – Test übersprungen");
+        return;
+    }
+    // `s` carries from one round to the next: it must come back.
+    let src = "int g(int x);\nint f(int n) {\n    int s = 0;\n    for (int i = 0; i < n; i++) {\n        s += i;\n        g(s);\n    }\n    return 0;\n}\n";
+    let a = real_extract("real-extract-loop", src, 4, 5);
+    assert!(
+        text(&a).contains("s = neue_funktion(i, s);") || text(&a).contains("s = neue_funktion(s, i);"),
+        "{}",
+        text(&a)
+    );
+    let arr = "int f(void) {\n    int a[4] = {1, 2, 3, 4};\n    int sum = 0;\n    for (unsigned i = 0; i < sizeof a / sizeof a[0]; i++)\n        sum += a[i];\n    return sum;\n}\n";
+    let b = real_extract("real-extract-sizeof", arr, 3, 4);
+    assert!(status(&b).contains("sizeof"), "{}", status(&b));
+    let st = "#include <stddef.h>\nsize_t f(size_t n) {\n    size_t k = n;\n    k *= 2;\n    return k;\n}\n";
+    let c = real_extract("real-extract-size-t", st, 3, 3);
+    assert!(text(&c).contains("static size_t neue_funktion(size_t k)"), "{} {}", text(&c), status(&c));
+}

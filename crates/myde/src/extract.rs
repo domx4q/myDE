@@ -37,7 +37,7 @@ pub struct ExtractFn {
     doc: PathBuf,
     version: u64,
     region: Region,
-    names: Vec<(String, usize)>,
+    names: Vec<(String, Vec<usize>)>,
     /// The name being asked about, the step, and where it is declared.
     index: usize,
     step: Step,
@@ -56,6 +56,7 @@ fn message(e: ExtractError) -> &'static str {
         ExtractError::Return => "Die Auswahl enthält return – so nicht extrahierbar",
         ExtractError::Goto => "Die Auswahl enthält goto – so nicht extrahierbar",
         ExtractError::Jump => "break/continue ohne ihre Schleife – die Schleife mit markieren",
+        ExtractError::Case => "case/default ohne ihr switch – das switch mit markieren",
     }
 }
 
@@ -91,7 +92,7 @@ impl App {
 
     /// Asks about the current name, or finishes when all are known.
     fn extract_next(&mut self, st: ExtractFn) {
-        let Some(&(_, at)) = st.names.get(st.index) else { return self.extract_finish(st) };
+        let Some(at) = st.names.get(st.index).map(|n| n.1[0]) else { return self.extract_finish(st) };
         let Some(dv) = self.active_doc() else { return };
         let enc = self.lsp.enc_of(&st.doc);
         let pos = pos_json(to_lsp_in(dv.doc.rope(), at, enc));
@@ -111,7 +112,7 @@ impl App {
     pub(crate) fn on_extract_fn(&mut self, result: Result<Value, String>, mut st: ExtractFn) {
         let here = self.active_doc().map(|d| (d.doc.path.clone(), d.doc.version()));
         if here != Some((st.doc.clone(), st.version)) || !matches!(self.overlay, Overlay::None) {
-            return; // the user typed or moved to another file
+            return self.set_status("Funktion extrahieren abgebrochen – Text oder Datei gewechselt");
         }
         let v = match result {
             Ok(v) => v,
@@ -121,7 +122,7 @@ impl App {
         let Some(dv) = self.active_doc() else { return };
         let rope = dv.doc.rope();
         let r = st.region.clone();
-        let name = st.names[st.index].0.clone();
+        let (name, places) = st.names[st.index].clone();
         let next_name = |mut st: ExtractFn| {
             st.index += 1;
             st.step = Step::Definition;
@@ -131,6 +132,24 @@ impl App {
             Step::Definition => {
                 let found = parse_locations(&v).into_iter().next();
                 let decl = found.filter(|(p, _)| *p == st.doc).map(|(_, r)| from_lsp_in(rope, r.0, enc));
+                // A macro of this file may use the function's variables unseen.
+                if let Some(d) = decl
+                    && myde_core::text::line_string(rope, rope.char_to_line(d)).trim_start().starts_with('#')
+                {
+                    let body = myde_core::text::line_string(rope, rope.char_to_line(d));
+                    let function = rope.slice(r.fn_start..r.from).to_string();
+                    let words = |t: &str| {
+                        t.split(|c: char| !myde_core::text::is_word_char(c))
+                            .filter(|w| !w.is_empty())
+                            .map(String::from)
+                            .collect::<Vec<_>>()
+                    };
+                    let known = words(&function);
+                    if words(&body).iter().any(|w| *w != name && w != "define" && known.contains(w)) {
+                        return self
+                            .set_status(format!("Makro „{name}“ benutzt Variablen der Funktion – nicht extrahierbar"));
+                    }
+                }
                 match decl {
                     // Declared in the function: before the lines (or a parameter), or inside them.
                     Some(d) if r.fn_start <= d && d < r.from => {
@@ -154,6 +173,12 @@ impl App {
                     .filter(|&(p, _)| p <= r.fn_close)
                     .collect();
                 let after = spots.iter().any(|&(p, _)| p >= r.to);
+                // Every place of the name in the lines must be this variable (no shadowing).
+                if !places.iter().all(|p| spots.iter().any(|s| s.0 == *p)) {
+                    return self.set_status(format!(
+                        "„{name}“ meint in der Auswahl verschiedene Variablen – bitte umbenennen"
+                    ));
+                }
                 if st.inner {
                     if after {
                         return self.set_status(format!(
@@ -172,19 +197,55 @@ impl App {
                     })
                 };
                 st.changed = spots.iter().any(|&(p, k)| r.from <= p && p < r.to && (k != 2 || address(p)));
-                let before = spots.iter().any(|&(p, _)| p > st.decl && p < r.from);
-                st.needed = after || (r.in_loop && before);
+                // In a loop the next round reads what this one changed, unless declared in the loop.
+                st.needed = after || r.loop_start.is_some_and(|l| st.decl < l);
                 st.step = Step::Hover;
                 self.extract_next(st);
             }
             Step::Hover => {
                 let hover = parse_hover(&v).unwrap_or_default();
+                // `variable x` or `param x`: types, enumerators … of the function stay there.
+                let kind = hover.split_whitespace().next().unwrap_or("").to_string();
+                if kind != "variable" && kind != "param" {
+                    return self
+                        .set_status(format!("„{name}“ ist in der Funktion definiert ({kind}) – nicht extrahierbar"));
+                }
                 let Some(ty) = hover.lines().find_map(|l| l.strip_prefix("Type: ")).map(|t| t.trim().to_string())
                 else {
                     return self.set_status(format!("Typ von „{name}“ unbekannt – nicht extrahierbar"));
                 };
+                // `size_t (aka unsigned long)`: the name is the type.
+                let ty = ty.split(" (aka ").next().unwrap_or(&ty).trim().to_string();
                 if ty.contains('(') {
                     return self.set_status(format!("Typ von „{name}“ bitte von Hand ({ty})"));
+                }
+                // `struct Q` defined in the function is unknown outside it.
+                let tag = ["struct ", "union ", "enum "].iter().find_map(|k| ty.strip_prefix(k).map(|t| (k.trim(), t)));
+                if let Some((k, t)) = tag {
+                    let t = t.split(|c: char| !myde_core::text::is_word_char(c)).next().unwrap_or("");
+                    let body = rope.slice(r.fn_open..r.fn_close).to_string();
+                    let words: Vec<&str> = body.split_whitespace().collect();
+                    let defined = words.windows(3).any(|w| w[0] == k && w[1] == t && w[2].starts_with('{'))
+                        || words.windows(2).any(|w| w[0] == k && w[1] == format!("{t}{{"));
+                    if defined {
+                        return self
+                            .set_status(format!("„{name}“ hat einen Typ der Funktion ({ty}) – nicht extrahierbar"));
+                    }
+                }
+                if let Some(i) = ty.find('[') {
+                    if !ty[i..].chars().all(|c| c.is_ascii_digit() || c == '[' || c == ']') {
+                        return self.set_status(format!("„{name}“ hat eine variable Länge – nicht extrahierbar"));
+                    }
+                    // As a parameter an array is a pointer: `sizeof` would change.
+                    let lines = rope.slice(r.from..r.to).to_string();
+                    let sizeof = lines.match_indices("sizeof").any(|(i, _)| {
+                        let rest = lines[i + 6..].trim_start().trim_start_matches('(').trim_start();
+                        rest.starts_with(name.as_str())
+                            && !rest[name.len()..].starts_with(myde_core::text::is_word_char)
+                    });
+                    if sizeof {
+                        return self.set_status(format!("sizeof auf das Array „{name}“ – nicht extrahierbar"));
+                    }
                 }
                 st.outer.push(Outer { name, ty, changed: st.changed, needed: st.needed });
                 st = next_name(st);
