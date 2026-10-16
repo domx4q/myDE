@@ -136,3 +136,45 @@ fn unwrap_with_nothing_around_says_so() {
     assert!(status(&a).contains("nichts auszupacken"), "{}", status(&a));
     assert!(matches!(a.overlay, Overlay::None));
 }
+
+// ---- Introduce Constant ----
+
+const TEN: &str = "#include <stdio.h>\n\nint main(void) {\n    int a = 10;\n    return a + 10;\n}\n";
+
+#[test]
+fn introduce_constant_replaces_all_and_names_them_together() {
+    let mut a = app("const", "main.c", TEN);
+    caret(&mut a, 4, 16);
+    key(&mut a, KeyCode::Char('c'), M::CONTROL | M::ALT);
+    assert_eq!(rows(&a), ["Nur dieses ersetzen", "Alle 2 ersetzen"]);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(
+        text(&a),
+        "#include <stdio.h>\n#define WERT 10\n\nint main(void) {\n    int a = WERT;\n    return a + WERT;\n}\n"
+    );
+    let d = &a.docs[a.active].doc;
+    assert_eq!(d.rope().char_to_line(d.sels().primary().head), 5, "the caret stays at its literal");
+    typ(&mut a, "MAX");
+    assert_eq!(
+        text(&a),
+        "#include <stdio.h>\n#define MAX 10\n\nint main(void) {\n    int a = MAX;\n    return a + MAX;\n}\n"
+    );
+}
+
+#[test]
+fn introduce_constant_only_this_and_refusal() {
+    let mut a = app("const-one", "main.c", TEN);
+    caret(&mut a, 3, 13);
+    key(&mut a, KeyCode::Char('c'), M::CONTROL | M::ALT);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(
+        text(&a),
+        "#include <stdio.h>\n#define WERT 10\n\nint main(void) {\n    int a = WERT;\n    return a + 10;\n}\n"
+    );
+    caret(&mut a, 2, 6);
+    key(&mut a, KeyCode::Esc, M::NONE);
+    caret(&mut a, 2, 6);
+    key(&mut a, KeyCode::Char('c'), M::CONTROL | M::ALT);
+    assert!(status(&a).contains("Zahl"), "{}", status(&a));
+}

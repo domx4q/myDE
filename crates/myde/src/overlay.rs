@@ -92,6 +92,8 @@ pub enum PickKind {
     Paste,
     /// Surround With for lines `.0..=.1`; rows are `myde_core::surround::KINDS`.
     Surround(usize, usize),
+    /// Introduce Constant: the places per row (only this / all) and where the caret's literal starts.
+    Constant(Vec<Vec<(usize, usize)>>, usize),
     /// Unwrap: one change per row.
     Unwrap(Vec<myde_core::Change>),
     /// A menu of action IDs (Refactor menu).

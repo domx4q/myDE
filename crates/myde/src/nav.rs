@@ -130,6 +130,11 @@ impl App {
         match p.kind {
             PickKind::Paste => self.paste_from_history(p.selected),
             PickKind::Surround(first, last) => self.apply_surround(first, last, p.selected),
+            PickKind::Constant(mut lists, at) => {
+                if p.selected < lists.len() {
+                    self.apply_constant(lists.swap_remove(p.selected), at);
+                }
+            }
             PickKind::Unwrap(mut list) => {
                 if p.selected < list.len() {
                     self.apply_unwrap(list.swap_remove(p.selected));
