@@ -5,9 +5,11 @@ use crate::actions;
 use crate::app::App;
 use crate::bottom::DEFAULT_SIZE;
 use crate::overlay::{ConfirmKind, ConfirmState, Overlay, PickKind, PickState};
+use crate::runconfig::{self, RunConfig};
 use myde_core::Lang;
 use myde_core::build::{self, Choice, Kind, Launch};
 use myde_core::locations::{self, Loc, Severity};
+use myde_core::shellwords;
 use myde_core::symbols::SymKind;
 use myde_core::textpos::Enc;
 use myde_term::console::Console;
@@ -15,7 +17,7 @@ use myde_term::proc::{Proc, Spec};
 use myde_tui::console::Mark;
 use myde_tui::{input, termkeys};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
@@ -89,6 +91,8 @@ pub struct Target {
     pub cwd: PathBuf,
     /// Files of the automatic build.
     pub sources: Vec<PathBuf>,
+    /// Run configuration (Spec 14.1): arguments, input, environment; `cwd` already applied.
+    pub config: Option<RunConfig>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -118,6 +122,10 @@ pub struct RunState {
     pub flags_asked: bool,
     /// The build is for the debugger (Shift+F9): the program starts under gdb.
     pub debug_after: bool,
+    /// Chosen run configuration per main file (relative path → name), this session.
+    pub config_choice: HashMap<String, String>,
+    /// Target waiting for the compile_flags.txt answer.
+    pending_target: Option<Target>,
 }
 
 impl Default for RunState {
@@ -136,6 +144,8 @@ impl Default for RunState {
             chosen: None,
             flags_asked: false,
             debug_after: false,
+            config_choice: HashMap::new(),
+            pending_target: None,
         }
     }
 }
@@ -201,9 +211,15 @@ impl App {
                 _ => "Keine main()-Funktion in dieser Datei".to_string(),
             });
         };
+        self.start_or_ask(target, run);
+    }
+
+    /// Starts `target`, after asking for compile_flags.txt the first time in an automatic build.
+    pub(crate) fn start_or_ask(&mut self, target: Target, run: bool) {
         let c_file = self.lang_of(&target.file) == Lang::C;
         if target.kind == Kind::Auto && c_file && !self.run.flags_asked && !self.has_compile_db() {
             self.run.flags_asked = true;
+            self.run.pending_target = Some(target);
             self.overlay = Overlay::Confirm(ConfirmState {
                 text:
                     "compile_flags.txt anlegen, damit clangd dieselben Warnungen zeigt?\n\nEnter: anlegen · Esc: nein"
@@ -218,14 +234,44 @@ impl App {
     /// Target for the active file: make, CMake, or the automatic build of its `main()`.
     fn plan_target(&mut self) -> Option<Target> {
         let path = self.active_doc()?.doc.path.clone();
-        self.plan_for(&path)
+        self.plan_configured(&path)
+    }
+
+    /// Target for `path` with its chosen (else first) run configuration.
+    pub(crate) fn plan_configured(&mut self, path: &Path) -> Option<Target> {
+        let t = self.plan_for(path)?;
+        let rel = path.strip_prefix(&self.root).unwrap_or(path).display().to_string();
+        let mut list: Vec<RunConfig> = self.run_configs().into_iter().filter(|c| c.file == rel).collect();
+        let chosen = self.run.config_choice.get(&rel).and_then(|n| list.iter().position(|c| &c.name == n));
+        let config = (!list.is_empty()).then(|| list.swap_remove(chosen.unwrap_or(0)));
+        Some(self.with_config(t, config))
     }
 
     /// Target planned again for the file it came from (Ctrl+F5, Shift+F10 without `main()`):
-    /// includes, flags and the build kind may have changed since.
+    /// includes, flags, the build kind and its run configuration may have changed since.
     pub(crate) fn replan_last(&mut self) -> Option<Target> {
-        let file = self.run.target.as_ref()?.file.clone();
-        self.plan_for(&file)
+        let last = self.run.target.as_ref()?;
+        let (file, name) = (last.file.clone(), last.config.as_ref().map(|c| c.name.clone()));
+        let t = self.plan_for(&file)?;
+        let config = name.and_then(|n| self.run_configs().into_iter().find(|c| c.name == n));
+        Some(self.with_config(t, config))
+    }
+
+    /// The project's run configurations; a broken file is reported.
+    pub(crate) fn run_configs(&mut self) -> Vec<RunConfig> {
+        let (list, err) = runconfig::load(&self.root);
+        if let Some(e) = err {
+            self.set_error(e);
+        }
+        list
+    }
+
+    pub(crate) fn with_config(&self, mut t: Target, config: Option<RunConfig>) -> Target {
+        if let Some(c) = &config {
+            t.cwd = c.cwd_in(&self.root, &t.cwd);
+        }
+        t.config = config;
+        t
     }
 
     fn read_text(&self, p: &Path) -> Option<String> {
@@ -270,6 +316,7 @@ impl App {
                 cwd,
                 file: path,
                 sources: Vec::new(),
+                config: None,
             });
         }
         match build::detect(&self.root) {
@@ -282,6 +329,7 @@ impl App {
                 stem,
                 cwd: self.root.clone(),
                 sources: Vec::new(),
+                config: None,
             }),
             Kind::CMake => {
                 let mut steps = Vec::new();
@@ -310,6 +358,7 @@ impl App {
                     stem,
                     cwd: self.root.clone(),
                     sources: Vec::new(),
+                    config: None,
                 })
             }
             Kind::Auto | Kind::Script => {
@@ -333,6 +382,7 @@ impl App {
                     cwd: path.parent().unwrap_or(&self.root).to_path_buf(),
                     file: path,
                     sources: src.files,
+                    config: None,
                 })
             }
         }
@@ -462,7 +512,10 @@ impl App {
                 Err(e) => return self.set_error(format!("compile_flags.txt: {e}")),
             }
         }
-        self.build_and_run(run, false);
+        match self.run.pending_target.take() {
+            Some(t) => self.start_target(t, run),
+            None => self.build_and_run(run, false),
+        }
     }
 
     /// The program to start after a make/CMake build, or `None` (question asked or none found).
@@ -542,16 +595,38 @@ impl App {
 
     /// Starts `argv` on a pseudo terminal in the Run window; paths below the project show short.
     /// `tool`: `argv[0]` is a command to install (interpreter, cargo), not a built program.
-    fn launch_argv(&mut self, argv: Vec<String>, tool: bool) {
+    fn launch_argv(&mut self, mut argv: Vec<String>, tool: bool) {
         let cwd = self.run.target.as_ref().map_or_else(|| self.root.clone(), |t| t.cwd.clone());
+        let config = self.run.target.as_ref().and_then(|t| t.config.clone()).unwrap_or_default();
         let short =
             |a: &String| Path::new(a).strip_prefix(&self.root).map_or_else(|_| a.clone(), |p| p.display().to_string());
-        let shown = printable(&argv.iter().map(short).collect::<Vec<_>>().join(" "));
+        let mut shown = argv.iter().map(short).collect::<Vec<_>>().join(" ");
+        if !config.args.is_empty() {
+            // `cargo run` passes on what follows `--`.
+            if argv.first().is_some_and(|a| a == "cargo") {
+                argv.push("--".into());
+            }
+            argv.extend(config.args.iter().cloned());
+            shown = format!("{shown} {}", shellwords::join(&config.args));
+        }
+        if !config.input.is_empty() {
+            shown = format!("{shown} < {}", shellwords::join(std::slice::from_ref(&config.input)));
+        }
+        let shown = printable(&shown);
         self.run.console.line_start();
         self.run.console.print(&format!("\x1b[90m$ {shown}\x1b[0m\n"));
         self.run.program_from = self.run.console.cursor_row();
+        let input = (!config.input.is_empty()).then(|| cwd.join(&config.input));
+        if input.as_ref().is_some_and(|p| !p.is_file()) {
+            self.run.phase = Phase::Idle;
+            let msg = format!("Eingabedatei {} gibt es nicht", config.input);
+            self.run.console.print(&format!("\x1b[31m{}\x1b[0m\n", printable(&msg)));
+            return self.set_error(msg);
+        }
+        let pairs = config.env_pairs();
+        let env: Vec<(&str, &str)> = pairs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         let (rows, cols) = self.run.console.size();
-        let spec = Spec { argv: &argv, cwd: &cwd, env: &[], env_remove: &[], stdin: None };
+        let spec = Spec { argv: &argv, cwd: &cwd, env: &env, env_remove: &[], stdin: input.as_deref() };
         match Proc::program(&spec, rows, cols, self.waker.clone()) {
             Ok(p) => {
                 self.run.console.attach(p, false);
