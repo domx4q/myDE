@@ -206,6 +206,9 @@ keine Copyleft-Lizenz (GPL/LGPL/MPL). Eingebaut sind außerdem die Rust-Standard
 (Apache-2.0, unverändert; Herkunft in `docs/reference/jetbrains-keymaps/README.md`). Die vollständigen
 Texte erzeugt `scripts/third-party.py` als `THIRD-PARTY-LICENSES.txt`.
 
+Herkunft des eigenen Codes: Abgleich mit der Open-Source-Datenbank SCANOSS, Protokoll und Rohdaten in
+`docs/oss-scan/` (`scripts/oss-scan.sh` wiederholt ihn).
+
 ## Andere Sprachen (Alltags-Ausgabe)
 
 Neben C kennt myDE C++, Rust, Python, Shell, Go, JavaScript/TypeScript und Java (Farben, `Ctrl+/`,
