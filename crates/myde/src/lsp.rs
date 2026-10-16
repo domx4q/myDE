@@ -74,6 +74,8 @@ pub enum Pending {
         version: u64,
         count: usize,
     },
+    /// One question before the Change Signature dialog.
+    ChangeSig(Box<crate::signature::SigFlow>),
     /// One question of an Extract Function.
     ExtractFn(Box<crate::extract::ExtractFn>),
     /// `documentHighlight` for Inline Variable at `head`.

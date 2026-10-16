@@ -166,6 +166,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "IntroduceConstant",
     "Inline",
     "ExtractMethod",
+    "ChangeSignature",
     "ActivateProblemsViewToolWindow",
     "HideActiveWindow",
     "GotoFile",
@@ -829,6 +830,11 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         #[cfg(feature = "lsp")]
         "HighlightUsagesInFile" => {
             app.highlight_usages_in_file();
+            true
+        }
+        #[cfg(feature = "lsp")]
+        "ChangeSignature" => {
+            app.change_signature();
             true
         }
         #[cfg(feature = "lsp")]
