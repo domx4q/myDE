@@ -120,13 +120,13 @@ impl App {
                 (new.char_to_line(a), new.char_to_line(b))
             })
             .collect();
-        let (Some(l0), Some(l1)) = (touched.iter().map(|t| t.0).min(), touched.iter().map(|t| t.1).max()) else {
+        if touched.is_empty() {
             return changes;
-        };
-        let end = if l1 + 1 < new.len_lines() { new.line_to_byte(l1 + 1) } else { new.len_bytes() };
+        }
+        let lines: Vec<(usize, usize)> = touched.iter().map(|&(a, b)| (a + 1, b + 1)).collect();
         let style = crate::format::style_arg(&dv.doc.path, &self.config.format.style, &self.settings);
-        let range = Some((new.line_to_byte(l0), end));
-        let Ok(repls) = crate::format::run(&self.config.format.command, &style, &dv.doc.path, &new.to_string(), range)
+        let Ok(repls) =
+            crate::format::run_lines(&self.config.format.command, &style, &dv.doc.path, &new.to_string(), &lines)
         else {
             return changes;
         };
@@ -134,10 +134,15 @@ impl App {
             return changes;
         };
         Transaction::new(&new, fixes).apply(&mut new);
-        let (a, b): (Vec<char>, Vec<char>) = (old.chars().collect(), new.chars().collect());
-        let pre = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
-        let suf = a[pre..].iter().rev().zip(b[pre..].iter().rev()).take_while(|(x, y)| x == y).count();
-        vec![Change { from: pre, to: a.len() - suf, text: b[pre..b.len() - suf].iter().collect() }]
+        // Line blocks from the old to the new text: carets on other lines keep their place.
+        let (old, new) = (old.to_string(), new.to_string());
+        myde_core::diff::hunks(&new, &old)
+            .iter()
+            .map(|h| {
+                let (from, to, text) = myde_core::diff::rollback(&new, &old, h);
+                Change { from, to, text }
+            })
+            .collect()
     }
 
     #[cfg(not(feature = "format"))]

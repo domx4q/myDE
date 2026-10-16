@@ -654,3 +654,75 @@ fn refactor_menu_lists_what_fits_and_runs_the_choice() {
     key(&mut a, KeyCode::Enter, M::NONE);
     assert!(pump(&mut a, |_| recorded(&rec).contains("textDocument/hover")));
 }
+
+// ---- Review findings ----
+
+#[test]
+fn restyle_leaves_untouched_lines_and_carets_alone() {
+    if std::process::Command::new("clang-format").arg("--version").output().is_err() {
+        eprintln!("clang-format fehlt – Test übersprungen");
+        return;
+    }
+    let src = "int a;\nint b;\nint   keep  =  1;\nint c;\nint d;\n";
+    let fix = json!({"title": "Fix", "kind": "quickfix", "edit": {"changes": {"$URI": [
+        {"range": range(0, 0, 6), "newText": "int   a2;"},
+        {"range": range(4, 0, 6), "newText": "int   d2;"}]}}});
+    let (_, _, mut a) = lsp_app("restyle", src, json!({"textDocument/codeAction": [fix]}));
+    caret(&mut a, 2, 6);
+    key(&mut a, KeyCode::Enter, M::ALT);
+    assert!(pump(&mut a, |a| matches!(a.overlay, Overlay::Pick(_))));
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), "int a2;\nint b;\nint   keep  =  1;\nint c;\nint d2;\n");
+    let d = &a.docs[0].doc;
+    assert_eq!(d.sels().primary().head, d.rope().line_to_char(2) + 6, "the caret stays");
+}
+
+#[test]
+fn safe_delete_refuses_when_the_name_is_not_where_clangd_says() {
+    let (d, mut a) =
+        delete_app("sdel-stale", json!([]), |d| json!([loc("a.c", d, 3, 4, 9)]), |d| json!([loc("b.h", d, 0, 4, 9)]));
+    fs::write(d.join("b.h"), "void other(void);\nint twice(int n);\n").unwrap();
+    key(&mut a, KeyCode::Delete, M::ALT);
+    assert!(pump(&mut a, |a| status(a).contains("geändert")), "{}", status(&a));
+    assert_eq!(text(&a), TWICE_C);
+    assert_eq!(fs::read_to_string(d.join("b.h")).unwrap(), "void other(void);\nint twice(int n);\n");
+}
+
+#[test]
+fn safe_delete_ignores_recursive_calls() {
+    let rec_c = TWICE_C.replace("return 2 * n;", "return n ? twice(n - 1) : 0;");
+    let (d, mut a) =
+        delete_app("sdel-rec", json!([]), |d| json!([loc("a.c", d, 3, 4, 9)]), |d| json!([loc("b.h", d, 0, 4, 9)]));
+    drop(a);
+    fs::write(d.join("a.c"), &rec_c).unwrap();
+    let script = json!({"textDocument/references": {"__seq": [[loc("a.c", &d, 4, 15, 20)], [loc("a.c", &d, 3, 4, 9), loc("a.c", &d, 4, 15, 20)]]},
+                        "textDocument/declaration": [loc("b.h", &d, 0, 4, 9)]});
+    fake_lsp(&d, &script);
+    a = App::new(Options {
+        files: vec![d.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    assert!(pump(&mut a, |a| a.lsp.is_ready()));
+    caret(&mut a, 3, 5);
+    key(&mut a, KeyCode::Delete, M::ALT);
+    assert!(pump(&mut a, |a| !text(a).contains("twice")), "{} {}", text(&a), status(&a));
+}
+
+#[test]
+fn safe_delete_second_press_counts_only_without_moving_away() {
+    let (d, mut a) =
+        delete_app("sdel-arm", json!([]), |d| json!([loc("a.c", d, 3, 4, 9)]), |d| json!([loc("b.h", d, 0, 4, 9)]));
+    fs::write(d.join("c.c"), "int x(void) { return twice(2); }\n").unwrap();
+    key(&mut a, KeyCode::Delete, M::ALT);
+    assert!(pump(&mut a, |a| matches!(a.overlay, Overlay::Pick(_))));
+    key(&mut a, KeyCode::Esc, M::NONE);
+    caret(&mut a, 0, 0);
+    a.after_event();
+    caret(&mut a, 3, 5);
+    a.after_event();
+    key(&mut a, KeyCode::Delete, M::ALT);
+    assert!(pump(&mut a, |a| matches!(a.overlay, Overlay::Pick(_))), "asks again: {}", status(&a));
+    assert_eq!(text(&a), TWICE_C);
+}
