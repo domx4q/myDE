@@ -212,6 +212,8 @@ impl App {
             Overlay::Rename(_) => self.rename_key(k),
             #[cfg(feature = "lsp")]
             Overlay::Signature(_) => self.signature_key(k),
+            #[cfg(feature = "run")]
+            Overlay::RunConfig(_) => self.run_config_key(k),
             Overlay::Goto(_) => self.goto_popup_key(k),
             Overlay::Mnemonic => self.mnemonic_key(k),
             Overlay::FileOp(_) => self.fileop_key(k),

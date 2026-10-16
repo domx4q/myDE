@@ -197,6 +197,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "CompileDirty",
     "Run",
     "Rerun",
+    "ChooseRunConfiguration",
     "Stop",
     "ToggleLineBreakpoint",
     "Debug",
@@ -917,6 +918,11 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         #[cfg(feature = "run")]
         "CompileDirty" | "Run" | "Rerun" => {
             app.build_and_run(id != "CompileDirty", id == "Rerun");
+            true
+        }
+        #[cfg(feature = "run")]
+        "ChooseRunConfiguration" => {
+            app.choose_run_configuration();
             true
         }
         #[cfg(feature = "debugger")]
