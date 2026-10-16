@@ -23,6 +23,8 @@ pub mod debug;
 pub mod dialogs;
 pub mod docview;
 pub mod events;
+#[cfg(feature = "lsp")]
+pub mod extract;
 pub mod features;
 pub mod fields;
 pub mod fileops;

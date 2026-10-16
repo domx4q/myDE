@@ -866,3 +866,119 @@ fn review_inline_allows_a_logical_and() {
     assert!(pump(&mut a, |a| !text(a).contains("int d")), "{}", status(&a));
     assert_eq!(text(&a), "int f(int i, int k) {\n    return k && (i * 2);\n}\n");
 }
+
+// ---- Extract Function ----
+
+fn select_lines(a: &mut App, first: usize, last: usize) {
+    let d = &mut a.docs[a.active].doc;
+    let (from, to) = (d.rope().line_to_char(first), d.rope().line_to_char(last + 1));
+    d.set_sels(Selections::single(myde_core::Selection::new(from, to)));
+}
+
+/// Real clangd: selects lines and extracts until it worked (clangd may still be starting).
+fn real_extract(name: &str, src: &str, first: usize, last: usize) -> App {
+    let mut a = real_app(name, src);
+    for _ in 0..6 {
+        select_lines(&mut a, first, last);
+        key(&mut a, KeyCode::Char('m'), M::CONTROL | M::ALT);
+        if pump(&mut a, |a| text(a) != src || status(a).contains("nicht") || status(a).contains("vor die")) {
+            break;
+        }
+    }
+    a
+}
+
+const SUM_C: &str = "#include <stdio.h>\n\n// Sum.\nint sum(int n) {\n    int s = 0;\n    for (int i = 0; i < n; i++) {\n        s += i;\n    }\n    printf(\"%d\\n\", s);\n    return s;\n}\n";
+
+#[test]
+fn real_clangd_extracts_a_function_returning_the_changed_variable() {
+    if !clangd_available() {
+        eprintln!("clangd fehlt – Test übersprungen");
+        return;
+    }
+    let mut a = real_extract("real-extract-fn", SUM_C, 5, 7);
+    assert_eq!(
+        text(&a),
+        "#include <stdio.h>\n\nstatic int neue_funktion(int n, int s) {\n    for (int i = 0; i < n; i++) {\n        s += i;\n    }\n    return s;\n}\n\n// Sum.\nint sum(int n) {\n    int s = 0;\n    s = neue_funktion(n, s);\n    printf(\"%d\\n\", s);\n    return s;\n}\n",
+        "{}",
+        status(&a)
+    );
+    typ(&mut a, "summe");
+    assert!(
+        text(&a).contains("static int summe(int n, int s)") && text(&a).contains("s = summe(n, s);"),
+        "{}",
+        text(&a)
+    );
+}
+
+#[test]
+fn real_clangd_extracts_with_pointer_outputs() {
+    if !clangd_available() {
+        eprintln!("clangd fehlt – Test übersprungen");
+        return;
+    }
+    let src =
+        "void g(int a, int b);\nvoid f(void) {\n    int a = 0, b = 0;\n    a = 1;\n    b = a + b;\n    g(a, b);\n}\n";
+    let a = real_extract("real-extract-ptr", src, 3, 4);
+    assert_eq!(
+        text(&a),
+        "void g(int a, int b);\nstatic void neue_funktion(int *a, int *b) {\n    (*a) = 1;\n    (*b) = (*a) + (*b);\n}\n\nvoid f(void) {\n    int a = 0, b = 0;\n    neue_funktion(&a, &b);\n    g(a, b);\n}\n",
+        "{}",
+        status(&a)
+    );
+}
+
+#[test]
+fn real_clangd_refuses_a_declaration_used_afterwards() {
+    if !clangd_available() {
+        eprintln!("clangd fehlt – Test übersprungen");
+        return;
+    }
+    let src = "int f(void) {\n    int k = 2;\n    return k;\n}\n";
+    let a = real_extract("real-extract-inner", src, 1, 1);
+    assert!(status(&a).contains("„k“"), "{}", status(&a));
+    assert_eq!(text(&a), src);
+}
+
+#[test]
+fn extract_refuses_return_without_asking_the_server() {
+    let (_, rec, mut a) = lsp_app("extract-return", SUM_C, json!({}));
+    select_lines(&mut a, 8, 9);
+    key(&mut a, KeyCode::Char('m'), M::CONTROL | M::ALT);
+    assert!(status(&a).contains("return"), "{}", status(&a));
+    assert!(!recorded(&rec).contains("textDocument/definition"));
+}
+
+#[test]
+fn real_clangd_refuses_types_of_the_function() {
+    if !clangd_available() {
+        eprintln!("clangd fehlt – Test übersprungen");
+        return;
+    }
+    let src = "int f(void) {\n    struct Q { int v; } q;\n    q.v = 1;\n    q.v += 2;\n    return q.v;\n}\n";
+    let a = real_extract("real-extract-local-struct", src, 2, 3);
+    assert!(status(&a).contains("„q“"), "{}", status(&a));
+    assert_eq!(text(&a), src);
+}
+
+#[test]
+fn real_clangd_extract_keeps_loop_state_and_refuses_sizeof_of_arrays() {
+    if !clangd_available() {
+        eprintln!("clangd fehlt – Test übersprungen");
+        return;
+    }
+    // `s` carries from one round to the next: it must come back.
+    let src = "int g(int x);\nint f(int n) {\n    int s = 0;\n    for (int i = 0; i < n; i++) {\n        s += i;\n        g(s);\n    }\n    return 0;\n}\n";
+    let a = real_extract("real-extract-loop", src, 4, 5);
+    assert!(
+        text(&a).contains("s = neue_funktion(i, s);") || text(&a).contains("s = neue_funktion(s, i);"),
+        "{}",
+        text(&a)
+    );
+    let arr = "int f(void) {\n    int a[4] = {1, 2, 3, 4};\n    int sum = 0;\n    for (unsigned i = 0; i < sizeof a / sizeof a[0]; i++)\n        sum += a[i];\n    return sum;\n}\n";
+    let b = real_extract("real-extract-sizeof", arr, 3, 4);
+    assert!(status(&b).contains("sizeof"), "{}", status(&b));
+    let st = "#include <stddef.h>\nsize_t f(size_t n) {\n    size_t k = n;\n    k *= 2;\n    return k;\n}\n";
+    let c = real_extract("real-extract-size-t", st, 3, 3);
+    assert!(text(&c).contains("static size_t neue_funktion(size_t k)"), "{} {}", text(&c), status(&c));
+}

@@ -159,6 +159,7 @@ impl Feature {
                 "HighlightUsagesInFile",
                 "SafeDelete",
                 "Inline",
+                "ExtractMethod",
                 "ActivateProblemsViewToolWindow",
                 "GotoNextError",
                 "GotoPreviousError",
