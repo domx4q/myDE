@@ -86,6 +86,8 @@ pub mod semantic;
 #[path = "semantic_off.rs"]
 pub mod semantic;
 pub mod side;
+#[cfg(feature = "lsp")]
+pub mod signature;
 pub mod surround;
 pub mod symindex;
 #[cfg(feature = "templates")]

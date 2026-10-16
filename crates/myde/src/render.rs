@@ -630,6 +630,13 @@ impl App {
                     cursor = None;
                 }
                 #[cfg(feature = "lsp")]
+                Overlay::Signature(st) => {
+                    let rows = App::signature_rows(st);
+                    let title = format!("Signatur von {}", st.name);
+                    let help = " ↑↓ · Alt+↑↓ verschieben · Alt+Einfg neu (Typ Name = Wert) · Alt+Entf weg · Enter";
+                    cursor = overlays::render_form(buf, area, &title, &rows, st.selected, help, &self.theme);
+                }
+                #[cfg(feature = "lsp")]
                 Overlay::Rename(st) => {
                     cursor =
                         Some(overlays::render_prompt(buf, area, "Umbenennen", " Neuer Name: ", &st.field, &self.theme));
