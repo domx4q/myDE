@@ -827,3 +827,42 @@ fn real_clangd_inlines_a_variable() {
     assert!(ok, "{} {}", text(&a), status(&a));
     assert_eq!(text(&a), "int g(int x);\nint f(int i) {\n    return g(i);\n}\n");
 }
+
+#[test]
+fn review_inline_refuses_macros_member_writes_arrays_and_later_changes() {
+    // A use inside a macro: clangd reports the macro's name.
+    let mac = "#define USE (d + 1)\nint f(int i) {\n    int d = i * 2;\n    return USE;\n}\n";
+    let mut a = inline_app("inline-macro", mac, hl(&[(2, 8, 9, 1), (3, 11, 14, 1)]));
+    caret(&mut a, 2, 8);
+    key(&mut a, KeyCode::Char('n'), M::CONTROL | M::ALT);
+    assert!(pump(&mut a, |a| status(a).contains("Makro")), "{}", status(&a));
+
+    let member = "struct P { int x; };\nint f(struct P q) {\n    struct P p = q;\n    p.x = 1;\n    return p.x;\n}\n";
+    let mut b = inline_app("inline-member", member, hl(&[(2, 13, 14, 1), (3, 4, 5, 1), (4, 11, 12, 2)]));
+    caret(&mut b, 2, 13);
+    key(&mut b, KeyCode::Char('n'), M::CONTROL | M::ALT);
+    assert!(pump(&mut b, |a| status(a).contains("geändert")), "{}", status(&b));
+
+    let arr = "int f(void) {\n    char s[] = \"abc\";\n    return s[0];\n}\n";
+    let mut c = inline_app("inline-array", arr, hl(&[(1, 9, 10, 1), (2, 11, 12, 2)]));
+    caret(&mut c, 1, 9);
+    key(&mut c, KeyCode::Char('n'), M::CONTROL | M::ALT);
+    assert!(pump(&mut c, |a| status(a).contains("Array")), "{}", status(&c));
+
+    let swap = "void f(int a, int b) {\n    int t = a;\n    a = b;\n    b = t;\n}\n";
+    let mut e = inline_app("inline-swap", swap, hl(&[(1, 8, 9, 1), (3, 8, 9, 2)]));
+    caret(&mut e, 1, 8);
+    key(&mut e, KeyCode::Char('n'), M::CONTROL | M::ALT);
+    assert!(pump(&mut e, |a| status(a).contains("„a“")), "{}", status(&e));
+    assert_eq!(text(&e), swap);
+}
+
+#[test]
+fn review_inline_allows_a_logical_and() {
+    let t = "int f(int i, int k) {\n    int d = i * 2;\n    return k && d;\n}\n";
+    let mut a = inline_app("inline-and", t, hl(&[(1, 8, 9, 1), (2, 16, 17, 2)]));
+    caret(&mut a, 2, 16);
+    key(&mut a, KeyCode::Char('n'), M::CONTROL | M::ALT);
+    assert!(pump(&mut a, |a| !text(a).contains("int d")), "{}", status(&a));
+    assert_eq!(text(&a), "int f(int i, int k) {\n    return k && (i * 2);\n}\n");
+}

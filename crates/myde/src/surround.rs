@@ -12,6 +12,15 @@ pub(crate) fn c_like(app: &App) -> bool {
 }
 
 impl App {
+    /// A menu chose positions in document `version`: still the same text?
+    pub(crate) fn menu_still_fits(&mut self, version: u64) -> bool {
+        let fits = self.active_doc().is_some_and(|d| d.doc.version() == version);
+        if !fits {
+            self.set_status("Datei wurde inzwischen geändert – bitte nochmals");
+        }
+        fits
+    }
+
     /// `SurroundWith`: menu for the selected lines (or the caret line).
     pub fn surround_with(&mut self) -> bool {
         if !c_like(self) {
@@ -32,7 +41,7 @@ impl App {
             title: "Umgeben mit".into(),
             rows,
             selected: 0,
-            kind: PickKind::Surround(first, last),
+            kind: PickKind::Surround(first, last, dv.doc.version()),
         });
         true
     }
@@ -42,6 +51,11 @@ impl App {
         let unit = self.settings.indent_unit.clone();
         let Some(dv) = self.docs.get(self.active) else { return };
         if last >= dv.doc.rope().len_lines() {
+            return;
+        }
+        let comment_end = (first..=last).any(|l| myde_core::text::line_string(dv.doc.rope(), l).contains("*/"));
+        if KINDS[i].0 == myde_core::surround::Kind::Comment && comment_end {
+            self.set_status("Die Zeilen enthalten schon */ – dafür #if 0 nehmen");
             return;
         }
         let (from, to, parsed) = surround(dv.doc.rope(), first, last, KINDS[i].0, &unit);
@@ -80,8 +94,8 @@ impl App {
             return true;
         }
         let (rows, changes) = opts.into_iter().unzip();
-        self.overlay =
-            Overlay::Pick(PickState { title: "Auspacken".into(), rows, selected: 0, kind: PickKind::Unwrap(changes) });
+        let kind = PickKind::Unwrap(changes, dv.doc.version());
+        self.overlay = Overlay::Pick(PickState { title: "Auspacken".into(), rows, selected: 0, kind });
         true
     }
 
@@ -116,7 +130,7 @@ impl App {
             return true;
         }
         let rows = vec!["Nur dieses ersetzen".into(), format!("Alle {} ersetzen", all.len())];
-        let kind = PickKind::Constant(vec![vec![lit], all], lit.0);
+        let kind = PickKind::Constant(vec![vec![lit], all], lit.0, dv.doc.version());
         self.overlay = Overlay::Pick(PickState { title: "Konstante einführen".into(), rows, selected: 0, kind });
         true
     }
@@ -129,7 +143,9 @@ impl App {
         let Some(&(a, b)) = ranges.first().filter(|r| r.1 <= rope.len_chars()) else { return };
         let lit = rope.slice(a..b).to_string();
         let at = myde_core::constant::define_at(rope);
-        let line = format!("#define {CONSTANT} {lit}\n");
+        // `-10` keeps its sign where the name stands (`a * -10` → `a * (-10)`).
+        let value = if lit.starts_with('-') { format!("({lit})") } else { lit };
+        let line = format!("#define {CONSTANT} {value}\n");
         let n = CONSTANT.chars().count();
         // New places: the define's name, then each replacement shifted by what came before it.
         let mut places = vec![(at + 8, at + 8 + n)];
