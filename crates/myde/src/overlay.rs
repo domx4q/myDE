@@ -88,6 +88,8 @@ pub enum PickKind {
     /// The Git menu (Alt+`): action IDs.
     #[cfg(feature = "git")]
     Vcs(Vec<&'static str>),
+    /// The clipboard history (Ctrl+Shift+V); rows match `Clipboard::history`.
+    Paste,
 }
 
 pub struct PickState {

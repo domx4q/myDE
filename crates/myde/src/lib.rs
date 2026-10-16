@@ -34,6 +34,7 @@ pub mod git;
 #[path = "git_off.rs"]
 pub mod git;
 pub mod goto;
+pub mod hippie;
 pub mod legacy;
 #[cfg(feature = "lsp")]
 pub mod lsp;

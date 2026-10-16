@@ -2,9 +2,7 @@
 
 use crate::app::App;
 use crate::docview::Diag;
-#[cfg(any(feature = "lsp", feature = "run", feature = "git"))]
-use crate::overlay::PickKind;
-use crate::overlay::{Overlay, PickState};
+use crate::overlay::{Overlay, PickKind, PickState};
 use myde_core::Selections;
 use myde_core::textpos::{Enc, LspPos, from_lsp_in};
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
@@ -104,6 +102,7 @@ impl App {
             KeyCode::Home => p.selected = 0,
             KeyCode::End => p.selected = last,
             KeyCode::Esc => self.overlay = Overlay::None,
+            KeyCode::Delete if matches!(p.kind, PickKind::Paste) => self.forget_history_entry(),
             KeyCode::Enter => {
                 if let Overlay::Pick(p) = std::mem::replace(&mut self.overlay, Overlay::None) {
                     self.choose(p);
@@ -116,6 +115,7 @@ impl App {
 
     fn choose(&mut self, p: PickState) {
         match p.kind {
+            PickKind::Paste => self.paste_from_history(p.selected),
             #[cfg(feature = "lsp")]
             PickKind::Usages(list) => {
                 if let Some((path, pos)) = list.get(p.selected).cloned() {
