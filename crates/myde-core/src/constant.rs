@@ -2,7 +2,7 @@
 //! `#define` goes.
 
 use crate::lexer::{Lang, LexState, Tok, lex_line};
-use crate::text::{line_start, line_string};
+use crate::text::{is_word_char, line_start, line_string, unary_operator};
 use ropey::Rope;
 
 /// Literal tokens (numbers, strings, characters) outside comments and preprocessor lines.
@@ -35,6 +35,9 @@ pub fn literal_at(rope: &Rope, lang: Lang, from: usize, to: usize) -> Option<(us
     let lead = text.len() - text.trim_start().len();
     let (a, b) = (from + text[..lead].chars().count(), from + text.trim_end().chars().count());
     let minus = a < b && rope.char(a) == '-';
+    if minus && !unary_operator(rope, a) {
+        return None; // `a-10`: a subtraction
+    }
     let start = if minus { a + 1 } else { a };
     list.contains(&(start, b)).then_some((a, b))
 }
@@ -48,14 +51,16 @@ pub fn occurrences(rope: &Rope, lang: Lang, lit: &str) -> Vec<(usize, usize)> {
     literals(rope, lang)
         .into_iter()
         .filter(|&(a, b)| rope.slice(a..b) == body)
+        // `L"ab"`, `u8"ab"`: a prefix makes another literal.
+        .filter(|&(a, _)| a == 0 || !is_word_char(rope.char(a - 1)))
         .filter_map(|(a, b)| {
-            let before = a.checked_sub(1).map(|p| rope.char(p));
-            match (minus, before) {
-                (true, Some('-')) => Some((a - 1, b)),
-                (true, _) => None,
-                // `-10` is a different value than `10`.
-                (false, Some('-')) => None,
-                (false, _) => Some((a, b)),
+            let sign = a > 0 && rope.char(a - 1) == '-' && unary_operator(rope, a - 1);
+            match (minus, sign) {
+                (true, true) => Some((a - 1, b)),
+                (true, false) => None,
+                // `-10` is a different value than `10` (but `a-10` holds a 10).
+                (false, true) => None,
+                (false, false) => Some((a, b)),
             }
         })
         .collect()
@@ -66,12 +71,15 @@ pub fn occurrences(rope: &Rope, lang: Lang, lit: &str) -> Vec<(usize, usize)> {
 pub fn define_at(rope: &Rope) -> usize {
     let mut at = 0;
     let mut in_comment = false;
+    let mut continued = false;
     for line in 0..rope.len_lines() {
         let text = line_string(rope, line);
         let t = text.trim();
+        let directive = continued || t.starts_with('#');
+        continued = directive && t.ends_with('\\');
         if in_comment {
             in_comment = !t.contains("*/");
-        } else if t.starts_with('#') {
+        } else if directive {
             at = if line + 1 < rope.len_lines() { line_start(rope, line + 1) } else { rope.len_chars() };
         } else if t.starts_with("/*") {
             in_comment = !t.contains("*/");
@@ -122,5 +130,19 @@ mod tests {
         let guard = "#ifndef A_H\n#define A_H\n\nint f(void);\n#endif\n";
         assert_eq!(define_at(&Rope::from_str(guard)), "#ifndef A_H\n#define A_H\n".len());
         assert_eq!(define_at(&Rope::from_str("/* c\n */\nint x;\n")), 0);
+    }
+
+    #[test]
+    fn review_binary_minus_prefixes_and_macro_continuations() {
+        let t = "int y = a-10; int z = -10; int w = 2 - 10;\nint v(void) { return -10; }\n";
+        let r = Rope::from_str(t);
+        assert_eq!(occurrences(&r, Lang::C, "-10").len(), 2, "only the signs");
+        assert_eq!(occurrences(&r, Lang::C, "10").len(), 2, "a-10 and 2 - 10 hold a 10");
+        let m = at(t, "-10;");
+        assert_eq!(literal_at(&r, Lang::C, m, m + 3), None, "a binary minus is no sign");
+        let p = "char *s = L\"ab\"; char *u = \"ab\";\n";
+        assert_eq!(occurrences(&Rope::from_str(p), Lang::C, "\"ab\"").len(), 1, "L\"ab\" is another literal");
+        let mac = "#define M(a) \\\n    ((a) + 10)\nint x;\n";
+        assert_eq!(define_at(&Rope::from_str(mac)), at(mac, "int x"));
     }
 }
