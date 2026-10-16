@@ -173,12 +173,38 @@ Beide legen die Programme nach `~/.local/bin`, Einstellungen und Notizen nach `~
 aktualisiert die Programme. Entfernen: `rm ~/.local/bin/myde ~/.local/bin/myde-kitty
 ~/.local/bin/myde-gui ~/.local/share/applications/myde.desktop` (Einstellungen in `~/.config/myde`).
 
-Archiv selbst bauen (Rust mit Target `x86_64-unknown-linux-musl`, `zip`):
+Archiv selbst bauen (rustup, `zip`, `python3`):
 
     scripts/release.sh       # target/release-pkg/myde.zip und myde.tar.gz, übernimmt ~/.config/myde
                              # (Einstellungen und Notizen)
     scripts/release.sh --embed-notes   # Notizen komprimiert ins Programm statt in notes/
     scripts/rehearsal.sh     # Generalprobe in Docker (debian:stable)
+
+Das Archiv enthält `PRUEFSUMME.txt` (SHA-256 von `myde`, Version, Funktionen) und
+`THIRD-PARTY-LICENSES.txt` (Lizenzen aller eingebauten Fremdbausteine).
+
+## Nachbauen und Prüfsumme
+
+Das Programm im Archiv lässt sich aus dem Quellcode Byte für Byte nachbauen: Wer den Quellcode
+derselben Version baut, bekommt dieselbe Datei und dieselbe SHA-256-Prüfsumme – auf jedem
+x86-64-Linux, unabhängig von Ordner, Benutzer und System. So lässt sich prüfen, dass `myde` genau aus
+diesem Quellcode stammt.
+
+    scripts/repro.sh --docker   # nur Docker nötig (Image rust:1.98.0-bookworm), ~3 Minuten
+    scripts/repro.sh            # mit rustup; installiert Rust 1.98.0, falls es fehlt
+
+Beide geben die Prüfsumme aus; sie muss mit `PRUEFSUMME.txt` übereinstimmen. Gleich wird sie nur bei
+gleicher Version, gleichen Funktionen (`MYDE_FEATURES`, Vorgabe `klausur`) und ohne eingebettete
+Notizen (bzw. mit denselben Notizen über `MYDE_EMBED_NOTES`). `scripts/release.sh` baut das
+Archiv-Programm genauso.
+
+## Lizenzen
+
+Die Fremdbausteine (crates.io) stehen unter MIT, Apache-2.0, Zlib, ISC, BSL-1.0 oder Unicode-3.0 –
+keine Copyleft-Lizenz (GPL/LGPL/MPL). Eingebaut sind außerdem die Rust-Standardbibliothek
+(MIT/Apache-2.0), musl (MIT) und die JetBrains-Tastenbelegungen aus IntelliJ IDEA Community
+(Apache-2.0, unverändert; Herkunft in `docs/reference/jetbrains-keymaps/README.md`). Die vollständigen
+Texte erzeugt `scripts/third-party.py` als `THIRD-PARTY-LICENSES.txt`.
 
 ## Andere Sprachen (Alltags-Ausgabe)
 
