@@ -201,7 +201,23 @@ Archiv-Programm genauso.
 
 ## Lizenzen
 
-myDE ist freie Software unter der **GNU General Public License, Version 3 oder neuer**
+    myDE – JetBrains-ähnliche Terminal-IDE für C
+    Copyright (C) 2026  Dominik Fuchs
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+Kurz: myDE ist freie Software unter der **GNU General Public License, Version 3 oder neuer**
 (GPL-3.0-or-later, Text in `LICENSE`): Jeder darf es nutzen, untersuchen, ändern und weitergeben –
 wer es weitergibt, auch in veränderter Form, muss den Quellcode unter derselben Lizenz mitgeben.
 Ohne jede Gewähr. Das Archiv enthält deshalb `LICENSE` und den Quellcode (`myde-quellcode.tar.gz`,
