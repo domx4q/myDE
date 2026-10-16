@@ -205,6 +205,8 @@ fn release_packs_everything_with_execute_bits() {
         "myde/config/config.toml",
         "myde/config/keymap.xml",
         "myde/notes/",
+        "myde/THIRD-PARTY-LICENSES.txt",
+        "myde/PRUEFSUMME.txt",
     ] {
         assert!(list.lines().any(|l| l.ends_with(f)), "{f} fehlt:\n{list}");
     }
@@ -213,6 +215,13 @@ fn release_packs_everything_with_execute_bits() {
     }
     let tar = Command::new("tar").arg("-tzf").arg(out_dir.join("myde.tar.gz")).output().unwrap();
     assert!(String::from_utf8_lossy(&tar.stdout).lines().any(|l| l == "myde/config/keymap.xml"));
+    let sum = fs::read_to_string(out_dir.join("myde/PRUEFSUMME.txt")).unwrap();
+    let want = Command::new("sha256sum").arg("myde").current_dir(out_dir.join("myde")).output().unwrap();
+    assert!(sum.contains(String::from_utf8_lossy(&want.stdout).trim()), "{sum}");
+    let lic = fs::read_to_string(out_dir.join("myde/THIRD-PARTY-LICENSES.txt")).unwrap();
+    for part in ["ratatui ", "Rust standard library", "musl libc", "IntelliJ IDEA Community", "Apache License"] {
+        assert!(lic.contains(part), "{part} fehlt in den Lizenzen");
+    }
     assert!(String::from_utf8_lossy(&out.stdout).contains("entpackt:"));
 }
 
