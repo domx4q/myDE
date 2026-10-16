@@ -316,7 +316,7 @@ impl App {
         if let Some(here) = here
             && here.0 != h.path
         {
-            self.back.push(here);
+            self.push_back(here);
             self.forward.clear();
         }
     }

@@ -106,7 +106,7 @@ impl App {
         self.open(&path);
         let Some(i) = self.docs.iter().position(|d| d.doc.path == path) else { return };
         let pos = from_lsp_in(self.docs[i].doc.rope(), range.0, self.lsp.enc_of(&path));
-        self.back.push(from);
+        self.push_back(from);
         self.forward.clear();
         self.jump(i, pos);
     }

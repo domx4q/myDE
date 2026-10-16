@@ -8,21 +8,52 @@ pub struct Clipboard {
     text: String,
     whole_line: bool,
     system: bool,
+    /// Copied texts, newest first (Ctrl+Shift+V); only in memory.
+    history: Vec<(String, bool)>,
 }
 
 const TIMEOUT: Duration = Duration::from_millis(500);
+const HISTORY: usize = 20;
+/// Larger texts are pasted as usual but not kept in the history.
+const HISTORY_MAX_BYTES: usize = 1 << 20;
 
 impl Clipboard {
     pub fn new(system: bool) -> Self {
-        Self { text: String::new(), whole_line: false, system }
+        Self { text: String::new(), whole_line: false, system, history: Vec::new() }
     }
 
     pub fn set(&mut self, text: String, whole_line: bool) {
+        self.remember(&text, whole_line);
+        self.set_quiet(text, whole_line);
+    }
+
+    /// Like `set`, without an entry in the history.
+    pub fn set_quiet(&mut self, text: String, whole_line: bool) {
         if self.system {
             system_set(&text);
         }
         self.text = text;
         self.whole_line = whole_line;
+    }
+
+    /// Puts `text` first in the history (also text from other programs, seen when pasting).
+    pub fn remember(&mut self, text: &str, whole_line: bool) {
+        if text.is_empty() || text.len() > HISTORY_MAX_BYTES {
+            return;
+        }
+        self.history.retain(|h| h.0 != text);
+        self.history.insert(0, (text.to_string(), whole_line));
+        self.history.truncate(HISTORY);
+    }
+
+    pub fn history(&self) -> &[(String, bool)] {
+        &self.history
+    }
+
+    pub fn forget(&mut self, i: usize) {
+        if i < self.history.len() {
+            self.history.remove(i);
+        }
     }
 
     /// Text and whether it was copied as whole lines (JetBrains line paste).

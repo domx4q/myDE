@@ -37,6 +37,8 @@ pub struct Document {
     log: Vec<Vec<Change>>,
     /// Line marks (breakpoints) as the char position of their line start; they move with every edit.
     marks: Vec<usize>,
+    /// Bookmarks like `marks` (line start), each with an optional mnemonic `0`–`9`/`A`–`Z`.
+    bookmarks: Vec<(usize, Option<char>)>,
     pub path: PathBuf,
     pub lang: Lang,
     pub line_ending: LineEnding,
@@ -55,6 +57,7 @@ impl Document {
             saved_version: 0,
             log: Vec::new(),
             marks: Vec::new(),
+            bookmarks: Vec::new(),
             lang: Lang::detect(&path, text.lines().next().unwrap_or("")),
             path,
             line_ending: LineEnding::Lf,
@@ -196,34 +199,87 @@ impl Document {
         }
     }
 
-    /// Moves the marks through `tx` (already applied) and back to their line starts. A mark inside
-    /// a replaced range follows its line's text when the new text has it (moved lines, undo of a
-    /// whole replacement), else keeps its line number within the range.
+    /// Bookmarked lines (0-based, sorted) with their mnemonics.
+    pub fn bookmarks(&self) -> Vec<(usize, Option<char>)> {
+        self.bookmarks.iter().map(|&(p, m)| (self.rope.char_to_line(p), m)).collect()
+    }
+
+    /// Replaces the bookmarks; lines past the end are dropped.
+    pub fn set_bookmarks(&mut self, marks: &[(usize, Option<char>)]) {
+        self.bookmarks.clear();
+        for &(line, m) in marks {
+            self.set_bookmark(line, m);
+        }
+    }
+
+    pub fn bookmark_at(&self, line: usize) -> Option<Option<char>> {
+        let at = self.line_start(line)?;
+        self.bookmarks.iter().find(|b| b.0 == at).map(|b| b.1)
+    }
+
+    /// Sets the bookmark on `line`, replacing one that is there.
+    pub fn set_bookmark(&mut self, line: usize, mnemonic: Option<char>) {
+        let Some(at) = self.line_start(line) else { return };
+        self.bookmarks.retain(|b| b.0 != at);
+        self.bookmarks.push((at, mnemonic));
+        self.bookmarks.sort_unstable();
+    }
+
+    /// Removes the bookmark on `line`; returns its mnemonic when there was one.
+    pub fn remove_bookmark(&mut self, line: usize) -> Option<Option<char>> {
+        let at = self.line_start(line)?;
+        let i = self.bookmarks.iter().position(|b| b.0 == at)?;
+        Some(self.bookmarks.remove(i).1)
+    }
+
+    fn line_start(&self, line: usize) -> Option<usize> {
+        (line < self.rope.len_lines()).then(|| self.rope.line_to_char(line))
+    }
+
     fn map_marks(&mut self, tx: &Transaction) {
         for p in &mut self.marks {
-            let old = *p;
-            let hit = tx.changes().iter().zip(tx.removed()).find(|(c, _)| c.to > c.from && old >= c.from && old < c.to);
-            let moved = match hit {
-                Some((c, removed)) => {
-                    let k = removed.chars().take(old - c.from).filter(|&ch| ch == '\n').count();
-                    let line = removed.split('\n').nth(k).unwrap_or("");
-                    let new: Vec<&str> = c.text.split('\n').collect();
-                    let j = if new.get(k) == Some(&line) {
-                        k
-                    } else {
-                        new.iter().position(|l| *l == line).unwrap_or(k.min(new.len() - 1))
-                    };
-                    let offset: usize = new[..j].iter().map(|l| l.chars().count() + 1).sum();
-                    tx.map_pos(c.from, Assoc::Before) + offset
-                }
-                None => tx.map_pos(old, Assoc::After),
-            };
-            let moved = moved.min(self.rope.len_chars());
-            *p = self.rope.line_to_char(self.rope.char_to_line(moved));
+            *p = map_mark(&self.rope, tx, *p);
         }
         self.marks.sort_unstable();
         self.marks.dedup();
+        for b in &mut self.bookmarks {
+            b.0 = map_mark(&self.rope, tx, b.0);
+        }
+        // Merged bookmarks: the one with a mnemonic stays (`None` sorts first, so keep the last).
+        self.bookmarks.sort_unstable();
+        let mut kept: Vec<(usize, Option<char>)> = Vec::with_capacity(self.bookmarks.len());
+        for b in self.bookmarks.drain(..) {
+            match kept.last_mut() {
+                Some(last) if last.0 == b.0 => *last = b,
+                _ => kept.push(b),
+            }
+        }
+        self.bookmarks = kept;
     }
+}
+
+/// Moves a line mark through `tx` (already applied to `rope`) and back to its line start. A mark
+/// inside a replaced range follows its line's text when the new text has it (moved lines, undo of
+/// a whole replacement), else keeps its line number within the range.
+fn map_mark(rope: &Rope, tx: &Transaction, old: usize) -> usize {
+    let hit = tx.changes().iter().zip(tx.removed()).find(|(c, _)| c.to > c.from && old >= c.from && old < c.to);
+    let moved = match hit {
+        Some((c, removed)) => {
+            let k = removed.chars().take(old - c.from).filter(|&ch| ch == '\n').count();
+            let line = removed.split('\n').nth(k).unwrap_or("");
+            let new: Vec<&str> = c.text.split('\n').collect();
+            let j = if new.get(k) == Some(&line) {
+                k
+            } else {
+                new.iter().position(|l| *l == line).unwrap_or(k.min(new.len() - 1))
+            };
+            let offset: usize = new[..j].iter().map(|l| l.chars().count() + 1).sum();
+            tx.map_pos(c.from, Assoc::Before) + offset
+        }
+        None => tx.map_pos(old, Assoc::After),
+    };
+    let moved = moved.min(rope.len_chars());
+    rope.line_to_char(rope.char_to_line(moved))
 }
 
 #[cfg(test)]
@@ -461,5 +517,38 @@ mod tests {
         d.apply(e).unwrap();
         assert_eq!(d.rope().to_string(), "a\nc\nb\nd\n");
         assert_eq!(d.mark_lines(), vec![1, 2], "both stay, swapped");
+    }
+
+    #[test]
+    fn bookmarks_move_like_marks_and_keep_their_mnemonic() {
+        let mut d = doc("a\nb\nc\nd\n|");
+        d.set_bookmark(1, None);
+        d.set_bookmark(2, Some('3'));
+        d.set_mark_lines(&[2]);
+        assert_eq!(d.bookmarks(), vec![(1, None), (2, Some('3'))]);
+        let e = ins(&d, 0, "x\n", None);
+        d.apply(e).unwrap();
+        assert_eq!(d.bookmarks(), vec![(2, None), (3, Some('3'))]);
+        assert_eq!(d.mark_lines(), vec![3], "breakpoints are a separate set");
+        d.undo();
+        assert_eq!(d.bookmarks(), vec![(1, None), (2, Some('3'))]);
+        // Setting on a bookmarked line replaces it; removing returns what was there.
+        d.set_bookmark(1, Some('A'));
+        assert_eq!(d.bookmark_at(1), Some(Some('A')));
+        assert_eq!(d.remove_bookmark(1), Some(Some('A')));
+        assert_eq!(d.bookmark_at(1), None);
+        assert_eq!(d.remove_bookmark(1), None);
+        d.set_bookmark(9, None);
+        assert_eq!(d.bookmarks(), vec![(2, Some('3'))], "no such line");
+    }
+
+    #[test]
+    fn merged_bookmarks_keep_the_one_with_a_mnemonic() {
+        let mut d = doc("a\nb\nc\nd\n|");
+        d.set_bookmarks(&[(1, None), (2, Some('7'))]);
+        let (from, to) = (d.rope().line_to_char(1), d.rope().line_to_char(3));
+        let tx = Transaction::new(d.rope(), vec![Change { from, to, text: String::new() }]);
+        d.apply(Edit::new(tx, Selections::caret(from))).unwrap();
+        assert_eq!(d.bookmarks(), vec![(1, Some('7'))]);
     }
 }

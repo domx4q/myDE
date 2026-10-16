@@ -28,6 +28,9 @@ pub enum GotoTab {
     Actions,
     Recent,
     Structure,
+    Bookmarks,
+    Locations,
+    Changes,
 }
 
 impl GotoTab {
@@ -43,6 +46,9 @@ impl GotoTab {
             GotoTab::Actions => "Aktionen",
             GotoTab::Recent => "Zuletzt geöffnet",
             GotoTab::Structure => "Struktur",
+            GotoTab::Bookmarks => "Lesezeichen",
+            GotoTab::Locations => "Zuletzt besuchte Orte",
+            GotoTab::Changes => "Zuletzt geänderte Orte",
         }
     }
 
@@ -140,7 +146,13 @@ impl GotoState {
     pub fn footer(&self) -> String {
         let count = if self.more { format!("{MAX_SHOWN}+") } else { self.shown.len().to_string() };
         let cut = if self.truncated { " (Dateiliste gekürzt)" } else { "" };
-        let tabs = if GotoTab::CYCLE.contains(&self.tab) { " · Tab Reiter" } else { "" };
+        let tabs = match self.tab {
+            t if GotoTab::CYCLE.contains(&t) => " · Tab Reiter",
+            GotoTab::Bookmarks => " · Entf entfernen",
+            GotoTab::Locations => " · Ctrl+Shift+E nur Änderungen",
+            GotoTab::Changes => " · Ctrl+Shift+E alle Orte",
+            _ => "",
+        };
         format!(" {count} Treffer{cut}{tabs} · Enter öffnen · Esc schließen")
     }
 }
@@ -209,7 +221,7 @@ pub fn load_recent(file: &Path) -> Vec<PathBuf> {
 }
 
 /// Writes `text` readable only by the user, via a temporary file and rename.
-fn save_private_atomic(file: &Path, text: &str) -> std::io::Result<()> {
+pub(crate) fn save_private_atomic(file: &Path, text: &str) -> std::io::Result<()> {
     let dir = file.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
     myde_core::paths::create_private_dir(dir)?;
     let tmp = file.with_extension("tmp");
@@ -253,6 +265,9 @@ impl App {
             GotoTab::Symbols => (self.symbol_items(false), false),
             GotoTab::Actions => (self.action_items(), false),
             GotoTab::Recent => (self.recent_items(), false),
+            GotoTab::Bookmarks => (self.bookmark_items(), false),
+            GotoTab::Locations => (self.location_items(false), false),
+            GotoTab::Changes => (self.location_items(true), false),
             GotoTab::All => {
                 let (mut items, truncated) = self.file_items();
                 items.extend(self.symbol_items(false));
@@ -305,6 +320,12 @@ impl App {
 
     /// Keys of the popup; everything is swallowed so nothing reaches the editor.
     pub(crate) fn goto_popup_key(&mut self, k: &KeyEvent) -> bool {
+        if matches!(&self.overlay, Overlay::Goto(st) if matches!(st.tab, GotoTab::Locations | GotoTab::Changes))
+            && self.key_actions(k).iter().any(|a| a == "RecentLocations")
+        {
+            self.toggle_changed_only();
+            return true;
+        }
         let Overlay::Goto(st) = &mut self.overlay else { return false };
         let n = st.shown.len();
         match k.code {
@@ -324,6 +345,10 @@ impl App {
                 }
             }
             KeyCode::Esc => self.overlay = Overlay::None,
+            // At the end of the search text Entf has nothing to delete there: it removes the bookmark.
+            KeyCode::Delete if st.tab == GotoTab::Bookmarks && st.field.cursor >= st.field.text.chars().count() => {
+                self.delete_listed_bookmark()
+            }
             KeyCode::Enter => {
                 if let Overlay::Goto(st) = std::mem::replace(&mut self.overlay, Overlay::None) {
                     self.goto_choose(st);
@@ -366,7 +391,7 @@ impl App {
                 if self.open_note(&rel)
                     && let Some(here) = here
                 {
-                    self.back.push(here);
+                    self.push_back(here);
                     self.forward.clear();
                 }
             }
@@ -398,7 +423,7 @@ impl App {
             && arrived
             && h.0 != path
         {
-            self.back.push(h);
+            self.push_back(h);
             self.forward.clear();
         }
     }

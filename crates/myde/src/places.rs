@@ -1,0 +1,223 @@
+//! Recent locations (Spec 12.1): places of jumps and edits, `Ctrl+Shift+E` lists them,
+//! `Ctrl+Shift+Backspace` steps back through the edits; `F10` switches header and source.
+
+use crate::app::App;
+use crate::goto::{GotoItem, GotoTab, Target};
+use crate::overlay::Overlay;
+use myde_core::transaction::{Assoc, Change};
+use std::path::{Path, PathBuf};
+
+const MAX_PLACES: usize = 100;
+/// Edits at most this many lines from the last one count as the same place.
+const SAME_PLACE: usize = 2;
+
+#[derive(Clone, Debug)]
+pub struct Place {
+    pub path: PathBuf,
+    pub pos: usize,
+    pub edit: bool,
+    /// Order of recording: higher is newer.
+    pub seq: u64,
+}
+
+#[derive(Default)]
+pub struct PlacesState {
+    /// Jump origins and edit places, oldest first; each line at most once per kind.
+    list: Vec<Place>,
+    seq: u64,
+    /// How far `Ctrl+Shift+Backspace` went back (index into the edits, newest first).
+    step: Option<usize>,
+}
+
+impl PlacesState {
+    /// The files of all places (a renamed file takes its places along).
+    pub(crate) fn paths_mut(&mut self) -> impl Iterator<Item = &mut PathBuf> {
+        self.list.iter_mut().map(|p| &mut p.path)
+    }
+}
+
+/// The place actions; `None` for other ids.
+pub fn dispatch(app: &mut App, id: &str) -> Option<bool> {
+    let done = match id {
+        "RecentLocations" => {
+            app.open_goto(GotoTab::Locations);
+            true
+        }
+        "JumpToLastChange" => {
+            app.jump_to_last_change();
+            true
+        }
+        "SwitchHeaderSource" => {
+            app.switch_header_source();
+            true
+        }
+        _ => return None,
+    };
+    Some(done)
+}
+
+impl App {
+    /// The place a jump leaves: on the Back stack and in the recent locations.
+    pub(crate) fn push_back(&mut self, here: (PathBuf, usize)) {
+        self.record_place(&here.0, here.1, false);
+        self.back.push(here);
+    }
+
+    fn record_place(&mut self, path: &Path, pos: usize, edit: bool) {
+        let line = line_of_in(&self.docs, path, pos);
+        let pl = &mut self.places;
+        pl.seq += 1;
+        if edit {
+            pl.step = None;
+            // Typing on and on is one place: the newest edit follows the caret.
+            if let Some(last) = pl.list.iter_mut().rev().find(|p| p.edit)
+                && last.path == path
+                && let (Some(a), Some(b)) = (line, line_of_in(&self.docs, path, last.pos))
+                && a.abs_diff(b) <= SAME_PLACE
+            {
+                last.pos = pos;
+                last.seq = pl.seq;
+                pl.list.sort_by_key(|p| p.seq);
+                return;
+            }
+        }
+        let docs = &self.docs;
+        pl.list.retain(|p| p.edit != edit || p.path != path || line_of_in(docs, &p.path, p.pos) != line);
+        pl.list.push(Place { path: path.to_path_buf(), pos, edit, seq: pl.seq });
+        if pl.list.len() > MAX_PLACES {
+            pl.list.remove(0);
+        }
+    }
+
+    /// After edits in a document: the places in it move, and the active tab's caret is an edit place.
+    pub(crate) fn places_after_edit(&mut self, path: &Path, log: &[Vec<Change>], active: bool) {
+        for p in self.places.list.iter_mut().filter(|p| p.path == path) {
+            p.pos = myde_core::map_through(log, p.pos, Assoc::Before);
+        }
+        for (p, pos) in self.back.iter_mut().chain(self.forward.iter_mut()) {
+            if p == path {
+                *pos = myde_core::map_through(log, *pos, Assoc::Before);
+            }
+        }
+        if active && let Some(head) = self.active_doc().map(|d| d.doc.sels().primary().head) {
+            self.record_place(path, head, true);
+        }
+    }
+
+    fn jump_to_last_change(&mut self) {
+        let edits: Vec<(PathBuf, usize)> =
+            self.places.list.iter().rev().filter(|p| p.edit).map(|p| (p.path.clone(), p.pos)).collect();
+        let here = self.current_place();
+        let next = match self.places.step {
+            Some(s) => s + 1,
+            // Standing on the newest change: go to the one before.
+            None => match (edits.first(), &here) {
+                (Some(e), Some(h))
+                    if e.0 == h.0 && line_of_in(&self.docs, &e.0, e.1) == line_of_in(&self.docs, &h.0, h.1) =>
+                {
+                    1
+                }
+                _ => 0,
+            },
+        };
+        let Some(target) = edits.get(next).cloned() else {
+            return self.set_status("Keine weitere Änderung");
+        };
+        self.places.step = Some(next);
+        if !target.0.is_file() && !self.docs.iter().any(|d| d.doc.path == target.0) {
+            return self.set_error(format!("{} gibt es nicht mehr", target.0.display()));
+        }
+        if let Some(h) = here {
+            self.push_back(h);
+            self.forward.clear();
+        }
+        self.go_to_place(target);
+    }
+
+    /// The entries of `Ctrl+Shift+E`: newest first, one per line.
+    pub(crate) fn location_items(&self, changed_only: bool) -> Vec<GotoItem> {
+        let mut seen: Vec<(PathBuf, usize)> = Vec::new();
+        let mut items = Vec::new();
+        for p in self.places.list.iter().rev() {
+            if changed_only && !p.edit {
+                continue;
+            }
+            let (line, text) = match self.docs.iter().find(|d| d.doc.path == p.path) {
+                Some(d) => {
+                    let r = d.doc.rope();
+                    let l = r.char_to_line(p.pos.min(r.len_chars()));
+                    (l, r.line(l).to_string())
+                }
+                None => continue,
+            };
+            if seen.contains(&(p.path.clone(), line)) {
+                continue;
+            }
+            seen.push((p.path.clone(), line));
+            let shown = p.path.strip_prefix(&self.root).unwrap_or(&p.path).display().to_string();
+            items.push(GotoItem {
+                kind: if p.edit { 'E' } else { 'L' },
+                name: format!("{shown}:{}", line + 1),
+                detail: text.trim().chars().take(60).collect(),
+                key: String::new(),
+                target: Target::Place(p.path.clone(), line, 0),
+            });
+        }
+        items
+    }
+
+    /// `Ctrl+Shift+E` in the list: only changes / everything.
+    pub(crate) fn toggle_changed_only(&mut self) {
+        let Overlay::Goto(st) = &self.overlay else { return };
+        let text = st.field.text.clone();
+        let tab = if st.tab == GotoTab::Changes { GotoTab::Locations } else { GotoTab::Changes };
+        self.open_goto(tab);
+        if let Overlay::Goto(st) = &mut self.overlay {
+            st.field = myde_tui::field::TextField::new(&text);
+            st.refilter();
+        }
+    }
+
+    /// `x.h` ↔ `x.c`: next to the file first, then anywhere in the project (the nearest).
+    fn switch_header_source(&mut self) {
+        let Some(path) = self.active_doc().map(|d| d.doc.path.clone()) else { return };
+        let names = myde_core::build::counterparts(&path);
+        let near = names.iter().map(|n| path.with_file_name(n)).find(|p| p.is_file());
+        let found = near.or_else(|| {
+            let list = myde_core::project::list_files(&self.root, myde_core::project::MAX_FILES);
+            list.files
+                .iter()
+                .filter(|rel| rel.file_name().is_some_and(|f| names.iter().any(|n| f == n.as_str())))
+                .map(|rel| self.root.join(rel))
+                .min_by_key(|p| distance(&path, p))
+        });
+        match found {
+            Some(p) => {
+                if let Some(h) = self.current_place() {
+                    self.push_back(h);
+                    self.forward.clear();
+                }
+                self.unfocus_tools();
+                self.open(&p);
+            }
+            None => {
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                self.set_status(format!("Kein Gegenstück zu {name} gefunden"));
+            }
+        }
+    }
+}
+
+fn line_of_in(docs: &[crate::docview::DocView], path: &Path, pos: usize) -> Option<usize> {
+    docs.iter().find(|d| d.doc.path == path).map(|d| {
+        let r = d.doc.rope();
+        r.char_to_line(pos.min(r.len_chars()))
+    })
+}
+
+/// Folder steps between two files (`src/a.c` → `include/a.h`: 2).
+fn distance(a: &Path, b: &Path) -> usize {
+    let (a, b) = (a.parent().unwrap_or(a), b.parent().unwrap_or(b));
+    let common = a.components().zip(b.components()).take_while(|(x, y)| x == y).count();
+    a.components().count() + b.components().count() - 2 * common
+}

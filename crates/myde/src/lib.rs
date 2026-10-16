@@ -7,6 +7,7 @@ pub mod assist;
 #[cfg(not(feature = "lsp"))]
 #[path = "assist_off.rs"]
 pub mod assist;
+pub mod bookmarks;
 pub mod bottom;
 pub mod check;
 pub mod clipboard;
@@ -33,6 +34,7 @@ pub mod git;
 #[path = "git_off.rs"]
 pub mod git;
 pub mod goto;
+pub mod hippie;
 pub mod legacy;
 #[cfg(feature = "lsp")]
 pub mod lsp;
@@ -48,6 +50,7 @@ pub mod notes;
 #[path = "notes_off.rs"]
 pub mod notes;
 pub mod overlay;
+pub mod places;
 pub mod problems;
 pub mod quickdoc;
 #[cfg(feature = "notes")]

@@ -710,7 +710,7 @@ impl App {
             && let Some(dv) = self.active_doc()
             && dv.doc.rope().char_to_line(t.min(dv.doc.rope().len_chars())) != old_line
         {
-            self.back.push((path, old));
+            self.push_back((path, old));
             self.forward.clear();
         }
     }
@@ -1011,7 +1011,9 @@ impl App {
             Some('0') => {
                 self.vim.regs.insert('0', (text.clone(), linewise));
             }
-            _ => self.clipboard.set(text.clone(), linewise),
+            // Deletes (`x`, `dd`) would push every copied text out of the history.
+            _ if yank => self.clipboard.set(text.clone(), linewise),
+            _ => self.clipboard.set_quiet(text.clone(), linewise),
         }
         if yank && matches!(reg, None | Some('"' | '+' | '*')) {
             self.vim.regs.insert('0', (text, linewise));
@@ -1654,7 +1656,7 @@ impl App {
                 if let Some((_, b)) = range {
                     if let Some(path) = self.active_doc().map(|d| d.doc.path.clone()) {
                         let here = self.head();
-                        self.back.push((path, here));
+                        self.push_back((path, here));
                         self.forward.clear();
                     }
                     self.vim.mode = Mode::Normal;

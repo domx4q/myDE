@@ -1,11 +1,8 @@
 //! The bottom slot (Problems, Run, Terminal: one visible at a time): what all three share.
 
 use crate::app::App;
-#[cfg(any(feature = "run", feature = "terminal"))]
 use myde_keymap::Lookup;
-#[cfg(any(feature = "run", feature = "terminal"))]
 use myde_tui::input;
-#[cfg(any(feature = "run", feature = "terminal"))]
 use ratatui::crossterm::event::KeyEvent;
 use std::time::Instant;
 
@@ -14,7 +11,6 @@ pub const DEFAULT_SIZE: (u16, u16) = (12, 200);
 
 impl App {
     /// Actions bound to `k` (without prefix keys).
-    #[cfg(any(feature = "run", feature = "terminal"))]
     pub(crate) fn key_actions(&self, k: &KeyEvent) -> Vec<String> {
         input::candidates(k)
             .into_iter()

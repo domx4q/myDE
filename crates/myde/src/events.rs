@@ -211,6 +211,7 @@ impl App {
             #[cfg(feature = "lsp")]
             Overlay::Rename(_) => self.rename_key(k),
             Overlay::Goto(_) => self.goto_popup_key(k),
+            Overlay::Mnemonic => self.mnemonic_key(k),
             Overlay::FileOp(_) => self.fileop_key(k),
             Overlay::Confirm(_) => self.confirm_key(k),
             #[cfg(feature = "find-in-path")]

@@ -21,6 +21,8 @@ pub struct Deco<'a> {
     pub sem: &'a [(usize, usize, Sem)],
     /// Lines with a breakpoint (`●` in the gutter).
     pub marks: &'a [usize],
+    /// Bookmarked lines (sorted) with their mnemonic: `✓` or the mnemonic in the gutter.
+    pub bookmarks: &'a [(usize, Option<char>)],
     /// Line where the debugger stopped (`▶`, own background).
     pub exec: Option<usize>,
     /// Git change signs per line (sorted), in the gutter's last column (Spec 11.5).
@@ -133,10 +135,20 @@ pub fn render_editor(
         let nx = area.x + bw;
         buf.set_stringn(nx, y, format!("{number:>w$} ", w = digits + 1), gw.saturating_sub(bw) as usize, gutter);
         if sub == 0 && gw > bw {
+            let i = deco.bookmarks.partition_point(|b| b.0 < line);
+            let bookmark = deco.bookmarks.get(i).filter(|b| b.0 == line).map(|b| b.1.unwrap_or('✓'));
             if deco.exec == Some(line) {
                 buf.set_stringn(nx, y, "▶", 1, gutter.fg(theme.function));
             } else if deco.marks.binary_search(&line).is_ok() {
                 buf.set_stringn(nx, y, "●", 1, gutter.fg(theme.error));
+            } else if let Some(c) = bookmark {
+                // A mnemonic as a badge, so `3` next to line 12 does not read as 312.
+                let style = if c == '✓' { gutter.fg(theme.accent) } else { gutter.fg(theme.bg).bg(theme.accent) };
+                buf.set_stringn(nx, y, c.to_string(), 1, style);
+            }
+            // The first column is taken: the line number shows the bookmark instead.
+            if bookmark.is_some() && (deco.exec == Some(line) || deco.marks.binary_search(&line).is_ok()) {
+                buf.set_stringn(nx + 1, y, format!("{number:>w$}", w = digits), digits, gutter.fg(theme.accent));
             }
         }
         // A change sign marks every row of a changed line; a removal only the line's last row.

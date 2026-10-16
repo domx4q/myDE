@@ -72,6 +72,24 @@ pub const C_SOURCES: (&[&str], &[&str]) = (&["h"], &["c"]);
 /// Header and source extensions the automatic build follows (C++).
 pub const CPP_SOURCES: (&[&str], &[&str]) = (&["h", "hpp", "hh", "hxx"], &["cpp", "cc", "cxx"]);
 
+/// File names of the header/source counterpart of `path`, best first (`list.c` → `list.h`;
+/// `util.hpp` → `util.cpp`, `util.cc`, …). Empty for other files.
+pub fn counterparts(path: &Path) -> Vec<String> {
+    let (Some(stem), Some(ext)) =
+        (path.file_stem().and_then(|s| s.to_str()), path.extension().and_then(|e| e.to_str()))
+    else {
+        return Vec::new();
+    };
+    let others: &[&str] = match ext {
+        "c" => &["h"],
+        "h" => &["c", "cpp", "cc", "cxx"],
+        "cpp" | "cc" | "cxx" => &["h", "hpp", "hh", "hxx"],
+        "hpp" | "hh" | "hxx" => &["cpp", "cc", "cxx"],
+        _ => &[],
+    };
+    others.iter().map(|e| format!("{stem}.{e}")).collect()
+}
+
 /// Sources of the automatic build: `main` plus every `x.c` next to an included `x.h`,
 /// transitively. Includes resolve relative to the including file, then to `root`.
 /// `read` returns a file's text (open buffer or disk).
@@ -317,6 +335,16 @@ pub fn missing_tool(cmd: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn counterparts_of_headers_and_sources() {
+        assert_eq!(counterparts(Path::new("src/list.c")), vec!["list.h"]);
+        assert_eq!(counterparts(Path::new("list.h")), vec!["list.c", "list.cpp", "list.cc", "list.cxx"]);
+        assert_eq!(counterparts(Path::new("a/util.cc")), vec!["util.h", "util.hpp", "util.hh", "util.hxx"]);
+        assert_eq!(counterparts(Path::new("util.hpp")), vec!["util.cpp", "util.cc", "util.cxx"]);
+        assert!(counterparts(Path::new("notes.md")).is_empty());
+        assert!(counterparts(Path::new("Makefile")).is_empty());
+    }
     use std::fs;
 
     fn tmp(name: &str) -> PathBuf {
