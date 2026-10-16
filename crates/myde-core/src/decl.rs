@@ -43,14 +43,14 @@ fn structure(rope: &Rope, lang: Lang) -> (Vec<(usize, char)>, Vec<LexState>, Vec
     let mut out = Vec::new();
     let mut states = Vec::with_capacity(rope.len_lines());
     let mut state = LexState::Normal;
-    for line in 0..rope.len_lines() {
+    for (line, &directive) in pp.iter().enumerate() {
         states.push(state);
         let text = line_string(rope, line);
         let chars: Vec<char> = text.chars().collect();
         let ls = line_start(rope, line);
         let (spans, next) = lex_line(lang, &text, state);
         state = next;
-        if pp[line] {
+        if directive {
             continue;
         }
         for s in spans.iter().filter(|s| s.tok == Tok::Punct) {
