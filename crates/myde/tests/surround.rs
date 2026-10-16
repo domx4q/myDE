@@ -178,3 +178,39 @@ fn introduce_constant_only_this_and_refusal() {
     key(&mut a, KeyCode::Char('c'), M::CONTROL | M::ALT);
     assert!(status(&a).contains("Zahl"), "{}", status(&a));
 }
+
+// ---- Review findings ----
+
+#[test]
+fn review_negative_constant_gets_parentheses() {
+    let mut a = app("const-neg", "main.c", "int f(int a) {\n    return a * -10;\n}\n");
+    let d = &mut a.docs[a.active].doc;
+    let p = d.rope().line_to_char(1) + 15;
+    d.set_sels(Selections::single(myde_core::Selection::new(p, p + 3)));
+    key(&mut a, KeyCode::Char('c'), M::CONTROL | M::ALT);
+    assert_eq!(text(&a), "#define WERT (-10)\nint f(int a) {\n    return a * WERT;\n}\n");
+}
+
+#[test]
+fn review_comment_surround_refuses_lines_with_comment_ends() {
+    let mut a = app("surround-cmt", "main.c", "int f(void) {\n    a(); /* x */\n}\n");
+    caret(&mut a, 1, 2);
+    key(&mut a, KeyCode::Char('t'), M::CONTROL | M::ALT);
+    key(&mut a, KeyCode::Char('9'), M::NONE);
+    assert!(status(&a).contains("#if 0"), "{}", status(&a));
+    assert_eq!(text(&a), "int f(void) {\n    a(); /* x */\n}\n");
+}
+
+#[test]
+fn review_menus_do_nothing_after_the_text_changed() {
+    let mut a = app("surround-stale", "main.c", F);
+    caret(&mut a, 1, 2);
+    key(&mut a, KeyCode::Char('t'), M::CONTROL | M::ALT);
+    // The file changes under the menu (e.g. reloaded from disk).
+    let d = &mut a.docs[a.active].doc;
+    let tx = myde_core::Transaction::new(d.rope(), vec![myde_core::Change { from: 0, to: 0, text: "// x\n".into() }]);
+    d.apply(myde_core::Edit::new(tx, Selections::caret(0))).unwrap();
+    key(&mut a, KeyCode::Char('1'), M::NONE);
+    assert_eq!(text(&a), format!("// x\n{F}"));
+    assert!(status(&a).contains("geändert"), "{}", status(&a));
+}

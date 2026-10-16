@@ -618,7 +618,7 @@ impl App {
                         crate::overlay::PickKind::Vcs(_) => " ↑↓ wählen · Enter ausführen · Esc schließen",
                         crate::overlay::PickKind::Paste => " ↑↓ wählen · Enter einfügen · Entf entfernen · Esc",
                         crate::overlay::PickKind::Constant(..) => " ↑↓ wählen · Enter ausführen · Esc schließen",
-                        crate::overlay::PickKind::Unwrap(_) => " ↑↓ wählen · Enter ausführen · Esc schließen",
+                        crate::overlay::PickKind::Unwrap(..) => " ↑↓ wählen · Enter ausführen · Esc schließen",
                         crate::overlay::PickKind::Surround(..) => " 1–9 oder ↑↓ Enter · Esc schließen",
                         crate::overlay::PickKind::Menu(_) => " ↑↓ wählen · Enter ausführen · Esc schließen",
                         #[cfg(feature = "lsp")]
