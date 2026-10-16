@@ -261,7 +261,7 @@ impl App {
         if dv.view.wrap && dv.view.line_at_row(rope, y + 1) == Some(line) {
             return false;
         }
-        let end = myde_core::text::visual_col(rope, myde_core::text::line_end(rope, line), tab);
+        let end = dv.view.display_col(rope, myde_core::text::line_end(rope, line), tab);
         let col = if dv.view.wrap { dv.view.x_of(rope, myde_core::text::line_end(rope, line), tab) } else { end };
         let shown = if dv.view.wrap { x } else { x + dv.view.left };
         // The placeholder starts one column after the text.

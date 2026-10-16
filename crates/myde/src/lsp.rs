@@ -74,6 +74,11 @@ pub enum Pending {
         version: u64,
         count: usize,
     },
+    /// Parameter name hints of `doc` in document `version`.
+    Inlays {
+        doc: PathBuf,
+        version: u64,
+    },
     /// One question before the Change Signature dialog.
     ChangeSig(Box<crate::signature::SigFlow>),
     /// One question of an Extract Function.
@@ -139,6 +144,8 @@ pub use crate::docview::lsp_doc;
 
 /// One server process (restarted on crashes) and the documents it knows.
 struct Server {
+    /// The server answers `textDocument/inlayHint` (Spec 13.5).
+    inlays: bool,
     /// Languages (ids) this server's command is configured for.
     langs: Vec<&'static str>,
     /// How the server counts characters (from `initialize`).
@@ -170,6 +177,7 @@ impl Server {
             enc: Enc::Utf32,
             state,
             legend: (Vec::new(), Vec::new()),
+            inlays: false,
             client: None,
             cmd,
             root,
@@ -284,6 +292,8 @@ impl Server {
                 match &result {
                     Ok(v) => {
                         self.legend = semantic_legend(v);
+                        let hints = &v["capabilities"]["inlayHintProvider"];
+                        self.inlays = !hints.is_null() && hints != &json!(false);
                         self.enc = Enc::from_name(v["capabilities"]["positionEncoding"].as_str());
                     }
                     Err(_) => {
@@ -485,6 +495,11 @@ impl Lsp {
     /// How the server of `path` counts characters (UTF-32 when there is none).
     pub fn enc_of(&self, path: &Path) -> Enc {
         self.server_of(path).map_or(Enc::Utf32, |i| self.servers[i].enc)
+    }
+
+    /// The server of `path` offers inlay hints.
+    pub fn has_inlays(&self, path: &Path) -> bool {
+        self.server_of(path).is_some_and(|i| self.servers[i].inlays)
     }
 
     /// Semantic token names of the server of `path`.

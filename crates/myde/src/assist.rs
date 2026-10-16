@@ -163,6 +163,13 @@ impl App {
                     Pending::SafeDelete(sd) => self.on_safe_delete(Err(e), *sd),
                     Pending::ExtractFn(st) => self.on_extract_fn(Err(e), *st),
                     Pending::ChangeSig(f) => self.on_signature_flow(Err(e), *f),
+                    // Not again for this version: a failing server would be asked on every tick.
+                    Pending::Inlays { doc, version } => {
+                        if let Some(dv) = self.docs.iter_mut().find(|d| d.doc.path == doc) {
+                            dv.inlay_asked = None;
+                            dv.inlay_version = Some(version);
+                        }
+                    }
                     Pending::PrepareCalls { .. } => self.set_error(format!("Aufrufhierarchie nicht möglich: {e}")),
                     Pending::Calls { incoming, item, generation } => self.on_calls(Err(e), incoming, item, generation),
                     Pending::Extract { .. } => self.set_error(format!("Extrahieren nicht möglich: {e}")),
@@ -192,6 +199,7 @@ impl App {
             Pending::SafeDelete(sd) => self.on_safe_delete(Ok(v), *sd),
             Pending::ExtractFn(st) => self.on_extract_fn(Ok(v), *st),
             Pending::ChangeSig(f) => self.on_signature_flow(Ok(v), *f),
+            Pending::Inlays { doc, version } => self.on_inlays(v, doc, version),
             Pending::Inline { doc, version, head } => self.on_inline(v, (doc, head, version)),
             Pending::TypeInfo { from, version } => self.on_type_info(v, from, version),
             Pending::Highlight { doc, version, head, pin } => self.on_highlight(v, (doc, head, version), pin),

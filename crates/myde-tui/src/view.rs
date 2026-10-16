@@ -45,6 +45,9 @@ pub struct ViewState {
     pub tab: usize,
     /// Folded lines: inclusive ranges, sorted, never line 0, never overlapping (Spec 12.2).
     pub hidden: Vec<(usize, usize)>,
+    /// Text shown before a char that is not part of the document (parameter name hints,
+    /// Spec 13.5): position and width in columns, sorted by position.
+    pub inlays: Vec<(usize, usize)>,
     pub(crate) memo: RowMemo,
 }
 
@@ -60,6 +63,7 @@ impl Default for ViewState {
             top_sub: 0,
             tab: 4,
             hidden: Vec::new(),
+            inlays: Vec::new(),
             memo: RowMemo::default(),
         }
     }
@@ -87,21 +91,34 @@ pub fn wrap_starts(rope: &Rope, line: usize, width: usize, tab: usize) -> Vec<us
 
 /// `wrap_starts` with the visual column each screen row begins at.
 pub fn wrap_rows(rope: &Rope, line: usize, width: usize, tab: usize) -> Vec<(usize, usize)> {
+    wrap_rows_in(rope, line, width, tab, &[])
+}
+
+/// Width of the hints `inlays` (sorted) at positions `from..=to`.
+fn inlay_width(inlays: &[(usize, usize)], from: usize, to: usize) -> usize {
+    let i = inlays.partition_point(|h| h.0 < from);
+    inlays[i..].iter().take_while(|h| h.0 <= to).map(|h| h.1).sum()
+}
+
+/// `wrap_rows` with hints shown before chars (their columns count, tabs keep their stops).
+fn wrap_rows_in(rope: &Rope, line: usize, width: usize, tab: usize, inlays: &[(usize, usize)]) -> Vec<(usize, usize)> {
     let mut starts = vec![(0, 0)];
     if width == 0 {
         return starts;
     }
     let (ls, le) = (line_start(rope, line), line_end(rope, line));
-    let (mut col, mut row_col) = (0, 0);
+    // `pure`: the text's own column (tab stops); `col`: with the hints before it.
+    let (mut pure, mut col, mut row_col) = (0, 0, 0);
     // Index and column right after the last space of the current row.
     let mut space: Option<(usize, usize)> = None;
     for (i, c) in rope.slice(ls..le).chars().enumerate() {
-        let w = char_cols(c, col, tab);
+        let w = char_cols(c, pure, tab) + inlay_width(inlays, ls + i, ls + i);
         while col + w - row_col > width && i > starts.last().map_or(0, |s| s.0) {
             let row = space.take().filter(|s| s.0 > starts.last().map_or(0, |s| s.0)).unwrap_or((i, col));
             starts.push(row);
             row_col = row.1;
         }
+        pure += char_cols(c, pure, tab);
         col += w;
         if c == ' ' || c == '\t' {
             space = Some((i + 1, col));
@@ -127,7 +144,7 @@ impl ViewState {
         if memo.len() >= 64 {
             memo.clear();
         }
-        let r = Rc::new(wrap_rows(rope, line, self.width, self.tab));
+        let r = Rc::new(wrap_rows_in(rope, line, self.width, self.tab, &self.inlays));
         memo.push((line, r.clone()));
         r
     }
@@ -213,10 +230,47 @@ impl ViewState {
         (line_start(rope, line) + off, col)
     }
 
+    /// Screen rows or columns differ from lines and text columns (wrap, folds or hints): moving
+    /// by rows must go through this mapping.
+    pub fn rows_differ(&self) -> bool {
+        self.wrap || !self.hidden.is_empty() || !self.inlays.is_empty()
+    }
+
+    /// Number of screen rows of `line` (hints and wrap counted).
+    pub fn line_rows(&self, rope: &Rope, line: usize, tab: usize) -> usize {
+        self.fresh(tab).row_count(rope, line)
+    }
+
+    /// Column of `pos` on screen: its visual column plus the hints before it on its line (a
+    /// hint at `pos` itself too: the caret stands after it).
+    pub fn display_col(&self, rope: &Rope, pos: usize, tab: usize) -> usize {
+        let ls = line_start(rope, rope.char_to_line(pos));
+        visual_col(rope, pos, tab) + inlay_width(&self.inlays, ls, pos)
+    }
+
+    /// The char of `line` shown at screen column `col` (a hint's columns belong to the char
+    /// after it); past the end: the line end.
+    fn pos_at_display(&self, rope: &Rope, line: usize, col: usize) -> usize {
+        if self.inlays.is_empty() {
+            return pos_at_col(rope, line, col, self.tab);
+        }
+        let (ls, le) = (line_start(rope, line), line_end(rope, line));
+        let (mut pure, mut at) = (0, 0);
+        for (i, c) in rope.slice(ls..le).chars().enumerate() {
+            let w = char_cols(c, pure, self.tab);
+            at += inlay_width(&self.inlays, ls + i, ls + i) + w;
+            if col < at {
+                return ls + i;
+            }
+            pure += w;
+        }
+        le
+    }
+
     /// `pos` at column `x` of a screen row (counted from the row start), never past the row's end.
     fn pos_in_row(&self, rope: &Rope, row: Row, x: usize) -> usize {
         let (_, col0) = self.row_start(rope, row);
-        let pos = pos_at_col(rope, row.0, col0 + x, self.tab);
+        let pos = self.pos_at_display(rope, row.0, col0 + x);
         match self.wrap.then(|| self.rows(rope, row.0).get(row.1 + 1).copied()).flatten() {
             Some((next, _)) => pos.min(line_start(rope, row.0) + next - 1),
             None => pos,
@@ -227,7 +281,7 @@ impl ViewState {
     pub fn x_of(&self, rope: &Rope, pos: usize, tab: usize) -> usize {
         let v = self.fresh(tab);
         let (_, col0) = v.row_start(rope, v.row_of(rope, pos));
-        visual_col(rope, pos, tab).saturating_sub(col0)
+        v.display_col(rope, pos, tab).saturating_sub(col0)
     }
 
     /// One screen row up (`delta` < 0) or down from `pos`, at column `x` of that row.
@@ -310,7 +364,7 @@ impl ViewState {
             self.left = 0;
             return;
         }
-        let col = visual_col(rope, pos, tab);
+        let col = self.display_col(rope, pos, tab);
         let w = self.width.max(1);
         if col < self.left {
             self.left = col.saturating_sub(H_MARGIN);
@@ -527,5 +581,33 @@ mod tests {
         assert!(!v.follow);
         v.scroll(-10, &rope);
         assert_eq!(v.top, 0);
+    }
+
+    #[test]
+    fn inlay_hints_shift_columns_and_clicks() {
+        let r = Rope::from_str("f(1, 2)\nx\n");
+        let v = ViewState { height: 5, width: 40, inlays: vec![(2, 3), (5, 3)], ..Default::default() };
+        assert_eq!(v.x_of(&r, 2, 4), 5, "the caret stands after the hint");
+        assert_eq!(v.x_of(&r, 3, 4), 6);
+        assert_eq!(v.x_of(&r, 5, 4), 11);
+        assert_eq!(v.x_of(&r, 7, 4), 13, "line end");
+        assert_eq!(v.pos_at(&r, 3, 0, 4), 2, "a click on the hint: before the argument");
+        assert_eq!(v.pos_at(&r, 5, 0, 4), 2);
+        assert_eq!(v.pos_at(&r, 6, 0, 4), 3);
+        assert_eq!(v.pos_at(&r, 12, 0, 4), 6);
+        assert_eq!(v.pos_at(&r, 30, 0, 4), 7, "past the end");
+        assert_eq!(v.pos_at(&r, 0, 1, 4), 8, "other lines unchanged");
+    }
+
+    #[test]
+    fn inlay_hints_count_for_wrap_and_scrolling() {
+        let r = Rope::from_str("ab cd ef\n");
+        let v = ViewState { height: 5, width: 6, wrap: true, inlays: vec![(3, 3)], ..Default::default() };
+        // `ab ` then `xx:cd ` would be 9 columns: the row breaks after `ab `.
+        let rows: Vec<(usize, usize)> = v.visible_rows(&r, 4).iter().map(|x| (x.from, x.to)).collect();
+        assert_eq!(rows, [(0, 3), (3, 6), (6, 8), (9, 9)]);
+        let mut h = ViewState { height: 5, width: 10, inlays: vec![(1, 20)], ..Default::default() };
+        h.ensure_visible(&r, 2, 4);
+        assert!(h.left > 0, "the hint pushes the caret past the right edge: {}", h.left);
     }
 }
