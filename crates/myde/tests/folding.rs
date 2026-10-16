@@ -240,3 +240,27 @@ fn a_click_past_the_placeholder_places_the_caret() {
     let d0 = &a.docs[a.active].doc;
     assert_eq!(d0.sels().primary().head, d0.rope().line_to_char(1) + 12, "end of the header");
 }
+
+#[test]
+fn many_folds_stay_fast() {
+    let d = tmp("many");
+    let text: String =
+        (0..10_000).map(|i| format!("int f{i}(void) {{\n    if (x) {{\n        y();\n    }}\n}}\n")).collect();
+    let mut a = app(&d, &text);
+    let t = std::time::Instant::now();
+    assert!(dispatch(&mut a, "CollapseAllRegions"));
+    a.after_event();
+    for _ in 0..20 {
+        key(&mut a, KeyCode::Down, M::NONE);
+        screen(&mut a, 80, 30);
+    }
+    typ_line(&mut a);
+    let took = t.elapsed();
+    assert_eq!(caret_line(&a), 100, "20 folded functions down");
+    assert!(took < std::time::Duration::from_secs(10), "{took:?} (quadratic work?)");
+}
+
+fn typ_line(a: &mut App) {
+    key(a, KeyCode::End, M::NONE);
+    key(a, KeyCode::Char(' '), M::NONE);
+}

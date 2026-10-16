@@ -70,7 +70,7 @@ impl App {
         let sem = std::mem::take(&mut dv.sem);
         let marks = dv.doc.mark_lines();
         let bookmarks = dv.doc.bookmarks();
-        let folds = App::fold_marks(dv);
+        let fold_at = |line: usize| crate::folding::placeholder_at(dv.doc.rope(), &dv.folds, line);
         let deco = editor::Deco {
             matches,
             current,
@@ -79,7 +79,7 @@ impl App {
             sem: &sem,
             marks: &marks,
             bookmarks: &bookmarks,
-            folds: &folds,
+            fold_at: Some(&fold_at),
             exec,
             changes: &changes,
             blame: &blame,

@@ -23,8 +23,8 @@ pub struct Deco<'a> {
     pub marks: &'a [usize],
     /// Bookmarked lines (sorted) with their mnemonic: `✓` or the mnemonic in the gutter.
     pub bookmarks: &'a [(usize, Option<char>)],
-    /// Folded header lines (sorted) with the placeholder drawn after their text (`…}`).
-    pub folds: &'a [(usize, String)],
+    /// The placeholder drawn after a folded header line (`…}`); asked only for drawn lines.
+    pub fold_at: Option<&'a dyn Fn(usize) -> Option<String>>,
     /// Line where the debugger stopped (`▶`, own background).
     pub exec: Option<usize>,
     /// Git change signs per line (sorted), in the gutter's last column (Spec 11.5).
@@ -210,9 +210,9 @@ pub fn render_editor(
             }
         }
         // A folded block: its placeholder after the header's text.
-        if last && let Ok(k) = deco.folds.binary_search_by_key(&line, |f| f.0) {
+        if last && let Some(text) = deco.fold_at.and_then(|f| f(line)) {
             let style = Style::default().fg(theme.gutter_fg).bg(theme.dialog_bg);
-            for (c, ch) in (col + 1..).zip(deco.folds[k].1.chars()) {
+            for (c, ch) in (col + 1..).zip(text.chars()) {
                 if c >= base && c < base + text_w {
                     buf.set_stringn(x0 + (c - base) as u16, y, ch.to_string(), 1, style);
                 }
