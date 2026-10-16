@@ -120,6 +120,11 @@ impl App {
     fn choose(&mut self, p: PickState) {
         match p.kind {
             PickKind::Paste => self.paste_from_history(p.selected),
+            PickKind::Menu(ids) => {
+                if let Some(id) = ids.get(p.selected) {
+                    crate::actions::dispatch(self, id);
+                }
+            }
             #[cfg(feature = "lsp")]
             PickKind::Usages(list) => {
                 if let Some((path, pos)) = list.get(p.selected).cloned() {

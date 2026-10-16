@@ -1,4 +1,7 @@
 <keymap version="1" name="myDE" parent="$default">
+  <action id="Refactorings.QuickListPopupAction">
+    <keyboard-shortcut first-keystroke="control alt shift T" />
+  </action>
   <action id="Exit">
     <keyboard-shortcut first-keystroke="control shift Q" />
   </action>

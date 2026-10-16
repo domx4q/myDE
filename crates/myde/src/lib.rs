@@ -66,6 +66,7 @@ pub mod refactor;
 #[cfg(not(feature = "lsp"))]
 #[path = "refactor_off.rs"]
 pub mod refactor;
+pub mod refmenu;
 pub mod render;
 #[cfg(feature = "run")]
 pub mod run;

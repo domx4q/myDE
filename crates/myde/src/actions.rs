@@ -160,6 +160,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "OptimizeImports",
     "HighlightUsagesInFile",
     "SafeDelete",
+    "Refactorings.QuickListPopupAction",
     "ActivateProblemsViewToolWindow",
     "HideActiveWindow",
     "GotoFile",
@@ -830,6 +831,7 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
             app.safe_delete();
             true
         }
+        "Refactorings.QuickListPopupAction" => app.refactor_menu(),
         "ActivateProblemsViewToolWindow" => {
             app.toggle_problems();
             true

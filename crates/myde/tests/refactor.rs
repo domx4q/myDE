@@ -630,3 +630,27 @@ fn real_clangd_safe_deletes_an_unused_function_with_its_prototype() {
     assert!(ok, "{} {}", text(&a), status(&a));
     assert_eq!(text(&a), "int main(void) {\n    return 0;\n}\n");
 }
+
+// ---- Refactor menu ----
+
+#[test]
+fn refactor_menu_lists_what_fits_and_runs_the_choice() {
+    let (_, rec, mut a) = lsp_app("menu", EXPR_C, json!({}));
+    caret(&mut a, 1, 12);
+    key(&mut a, KeyCode::Char('t'), M::CONTROL | M::ALT | M::SHIFT);
+    let (title, rows, _) = pick(&a);
+    assert_eq!(title, "Refactoring");
+    assert!(rows[0].starts_with("Umbenennen") && rows[0].ends_with("Shift+F6"), "{rows:?}");
+    assert!(rows.iter().any(|r| r.starts_with("Sicher löschen")), "{rows:?}");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    select(&mut a, 1, 11, 16);
+    key(&mut a, KeyCode::Char('t'), M::CONTROL | M::ALT | M::SHIFT);
+    let rows = pick(&a).1;
+    assert!(rows[0].starts_with("Variable extrahieren"), "with a selection its refactorings first: {rows:?}");
+    let i = rows.iter().position(|r| r.starts_with("Typ anzeigen")).unwrap();
+    for _ in 0..i {
+        key(&mut a, KeyCode::Down, M::NONE);
+    }
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(pump(&mut a, |_| recorded(&rec).contains("textDocument/hover")));
+}
