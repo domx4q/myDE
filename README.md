@@ -70,7 +70,8 @@ Vorsicht: `Ctrl+Shift+Z` kommt dort als `Ctrl+Z` an (Rückgängig) – für Redo
 In xterm muss Alt ein Esc senden (`xterm -xrm 'XTerm*metaSendsEscape: true'`); in tmux `set -g escape-time 10`,
 sonst wird Esc + Großbuchstabe zu Alt+Shift. `Ctrl+Backspace` löscht dort nur ein Zeichen.
 Ohne Ersatz bleiben u. a. `Shift+Enter`, `Ctrl+Enter`, `Ctrl+Tab`, `Shift+Esc`, `Ctrl+Shift+J`,
-`Ctrl+Shift+Space`, `Ctrl+Shift+Enter`, `Ctrl+Shift+Backspace`, `Ctrl+0…9` und `Ctrl+Shift+0…9` – über
+`Ctrl+Shift+Space`, `Ctrl+Shift+Enter`, `Ctrl+Shift+Backspace`, `Ctrl+0…9`, `Ctrl+Shift+0…9` und die
+Falt-Tasten (`Ctrl+-` kommt dort als `Ctrl+/` an: Kommentar) – über
 `Alt+Shift+A` (Aktion suchen) gehen sie trotzdem; Tabs wechseln mit `Ctrl+E`, Lesezeichen über `Shift+F11`.
 
 ## Notizen
