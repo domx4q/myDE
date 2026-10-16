@@ -233,3 +233,32 @@ fn ctrl_shift_v_pastes_from_the_history() {
     let shown = screen(&mut a, 60, 14);
     assert_eq!(shown.iter().filter(|l| l.contains("1 Zeile")).count(), 2, "{shown:#?}");
 }
+
+#[test]
+fn alt_slash_leaves_a_live_template_intact() {
+    let d = tmp("hippie-tpl");
+    fs::write(d.join("main.c"), "\nint kount;\n").unwrap();
+    let mut a = app(&d, &["main.c"]);
+    typ(&mut a, "fori");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    typ(&mut a, "k");
+    key(&mut a, KeyCode::Char('/'), M::ALT);
+    assert!(text(&a).starts_with("for (int k = 0; k < n; k++)"), "{}", text(&a));
+    assert!(a.status().is_some_and(|s| s.contains("Vorlage")), "{:?}", a.status());
+    typ(&mut a, "x");
+    assert!(text(&a).starts_with("for (int kx = 0; kx < n; kx++)"), "the template still works: {}", text(&a));
+}
+
+#[test]
+fn vim_deletes_stay_out_of_the_clipboard_history() {
+    let d = tmp("vim-history");
+    fs::write(d.join("config/config.toml"), "[lsp]\ncommand = []\n[editor]\nvim = true\n").unwrap();
+    fs::write(d.join("main.c"), "abc\nkeep\n").unwrap();
+    let mut a = app(&d, &["main.c"]);
+    typ(&mut a, "jyy");
+    typ(&mut a, "kxx");
+    key(&mut a, KeyCode::Char('v'), M::CONTROL | M::SHIFT);
+    let shown = screen(&mut a, 60, 12);
+    assert_eq!(shown.iter().filter(|l| l.contains("Zeile")).count(), 1, "only the yank: {shown:#?}");
+    assert!(shown.iter().any(|l| l.contains("keep")));
+}

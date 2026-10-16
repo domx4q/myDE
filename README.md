@@ -156,6 +156,9 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
 | Ctrl+Alt+← / → | zurück / vor |
 | F10 | Header ↔ Quelldatei (`x.h` ↔ `x.c`) |
 
+GNOME Terminal belegt `F10` (Menü) und `F11` (Vollbild) selbst: in dessen Einstellungen abschalten
+oder `myde-kitty`/`myde-gui` nutzen; Lesezeichen gehen sonst über `Shift+F11`, beides über `Ctrl+Shift+A`.
+
 ## Debugger (C und C++)
 
 `Ctrl+F8` (oder ein Klick in den linken Rand) setzt einen Haltepunkt (rotes `●`). `Shift+F9` baut ohne
