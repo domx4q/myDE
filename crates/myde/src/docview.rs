@@ -21,6 +21,11 @@ pub struct InplaceRename {
     pub others: Vec<(PathBuf, Vec<myde_core::textpos::LspRange>)>,
 }
 
+/// Columns the hints take (`ViewState::inlays`).
+pub fn inlay_widths(inlays: &[(usize, String)]) -> Vec<(usize, usize)> {
+    inlays.iter().map(|(p, t)| (*p, t.chars().count())).collect()
+}
+
 /// Highlighted places of the name at the caret (Spec 13.1).
 pub struct Usages {
     pub version: u64,
@@ -89,6 +94,11 @@ pub struct DocView {
     pub sem_version: Option<u64>,
     /// Version and time of the outstanding request.
     pub sem_asked: Option<(u64, Instant)>,
+    /// Parameter name hints (Spec 13.5): position and text, sorted; the version they were asked
+    /// for and when the last question went out.
+    pub inlays: Vec<(usize, String)>,
+    pub inlay_version: Option<u64>,
+    pub inlay_asked: Option<(u64, Instant)>,
     /// Selection ranges from the language server for Ctrl+W: document version, caret position, ranges.
     pub lsp_ranges: Option<SelectionRanges>,
     brackets: Option<(u64, Vec<(usize, char)>)>,
@@ -136,6 +146,9 @@ impl DocView {
             sem: Vec::new(),
             sem_version: None,
             sem_asked: None,
+            inlays: Vec::new(),
+            inlay_version: None,
+            inlay_asked: None,
             lsp_ranges: None,
             brackets: None,
             note: None,

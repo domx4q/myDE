@@ -71,7 +71,10 @@ impl App {
         let marks = dv.doc.mark_lines();
         let bookmarks = dv.doc.bookmarks();
         let fold_at = |line: usize| crate::folding::placeholder_at(dv.doc.rope(), &dv.folds, line);
+        dv.view.inlays = if self.inlay_hints { crate::docview::inlay_widths(&dv.inlays) } else { Vec::new() };
+        let inlays: &[(usize, String)] = if self.inlay_hints { &dv.inlays } else { &[] };
         let deco = editor::Deco {
+            inlays,
             matches,
             current,
             brace,
