@@ -68,6 +68,11 @@ pub enum Pending {
         from: (PathBuf, usize),
         version: u64,
     },
+    /// Hover for Expression Type at `from` in document `version`.
+    TypeInfo {
+        from: (PathBuf, usize),
+        version: u64,
+    },
     /// `prepareCallHierarchy` at `from`.
     PrepareCalls {
         from: (PathBuf, usize),

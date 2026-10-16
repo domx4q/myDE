@@ -571,3 +571,42 @@ impl App {
         self.rename();
     }
 }
+
+/// The type in a hover text: its `Type:` line, for a function its signature (last code line).
+fn hover_type(hover: &str) -> Option<String> {
+    if let Some(t) = hover.lines().find_map(|l| l.strip_prefix("Type: ")) {
+        return Some(t.trim().to_string());
+    }
+    if hover.starts_with("function ") {
+        return hover.lines().rev().map(str::trim).find(|l| !l.is_empty()).map(String::from);
+    }
+    None
+}
+
+impl App {
+    /// `ExpressionTypeInfo` (Ctrl+Shift+P): the type of the symbol or literal at the caret.
+    pub fn expression_type(&mut self) {
+        let Some(dv) = self.active_doc() else { return };
+        let head = dv.doc.sels().primary().head;
+        let pos = to_lsp_in(dv.doc.rope(), head, self.lsp.enc_of(&dv.doc.path));
+        let params = json!({"textDocument": {"uri": path_to_uri(&dv.doc.path)}, "position": pos_json(pos)});
+        let pending = Pending::TypeInfo { from: (dv.doc.path.clone(), head), version: dv.doc.version() };
+        self.lsp.sync(&self.docs);
+        if self.lsp.request("textDocument/hover", params, pending).is_none() {
+            self.set_status("clangd nicht bereit");
+        }
+    }
+
+    pub(crate) fn on_type_info(&mut self, result: Value, from: (PathBuf, usize), version: u64) {
+        let here = self.active_doc().map(|d| (d.doc.path.clone(), d.doc.sels().primary().head, d.doc.version()));
+        if here != Some((from.0, from.1, version)) || !matches!(self.overlay, Overlay::None) {
+            return;
+        }
+        match myde_lsp::protocol::parse_hover(&result).as_deref().and_then(hover_type) {
+            Some(t) => {
+                self.overlay = Overlay::Doc(crate::overlay::DocState { title: "Typ".into(), lines: vec![t], scroll: 0 })
+            }
+            None => self.set_status("Kein Typ an dieser Stelle"),
+        }
+    }
+}
