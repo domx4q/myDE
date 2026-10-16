@@ -1,11 +1,8 @@
 //! The bottom slot (Problems, Run, Terminal: one visible at a time): what all three share.
 
 use crate::app::App;
-#[cfg(any(feature = "run", feature = "terminal"))]
 use myde_keymap::Lookup;
-#[cfg(any(feature = "run", feature = "terminal"))]
 use myde_tui::input;
-#[cfg(any(feature = "run", feature = "terminal"))]
 use ratatui::crossterm::event::KeyEvent;
 use std::time::Instant;
 
