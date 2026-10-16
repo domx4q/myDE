@@ -1,0 +1,112 @@
+//! M8b: Surround With, Unwrap and Introduce Constant work without a language server (Spec 13.2).
+
+use myde::app::{App, Options};
+use myde::overlay::Overlay;
+use myde_core::Selections;
+use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers as M};
+use std::fs;
+use std::path::PathBuf;
+
+fn tmp(name: &str) -> PathBuf {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let d = std::env::temp_dir().join(format!("myde-surround-{name}-{}-{nanos}", std::process::id()));
+    fs::create_dir_all(d.join("config")).unwrap();
+    fs::write(d.join("config/config.toml"), "[lsp]\ncommand = []\n").unwrap();
+    d
+}
+
+fn app(name: &str, file: &str, text: &str) -> App {
+    let d = tmp(name);
+    fs::write(d.join(file), text).unwrap();
+    App::new(Options {
+        files: vec![d.join(file)],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    })
+}
+
+fn key(a: &mut App, code: KeyCode, mods: M) {
+    a.handle_event(Event::Key(KeyEvent::new(code, mods)));
+    a.after_event();
+}
+
+fn typ(a: &mut App, s: &str) {
+    for c in s.chars() {
+        key(a, KeyCode::Char(c), M::NONE);
+    }
+}
+
+fn text(a: &App) -> String {
+    a.docs[a.active].doc.rope().to_string()
+}
+
+fn status(a: &App) -> String {
+    a.status().unwrap_or_default().to_string()
+}
+
+fn rows(a: &App) -> Vec<String> {
+    match &a.overlay {
+        Overlay::Pick(p) => p.rows.clone(),
+        _ => Vec::new(),
+    }
+}
+
+fn select_lines(a: &mut App, first: usize, last: usize) {
+    let d = &mut a.docs[a.active].doc;
+    let (from, to) = (d.rope().line_to_char(first), d.rope().line_to_char(last + 1));
+    d.set_sels(Selections::single(myde_core::Selection::new(from, to)));
+}
+
+fn caret(a: &mut App, line: usize, col: usize) {
+    let d = &mut a.docs[a.active].doc;
+    let p = d.rope().line_to_char(line) + col;
+    d.set_sels(Selections::caret(p));
+}
+
+const F: &str = "int f(void) {\n    a();\n\n    b();\n}\n";
+
+#[test]
+fn surround_with_menu_digit_and_condition_field() {
+    let mut a = app("surround", "main.c", F);
+    select_lines(&mut a, 1, 3);
+    key(&mut a, KeyCode::Char('t'), M::CONTROL | M::ALT);
+    let r = rows(&a);
+    assert_eq!(r.len(), 9);
+    assert!(r[0].starts_with("1") && r[0].ends_with("if"), "{r:?}");
+    key(&mut a, KeyCode::Char('3'), M::NONE);
+    assert!(matches!(a.overlay, Overlay::None));
+    typ(&mut a, "n > 0");
+    assert_eq!(text(&a), "int f(void) {\n    while (n > 0) {\n        a();\n\n        b();\n    }\n}\n");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    // Undo the typing (word by word), then the surrounding is a single step.
+    for _ in 0..10 {
+        if text(&a).contains("while (bedingung)") {
+            break;
+        }
+        key(&mut a, KeyCode::Char('z'), M::CONTROL);
+    }
+    assert!(text(&a).contains("while (bedingung)"), "{}", text(&a));
+    key(&mut a, KeyCode::Char('z'), M::CONTROL);
+    assert_eq!(text(&a), F);
+}
+
+#[test]
+fn surround_without_selection_takes_the_caret_line() {
+    let mut a = app("surround-line", "main.c", F);
+    caret(&mut a, 1, 2);
+    key(&mut a, KeyCode::Char('t'), M::CONTROL | M::ALT);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), "int f(void) {\n    if (bedingung) {\n        a();\n    }\n\n    b();\n}\n");
+    let d = &a.docs[a.active].doc;
+    let s = d.sels().primary();
+    assert_eq!(d.rope().slice(s.from()..s.to()).to_string(), "bedingung", "the field is selected");
+}
+
+#[test]
+fn surround_is_for_c_only() {
+    let mut a = app("surround-txt", "notes.txt", "a\nb\n");
+    key(&mut a, KeyCode::Char('t'), M::CONTROL | M::ALT);
+    assert!(status(&a).contains("nur für C"), "{}", status(&a));
+    assert!(matches!(a.overlay, Overlay::None));
+}

@@ -31,6 +31,7 @@ pub mod project;
 pub mod search;
 pub mod selection;
 pub mod statement;
+pub mod surround;
 pub mod symbols;
 pub mod template;
 pub mod testutil;

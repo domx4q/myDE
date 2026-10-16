@@ -82,6 +82,7 @@ pub mod semantic;
 #[path = "semantic_off.rs"]
 pub mod semantic;
 pub mod side;
+pub mod surround;
 pub mod symindex;
 #[cfg(feature = "templates")]
 pub mod templates;
