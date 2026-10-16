@@ -39,6 +39,7 @@ pub mod text;
 pub mod textpos;
 pub mod transaction;
 pub mod tree;
+pub mod unwrap;
 pub mod vim;
 
 pub use document::{Document, Edit, ReadOnly};

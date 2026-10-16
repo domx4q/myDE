@@ -92,6 +92,8 @@ pub enum PickKind {
     Paste,
     /// Surround With for lines `.0..=.1`; rows are `myde_core::surround::KINDS`.
     Surround(usize, usize),
+    /// Unwrap: one change per row.
+    Unwrap(Vec<myde_core::Change>),
     /// A menu of action IDs (Refactor menu).
     Menu(Vec<&'static str>),
     /// Call hierarchy (Ctrl+Alt+H): the file it was asked in (its server) and the tree.

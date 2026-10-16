@@ -64,3 +64,32 @@ impl App {
         }
     }
 }
+
+impl App {
+    /// `Unwrap` (Ctrl+Shift+Entf): menu of the blocks around the caret that can be unwrapped.
+    pub fn unwrap_menu(&mut self) -> bool {
+        if !c_like(self) {
+            self.set_status("Auspacken gibt es nur für C/C++");
+            return true;
+        }
+        let Some(dv) = self.active_doc() else { return false };
+        let head = dv.doc.sels().primary().head;
+        let opts = myde_core::unwrap::options(dv.doc.rope(), dv.doc.lang, head, &self.settings.indent_unit);
+        if opts.is_empty() {
+            self.set_status("Hier gibt es nichts auszupacken");
+            return true;
+        }
+        let (rows, changes) = opts.into_iter().unzip();
+        self.overlay =
+            Overlay::Pick(PickState { title: "Auspacken".into(), rows, selected: 0, kind: PickKind::Unwrap(changes) });
+        true
+    }
+
+    pub(crate) fn apply_unwrap(&mut self, ch: Change) {
+        let at = ch.from;
+        crate::actions::edit_op(self, |d, _| {
+            (ch.to <= d.rope().len_chars())
+                .then(|| Edit::new(Transaction::new(d.rope(), vec![ch.clone()]), Selections::caret(at)))
+        });
+    }
+}
