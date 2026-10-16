@@ -141,7 +141,7 @@ pub fn run(
 }
 
 /// clang-format's byte replacements as char changes; `None` when one does not fit the text.
-fn replacement_changes(rope: &myde_core::Rope, repls: Vec<crate::format::Repl>) -> Option<Vec<Change>> {
+pub(crate) fn replacement_changes(rope: &myde_core::Rope, repls: Vec<crate::format::Repl>) -> Option<Vec<Change>> {
     let mut changes = Vec::new();
     for r in repls {
         let end = r.offset.checked_add(r.len).filter(|&e| e <= rope.len_bytes())?;

@@ -36,6 +36,16 @@ impl App {
     /// and Local History protect them; each file gets one undo step. If any file cannot be edited,
     /// nothing changes. Returns the number of changed places.
     pub fn apply_workspace_edit(&mut self, edit: &[FileEdits]) -> Result<usize, String> {
+        self.apply_edits(edit, false)
+    }
+
+    /// Like `apply_workspace_edit` for a code action's edit: clangd formats the lines it touches
+    /// in its own fallback style (LLVM, 2 spaces), so those lines get the project style again.
+    pub(crate) fn apply_server_edit(&mut self, edit: &[FileEdits]) -> Result<usize, String> {
+        self.apply_edits(edit, true)
+    }
+
+    fn apply_edits(&mut self, edit: &[FileEdits], restyle: bool) -> Result<usize, String> {
         let back = self.active_doc().map(|d| d.doc.path.clone());
         let mut targets = Vec::new();
         let mut error = None;
@@ -61,9 +71,10 @@ impl App {
         let mut count = 0;
         for (i, edits) in targets {
             let enc = self.lsp.enc_of(&self.docs[i].doc.path);
-            let dv = &mut self.docs[i];
-            let changes = edits_to_changes_in(dv.doc.rope(), edits, enc);
+            let changes = edits_to_changes_in(self.docs[i].doc.rope(), edits, enc);
             count += changes.len();
+            let changes = if restyle { self.restyled(i, changes) } else { changes };
+            let dv = &mut self.docs[i];
             let tx = Transaction::new(dv.doc.rope(), changes);
             let sels = dv
                 .doc
@@ -82,6 +93,43 @@ impl App {
 
 impl App {
     /// `FindUsages` / `ShowUsages`: all references of the symbol at the caret.
+    /// `changes` to C/C++ tab `i` plus clang-format (project style) on the lines they touch, as
+    /// one change. Without a formatter or on its error: `changes` unchanged.
+    #[cfg(feature = "format")]
+    fn restyled(&self, i: usize, changes: Vec<Change>) -> Vec<Change> {
+        let dv = &self.docs[i];
+        if !matches!(dv.doc.lang.id, "c" | "cpp") || changes.is_empty() {
+            return changes;
+        }
+        let old = dv.doc.rope();
+        let tx = Transaction::new(old, changes.clone());
+        let mut new = old.clone();
+        tx.apply(&mut new);
+        let first = changes.iter().map(|c| tx.map_pos(c.from, Assoc::Before)).min().unwrap_or(0);
+        let last = changes.iter().map(|c| tx.map_pos(c.to, Assoc::After)).max().unwrap_or(0);
+        let (l0, l1) = (new.char_to_line(first), new.char_to_line(last));
+        let end = if l1 + 1 < new.len_lines() { new.line_to_byte(l1 + 1) } else { new.len_bytes() };
+        let style = crate::format::style_arg(&dv.doc.path, &self.config.format.style, &self.settings);
+        let range = Some((new.line_to_byte(l0), end));
+        let Ok(repls) = crate::format::run(&self.config.format.command, &style, &dv.doc.path, &new.to_string(), range)
+        else {
+            return changes;
+        };
+        let Some(fixes) = crate::format::replacement_changes(&new, repls).filter(|f| !f.is_empty()) else {
+            return changes;
+        };
+        Transaction::new(&new, fixes).apply(&mut new);
+        let (a, b): (Vec<char>, Vec<char>) = (old.chars().collect(), new.chars().collect());
+        let pre = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+        let suf = a[pre..].iter().rev().zip(b[pre..].iter().rev()).take_while(|(x, y)| x == y).count();
+        vec![Change { from: pre, to: a.len() - suf, text: b[pre..b.len() - suf].iter().collect() }]
+    }
+
+    #[cfg(not(feature = "format"))]
+    fn restyled(&self, _i: usize, changes: Vec<Change>) -> Vec<Change> {
+        changes
+    }
+
     pub fn find_usages(&mut self) {
         let Some(dv) = self.active_doc() else { return };
         let rope = dv.doc.rope();
@@ -451,8 +499,9 @@ impl App {
 
     /// Applies the action's edit, then runs its command on the server (whose edits come back as applyEdit).
     pub fn run_code_action(&mut self, path: &Path, a: CodeAction) {
+        self.rename_after_edit = false;
         if !a.edit.is_empty() {
-            if let Err(e) = self.apply_workspace_edit(&a.edit) {
+            if let Err(e) = self.apply_server_edit(&a.edit) {
                 self.set_error(e);
                 return;
             }
@@ -465,5 +514,60 @@ impl App {
                 self.set_status("clangd nicht bereit");
             }
         }
+    }
+}
+
+impl App {
+    /// `IntroduceVariable` (Ctrl+Alt+V): clangd's "Extract subexpression to variable" on the
+    /// selection, then an in-place rename of the new name.
+    pub fn introduce_variable(&mut self) {
+        let Some(dv) = self.active_doc() else { return };
+        let s = dv.doc.sels().primary();
+        if s.is_empty() {
+            return self.set_status("Erst den Ausdruck markieren (Ctrl+W erweitert die Auswahl)");
+        }
+        let rope = dv.doc.rope();
+        let enc = self.lsp.enc_of(&dv.doc.path);
+        let range =
+            json!({"start": pos_json(to_lsp_in(rope, s.from(), enc)), "end": pos_json(to_lsp_in(rope, s.to(), enc))});
+        let params = json!({"textDocument": {"uri": path_to_uri(&dv.doc.path)}, "range": range,
+                            "context": {"diagnostics": [], "only": ["refactor"]}});
+        let pending = Pending::Extract { from: (dv.doc.path.clone(), s.from()), version: dv.doc.version() };
+        self.lsp.sync(&self.docs);
+        if self.lsp.request("textDocument/codeAction", params, pending).is_none() {
+            self.set_status("clangd nicht bereit");
+        }
+    }
+
+    pub(crate) fn on_extract(&mut self, result: Value, from: (PathBuf, usize), version: u64) {
+        let here = self.active_doc().map(|d| (d.doc.path.clone(), d.doc.sels().primary().from(), d.doc.version()));
+        if here != Some((from.0.clone(), from.1, version)) || !matches!(self.overlay, Overlay::None) {
+            return; // the user moved on or typed
+        }
+        let tweak =
+            |a: &CodeAction| a.command.as_ref().and_then(|c| c["arguments"][0]["tweakID"].as_str().map(String::from));
+        let Some(a) = parse_code_actions(&result).into_iter().find(|a| tweak(a).as_deref() == Some("ExtractVariable"))
+        else {
+            return self.set_status("Hier lässt sich keine Variable extrahieren");
+        };
+        self.run_code_action(&from.0, a);
+        self.rename_after_edit = true;
+    }
+
+    /// After Introduce Variable: in-place rename of the `placeholder` nearest the caret.
+    pub(crate) fn rename_placeholder(&mut self) {
+        let Some(dv) = self.docs.get_mut(self.active) else { return };
+        let rope = dv.doc.rope();
+        let head = dv.doc.sels().primary().head;
+        let text = rope.to_string();
+        let byte_to_char = |b: usize| rope.byte_to_char(b);
+        let near = text
+            .match_indices("placeholder")
+            .map(|(b, _)| byte_to_char(b))
+            .filter(|&c| word_at(rope, c) == (c, c + "placeholder".len()))
+            .min_by_key(|&c| c.abs_diff(head));
+        let Some(at) = near else { return };
+        dv.doc.set_sels(Selections::caret(at));
+        self.rename();
     }
 }

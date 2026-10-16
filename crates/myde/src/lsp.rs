@@ -68,6 +68,11 @@ pub enum Pending {
         from: (PathBuf, usize),
         version: u64,
     },
+    /// Code actions for Introduce Variable on the selection starting at `from`.
+    Extract {
+        from: (PathBuf, usize),
+        version: u64,
+    },
     Semantic {
         doc: PathBuf,
         version: u64,
