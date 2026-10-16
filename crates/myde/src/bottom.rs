@@ -14,7 +14,6 @@ pub const DEFAULT_SIZE: (u16, u16) = (12, 200);
 
 impl App {
     /// Actions bound to `k` (without prefix keys).
-    #[cfg(any(feature = "run", feature = "terminal"))]
     pub(crate) fn key_actions(&self, k: &KeyEvent) -> Vec<String> {
         input::candidates(k)
             .into_iter()

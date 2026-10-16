@@ -49,6 +49,7 @@ pub mod notes;
 #[path = "notes_off.rs"]
 pub mod notes;
 pub mod overlay;
+pub mod places;
 pub mod problems;
 pub mod quickdoc;
 #[cfg(feature = "notes")]

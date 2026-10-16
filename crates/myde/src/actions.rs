@@ -228,6 +228,9 @@ pub const IMPLEMENTED: &[&str] = &[
     "GotoBookmark7",
     "GotoBookmark8",
     "GotoBookmark9",
+    "RecentLocations",
+    "JumpToLastChange",
+    "SwitchHeaderSource",
 ];
 
 pub fn type_char(app: &mut App, c: char) {
@@ -540,7 +543,7 @@ pub fn dispatch(app: &mut App, id: &str) -> bool {
     if let Some(done) = app.reading_dispatch(id) {
         return done;
     }
-    if let Some(done) = crate::bookmarks::dispatch(app, id) {
+    if let Some(done) = crate::bookmarks::dispatch(app, id).or_else(|| crate::places::dispatch(app, id)) {
         return done;
     }
     let (base, extend) = match id.strip_suffix("WithSelection") {

@@ -142,7 +142,9 @@ pub fn render_editor(
             } else if deco.marks.binary_search(&line).is_ok() {
                 buf.set_stringn(nx, y, "●", 1, gutter.fg(theme.error));
             } else if let Some(c) = bookmark {
-                buf.set_stringn(nx, y, c.to_string(), 1, gutter.fg(theme.accent));
+                // A mnemonic as a badge, so `3` next to line 12 does not read as 312.
+                let style = if c == '✓' { gutter.fg(theme.accent) } else { gutter.fg(theme.bg).bg(theme.accent) };
+                buf.set_stringn(nx, y, c.to_string(), 1, style);
             }
             // The first column is taken: the line number shows the bookmark instead.
             if bookmark.is_some() && (deco.exec == Some(line) || deco.marks.binary_search(&line).is_ok()) {

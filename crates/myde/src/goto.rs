@@ -29,6 +29,8 @@ pub enum GotoTab {
     Recent,
     Structure,
     Bookmarks,
+    Locations,
+    Changes,
 }
 
 impl GotoTab {
@@ -45,6 +47,8 @@ impl GotoTab {
             GotoTab::Recent => "Zuletzt geöffnet",
             GotoTab::Structure => "Struktur",
             GotoTab::Bookmarks => "Lesezeichen",
+            GotoTab::Locations => "Zuletzt besuchte Orte",
+            GotoTab::Changes => "Zuletzt geänderte Orte",
         }
     }
 
@@ -145,6 +149,8 @@ impl GotoState {
         let tabs = match self.tab {
             t if GotoTab::CYCLE.contains(&t) => " · Tab Reiter",
             GotoTab::Bookmarks => " · Entf entfernen",
+            GotoTab::Locations => " · Ctrl+Shift+E nur Änderungen",
+            GotoTab::Changes => " · Ctrl+Shift+E alle Orte",
             _ => "",
         };
         format!(" {count} Treffer{cut}{tabs} · Enter öffnen · Esc schließen")
@@ -260,6 +266,8 @@ impl App {
             GotoTab::Actions => (self.action_items(), false),
             GotoTab::Recent => (self.recent_items(), false),
             GotoTab::Bookmarks => (self.bookmark_items(), false),
+            GotoTab::Locations => (self.location_items(false), false),
+            GotoTab::Changes => (self.location_items(true), false),
             GotoTab::All => {
                 let (mut items, truncated) = self.file_items();
                 items.extend(self.symbol_items(false));
@@ -312,6 +320,12 @@ impl App {
 
     /// Keys of the popup; everything is swallowed so nothing reaches the editor.
     pub(crate) fn goto_popup_key(&mut self, k: &KeyEvent) -> bool {
+        if matches!(&self.overlay, Overlay::Goto(st) if matches!(st.tab, GotoTab::Locations | GotoTab::Changes))
+            && self.key_actions(k).iter().any(|a| a == "RecentLocations")
+        {
+            self.toggle_changed_only();
+            return true;
+        }
         let Overlay::Goto(st) = &mut self.overlay else { return false };
         let n = st.shown.len();
         match k.code {
@@ -374,7 +388,7 @@ impl App {
                 if self.open_note(&rel)
                     && let Some(here) = here
                 {
-                    self.back.push(here);
+                    self.push_back(here);
                     self.forward.clear();
                 }
             }
@@ -406,7 +420,7 @@ impl App {
             && arrived
             && h.0 != path
         {
-            self.back.push(h);
+            self.push_back(h);
             self.forward.clear();
         }
     }
