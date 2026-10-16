@@ -154,6 +154,7 @@ impl Feature {
                 "ShowIntentionActions",
                 "IntroduceVariable",
                 "CallHierarchy",
+                "ExpressionTypeInfo",
                 "ActivateProblemsViewToolWindow",
                 "GotoNextError",
                 "GotoPreviousError",

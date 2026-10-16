@@ -323,3 +323,38 @@ fn real_clangd_shows_callers() {
     assert!(ok, "{:?} {}", pick(&a), status(&a));
     assert_eq!(pick(&a).1[1], "  main  main.c:5 (2×)");
 }
+
+// ---- Expression type ----
+
+fn type_of(name: &str, hover: Value) -> App {
+    let (_, _, mut a) = lsp_app(name, CALLS_C, json!({"textDocument/hover": hover}));
+    caret(&mut a, 4, 12);
+    key(&mut a, KeyCode::Char('p'), M::CONTROL | M::SHIFT);
+    a
+}
+
+fn doc_lines(a: &App) -> Option<(String, Vec<String>)> {
+    match &a.overlay {
+        Overlay::Doc(d) => Some((d.title.clone(), d.lines.clone())),
+        _ => None,
+    }
+}
+
+#[test]
+fn expression_type_shows_the_type_line_or_the_signature() {
+    let var =
+        json!({"contents": {"kind": "plaintext", "value": "variable p\n\nType: int *\n\n// In main\nint *p = 0"}});
+    let mut a = type_of("type-var", var);
+    assert!(pump(&mut a, |a| doc_lines(a).is_some()), "{}", status(&a));
+    assert_eq!(doc_lines(&a).unwrap(), ("Typ".to_string(), vec!["int *".to_string()]));
+
+    let f = json!({"contents": {"kind": "plaintext",
+        "value": "function sum\n\n→ int\n\nParameters:\n\n- int n\n\nint sum(int n)"}});
+    let mut b = type_of("type-fn", f);
+    assert!(pump(&mut b, |a| doc_lines(a).is_some()), "{}", status(&b));
+    assert_eq!(doc_lines(&b).unwrap().1, ["int sum(int n)"]);
+
+    let mut c = type_of("type-none", Value::Null);
+    assert!(pump(&mut c, |a| status(a).contains("Kein Typ")), "{}", status(&c));
+    assert!(doc_lines(&c).is_none());
+}

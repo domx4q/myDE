@@ -186,6 +186,7 @@ impl App {
             Pending::CodeActions { from, version } => self.on_code_actions(v, from, version),
             Pending::Extract { from, version } => self.on_extract(v, from, version),
             Pending::PrepareCalls { from } => self.on_prepare_calls(v, from),
+            Pending::TypeInfo { from, version } => self.on_type_info(v, from, version),
             Pending::Calls { incoming, row, generation } => self.on_calls(Ok(v), incoming, row, generation),
             Pending::Semantic { doc, version } => self.on_semantic(v, doc, version),
             Pending::SelectionRange { doc, version, pos } => self.on_selection_range(v, doc, version, pos),
