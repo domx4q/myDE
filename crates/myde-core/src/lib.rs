@@ -3,6 +3,7 @@ pub mod brackets;
 pub mod build;
 pub mod carets;
 pub mod crc32;
+pub mod decl;
 pub mod diff;
 pub mod document;
 pub mod edit;
