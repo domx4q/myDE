@@ -160,6 +160,7 @@ impl App {
                         self.rename_after_edit = false;
                         self.set_error(format!("Aktion fehlgeschlagen: {e}"))
                     }
+                    Pending::SafeDelete(sd) => self.on_safe_delete(Err(e), *sd),
                     Pending::PrepareCalls { .. } => self.set_error(format!("Aufrufhierarchie nicht möglich: {e}")),
                     Pending::Calls { incoming, row, generation } => self.on_calls(Err(e), incoming, row, generation),
                     Pending::Extract { .. } => self.set_error(format!("Extrahieren nicht möglich: {e}")),
@@ -186,6 +187,7 @@ impl App {
             Pending::CodeActions { from, version } => self.on_code_actions(v, from, version),
             Pending::Extract { from, version } => self.on_extract(v, from, version),
             Pending::PrepareCalls { from } => self.on_prepare_calls(v, from),
+            Pending::SafeDelete(sd) => self.on_safe_delete(Ok(v), *sd),
             Pending::TypeInfo { from, version } => self.on_type_info(v, from, version),
             Pending::Highlight { doc, version, head, pin } => self.on_highlight(v, (doc, head, version), pin),
             Pending::Imports { doc, version, count } => self.on_imports(v, doc, version, count),

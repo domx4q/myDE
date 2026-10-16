@@ -149,6 +149,9 @@ pub struct App {
     /// Usage highlighting: caret place (file, position, version), since when, already asked.
     #[cfg(feature = "lsp")]
     pub(crate) usage_rest: Option<((PathBuf, usize, u64), Instant, bool)>,
+    /// Safe Delete found uses at this place (file, position, version): pressed again, it deletes.
+    #[cfg(feature = "lsp")]
+    pub(crate) safe_delete_armed: Option<(PathBuf, usize, u64)>,
     pub(crate) back: Vec<(PathBuf, usize)>,
     pub(crate) forward: Vec<(PathBuf, usize)>,
     /// Bookmarks of files without a tab and the project's list file (Spec 12.1).
@@ -287,6 +290,8 @@ impl App {
             rename_after_edit: false,
             #[cfg(feature = "lsp")]
             usage_rest: None,
+            #[cfg(feature = "lsp")]
+            safe_delete_armed: None,
             back: Vec::new(),
             forward: Vec::new(),
             quit: false,

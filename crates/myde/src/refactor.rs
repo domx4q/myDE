@@ -171,10 +171,15 @@ impl App {
             return;
         }
         locs.sort();
-        let mut files: HashMap<PathBuf, Vec<String>> = HashMap::new();
-        let rows = locs.iter().map(|(p, pos)| self.usage_row(&mut files, p, *pos)).collect();
+        let rows = self.usage_rows(&locs);
         let title = format!("Verwendungen von „{word}“ ({})", locs.len());
         self.overlay = Overlay::Pick(PickState { title, rows, selected: 0, kind: PickKind::Usages(locs) });
+    }
+
+    /// Rows of a usage list.
+    pub(crate) fn usage_rows(&self, locs: &[(PathBuf, LspPos)]) -> Vec<String> {
+        let mut files: HashMap<PathBuf, Vec<String>> = HashMap::new();
+        locs.iter().map(|(p, pos)| self.usage_row(&mut files, p, *pos)).collect()
     }
 
     /// `a.c:12  int total = add(1, 2);` – open documents first, else the file on disk.

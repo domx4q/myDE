@@ -214,6 +214,11 @@ fn widen(rope: &Rope, from: usize, to: usize, top_level: bool) -> Extent {
     let rest: String = rope.slice(to..next).chars().collect();
     let rest = rest.trim();
     let to = if rest.is_empty() || rest.starts_with("//") { next } else { to };
+    // Between two blank lines (or at the start) one of them goes too.
+    let blank = |l: usize| line_string(rope, l).trim().is_empty();
+    let after = rope.char_to_line(to);
+    let lone = to == line_start(rope, after) && after + 1 < rope.len_lines() && blank(after);
+    let to = if lone && (from == 0 || blank(rope.char_to_line(from) - 1)) { line_start(rope, after + 1) } else { to };
     Extent { from, to, top_level }
 }
 
@@ -253,7 +258,7 @@ mod tests {
 
     #[test]
     fn a_function_with_its_comment() {
-        let want = "// Adds.\n// Twice.\nint sum(int n) {\n    int a = 1, b = 2;\n    for (int i = 0; i < n; i++) {\n        a += i;\n    }\n    return a + b;\n}\n";
+        let want = "// Adds.\n// Twice.\nint sum(int n) {\n    int a = 1, b = 2;\n    for (int i = 0; i < n; i++) {\n        a += i;\n    }\n    return a + b;\n}\n\n";
         assert_eq!(cut(PROG, "sum", 0), Ok((want.into(), true)));
     }
 
@@ -287,6 +292,12 @@ mod tests {
     fn a_declaration_sharing_its_line_keeps_the_rest() {
         assert_eq!(cut("int a; int b;\n", "b", 0), Ok(("int b;\n".into(), true)));
         assert_eq!(cut("int a; int b;\n", "a", 0), Ok(("int a;".into(), true)));
+    }
+
+    #[test]
+    fn no_double_blank_line_is_left_behind() {
+        assert_eq!(cut("int a;\n\nint b;\n\nint c;\n", "b", 0), Ok(("int b;\n\n".into(), true)));
+        assert_eq!(cut("int a;\nint b;\n\nint c;\n", "b", 0), Ok(("int b;\n".into(), true)));
     }
 
     #[test]
