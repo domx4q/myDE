@@ -129,6 +129,7 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
 | Ctrl+Shift+Entf | Auspacken (if/else, Schleife, Block entfernen) |
 | Ctrl+Alt+C | Konstante einführen (`#define`, Name gleich tippen) |
 | Ctrl+Alt+N | Variable einbetten |
+| Ctrl+Shift+A → „Show Parameter Name Hints“ | Parameternamen vor Argumenten ein/aus (`[editor] inlay_hints`) |
 | F2 / Shift+F2 | nächster / vorheriger Fehler |
 | Ctrl+Alt+L | Formatieren |
 | Shift Shift | Überall suchen |
