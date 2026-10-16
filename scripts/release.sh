@@ -26,9 +26,12 @@ command -v zip >/dev/null 2>&1 || {
     echo "FEHLER: zip fehlt (apt: zip)" >&2
     exit 1
 }
-if [ -z "$bin" ] && command -v rustup >/dev/null 2>&1 &&
-    ! rustup target list --installed | grep -x x86_64-unknown-linux-musl >/dev/null; then
-    echo "FEHLER: Rust-Target für das Archiv fehlt: rustup target add x86_64-unknown-linux-musl" >&2
+command -v python3 >/dev/null 2>&1 || {
+    echo "FEHLER: python3 fehlt (für die Lizenzliste)" >&2
+    exit 1
+}
+if [ -z "$bin" ] && ! command -v rustup >/dev/null 2>&1; then
+    echo "FEHLER: rustup fehlt – das Archiv wird mit einer festen Rust-Version gebaut (scripts/repro.sh)" >&2
     echo "  (nur für den eigenen Rechner reicht ./install.sh im Hauptordner)" >&2
     exit 1
 fi
@@ -61,15 +64,17 @@ done < <(find "$stage" -name '.*' -prune -o -type f -iname '*.pdf' -print0)
 if [ "$pdfs" -gt 0 ] && ! command -v pdftotext >/dev/null 2>&1; then
     echo "Hinweis: pdftotext fehlt – PDFs ohne vorbereiteten Text (apt: poppler-utils)"
 fi
+features=${MYDE_FEATURES:-klausur}
+label=$features
+embed_dir=
+if [ "$embed" = 1 ]; then
+    label="$features embedded-notes"
+    embed_dir=$stage
+fi
 if [ -z "$bin" ]; then
-    features=${MYDE_FEATURES:-klausur}
-    if [ "$embed" = 1 ]; then
-        features="$features embedded-notes"
-    fi
-    echo "Funktionen: $features"
-    MYDE_EMBED_NOTES="$stage" cargo build --release --target x86_64-unknown-linux-musl -p myde -q \
-        --no-default-features --features "$features" --manifest-path "$repo/Cargo.toml"
-    bin=$repo/target/x86_64-unknown-linux-musl/release/myde
+    echo "Funktionen: $label"
+    # Reproducible (scripts/repro.sh): anyone can rebuild this file from source and compare.
+    bin=$(MYDE_FEATURES="$features" MYDE_EMBED_NOTES="$embed_dir" "$repo/scripts/repro.sh" | tail -1)
 fi
 pkg=$out/myde
 rm -rf "$out"
@@ -79,6 +84,12 @@ install -m 755 "$repo/dist/myde-kitty" "$pkg/myde-kitty"
 install -m 755 "$repo/dist/install.sh" "$pkg/install.sh"
 install -m 644 "$repo/dist/kitty/myde.conf" "$pkg/kitty.conf"
 install -m 644 "$repo/README.md" "$pkg/README.md"
+python3 -I "$repo/scripts/third-party.py" "$pkg/THIRD-PARTY-LICENSES.txt" --features "$features"
+{
+    echo "myde $(git -C "$repo" describe --always --dirty 2>/dev/null || echo "(kein git)"), Funktionen: $label"
+    (cd "$pkg" && sha256sum myde)
+    echo "Nachbauen: scripts/repro.sh --docker (siehe README, Abschnitt Nachbauen)"
+} >"$pkg/PRUEFSUMME.txt"
 for f in config.toml keymap.xml templates.toml; do
     if [ -f "$user_cfg/$f" ]; then
         install -m 644 "$user_cfg/$f" "$pkg/config/$f"
