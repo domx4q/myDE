@@ -180,7 +180,8 @@ Archiv selbst bauen (rustup, `zip`, `python3`):
     scripts/release.sh --embed-notes   # Notizen komprimiert ins Programm statt in notes/
     scripts/rehearsal.sh     # Generalprobe in Docker (debian:stable)
 
-Das Archiv enthält `PRUEFSUMME.txt` (SHA-256 von `myde`, Version, Funktionen) und
+Das Archiv enthält `PRUEFSUMME.txt` (SHA-256 von `myde`, Version, Funktionen), `LICENSE`,
+`myde-quellcode.tar.gz` (Quellcode des letzten Commits) und
 `THIRD-PARTY-LICENSES.txt` (Lizenzen aller eingebauten Fremdbausteine).
 
 ## Nachbauen und Prüfsumme
@@ -199,6 +200,12 @@ Notizen (bzw. mit denselben Notizen über `MYDE_EMBED_NOTES`). `scripts/release.
 Archiv-Programm genauso.
 
 ## Lizenzen
+
+myDE ist freie Software unter der **GNU General Public License, Version 3 oder neuer**
+(GPL-3.0-or-later, Text in `LICENSE`): Jeder darf es nutzen, untersuchen, ändern und weitergeben –
+wer es weitergibt, auch in veränderter Form, muss den Quellcode unter derselben Lizenz mitgeben.
+Ohne jede Gewähr. Das Archiv enthält deshalb `LICENSE` und den Quellcode (`myde-quellcode.tar.gz`,
+derselbe Stand, aus dem `scripts/repro.sh` das Programm nachbaut).
 
 Die Fremdbausteine (crates.io) stehen unter MIT, Apache-2.0, Zlib, ISC, BSL-1.0 oder Unicode-3.0 –
 keine Copyleft-Lizenz (GPL/LGPL/MPL). Eingebaut sind außerdem die Rust-Standardbibliothek
