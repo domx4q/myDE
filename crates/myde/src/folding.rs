@@ -27,19 +27,16 @@ pub fn dispatch(app: &mut App, id: &str) -> Option<bool> {
             });
             if folded { app.expand_region(false) } else { app.collapse_region(false) }
         }
-        _ => {
-            if let Some(n) = level("ExpandAllToLevel") {
-                app.fold_levels(None, n)
-            } else if let Some(n) = level("ExpandToLevel") {
-                let root = app.caret_regions().first().copied();
-                match root {
+        _ => match level("ExpandAllToLevel") {
+            Some(n) => app.fold_levels(None, n),
+            None => {
+                let n = level("ExpandToLevel")?;
+                match app.caret_regions().first().copied() {
                     Some(r) => app.fold_levels(Some(r), n),
                     None => app.nothing_to_fold(),
                 }
-            } else {
-                return None;
             }
-        }
+        },
     };
     Some(done)
 }
