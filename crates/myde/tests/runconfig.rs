@@ -174,3 +174,152 @@ fn broken_run_toml_is_reported_and_runs_plain() {
     let t = wait_end(&mut a);
     assert!(!t.contains("arg1"), "{t}");
 }
+
+use myde::overlay::Overlay;
+
+fn rows(a: &App) -> Vec<String> {
+    match &a.overlay {
+        Overlay::Pick(p) => p.rows.clone(),
+        _ => panic!("no list"),
+    }
+}
+
+fn chooser(a: &mut App) {
+    key(a, KeyCode::F(10), M::ALT | M::SHIFT);
+}
+
+fn typ(a: &mut App, s: &str) {
+    for c in s.chars() {
+        key(a, KeyCode::Char(c), M::NONE);
+    }
+}
+
+const TWO: &str = r#"
+[[config]]
+name = "eins"
+file = "main.c"
+args = ["1"]
+
+[[config]]
+name = "zwei"
+file = "main.c"
+args = ["2"]
+"#;
+
+#[test]
+fn alt_shift_f10_lists_runs_and_keeps_the_choice() {
+    if !has("gcc") {
+        return;
+    }
+    let (_d, mut a) = project("choose", TWO);
+    chooser(&mut a);
+    let r = rows(&a);
+    assert_eq!(r.len(), 4, "{r:?}");
+    assert!(r[0].starts_with("eins") && r[1].starts_with("zwei"), "{r:?}");
+    assert_eq!(r[2], "Aktuelle Datei (ohne Konfiguration)");
+    assert_eq!(r[3], "Neue Konfiguration für main.c …");
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    let t = wait_end(&mut a);
+    assert!(t.contains("arg1=[2]"), "{t}");
+    // The choice stays for Shift+F10; the list then starts on it.
+    key(&mut a, KeyCode::F(10), M::SHIFT);
+    assert!(wait_end(&mut a).contains("arg1=[2]"));
+    chooser(&mut a);
+    match &a.overlay {
+        Overlay::Pick(p) => assert_eq!(p.selected, 1),
+        _ => panic!(),
+    }
+    // Without configuration: also kept.
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(!wait_end(&mut a).contains("arg1"));
+    key(&mut a, KeyCode::F(10), M::SHIFT);
+    assert!(!wait_end(&mut a).contains("arg1"));
+}
+
+#[test]
+fn new_configuration_from_the_form() {
+    if !has("gcc") {
+        return;
+    }
+    let (d, mut a) = project("new", "");
+    chooser(&mut a);
+    assert_eq!(rows(&a).len(), 2);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(matches!(a.overlay, Overlay::RunConfig(_)), "form");
+    // Name is preset (and selected): typing replaces it.
+    typ(&mut a, "test");
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Down, M::NONE);
+    typ(&mut a, "5 \"x y");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(a.status().unwrap().contains("Anführungszeichen"), "{:?}", a.status());
+    assert!(matches!(a.overlay, Overlay::RunConfig(_)), "stays open");
+    typ(&mut a, "\"");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    typ(&mut a, "eingabe.txt");
+    key(&mut a, KeyCode::Down, M::NONE);
+    typ(&mut a, "GRUSS=moin");
+    key(&mut a, KeyCode::Down, M::NONE);
+    typ(&mut a, "daten");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(matches!(a.overlay, Overlay::None));
+    let saved = fs::read_to_string(d.join(".myde/run.toml")).unwrap();
+    assert!(saved.contains("name = \"test\"") && saved.contains("args = [\"5\", \"x y\"]"), "{saved}");
+    key(&mut a, KeyCode::F(10), M::SHIFT);
+    let t = wait_end(&mut a);
+    for want in ["arg2=[x y]", "stdin=[welt]", "env=[moin]", "cwd=[daten]"] {
+        assert!(t.contains(want), "{want}\n{t}");
+    }
+}
+
+#[test]
+fn f4_edits_and_delete_removes_after_asking() {
+    let (d, mut a) = project("edit", TWO);
+    chooser(&mut a);
+    key(&mut a, KeyCode::F(4), M::NONE);
+    assert!(matches!(a.overlay, Overlay::RunConfig(_)));
+    typ(&mut a, "erste");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    let saved = fs::read_to_string(d.join(".myde/run.toml")).unwrap();
+    assert!(saved.contains("\"erste\"") && !saved.contains("\"eins\"") && saved.contains("\"zwei\""), "{saved}");
+    // A name another configuration has is refused.
+    chooser(&mut a);
+    key(&mut a, KeyCode::F(4), M::NONE);
+    typ(&mut a, "zwei");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(a.status().unwrap().contains("gibt es schon"), "{:?}", a.status());
+    key(&mut a, KeyCode::Esc, M::NONE);
+    chooser(&mut a);
+    key(&mut a, KeyCode::Delete, M::NONE);
+    assert!(matches!(a.overlay, Overlay::Confirm(_)));
+    key(&mut a, KeyCode::Enter, M::NONE);
+    let saved = fs::read_to_string(d.join(".myde/run.toml")).unwrap();
+    assert!(!saved.contains("\"erste\"") && saved.contains("\"zwei\""), "{saved}");
+}
+
+fn screen(a: &mut App) -> String {
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(90, 24)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    let buf = term.backend().buffer().clone();
+    (0..buf.area.height)
+        .map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn list_and_form_are_drawn() {
+    let (_d, mut a) = project("draw", WITH_ALL);
+    chooser(&mut a);
+    let s = screen(&mut a);
+    assert!(s.contains("mit Daten – main.c 10 'zwei Wörter' < eingabe.txt"), "{s}");
+    assert!(s.contains("F4 bearbeiten"), "{s}");
+    key(&mut a, KeyCode::F(4), M::NONE);
+    let s = screen(&mut a);
+    for want in ["Run-Konfiguration", "Argumente", "10 'zwei Wörter'", "GRUSS=servus", "daten"] {
+        assert!(s.contains(want), "{want}\n{s}");
+    }
+}

@@ -118,6 +118,19 @@ impl App {
                 }
             }
             KeyCode::Delete if matches!(p.kind, PickKind::Paste) => self.forget_history_entry(),
+            #[cfg(feature = "run")]
+            KeyCode::F(4) | KeyCode::Delete
+                if matches!(&p.kind, PickKind::RunConfig(l)
+                    if matches!(l.get(p.selected), Some(crate::runconfig::Entry::Config(_)))) =>
+            {
+                let (edit, sel) = (k.code == KeyCode::F(4), p.selected);
+                if let Overlay::Pick(PickState { kind: PickKind::RunConfig(list), .. }) =
+                    std::mem::replace(&mut self.overlay, Overlay::None)
+                    && let Some(e) = list.get(sel)
+                {
+                    if edit { self.run_entry_edit(e) } else { self.run_entry_delete(e) }
+                }
+            }
             KeyCode::Enter => {
                 if let Overlay::Pick(p) = std::mem::replace(&mut self.overlay, Overlay::None) {
                     self.choose(p);
@@ -169,6 +182,12 @@ impl App {
             PickKind::Program(list) => {
                 if let Some(p) = list.get(p.selected).cloned() {
                     self.program_chosen(p);
+                }
+            }
+            #[cfg(feature = "run")]
+            PickKind::RunConfig(mut list) => {
+                if p.selected < list.len() {
+                    self.run_entry_chosen(list.swap_remove(p.selected));
                 }
             }
             #[cfg(feature = "git")]

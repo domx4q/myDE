@@ -171,3 +171,206 @@ mod tests {
         assert_eq!(c.env_pairs(), [("LANG".into(), "C".into()), ("X".into(), "a=b".into())]);
     }
 }
+
+// ---- Alt+Shift+F10: list and form ----
+
+use crate::app::App;
+use crate::overlay::{ConfirmKind, ConfirmState, Overlay, PickKind, PickState};
+use myde_core::shellwords;
+use myde_tui::field::TextField;
+use myde_tui::input;
+use ratatui::crossterm::event::{KeyCode, KeyEvent};
+
+/// A row of the Alt+Shift+F10 list.
+#[derive(Clone, Debug)]
+pub enum Entry {
+    Config(RunConfig),
+    /// The active file without a configuration.
+    Plain,
+    /// New configuration for this file (relative; empty: none open).
+    New(String),
+}
+
+pub const LABELS: [&str; 6] = ["Name", "Datei", "Argumente", "Eingabedatei", "Umgebung", "Arbeitsordner"];
+
+/// The form of one configuration.
+pub struct Form {
+    pub fields: Vec<TextField>,
+    pub selected: usize,
+    /// Name of the configuration being edited; `None`: a new one.
+    pub editing: Option<String>,
+}
+
+impl Form {
+    fn new(c: &RunConfig, editing: Option<String>) -> Form {
+        let fields = vec![
+            TextField::selected(&c.name),
+            TextField::new(&c.file),
+            TextField::new(&shellwords::join(&c.args)),
+            TextField::new(&c.input),
+            TextField::new(&shellwords::join(&c.env)),
+            TextField::new(&c.cwd),
+        ];
+        Form { fields, selected: 0, editing }
+    }
+
+    /// The configuration the fields describe.
+    fn config(&self) -> Result<RunConfig, String> {
+        let f = |i: usize| self.fields[i].text.trim().to_string();
+        let args = shellwords::split(&self.fields[2].text).map_err(|e| format!("Argumente: {e}"))?;
+        let env = shellwords::split(&self.fields[4].text).map_err(|e| format!("Umgebung: {e}"))?;
+        Ok(RunConfig { name: f(0), file: f(1), args, input: f(3), env, cwd: f(5) })
+    }
+}
+
+impl App {
+    /// The active file relative to the project.
+    fn active_rel(&self) -> Option<String> {
+        let p = &self.active_doc()?.doc.path;
+        p.strip_prefix(&self.root).ok().map(|r| r.display().to_string())
+    }
+
+    /// `ChooseRunConfiguration` (Alt+Shift+F10).
+    pub fn choose_run_configuration(&mut self) {
+        let list = self.run_configs();
+        let rel = self.active_rel();
+        let chosen = rel.as_ref().and_then(|r| self.run.config_choice.get(r).cloned());
+        let mut entries = Vec::new();
+        let mut rows = Vec::new();
+        for c in list {
+            let mut row = format!("{} – {}", c.name, c.file);
+            if !c.args.is_empty() {
+                row = format!("{row} {}", shellwords::join(&c.args));
+            }
+            if !c.input.is_empty() {
+                row = format!("{row} < {}", c.input);
+            }
+            rows.push(row);
+            entries.push(Entry::Config(c));
+        }
+        // Starts on the configuration Shift+F10 would use.
+        let mine = |c: &RunConfig, name: Option<&str>| {
+            Some(c.file.as_str()) == rel.as_deref() && name.is_none_or(|n| n == c.name)
+        };
+        let find = |name: Option<&str>| entries.iter().position(|e| matches!(e, Entry::Config(c) if mine(c, name)));
+        let selected = match chosen.as_deref() {
+            Some("") => entries.len(),
+            Some(n) => find(Some(n)).or_else(|| find(None)).unwrap_or(0),
+            None => find(None).unwrap_or(0),
+        };
+        rows.push("Aktuelle Datei (ohne Konfiguration)".into());
+        entries.push(Entry::Plain);
+        let file = rel.unwrap_or_default();
+        rows.push(if file.is_empty() {
+            "Neue Konfiguration …".into()
+        } else {
+            format!("Neue Konfiguration für {file} …")
+        });
+        entries.push(Entry::New(file));
+        self.overlay = Overlay::Pick(PickState {
+            title: "Run-Konfiguration".into(),
+            rows,
+            selected,
+            kind: PickKind::RunConfig(entries),
+        });
+    }
+
+    /// Enter in the list.
+    pub(crate) fn run_entry_chosen(&mut self, e: Entry) {
+        match e {
+            Entry::Config(c) => {
+                self.run.config_choice.insert(c.file.clone(), c.name.clone());
+                let path = self.root.join(&c.file);
+                if !path.is_file() {
+                    return self.set_error(format!("Datei {} gibt es nicht", c.file));
+                }
+                let missing = format!("Keine main()-Funktion in {}", c.file);
+                self.run_planned(missing, |app| {
+                    let t = app.plan_for(&path)?;
+                    Some(app.with_config(t, Some(c)))
+                });
+            }
+            Entry::Plain => {
+                if let Some(rel) = self.active_rel() {
+                    self.run.config_choice.insert(rel, String::new());
+                }
+                self.build_and_run(true, false);
+            }
+            Entry::New(file) => {
+                let name = std::path::Path::new(&file).file_stem().map(|s| s.to_string_lossy().into_owned());
+                let c = RunConfig { name: name.unwrap_or_default(), file, ..Default::default() };
+                self.overlay = Overlay::RunConfig(Box::new(Form::new(&c, None)));
+            }
+        }
+    }
+
+    /// F4 in the list.
+    pub(crate) fn run_entry_edit(&mut self, e: &Entry) {
+        if let Entry::Config(c) = e {
+            self.overlay = Overlay::RunConfig(Box::new(Form::new(c, Some(c.name.clone()))));
+        }
+    }
+
+    /// Delete in the list: asks first.
+    pub(crate) fn run_entry_delete(&mut self, e: &Entry) {
+        if let Entry::Config(c) = e {
+            self.overlay = Overlay::Confirm(ConfirmState {
+                text: format!("Run-Konfiguration „{}“ löschen?\n\nEnter: löschen · Esc: behalten", c.name),
+                kind: ConfirmKind::DeleteRunConfig(c.name.clone()),
+            });
+        }
+    }
+
+    pub(crate) fn delete_run_config(&mut self, name: &str) {
+        let mut list = self.run_configs();
+        list.retain(|c| c.name != name);
+        match save(&self.root, &list) {
+            Ok(()) => self.set_status(format!("Run-Konfiguration „{name}“ gelöscht")),
+            Err(e) => self.set_error(format!(".myde/run.toml: {e}")),
+        }
+    }
+
+    pub(crate) fn run_config_key(&mut self, k: &KeyEvent) -> bool {
+        let Overlay::RunConfig(f) = &mut self.overlay else { return false };
+        let last = f.fields.len() - 1;
+        match k.code {
+            KeyCode::Esc => self.overlay = Overlay::None,
+            KeyCode::Enter => self.save_run_config(),
+            KeyCode::Up | KeyCode::BackTab => f.selected = f.selected.checked_sub(1).unwrap_or(last),
+            KeyCode::Down | KeyCode::Tab => f.selected = if f.selected >= last { 0 } else { f.selected + 1 },
+            _ => {
+                if let Some(fk) = input::field_key(k) {
+                    f.fields[f.selected].apply(fk);
+                }
+            }
+        }
+        true
+    }
+
+    /// Enter in the form: checks, then saves; the configuration becomes its file's choice.
+    fn save_run_config(&mut self) {
+        let Overlay::RunConfig(f) = &self.overlay else { return };
+        let editing = f.editing.clone();
+        let c = match f.config() {
+            Ok(c) => c,
+            Err(e) => return self.set_status(e),
+        };
+        let mut list = self.run_configs();
+        let at = editing.as_ref().and_then(|n| list.iter().position(|o| &o.name == n));
+        let others: Vec<RunConfig> =
+            list.iter().enumerate().filter(|(i, _)| Some(*i) != at).map(|(_, o)| o.clone()).collect();
+        if let Err(e) = check(&c, &self.root, &others) {
+            return self.set_status(e);
+        }
+        match at {
+            Some(i) => list[i] = c.clone(),
+            None => list.push(c.clone()),
+        }
+        if let Err(e) = save(&self.root, &list) {
+            return self.set_error(format!(".myde/run.toml: {e}"));
+        }
+        self.run.config_choice.insert(c.file.clone(), c.name.clone());
+        self.overlay = Overlay::None;
+        self.set_status(format!("Run-Konfiguration „{}“ gespeichert", c.name));
+    }
+}

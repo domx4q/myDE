@@ -214,6 +214,19 @@ impl App {
         self.start_or_ask(target, run);
     }
 
+    /// Saves, plans with `plan` and starts the program; `missing`: message when there is nothing.
+    pub(crate) fn run_planned(&mut self, missing: String, plan: impl FnOnce(&mut App) -> Option<Target>) {
+        self.run.debug_after = false;
+        self.finish_inplace_renames();
+        if !self.save_all() {
+            return self.set_error("Nicht alle Dateien gespeichert – nichts gebaut");
+        }
+        match plan(self) {
+            Some(t) => self.start_or_ask(t, true),
+            None => self.set_status(missing),
+        }
+    }
+
     /// Starts `target`, after asking for compile_flags.txt the first time in an automatic build.
     pub(crate) fn start_or_ask(&mut self, target: Target, run: bool) {
         let c_file = self.lang_of(&target.file) == Lang::C;
@@ -242,8 +255,15 @@ impl App {
         let t = self.plan_for(path)?;
         let rel = path.strip_prefix(&self.root).unwrap_or(path).display().to_string();
         let mut list: Vec<RunConfig> = self.run_configs().into_iter().filter(|c| c.file == rel).collect();
-        let chosen = self.run.config_choice.get(&rel).and_then(|n| list.iter().position(|c| &c.name == n));
-        let config = (!list.is_empty()).then(|| list.swap_remove(chosen.unwrap_or(0)));
+        // "": chosen to run without a configuration.
+        let config = match self.run.config_choice.get(&rel).map(String::as_str) {
+            Some("") => None,
+            Some(n) => {
+                let at = list.iter().position(|c| c.name == n);
+                (!list.is_empty()).then(|| list.swap_remove(at.unwrap_or(0)))
+            }
+            None => (!list.is_empty()).then(|| list.swap_remove(0)),
+        };
         Some(self.with_config(t, config))
     }
 

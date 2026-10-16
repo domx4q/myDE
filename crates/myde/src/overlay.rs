@@ -76,6 +76,9 @@ pub enum Overlay {
     /// A diff in full screen.
     #[cfg(feature = "git")]
     Diff(crate::git::DiffState),
+    /// Form of a run configuration (Alt+Shift+F10, F4).
+    #[cfg(feature = "run")]
+    RunConfig(Box<crate::runconfig::Form>),
 }
 
 pub enum PickKind {
@@ -88,6 +91,9 @@ pub enum PickKind {
     /// Programs after a make/CMake build.
     #[cfg(feature = "run")]
     Program(Vec<PathBuf>),
+    /// Run configurations (Alt+Shift+F10).
+    #[cfg(feature = "run")]
+    RunConfig(Vec<crate::runconfig::Entry>),
     /// The Git menu (Alt+`): action IDs.
     #[cfg(feature = "git")]
     Vcs(Vec<&'static str>),
@@ -164,6 +170,9 @@ pub enum ConfirmKind {
     CompileFlags {
         run: bool,
     },
+    /// Delete the run configuration with this name.
+    #[cfg(feature = "run")]
+    DeleteRunConfig(String),
 }
 
 pub struct ConfirmState {

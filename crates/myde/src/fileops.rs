@@ -342,6 +342,8 @@ impl App {
             ConfirmKind::ReplaceAll(st) => self.replace_all_confirmed(*st),
             #[cfg(feature = "run")]
             ConfirmKind::CompileFlags { run } => self.compile_flags_answer(true, run),
+            #[cfg(feature = "run")]
+            ConfirmKind::DeleteRunConfig(name) => self.delete_run_config(&name),
             ConfirmKind::Trash(p) => {
                 if !self.save_under(&p) {
                     return self.set_error("Offene Dateien konnten nicht gespeichert werden – nichts gelöscht");
