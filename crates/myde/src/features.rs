@@ -160,6 +160,7 @@ impl Feature {
                 "SafeDelete",
                 "Inline",
                 "ExtractMethod",
+                "ChangeSignature",
                 "ActivateProblemsViewToolWindow",
                 "GotoNextError",
                 "GotoPreviousError",

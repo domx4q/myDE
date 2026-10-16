@@ -162,6 +162,7 @@ impl App {
                     }
                     Pending::SafeDelete(sd) => self.on_safe_delete(Err(e), *sd),
                     Pending::ExtractFn(st) => self.on_extract_fn(Err(e), *st),
+                    Pending::ChangeSig(f) => self.on_signature_flow(Err(e), *f),
                     Pending::PrepareCalls { .. } => self.set_error(format!("Aufrufhierarchie nicht möglich: {e}")),
                     Pending::Calls { incoming, item, generation } => self.on_calls(Err(e), incoming, item, generation),
                     Pending::Extract { .. } => self.set_error(format!("Extrahieren nicht möglich: {e}")),
@@ -190,6 +191,7 @@ impl App {
             Pending::PrepareCalls { from } => self.on_prepare_calls(v, from),
             Pending::SafeDelete(sd) => self.on_safe_delete(Ok(v), *sd),
             Pending::ExtractFn(st) => self.on_extract_fn(Ok(v), *st),
+            Pending::ChangeSig(f) => self.on_signature_flow(Ok(v), *f),
             Pending::Inline { doc, version, head } => self.on_inline(v, (doc, head, version)),
             Pending::TypeInfo { from, version } => self.on_type_info(v, from, version),
             Pending::Highlight { doc, version, head, pin } => self.on_highlight(v, (doc, head, version), pin),
