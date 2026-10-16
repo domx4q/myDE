@@ -160,6 +160,8 @@ impl App {
                         self.rename_after_edit = false;
                         self.set_error(format!("Aktion fehlgeschlagen: {e}"))
                     }
+                    Pending::PrepareCalls { .. } => self.set_error(format!("Aufrufhierarchie nicht möglich: {e}")),
+                    Pending::Calls { incoming, row, generation } => self.on_calls(Err(e), incoming, row, generation),
                     Pending::Extract { .. } => self.set_error(format!("Extrahieren nicht möglich: {e}")),
                     Pending::Structure { doc, version } => self.on_structure(Value::Null, doc, version),
                     Pending::Semantic { doc, .. } => {
@@ -183,6 +185,8 @@ impl App {
             Pending::Rename { versions } => self.on_rename(v, versions),
             Pending::CodeActions { from, version } => self.on_code_actions(v, from, version),
             Pending::Extract { from, version } => self.on_extract(v, from, version),
+            Pending::PrepareCalls { from } => self.on_prepare_calls(v, from),
+            Pending::Calls { incoming, row, generation } => self.on_calls(Ok(v), incoming, row, generation),
             Pending::Semantic { doc, version } => self.on_semantic(v, doc, version),
             Pending::SelectionRange { doc, version, pos } => self.on_selection_range(v, doc, version, pos),
             Pending::Structure { doc, version } => self.on_structure(v, doc, version),

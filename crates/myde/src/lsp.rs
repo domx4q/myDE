@@ -68,6 +68,16 @@ pub enum Pending {
         from: (PathBuf, usize),
         version: u64,
     },
+    /// `prepareCallHierarchy` at `from`.
+    PrepareCalls {
+        from: (PathBuf, usize),
+    },
+    /// Children of row `row` of the call tree `generation`.
+    Calls {
+        incoming: bool,
+        row: usize,
+        generation: u64,
+    },
     /// Code actions for Introduce Variable on the selection starting at `from`.
     Extract {
         from: (PathBuf, usize),

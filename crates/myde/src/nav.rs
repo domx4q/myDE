@@ -92,6 +92,10 @@ impl App {
 
     /// Keys of a choice list: arrows, Enter chooses, Esc closes; everything else is swallowed.
     pub(crate) fn pick_key(&mut self, k: &KeyEvent) -> bool {
+        #[cfg(feature = "lsp")]
+        if self.calls_key(k) {
+            return true;
+        }
         let Overlay::Pick(p) = &mut self.overlay else { return false };
         let last = p.rows.len().saturating_sub(1);
         match k.code {
@@ -122,6 +126,8 @@ impl App {
                     self.go_to_lsp_place(path, pos);
                 }
             }
+            #[cfg(feature = "lsp")]
+            PickKind::Calls(_, tree) => self.call_chosen(&tree, p.selected),
             #[cfg(feature = "lsp")]
             PickKind::Actions(path, list) => {
                 if let Some(a) = list.get(p.selected).cloned() {
