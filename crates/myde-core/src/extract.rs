@@ -216,6 +216,117 @@ pub fn names(rope: &Rope, lang: Lang, r: &Region) -> Vec<(String, usize)> {
     out
 }
 
+/// How a variable reaches the new function.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pass {
+    /// A copy (read only, or changed but not needed afterwards).
+    Value,
+    /// Returned: `x = f(…, x);`.
+    Return,
+    /// Through a pointer: `T *x`, `(*x)` in the body, `&x` in the call.
+    Pointer,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Var {
+    pub name: String,
+    /// The C type as clangd shows it (`int`, `char *`, `int[10]`).
+    pub ty: String,
+    pub pass: Pass,
+}
+
+/// `ty name` as a declaration: `int n`, `char *s`, `int a[10]`.
+pub fn declare(ty: &str, name: &str) -> String {
+    let ty = ty.trim();
+    match ty.find('[') {
+        Some(i) => format!("{} {name}{}", ty[..i].trim_end(), &ty[i..]),
+        None if ty.ends_with('*') => format!("{ty}{name}"),
+        None => format!("{ty} {name}"),
+    }
+}
+
+/// The new function `name` before the function around `r` and its call in place of the lines;
+/// the places of `name` in the text after the changes.
+pub fn build(
+    rope: &Rope,
+    lang: Lang,
+    r: &Region,
+    vars: &[Var],
+    name: &str,
+    unit: &str,
+) -> (Vec<Change>, Vec<(usize, usize)>) {
+    // The body: pointer outputs become `(*x)` (not after `.`/`->`, only whole names).
+    let pointers: Vec<&str> = vars.iter().filter(|v| v.pass == Pass::Pointer).map(|v| v.name.as_str()).collect();
+    let mut body = String::new();
+    let mut at = r.from;
+    for (a, b, tok) in spans(rope, lang) {
+        if a < r.from || b > r.to || tok != Tok::Ident {
+            continue;
+        }
+        let word = rope.slice(a..b).to_string();
+        let mut q = a;
+        while q > 0 && rope.char(q - 1).is_whitespace() {
+            q -= 1;
+        }
+        let field = q > 0 && (rope.char(q - 1) == '.' || (q > 1 && rope.char(q - 1) == '>' && rope.char(q - 2) == '-'));
+        if pointers.contains(&word.as_str()) && !field {
+            body.push_str(&rope.slice(at..a).to_string());
+            body.push_str(&format!("(*{word})"));
+            at = b;
+        }
+    }
+    body.push_str(&rope.slice(at..r.to).to_string());
+    // Common indentation off, one step on.
+    let lines: Vec<&str> = body.split_inclusive('\n').collect();
+    let lead = |l: &str| l.chars().take_while(|c| *c == ' ' || *c == '\t').count();
+    let common = lines.iter().filter(|l| !l.trim().is_empty()).map(|l| lead(l)).min().unwrap_or(0);
+    let mut inner = String::new();
+    for l in &lines {
+        if l.trim().is_empty() {
+            inner.push_str(if l.ends_with('\n') { "\n" } else { "" });
+        } else {
+            inner.push_str(unit);
+            inner.push_str(&l.chars().skip(common).collect::<String>());
+        }
+    }
+    if !inner.ends_with('\n') {
+        inner.push('\n');
+    }
+    let ret = vars.iter().find(|v| v.pass == Pass::Return);
+    if let Some(v) = ret {
+        inner.push_str(&format!("{unit}return {};\n", v.name));
+    }
+    let params: Vec<String> = vars
+        .iter()
+        .map(|v| match v.pass {
+            Pass::Pointer => declare(&format!("{} *", v.ty.trim()).replace("* *", "**"), &v.name),
+            _ => declare(&v.ty, &v.name),
+        })
+        .collect();
+    let params = if params.is_empty() { "void".to_string() } else { params.join(", ") };
+    let head = match ret {
+        Some(v) => declare(&v.ty, name),
+        None => format!("void {name}"),
+    };
+    let function = format!("static {head}({params}) {{\n{inner}}}\n\n");
+    let indent: String =
+        lines.iter().find(|l| !l.trim().is_empty()).map_or(String::new(), |l| l.chars().take(lead(l)).collect());
+    let args: Vec<String> =
+        vars.iter().map(|v| if v.pass == Pass::Pointer { format!("&{}", v.name) } else { v.name.clone() }).collect();
+    let assign = ret.map_or(String::new(), |v| format!("{} = ", v.name));
+    let call = format!("{indent}{assign}{name}({});\n", args.join(", "));
+    // Where the name stands afterwards: in the definition (before the region) and in the call.
+    let n = name.chars().count();
+    let in_fn = r.fn_start + function.find(name).map_or(0, |b| function[..b].chars().count());
+    let in_call = r.from + function.chars().count() + call[..call.find(name).unwrap_or(0)].chars().count();
+    let places = vec![(in_fn, in_fn + n), (in_call, in_call + n)];
+    let changes = vec![
+        Change { from: r.fn_start, to: r.fn_start, text: function },
+        Change { from: r.from, to: r.to, text: call },
+    ];
+    (changes, places)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -256,6 +367,54 @@ mod tests {
         let lbl = "void f(void) {\n    goto x;\nx:\n    g();\n}\n";
         assert_eq!(reg(lbl, 1, 1), Err(ExtractError::Goto));
         assert_eq!(reg("void f(void) {\n    // only\n}\n", 1, 1), Err(ExtractError::Empty));
+    }
+
+    fn apply(text: &str, first: usize, last: usize, vars: &[Var]) -> (String, Vec<String>) {
+        let rope = Rope::from_str(text);
+        let r = region(&rope, Lang::C, first, last).unwrap();
+        let (changes, places) = build(&rope, Lang::C, &r, vars, "teil", "    ");
+        let mut out = rope.clone();
+        for c in changes.iter().rev() {
+            out.remove(c.from..c.to);
+            out.insert(c.from, &c.text);
+        }
+        let names = places.iter().map(|&(a, b)| out.slice(a..b).to_string()).collect();
+        (out.to_string(), names)
+    }
+
+    fn var(name: &str, ty: &str, pass: Pass) -> Var {
+        Var { name: name.into(), ty: ty.into(), pass }
+    }
+
+    #[test]
+    fn declarations_from_types() {
+        assert_eq!(declare("int", "n"), "int n");
+        assert_eq!(declare("char *", "s"), "char *s");
+        assert_eq!(declare("const char *", "s"), "const char *s");
+        assert_eq!(declare("int[10]", "a"), "int a[10]");
+        assert_eq!(declare("struct point", "p"), "struct point p");
+    }
+
+    #[test]
+    fn returned_variable_and_value_parameters() {
+        let (t, names) = apply(P, 5, 9, &[var("n", "int", Pass::Value), var("s", "int", Pass::Return)]);
+        assert_eq!(
+            t,
+            "#include <stdio.h>\n\nstatic int teil(int n, int s) {\n    for (int i = 0; i < n; i++) {\n        s += i;\n        if (s > 100)\n            break;\n    }\n    return s;\n}\n\n// Sum.\nint sum(int n) {\n    int s = 0;\n    s = teil(n, s);\n    printf(\"%d\\n\", s);\n    return s;\n}\n"
+        );
+        assert_eq!(names, ["teil", "teil"]);
+    }
+
+    #[test]
+    fn pointer_outputs_and_no_parameters() {
+        let t = "void f(void) {\n    int a = 0, b = 0;\n    a = 1;\n    b = a + b;\n    g(a, b);\n}\n";
+        let (out, _) = apply(t, 2, 3, &[var("a", "int", Pass::Pointer), var("b", "int", Pass::Pointer)]);
+        assert_eq!(
+            out,
+            "static void teil(int *a, int *b) {\n    (*a) = 1;\n    (*b) = (*a) + (*b);\n}\n\nvoid f(void) {\n    int a = 0, b = 0;\n    teil(&a, &b);\n    g(a, b);\n}\n"
+        );
+        let (out, _) = apply(t, 4, 4, &[]);
+        assert!(out.starts_with("static void teil(void) {\n    g(a, b);\n}\n\n"), "{out}");
     }
 
     #[test]
