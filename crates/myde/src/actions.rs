@@ -164,6 +164,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "SurroundWith",
     "Unwrap",
     "IntroduceConstant",
+    "Inline",
     "ActivateProblemsViewToolWindow",
     "HideActiveWindow",
     "GotoFile",
@@ -827,6 +828,11 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         #[cfg(feature = "lsp")]
         "HighlightUsagesInFile" => {
             app.highlight_usages_in_file();
+            true
+        }
+        #[cfg(feature = "lsp")]
+        "Inline" => {
+            app.inline_variable();
             true
         }
         #[cfg(feature = "lsp")]

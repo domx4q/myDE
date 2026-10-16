@@ -38,6 +38,8 @@ pub mod git;
 pub mod git;
 pub mod goto;
 pub mod hippie;
+#[cfg(feature = "lsp")]
+pub mod inline;
 pub mod legacy;
 #[cfg(feature = "lsp")]
 pub mod lsp;
