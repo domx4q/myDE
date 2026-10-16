@@ -158,6 +158,7 @@ impl Feature {
                 "OptimizeImports",
                 "HighlightUsagesInFile",
                 "SafeDelete",
+                "Inline",
                 "ActivateProblemsViewToolWindow",
                 "GotoNextError",
                 "GotoPreviousError",

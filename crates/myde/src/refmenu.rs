@@ -12,6 +12,7 @@ const ENTRIES: &[(&str, &str, &str, bool)] = &[
     ("Unwrap", "Auspacken", "Ctrl+Shift+Entf", false),
     ("IntroduceConstant", "Konstante einführen", "Ctrl+Alt+C", true),
     ("SafeDelete", "Sicher löschen", "Alt+Entf", false),
+    ("Inline", "Variable einbetten", "Ctrl+Alt+N", false),
     ("CallHierarchy", "Aufrufhierarchie", "Ctrl+Alt+H", false),
     ("ExpressionTypeInfo", "Typ anzeigen", "Ctrl+Shift+P", false),
     ("HighlightUsagesInFile", "Verwendungen markieren", "Ctrl+Shift+F7", false),
