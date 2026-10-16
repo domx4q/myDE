@@ -152,6 +152,8 @@ pub struct App {
     /// Safe Delete found uses at this place (file, position, version): pressed again, it deletes.
     #[cfg(feature = "lsp")]
     pub(crate) safe_delete_armed: Option<(PathBuf, usize, u64)>,
+    /// Parameter name hints shown (setting, switchable for the session).
+    pub(crate) inlay_hints: bool,
     pub(crate) back: Vec<(PathBuf, usize)>,
     pub(crate) forward: Vec<(PathBuf, usize)>,
     /// Bookmarks of files without a tab and the project's list file (Spec 12.1).
@@ -215,6 +217,7 @@ impl App {
         let state_err =
             (!myde_core::paths::writable(&opts.state_dir)).then(|| myde_core::paths::NO_BACKUPS.to_string());
         let (config, cfg_err) = Config::load(&opts.config_dir);
+        let inlay_hints = config.editor.inlay_hints;
         let user_keymap = std::fs::read_to_string(opts.config_dir.join("keymap.xml")).ok();
         let (keymap, km_err) = Keymap::load(user_keymap.as_deref());
         let use_templates = crate::features::on(crate::features::Feature::Templates, &config);
@@ -292,6 +295,7 @@ impl App {
             usage_rest: None,
             #[cfg(feature = "lsp")]
             safe_delete_armed: None,
+            inlay_hints,
             back: Vec::new(),
             forward: Vec::new(),
             quit: false,
@@ -661,6 +665,8 @@ impl App {
             self.folds_after_event(i, log);
             #[cfg(feature = "lsp")]
             self.usages_after_event(i, log);
+            #[cfg(feature = "lsp")]
+            self.inlays_after_event(i, log);
         }
         #[cfg(feature = "lsp")]
         self.safe_delete_after_event();
@@ -683,6 +689,8 @@ impl App {
         self.request_semantic(now);
         #[cfg(feature = "lsp")]
         self.tick_usages(now);
+        #[cfg(feature = "lsp")]
+        self.request_inlays(now);
         let idle = Duration::from_millis(self.config.editor.autosave_idle_ms);
         for i in 0..self.docs.len() {
             let due = self.docs[i].last_edit.is_some_and(|t| now.saturating_duration_since(t) >= idle);

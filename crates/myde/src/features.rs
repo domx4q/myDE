@@ -161,6 +161,7 @@ impl Feature {
                 "Inline",
                 "ExtractMethod",
                 "ChangeSignature",
+                "ToggleInlayHints",
                 "ActivateProblemsViewToolWindow",
                 "GotoNextError",
                 "GotoPreviousError",

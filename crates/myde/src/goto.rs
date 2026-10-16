@@ -188,6 +188,7 @@ pub fn action_name(id: &str) -> String {
         "VcsShowPrevChangeMarker" => Some("Previous Change"),
         "Vcs.QuickListPopupAction" => Some("VCS Operations Popup"),
         "VimPluginToggle" => Some("Vim Emulator"),
+        "ToggleInlayHints" => Some("Show Parameter Name Hints"),
         _ => None,
     };
     if let Some(n) = known {

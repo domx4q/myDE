@@ -1073,3 +1073,62 @@ fn real_clangd_changes_a_signature_across_files() {
     assert_eq!(doc(&a, "sum.h").unwrap(), "int sum(int b, int a);\n");
     assert_eq!(doc(&a, "sum.c").unwrap(), "#include \"sum.h\"\nint sum(int b, int a) {\n    return a - b;\n}\n");
 }
+
+// ---- Parameter name hints ----
+
+const HINT_C: &str = "int sum(int n);\nint x(void) {\n    return sum(10);\n}\n";
+
+fn hint_script() -> Value {
+    json!({"textDocument/inlayHint": [
+        {"position": {"line": 2, "character": 15}, "label": "n:", "kind": 2, "paddingRight": true},
+        {"position": {"line": 0, "character": 4}, "label": ": int", "kind": 1}]})
+}
+
+fn editor_rows(a: &mut App) -> Vec<String> {
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(50, 8)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    myde_tui::buffer_lines(term.backend().buffer()).into_iter().map(|l| l.trim_end().to_string()).collect()
+}
+
+#[test]
+fn parameter_hints_show_move_with_edits_and_switch_off() {
+    let (_, _, mut a) = lsp_app_cfg("hints", HINT_C, hint_script(), "[editor]\nhighlight_usages = false\n");
+    assert!(pump(&mut a, |a| !a.docs[0].inlays.is_empty()));
+    let rows = editor_rows(&mut a);
+    assert!(rows.iter().any(|r| r.ends_with("return sum(n: 10);")), "{rows:?}");
+    assert!(!rows.iter().any(|r| r.contains(": int")), "only parameter hints");
+    // An edit before the call moves the hint along.
+    caret(&mut a, 0, 0);
+    typ(&mut a, "x");
+    assert!(editor_rows(&mut a).iter().any(|r| r.ends_with("return sum(n: 10);")));
+    // Typing right at the argument drops the hint there.
+    caret(&mut a, 2, 15);
+    typ(&mut a, "1");
+    assert!(editor_rows(&mut a).iter().any(|r| r.ends_with("return sum(110);")), "{:?}", editor_rows(&mut a));
+    assert!(myde::actions::dispatch(&mut a, "ToggleInlayHints"));
+    assert!(!editor_rows(&mut a).iter().any(|r| r.contains("n:")));
+}
+
+#[test]
+fn parameter_hints_can_be_off_by_setting() {
+    let (_, rec, mut a) =
+        lsp_app_cfg("hints-off", HINT_C, hint_script(), "[editor]\nhighlight_usages = false\ninlay_hints = false\n");
+    settle(&mut a);
+    for _ in 0..40 {
+        a.tick(std::time::Instant::now());
+        a.poll_lsp();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!recorded(&rec).contains("inlayHint"));
+}
+
+#[test]
+fn real_clangd_shows_parameter_names() {
+    if !clangd_available() {
+        eprintln!("clangd fehlt – Test übersprungen");
+        return;
+    }
+    let mut a = real_app("real-hints", HINT_C);
+    assert!(pump_long(&mut a, |a| !a.docs[0].inlays.is_empty()), "{}", status(&a));
+    assert!(editor_rows(&mut a).iter().any(|r| r.ends_with("return sum(n: 10);")), "{:?}", editor_rows(&mut a));
+}

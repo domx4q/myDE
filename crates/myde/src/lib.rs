@@ -41,6 +41,8 @@ pub mod git;
 pub mod goto;
 pub mod hippie;
 #[cfg(feature = "lsp")]
+pub mod inlays;
+#[cfg(feature = "lsp")]
 pub mod inline;
 pub mod legacy;
 #[cfg(feature = "lsp")]

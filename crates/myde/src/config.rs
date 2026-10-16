@@ -97,6 +97,8 @@ pub struct EditorConfig {
     pub vim: bool,
     /// Highlight the places of the name at the caret (Spec 13.1).
     pub highlight_usages: bool,
+    /// Parameter names before call arguments (Spec 13.5).
+    pub inlay_hints: bool,
 }
 
 impl Default for EditorConfig {
@@ -108,6 +110,7 @@ impl Default for EditorConfig {
             autosave_idle_ms: 2000,
             vim: false,
             highlight_usages: true,
+            inlay_hints: true,
         }
     }
 }
