@@ -59,13 +59,19 @@ pub struct DapClient {
 }
 
 impl DapClient {
-    /// Starts the adapter `cmd` in `cwd`; `sink` gets every message on a background thread and
-    /// `Closed` once its output ends.
-    pub fn spawn(cmd: &[String], cwd: &Path, sink: impl Fn(DapMsg) + Send + 'static) -> io::Result<Self> {
+    /// Starts the adapter `cmd` in `cwd` with `env` added; `sink` gets every message on a
+    /// background thread and `Closed` once its output ends.
+    pub fn spawn(
+        cmd: &[String],
+        cwd: &Path,
+        env: &[(&str, &str)],
+        sink: impl Fn(DapMsg) + Send + 'static,
+    ) -> io::Result<Self> {
         let (prog, args) =
             cmd.split_first().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "leerer Befehl"))?;
         let mut child = Command::new(prog)
             .args(args)
+            .envs(env.iter().copied())
             .current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -151,7 +157,7 @@ mod tests {
     fn requests_are_framed_and_numbered() {
         // `cat` sends every request straight back.
         let (tx, rx) = mpsc::channel();
-        let mut c = DapClient::spawn(&["cat".to_string()], Path::new("/"), move |m| {
+        let mut c = DapClient::spawn(&["cat".to_string()], Path::new("/"), &[], move |m| {
             let _ = tx.send(m);
         })
         .unwrap();

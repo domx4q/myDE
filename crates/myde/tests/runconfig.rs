@@ -323,3 +323,147 @@ fn list_and_form_are_drawn() {
         assert!(s.contains(want), "{want}\n{s}");
     }
 }
+
+// ---- review fixes ----
+
+fn chosen_form_save(a: &mut App, name: &str) {
+    chooser(a);
+    let last = rows(a).len() - 1;
+    for _ in 0..last {
+        key(a, KeyCode::Down, M::NONE);
+    }
+    key(a, KeyCode::Enter, M::NONE);
+    typ(a, name);
+    key(a, KeyCode::Enter, M::NONE);
+}
+
+#[test]
+fn a_broken_or_ambiguous_run_toml_is_never_overwritten() {
+    let bad =
+        "[[config]]\nname = \"a\"\nfile = \"main.c\"\n\n[[config]]\nname = \"b\"\nfile = \"main.c\"\nargs = \"2\"\n";
+    let (d, mut a) = project("keepbroken", bad);
+    chosen_form_save(&mut a, "neu");
+    assert_eq!(fs::read_to_string(d.join(".myde/run.toml")).unwrap(), bad, "unchanged");
+    assert!(a.status().unwrap().contains("erst reparieren"), "{:?}", a.status());
+    // Two configurations with one name: neither edit nor delete may hit the wrong one.
+    let dup = TWO.replace("\"zwei\"", "\"eins\"");
+    let (d, mut a) = project("dup", &dup);
+    chooser(&mut a);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Delete, M::NONE);
+    if matches!(a.overlay, Overlay::Confirm(_)) {
+        key(&mut a, KeyCode::Enter, M::NONE);
+    }
+    assert_eq!(fs::read_to_string(d.join(".myde/run.toml")).unwrap(), dup);
+    assert!(a.status().unwrap().contains("doppelt"), "{:?}", a.status());
+}
+
+#[test]
+fn ctrl_f5_after_renaming_keeps_the_configuration() {
+    if !has("gcc") {
+        return;
+    }
+    let (_d, mut a) = project("rename", TWO);
+    key(&mut a, KeyCode::F(10), M::SHIFT);
+    assert!(wait_end(&mut a).contains("arg1=[1]"));
+    chooser(&mut a);
+    key(&mut a, KeyCode::F(4), M::NONE);
+    typ(&mut a, "erste");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    key(&mut a, KeyCode::F(5), M::CONTROL);
+    let t = wait_end(&mut a);
+    assert!(t.contains("arg1=[1]"), "{t}");
+}
+
+#[test]
+fn without_configuration_from_a_helper_file_means_without() {
+    if !has("gcc") {
+        return;
+    }
+    let (d, mut a) = project("plainhelper", TWO);
+    key(&mut a, KeyCode::F(10), M::SHIFT);
+    assert!(wait_end(&mut a).contains("arg1=[1]"));
+    a.open(&d.join("helfer.c"));
+    chooser(&mut a);
+    let plain = rows(&a).iter().position(|r| r.starts_with("Aktuelle Datei")).unwrap();
+    for _ in 0..plain {
+        key(&mut a, KeyCode::Down, M::NONE);
+    }
+    key(&mut a, KeyCode::Enter, M::NONE);
+    let t = wait_end(&mut a);
+    assert!(!t.contains("arg1"), "{t}");
+}
+
+#[test]
+fn a_file_written_with_dot_or_absolute_path_counts() {
+    if !has("gcc") {
+        return;
+    }
+    let (_d, mut a) = project("dotfile", &WITH_ALL.replace("\"main.c\"", "\"./main.c\""));
+    key(&mut a, KeyCode::F(10), M::SHIFT);
+    assert!(wait_end(&mut a).contains("arg1=[10]"));
+    let (d, mut a) = project("absfile", "");
+    chooser(&mut a);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::End, M::NONE);
+    for _ in 0.."main.c".len() {
+        key(&mut a, KeyCode::Backspace, M::NONE);
+    }
+    typ(&mut a, &d.join("main.c").display().to_string());
+    key(&mut a, KeyCode::Down, M::NONE);
+    typ(&mut a, "7");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    let saved = fs::read_to_string(d.join(".myde/run.toml")).unwrap();
+    assert!(saved.contains("file = \"main.c\""), "{saved}");
+    key(&mut a, KeyCode::F(10), M::SHIFT);
+    assert!(wait_end(&mut a).contains("arg1=[7]"));
+}
+
+#[test]
+fn make_projects_keep_the_configuration_from_other_files() {
+    if !has("gcc") || !has("make") {
+        return;
+    }
+    let (d, mut a) = project("make", TWO);
+    fs::write(d.join("Makefile"), "main: main.c\n\tgcc -o main main.c\n").unwrap();
+    key(&mut a, KeyCode::F(10), M::SHIFT);
+    assert!(wait_end(&mut a).contains("arg1=[1]"));
+    a.open(&d.join("helfer.c"));
+    key(&mut a, KeyCode::F(10), M::SHIFT);
+    let t = wait_end(&mut a);
+    assert!(t.contains("arg1=[1]"), "{t}");
+}
+
+#[test]
+fn go_run_keeps_its_module_folder() {
+    if !has("go") {
+        return;
+    }
+    let d = tmp("gomod");
+    fs::create_dir_all(d.join("config")).unwrap();
+    fs::write(d.join("config/config.toml"), "[lsp]\ncommand = []\n").unwrap();
+    fs::write(d.join("go.mod"), "module x\n\ngo 1.20\n").unwrap();
+    fs::write(
+        d.join("main.go"),
+        "package main\n\nimport (\"fmt\"; \"os\")\n\nfunc main() { fmt.Println(\"args\", os.Args[1:]) }\n",
+    )
+    .unwrap();
+    fs::create_dir_all(d.join("daten")).unwrap();
+    fs::create_dir_all(d.join(".myde")).unwrap();
+    fs::write(
+        d.join(".myde/run.toml"),
+        "[[config]]\nname = \"g\"\nfile = \"main.go\"\nargs = [\"-x\"]\ncwd = \"daten\"\n",
+    )
+    .unwrap();
+    let mut a = App::new(Options {
+        files: vec![d.join("main.go")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    key(&mut a, KeyCode::F(10), M::SHIFT);
+    let t = wait_end(&mut a);
+    assert!(t.contains("args [-x]"), "{t}");
+}
