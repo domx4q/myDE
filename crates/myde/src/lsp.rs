@@ -92,10 +92,10 @@ pub enum Pending {
     PrepareCalls {
         from: (PathBuf, usize),
     },
-    /// Children of row `row` of the call tree `generation`.
+    /// Children of the call tree entry `item` (tree `generation`).
     Calls {
         incoming: bool,
-        row: usize,
+        item: myde_lsp::serde_json::Value,
         generation: u64,
     },
     /// Code actions for Introduce Variable on the selection starting at `from`.

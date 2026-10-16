@@ -162,7 +162,7 @@ impl App {
                     }
                     Pending::SafeDelete(sd) => self.on_safe_delete(Err(e), *sd),
                     Pending::PrepareCalls { .. } => self.set_error(format!("Aufrufhierarchie nicht möglich: {e}")),
-                    Pending::Calls { incoming, row, generation } => self.on_calls(Err(e), incoming, row, generation),
+                    Pending::Calls { incoming, item, generation } => self.on_calls(Err(e), incoming, item, generation),
                     Pending::Extract { .. } => self.set_error(format!("Extrahieren nicht möglich: {e}")),
                     Pending::Structure { doc, version } => self.on_structure(Value::Null, doc, version),
                     Pending::Semantic { doc, .. } => {
@@ -191,7 +191,7 @@ impl App {
             Pending::TypeInfo { from, version } => self.on_type_info(v, from, version),
             Pending::Highlight { doc, version, head, pin } => self.on_highlight(v, (doc, head, version), pin),
             Pending::Imports { doc, version, count } => self.on_imports(v, doc, version, count),
-            Pending::Calls { incoming, row, generation } => self.on_calls(Ok(v), incoming, row, generation),
+            Pending::Calls { incoming, item, generation } => self.on_calls(Ok(v), incoming, item, generation),
             Pending::Semantic { doc, version } => self.on_semantic(v, doc, version),
             Pending::SelectionRange { doc, version, pos } => self.on_selection_range(v, doc, version, pos),
             Pending::Structure { doc, version } => self.on_structure(v, doc, version),

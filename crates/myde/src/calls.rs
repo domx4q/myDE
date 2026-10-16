@@ -29,6 +29,8 @@ pub struct CallNode {
     /// Call sites of this entry in its parent (0 for the root).
     pub count: usize,
     pub expanded: bool,
+    /// Its children were asked for and have not arrived.
+    pub loading: bool,
     /// Already an ancestor: shown with `↻`, never expanded.
     pub repeat: bool,
 }
@@ -101,8 +103,16 @@ impl App {
         else {
             return self.set_status("Hier steht keine Funktion");
         };
-        let root =
-            CallNode { depth: 0, item, name, target: (path.clone(), pos), count: 0, expanded: false, repeat: false };
+        let root = CallNode {
+            depth: 0,
+            item,
+            name,
+            target: (path.clone(), pos),
+            count: 0,
+            expanded: false,
+            loading: false,
+            repeat: false,
+        };
         let tree = CallTree { incoming: true, nodes: vec![root], generation: 0 };
         self.show_calls(tree, path);
     }
@@ -119,22 +129,26 @@ impl App {
 
     /// Asks the server for the children of row `i`.
     fn expand_call(&mut self, i: usize) {
-        let Overlay::Pick(PickState { kind: PickKind::Calls(path, tree), .. }) = &self.overlay else { return };
-        let Some(n) = tree.nodes.get(i).filter(|n| !n.expanded && !n.repeat) else { return };
+        let Overlay::Pick(PickState { kind: PickKind::Calls(path, tree), .. }) = &mut self.overlay else { return };
+        let Some(n) = tree.nodes.get_mut(i).filter(|n| !n.expanded && !n.repeat && !n.loading) else { return };
+        n.loading = true;
         let method = if tree.incoming { "callHierarchy/incomingCalls" } else { "callHierarchy/outgoingCalls" };
-        let pending = Pending::Calls { incoming: tree.incoming, row: i, generation: tree.generation };
+        let pending = Pending::Calls { incoming: tree.incoming, item: n.item.clone(), generation: tree.generation };
         let (path, params) = (path.clone(), json!({"item": n.item}));
         if self.lsp.request_for(&path, method, params, pending).is_none() {
             self.set_status("clangd nicht bereit");
         }
     }
 
-    pub(crate) fn on_calls(&mut self, result: Result<Value, String>, incoming: bool, row: usize, generation: u64) {
+    pub(crate) fn on_calls(&mut self, result: Result<Value, String>, incoming: bool, item: Value, generation: u64) {
         let Overlay::Pick(p) = &mut self.overlay else { return };
         let PickKind::Calls(_, tree) = &mut p.kind else { return };
-        if tree.incoming != incoming || tree.generation != generation || row >= tree.nodes.len() {
+        if tree.incoming != incoming || tree.generation != generation {
             return;
         }
+        // The entry that asked; gone when it was collapsed away meanwhile.
+        let Some(row) = tree.nodes.iter().position(|n| n.loading && n.item == item) else { return };
+        tree.nodes[row].loading = false;
         let result = match result {
             Ok(v) => v,
             Err(e) if !incoming => {
@@ -173,7 +187,16 @@ impl App {
                     _ => (path, def),
                 };
                 let repeat = ancestors.iter().any(|a| same(a, &item));
-                Some(CallNode { depth, item, name, target, count: sites.len(), expanded: false, repeat })
+                Some(CallNode {
+                    depth,
+                    item,
+                    name,
+                    target,
+                    count: sites.len(),
+                    expanded: false,
+                    loading: false,
+                    repeat,
+                })
             })
             .collect();
         let empty = children.is_empty();
@@ -208,18 +231,26 @@ impl App {
                 }
             }
             KeyCode::Char('h') if k.modifiers.contains(KeyModifiers::CONTROL | KeyModifiers::ALT) => {
-                tree.incoming = !tree.incoming;
-                tree.generation += 1;
-                tree.collapse(0);
-                let (tree, path) = match std::mem::replace(&mut self.overlay, Overlay::None) {
-                    Overlay::Pick(PickState { kind: PickKind::Calls(path, tree), .. }) => (tree, path),
-                    _ => return true,
-                };
-                self.show_calls(*tree, path);
+                self.switch_calls()
             }
+            KeyCode::Backspace if k.modifiers.contains(KeyModifiers::ALT) => self.switch_calls(),
             _ => return false,
         }
         true
+    }
+
+    /// Callers ↔ callees, from the root again.
+    fn switch_calls(&mut self) {
+        let Overlay::Pick(p) = &mut self.overlay else { return };
+        let PickKind::Calls(_, tree) = &mut p.kind else { return };
+        tree.incoming = !tree.incoming;
+        tree.generation += 1;
+        tree.collapse(0);
+        if let Overlay::Pick(PickState { kind: PickKind::Calls(path, tree), .. }) =
+            std::mem::replace(&mut self.overlay, Overlay::None)
+        {
+            self.show_calls(*tree, path);
+        }
     }
 
     /// `Enter` on row `i`.

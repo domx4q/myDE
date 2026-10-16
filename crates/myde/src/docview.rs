@@ -21,7 +21,6 @@ pub struct InplaceRename {
     pub others: Vec<(PathBuf, Vec<myde_core::textpos::LspRange>)>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
 /// Highlighted places of the name at the caret (Spec 13.1).
 pub struct Usages {
     pub version: u64,
@@ -33,6 +32,7 @@ pub struct Usages {
     pub pinned: bool,
 }
 
+#[derive(Clone, Debug, PartialEq)]
 pub struct Diag {
     pub from: usize,
     pub to: usize,
@@ -103,7 +103,6 @@ pub struct DocView {
 }
 
 impl DocView {
-    /// The whole text is about to be replaced: field and rename places would point anywhere.
     /// Esc: removes pinned usage highlights; `false` when there were none.
     pub fn clear_pinned_usages(&mut self) -> bool {
         let pinned = self.usages.as_ref().is_some_and(|u| u.pinned);
@@ -113,6 +112,7 @@ impl DocView {
         pinned
     }
 
+    /// The whole text is about to be replaced: field and rename places would point anywhere.
     pub fn end_sessions(&mut self) {
         self.template = None;
         self.rename = None;
