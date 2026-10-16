@@ -445,3 +445,42 @@ fn the_debugger_uses_the_run_configuration() {
         assert!(text.contains(want), "{want}\n{text}");
     }
 }
+
+fn debug_cfg(name: &str, args: &str, input: &str) -> (PathBuf, App) {
+    let d = tmp(name);
+    fs::write(d.join("compile_flags.txt"), "-Wall\n").unwrap();
+    fs::create_dir_all(d.join(".myde")).unwrap();
+    let toml = format!("[[config]]\nname = \"a\"\nfile = \"main.c\"\nargs = {args}\ninput = \"{input}\"\n");
+    fs::write(d.join(".myde/run.toml"), toml).unwrap();
+    let prog = "#include <stdio.h>\nint main(int argc, char **argv) {\n    \
+                for (int i = 1; i < argc; i++)\n        printf(\"arg%d=[%s]\\n\", i, argv[i]);\n    return 0;\n}\n";
+    let a = app(&d, "main.c", prog);
+    (d, a)
+}
+
+#[test]
+fn debugger_arguments_do_not_depend_on_the_users_shell() {
+    // Words fish or zsh would change; gdb gets SHELL=/bin/sh whatever the user's shell is
+    // (checked with `SHELL=/usr/bin/fish cargo test` and zsh).
+    if myde::debug::gdb_check().is_err() {
+        return;
+    }
+    let (_d, mut a) = debug_cfg("fish", r#"["C:\\", "x\\\\y", "%self", "=ls"]"#, "");
+    key(&mut a, KeyCode::F(9), M::SHIFT);
+    until(&mut a, "end", |a| console_text(a).contains("Programm beendet"));
+    let text = console_text(&mut a);
+    for want in [r"arg1=[C:\]", r"arg2=[x\\y]", "arg3=[%self]", "arg4=[=ls]"] {
+        assert!(text.contains(want), "{want}\n{text}");
+    }
+}
+
+#[test]
+fn debugger_refuses_a_missing_input_file() {
+    if myde::debug::gdb_check().is_err() {
+        return;
+    }
+    let (_d, mut a) = debug_cfg("noinput", "[]", "fehlt.txt");
+    key(&mut a, KeyCode::F(9), M::SHIFT);
+    until(&mut a, "message", |a| a.status().is_some_and(|s| s.contains("Eingabedatei")));
+    assert!(!a.debug_active());
+}

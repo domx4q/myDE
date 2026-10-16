@@ -29,16 +29,46 @@ pub fn path(root: &Path) -> PathBuf {
     root.join(".myde/run.toml")
 }
 
-/// Configurations of the project; a broken file gives none and a message.
+/// Configurations of the project; a broken file gives none and a message, two with one name
+/// a message too (the list stays usable for starting, never for writing).
 pub fn load(root: &Path) -> (Vec<RunConfig>, Option<String>) {
     match std::fs::read_to_string(path(root)) {
         Ok(s) => match toml::from_str::<RunFile>(&s) {
-            Ok(f) => (f.config, None),
+            Ok(mut f) => {
+                for c in &mut f.config {
+                    if let Ok(file) = normalize(root, &c.file) {
+                        c.file = file;
+                    }
+                }
+                let twice = f.config.iter().enumerate().find(|(i, c)| f.config[..*i].iter().any(|o| o.name == c.name));
+                let err = twice.map(|(_, c)| format!(".myde/run.toml: Name „{}“ doppelt", c.name));
+                (f.config, err)
+            }
             Err(e) => (Vec::new(), Some(format!(".myde/run.toml: {e}"))),
         },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Vec::new(), None),
         Err(e) => (Vec::new(), Some(format!(".myde/run.toml: {e}"))),
     }
+}
+
+/// `file` relative to the project without `./`; absolute paths inside the project are shortened.
+pub fn normalize(root: &Path, file: &str) -> Result<String, String> {
+    use std::path::Component;
+    let p = Path::new(file);
+    let rel = if p.is_absolute() {
+        p.strip_prefix(root).map_err(|_| format!("Datei {file} liegt nicht im Projekt"))?
+    } else {
+        p
+    };
+    let mut parts = Vec::new();
+    for c in rel.components() {
+        match c {
+            Component::Normal(s) => parts.push(s.to_string_lossy().into_owned()),
+            Component::CurDir => {}
+            _ => return Err(format!("Datei {file} liegt nicht im Projekt")),
+        }
+    }
+    Ok(parts.join("/"))
 }
 
 /// Writes all configurations (atomic; creates `.myde/`).
@@ -291,10 +321,14 @@ impl App {
                 });
             }
             Entry::Plain => {
-                if let Some(rel) = self.active_rel() {
-                    self.run.config_choice.insert(rel, String::new());
-                }
-                self.build_and_run(true, false);
+                // Also from a helper file (the last program then runs): without configuration.
+                self.run_planned("Keine main()-Funktion in dieser Datei".into(), |app| {
+                    let path = app.active_doc()?.doc.path.clone();
+                    let t = app.plan_for(&path).or_else(|| app.replan_last())?;
+                    let rel = t.file.strip_prefix(&app.root).unwrap_or(&t.file).display().to_string();
+                    app.run.config_choice.insert(rel, String::new());
+                    Some(app.with_config(t, None))
+                });
             }
             Entry::New(file) => {
                 let name = std::path::Path::new(&file).file_stem().map(|s| s.to_string_lossy().into_owned());
@@ -321,8 +355,20 @@ impl App {
         }
     }
 
+    /// The configurations for changing them; `None` (with a message) while the file is broken.
+    fn run_configs_for_write(&mut self) -> Option<Vec<RunConfig>> {
+        let (list, err) = load(&self.root);
+        match err {
+            Some(e) => {
+                self.set_error(format!("{e} – erst reparieren"));
+                None
+            }
+            None => Some(list),
+        }
+    }
+
     pub(crate) fn delete_run_config(&mut self, name: &str) {
-        let mut list = self.run_configs();
+        let Some(mut list) = self.run_configs_for_write() else { return };
         list.retain(|c| c.name != name);
         match save(&self.root, &list) {
             Ok(()) => self.set_status(format!("Run-Konfiguration „{name}“ gelöscht")),
@@ -351,11 +397,15 @@ impl App {
     fn save_run_config(&mut self) {
         let Overlay::RunConfig(f) = &self.overlay else { return };
         let editing = f.editing.clone();
-        let c = match f.config() {
+        let mut c = match f.config() {
             Ok(c) => c,
             Err(e) => return self.set_status(e),
         };
-        let mut list = self.run_configs();
+        match normalize(&self.root, &c.file) {
+            Ok(file) => c.file = file,
+            Err(e) => return self.set_status(e),
+        }
+        let Some(mut list) = self.run_configs_for_write() else { return };
         let at = editing.as_ref().and_then(|n| list.iter().position(|o| &o.name == n));
         let others: Vec<RunConfig> =
             list.iter().enumerate().filter(|(i, _)| Some(*i) != at).map(|(_, o)| o.clone()).collect();

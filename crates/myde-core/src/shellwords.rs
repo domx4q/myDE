@@ -45,7 +45,10 @@ pub fn split(line: &str) -> Result<Vec<String>, String> {
 
 /// Joins `words` so that `split` (and a shell) gives them back: plain words bare, others in `'…'`.
 pub fn join(words: &[String]) -> String {
-    let plain = |w: &str| !w.is_empty() && w.chars().all(|c| c.is_alphanumeric() || "-_./=:,+@%".contains(c));
+    // `=ls` expands in zsh, `%self` in fish: such words get quotes too.
+    let plain = |w: &str| {
+        !w.is_empty() && !w.starts_with('=') && w.chars().all(|c| c.is_alphanumeric() || "-_./=:,+@".contains(c))
+    };
     let quoted = |w: &String| if plain(w) { w.clone() } else { format!("'{}'", w.replace('\'', r"'\''")) };
     words.iter().map(quoted).collect::<Vec<_>>().join(" ")
 }
@@ -90,5 +93,6 @@ mod tests {
             assert_eq!(s(&join(&words)), words, "{}", join(&words));
         }
         assert_eq!(join(&["10".into(), "a b".into(), "it's".into()]), r"10 'a b' 'it'\''s'");
+        assert_eq!(join(&["=ls".into(), "%self".into(), "--a=b".into()]), "'=ls' '%self' --a=b");
     }
 }

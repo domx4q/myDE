@@ -254,17 +254,30 @@ impl App {
     pub(crate) fn plan_configured(&mut self, path: &Path) -> Option<Target> {
         let t = self.plan_for(path)?;
         let rel = path.strip_prefix(&self.root).unwrap_or(path).display().to_string();
+        let mut config = self.config_of(&rel);
+        // make/CMake build the project from any file: without a configuration of its own, the
+        // last start's configuration stays (as in an automatic build from a helper file).
+        let last = self.run.target.as_ref().filter(|l| l.kind == t.kind);
+        if config.is_none() && matches!(t.kind, Kind::Make | Kind::CMake) && !self.run.config_choice.contains_key(&rel)
+        {
+            let name = last.and_then(|l| l.config.as_ref()).map(|c| c.name.clone());
+            config = name.and_then(|n| self.run_configs().into_iter().find(|c| c.name == n));
+        }
+        Some(self.with_config(t, config))
+    }
+
+    /// The chosen (else first) configuration of the file `rel`; `None` when chosen to run without.
+    fn config_of(&mut self, rel: &str) -> Option<RunConfig> {
         let mut list: Vec<RunConfig> = self.run_configs().into_iter().filter(|c| c.file == rel).collect();
         // "": chosen to run without a configuration.
-        let config = match self.run.config_choice.get(&rel).map(String::as_str) {
+        match self.run.config_choice.get(rel).map(String::as_str) {
             Some("") => None,
             Some(n) => {
                 let at = list.iter().position(|c| c.name == n);
                 (!list.is_empty()).then(|| list.swap_remove(at.unwrap_or(0)))
             }
             None => (!list.is_empty()).then(|| list.swap_remove(0)),
-        };
-        Some(self.with_config(t, config))
+        }
     }
 
     /// Target planned again for the file it came from (Ctrl+F5, Shift+F10 without `main()`):
@@ -273,7 +286,12 @@ impl App {
         let last = self.run.target.as_ref()?;
         let (file, name) = (last.file.clone(), last.config.as_ref().map(|c| c.name.clone()));
         let t = self.plan_for(&file)?;
-        let config = name.and_then(|n| self.run_configs().into_iter().find(|c| c.name == n));
+        // Renamed since: the file's chosen configuration.
+        let rel = file.strip_prefix(&self.root).unwrap_or(&file).display().to_string();
+        let config = match name.and_then(|n| self.run_configs().into_iter().find(|c| c.name == n)) {
+            Some(c) => Some(c),
+            None => self.config_of(&rel),
+        };
         Some(self.with_config(t, config))
     }
 
@@ -287,7 +305,12 @@ impl App {
     }
 
     pub(crate) fn with_config(&self, mut t: Target, config: Option<RunConfig>) -> Target {
-        if let Some(c) = &config {
+        // `cargo run` and `go run .` need their own folder: the configured one does not apply.
+        let module = t
+            .command
+            .as_ref()
+            .is_some_and(|c| c.first().is_some_and(|p| p == "cargo") || c.get(2).is_some_and(|a| a == "."));
+        if let Some(c) = config.as_ref().filter(|_| !module) {
             t.cwd = c.cwd_in(&self.root, &t.cwd);
         }
         t.config = config;
