@@ -363,7 +363,13 @@ impl App {
         let Some(step) = self.run.pending.pop_front() else { return self.build_done() };
         self.run.console.line_start();
         self.run.console.print(&format!("\x1b[90m$ {}\x1b[0m\n", printable(&step.argv.join(" "))));
-        let spec = Spec { argv: &step.argv, cwd: &step.cwd, env: &[("LC_MESSAGES", "C")], env_remove: &["LC_ALL"] };
+        let spec = Spec {
+            argv: &step.argv,
+            cwd: &step.cwd,
+            env: &[("LC_MESSAGES", "C")],
+            env_remove: &["LC_ALL"],
+            stdin: None,
+        };
         match Proc::pipe(&spec, self.waker.clone()) {
             Ok(p) => self.run.console.attach(p, true),
             Err(e) => {
@@ -545,7 +551,7 @@ impl App {
         self.run.console.print(&format!("\x1b[90m$ {shown}\x1b[0m\n"));
         self.run.program_from = self.run.console.cursor_row();
         let (rows, cols) = self.run.console.size();
-        let spec = Spec { argv: &argv, cwd: &cwd, env: &[], env_remove: &[] };
+        let spec = Spec { argv: &argv, cwd: &cwd, env: &[], env_remove: &[], stdin: None };
         match Proc::program(&spec, rows, cols, self.waker.clone()) {
             Ok(p) => {
                 self.run.console.attach(p, false);
