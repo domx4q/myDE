@@ -391,7 +391,7 @@ fn page_edge(app: &mut App, top: bool, extend: bool) -> bool {
         let y = if top { 0 } else { view.height.saturating_sub(1) };
         let s = dv.doc.sels().map(|s| {
             let x = s.goal.unwrap_or_else(|| view.x_of(&rope, s.head, st.tab_width));
-            let head = view.pos_at(&rope, x, y, st.tab_width);
+            let head = view.pos_in_screen_row(&rope, x, y, st.tab_width);
             let mut n = if extend {
                 myde_core::selection::Selection { anchor: s.anchor, head, goal: None }
             } else {

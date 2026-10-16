@@ -148,6 +148,15 @@ impl ViewState {
         self.hidden_range(line).map_or(line, |h| h.0.saturating_sub(1))
     }
 
+    /// The next visible line above or below `line` (folds skipped); `None` past `last`.
+    pub fn step_line(&self, line: usize, down: bool, last: usize) -> Option<usize> {
+        if !down {
+            return line.checked_sub(1).map(|p| self.visible_line(p));
+        }
+        let next = self.hidden_range(line + 1).map_or(line + 1, |h| h.1 + 1);
+        (next <= last).then_some(next)
+    }
+
     /// A copy for one call: tab width `tab`, empty memo.
     fn fresh(&self, tab: usize) -> ViewState {
         ViewState { tab, memo: RowMemo::default(), ..self.clone() }
@@ -338,6 +347,20 @@ impl ViewState {
     /// The line on screen row `y`; `None` below the text.
     pub fn line_at_row(&self, rope: &Rope, y: usize) -> Option<usize> {
         self.fresh(self.tab).row_at(rope, y).map(|r| r.0)
+    }
+
+    /// `pos` at column `x` of screen row `y` counted from the row start (not the screen: without
+    /// wrap the scroll column is not added).
+    pub fn pos_in_screen_row(&self, rope: &Rope, x: usize, y: usize, tab: usize) -> usize {
+        let v = self.fresh(tab);
+        let mut r = v.top_row(rope);
+        for _ in 0..y {
+            match v.next_row(rope, r) {
+                Some(n) => r = n,
+                None => break,
+            }
+        }
+        v.pos_in_row(rope, r, x)
     }
 
     /// The char under screen cell (`x`, `y`); below the text: the last row at that column.

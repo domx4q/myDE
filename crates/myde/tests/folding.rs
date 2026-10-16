@@ -195,3 +195,48 @@ fn vim_z_commands() {
     }
     assert_eq!(rows(&mut a).len(), 9);
 }
+
+#[test]
+fn vim_j_and_k_step_over_a_fold() {
+    let d = tmp("vim-jk");
+    fs::write(d.join("config/config.toml"), "[lsp]\ncommand = []\n[editor]\nvim = true\n").unwrap();
+    let mut a = app(&d, CODE);
+    to_line(&mut a, 2);
+    for c in "zcj".chars() {
+        key(&mut a, KeyCode::Char(c), M::NONE);
+    }
+    assert_eq!(caret_line(&a), 5);
+    key(&mut a, KeyCode::Char('k'), M::NONE);
+    assert_eq!(caret_line(&a), 1);
+    assert_eq!(rows(&mut a).len(), 6, "still folded");
+}
+
+#[test]
+fn page_top_keeps_the_column_with_folds_and_horizontal_scroll() {
+    let d = tmp("pagetop");
+    let long = format!("{}\n", "a".repeat(300)).repeat(6);
+    let mut a = app(&d, &format!("{long}int f() {{\n    x();\n    y();\n}}\n"));
+    to_line(&mut a, 7);
+    key(&mut a, KeyCode::Char('-'), M::CONTROL);
+    to_line(&mut a, 2);
+    let at = a.docs[a.active].doc.rope().line_to_char(2) + 100;
+    a.docs[a.active].doc.set_sels(Selections::caret(at));
+    a.docs[a.active].view.follow = true;
+    screen(&mut a, 50, 14);
+    assert!(myde::actions::dispatch(&mut a, "EditorMoveToPageTop"));
+    let d0 = &a.docs[a.active].doc;
+    assert_eq!(d0.sels().primary().head, 100, "line 0, column 100");
+}
+
+#[test]
+fn a_click_past_the_placeholder_places_the_caret() {
+    let d = tmp("pastph");
+    let mut a = app(&d, CODE);
+    to_line(&mut a, 2);
+    key(&mut a, KeyCode::Char('-'), M::CONTROL);
+    screen(&mut a, 50, 14);
+    click(&mut a, 3 + 30, 2);
+    assert_eq!(rows(&mut a).len(), 6, "still folded");
+    let d0 = &a.docs[a.active].doc;
+    assert_eq!(d0.sels().primary().head, d0.rope().line_to_char(1) + 12, "end of the header");
+}
