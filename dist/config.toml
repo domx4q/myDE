@@ -10,6 +10,8 @@
 # autosave_idle_ms = 2000
 ## Vim-Modus beim Start (nur Alltags-Ausgabe; umschalten: Ctrl+Shift+A „Vim Emulator“):
 # vim = false
+## Alle Stellen des Namens am Cursor hinterlegen (über clangd):
+# highlight_usages = true
 
 [history]
 ## Local History: Versionen je Datei und Größe insgesamt.

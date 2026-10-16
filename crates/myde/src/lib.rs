@@ -91,6 +91,8 @@ pub mod terminal;
 #[path = "terminal_off.rs"]
 pub mod terminal;
 pub mod tree;
+#[cfg(feature = "lsp")]
+pub mod usages;
 #[cfg(feature = "vim")]
 pub mod vim;
 #[cfg(not(feature = "vim"))]

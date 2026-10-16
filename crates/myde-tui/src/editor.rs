@@ -15,6 +15,8 @@ pub struct Deco<'a> {
     pub matches: &'a [(usize, usize)],
     pub current: Option<usize>,
     pub brace: Option<(usize, usize)>,
+    /// Places of the name at the caret (sorted, non-overlapping); `true`: written there.
+    pub usages: &'a [(usize, usize, bool)],
     /// (from, to, severity) of diagnostics; 1 = error, 2 = warning.
     pub diags: &'a [(usize, usize, u8)],
     /// Semantic token colors (sorted, non-overlapping).
@@ -57,6 +59,12 @@ fn cell_bg(pos: usize, doc: &Document, deco: &Deco, theme: &Theme, line_bg: Colo
     }
     if deco.brace.is_some_and(|(a, b)| pos == a || pos == b) {
         return theme.brace;
+    }
+    let u = deco.usages.partition_point(|m| m.1 <= pos);
+    if let Some(&(a, _, write)) = deco.usages.get(u)
+        && a <= pos
+    {
+        return if write { theme.usage_write } else { theme.usage_read };
     }
     line_bg
 }

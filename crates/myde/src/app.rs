@@ -146,6 +146,9 @@ pub struct App {
     /// Introduce Variable: the server's edit is pending; once applied, rename the new name.
     #[cfg(feature = "lsp")]
     pub(crate) rename_after_edit: bool,
+    /// Usage highlighting: caret place (file, position, version), since when, already asked.
+    #[cfg(feature = "lsp")]
+    pub(crate) usage_rest: Option<((PathBuf, usize, u64), Instant, bool)>,
     pub(crate) back: Vec<(PathBuf, usize)>,
     pub(crate) forward: Vec<(PathBuf, usize)>,
     /// Bookmarks of files without a tab and the project's list file (Spec 12.1).
@@ -282,6 +285,8 @@ impl App {
             command_versions: None,
             #[cfg(feature = "lsp")]
             rename_after_edit: false,
+            #[cfg(feature = "lsp")]
+            usage_rest: None,
             back: Vec::new(),
             forward: Vec::new(),
             quit: false,
@@ -649,6 +654,8 @@ impl App {
         for i in 0..self.docs.len() {
             let log = edited.iter().find(|e| e.0 == i).map_or(&[][..], |e| e.2.as_slice());
             self.folds_after_event(i, log);
+            #[cfg(feature = "lsp")]
+            self.usages_after_event(i, log);
         }
         for (_, path, log, active) in edited {
             self.places_after_edit(&path, &log, active);
@@ -667,6 +674,8 @@ impl App {
         self.lsp.tick(now);
         self.lsp.ensure_started(&self.docs);
         self.request_semantic(now);
+        #[cfg(feature = "lsp")]
+        self.tick_usages(now);
         let idle = Duration::from_millis(self.config.editor.autosave_idle_ms);
         for i in 0..self.docs.len() {
             let due = self.docs[i].last_edit.is_some_and(|t| now.saturating_duration_since(t) >= idle);

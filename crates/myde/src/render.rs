@@ -75,6 +75,7 @@ impl App {
             matches,
             current,
             brace,
+            usages: dv.usages.as_ref().map_or(&[][..], |u| u.ranges.as_slice()),
             diags: &diags,
             sem: &sem,
             marks: &marks,
