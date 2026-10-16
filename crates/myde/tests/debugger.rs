@@ -419,3 +419,29 @@ fn a_slow_variables_answer_does_not_end_the_session() {
     let text = console_text(&mut a);
     assert!(text.contains("Programm beendet (Code 0)"), "{text}");
 }
+
+#[test]
+fn the_debugger_uses_the_run_configuration() {
+    if myde::debug::gdb_check().is_err() {
+        return;
+    }
+    let d = tmp("runcfg");
+    fs::write(d.join("compile_flags.txt"), "-Wall\n").unwrap();
+    fs::create_dir_all(d.join("daten")).unwrap();
+    fs::write(d.join("daten/ein put.txt"), "hallo\n").unwrap();
+    fs::create_dir_all(d.join(".myde")).unwrap();
+    let toml = "[[config]]\nname = \"a\"\nfile = \"main.c\"\nargs = [\"10\", \"zwei Wörter\", \"it's\", \"$HOME\"]\n\
+                input = \"ein put.txt\"\nenv = [\"GRUSS=servus\"]\ncwd = \"daten\"\n";
+    fs::write(d.join(".myde/run.toml"), toml).unwrap();
+    let prog = "#include <stdio.h>\n#include <stdlib.h>\nint main(int argc, char **argv) {\n    \
+                for (int i = 1; i < argc; i++)\n        printf(\"arg%d=[%s]\\n\", i, argv[i]);\n    \
+                char l[50];\n    if (fgets(l, sizeof l, stdin))\n        printf(\"stdin=[%s]\\n\", l);\n    \
+                printf(\"env=[%s]\\n\", getenv(\"GRUSS\"));\n    return 0;\n}\n";
+    let mut a = app(&d, "main.c", prog);
+    key(&mut a, KeyCode::F(9), M::SHIFT);
+    until(&mut a, "end", |a| console_text(a).contains("Programm beendet"));
+    let text = console_text(&mut a);
+    for want in ["arg1=[10]", "arg2=[zwei Wörter]", "arg3=[it's]", "arg4=[$HOME]", "stdin=[hallo", "env=[servus]"] {
+        assert!(text.contains(want), "{want}\n{text}");
+    }
+}
