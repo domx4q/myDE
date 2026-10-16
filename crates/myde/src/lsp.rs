@@ -68,6 +68,12 @@ pub enum Pending {
         from: (PathBuf, usize),
         version: u64,
     },
+    /// Fixes for the unused includes of `doc` (Optimize Imports), asked in document `version`.
+    Imports {
+        doc: PathBuf,
+        version: u64,
+        count: usize,
+    },
     /// Hover for Expression Type at `from` in document `version`.
     TypeInfo {
         from: (PathBuf, usize),

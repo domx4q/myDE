@@ -358,3 +358,60 @@ fn expression_type_shows_the_type_line_or_the_signature() {
     assert!(pump(&mut c, |a| status(a).contains("Kein Typ")), "{}", status(&c));
     assert!(doc_lines(&c).is_none());
 }
+
+// ---- Optimize imports ----
+
+const INCLUDES_C: &str =
+    "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\nint main(void) { puts(\"x\"); }\n";
+
+fn unused(line: u32, name: &str) -> Value {
+    json!({"range": range(line, 0, 19), "severity": 2, "code": "unused-includes", "source": "clangd",
+           "message": format!("Included header {name} is not used directly (fix available)")})
+}
+
+fn imports_app(name: &str, diags: Value, actions: Value) -> (PathBuf, App) {
+    let (_, rec, mut a) = lsp_app(name, INCLUDES_C, json!({"diagnostics": diags, "textDocument/codeAction": actions}));
+    let n = diags.as_array().unwrap().len();
+    assert!(pump(&mut a, |a| a.docs[0].diags.len() == n));
+    (rec, a)
+}
+
+#[test]
+fn optimize_imports_removes_all_unused_includes_in_one_step() {
+    let remove_all = json!({"title": "remove all unused includes", "kind": "quickfix", "edit": {"changes": {"$URI": [
+        {"range": {"start": {"line": 1, "character": 0}, "end": {"line": 2, "character": 0}}, "newText": ""},
+        {"range": {"start": {"line": 2, "character": 0}, "end": {"line": 3, "character": 0}}, "newText": ""}]}}});
+    let one = json!({"title": "remove #include directive", "kind": "quickfix", "edit": {"changes": {"$URI": [
+        {"range": {"start": {"line": 1, "character": 0}, "end": {"line": 2, "character": 0}}, "newText": ""}]}}});
+    let (rec, mut a) =
+        imports_app("imports", json!([unused(1, "stdlib.h"), unused(2, "string.h")]), json!([one, remove_all]));
+    key(&mut a, KeyCode::Char('o'), M::CONTROL | M::ALT);
+    assert!(pump(&mut a, |a| !text(a).contains("stdlib")), "{} {}", text(&a), status(&a));
+    assert_eq!(text(&a), "#include <stdio.h>\nint main(void) { puts(\"x\"); }\n");
+    assert!(recorded(&rec).contains("textDocument/codeAction"));
+    key(&mut a, KeyCode::Char('z'), M::CONTROL);
+    assert_eq!(text(&a), INCLUDES_C, "one undo step");
+}
+
+#[test]
+fn optimize_imports_without_unused_includes_says_so() {
+    let other = json!({"range": range(3, 0, 3), "severity": 2, "code": "-Wunused", "message": "unused"});
+    let (rec, mut a) = imports_app("imports-none", json!([other]), json!([]));
+    key(&mut a, KeyCode::Char('o'), M::CONTROL | M::ALT);
+    assert!(status(&a).contains("Keine unbenutzten Includes"), "{}", status(&a));
+    assert!(!recorded(&rec).contains("textDocument/codeAction"));
+}
+
+#[test]
+fn real_clangd_removes_unused_includes() {
+    if !clangd_available() {
+        eprintln!("clangd fehlt – Test übersprungen");
+        return;
+    }
+    let mut a = real_app("real-imports", INCLUDES_C);
+    let ready = |a: &App| a.docs[0].diags.iter().filter(|d| d.message.contains("not used directly")).count() == 2;
+    assert!(pump_long(&mut a, ready), "{:?}", a.docs[0].diags.iter().map(|d| &d.message).collect::<Vec<_>>());
+    key(&mut a, KeyCode::Char('o'), M::CONTROL | M::ALT);
+    assert!(pump(&mut a, |a| !text(a).contains("stdlib")), "{} {}", text(&a), status(&a));
+    assert_eq!(text(&a), "#include <stdio.h>\nint main(void) { puts(\"x\"); }\n");
+}

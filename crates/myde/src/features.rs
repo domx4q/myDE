@@ -155,6 +155,7 @@ impl Feature {
                 "IntroduceVariable",
                 "CallHierarchy",
                 "ExpressionTypeInfo",
+                "OptimizeImports",
                 "ActivateProblemsViewToolWindow",
                 "GotoNextError",
                 "GotoPreviousError",

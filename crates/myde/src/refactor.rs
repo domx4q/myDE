@@ -105,9 +105,24 @@ impl App {
         let tx = Transaction::new(old, changes.clone());
         let mut new = old.clone();
         tx.apply(&mut new);
-        let first = changes.iter().map(|c| tx.map_pos(c.from, Assoc::Before)).min().unwrap_or(0);
-        let last = changes.iter().map(|c| tx.map_pos(c.to, Assoc::After)).max().unwrap_or(0);
-        let (l0, l1) = (new.char_to_line(first), new.char_to_line(last));
+        // Lines with new text; removing whole lines touches none.
+        let whole_lines = |c: &Change| {
+            c.text.is_empty() && [c.from, c.to].iter().all(|&p| old.line_to_char(old.char_to_line(p)) == p)
+        };
+        let touched: Vec<(usize, usize)> = changes
+            .iter()
+            .filter(|c| !whole_lines(c))
+            .map(|c| {
+                let a = tx.map_pos(c.from, Assoc::Before);
+                let b = a + c.text.chars().count();
+                // New text ending in a line break leaves the next line alone.
+                let b = if b > a && new.line_to_char(new.char_to_line(b)) == b { b - 1 } else { b };
+                (new.char_to_line(a), new.char_to_line(b))
+            })
+            .collect();
+        let (Some(l0), Some(l1)) = (touched.iter().map(|t| t.0).min(), touched.iter().map(|t| t.1).max()) else {
+            return changes;
+        };
         let end = if l1 + 1 < new.len_lines() { new.line_to_byte(l1 + 1) } else { new.len_bytes() };
         let style = crate::format::style_arg(&dv.doc.path, &self.config.format.style, &self.settings);
         let range = Some((new.line_to_byte(l0), end));
@@ -608,5 +623,45 @@ impl App {
             }
             None => self.set_status("Kein Typ an dieser Stelle"),
         }
+    }
+}
+
+impl App {
+    /// `OptimizeImports` (Ctrl+Alt+O): clangd's fix for all includes it reports as unused.
+    pub fn optimize_imports(&mut self) {
+        let Some(dv) = self.active_doc() else { return };
+        let unused: Vec<Value> =
+            dv.diags.iter().filter(|d| d.lsp["code"] == "unused-includes").map(|d| d.lsp.clone()).collect();
+        let Some(first) = unused.first() else {
+            return self.set_status("Keine unbenutzten Includes");
+        };
+        let params = json!({"textDocument": {"uri": path_to_uri(&dv.doc.path)}, "range": first["range"],
+                            "context": {"diagnostics": unused}});
+        let pending = Pending::Imports { doc: dv.doc.path.clone(), version: dv.doc.version(), count: unused.len() };
+        self.lsp.sync(&self.docs);
+        if self.lsp.request("textDocument/codeAction", params, pending).is_none() {
+            self.set_status("clangd nicht bereit");
+        }
+    }
+
+    pub(crate) fn on_imports(&mut self, result: Value, doc: PathBuf, version: u64, count: usize) {
+        if self.active_doc().map(|d| (d.doc.path.clone(), d.doc.version())) != Some((doc.clone(), version)) {
+            return;
+        }
+        let actions = parse_code_actions(&result);
+        let all = actions.iter().position(|a| a.title == "remove all unused includes");
+        // With a single unused include clangd may offer only the fix for that one.
+        let one = || actions.iter().position(|a| a.title.starts_with("remove #include")).filter(|_| count == 1);
+        let Some(i) = all.or_else(one) else {
+            return self.set_status("clangd bietet hier keine Korrektur an");
+        };
+        let a = actions.into_iter().nth(i).expect("index from position");
+        self.run_code_action(&doc, a);
+        let what = if count == 1 {
+            "1 unbenutztes Include entfernt".into()
+        } else {
+            format!("{count} unbenutzte Includes entfernt")
+        };
+        self.set_status(what);
     }
 }
