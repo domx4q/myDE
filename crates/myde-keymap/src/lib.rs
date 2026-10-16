@@ -299,7 +299,8 @@ mod tests {
     #[test]
     fn legacy_fallbacks_use_alt_shift_where_free() {
         let mut km = Keymap::builtin();
-        let used = |id: &str| !matches!(id, "UnselectPreviousOccurrence" | "VcsHistory.ShowAllAffected");
+        // myDE has no Save As (Ctrl+Shift+S), so Alt+Shift+S stays free for Search Everywhere.
+        let used = |id: &str| !matches!(id, "UnselectPreviousOccurrence" | "VcsHistory.ShowAllAffected" | "SaveAs");
         let added = km.add_legacy_fallbacks(&used, &[("SearchEverywhere", ks("alt shift S"))]);
         let has = |id: &str, k: &str| added.iter().any(|(a, b)| a == id && *b == ks(k));
         assert!(has("GotoFile", "alt shift N"), "{added:?}");

@@ -18,24 +18,6 @@
     <keyboard-shortcut first-keystroke="shift ENTER"/>
     <mouse-shortcut keystroke="alt button1 doubleClick"/> 
   </action>
-  <action id="SplitChooser">
-    <keyboard-shortcut first-keystroke="alt shift ENTER"/>
-  </action>
-  <action id="SplitChooser.NextWindow">
-    <keyboard-shortcut first-keystroke="TAB"/>
-  </action>
-  <action id="SplitChooser.PreviousWindow">
-    <keyboard-shortcut first-keystroke="shift TAB"/>
-  </action>
-  <action id="SplitChooser.Split">
-    <keyboard-shortcut first-keystroke="ENTER"/>
-  </action>
-  <action id="SplitChooser.Duplicate">
-    <keyboard-shortcut first-keystroke="ctrl ENTER"/>
-  </action>
-  <action id="SplitChooser.SplitCenter">
-    <keyboard-shortcut first-keystroke="SPACE"/>
-  </action>
   <action id="ShowSettings">
     <keyboard-shortcut first-keystroke="control alt S"/>
   </action>
@@ -62,7 +44,7 @@
   </action>
   <action id="QuickEvaluateExpression">
     <keyboard-shortcut first-keystroke="control alt F8"/>
-    <mouse-shortcut keystroke="alt shift button1"/>
+    <mouse-shortcut keystroke="alt button1"/>
   </action>
   <action id="ShowExecutionPoint">
     <keyboard-shortcut first-keystroke="alt F10"/>
@@ -158,13 +140,13 @@
     <keyboard-shortcut first-keystroke="control alt shift J"/>
   </action>
   <action id="EditorAddOrRemoveCaret">
-    <mouse-shortcut keystroke="alt button1"/>
+    <mouse-shortcut keystroke="alt shift button1"/>
   </action>
   <action id="EditorAddRectangularSelectionOnMouseDrag">
     <mouse-shortcut keystroke="ctrl alt shift button1"/>
   </action>
   <action id="EditorCreateRectangularSelectionOnMouseDrag">
-    <mouse-shortcut keystroke="alt shift button1"/>
+    <mouse-shortcut keystroke="alt button1"/>
     <mouse-shortcut keystroke="button2"/>
   </action>
   <action id="EditorCreateRectangularSelection">
@@ -873,6 +855,9 @@
   <action id="SaveAll">
     <keyboard-shortcut first-keystroke="control S"/>
   </action>
+  <action id="SaveAs">
+    <keyboard-shortcut first-keystroke="control shift S"/>
+  </action>
   <action id="$Delete">
     <keyboard-shortcut first-keystroke="DELETE"/>
   </action>
@@ -1315,5 +1300,9 @@
   </action>
   <action id="ResetIdeScaleAction">
     <keyboard-shortcut first-keystroke="shift alt 0"/>
+  </action>
+
+  <action id="MoveToolWindowTabToEditorAction">
+    <keyboard-shortcut first-keystroke="alt shift ENTER"/>
   </action>
 </keymap>
