@@ -367,7 +367,7 @@ fn page(app: &mut App, dir: isize, extend: bool) -> bool {
     let i = app.active;
     let Some(dv) = app.docs.get_mut(i) else { return false };
     let h = dv.view.height.max(1) as isize;
-    if dv.view.wrap || !dv.view.hidden.is_empty() {
+    if dv.view.rows_differ() {
         // Screen rows: the view and the carets move by one screen (Spec 7.9).
         dv.view.scroll(dir * h, dv.doc.rope());
         let view = dv.view.clone();
@@ -399,7 +399,7 @@ fn page_edge(app: &mut App, top: bool, extend: bool) -> bool {
     let st = app.settings.clone();
     let i = app.active;
     let Some(dv) = app.docs.get_mut(i) else { return false };
-    if dv.view.wrap || !dv.view.hidden.is_empty() {
+    if dv.view.rows_differ() {
         let view = dv.view.clone();
         let rope = dv.doc.rope().clone();
         let y = if top { 0 } else { view.height.saturating_sub(1) };
@@ -435,7 +435,7 @@ fn center(app: &mut App) -> bool {
     let i = app.active;
     let Some(dv) = app.docs.get_mut(i) else { return false };
     let head = dv.doc.sels().primary().head;
-    if dv.view.wrap || !dv.view.hidden.is_empty() {
+    if dv.view.rows_differ() {
         dv.view.center_on(dv.doc.rope(), head, tab);
         return true;
     }
@@ -598,7 +598,7 @@ pub fn dispatch(app: &mut App, id: &str) -> bool {
     match base {
         "EditorLeft" => sels(app, |d, _| Some(mv::left(d, extend))),
         "EditorRight" => sels(app, |d, _| Some(mv::right(d, extend))),
-        "EditorUp" | "EditorDown" if app.active_doc().is_some_and(|d| d.view.wrap || !d.view.hidden.is_empty()) => {
+        "EditorUp" | "EditorDown" if app.active_doc().is_some_and(|d| d.view.rows_differ()) => {
             let delta = if base == "EditorUp" { -1 } else { 1 };
             let view = app.active_doc().map(|d| d.view.clone()).unwrap_or_default();
             sels(app, |d, st| Some(wrapped_vertical(d, &view, st.tab_width, extend, delta)))

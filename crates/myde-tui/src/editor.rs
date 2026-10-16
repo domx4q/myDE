@@ -1,7 +1,7 @@
 //! Renders a document: gutter, highlighted text, selections, carets, search matches.
 
 use crate::theme::Theme;
-use crate::view::{ViewState, wrap_starts};
+use crate::view::ViewState;
 use myde_core::diff::Mark;
 use myde_core::lexer::{Highlighter, Sem, Tok};
 use myde_core::text::{char_cols, last_line, line_end, line_start, visual_col};
@@ -94,7 +94,7 @@ pub fn render_editor(
     if view.wrap {
         view.left = 0;
         let top = view.top.min(last_line(rope));
-        view.top_sub = view.top_sub.min(wrap_starts(rope, top, view.width, st.tab_width).len() - 1);
+        view.top_sub = view.top_sub.min(view.line_rows(rope, top, st.tab_width) - 1);
     }
     let primary = doc.sels().primary();
     if view.follow {
@@ -556,5 +556,28 @@ mod tests {
         assert_eq!(cur, Some((3 + 11, 0)), "the caret stands after the hint");
         let theme = Theme::darcula();
         assert_eq!(buf[(3 + 2, 0)].fg, theme.gutter_fg, "hints are dimmed");
+    }
+
+    #[test]
+    fn wrapped_rows_of_hints_keep_the_top_row() {
+        let d = doc("|aaaa bbbb\nc\n");
+        let mut buf = Buffer::empty(Rect::new(0, 0, 12, 3));
+        // Width 12 - gutter 3 - 1 = 8: the hints make the first line three rows.
+        let mut view =
+            ViewState { wrap: true, follow: false, top: 0, top_sub: 2, inlays: vec![(5, 6)], ..Default::default() };
+        let mut hl = Highlighter::new(d.lang);
+        let hints = [(5, "xxxxx ".to_string())];
+        let deco = Deco { inlays: &hints, ..Default::default() };
+        render_editor(
+            &mut buf,
+            Rect::new(0, 0, 12, 3),
+            &d,
+            &mut view,
+            &mut hl,
+            &deco,
+            &Theme::darcula(),
+            &Settings::default(),
+        );
+        assert_eq!(view.top_sub, 2, "the third row exists");
     }
 }

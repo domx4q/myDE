@@ -21,7 +21,7 @@ impl App {
             return;
         }
         let Some(dv) = self.docs.get(self.active) else { return };
-        if !lsp_doc(dv) || !self.lsp.is_ready_for(&dv.doc.path) {
+        if !lsp_doc(dv) || !self.lsp.is_ready_for(&dv.doc.path) || !self.lsp.has_inlays(&dv.doc.path) {
             return;
         }
         let v = dv.doc.version();
@@ -77,12 +77,18 @@ impl App {
         if log.is_empty() || dv.inlays.is_empty() {
             return;
         }
+        // A hint stays while the char after it stays: nothing inserted at it, nothing deleted.
         dv.inlays.retain_mut(|(p, _)| {
-            let (a, b) =
-                (myde_core::map_through(log, *p, Assoc::Before), myde_core::map_through(log, *p, Assoc::After));
+            let map = |q: usize, assoc| myde_core::map_through(log, q, assoc);
+            let a = map(*p, Assoc::Before);
+            let kept = map(*p, Assoc::After) == a && map(*p + 1, Assoc::Before) == a + 1;
             *p = a;
-            a == b
+            kept
         });
+        // Moving by rows before the next frame already needs the new places.
+        if self.inlay_hints {
+            dv.view.inlays = crate::docview::inlay_widths(&dv.inlays);
+        }
     }
 
     /// `ToggleInlayHints`: on or off for this session.
@@ -90,6 +96,7 @@ impl App {
         self.inlay_hints = !self.inlay_hints;
         for dv in &mut self.docs {
             dv.inlay_version = None;
+            dv.inlay_asked = None;
             if !self.inlay_hints {
                 dv.inlays.clear();
                 dv.view.inlays.clear();
