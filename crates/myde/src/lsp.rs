@@ -74,6 +74,13 @@ pub enum Pending {
         version: u64,
         count: usize,
     },
+    /// `documentHighlight` at `head`; `pin`: Ctrl+Shift+F7.
+    Highlight {
+        doc: PathBuf,
+        version: u64,
+        head: usize,
+        pin: bool,
+    },
     /// Hover for Expression Type at `from` in document `version`.
     TypeInfo {
         from: (PathBuf, usize),

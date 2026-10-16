@@ -156,6 +156,7 @@ impl Feature {
                 "CallHierarchy",
                 "ExpressionTypeInfo",
                 "OptimizeImports",
+                "HighlightUsagesInFile",
                 "ActivateProblemsViewToolWindow",
                 "GotoNextError",
                 "GotoPreviousError",

@@ -187,6 +187,7 @@ impl App {
             Pending::Extract { from, version } => self.on_extract(v, from, version),
             Pending::PrepareCalls { from } => self.on_prepare_calls(v, from),
             Pending::TypeInfo { from, version } => self.on_type_info(v, from, version),
+            Pending::Highlight { doc, version, head, pin } => self.on_highlight(v, (doc, head, version), pin),
             Pending::Imports { doc, version, count } => self.on_imports(v, doc, version, count),
             Pending::Calls { incoming, row, generation } => self.on_calls(Ok(v), incoming, row, generation),
             Pending::Semantic { doc, version } => self.on_semantic(v, doc, version),

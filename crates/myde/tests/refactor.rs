@@ -66,9 +66,16 @@ fn settle(a: &mut App) {
 
 /// App on `d/a.c` with `content` and the fake server.
 fn lsp_app(name: &str, content: &str, script: Value) -> (PathBuf, PathBuf, App) {
+    lsp_app_cfg(name, content, script, "")
+}
+
+/// Like `lsp_app` with more lines for `config.toml`.
+fn lsp_app_cfg(name: &str, content: &str, script: Value, cfg: &str) -> (PathBuf, PathBuf, App) {
     let d = tmp(name);
     fs::write(d.join("a.c"), content).unwrap();
     let rec = fake_lsp(&d, &script);
+    let toml = fs::read_to_string(d.join("config/config.toml")).unwrap();
+    fs::write(d.join("config/config.toml"), toml + cfg).unwrap();
     let mut a = App::new(Options {
         files: vec![d.join("a.c")],
         state_dir: d.join("state"),
@@ -414,4 +421,82 @@ fn real_clangd_removes_unused_includes() {
     key(&mut a, KeyCode::Char('o'), M::CONTROL | M::ALT);
     assert!(pump(&mut a, |a| !text(a).contains("stdlib")), "{} {}", text(&a), status(&a));
     assert_eq!(text(&a), "#include <stdio.h>\nint main(void) { puts(\"x\"); }\n");
+}
+
+// ---- Usage highlighting ----
+
+const HL_C: &str = "int main(void) {\n    int total = 1;\n    total = total + 2;\n    return total;\n}\n";
+
+fn hl_script() -> Value {
+    json!({"textDocument/documentHighlight": [
+        {"range": range(1, 8, 13), "kind": 1}, {"range": range(2, 4, 9), "kind": 3},
+        {"range": range(2, 12, 17), "kind": 2}, {"range": range(3, 11, 16), "kind": 2}]})
+}
+
+fn usages(a: &App) -> Option<(Vec<(usize, usize, bool)>, bool)> {
+    a.docs[0].usages.as_ref().map(|u| (u.ranges.clone(), u.pinned))
+}
+
+/// Background of the text cell at `line`, `col` (tab bar above, 3 columns of gutter).
+fn bg_at(a: &mut App, line: u16, col: u16) -> ratatui::style::Color {
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 12)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    term.backend().buffer()[(3 + col, 1 + line)].bg
+}
+
+#[test]
+fn usages_light_up_after_a_pause_and_go_when_the_caret_leaves() {
+    let (_, _, mut a) = lsp_app("usages", HL_C, hl_script());
+    caret(&mut a, 3, 12);
+    assert!(pump(&mut a, |a| usages(a).is_some()));
+    let at = |l: usize, c: usize| HL_C.lines().take(l).map(|x| x.len() + 1).sum::<usize>() + c;
+    let (ranges, pinned) = usages(&a).unwrap();
+    assert!(!pinned);
+    assert_eq!(ranges[1], (at(2, 4), at(2, 9), true), "a write");
+    assert_eq!(ranges[3], (at(3, 11), at(3, 16), false));
+    let theme = myde_tui::theme::Theme::darcula();
+    assert_eq!(bg_at(&mut a, 3, 11), theme.usage_read);
+    assert_eq!(bg_at(&mut a, 2, 4), theme.usage_write);
+    caret(&mut a, 0, 0);
+    a.after_event();
+    assert!(usages(&a).is_none(), "the caret left the name");
+    caret(&mut a, 3, 12);
+    assert!(pump(&mut a, |a| usages(a).is_some()));
+    key(&mut a, KeyCode::Char('x'), M::NONE);
+    assert!(usages(&a).is_none(), "typing ends them");
+}
+
+#[test]
+fn ctrl_shift_f7_keeps_the_highlights_until_esc() {
+    let (_, _, mut a) = lsp_app("usages-pin", HL_C, hl_script());
+    caret(&mut a, 3, 12);
+    key(&mut a, KeyCode::F(7), M::CONTROL | M::SHIFT);
+    assert!(pump(&mut a, |a| usages(a).is_some_and(|u| u.1)));
+    caret(&mut a, 0, 0);
+    a.after_event();
+    typ(&mut a, "x");
+    let (ranges, _) = usages(&a).expect("pinned highlights stay");
+    assert_eq!(ranges[0].0, HL_C.find("total").unwrap() + 1, "they move with the text");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(usages(&a).is_none());
+    caret(&mut a, 3, 12);
+    key(&mut a, KeyCode::F(7), M::CONTROL | M::SHIFT);
+    assert!(pump(&mut a, |a| usages(a).is_some_and(|u| u.1)));
+    key(&mut a, KeyCode::F(7), M::CONTROL | M::SHIFT);
+    assert!(usages(&a).is_none(), "pressed again: off");
+}
+
+#[test]
+fn usage_highlighting_can_be_switched_off() {
+    let (_, rec, mut a) = lsp_app_cfg("usages-off", HL_C, hl_script(), "[editor]\nhighlight_usages = false\n");
+    caret(&mut a, 3, 12);
+    for _ in 0..50 {
+        a.poll_lsp();
+        a.tick(std::time::Instant::now());
+        a.after_event();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!recorded(&rec).contains("documentHighlight"));
+    key(&mut a, KeyCode::F(7), M::CONTROL | M::SHIFT);
+    assert!(pump(&mut a, |a| usages(a).is_some()), "Ctrl+Shift+F7 still works");
 }

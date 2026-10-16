@@ -158,6 +158,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "CallHierarchy",
     "ExpressionTypeInfo",
     "OptimizeImports",
+    "HighlightUsagesInFile",
     "ActivateProblemsViewToolWindow",
     "HideActiveWindow",
     "GotoFile",
@@ -628,6 +629,7 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         "EditorAddCaretPerSelectedLine" => sels(app, |d, _| Some(carets::caret_per_line(d))),
         "EditorEscape" => {
             (app.active_doc().and_then(|dv| carets::escape(&dv.doc)).is_some() && sels(app, |d, _| carets::escape(d)))
+                || app.docs.get_mut(app.active).is_some_and(|dv| dv.clear_pinned_usages())
                 || app.leave_locked_note()
         }
         "EditorBackSpace" => edit_op(app, |d, st| Some(edit::backspace(d, st))),
@@ -815,6 +817,11 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         #[cfg(feature = "lsp")]
         "OptimizeImports" => {
             app.optimize_imports();
+            true
+        }
+        #[cfg(feature = "lsp")]
+        "HighlightUsagesInFile" => {
+            app.highlight_usages_in_file();
             true
         }
         "ActivateProblemsViewToolWindow" => {
