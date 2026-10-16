@@ -232,6 +232,9 @@ pub const IMPLEMENTED: &[&str] = &[
     "JumpToLastChange",
     "SwitchHeaderSource",
     "EditorCompleteStatement",
+    "HippieCompletion",
+    "HippieBackwardCompletion",
+    "PasteMultiple",
 ];
 
 pub fn type_char(app: &mut App, c: char) {
@@ -447,6 +450,7 @@ fn cut(app: &mut App) -> bool {
 
 fn paste(app: &mut App) -> bool {
     let (text, whole) = app.clipboard.get();
+    app.clipboard.remember(&text, whole);
     edit_op(app, |d, _| Some(edit::paste(d, &text, whole)))
 }
 
@@ -465,6 +469,9 @@ pub fn is_mutating(id: &str) -> bool {
             | "EditorEnter"
             | "EditorStartNewLine"
             | "EditorCompleteStatement"
+            | "HippieCompletion"
+            | "HippieBackwardCompletion"
+            | "PasteMultiple"
             | "EditorStartNewLineBefore"
             | "EditorSplitLine"
             | "EditorTab"
@@ -545,7 +552,10 @@ pub fn dispatch(app: &mut App, id: &str) -> bool {
     if let Some(done) = app.reading_dispatch(id) {
         return done;
     }
-    if let Some(done) = crate::bookmarks::dispatch(app, id).or_else(|| crate::places::dispatch(app, id)) {
+    if let Some(done) = crate::bookmarks::dispatch(app, id)
+        .or_else(|| crate::places::dispatch(app, id))
+        .or_else(|| crate::hippie::dispatch(app, id))
+    {
         return done;
     }
     let (base, extend) = match id.strip_suffix("WithSelection") {

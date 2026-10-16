@@ -180,3 +180,56 @@ fn ctrl_shift_enter_completes_the_statement_in_one_undo_step() {
     key(&mut a, KeyCode::Char('z'), M::CONTROL);
     assert_eq!(a.docs[a.active].doc.rope().to_string(), "int main(void) {\n    if (x > 0\n}\n");
 }
+
+fn text(a: &App) -> String {
+    a.docs[a.active].doc.rope().to_string()
+}
+
+#[test]
+fn alt_slash_completes_words_nearest_first_and_cycles() {
+    let d = tmp("hippie");
+    fs::write(d.join("main.c"), "int counter;\nint count_all;\n\nint country;\n").unwrap();
+    fs::write(d.join("other.c"), "int countdown;\n").unwrap();
+    let mut a = app(&d, &["other.c", "main.c"]);
+    a.open(&d.join("main.c"));
+    to_line(&mut a, 2);
+    typ(&mut a, "cou");
+    key(&mut a, KeyCode::Char('/'), M::ALT);
+    assert_eq!(text(&a).lines().nth(2), Some("count_all"), "nearest before the caret first");
+    key(&mut a, KeyCode::Char('/'), M::ALT);
+    assert_eq!(text(&a).lines().nth(2), Some("counter"));
+    key(&mut a, KeyCode::Char('/'), M::ALT);
+    assert_eq!(text(&a).lines().nth(2), Some("country"), "then after the caret");
+    key(&mut a, KeyCode::Char('/'), M::ALT);
+    assert_eq!(text(&a).lines().nth(2), Some("countdown"), "then other tabs");
+    key(&mut a, KeyCode::Char('/'), M::ALT | M::SHIFT);
+    assert_eq!(text(&a).lines().nth(2), Some("country"), "Alt+Shift+/ goes back");
+    // Any other key ends the cycle: the next Alt+/ starts from the new prefix.
+    typ(&mut a, "_");
+    key(&mut a, KeyCode::Char('/'), M::ALT);
+    assert_eq!(a.status(), Some("Keine Vervollständigung für „country_“"));
+    assert_eq!(text(&a).lines().nth(2), Some("country_"));
+}
+
+#[test]
+fn ctrl_shift_v_pastes_from_the_history() {
+    let d = tmp("history");
+    fs::write(d.join("main.c"), "one\ntwo\nthree\n").unwrap();
+    let mut a = app(&d, &["main.c"]);
+    for _ in 0..3 {
+        key(&mut a, KeyCode::Char('c'), M::CONTROL); // whole line
+        key(&mut a, KeyCode::Down, M::NONE);
+    }
+    key(&mut a, KeyCode::Char('v'), M::CONTROL | M::SHIFT);
+    let shown = screen(&mut a, 60, 14);
+    let rows: Vec<&String> = shown.iter().filter(|l| l.contains("1 Zeile")).collect();
+    assert_eq!(rows.len(), 3, "{shown:#?}");
+    assert!(rows[0].contains("three") && rows[2].contains("one"), "newest first: {shown:#?}");
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Delete, M::NONE); // two; the selection stays on the next one: one
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), "one\ntwo\nthree\none\n", "two was removed, one pasted as a line");
+    key(&mut a, KeyCode::Char('v'), M::CONTROL | M::SHIFT);
+    let shown = screen(&mut a, 60, 14);
+    assert_eq!(shown.iter().filter(|l| l.contains("1 Zeile")).count(), 2, "{shown:#?}");
+}

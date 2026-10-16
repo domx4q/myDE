@@ -11,6 +11,7 @@ pub mod fileio;
 pub mod fileops;
 pub mod fuzzy;
 pub mod git;
+pub mod hippie;
 pub mod history;
 pub mod journal;
 pub mod lang;

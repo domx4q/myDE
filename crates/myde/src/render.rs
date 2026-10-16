@@ -613,6 +613,7 @@ impl App {
                         crate::overlay::PickKind::Program(_) => " ↑↓ wählen · Enter starten · Esc abbrechen",
                         #[cfg(feature = "git")]
                         crate::overlay::PickKind::Vcs(_) => " ↑↓ wählen · Enter ausführen · Esc schließen",
+                        crate::overlay::PickKind::Paste => " ↑↓ wählen · Enter einfügen · Entf entfernen · Esc",
                     };
                     popups::render_pick(buf, area, &p.title, &p.rows, p.selected, help, &self.theme);
                     cursor = None;

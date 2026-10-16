@@ -149,6 +149,8 @@ pub struct App {
     pub(crate) bookmarks: crate::bookmarks::BookmarkState,
     /// Recent jump and edit places (Spec 12.1).
     pub(crate) places: crate::places::PlacesState,
+    /// A running Alt+/ cycle.
+    pub(crate) hippie: Option<crate::hippie::Cycle>,
 }
 
 /// Wakes the event loop from a background thread.
@@ -290,6 +292,7 @@ impl App {
             recent_file,
             bookmarks: crate::bookmarks::BookmarkState::load(bookmarks_file),
             places: Default::default(),
+            hippie: None,
             last_shift: None,
         };
         // Switched off in the settings: the built-in notes are not shown.
