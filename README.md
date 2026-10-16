@@ -122,6 +122,7 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
 | Ctrl+Shift+P | Typ anzeigen |
 | Ctrl+Alt+O | unbenutzte Includes entfernen |
 | Ctrl+Shift+F7 | Verwendungen markiert lassen (`Esc`: weg) |
+| Ctrl+F6 | Signatur ändern (Alt+↑↓ verschieben, Alt+Einfg neu, Alt+Entf weg) |
 | Alt+Entf | Sicher löschen (mit Verwendungen: erst Liste, nochmals: trotzdem) |
 | Ctrl+Alt+Shift+T | Refactor-Menü |
 | Ctrl+Alt+T | Umgeben mit (if, Schleife, Block, `#if 0` …; Ziffer wählt) |
