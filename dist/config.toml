@@ -12,6 +12,8 @@
 # vim = false
 ## Alle Stellen des Namens am Cursor hinterlegen (über clangd):
 # highlight_usages = true
+## Parameternamen vor den Argumenten eines Aufrufs zeigen (über clangd):
+# inlay_hints = true
 
 [history]
 ## Local History: Versionen je Datei und Größe insgesamt.

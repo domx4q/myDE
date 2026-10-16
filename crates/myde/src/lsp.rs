@@ -74,6 +74,11 @@ pub enum Pending {
         version: u64,
         count: usize,
     },
+    /// Parameter name hints of `doc` in document `version`.
+    Inlays {
+        doc: PathBuf,
+        version: u64,
+    },
     /// One question before the Change Signature dialog.
     ChangeSig(Box<crate::signature::SigFlow>),
     /// One question of an Extract Function.

@@ -167,6 +167,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "Inline",
     "ExtractMethod",
     "ChangeSignature",
+    "ToggleInlayHints",
     "ActivateProblemsViewToolWindow",
     "HideActiveWindow",
     "GotoFile",
@@ -830,6 +831,11 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         #[cfg(feature = "lsp")]
         "HighlightUsagesInFile" => {
             app.highlight_usages_in_file();
+            true
+        }
+        #[cfg(feature = "lsp")]
+        "ToggleInlayHints" => {
+            app.toggle_inlays();
             true
         }
         #[cfg(feature = "lsp")]
