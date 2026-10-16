@@ -70,7 +70,8 @@ Vorsicht: `Ctrl+Shift+Z` kommt dort als `Ctrl+Z` an (Rückgängig) – für Redo
 In xterm muss Alt ein Esc senden (`xterm -xrm 'XTerm*metaSendsEscape: true'`); in tmux `set -g escape-time 10`,
 sonst wird Esc + Großbuchstabe zu Alt+Shift. `Ctrl+Backspace` löscht dort nur ein Zeichen.
 Ohne Ersatz bleiben u. a. `Shift+Enter`, `Ctrl+Enter`, `Ctrl+Tab`, `Shift+Esc`, `Ctrl+Shift+J`,
-`Ctrl+Shift+Space`, `Ctrl+Shift+Enter`, `Ctrl+Shift+Backspace`, `Ctrl+0…9` und `Ctrl+Shift+0…9` – über
+`Ctrl+Shift+Space`, `Ctrl+Shift+Enter`, `Ctrl+Shift+Backspace`, `Ctrl+0…9`, `Ctrl+Shift+0…9` und die
+Falt-Tasten (`Ctrl+-` kommt dort als `Ctrl+/` an: Kommentar) – über
 `Alt+Shift+A` (Aktion suchen) gehen sie trotzdem; Tabs wechseln mit `Ctrl+E`, Lesezeichen über `Shift+F11`.
 
 ## Notizen
@@ -155,6 +156,10 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
 | Ctrl+Shift+Backspace | zur letzten Änderung (wiederholt: weiter zurück) |
 | Ctrl+Alt+← / → | zurück / vor |
 | F10 | Header ↔ Quelldatei (`x.h` ↔ `x.c`) |
+| Ctrl+- / Ctrl+= | Block falten (nochmals: den äußeren) / aufklappen |
+| Ctrl+Shift+- / Ctrl+Shift+= | alles falten / alles aufklappen |
+| Ctrl+Shift+* dann 1…5 | alles bis Ebene n aufklappen (1: Funktionen offen, innere Blöcke zu) |
+| Ctrl+. | Auswahl falten / so eine Faltung aufklappen |
 
 GNOME Terminal belegt `F10` (Menü) und `F11` (Vollbild) selbst: in dessen Einstellungen abschalten
 oder `myde-kitty`/`myde-gui` nutzen; Lesezeichen gehen sonst über `Shift+F11`, beides über `Ctrl+Shift+A`.

@@ -528,7 +528,15 @@ impl App {
         let tab = self.settings.tab_width;
         match m {
             Motion::Up | Motion::Down => {
-                let target = if m == Motion::Up { line.saturating_sub(n) } else { (line + n).min(last) };
+                // Closed folds count as one line (as in Vim).
+                let view = self.docs.get(i).map(|d| d.view.clone()).unwrap_or_default();
+                let mut target = line;
+                for _ in 0..n.min(rope.len_lines()) {
+                    match view.step_line(target, m == Motion::Down, last) {
+                        Some(t) => target = t,
+                        None => break,
+                    }
+                }
                 if target == line {
                     return None;
                 }
@@ -555,26 +563,36 @@ impl App {
                 }
             },
             Motion::ScreenTop | Motion::ScreenMid | Motion::ScreenBottom => {
-                let view = &self.docs.get(i)?.view;
-                let top = view.top.min(last);
-                let bottom = (view.top + view.height.max(1) - 1).min(last);
+                // Lines on screen (folds and wrapped rows count as they are shown).
+                let mut shown: Vec<usize> = self
+                    .docs
+                    .get(i)?
+                    .view
+                    .visible_rows(&rope, self.settings.tab_width)
+                    .iter()
+                    .map(|r| r.line)
+                    .collect();
+                shown.dedup();
+                let k = (n - 1).min(shown.len().saturating_sub(1));
                 let l = match m {
-                    Motion::ScreenTop => (top + n - 1).min(bottom),
-                    Motion::ScreenBottom => bottom.saturating_sub(n - 1).max(top),
-                    _ => (top + bottom) / 2,
+                    Motion::ScreenTop => shown.get(k),
+                    Motion::ScreenBottom => shown.len().checked_sub(k + 1).and_then(|j| shown.get(j)),
+                    _ => shown.get(shown.len().saturating_sub(1) / 2),
                 };
-                Some(first_non_ws(&rope, l))
+                Some(first_non_ws(&rope, (*l?).min(last)))
             }
             Motion::Scroll(down, half) => {
+                let tab = self.settings.tab_width;
                 let dv = self.docs.get_mut(i)?;
                 let h = dv.view.height.max(2);
-                let step = if half { h / 2 } else { h.saturating_sub(2).max(1) };
-                let target = if down { (line + step).min(last) } else { line.saturating_sub(step) };
+                let step = (if half { h / 2 } else { h.saturating_sub(2).max(1) }) as isize;
+                let step = if down { step } else { -step };
+                let to = dv.view.rows_step(&rope, rope.line_to_char(line), step, 0, tab);
+                let target = rope.char_to_line(to);
                 if target == line {
                     return None;
                 }
-                dv.view.top = if down { (dv.view.top + step).min(last) } else { dv.view.top.saturating_sub(step) };
-                dv.view.top_sub = 0;
+                dv.view.scroll(step, &rope);
                 Some(first_non_ws(&rope, target))
             }
             Motion::Search(rev) => {
@@ -1125,10 +1143,13 @@ impl App {
                 } else {
                     let i = self.active;
                     if let Some(dv) = self.docs.get_mut(i) {
-                        let line = dv.doc.rope().char_to_line(dv.doc.sels().primary().head);
-                        dv.view.top =
-                            if c == 't' { line } else { line.saturating_sub(dv.view.height.saturating_sub(1)) };
+                        let rope = dv.doc.rope().clone();
+                        let line = rope.char_to_line(dv.doc.sels().primary().head);
+                        dv.view.top = line;
                         dv.view.top_sub = 0;
+                        if c != 't' {
+                            dv.view.scroll(1 - dv.view.height.max(1) as isize, &rope);
+                        }
                         dv.view.follow = false;
                     }
                 }
