@@ -7,6 +7,7 @@ pub mod assist;
 #[cfg(not(feature = "lsp"))]
 #[path = "assist_off.rs"]
 pub mod assist;
+pub mod bookmarks;
 pub mod bottom;
 pub mod check;
 pub mod clipboard;
