@@ -10,6 +10,7 @@ const ENTRIES: &[(&str, &str, &str, bool)] = &[
     ("IntroduceVariable", "Variable extrahieren", "Ctrl+Alt+V", true),
     ("SurroundWith", "Umgeben mit", "Ctrl+Alt+T", true),
     ("Unwrap", "Auspacken", "Ctrl+Shift+Entf", false),
+    ("IntroduceConstant", "Konstante einführen", "Ctrl+Alt+C", true),
     ("SafeDelete", "Sicher löschen", "Alt+Entf", false),
     ("CallHierarchy", "Aufrufhierarchie", "Ctrl+Alt+H", false),
     ("ExpressionTypeInfo", "Typ anzeigen", "Ctrl+Shift+P", false),

@@ -93,3 +93,71 @@ impl App {
         });
     }
 }
+
+/// The name a new constant starts with (a linked field: typing renames every place).
+const CONSTANT: &str = "WERT";
+
+impl App {
+    /// `IntroduceConstant` (Ctrl+Alt+C): `#define WERT <literal>` for the literal at the caret.
+    pub fn introduce_constant(&mut self) -> bool {
+        if !c_like(self) {
+            self.set_status("Konstante einführen gibt es nur für C/C++");
+            return true;
+        }
+        let Some(dv) = self.active_doc() else { return false };
+        let (rope, lang, s) = (dv.doc.rope(), dv.doc.lang, dv.doc.sels().primary());
+        let Some(lit) = myde_core::constant::literal_at(rope, lang, s.from(), s.to()) else {
+            self.set_status("Erst eine Zahl, einen String oder ein Zeichen markieren");
+            return true;
+        };
+        let all = myde_core::constant::occurrences(rope, lang, &rope.slice(lit.0..lit.1).to_string());
+        if all.len() < 2 {
+            self.apply_constant(vec![lit], lit.0);
+            return true;
+        }
+        let rows = vec!["Nur dieses ersetzen".into(), format!("Alle {} ersetzen", all.len())];
+        let kind = PickKind::Constant(vec![vec![lit], all], lit.0);
+        self.overlay = Overlay::Pick(PickState { title: "Konstante einführen".into(), rows, selected: 0, kind });
+        true
+    }
+
+    /// Replaces `ranges` (sorted, the same literal) by the constant and adds its `#define`; all
+    /// names are one field, the one at `caret_at` first.
+    pub(crate) fn apply_constant(&mut self, ranges: Vec<(usize, usize)>, caret_at: usize) {
+        let Some(dv) = self.docs.get(self.active) else { return };
+        let rope = dv.doc.rope();
+        let Some(&(a, b)) = ranges.first().filter(|r| r.1 <= rope.len_chars()) else { return };
+        let lit = rope.slice(a..b).to_string();
+        let at = myde_core::constant::define_at(rope);
+        let line = format!("#define {CONSTANT} {lit}\n");
+        let n = CONSTANT.chars().count();
+        // New places: the define's name, then each replacement shifted by what came before it.
+        let mut places = vec![(at + 8, at + 8 + n)];
+        let mut shift = line.chars().count() as isize;
+        let mut primary = 0;
+        for &(f, t) in &ranges {
+            let start = (f as isize + shift) as usize;
+            if f == caret_at {
+                primary = places.len();
+            }
+            places.push((start, start + n));
+            shift += n as isize - (t - f) as isize;
+        }
+        let mut changes = vec![Change { from: at, to: at, text: line }];
+        changes.extend(ranges.iter().map(|&(f, t)| Change { from: f, to: t, text: CONSTANT.into() }));
+        let version = dv.doc.version();
+        crate::actions::edit_op(self, |d, _| {
+            let tx = Transaction::new(d.rope(), changes.clone());
+            Some(Edit::new(tx, Selections::caret(places[primary].1)))
+        });
+        let i = self.active;
+        if self.docs[i].doc.version() == version {
+            return;
+        }
+        self.after_event();
+        let session = Session::linked(&places, primary);
+        self.docs[i].doc.set_sels(session.selections());
+        self.docs[i].template = Some(session);
+        self.docs[i].view.follow = true;
+    }
+}
