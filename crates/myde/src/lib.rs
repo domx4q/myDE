@@ -26,6 +26,7 @@ pub mod fields;
 pub mod fileops;
 #[cfg(feature = "find-in-path")]
 pub mod findpath;
+pub mod folding;
 #[cfg(feature = "format")]
 pub mod format;
 #[cfg(feature = "git")]

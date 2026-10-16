@@ -256,14 +256,8 @@ impl App {
 
     /// A click into the gutter of the active editor, `row` rows below its top.
     pub(crate) fn gutter_click(&mut self, row: usize) {
-        let tab = self.settings.tab_width;
-        let Some(dv) = self.active_doc() else { return };
-        let rope = dv.doc.rope();
-        // Below the last line: nothing (pos_at would give the last line).
-        if !dv.view.wrap && dv.view.top + row >= rope.len_lines() {
-            return;
-        }
-        let line = rope.char_to_line(dv.view.pos_at(rope, 0, row, tab));
+        // Below the last line: nothing.
+        let Some(line) = self.gutter_line(row) else { return };
         self.toggle_breakpoint_at(self.active, line);
     }
 

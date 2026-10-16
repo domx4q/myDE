@@ -600,7 +600,7 @@ impl App {
                 continue;
             }
             self.vim.map_marks(&dv.doc.path, &log);
-            edited.push((dv.doc.path.clone(), log.clone(), i == active));
+            edited.push((i, dv.doc.path.clone(), log.clone(), i == active));
             let min_from = log.iter().flatten().map(|c| c.from).min().unwrap_or(0);
             let rope = dv.doc.rope();
             dv.hl.invalidate_from(rope.char_to_line(min_from.min(rope.len_chars())));
@@ -641,7 +641,11 @@ impl App {
         if let Some(e) = errors.pop() {
             self.set_error(format!("Journal: {e}"));
         }
-        for (path, log, active) in edited {
+        for i in 0..self.docs.len() {
+            let log = edited.iter().find(|e| e.0 == i).map_or(&[][..], |e| e.2.as_slice());
+            self.folds_after_event(i, log);
+        }
+        for (_, path, log, active) in edited {
             self.places_after_edit(&path, &log, active);
         }
         if !renamed.is_empty() {

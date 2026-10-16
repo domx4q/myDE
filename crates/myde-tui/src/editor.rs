@@ -1,7 +1,7 @@
 //! Renders a document: gutter, highlighted text, selections, carets, search matches.
 
 use crate::theme::Theme;
-use crate::view::{ViewState, wrap_rows, wrap_starts};
+use crate::view::{ViewState, wrap_starts};
 use myde_core::diff::Mark;
 use myde_core::lexer::{Highlighter, Sem, Tok};
 use myde_core::text::{char_cols, last_line, line_end, line_start, visual_col};
@@ -23,6 +23,8 @@ pub struct Deco<'a> {
     pub marks: &'a [usize],
     /// Bookmarked lines (sorted) with their mnemonic: `✓` or the mnemonic in the gutter.
     pub bookmarks: &'a [(usize, Option<char>)],
+    /// Folded header lines (sorted) with the placeholder drawn after their text (`…}`).
+    pub folds: &'a [(usize, String)],
     /// Line where the debugger stopped (`▶`, own background).
     pub exec: Option<usize>,
     /// Git change signs per line (sorted), in the gutter's last column (Spec 11.5).
@@ -98,31 +100,12 @@ pub fn render_editor(
         let i = deco.sem.partition_point(|s| s.1 <= pos);
         deco.sem.get(i).filter(|s| s.0 <= pos).map(|s| s.2)
     };
-    // Screen rows: (line, first char, end char, first column shown, last row of the line).
-    let mut rows = Vec::with_capacity(area.height as usize);
-    let (mut line, mut sub) = (view.top, if view.wrap { view.top_sub } else { 0 });
-    // Screen rows of the current line: a long line is laid out once, not once per row.
-    let mut starts: (usize, Vec<(usize, usize)>) = (usize::MAX, Vec::new());
-    while rows.len() < area.height as usize && line <= last_line(rope) {
-        let (ls, le) = (line_start(rope, line), line_end(rope, line));
-        if !view.wrap {
-            rows.push((line, sub, ls, le, view.left, true));
-            line += 1;
-            continue;
-        }
-        if starts.0 != line {
-            starts = (line, wrap_rows(rope, line, view.width, st.tab_width));
-        }
-        let (off, base) = starts.1[sub];
-        let last = sub + 1 >= starts.1.len();
-        let to = if last { le } else { ls + starts.1[sub + 1].0 };
-        rows.push((line, sub, ls + off, to, base, last));
-        if last {
-            (line, sub) = (line + 1, 0);
-        } else {
-            sub += 1;
-        }
-    }
+    // Screen rows: (line, row in line, first char, end char, first column shown, last row of the line).
+    let rows: Vec<(usize, usize, usize, usize, usize, bool)> = view
+        .visible_rows(rope, st.tab_width)
+        .into_iter()
+        .map(|r| (r.line, r.sub, r.from, r.to, r.col, r.last))
+        .collect();
     let mut spans = (usize::MAX, Vec::new());
     for (row, &(line, sub, from, to, base, last)) in rows.iter().enumerate() {
         let y = area.y + row as u16;
@@ -224,6 +207,17 @@ pub fn render_editor(
             col += w;
             if col >= base + text_w {
                 break;
+            }
+        }
+        // A folded block: its placeholder after the header's text.
+        if last && let Ok(k) = deco.folds.binary_search_by_key(&line, |f| f.0) {
+            let style = Style::default().fg(theme.gutter_fg).bg(theme.dialog_bg);
+            let mut c = col + 1;
+            for ch in deco.folds[k].1.chars() {
+                if c >= base && c < base + text_w {
+                    buf.set_stringn(x0 + (c - base) as u16, y, ch.to_string(), 1, style);
+                }
+                c += 1;
             }
         }
         // A diagnostic at the line end (e.g. a missing semicolon) marks the cell after the text.
