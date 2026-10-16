@@ -1124,8 +1124,6 @@ fn parameter_hints_can_be_off_by_setting() {
 
 #[test]
 fn real_clangd_shows_parameter_names() {
-#[test]
-fn real_clangd_signature_reaches_calls_in_closed_headers() {
     if !clangd_available() {
         eprintln!("clangd fehlt – Test übersprungen");
         return;
@@ -1133,6 +1131,14 @@ fn real_clangd_signature_reaches_calls_in_closed_headers() {
     let mut a = real_app("real-hints", HINT_C);
     assert!(pump_long(&mut a, |a| !a.docs[0].inlays.is_empty()), "{}", status(&a));
     assert!(editor_rows(&mut a).iter().any(|r| r.ends_with("return sum(n: 10);")), "{:?}", editor_rows(&mut a));
+}
+
+#[test]
+fn real_clangd_signature_reaches_calls_in_closed_headers() {
+    if !clangd_available() {
+        eprintln!("clangd fehlt – Test übersprungen");
+        return;
+    }
     let main = "#include \"sum.h\"\nint main(void) {\n    return sum(5, 2) + twice(1);\n}\n";
     let mut a = real_app("real-sig-header", main);
     let d = a.docs[0].doc.path.parent().unwrap().to_path_buf();
