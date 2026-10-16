@@ -46,8 +46,10 @@ fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     match args.first().map(|a| a.to_string_lossy()).as_deref() {
         Some("--version" | "-V") => println!(
-            "myde {}\nLizenz: GPL-3.0-or-later – freie Software ohne jede Gewähr (LICENSE, Quellcode beiliegend)",
-            env!("CARGO_PKG_VERSION")
+            "myde {}\nCopyright (C) 2026 {}\n\
+             Lizenz: GPL-3.0-or-later – freie Software ohne jede Gewähr (LICENSE, Quellcode beiliegend)",
+            env!("CARGO_PKG_VERSION"),
+            env!("CARGO_PKG_AUTHORS")
         ),
         Some("--help" | "-h") => print!("{HELP}"),
         Some("--list-unbound") => {
