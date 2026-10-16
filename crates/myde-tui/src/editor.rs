@@ -212,12 +212,10 @@ pub fn render_editor(
         // A folded block: its placeholder after the header's text.
         if last && let Ok(k) = deco.folds.binary_search_by_key(&line, |f| f.0) {
             let style = Style::default().fg(theme.gutter_fg).bg(theme.dialog_bg);
-            let mut c = col + 1;
-            for ch in deco.folds[k].1.chars() {
+            for (c, ch) in (col + 1..).zip(deco.folds[k].1.chars()) {
                 if c >= base && c < base + text_w {
                     buf.set_stringn(x0 + (c - base) as u16, y, ch.to_string(), 1, style);
                 }
-                c += 1;
             }
         }
         // A diagnostic at the line end (e.g. a missing semicolon) marks the cell after the text.
