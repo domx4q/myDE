@@ -36,6 +36,16 @@ impl App {
     /// and Local History protect them; each file gets one undo step. If any file cannot be edited,
     /// nothing changes. Returns the number of changed places.
     pub fn apply_workspace_edit(&mut self, edit: &[FileEdits]) -> Result<usize, String> {
+        self.apply_edits(edit, false)
+    }
+
+    /// Like `apply_workspace_edit` for a code action's edit: clangd formats the lines it touches
+    /// in its own fallback style (LLVM, 2 spaces), so those lines get the project style again.
+    pub(crate) fn apply_server_edit(&mut self, edit: &[FileEdits]) -> Result<usize, String> {
+        self.apply_edits(edit, true)
+    }
+
+    fn apply_edits(&mut self, edit: &[FileEdits], restyle: bool) -> Result<usize, String> {
         let back = self.active_doc().map(|d| d.doc.path.clone());
         let mut targets = Vec::new();
         let mut error = None;
@@ -61,9 +71,10 @@ impl App {
         let mut count = 0;
         for (i, edits) in targets {
             let enc = self.lsp.enc_of(&self.docs[i].doc.path);
-            let dv = &mut self.docs[i];
-            let changes = edits_to_changes_in(dv.doc.rope(), edits, enc);
+            let changes = edits_to_changes_in(self.docs[i].doc.rope(), edits, enc);
             count += changes.len();
+            let changes = if restyle { self.restyled(i, changes) } else { changes };
+            let dv = &mut self.docs[i];
             let tx = Transaction::new(dv.doc.rope(), changes);
             let sels = dv
                 .doc
@@ -82,6 +93,63 @@ impl App {
 
 impl App {
     /// `FindUsages` / `ShowUsages`: all references of the symbol at the caret.
+    /// `changes` to C/C++ tab `i` plus clang-format (project style) on the lines they touch, as
+    /// one change. Without a formatter or on its error: `changes` unchanged.
+    #[cfg(feature = "format")]
+    fn restyled(&self, i: usize, changes: Vec<Change>) -> Vec<Change> {
+        let dv = &self.docs[i];
+        if !matches!(dv.doc.lang.id, "c" | "cpp") || changes.is_empty() {
+            return changes;
+        }
+        let old = dv.doc.rope();
+        let tx = Transaction::new(old, changes.clone());
+        let mut new = old.clone();
+        tx.apply(&mut new);
+        // Lines with new text; removing whole lines touches none.
+        let whole_lines = |c: &Change| {
+            c.text.is_empty() && [c.from, c.to].iter().all(|&p| old.line_to_char(old.char_to_line(p)) == p)
+        };
+        let touched: Vec<(usize, usize)> = changes
+            .iter()
+            .filter(|c| !whole_lines(c))
+            .map(|c| {
+                let a = tx.map_pos(c.from, Assoc::Before);
+                let b = a + c.text.chars().count();
+                // New text ending in a line break leaves the next line alone.
+                let b = if b > a && new.line_to_char(new.char_to_line(b)) == b { b - 1 } else { b };
+                (new.char_to_line(a), new.char_to_line(b))
+            })
+            .collect();
+        if touched.is_empty() {
+            return changes;
+        }
+        let lines: Vec<(usize, usize)> = touched.iter().map(|&(a, b)| (a + 1, b + 1)).collect();
+        let style = crate::format::style_arg(&dv.doc.path, &self.config.format.style, &self.settings);
+        let Ok(repls) =
+            crate::format::run_lines(&self.config.format.command, &style, &dv.doc.path, &new.to_string(), &lines)
+        else {
+            return changes;
+        };
+        let Some(fixes) = crate::format::replacement_changes(&new, repls).filter(|f| !f.is_empty()) else {
+            return changes;
+        };
+        Transaction::new(&new, fixes).apply(&mut new);
+        // Line blocks from the old to the new text: carets on other lines keep their place.
+        let (old, new) = (old.to_string(), new.to_string());
+        myde_core::diff::hunks(&new, &old)
+            .iter()
+            .map(|h| {
+                let (from, to, text) = myde_core::diff::rollback(&new, &old, h);
+                Change { from, to, text }
+            })
+            .collect()
+    }
+
+    #[cfg(not(feature = "format"))]
+    fn restyled(&self, _i: usize, changes: Vec<Change>) -> Vec<Change> {
+        changes
+    }
+
     pub fn find_usages(&mut self) {
         let Some(dv) = self.active_doc() else { return };
         let rope = dv.doc.rope();
@@ -108,10 +176,15 @@ impl App {
             return;
         }
         locs.sort();
-        let mut files: HashMap<PathBuf, Vec<String>> = HashMap::new();
-        let rows = locs.iter().map(|(p, pos)| self.usage_row(&mut files, p, *pos)).collect();
+        let rows = self.usage_rows(&locs);
         let title = format!("Verwendungen von „{word}“ ({})", locs.len());
         self.overlay = Overlay::Pick(PickState { title, rows, selected: 0, kind: PickKind::Usages(locs) });
+    }
+
+    /// Rows of a usage list.
+    pub(crate) fn usage_rows(&self, locs: &[(PathBuf, LspPos)]) -> Vec<String> {
+        let mut files: HashMap<PathBuf, Vec<String>> = HashMap::new();
+        locs.iter().map(|(p, pos)| self.usage_row(&mut files, p, *pos)).collect()
     }
 
     /// `a.c:12  int total = add(1, 2);` – open documents first, else the file on disk.
@@ -451,8 +524,9 @@ impl App {
 
     /// Applies the action's edit, then runs its command on the server (whose edits come back as applyEdit).
     pub fn run_code_action(&mut self, path: &Path, a: CodeAction) {
+        self.rename_after_edit = false;
         if !a.edit.is_empty() {
-            if let Err(e) = self.apply_workspace_edit(&a.edit) {
+            if let Err(e) = self.apply_server_edit(&a.edit) {
                 self.set_error(e);
                 return;
             }
@@ -465,5 +539,139 @@ impl App {
                 self.set_status("clangd nicht bereit");
             }
         }
+    }
+}
+
+impl App {
+    /// `IntroduceVariable` (Ctrl+Alt+V): clangd's "Extract subexpression to variable" on the
+    /// selection, then an in-place rename of the new name.
+    pub fn introduce_variable(&mut self) {
+        let Some(dv) = self.active_doc() else { return };
+        let s = dv.doc.sels().primary();
+        if s.is_empty() {
+            return self.set_status("Erst den Ausdruck markieren (Ctrl+W erweitert die Auswahl)");
+        }
+        let rope = dv.doc.rope();
+        let enc = self.lsp.enc_of(&dv.doc.path);
+        let range =
+            json!({"start": pos_json(to_lsp_in(rope, s.from(), enc)), "end": pos_json(to_lsp_in(rope, s.to(), enc))});
+        let params = json!({"textDocument": {"uri": path_to_uri(&dv.doc.path)}, "range": range,
+                            "context": {"diagnostics": [], "only": ["refactor"]}});
+        let pending = Pending::Extract { from: (dv.doc.path.clone(), s.from()), version: dv.doc.version() };
+        self.lsp.sync(&self.docs);
+        if self.lsp.request("textDocument/codeAction", params, pending).is_none() {
+            self.set_status("clangd nicht bereit");
+        }
+    }
+
+    pub(crate) fn on_extract(&mut self, result: Value, from: (PathBuf, usize), version: u64) {
+        let here = self.active_doc().map(|d| (d.doc.path.clone(), d.doc.sels().primary().from(), d.doc.version()));
+        if here != Some((from.0.clone(), from.1, version)) || !matches!(self.overlay, Overlay::None) {
+            return; // the user moved on or typed
+        }
+        let tweak =
+            |a: &CodeAction| a.command.as_ref().and_then(|c| c["arguments"][0]["tweakID"].as_str().map(String::from));
+        let Some(a) = parse_code_actions(&result).into_iter().find(|a| tweak(a).as_deref() == Some("ExtractVariable"))
+        else {
+            return self.set_status("Hier lässt sich keine Variable extrahieren");
+        };
+        self.run_code_action(&from.0, a);
+        self.rename_after_edit = true;
+    }
+
+    /// After Introduce Variable: in-place rename of the `placeholder` nearest the caret.
+    pub(crate) fn rename_placeholder(&mut self) {
+        let Some(dv) = self.docs.get_mut(self.active) else { return };
+        let rope = dv.doc.rope();
+        let head = dv.doc.sels().primary().head;
+        let text = rope.to_string();
+        let byte_to_char = |b: usize| rope.byte_to_char(b);
+        let near = text
+            .match_indices("placeholder")
+            .map(|(b, _)| byte_to_char(b))
+            .filter(|&c| word_at(rope, c) == (c, c + "placeholder".len()))
+            .min_by_key(|&c| c.abs_diff(head));
+        let Some(at) = near else { return };
+        dv.doc.set_sels(Selections::caret(at));
+        self.rename();
+    }
+}
+
+/// The type in a hover text: its `Type:` line, for a function its signature (last code line).
+fn hover_type(hover: &str) -> Option<String> {
+    if let Some(t) = hover.lines().find_map(|l| l.strip_prefix("Type: ")) {
+        return Some(t.trim().to_string());
+    }
+    if hover.starts_with("function ") {
+        return hover.lines().rev().map(str::trim).find(|l| !l.is_empty()).map(String::from);
+    }
+    None
+}
+
+impl App {
+    /// `ExpressionTypeInfo` (Ctrl+Shift+P): the type of the symbol or literal at the caret.
+    pub fn expression_type(&mut self) {
+        let Some(dv) = self.active_doc() else { return };
+        let head = dv.doc.sels().primary().head;
+        let pos = to_lsp_in(dv.doc.rope(), head, self.lsp.enc_of(&dv.doc.path));
+        let params = json!({"textDocument": {"uri": path_to_uri(&dv.doc.path)}, "position": pos_json(pos)});
+        let pending = Pending::TypeInfo { from: (dv.doc.path.clone(), head), version: dv.doc.version() };
+        self.lsp.sync(&self.docs);
+        if self.lsp.request("textDocument/hover", params, pending).is_none() {
+            self.set_status("clangd nicht bereit");
+        }
+    }
+
+    pub(crate) fn on_type_info(&mut self, result: Value, from: (PathBuf, usize), version: u64) {
+        let here = self.active_doc().map(|d| (d.doc.path.clone(), d.doc.sels().primary().head, d.doc.version()));
+        if here != Some((from.0, from.1, version)) || !matches!(self.overlay, Overlay::None) {
+            return;
+        }
+        match myde_lsp::protocol::parse_hover(&result).as_deref().and_then(hover_type) {
+            Some(t) => {
+                self.overlay = Overlay::Doc(crate::overlay::DocState { title: "Typ".into(), lines: vec![t], scroll: 0 })
+            }
+            None => self.set_status("Kein Typ an dieser Stelle"),
+        }
+    }
+}
+
+impl App {
+    /// `OptimizeImports` (Ctrl+Alt+O): clangd's fix for all includes it reports as unused.
+    pub fn optimize_imports(&mut self) {
+        let Some(dv) = self.active_doc() else { return };
+        let unused: Vec<Value> =
+            dv.diags.iter().filter(|d| d.lsp["code"] == "unused-includes").map(|d| d.lsp.clone()).collect();
+        let Some(first) = unused.first() else {
+            return self.set_status("Keine unbenutzten Includes");
+        };
+        let params = json!({"textDocument": {"uri": path_to_uri(&dv.doc.path)}, "range": first["range"],
+                            "context": {"diagnostics": unused}});
+        let pending = Pending::Imports { doc: dv.doc.path.clone(), version: dv.doc.version(), count: unused.len() };
+        self.lsp.sync(&self.docs);
+        if self.lsp.request("textDocument/codeAction", params, pending).is_none() {
+            self.set_status("clangd nicht bereit");
+        }
+    }
+
+    pub(crate) fn on_imports(&mut self, result: Value, doc: PathBuf, version: u64, count: usize) {
+        if self.active_doc().map(|d| (d.doc.path.clone(), d.doc.version())) != Some((doc.clone(), version)) {
+            return;
+        }
+        let actions = parse_code_actions(&result);
+        let all = actions.iter().position(|a| a.title == "remove all unused includes");
+        // With a single unused include clangd may offer only the fix for that one.
+        let one = || actions.iter().position(|a| a.title.starts_with("remove #include")).filter(|_| count == 1);
+        let Some(i) = all.or_else(one) else {
+            return self.set_status("clangd bietet hier keine Korrektur an");
+        };
+        let a = actions.into_iter().nth(i).expect("index from position");
+        self.run_code_action(&doc, a);
+        let what = if count == 1 {
+            "1 unbenutztes Include entfernt".into()
+        } else {
+            format!("{count} unbenutzte Includes entfernt")
+        };
+        self.set_status(what);
     }
 }

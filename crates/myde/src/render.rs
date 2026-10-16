@@ -75,6 +75,7 @@ impl App {
             matches,
             current,
             brace,
+            usages: dv.usages.as_ref().map_or(&[][..], |u| u.ranges.as_slice()),
             diags: &diags,
             sem: &sem,
             marks: &marks,
@@ -616,6 +617,11 @@ impl App {
                         #[cfg(feature = "git")]
                         crate::overlay::PickKind::Vcs(_) => " ↑↓ wählen · Enter ausführen · Esc schließen",
                         crate::overlay::PickKind::Paste => " ↑↓ wählen · Enter einfügen · Entf entfernen · Esc",
+                        crate::overlay::PickKind::Menu(_) => " ↑↓ wählen · Enter ausführen · Esc schließen",
+                        #[cfg(feature = "lsp")]
+                        crate::overlay::PickKind::Calls(..) => {
+                            " ↑↓ · → auf · ← zu · Enter springen · Ctrl+Alt+H Richtung · Esc"
+                        }
                     };
                     popups::render_pick(buf, area, &p.title, &p.rows, p.selected, help, &self.theme);
                     cursor = None;

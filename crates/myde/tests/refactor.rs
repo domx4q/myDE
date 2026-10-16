@@ -1,0 +1,756 @@
+//! M8a: refactoring tools on top of the language server (Spec 13.1). Flows run against the fake
+//! server (`examples/fake_lsp`); the `real_clangd_*` tests are skipped without clangd.
+#![cfg(feature = "lsp")]
+
+use myde::app::{App, Options};
+use myde::overlay::Overlay;
+use myde_core::Selections;
+use myde_lsp::protocol::path_to_uri;
+use myde_lsp::serde_json::{self, Value, json};
+use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers as M};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+fn tmp(name: &str) -> PathBuf {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let d = std::env::temp_dir().join(format!("myde-refactor-{name}-{}-{nanos}", std::process::id()));
+    fs::create_dir_all(d.join("config")).unwrap();
+    d
+}
+
+/// Uses `examples/fake_lsp` with `script` (`$URI` = the URI of `a.c`); returns the record file.
+fn fake_lsp(d: &Path, script: &Value) -> PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    let bin = exe.parent().unwrap().parent().unwrap().join("examples/fake_lsp");
+    let record = d.join("record.txt");
+    let uri = path_to_uri(&d.join("a.c"));
+    let mut script: Value = serde_json::from_str(&script.to_string().replace("$URI", &uri)).unwrap();
+    script["record"] = json!(record.display().to_string());
+    fs::write(d.join("script.json"), script.to_string()).unwrap();
+    let cmd = format!(
+        "[lsp]\ncommand = [{:?}, {:?}]\n",
+        bin.display().to_string(),
+        d.join("script.json").display().to_string()
+    );
+    fs::write(d.join("config/config.toml"), cmd).unwrap();
+    record
+}
+
+fn recorded(record: &Path) -> String {
+    fs::read_to_string(record).unwrap_or_default()
+}
+
+/// Processes language server messages and timers until `cond` holds (max. 5 s).
+fn pump(a: &mut App, cond: impl Fn(&App) -> bool) -> bool {
+    for _ in 0..500 {
+        a.poll_lsp();
+        a.tick(std::time::Instant::now());
+        a.after_event();
+        if cond(a) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    false
+}
+
+/// Gives a server answer that should not come 200 ms to arrive.
+fn settle(a: &mut App) {
+    for _ in 0..20 {
+        a.poll_lsp();
+        a.after_event();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// App on `d/a.c` with `content` and the fake server.
+fn lsp_app(name: &str, content: &str, script: Value) -> (PathBuf, PathBuf, App) {
+    lsp_app_cfg(name, content, script, "")
+}
+
+/// Like `lsp_app` with more lines for `config.toml`.
+fn lsp_app_cfg(name: &str, content: &str, script: Value, cfg: &str) -> (PathBuf, PathBuf, App) {
+    let d = tmp(name);
+    fs::write(d.join("a.c"), content).unwrap();
+    let rec = fake_lsp(&d, &script);
+    let toml = fs::read_to_string(d.join("config/config.toml")).unwrap();
+    fs::write(d.join("config/config.toml"), toml + cfg).unwrap();
+    let mut a = App::new(Options {
+        files: vec![d.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    assert!(pump(&mut a, |a| a.lsp.is_ready()));
+    (d, rec, a)
+}
+
+fn key(a: &mut App, code: KeyCode, mods: M) {
+    a.handle_event(Event::Key(KeyEvent::new(code, mods)));
+    a.after_event();
+}
+
+fn typ(a: &mut App, s: &str) {
+    for c in s.chars() {
+        key(a, KeyCode::Char(c), M::NONE);
+    }
+}
+
+fn text(a: &App) -> String {
+    a.docs[a.active].doc.rope().to_string()
+}
+
+fn status(a: &App) -> String {
+    a.status().unwrap_or_default().to_string()
+}
+
+fn select(a: &mut App, line: usize, from: usize, to: usize) {
+    let d = &mut a.docs[a.active].doc;
+    let start = d.rope().line_to_char(line);
+    d.set_sels(Selections::single(myde_core::Selection::new(start + from, start + to)));
+}
+
+fn caret(a: &mut App, line: usize, col: usize) {
+    let d = &mut a.docs[a.active].doc;
+    let p = d.rope().line_to_char(line) + col;
+    d.set_sels(Selections::caret(p));
+}
+
+fn range(l: u32, a: u32, b: u32) -> Value {
+    json!({"start": {"line": l, "character": a}, "end": {"line": l, "character": b}})
+}
+
+fn clangd_available() -> bool {
+    std::process::Command::new("clangd").arg("--version").output().is_ok_and(|o| o.status.success())
+}
+
+/// Real clangd on `main.c` in a fresh folder; waits until it answered once (diagnostics or 10 s).
+fn real_app(name: &str, content: &str) -> App {
+    let d = tmp(name);
+    fs::remove_file(d.join("config/config.toml")).ok();
+    fs::write(d.join("main.c"), content).unwrap();
+    fs::write(d.join("compile_flags.txt"), "-Wall\n").unwrap();
+    let mut a = App::new(Options {
+        files: vec![d.join("main.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    for _ in 0..2 {
+        if pump(&mut a, |a| a.lsp.is_ready()) {
+            break;
+        }
+    }
+    a
+}
+
+#[allow(dead_code)]
+/// Pumps up to 30 s (clangd may still be indexing).
+fn pump_long(a: &mut App, cond: impl Fn(&App) -> bool) -> bool {
+    (0..6).any(|_| pump(a, &cond))
+}
+
+// ---- Introduce Variable ----
+
+const EXPR_C: &str = "int f(int i) {\n    return i * 2 + 1;\n}\n";
+
+fn extract_script(actions: Value) -> Value {
+    json!({
+        "textDocument/codeAction": actions,
+        "then": {"workspace/executeCommand": {"method": "workspace/applyEdit", "params": {"edit": {"changes": {"$URI": [
+            {"range": range(1, 4, 4), "newText": "int placeholder = i * 2;\n    "},
+            {"range": range(1, 11, 16), "newText": "placeholder"}]}}}}},
+        "textDocument/prepareRename": {"range": range(2, 11, 22), "placeholder": "placeholder"},
+        "textDocument/references": [
+            {"uri": "$URI", "range": range(1, 8, 19)},
+            {"uri": "$URI", "range": range(2, 11, 22)}]
+    })
+}
+
+fn swap_action() -> Value {
+    json!({"title": "Swap operands to *", "kind": "refactor",
+           "edit": {"changes": {"$URI": [{"range": range(0, 0, 0), "newText": "SWAP"}]}}})
+}
+
+fn extract_action() -> Value {
+    json!({"title": "Extract subexpression to variable", "kind": "refactor",
+           "command": {"title": "Extract", "command": "clangd.applyTweak",
+                       "arguments": [{"file": "$URI", "selection": range(1, 11, 16), "tweakID": "ExtractVariable"}]}})
+}
+
+#[test]
+fn introduce_variable_extracts_and_starts_renaming_the_new_name() {
+    let (_, rec, mut a) = lsp_app("extract", EXPR_C, extract_script(json!([swap_action(), extract_action()])));
+    select(&mut a, 1, 11, 16);
+    key(&mut a, KeyCode::Char('v'), M::CONTROL | M::ALT);
+    assert!(pump(&mut a, |a| a.docs[0].rename.is_some()), "{:?} {}", text(&a), status(&a));
+    assert!(recorded(&rec).contains("workspace/executeCommand"));
+    typ(&mut a, "n");
+    assert_eq!(text(&a), "int f(int i) {\n    int n = i * 2;\n    return n + 1;\n}\n");
+}
+
+#[test]
+fn introduce_variable_needs_a_selection_and_an_offer() {
+    let (_, rec, mut a) = lsp_app("extract-none", EXPR_C, extract_script(json!([swap_action()])));
+    caret(&mut a, 1, 12);
+    key(&mut a, KeyCode::Char('v'), M::CONTROL | M::ALT);
+    assert!(status(&a).contains("Erst den Ausdruck markieren"), "{}", status(&a));
+    assert!(!recorded(&rec).contains("textDocument/codeAction"));
+    select(&mut a, 1, 11, 16);
+    key(&mut a, KeyCode::Char('v'), M::CONTROL | M::ALT);
+    assert!(pump(&mut a, |a| status(a).contains("keine Variable extrahieren")), "{}", status(&a));
+    assert_eq!(text(&a), EXPR_C, "nothing else runs");
+    assert!(matches!(a.overlay, Overlay::None));
+}
+
+#[test]
+fn real_clangd_introduces_a_variable() {
+    if !clangd_available() {
+        eprintln!("clangd fehlt – Test übersprungen");
+        return;
+    }
+    let mut a = real_app("real-extract", "int f(int i) {\n    return i * 2 + 1;\n}\n");
+    let mut ok = false;
+    for _ in 0..6 {
+        select(&mut a, 1, 11, 16);
+        key(&mut a, KeyCode::Char('v'), M::CONTROL | M::ALT);
+        if pump(&mut a, |a| a.docs[0].rename.is_some()) {
+            ok = true;
+            break;
+        }
+    }
+    assert!(ok, "{:?} {}", text(&a), status(&a));
+    typ(&mut a, "doppelt");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(text(&a).contains("int doppelt = i * 2;\n    return doppelt + 1;"), "{:?}", text(&a));
+}
+
+// ---- Call hierarchy ----
+
+const CALLS_C: &str = "int sum(int n) {\n    return n;\n}\nint main(void) {\n    return sum(1) + sum(2);\n}\n";
+
+fn item(name: &str, line: u32, a: u32, b: u32) -> Value {
+    json!({"name": name, "kind": 12, "uri": "$URI", "range": range(line, 0, 1), "selectionRange": range(line, a, b)})
+}
+
+fn calls_script(outgoing: Value) -> Value {
+    json!({
+        "textDocument/prepareCallHierarchy": [item("sum", 0, 4, 7)],
+        "callHierarchy/incomingCalls": [{"from": item("main", 3, 4, 8), "fromRanges": [range(4, 11, 14), range(4, 20, 23)]}],
+        "callHierarchy/outgoingCalls": outgoing,
+    })
+}
+
+fn pick(a: &App) -> (String, Vec<String>, usize) {
+    match &a.overlay {
+        Overlay::Pick(p) => (p.title.clone(), p.rows.clone(), p.selected),
+        _ => (String::new(), Vec::new(), 0),
+    }
+}
+
+#[test]
+fn call_hierarchy_lists_callers_expands_and_jumps() {
+    let (_, _, mut a) = lsp_app("calls", CALLS_C, calls_script(json!([])));
+    caret(&mut a, 0, 5);
+    key(&mut a, KeyCode::Char('h'), M::CONTROL | M::ALT);
+    assert!(pump(&mut a, |a| pick(a).1.len() == 2), "{:?} {}", pick(&a), status(&a));
+    let (title, rows, _) = pick(&a);
+    assert_eq!(title, "Aufrufer von sum");
+    assert_eq!(rows, ["sum  a.c:1", "  main  a.c:5 (2×)"]);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Right, M::NONE);
+    // main calls itself only through this fake answer: the repeat is marked, not expanded.
+    assert!(pump(&mut a, |a| pick(a).1.len() == 3), "{:?}", pick(&a));
+    assert_eq!(pick(&a).1[2], "    main  a.c:5 (2×) ↻");
+    key(&mut a, KeyCode::Right, M::NONE);
+    assert_eq!(pick(&a).2, 2, "→ on an expanded entry goes to its first child");
+    key(&mut a, KeyCode::Right, M::NONE);
+    settle(&mut a);
+    assert_eq!(pick(&a).1.len(), 3, "a repeat does not expand");
+    key(&mut a, KeyCode::Left, M::NONE);
+    assert_eq!(pick(&a).2, 1, "← on a leaf goes to the parent");
+    key(&mut a, KeyCode::Left, M::NONE);
+    assert_eq!(pick(&a).1.len(), 2, "← on an open entry closes it");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(matches!(a.overlay, Overlay::None));
+    let d = &a.docs[a.active].doc;
+    assert_eq!(d.sels().primary().head, d.rope().line_to_char(4) + 11, "the first call site");
+}
+
+#[test]
+fn call_hierarchy_switches_to_callees() {
+    let out = json!([{"to": item("sum", 0, 4, 7), "fromRanges": [range(4, 11, 14)]}]);
+    let (_, _, mut a) = lsp_app("callees", CALLS_C, calls_script(out));
+    caret(&mut a, 0, 5);
+    key(&mut a, KeyCode::Char('h'), M::CONTROL | M::ALT);
+    assert!(pump(&mut a, |a| pick(a).1.len() == 2));
+    key(&mut a, KeyCode::Char('h'), M::CONTROL | M::ALT);
+    assert!(pump(&mut a, |a| pick(a).0 == "Von sum aufgerufen" && pick(a).1.len() == 2), "{:?}", pick(&a));
+    assert_eq!(pick(&a).1, ["sum  a.c:1", "  sum  a.c:1 ↻"]);
+    // Without kitty Ctrl+Alt+H arrives as Alt+Backspace.
+    key(&mut a, KeyCode::Backspace, M::ALT);
+    assert!(pump(&mut a, |a| pick(a).0 == "Aufrufer von sum" && pick(a).1.len() == 2), "{:?}", pick(&a));
+    key(&mut a, KeyCode::Backspace, M::ALT);
+    assert!(pump(&mut a, |a| pick(a).0 == "Von sum aufgerufen" && pick(a).1.len() == 2), "{:?}", pick(&a));
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    let d = &a.docs[a.active].doc;
+    assert_eq!(d.sels().primary().head, 4, "callees: to the function itself");
+}
+
+#[test]
+fn call_hierarchy_explains_old_servers_and_empty_places() {
+    let (_, _, mut a) = lsp_app("calls-old", CALLS_C, calls_script(json!({"__error": "method not found"})));
+    caret(&mut a, 0, 5);
+    key(&mut a, KeyCode::Char('h'), M::CONTROL | M::ALT);
+    assert!(pump(&mut a, |a| pick(a).1.len() == 2));
+    key(&mut a, KeyCode::Char('h'), M::CONTROL | M::ALT);
+    assert!(pump(&mut a, |a| status(a).contains("clangd 20")), "{}", status(&a));
+
+    let script = json!({"textDocument/prepareCallHierarchy": []});
+    let (_, _, mut b) = lsp_app("calls-none", CALLS_C, script);
+    caret(&mut b, 1, 0);
+    key(&mut b, KeyCode::Char('h'), M::CONTROL | M::ALT);
+    assert!(pump(&mut b, |a| status(a).contains("keine Funktion")), "{}", status(&b));
+}
+
+#[test]
+fn real_clangd_shows_callers() {
+    if !clangd_available() {
+        eprintln!("clangd fehlt – Test übersprungen");
+        return;
+    }
+    let mut a = real_app("real-calls", CALLS_C);
+    let mut ok = false;
+    for _ in 0..6 {
+        caret(&mut a, 0, 5);
+        key(&mut a, KeyCode::Char('h'), M::CONTROL | M::ALT);
+        if pump(&mut a, |a| pick(a).1.len() == 2) {
+            ok = true;
+            break;
+        }
+        a.overlay = Overlay::None;
+    }
+    assert!(ok, "{:?} {}", pick(&a), status(&a));
+    assert_eq!(pick(&a).1[1], "  main  main.c:5 (2×)");
+}
+
+// ---- Expression type ----
+
+fn type_of(name: &str, hover: Value) -> App {
+    let (_, _, mut a) = lsp_app(name, CALLS_C, json!({"textDocument/hover": hover}));
+    caret(&mut a, 4, 12);
+    key(&mut a, KeyCode::Char('p'), M::CONTROL | M::SHIFT);
+    a
+}
+
+fn doc_lines(a: &App) -> Option<(String, Vec<String>)> {
+    match &a.overlay {
+        Overlay::Doc(d) => Some((d.title.clone(), d.lines.clone())),
+        _ => None,
+    }
+}
+
+#[test]
+fn expression_type_shows_the_type_line_or_the_signature() {
+    let var =
+        json!({"contents": {"kind": "plaintext", "value": "variable p\n\nType: int *\n\n// In main\nint *p = 0"}});
+    let mut a = type_of("type-var", var);
+    assert!(pump(&mut a, |a| doc_lines(a).is_some()), "{}", status(&a));
+    assert_eq!(doc_lines(&a).unwrap(), ("Typ".to_string(), vec!["int *".to_string()]));
+
+    let f = json!({"contents": {"kind": "plaintext",
+        "value": "function sum\n\n→ int\n\nParameters:\n\n- int n\n\nint sum(int n)"}});
+    let mut b = type_of("type-fn", f);
+    assert!(pump(&mut b, |a| doc_lines(a).is_some()), "{}", status(&b));
+    assert_eq!(doc_lines(&b).unwrap().1, ["int sum(int n)"]);
+
+    let mut c = type_of("type-none", Value::Null);
+    assert!(pump(&mut c, |a| status(a).contains("Kein Typ")), "{}", status(&c));
+    assert!(doc_lines(&c).is_none());
+}
+
+// ---- Optimize imports ----
+
+const INCLUDES_C: &str =
+    "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\nint main(void) { puts(\"x\"); }\n";
+
+fn unused(line: u32, name: &str) -> Value {
+    json!({"range": range(line, 0, 19), "severity": 2, "code": "unused-includes", "source": "clangd",
+           "message": format!("Included header {name} is not used directly (fix available)")})
+}
+
+fn imports_app(name: &str, diags: Value, actions: Value) -> (PathBuf, App) {
+    let (_, rec, mut a) = lsp_app(name, INCLUDES_C, json!({"diagnostics": diags, "textDocument/codeAction": actions}));
+    let n = diags.as_array().unwrap().len();
+    assert!(pump(&mut a, |a| a.docs[0].diags.len() == n));
+    (rec, a)
+}
+
+#[test]
+fn optimize_imports_removes_all_unused_includes_in_one_step() {
+    let remove_all = json!({"title": "remove all unused includes", "kind": "quickfix", "edit": {"changes": {"$URI": [
+        {"range": {"start": {"line": 1, "character": 0}, "end": {"line": 2, "character": 0}}, "newText": ""},
+        {"range": {"start": {"line": 2, "character": 0}, "end": {"line": 3, "character": 0}}, "newText": ""}]}}});
+    let one = json!({"title": "remove #include directive", "kind": "quickfix", "edit": {"changes": {"$URI": [
+        {"range": {"start": {"line": 1, "character": 0}, "end": {"line": 2, "character": 0}}, "newText": ""}]}}});
+    let (rec, mut a) =
+        imports_app("imports", json!([unused(1, "stdlib.h"), unused(2, "string.h")]), json!([one, remove_all]));
+    key(&mut a, KeyCode::Char('o'), M::CONTROL | M::ALT);
+    assert!(pump(&mut a, |a| !text(a).contains("stdlib")), "{} {}", text(&a), status(&a));
+    assert_eq!(text(&a), "#include <stdio.h>\nint main(void) { puts(\"x\"); }\n");
+    assert!(recorded(&rec).contains("textDocument/codeAction"));
+    key(&mut a, KeyCode::Char('z'), M::CONTROL);
+    assert_eq!(text(&a), INCLUDES_C, "one undo step");
+}
+
+#[test]
+fn optimize_imports_without_unused_includes_says_so() {
+    let other = json!({"range": range(3, 0, 3), "severity": 2, "code": "-Wunused", "message": "unused"});
+    let (rec, mut a) = imports_app("imports-none", json!([other]), json!([]));
+    key(&mut a, KeyCode::Char('o'), M::CONTROL | M::ALT);
+    assert!(status(&a).contains("Keine unbenutzten Includes"), "{}", status(&a));
+    assert!(!recorded(&rec).contains("textDocument/codeAction"));
+}
+
+#[test]
+fn real_clangd_removes_unused_includes() {
+    if !clangd_available() {
+        eprintln!("clangd fehlt – Test übersprungen");
+        return;
+    }
+    let mut a = real_app("real-imports", INCLUDES_C);
+    let ready = |a: &App| a.docs[0].diags.iter().filter(|d| d.message.contains("not used directly")).count() == 2;
+    assert!(pump_long(&mut a, ready), "{:?}", a.docs[0].diags.iter().map(|d| &d.message).collect::<Vec<_>>());
+    key(&mut a, KeyCode::Char('o'), M::CONTROL | M::ALT);
+    assert!(pump(&mut a, |a| !text(a).contains("stdlib")), "{} {}", text(&a), status(&a));
+    assert_eq!(text(&a), "#include <stdio.h>\nint main(void) { puts(\"x\"); }\n");
+}
+
+// ---- Usage highlighting ----
+
+const HL_C: &str = "int main(void) {\n    int total = 1;\n    total = total + 2;\n    return total;\n}\n";
+
+fn hl_script() -> Value {
+    json!({"textDocument/documentHighlight": [
+        {"range": range(1, 8, 13), "kind": 1}, {"range": range(2, 4, 9), "kind": 3},
+        {"range": range(2, 12, 17), "kind": 2}, {"range": range(3, 11, 16), "kind": 2}]})
+}
+
+/// Highlighted places (from, to, written) and whether they are pinned.
+type Places = (Vec<(usize, usize, bool)>, bool);
+
+fn usages(a: &App) -> Option<Places> {
+    a.docs[0].usages.as_ref().map(|u| (u.ranges.clone(), u.pinned))
+}
+
+/// Background of the text cell at `line`, `col` (tab bar above, 3 columns of gutter).
+fn bg_at(a: &mut App, line: u16, col: u16) -> ratatui::style::Color {
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 12)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    term.backend().buffer()[(3 + col, 1 + line)].bg
+}
+
+#[test]
+fn usages_light_up_after_a_pause_and_go_when_the_caret_leaves() {
+    let (_, _, mut a) = lsp_app("usages", HL_C, hl_script());
+    caret(&mut a, 3, 12);
+    assert!(pump(&mut a, |a| usages(a).is_some()));
+    let at = |l: usize, c: usize| HL_C.lines().take(l).map(|x| x.len() + 1).sum::<usize>() + c;
+    let (ranges, pinned) = usages(&a).unwrap();
+    assert!(!pinned);
+    assert_eq!(ranges[1], (at(2, 4), at(2, 9), true), "a write");
+    assert_eq!(ranges[3], (at(3, 11), at(3, 16), false));
+    let theme = myde_tui::theme::Theme::darcula();
+    assert_eq!(bg_at(&mut a, 3, 11), theme.usage_read);
+    assert_eq!(bg_at(&mut a, 2, 4), theme.usage_write);
+    caret(&mut a, 0, 0);
+    a.after_event();
+    assert!(usages(&a).is_none(), "the caret left the name");
+    caret(&mut a, 3, 12);
+    assert!(pump(&mut a, |a| usages(a).is_some()));
+    key(&mut a, KeyCode::Char('x'), M::NONE);
+    assert!(usages(&a).is_none(), "typing ends them");
+}
+
+#[test]
+fn ctrl_shift_f7_keeps_the_highlights_until_esc() {
+    let (_, _, mut a) = lsp_app("usages-pin", HL_C, hl_script());
+    caret(&mut a, 3, 12);
+    key(&mut a, KeyCode::F(7), M::CONTROL | M::SHIFT);
+    assert!(pump(&mut a, |a| usages(a).is_some_and(|u| u.1)));
+    caret(&mut a, 0, 0);
+    a.after_event();
+    typ(&mut a, "x");
+    let (ranges, _) = usages(&a).expect("pinned highlights stay");
+    assert_eq!(ranges[0].0, HL_C.find("total").unwrap() + 1, "they move with the text");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(usages(&a).is_none());
+    caret(&mut a, 3, 12);
+    key(&mut a, KeyCode::F(7), M::CONTROL | M::SHIFT);
+    assert!(pump(&mut a, |a| usages(a).is_some_and(|u| u.1)));
+    key(&mut a, KeyCode::F(7), M::CONTROL | M::SHIFT);
+    assert!(usages(&a).is_none(), "pressed again: off");
+}
+
+#[test]
+fn usage_highlighting_can_be_switched_off() {
+    let (_, rec, mut a) = lsp_app_cfg("usages-off", HL_C, hl_script(), "[editor]\nhighlight_usages = false\n");
+    caret(&mut a, 3, 12);
+    for _ in 0..50 {
+        a.poll_lsp();
+        a.tick(std::time::Instant::now());
+        a.after_event();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!recorded(&rec).contains("documentHighlight"));
+    key(&mut a, KeyCode::F(7), M::CONTROL | M::SHIFT);
+    assert!(pump(&mut a, |a| usages(a).is_some()), "Ctrl+Shift+F7 still works");
+}
+
+// ---- Safe delete ----
+
+const TWICE_C: &str =
+    "#include \"b.h\"\n\n// Doubles.\nint twice(int n) {\n    return 2 * n;\n}\n\nint main(void) {\n    return 0;\n}\n";
+
+fn loc(file: &str, d: &Path, line: u32, a: u32, b: u32) -> Value {
+    json!({"uri": path_to_uri(&d.join(file)), "range": range(line, a, b)})
+}
+
+/// App on a.c (`TWICE_C`) and b.h with answers for references (uses, then all) and declaration.
+fn delete_app(name: &str, uses: Value, all: impl Fn(&Path) -> Value, decl: impl Fn(&Path) -> Value) -> (PathBuf, App) {
+    let d = tmp(name);
+    fs::write(d.join("b.h"), "int twice(int n);\n").unwrap();
+    let script = json!({"textDocument/references": {"__seq": [uses, all(&d)]}, "textDocument/declaration": decl(&d)});
+    fs::write(d.join("a.c"), TWICE_C).unwrap();
+    fake_lsp(&d, &script);
+    let mut a = App::new(Options {
+        files: vec![d.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    assert!(pump(&mut a, |a| a.lsp.is_ready()));
+    caret(&mut a, 3, 5);
+    (d, a)
+}
+
+fn doc_text(a: &App, d: &Path, file: &str) -> Option<String> {
+    a.docs.iter().find(|x| x.doc.path == d.join(file)).map(|x| x.doc.rope().to_string())
+}
+
+#[test]
+fn safe_delete_removes_definition_comment_and_prototype() {
+    let (d, mut a) =
+        delete_app("sdel", json!([]), |d| json!([loc("a.c", d, 3, 4, 9)]), |d| json!([loc("b.h", d, 0, 4, 9)]));
+    key(&mut a, KeyCode::Delete, M::ALT);
+    assert!(pump(&mut a, |a| !text(a).contains("twice")), "{} {}", text(&a), status(&a));
+    assert_eq!(doc_text(&a, &d, "a.c").unwrap(), "#include \"b.h\"\n\nint main(void) {\n    return 0;\n}\n");
+    assert_eq!(doc_text(&a, &d, "b.h").unwrap(), "");
+    assert_eq!(a.docs[a.active].doc.path, d.join("a.c"), "the tab stays");
+    assert!(status(&a).contains("twice"), "{}", status(&a));
+}
+
+#[test]
+fn safe_delete_lists_usages_and_deletes_on_the_second_press() {
+    let (d, mut a) = delete_app(
+        "sdel-uses",
+        Value::Null,
+        |d| json!([loc("a.c", d, 3, 4, 9), loc("a.c", d, 8, 11, 16)]),
+        |d| json!([loc("b.h", d, 0, 4, 9)]),
+    );
+    // The use: a call in main (the script's first answer is the list of uses).
+    let with_call = TWICE_C.replace("return 0;", "return twice(1);");
+    let uses = json!([loc("a.c", &d, 8, 11, 16)]);
+    let all = json!([loc("a.c", &d, 3, 4, 9), loc("a.c", &d, 8, 11, 16)]);
+    let script = json!({"textDocument/references": {"__seq": [uses, all]},
+                        "textDocument/declaration": [loc("b.h", &d, 0, 4, 9)]});
+    drop(a);
+    fs::write(d.join("a.c"), &with_call).unwrap();
+    fake_lsp(&d, &script);
+    a = App::new(Options {
+        files: vec![d.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    assert!(pump(&mut a, |a| a.lsp.is_ready()));
+    caret(&mut a, 3, 5);
+    key(&mut a, KeyCode::Delete, M::ALT);
+    assert!(pump(&mut a, |a| matches!(a.overlay, Overlay::Pick(_))), "{}", status(&a));
+    assert!(status(&a).contains("noch 1× verwendet"), "{}", status(&a));
+    assert_eq!(pick(&a).1.len(), 1);
+    assert_eq!(text(&a), with_call, "nothing deleted yet");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    key(&mut a, KeyCode::Delete, M::ALT);
+    assert!(pump(&mut a, |a| !text(a).contains("int twice")), "{} {}", text(&a), status(&a));
+    assert!(text(&a).contains("return twice(1);"), "the use stays: the user chose so");
+}
+
+#[test]
+fn safe_delete_refuses_parameters() {
+    let (_, mut a) = delete_app(
+        "sdel-param",
+        json!([]),
+        |d| json!([loc("a.c", d, 3, 14, 15)]),
+        |d| json!([loc("a.c", d, 3, 14, 15)]),
+    );
+    caret(&mut a, 3, 14);
+    key(&mut a, KeyCode::Delete, M::ALT);
+    assert!(pump(&mut a, |a| status(a).contains("Parameter")), "{}", status(&a));
+    assert_eq!(text(&a), TWICE_C);
+}
+
+#[test]
+fn safe_delete_finds_uses_in_closed_files_clangd_does_not_know() {
+    let (d, mut a) =
+        delete_app("sdel-closed", json!([]), |d| json!([loc("a.c", d, 3, 4, 9)]), |d| json!([loc("b.h", d, 0, 4, 9)]));
+    fs::write(d.join("c.c"), "#include \"b.h\"\n// twice\nint x(void) { return twice(2); }\n").unwrap();
+    key(&mut a, KeyCode::Delete, M::ALT);
+    assert!(pump(&mut a, |a| matches!(a.overlay, Overlay::Pick(_))), "{}", status(&a));
+    let rows = pick(&a).1;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(rows[0].contains("c.c:3"), "{rows:?}");
+    assert_eq!(text(&a), TWICE_C);
+}
+
+#[test]
+fn real_clangd_safe_deletes_an_unused_function_with_its_prototype() {
+    if !clangd_available() {
+        eprintln!("clangd fehlt – Test übersprungen");
+        return;
+    }
+    let src = "static int unused(void);\n\nstatic int unused(void) {\n    return 1;\n}\n\nint main(void) {\n    return 0;\n}\n";
+    let mut a = real_app("real-sdel", src);
+    let mut ok = false;
+    for _ in 0..6 {
+        caret(&mut a, 2, 12);
+        key(&mut a, KeyCode::Delete, M::ALT);
+        if pump(&mut a, |a| !text(a).contains("unused")) {
+            ok = true;
+            break;
+        }
+    }
+    assert!(ok, "{} {}", text(&a), status(&a));
+    assert_eq!(text(&a), "int main(void) {\n    return 0;\n}\n");
+}
+
+// ---- Refactor menu ----
+
+#[test]
+fn refactor_menu_lists_what_fits_and_runs_the_choice() {
+    let (_, rec, mut a) = lsp_app("menu", EXPR_C, json!({}));
+    caret(&mut a, 1, 12);
+    key(&mut a, KeyCode::Char('t'), M::CONTROL | M::ALT | M::SHIFT);
+    let (title, rows, _) = pick(&a);
+    assert_eq!(title, "Refactoring");
+    assert!(rows[0].starts_with("Umbenennen") && rows[0].ends_with("Shift+F6"), "{rows:?}");
+    assert!(rows.iter().any(|r| r.starts_with("Sicher löschen")), "{rows:?}");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    select(&mut a, 1, 11, 16);
+    key(&mut a, KeyCode::Char('t'), M::CONTROL | M::ALT | M::SHIFT);
+    let rows = pick(&a).1;
+    assert!(rows[0].starts_with("Variable extrahieren"), "with a selection its refactorings first: {rows:?}");
+    let i = rows.iter().position(|r| r.starts_with("Typ anzeigen")).unwrap();
+    for _ in 0..i {
+        key(&mut a, KeyCode::Down, M::NONE);
+    }
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(pump(&mut a, |_| recorded(&rec).contains("textDocument/hover")));
+}
+
+// ---- Review findings ----
+
+#[test]
+fn restyle_leaves_untouched_lines_and_carets_alone() {
+    if std::process::Command::new("clang-format").arg("--version").output().is_err() {
+        eprintln!("clang-format fehlt – Test übersprungen");
+        return;
+    }
+    let src = "int a;\nint b;\nint   keep  =  1;\nint c;\nint d;\n";
+    let fix = json!({"title": "Fix", "kind": "quickfix", "edit": {"changes": {"$URI": [
+        {"range": range(0, 0, 6), "newText": "int   a2;"},
+        {"range": range(4, 0, 6), "newText": "int   d2;"}]}}});
+    let (_, _, mut a) = lsp_app("restyle", src, json!({"textDocument/codeAction": [fix]}));
+    caret(&mut a, 2, 6);
+    key(&mut a, KeyCode::Enter, M::ALT);
+    assert!(pump(&mut a, |a| matches!(a.overlay, Overlay::Pick(_))));
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), "int a2;\nint b;\nint   keep  =  1;\nint c;\nint d2;\n");
+    let d = &a.docs[0].doc;
+    assert_eq!(d.sels().primary().head, d.rope().line_to_char(2) + 6, "the caret stays");
+}
+
+#[test]
+fn safe_delete_refuses_when_the_name_is_not_where_clangd_says() {
+    let (d, mut a) =
+        delete_app("sdel-stale", json!([]), |d| json!([loc("a.c", d, 3, 4, 9)]), |d| json!([loc("b.h", d, 0, 4, 9)]));
+    fs::write(d.join("b.h"), "void other(void);\nint twice(int n);\n").unwrap();
+    key(&mut a, KeyCode::Delete, M::ALT);
+    assert!(pump(&mut a, |a| status(a).contains("geändert")), "{}", status(&a));
+    assert_eq!(text(&a), TWICE_C);
+    assert_eq!(fs::read_to_string(d.join("b.h")).unwrap(), "void other(void);\nint twice(int n);\n");
+}
+
+#[test]
+fn safe_delete_ignores_recursive_calls() {
+    let rec_c = TWICE_C.replace("return 2 * n;", "return n ? twice(n - 1) : 0;");
+    let (d, mut a) =
+        delete_app("sdel-rec", json!([]), |d| json!([loc("a.c", d, 3, 4, 9)]), |d| json!([loc("b.h", d, 0, 4, 9)]));
+    drop(a);
+    fs::write(d.join("a.c"), &rec_c).unwrap();
+    let script = json!({"textDocument/references": {"__seq": [[loc("a.c", &d, 4, 15, 20)], [loc("a.c", &d, 3, 4, 9), loc("a.c", &d, 4, 15, 20)]]},
+                        "textDocument/declaration": [loc("b.h", &d, 0, 4, 9)]});
+    fake_lsp(&d, &script);
+    a = App::new(Options {
+        files: vec![d.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    assert!(pump(&mut a, |a| a.lsp.is_ready()));
+    caret(&mut a, 3, 5);
+    key(&mut a, KeyCode::Delete, M::ALT);
+    assert!(pump(&mut a, |a| !text(a).contains("twice")), "{} {}", text(&a), status(&a));
+}
+
+#[test]
+fn safe_delete_second_press_counts_only_without_moving_away() {
+    let (d, mut a) =
+        delete_app("sdel-arm", json!([]), |d| json!([loc("a.c", d, 3, 4, 9)]), |d| json!([loc("b.h", d, 0, 4, 9)]));
+    fs::write(d.join("c.c"), "int x(void) { return twice(2); }\n").unwrap();
+    key(&mut a, KeyCode::Delete, M::ALT);
+    assert!(pump(&mut a, |a| matches!(a.overlay, Overlay::Pick(_))));
+    key(&mut a, KeyCode::Esc, M::NONE);
+    caret(&mut a, 0, 0);
+    a.after_event();
+    caret(&mut a, 3, 5);
+    a.after_event();
+    key(&mut a, KeyCode::Delete, M::ALT);
+    assert!(pump(&mut a, |a| matches!(a.overlay, Overlay::Pick(_))), "asks again: {}", status(&a));
+    assert_eq!(text(&a), TWICE_C);
+}
+
+#[test]
+fn call_hierarchy_answers_land_under_the_entry_that_asked() {
+    let (_, _, mut a) = lsp_app("calls-twice", CALLS_C, calls_script(json!([])));
+    caret(&mut a, 0, 5);
+    key(&mut a, KeyCode::Char('h'), M::CONTROL | M::ALT);
+    assert!(pump(&mut a, |a| pick(a).1.len() == 2));
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Right, M::NONE);
+    key(&mut a, KeyCode::Right, M::NONE);
+    settle(&mut a);
+    assert_eq!(pick(&a).1.len(), 3, "{:?}", pick(&a));
+    // Collapsing the root while a child is loading: the answer has no place any more.
+    key(&mut a, KeyCode::Esc, M::NONE);
+    key(&mut a, KeyCode::Char('h'), M::CONTROL | M::ALT);
+    assert!(pump(&mut a, |a| pick(a).1.len() == 2));
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Right, M::NONE);
+    key(&mut a, KeyCode::Up, M::NONE);
+    key(&mut a, KeyCode::Left, M::NONE);
+    settle(&mut a);
+    assert_eq!(pick(&a).1, ["sum  a.c:1"], "{:?}", pick(&a));
+}

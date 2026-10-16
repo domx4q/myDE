@@ -9,6 +9,8 @@ pub mod assist;
 pub mod assist;
 pub mod bookmarks;
 pub mod bottom;
+#[cfg(feature = "lsp")]
+pub mod calls;
 pub mod check;
 pub mod clipboard;
 pub mod completion;
@@ -64,6 +66,7 @@ pub mod refactor;
 #[cfg(not(feature = "lsp"))]
 #[path = "refactor_off.rs"]
 pub mod refactor;
+pub mod refmenu;
 pub mod render;
 #[cfg(feature = "run")]
 pub mod run;
@@ -71,6 +74,8 @@ pub mod run;
 #[path = "run_off.rs"]
 pub mod run;
 pub mod runtime;
+#[cfg(feature = "lsp")]
+pub mod safedelete;
 #[cfg(feature = "lsp")]
 pub mod semantic;
 #[cfg(not(feature = "lsp"))]
@@ -89,6 +94,8 @@ pub mod terminal;
 #[path = "terminal_off.rs"]
 pub mod terminal;
 pub mod tree;
+#[cfg(feature = "lsp")]
+pub mod usages;
 #[cfg(feature = "vim")]
 pub mod vim;
 #[cfg(not(feature = "vim"))]

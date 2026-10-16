@@ -68,6 +68,41 @@ pub enum Pending {
         from: (PathBuf, usize),
         version: u64,
     },
+    /// Fixes for the unused includes of `doc` (Optimize Imports), asked in document `version`.
+    Imports {
+        doc: PathBuf,
+        version: u64,
+        count: usize,
+    },
+    /// One of the three questions of a Safe Delete.
+    SafeDelete(Box<crate::safedelete::SafeDelete>),
+    /// `documentHighlight` at `head`; `pin`: Ctrl+Shift+F7.
+    Highlight {
+        doc: PathBuf,
+        version: u64,
+        head: usize,
+        pin: bool,
+    },
+    /// Hover for Expression Type at `from` in document `version`.
+    TypeInfo {
+        from: (PathBuf, usize),
+        version: u64,
+    },
+    /// `prepareCallHierarchy` at `from`.
+    PrepareCalls {
+        from: (PathBuf, usize),
+    },
+    /// Children of the call tree entry `item` (tree `generation`).
+    Calls {
+        incoming: bool,
+        item: myde_lsp::serde_json::Value,
+        generation: u64,
+    },
+    /// Code actions for Introduce Variable on the selection starting at `from`.
+    Extract {
+        from: (PathBuf, usize),
+        version: u64,
+    },
     Semantic {
         doc: PathBuf,
         version: u64,

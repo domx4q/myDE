@@ -97,14 +97,30 @@ pub fn run(
     text: &str,
     range: Option<(usize, usize)>,
 ) -> Result<Vec<Repl>, String> {
+    let limit =
+        range.map_or_else(Vec::new, |(from, to)| vec![format!("--offset={from}"), format!("--length={}", to - from)]);
+    run_with(cmd, style, file, text, &limit)
+}
+
+/// Like `run`, limited to the line ranges `lines` (1-based, inclusive).
+pub fn run_lines(
+    cmd: &[String],
+    style: &str,
+    file: &Path,
+    text: &str,
+    lines: &[(usize, usize)],
+) -> Result<Vec<Repl>, String> {
+    let limit: Vec<String> = lines.iter().map(|(a, b)| format!("--lines={a}:{b}")).collect();
+    run_with(cmd, style, file, text, &limit)
+}
+
+fn run_with(cmd: &[String], style: &str, file: &Path, text: &str, limit: &[String]) -> Result<Vec<Repl>, String> {
     let Some((exe, extra)) = cmd.split_first() else {
         return Err("Formatieren ist abgeschaltet ([format] command)".into());
     };
     let mut c = Command::new(exe);
     c.args(extra).arg(style).arg(format!("--assume-filename={}", file.display())).arg("--output-replacements-xml");
-    if let Some((from, to)) = range {
-        c.arg(format!("--offset={from}")).arg(format!("--length={}", to - from));
-    }
+    c.args(limit);
     // Own process group: a wrapper script's helpers die with it and release the pipes.
     c.process_group(0);
     let mut child = match c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
@@ -141,7 +157,7 @@ pub fn run(
 }
 
 /// clang-format's byte replacements as char changes; `None` when one does not fit the text.
-fn replacement_changes(rope: &myde_core::Rope, repls: Vec<crate::format::Repl>) -> Option<Vec<Change>> {
+pub(crate) fn replacement_changes(rope: &myde_core::Rope, repls: Vec<crate::format::Repl>) -> Option<Vec<Change>> {
     let mut changes = Vec::new();
     for r in repls {
         let end = r.offset.checked_add(r.len).filter(|&e| e <= rope.len_bytes())?;
