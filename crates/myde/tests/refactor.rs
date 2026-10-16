@@ -288,6 +288,11 @@ fn call_hierarchy_switches_to_callees() {
     key(&mut a, KeyCode::Char('h'), M::CONTROL | M::ALT);
     assert!(pump(&mut a, |a| pick(a).0 == "Von sum aufgerufen" && pick(a).1.len() == 2), "{:?}", pick(&a));
     assert_eq!(pick(&a).1, ["sum  a.c:1", "  sum  a.c:1 ↻"]);
+    // Without kitty Ctrl+Alt+H arrives as Alt+Backspace.
+    key(&mut a, KeyCode::Backspace, M::ALT);
+    assert!(pump(&mut a, |a| pick(a).0 == "Aufrufer von sum" && pick(a).1.len() == 2), "{:?}", pick(&a));
+    key(&mut a, KeyCode::Backspace, M::ALT);
+    assert!(pump(&mut a, |a| pick(a).0 == "Von sum aufgerufen" && pick(a).1.len() == 2), "{:?}", pick(&a));
     key(&mut a, KeyCode::Down, M::NONE);
     key(&mut a, KeyCode::Enter, M::NONE);
     let d = &a.docs[a.active].doc;
@@ -725,4 +730,27 @@ fn safe_delete_second_press_counts_only_without_moving_away() {
     key(&mut a, KeyCode::Delete, M::ALT);
     assert!(pump(&mut a, |a| matches!(a.overlay, Overlay::Pick(_))), "asks again: {}", status(&a));
     assert_eq!(text(&a), TWICE_C);
+}
+
+#[test]
+fn call_hierarchy_answers_land_under_the_entry_that_asked() {
+    let (_, _, mut a) = lsp_app("calls-twice", CALLS_C, calls_script(json!([])));
+    caret(&mut a, 0, 5);
+    key(&mut a, KeyCode::Char('h'), M::CONTROL | M::ALT);
+    assert!(pump(&mut a, |a| pick(a).1.len() == 2));
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Right, M::NONE);
+    key(&mut a, KeyCode::Right, M::NONE);
+    settle(&mut a);
+    assert_eq!(pick(&a).1.len(), 3, "{:?}", pick(&a));
+    // Collapsing the root while a child is loading: the answer has no place any more.
+    key(&mut a, KeyCode::Esc, M::NONE);
+    key(&mut a, KeyCode::Char('h'), M::CONTROL | M::ALT);
+    assert!(pump(&mut a, |a| pick(a).1.len() == 2));
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Right, M::NONE);
+    key(&mut a, KeyCode::Up, M::NONE);
+    key(&mut a, KeyCode::Left, M::NONE);
+    settle(&mut a);
+    assert_eq!(pick(&a).1, ["sum  a.c:1"], "{:?}", pick(&a));
 }
