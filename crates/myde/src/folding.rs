@@ -127,12 +127,21 @@ impl App {
         let regions = self.regions();
         let Some(dv) = self.docs.get_mut(self.active) else { return false };
         let within = |f: &Fold| root.is_none_or(|r| *f == r || inside(f, &r));
-        let depth = |f: &Fold| regions.iter().filter(|o| inside(f, o) && within(o)).count();
         dv.folds.retain(|f| !within(f) || (f.kind == FoldKind::Selection && root.is_none() && level == 0));
         if root.is_none() && level == usize::MAX {
             dv.folds.clear();
         }
-        dv.folds.extend(regions.iter().copied().filter(|f| within(f) && depth(f) >= level));
+        // Nesting depth from a stack over the regions sorted by start (linear, not quadratic).
+        let mut open: Vec<Fold> = Vec::new();
+        for f in regions.iter().copied().filter(within) {
+            while open.last().is_some_and(|o| !inside(&f, o)) {
+                open.pop();
+            }
+            if open.len() >= level {
+                dv.folds.push(f);
+            }
+            open.push(f);
+        }
         self.folds_changed(self.active);
         true
     }
@@ -215,9 +224,13 @@ impl App {
         }
         let lines_of_carets: Vec<usize> =
             dv.doc.sels().ranges().iter().flat_map(|s| [s.anchor, s.head]).map(|p| rope.char_to_line(p)).collect();
-        dv.folds.retain(|f| {
-            folds::hidden_range(&rope, f).is_none_or(|(a, b)| !lines_of_carets.iter().any(|&l| a <= l && l <= b))
-        });
+        // Most events leave every caret visible: only then look at each fold.
+        let hidden = |l: usize| dv.view.hidden.iter().any(|h| h.0 <= l && l <= h.1);
+        if !log.is_empty() || lines_of_carets.iter().any(|&l| hidden(l)) {
+            dv.folds.retain(|f| {
+                folds::hidden_range(&rope, f).is_none_or(|(a, b)| !lines_of_carets.iter().any(|&l| a <= l && l <= b))
+            });
+        }
         if !log.is_empty() || dv.folds.len() != before {
             dv.view.hidden = folds::hidden_lines(&rope, &dv.folds);
         }
@@ -226,10 +239,13 @@ impl App {
     /// Header lines with their placeholder, for drawing.
     pub(crate) fn fold_marks(dv: &DocView) -> Vec<(usize, String)> {
         let rope = dv.doc.rope();
+        // Headers inside another fold are not drawn: no placeholder for them.
         let mut out: Vec<(usize, String)> = dv
             .folds
             .iter()
-            .filter_map(|f| folds::hidden_range(rope, f).map(|(a, _)| (a - 1, folds::placeholder(rope, f))))
+            .filter_map(|f| folds::hidden_range(rope, f).map(|(a, _)| (a - 1, f)))
+            .filter(|(h, _)| dv.view.visible_line(*h) == *h)
+            .map(|(h, f)| (h, folds::placeholder(rope, f)))
             .collect();
         out.sort_by_key(|m| m.0);
         out.dedup_by_key(|m| m.0);
@@ -252,14 +268,18 @@ impl App {
         let end = myde_core::text::visual_col(rope, myde_core::text::line_end(rope, line), tab);
         let col = if dv.view.wrap { dv.view.x_of(rope, myde_core::text::line_end(rope, line), tab) } else { end };
         let shown = if dv.view.wrap { x } else { x + dv.view.left };
-        if shown <= col {
+        // The placeholder starts one column after the text.
+        let Some(len) = dv.folds.iter().find_map(|f| {
+            folds::hidden_range(rope, f)
+                .filter(|h| h.0 - 1 == line)
+                .map(|_| folds::placeholder(rope, f).chars().count())
+        }) else {
+            return false;
+        };
+        if shown <= col || shown > col + len {
             return false;
         }
-        let before = dv.folds.len();
         dv.folds.retain(|f| folds::hidden_range(rope, f).is_none_or(|(a, _)| a - 1 != line));
-        if dv.folds.len() == before {
-            return false;
-        }
         self.folds_changed(self.active);
         true
     }

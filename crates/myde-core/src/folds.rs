@@ -30,11 +30,11 @@ fn line_of(rope: &Rope, pos: usize) -> usize {
     rope.char_to_line(pos.min(rope.len_chars()))
 }
 
-/// The line holding `close` shows nothing but the closing bracket (`}`, `};`, `},`).
-fn closing_line_is_bare(rope: &Rope, line: usize) -> bool {
-    let t = line_string(rope, line);
-    let t = t.trim();
-    t.starts_with('}') && t[1..].chars().all(|c| matches!(c, ';' | ',' | ')'))
+/// Line `line` shows nothing but `end` and then `;`, `,` or `)` (`}`, `};`, `*/`). No allocation:
+/// this runs for every fold on every edit.
+fn line_is_bare(rope: &Rope, line: usize, end: &str) -> bool {
+    let mut cs = rope.line(line).chars().filter(|c| !c.is_whitespace()).peekable();
+    end.chars().all(|e| cs.next() == Some(e)) && cs.all(|c| matches!(c, ';' | ',' | ')'))
 }
 
 /// First and last hidden line of `f`; `None` when it would hide nothing.
@@ -46,8 +46,11 @@ pub fn hidden_range(rope: &Rope, f: &Fold) -> Option<(usize, usize)> {
         return None;
     }
     let last = match f.kind {
-        FoldKind::Block if closing_line_is_bare(rope, close) => close,
-        FoldKind::Block => close.checked_sub(1)?,
+        FoldKind::Block if line_is_bare(rope, close, "}") => close,
+        FoldKind::Comment if rope.line(close).chars().skip_while(|c| *c != '*').collect::<String>().trim() == "*/" => {
+            close
+        }
+        FoldKind::Block | FoldKind::Comment => close.checked_sub(1)?,
         FoldKind::Selection if f.close == line_start(rope, close) => close.checked_sub(1)?,
         _ => close,
     };
@@ -64,7 +67,10 @@ pub fn placeholder(rope: &Rope, f: &Fold) -> String {
                 _ => "…".into(),
             }
         }
-        FoldKind::Comment => "…*/".into(),
+        FoldKind::Comment => match hidden_range(rope, f) {
+            Some((_, last)) if last == line_of(rope, f.close) => "…*/".into(),
+            _ => "…".into(),
+        },
         _ => "…".into(),
     }
 }
@@ -84,7 +90,9 @@ pub fn valid(rope: &Rope, f: &Fold) -> bool {
 pub fn map(folds: &mut [Fold], log: &[Vec<Change>]) {
     for f in folds {
         f.open = crate::map_through(log, f.open, Assoc::After);
-        f.close = crate::map_through(log, f.close, Assoc::After);
+        // A selection fold ends before the next line: text typed there stays outside.
+        let end = if f.kind == FoldKind::Selection { Assoc::Before } else { Assoc::After };
+        f.close = crate::map_through(log, f.close, end);
     }
 }
 
@@ -148,7 +156,7 @@ pub fn hidden_lines(rope: &Rope, folds: &[Fold]) -> Vec<(usize, usize)> {
     let mut out: Vec<(usize, usize)> = Vec::new();
     for (a, b) in r {
         match out.last_mut() {
-            Some(l) if a <= l.1 + 1 && a > l.0 => l.1 = l.1.max(b),
+            Some(l) if a <= l.1 + 1 => l.1 = l.1.max(b),
             _ => out.push((a, b)),
         }
     }
@@ -224,6 +232,31 @@ mod tests {
     fn nested_hidden_lines_merge() {
         let (r, f) = regions_of("int f() {\n    if (x) {\n        y();\n    }\n}\nint g() {\n    z();\n}\n");
         assert_eq!(hidden_lines(&r, &f), vec![(1, 4), (6, 7)]);
+    }
+
+    #[test]
+    fn folds_with_the_same_header_merge() {
+        let r = Rope::from_str("a {\n b\n c\n d\n e\n}\nz\n");
+        let sel = Fold { open: 0, close: r.line_to_char(3), kind: FoldKind::Selection };
+        let block = Fold { open: 2, close: r.line_to_char(5), kind: FoldKind::Block };
+        assert_eq!(hidden_lines(&r, &[sel, block]), vec![(1, 5)]);
+    }
+
+    #[test]
+    fn a_new_line_after_a_selection_fold_stays_visible() {
+        let mut r = Rope::from_str("a\nb\nc\nd\n");
+        let mut f = [Fold { open: r.line_to_char(1), close: r.line_to_char(3), kind: FoldKind::Selection }];
+        let at = r.line_to_char(3);
+        let tx = crate::Transaction::new(&r, vec![Change { from: at, to: at, text: "\n".into() }]);
+        tx.apply(&mut r);
+        map(&mut f, &[tx.changes().to_vec()]);
+        assert_eq!(hidden_range(&r, &f[0]), Some((2, 2)));
+    }
+
+    #[test]
+    fn code_after_a_comment_end_stays_visible() {
+        let (r, f) = regions_of("/* a\n b\n c */ int x;\nint y;\n");
+        assert_eq!(ranges(&r, &f), vec![(1, 1, "…".into())]);
     }
 
     #[test]

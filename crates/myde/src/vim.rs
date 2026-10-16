@@ -528,7 +528,15 @@ impl App {
         let tab = self.settings.tab_width;
         match m {
             Motion::Up | Motion::Down => {
-                let target = if m == Motion::Up { line.saturating_sub(n) } else { (line + n).min(last) };
+                // Closed folds count as one line (as in Vim).
+                let view = self.docs.get(i).map(|d| d.view.clone()).unwrap_or_default();
+                let mut target = line;
+                for _ in 0..n.min(rope.len_lines()) {
+                    match view.step_line(target, m == Motion::Down, last) {
+                        Some(t) => target = t,
+                        None => break,
+                    }
+                }
                 if target == line {
                     return None;
                 }
