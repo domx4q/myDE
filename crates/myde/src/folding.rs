@@ -41,6 +41,18 @@ pub fn dispatch(app: &mut App, id: &str) -> Option<bool> {
     Some(done)
 }
 
+/// The placeholder after header `line` of a fold (`folds` sorted by start).
+pub(crate) fn placeholder_at(rope: &myde_core::Rope, folds: &[Fold], line: usize) -> Option<String> {
+    let from = rope.line_to_char(line);
+    let to = if line + 1 < rope.len_lines() { rope.line_to_char(line + 1) } else { rope.len_chars() + 1 };
+    let i = folds.partition_point(|f| f.open < from);
+    folds[i..]
+        .iter()
+        .take_while(|f| f.open < to)
+        .find(|f| folds::hidden_range(rope, f).is_some_and(|h| h.0 == line + 1))
+        .map(|f| folds::placeholder(rope, f))
+}
+
 /// Lines `open..=close` of a region.
 fn lines(dv: &DocView, f: &Fold) -> (usize, usize) {
     let r = dv.doc.rope();
@@ -234,22 +246,6 @@ impl App {
         if !log.is_empty() || dv.folds.len() != before {
             dv.view.hidden = folds::hidden_lines(&rope, &dv.folds);
         }
-    }
-
-    /// Header lines with their placeholder, for drawing.
-    pub(crate) fn fold_marks(dv: &DocView) -> Vec<(usize, String)> {
-        let rope = dv.doc.rope();
-        // Headers inside another fold are not drawn: no placeholder for them.
-        let mut out: Vec<(usize, String)> = dv
-            .folds
-            .iter()
-            .filter_map(|f| folds::hidden_range(rope, f).map(|(a, _)| (a - 1, f)))
-            .filter(|(h, _)| dv.view.visible_line(*h) == *h)
-            .map(|(h, f)| (h, folds::placeholder(rope, f)))
-            .collect();
-        out.sort_by_key(|m| m.0);
-        out.dedup_by_key(|m| m.0);
-        out
     }
 
     /// A click on screen row `y`, column `x` of the text: on a placeholder it opens that fold.
