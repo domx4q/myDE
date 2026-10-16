@@ -49,14 +49,15 @@ fn structure(rope: &Rope, lang: Lang) -> (Vec<(usize, char)>, Vec<LexState>) {
 
 /// The first code at or after `from` (no space, comment or preprocessor line); `limit` if none.
 fn first_code(rope: &Rope, lang: Lang, states: &[LexState], from: usize, limit: usize) -> usize {
-    for line in rope.char_to_line(from)..=rope.char_to_line(limit) {
+    let lines = rope.char_to_line(from)..=rope.char_to_line(limit);
+    for (line, &state) in states.iter().enumerate().take(*lines.end() + 1).skip(*lines.start()) {
         let text = line_string(rope, line);
         if text.trim_start().starts_with('#') {
             continue;
         }
         let ls = line_start(rope, line);
         let chars: Vec<char> = text.chars().collect();
-        let (spans, _) = lex_line(lang, &text, states[line]);
+        let (spans, _) = lex_line(lang, &text, state);
         let hit = spans
             .iter()
             .filter(|s| s.tok != Tok::Comment)
@@ -191,8 +192,7 @@ fn widen(rope: &Rope, from: usize, to: usize, top_level: bool) -> Extent {
     let from = if rope.slice(ls..from).chars().all(char::is_whitespace) { ls } else { from };
     let mut top = rope.char_to_line(from);
     if from == line_start(rope, top) {
-        loop {
-            let Some(above) = top.checked_sub(1) else { break };
+        while let Some(above) = top.checked_sub(1) {
             let t = line_string(rope, above);
             let t = t.trim();
             if t.starts_with("//") {
