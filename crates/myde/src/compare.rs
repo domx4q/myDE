@@ -84,7 +84,14 @@ impl App {
         let max = d.diff.len().saturating_sub(1);
         let shift = k.modifiers.contains(KeyModifiers::SHIFT);
         let alt_shift = shift && k.modifiers.contains(KeyModifiers::ALT);
+        // Side by side, a row can hold two diff lines: steps go row by row.
+        let side = myde_tui::vcs::side_by_side(self.layout.screen);
+        let step = |top: usize, delta: isize| myde_tui::vcs::side_step(&d.diff, top, delta);
         match k.code {
+            KeyCode::Up if side => d.top = step(d.top, -1),
+            KeyCode::Down if side => d.top = step(d.top, 1),
+            KeyCode::PageUp if side => d.top = step(d.top, -(rows as isize)),
+            KeyCode::PageDown if side => d.top = step(d.top, rows as isize),
             KeyCode::Up => d.top = d.top.saturating_sub(1),
             KeyCode::Down => d.top = (d.top + 1).min(max),
             KeyCode::PageUp => d.top = d.top.saturating_sub(rows),
