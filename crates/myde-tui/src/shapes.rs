@@ -66,7 +66,8 @@ mod tests {
         let field = TextField::default();
         let rows = [('F', "main.c", "proj"), ('F', "util.c", "proj")];
         let tabs = [("Alles", false), ("Dateien", true)];
-        let v = GotoView { tabs: &tabs, field: &field, rows: &rows, selected: 1, footer: "Enter öffnen" };
+        let v =
+            GotoView { title: "Suchen", tabs: &tabs, field: &field, rows: &rows, selected: 1, footer: "Enter öffnen" };
         render_goto(buf, area, &v, &Theme::darcula());
     }
 

@@ -76,6 +76,8 @@ pub enum Overlay {
     /// A diff in full screen.
     #[cfg(feature = "git")]
     Diff(crate::git::DiffState),
+    /// Settings dialog (Ctrl+Alt+S).
+    Settings(Box<crate::settings::SettingsState>),
     /// Form of a run configuration (Alt+Shift+F10, F4).
     #[cfg(feature = "run")]
     RunConfig(Box<crate::runconfig::Form>),
