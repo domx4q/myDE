@@ -32,7 +32,8 @@ fn template(ext: &str) -> (&'static str, usize) {
 
 impl App {
     pub(crate) fn scratch_dir(&self) -> PathBuf {
-        self.config_dir.join("scratches")
+        // Cleaned like the paths of open documents, so that `is_scratch` matches them.
+        myde_core::paths::clean(&self.config_dir.join("scratches"))
     }
 
     #[cfg(feature = "run")]

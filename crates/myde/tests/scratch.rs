@@ -123,3 +123,29 @@ fn the_list_opens_and_deletes_scratches() {
     assert!(!d.join("config/scratches/scratch_1.txt").exists());
     assert!(d.join("config/scratches/scratch_1.c").exists());
 }
+
+#[test]
+fn a_scratch_is_recognised_with_an_uncleaned_config_path() {
+    if std::process::Command::new("gcc").arg("--version").output().is_err() {
+        return;
+    }
+    let d = tmp("unclean");
+    fs::write(d.join("projekt/main.c"), "int main(void) { return 0; }\n").unwrap();
+    fs::write(d.join("projekt/Makefile"), "all:\n\tfalse\n").unwrap();
+    let mut a = App::new(Options {
+        files: vec![d.join("projekt/main.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("projekt/../config"),
+        system_clipboard: false,
+    });
+    new_scratch(&mut a, "C");
+    key(&mut a, KeyCode::F(10), M::SHIFT);
+    let end = Instant::now() + Duration::from_secs(30);
+    while !a.run.console.text().contains("Prozess beendet") {
+        assert!(Instant::now() < end, "{}", a.run.console.text());
+        std::thread::sleep(Duration::from_millis(10));
+        a.tick(Instant::now());
+        a.after_event();
+    }
+    assert!(!a.run.console.text().contains("$ make"), "{}", a.run.console.text());
+}
