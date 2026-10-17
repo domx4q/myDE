@@ -17,6 +17,8 @@ pub struct GotoView<'a> {
     pub rows: &'a [(char, &'a str, &'a str)],
     pub selected: usize,
     pub footer: &'a str,
+    /// Lines shown below the rows (the selected place with its neighbours); empty: none.
+    pub preview: &'a [String],
 }
 
 /// Where things ended up: the text cursor and the rows (for mouse clicks; `first` is the row index
@@ -68,7 +70,8 @@ pub fn render_goto(buf: &mut Buffer, area: Rect, v: &GotoView, theme: &Theme) ->
     buf.set_stringn(inner.x + 3, y, &shown, fw as usize, style.add_modifier(Modifier::BOLD));
     let cursor = (inner.x + 3 + (at as u16).min(fw.saturating_sub(1)), y);
     y += 1;
-    let body = inner.bottom().saturating_sub(y + 1);
+    let extra = if v.preview.is_empty() { 0 } else { v.preview.len() as u16 + 1 };
+    let body = inner.bottom().saturating_sub(y + 1 + extra);
     let rows = Rect::new(inner.x, y, inner.width, body);
     let first = v.selected.saturating_sub((body as usize).saturating_sub(1));
     for (row, (i, (kind, name, detail))) in v.rows.iter().enumerate().skip(first).take(body as usize).enumerate() {
@@ -85,6 +88,14 @@ pub fn render_goto(buf: &mut Buffer, area: Rect, v: &GotoView, theme: &Theme) ->
         buf.set_stringn(inner.x + 3, ry, name, dx.saturating_sub(inner.x + 4) as usize, s);
         buf.set_stringn(dx, ry, detail, dw as usize, s.fg(theme.gutter_fg));
     }
+    if extra > 0 && body > 0 {
+        let py = y + body;
+        buf.set_stringn(inner.x, py, "─".repeat(inner.width as usize), inner.width as usize, dim);
+        for (k, l) in v.preview.iter().enumerate() {
+            let text = l.replace('\t', "    ");
+            buf.set_stringn(inner.x + 1, py + 1 + k as u16, text, inner.width.saturating_sub(2) as usize, style);
+        }
+    }
     buf.set_stringn(inner.x, inner.bottom() - 1, v.footer, inner.width as usize, dim);
     GotoHits { cursor, rows, first }
 }
@@ -100,7 +111,7 @@ mod tests {
         rows: &'a [(char, &'a str, &'a str)],
         selected: usize,
     ) -> GotoView<'a> {
-        GotoView { title: "Suchen", tabs, field, rows, selected, footer: " 2 Treffer" }
+        GotoView { title: "Suchen", tabs, field, rows, selected, footer: " 2 Treffer", preview: &[] }
     }
 
     #[test]
