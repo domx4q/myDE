@@ -524,7 +524,6 @@ impl App {
                     let at = myde_tui::vcs::render_commit(buf, area, &v, &self.theme);
                     cursor = (!c.list_focus).then_some(at);
                 }
-                #[cfg(feature = "git")]
                 Overlay::Diff(d) => {
                     let v = myde_tui::vcs::DiffView { title: &d.title, diff: &d.diff, top: d.top };
                     myde_tui::vcs::render_diff(buf, area, &v, &self.theme);
@@ -692,7 +691,7 @@ impl App {
                         .collect();
                     let footer = st.footer();
                     let view = GotoView {
-                        title: "Suchen",
+                        title: if st.compare.is_some() { "Vergleichen mit …" } else { "Suchen" },
                         tabs: &tabs,
                         field: &st.field,
                         rows: &rows,

@@ -74,8 +74,7 @@ pub enum Overlay {
     #[cfg(feature = "git")]
     Commit(Box<crate::git::CommitState>),
     /// A diff in full screen.
-    #[cfg(feature = "git")]
-    Diff(crate::git::DiffState),
+    Diff(DiffState),
     /// Settings dialog (Ctrl+Alt+S).
     Settings(Box<crate::settings::SettingsState>),
     /// Form of a run configuration (Alt+Shift+F10, F4).
@@ -179,6 +178,34 @@ pub enum ConfirmKind {
     /// Delete the run configuration with this name.
     #[cfg(feature = "run")]
     DeleteRunConfig(String),
+}
+
+/// A diff in full screen (Compare, Git).
+pub struct DiffState {
+    pub title: String,
+    pub diff: Vec<DiffLine>,
+    /// First diff line shown.
+    pub top: usize,
+    /// The file of the right (new) side: Enter opens it at the line shown.
+    pub right: Option<PathBuf>,
+    /// The commit dialog the diff came from: Esc and Enter go back to it.
+    #[cfg(feature = "git")]
+    pub back: Option<Box<crate::git::CommitState>>,
+}
+
+impl DiffState {
+    /// Starts three lines above the first change.
+    pub fn new(title: String, diff: Vec<DiffLine>, right: Option<PathBuf>) -> Self {
+        let first = diff.iter().position(|l| l.tag != myde_core::diff::Tag::Equal).unwrap_or(0);
+        DiffState {
+            title,
+            diff,
+            top: first.saturating_sub(3),
+            right,
+            #[cfg(feature = "git")]
+            back: None,
+        }
+    }
 }
 
 pub struct ConfirmState {
