@@ -31,6 +31,8 @@ pub enum GotoTab {
     Bookmarks,
     Locations,
     Changes,
+    /// TODO and FIXME in comments of the project (Spec 14.5).
+    Todo,
 }
 
 impl GotoTab {
@@ -49,6 +51,7 @@ impl GotoTab {
             GotoTab::Bookmarks => "Lesezeichen",
             GotoTab::Locations => "Zuletzt besuchte Orte",
             GotoTab::Changes => "Zuletzt geänderte Orte",
+            GotoTab::Todo => "TODO",
         }
     }
 
@@ -272,6 +275,7 @@ impl App {
             GotoTab::Bookmarks => (self.bookmark_items(), false),
             GotoTab::Locations => (self.location_items(false), false),
             GotoTab::Changes => (self.location_items(true), false),
+            GotoTab::Todo => self.todo_items(),
             GotoTab::All => {
                 let (mut items, truncated) = self.file_items();
                 items.extend(self.symbol_items(false));
@@ -280,6 +284,37 @@ impl App {
             }
             _ => (Vec::new(), false),
         }
+    }
+
+    /// TODO/FIXME comments of the project files (open tabs with their text), by file and line.
+    fn todo_items(&self) -> (Vec<GotoItem>, bool) {
+        let list = project::list_files(&self.root, MAX_FILES);
+        let mut items = Vec::new();
+        for rel in &list.files {
+            let path = self.root.join(rel);
+            let (text, lang) = match self.docs.iter().find(|d| d.doc.path == path) {
+                Some(d) => (d.doc.rope().to_string(), d.doc.lang),
+                None => {
+                    // Like Find in Path: big and binary files are skipped.
+                    let small = std::fs::metadata(&path).is_ok_and(|m| m.len() <= 1024 * 1024);
+                    let Some(bytes) = small.then(|| std::fs::read(&path).ok()).flatten() else { continue };
+                    if bytes.contains(&0) {
+                        continue;
+                    }
+                    (String::from_utf8_lossy(&bytes).into_owned(), myde_core::Lang::from_path(&path))
+                }
+            };
+            for t in myde_core::todo::find(&text, lang) {
+                items.push(GotoItem {
+                    kind: 'T',
+                    name: t.text,
+                    detail: format!("{}:{}", rel.display(), t.line + 1),
+                    key: String::new(),
+                    target: Target::Place(path.clone(), t.line, t.col),
+                });
+            }
+        }
+        (items, list.truncated)
     }
 
     /// Every implemented action with its shortcut, alphabetically.

@@ -132,6 +132,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "ShowScratchFiles",
     "CompareTwoFiles",
     "CompareClipboardWithSelection",
+    "ActivateTODOToolWindow",
     "CloseContent",
     "CloseActiveTab",
     "NextTab",
@@ -726,6 +727,10 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         }
         "CompareClipboardWithSelection" => {
             app.compare_with_clipboard();
+            true
+        }
+        "ActivateTODOToolWindow" => {
+            app.open_goto(crate::goto::GotoTab::Todo);
             true
         }
         "CloseContent" | "CloseActiveTab" => {
