@@ -82,6 +82,9 @@ pub struct App {
     pub config: Config,
     /// Where `config.toml` and the other settings files are (Spec 7.4).
     pub config_dir: PathBuf,
+    /// `config.toml` as last read or written; `config` keeps the functions and the language
+    /// server it started with (they change after a restart).
+    pub saved_config: Config,
     pub templates: Templates,
     pub theme: Theme,
     pub overlay: Overlay,
@@ -246,6 +249,7 @@ impl App {
             active: 0,
             keymap,
             settings: config.settings(),
+            saved_config: config.clone(),
             config,
             config_dir: opts.config_dir.clone(),
             templates,

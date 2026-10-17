@@ -164,3 +164,48 @@ fn the_last_row_opens_config_toml_and_saving_it_applies() {
     assert_eq!(a.settings.tab_width, 6);
     assert!(a.status().unwrap().contains("config.toml"), "{:?}", a.status());
 }
+
+// ---- review fixes ----
+
+#[test]
+fn a_key_inside_a_multi_line_string_is_not_touched() {
+    let text = "[format]\nstyle = \"\"\"\ncommand = [\"evil\"]\n\"\"\"\n";
+    let (d, mut a) = app("string", Some(text));
+    open(&mut a, "formatieren › befehl");
+    key(&mut a, KeyCode::Delete, M::ALT);
+    assert_eq!(config_text(&d), text);
+    assert!(a.status().unwrap().contains("anderen Form"), "{:?}", a.status());
+}
+
+#[test]
+fn feature_switches_and_the_server_wait_for_a_restart() {
+    let (d, mut a) = app("features", Some(TEMPLATE));
+    open(&mut a, "funktionen › terminal");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(config_text(&d).contains("\nterminal = false\n"));
+    assert!(a.config.features.terminal, "still on until the restart");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    open(&mut a, "sprachserver");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    for _ in 0..200 {
+        key(&mut a, KeyCode::Backspace, M::NONE);
+    }
+    typ(&mut a, "mein-server");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(config_text(&d).contains("command = [\"mein-server\"]"));
+    assert_eq!(a.config.lsp.command[0], "clangd");
+}
+
+#[test]
+fn numbers_out_of_range_are_refused() {
+    let (d, mut a) = app("range", Some(TEMPLATE));
+    open(&mut a, "tab-breite");
+    for n in ["0", "17", "18446744073709551615"] {
+        key(&mut a, KeyCode::Enter, M::NONE);
+        typ(&mut a, n);
+        key(&mut a, KeyCode::Enter, M::NONE);
+        assert!(a.status().unwrap().contains("1 bis 16"), "{n}: {:?}", a.status());
+        assert_eq!(config_text(&d), TEMPLATE);
+        key(&mut a, KeyCode::Esc, M::NONE);
+    }
+}

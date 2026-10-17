@@ -17,7 +17,10 @@ pub fn set_line(text: &str, table: &str, key: &str, value: &str) -> Result<Strin
         return Ok(format!("{out}[{table}]{eol}{key} = {value}{eol}"));
     };
     match find(&lines, head, key)? {
-        Some(i) => lines[i] = with_ending(&lines[i], format!("{}{key} = {value}", indent(&lines[i]))),
+        Some(i) => {
+            let keep = comment_after(&lines[i]).to_string();
+            lines[i] = with_ending(&lines[i], format!("{}{key} = {value}{keep}", indent(&lines[i])));
+        }
         None => {
             if !lines[head].ends_with('\n') {
                 lines[head].push_str(eol);
@@ -35,7 +38,8 @@ pub fn reset_line(text: &str, table: &str, key: &str, default: &str) -> Result<S
     let Some(head) = lines.iter().position(|l| header(l) == Some(table)) else { return Ok(text.to_string()) };
     match find(&lines, head, key)? {
         Some(i) if entry(&lines[i]).is_some_and(|(active, ..)| active) => {
-            lines[i] = with_ending(&lines[i], format!("{}# {key} = {default}", indent(&lines[i])));
+            let keep = comment_after(&lines[i]).to_string();
+            lines[i] = with_ending(&lines[i], format!("{}# {key} = {default}{keep}", indent(&lines[i])));
             Ok(lines.concat())
         }
         _ => Ok(text.to_string()),
@@ -83,6 +87,20 @@ fn find(lines: &[String], head: usize, key: &str) -> Result<Option<usize>, Strin
         }
     }
     Ok(example)
+}
+
+/// The comment after the value of a set `key = value  # …` line, with the spaces before it.
+fn comment_after(line: &str) -> &str {
+    let line = line.trim_end_matches(['\n', '\r']);
+    let Some((_, value)) = line.split_once('=').filter(|_| !line.trim_start().starts_with('#')) else { return "" };
+    let base = line.len() - value.len();
+    for (i, _) in value.match_indices('#') {
+        let v = value[..i].trim();
+        if !v.is_empty() && toml::from_str::<toml::Table>(&format!("x = {v}")).is_ok() {
+            return &line[base + value[..i].trim_end().len()..];
+        }
+    }
+    ""
 }
 
 fn indent(line: &str) -> &str {
@@ -151,11 +169,17 @@ impl Val {
         }
     }
 
-    /// `input` read as a value of this kind.
-    fn parse(&self, input: &str) -> Result<Val, String> {
+    /// `input` read as a value of this kind; numbers within `range`.
+    fn parse(&self, input: &str, range: (u64, u64)) -> Result<Val, String> {
         match self {
             Val::Bool(_) => Ok(Val::Bool(!matches!(self, Val::Bool(true)))),
-            Val::Int(_) => input.trim().parse().map(Val::Int).map_err(|_| format!("„{}“ ist keine Zahl", input.trim())),
+            Val::Int(_) => {
+                let n: u64 = input.trim().parse().map_err(|_| format!("„{}“ ist keine Zahl", input.trim()))?;
+                if n < range.0 || n > range.1 {
+                    return Err(format!("Erlaubt sind {} bis {}", range.0, range.1));
+                }
+                Ok(Val::Int(n))
+            }
             Val::Text(_) => Ok(Val::Text(input.to_string())),
             Val::List(_) => shellwords::split(input).map(Val::List),
         }
@@ -169,6 +193,8 @@ pub struct Setting {
     pub label: String,
     /// Applies only after a restart of myDE.
     pub restart: bool,
+    /// Allowed numbers.
+    pub range: (u64, u64),
     get: Box<dyn Fn(&Config) -> Val>,
 }
 
@@ -189,16 +215,22 @@ fn s(
     label: &str,
     get: impl Fn(&Config) -> Val + 'static,
 ) -> Setting {
-    Setting { group, table, key: key.into(), label: label.into(), restart: false, get: Box::new(get) }
+    // TOML integers end at i64::MAX.
+    let range = (0, i64::MAX as u64);
+    Setting { group, table, key: key.into(), label: label.into(), restart: false, range, get: Box::new(get) }
 }
 
 /// The settings of the functions built into this program.
 pub fn all() -> Vec<Setting> {
     use Val::{Bool, Int, List, Text};
     let built = |f: Feature| f.built();
+    let small = |mut s: Setting| {
+        s.range = (1, 16);
+        s
+    };
     let mut v = vec![
-        s("Editor", "editor", "tab_width", "Tab-Breite", |c| Int(c.editor.tab_width as u64)),
-        s("Editor", "editor", "indent_size", "Einrückung (Leerzeichen)", |c| Int(c.editor.indent_size as u64)),
+        small(s("Editor", "editor", "tab_width", "Tab-Breite", |c| Int(c.editor.tab_width as u64))),
+        small(s("Editor", "editor", "indent_size", "Einrückung (Leerzeichen)", |c| Int(c.editor.indent_size as u64))),
         s("Editor", "editor", "use_tabs", "Tabs statt Leerzeichen", |c| Bool(c.editor.use_tabs)),
         s("Editor", "editor", "autosave_idle_ms", "Automatisch speichern nach (ms)", |c| {
             Int(c.editor.autosave_idle_ms)
@@ -291,7 +323,7 @@ impl App {
                     let s = &list[i];
                     // In front: a long value is cut at the right.
                     let note = if s.restart { "nach Neustart · " } else { "" };
-                    (' ', s.title(), format!("{note}{}", s.value(&self.config).show()))
+                    (' ', s.title(), format!("{note}{}", s.value(&self.saved_config).show()))
                 }
                 Row::File => (' ', EDIT_FILE.to_string(), String::new()),
             })
@@ -312,7 +344,7 @@ impl App {
                 KeyCode::Esc => st.editing = None,
                 KeyCode::Enter => {
                     let (i, input) = (*i, field.text.clone());
-                    match list[i].value(&self.config).parse(&input) {
+                    match list[i].value(&self.saved_config).parse(&input, list[i].range) {
                         Ok(v) => {
                             if self.write_setting(&list[i], Some(v))
                                 && let Overlay::Settings(st) = &mut self.overlay
@@ -349,7 +381,7 @@ impl App {
                     self.overlay = Overlay::None;
                     self.open_config_file();
                 }
-                Some(Row::Setting(i)) => match list[*i].value(&self.config) {
+                Some(Row::Setting(i)) => match list[*i].value(&self.saved_config) {
                     Val::Bool(b) => {
                         self.write_setting(&list[*i], Some(Val::Bool(!b)));
                     }
@@ -412,8 +444,20 @@ impl App {
             }
         };
         let want = val.unwrap_or(default);
+        // Nothing but this key may change (a look-alike line inside a multi-line string would).
+        let without = |text: &str| {
+            let mut t: toml::Table = toml::from_str(text).ok()?;
+            if let Some(toml::Value::Table(tab)) = t.get_mut(s.table) {
+                tab.remove(&s.key);
+                if tab.is_empty() {
+                    t.remove(s.table);
+                }
+            }
+            Some(t)
+        };
+        let others_same = without(&text).is_some() && without(&text) == without(&new_text);
         let cfg = match toml::from_str::<Config>(&new_text) {
-            Ok(c) if s.value(&c) == want => c,
+            Ok(c) if s.value(&c) == want && others_same => c,
             _ => {
                 self.set_error(format!("{} steht in config.toml in einer anderen Form – bitte direkt ändern", s.key));
                 return false;
@@ -444,7 +488,11 @@ impl App {
     }
 
     /// Takes `cfg` as the configuration; what can change while running changes now.
-    fn apply_config(&mut self, cfg: Config) {
+    fn apply_config(&mut self, mut cfg: Config) {
+        self.saved_config = cfg.clone();
+        // Functions and the language server stay as started (Spec 14.2: after a restart).
+        cfg.features = self.config.features.clone();
+        cfg.lsp = self.config.lsp.clone();
         let old = std::mem::replace(&mut self.config, cfg);
         self.settings = self.config.settings();
         let h = &self.config.history;
@@ -488,8 +536,13 @@ mod tests {
     #[test]
     fn replaces_a_set_value_and_prefers_it_over_the_example() {
         let text = "[build]\n# cc = \"gcc\"\ncc = \"clang\"   # mein Compiler\n\n[editor]\ntab_width = 2\n";
+        // A comment at the end of the line stays.
         let t = set_line(text, "build", "cc", "\"tcc\"").unwrap();
-        assert_eq!(t, "[build]\n# cc = \"gcc\"\ncc = \"tcc\"\n\n[editor]\ntab_width = 2\n");
+        assert_eq!(t, "[build]\n# cc = \"gcc\"\ncc = \"tcc\"   # mein Compiler\n\n[editor]\ntab_width = 2\n");
+        let t = set_line("[x]\ns = \"a # b\" # c\n", "x", "s", "\"d\"").unwrap();
+        assert_eq!(t, "[x]\ns = \"d\" # c\n");
+        let t = reset_line("[editor]\ntab_width = 2 # mine\n", "editor", "tab_width", "4").unwrap();
+        assert_eq!(t, "[editor]\n# tab_width = 4 # mine\n");
         // The same key in another table is not touched.
         let t = set_line(text, "editor", "cc", "\"x\"").unwrap();
         assert!(t.contains("cc = \"clang\"") && t.contains("[editor]\ncc = \"x\"\ntab_width = 2\n"), "{t}");
