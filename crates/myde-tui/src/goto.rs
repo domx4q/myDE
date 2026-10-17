@@ -9,6 +9,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 
 pub struct GotoView<'a> {
+    pub title: &'a str,
     /// Tab labels, the active one marked; empty: no tab row.
     pub tabs: &'a [(&'a str, bool)],
     pub field: &'a TextField,
@@ -29,7 +30,7 @@ pub struct GotoHits {
 pub fn render_goto(buf: &mut Buffer, area: Rect, v: &GotoView, theme: &Theme) -> GotoHits {
     let w = (area.width * 8 / 10).min(110).max(40.min(area.width));
     let h = (area.height * 7 / 10).max(8.min(area.height));
-    let inner = draw_box(buf, centered(area, w, h), "Suchen", theme);
+    let inner = draw_box(buf, centered(area, w, h), v.title, theme);
     let head = if v.tabs.is_empty() { 1 } else { 2 };
     if inner.width < 8 || inner.height < head + 2 {
         return GotoHits { cursor: (area.x, area.y), rows: Rect::default(), first: 0 };
@@ -99,7 +100,7 @@ mod tests {
         rows: &'a [(char, &'a str, &'a str)],
         selected: usize,
     ) -> GotoView<'a> {
-        GotoView { tabs, field, rows, selected, footer: " 2 Treffer" }
+        GotoView { title: "Suchen", tabs, field, rows, selected, footer: " 2 Treffer" }
     }
 
     #[test]

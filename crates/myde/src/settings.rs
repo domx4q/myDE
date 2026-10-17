@@ -101,6 +101,368 @@ fn with_ending(old: &str, new: String) -> String {
     new + ending
 }
 
+// ---- the list of settings ----
+
+use crate::app::App;
+use crate::config::{Config, toml_string, toml_strings};
+use crate::features::Feature;
+use crate::overlay::Overlay;
+use myde_core::shellwords;
+use myde_tui::field::TextField;
+use myde_tui::input;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Val {
+    Bool(bool),
+    Int(u64),
+    Text(String),
+    List(Vec<String>),
+}
+
+impl Val {
+    /// As the dialog shows it.
+    fn show(&self) -> String {
+        match self {
+            Val::Bool(b) => (if *b { "ja" } else { "nein" }).into(),
+            Val::Int(n) => n.to_string(),
+            Val::Text(s) if s.is_empty() => "(leer)".into(),
+            Val::List(l) if l.is_empty() => "(leer)".into(),
+            Val::Text(s) => s.clone(),
+            Val::List(l) => shellwords::join(l),
+        }
+    }
+
+    /// As the input field starts.
+    fn edit_text(&self) -> String {
+        match self {
+            Val::Text(s) => s.clone(),
+            Val::List(l) => shellwords::join(l),
+            v => v.show(),
+        }
+    }
+
+    fn toml(&self) -> String {
+        match self {
+            Val::Bool(b) => b.to_string(),
+            Val::Int(n) => n.to_string(),
+            Val::Text(s) => toml_string(s),
+            Val::List(l) => toml_strings(l),
+        }
+    }
+
+    /// `input` read as a value of this kind.
+    fn parse(&self, input: &str) -> Result<Val, String> {
+        match self {
+            Val::Bool(_) => Ok(Val::Bool(!matches!(self, Val::Bool(true)))),
+            Val::Int(_) => input.trim().parse().map(Val::Int).map_err(|_| format!("„{}“ ist keine Zahl", input.trim())),
+            Val::Text(_) => Ok(Val::Text(input.to_string())),
+            Val::List(_) => shellwords::split(input).map(Val::List),
+        }
+    }
+}
+
+pub struct Setting {
+    pub group: &'static str,
+    pub table: &'static str,
+    pub key: String,
+    pub label: String,
+    /// Applies only after a restart of myDE.
+    pub restart: bool,
+    get: Box<dyn Fn(&Config) -> Val>,
+}
+
+impl Setting {
+    pub fn value(&self, c: &Config) -> Val {
+        (self.get)(c)
+    }
+
+    fn title(&self) -> String {
+        format!("{} › {}", self.group, self.label)
+    }
+}
+
+fn s(
+    group: &'static str,
+    table: &'static str,
+    key: &str,
+    label: &str,
+    get: impl Fn(&Config) -> Val + 'static,
+) -> Setting {
+    Setting { group, table, key: key.into(), label: label.into(), restart: false, get: Box::new(get) }
+}
+
+/// The settings of the functions built into this program.
+pub fn all() -> Vec<Setting> {
+    use Val::{Bool, Int, List, Text};
+    let built = |f: Feature| f.built();
+    let mut v = vec![
+        s("Editor", "editor", "tab_width", "Tab-Breite", |c| Int(c.editor.tab_width as u64)),
+        s("Editor", "editor", "indent_size", "Einrückung (Leerzeichen)", |c| Int(c.editor.indent_size as u64)),
+        s("Editor", "editor", "use_tabs", "Tabs statt Leerzeichen", |c| Bool(c.editor.use_tabs)),
+        s("Editor", "editor", "autosave_idle_ms", "Automatisch speichern nach (ms)", |c| {
+            Int(c.editor.autosave_idle_ms)
+        }),
+    ];
+    if built(Feature::Vim) {
+        v.push(s("Editor", "editor", "vim", "Vim-Modus beim Start", |c| Bool(c.editor.vim)));
+    }
+    if built(Feature::Lsp) {
+        v.push(s("Editor", "editor", "highlight_usages", "Verwendungen hervorheben", |c| {
+            Bool(c.editor.highlight_usages)
+        }));
+        v.push(s("Editor", "editor", "inlay_hints", "Parameternamen im Text", |c| Bool(c.editor.inlay_hints)));
+    }
+    if built(Feature::Run) {
+        v.push(s("Bauen", "build", "cc", "C-Compiler", |c| Text(c.build.cc.clone())));
+        if cfg!(feature = "lang-cpp") {
+            v.push(s("Bauen", "build", "cxx", "C++-Compiler", |c| Text(c.build.cxx.clone())));
+        }
+        v.push(s("Bauen", "build", "cflags", "Compiler-Optionen", |c| List(c.build.cflags.clone())));
+        v.push(s("Bauen", "build", "ldflags", "Linker-Optionen", |c| List(c.build.ldflags.clone())));
+    }
+    if built(Feature::Format) {
+        v.push(s("Formatieren", "format", "command", "Befehl (clang-format)", |c| List(c.format.command.clone())));
+        v.push(s("Formatieren", "format", "style", "Stil", |c| Text(c.format.style.clone())));
+    }
+    if built(Feature::Terminal) {
+        v.push(s("Terminal", "terminal", "shell", "Shell (leer: $SHELL)", |c| List(c.terminal.shell.clone())));
+    }
+    if built(Feature::Lsp) {
+        let mut lsp = s("Sprachserver", "lsp", "command", "Befehl für C/C++", |c| List(c.lsp.command.clone()));
+        lsp.restart = true;
+        v.push(lsp);
+    }
+    v.push(s("Local History", "history", "max_versions", "Versionen je Datei", |c| Int(c.history.max_versions as u64)));
+    v.push(s("Local History", "history", "max_mb", "Größe insgesamt (MB)", |c| Int(c.history.max_mb)));
+    if built(Feature::Notes) {
+        v.push(s("Notizen", "notes", "pdf_text", "PDF als Text", |c| List(c.notes.pdf_text.clone())));
+        v.push(s("Notizen", "notes", "viewer", "Betrachter", |c| List(c.notes.viewer.clone())));
+    }
+    for &f in Feature::ALL.iter().filter(|f| f.built()) {
+        let mut x = s("Funktionen", "features", &f.name().replace('-', "_"), f.name(), move |c| Bool(f.enabled_in(c)));
+        x.restart = true;
+        v.push(x);
+    }
+    v
+}
+
+const EDIT_FILE: &str = "config.toml direkt bearbeiten";
+
+pub struct SettingsState {
+    pub filter: TextField,
+    pub selected: usize,
+    /// The setting being typed and its input.
+    pub editing: Option<(usize, TextField)>,
+}
+
+/// A row of the dialog: a setting (index in `all()`) or the file itself.
+#[derive(Clone, Copy, PartialEq)]
+enum Row {
+    Setting(usize),
+    File,
+}
+
+fn visible(list: &[Setting], filter: &str) -> Vec<Row> {
+    let f = filter.trim().to_lowercase();
+    let hit = |t: &str| t.to_lowercase().contains(&f);
+    let mut rows: Vec<Row> =
+        list.iter().enumerate().filter(|(_, s)| hit(&s.title()) || hit(&s.key)).map(|(i, _)| Row::Setting(i)).collect();
+    if hit(EDIT_FILE) {
+        rows.push(Row::File);
+    }
+    rows
+}
+
+impl App {
+    /// `ShowSettings` (Ctrl+Alt+S).
+    pub fn open_settings(&mut self) {
+        self.overlay =
+            Overlay::Settings(Box::new(SettingsState { filter: TextField::new(""), selected: 0, editing: None }));
+    }
+
+    /// Rows for drawing: marker, `Gruppe › Name`, value.
+    pub(crate) fn settings_rows(&self, st: &SettingsState) -> Vec<(char, String, String)> {
+        let list = all();
+        visible(&list, &st.filter.text)
+            .into_iter()
+            .map(|r| match r {
+                Row::Setting(i) => {
+                    let s = &list[i];
+                    // In front: a long value is cut at the right.
+                    let note = if s.restart { "nach Neustart · " } else { "" };
+                    (' ', s.title(), format!("{note}{}", s.value(&self.config).show()))
+                }
+                Row::File => (' ', EDIT_FILE.to_string(), String::new()),
+            })
+            .collect()
+    }
+
+    /// The input field over the list, with its title.
+    pub(crate) fn settings_editing<'a>(&self, st: &'a SettingsState) -> Option<(String, &'a TextField)> {
+        let (i, f) = st.editing.as_ref()?;
+        Some((all().get(*i)?.title(), f))
+    }
+
+    pub(crate) fn settings_key(&mut self, k: &KeyEvent) -> bool {
+        let Overlay::Settings(st) = &mut self.overlay else { return false };
+        let list = all();
+        if let Some((i, field)) = &mut st.editing {
+            match k.code {
+                KeyCode::Esc => st.editing = None,
+                KeyCode::Enter => {
+                    let (i, input) = (*i, field.text.clone());
+                    match list[i].value(&self.config).parse(&input) {
+                        Ok(v) => {
+                            if self.write_setting(&list[i], Some(v))
+                                && let Overlay::Settings(st) = &mut self.overlay
+                            {
+                                st.editing = None;
+                            }
+                        }
+                        Err(e) => self.set_status(e),
+                    }
+                }
+                _ => {
+                    if let Some(fk) = input::field_key(k) {
+                        field.apply(fk);
+                    }
+                }
+            }
+            return true;
+        }
+        let rows = visible(&list, &st.filter.text);
+        let last = rows.len().saturating_sub(1);
+        match k.code {
+            KeyCode::Esc => self.overlay = Overlay::None,
+            KeyCode::Up => st.selected = st.selected.checked_sub(1).unwrap_or(last),
+            KeyCode::Down => st.selected = if st.selected >= last { 0 } else { st.selected + 1 },
+            KeyCode::PageUp => st.selected = st.selected.saturating_sub(10),
+            KeyCode::PageDown => st.selected = (st.selected + 10).min(last),
+            KeyCode::Delete if k.modifiers.contains(KeyModifiers::ALT) => {
+                if let Some(Row::Setting(i)) = rows.get(st.selected) {
+                    self.write_setting(&list[*i], None);
+                }
+            }
+            KeyCode::Enter => match rows.get(st.selected) {
+                Some(Row::File) => {
+                    self.overlay = Overlay::None;
+                    self.open_config_file();
+                }
+                Some(Row::Setting(i)) => match list[*i].value(&self.config) {
+                    Val::Bool(b) => {
+                        self.write_setting(&list[*i], Some(Val::Bool(!b)));
+                    }
+                    v => st.editing = Some((*i, TextField::selected(&v.edit_text()))),
+                },
+                None => {}
+            },
+            _ => {
+                if let Some(fk) = input::field_key(k)
+                    && st.filter.apply(fk)
+                {
+                    st.selected = 0;
+                }
+            }
+        }
+        true
+    }
+
+    fn config_file(&self) -> std::path::PathBuf {
+        self.config_dir.join("config.toml")
+    }
+
+    /// Opens `config.toml` in a tab (created from nothing if missing).
+    fn open_config_file(&mut self) {
+        let path = self.config_file();
+        if !path.exists() {
+            let made = std::fs::create_dir_all(&self.config_dir).and_then(|()| std::fs::write(&path, ""));
+            if let Err(e) = made {
+                return self.set_error(format!("config.toml: {e}"));
+            }
+        }
+        self.open(&path);
+    }
+
+    /// Writes `val` (`None`: the default) into config.toml and applies it; `false` on refusal.
+    fn write_setting(&mut self, s: &Setting, val: Option<Val>) -> bool {
+        let path = self.config_file();
+        let text = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => {
+                self.set_error(format!("config.toml: {e}"));
+                return false;
+            }
+        };
+        if toml::from_str::<Config>(&text).is_err() {
+            self.set_error("config.toml ist fehlerhaft – erst reparieren („config.toml direkt bearbeiten“)");
+            return false;
+        }
+        let default = s.value(&Config::default());
+        let changed = match &val {
+            Some(v) => set_line(&text, s.table, &s.key, &v.toml()),
+            None => reset_line(&text, s.table, &s.key, &default.toml()),
+        };
+        let new_text = match changed {
+            Ok(t) => t,
+            Err(e) => {
+                self.set_error(e);
+                return false;
+            }
+        };
+        let want = val.unwrap_or(default);
+        let cfg = match toml::from_str::<Config>(&new_text) {
+            Ok(c) if s.value(&c) == want => c,
+            _ => {
+                self.set_error(format!("{} steht in config.toml in einer anderen Form – bitte direkt ändern", s.key));
+                return false;
+            }
+        };
+        let saved = std::fs::create_dir_all(&self.config_dir)
+            .and_then(|()| myde_core::fileio::save_atomic(&path, new_text.as_bytes()).map(|_| ()));
+        if let Err(e) = saved {
+            self.set_error(format!("config.toml: {e}"));
+            return false;
+        }
+        self.apply_config(cfg);
+        let note = if s.restart { " – gilt nach Neustart" } else { "" };
+        self.set_status(format!("{}: {}{note}", s.label, want.show()));
+        true
+    }
+
+    /// `config.toml` was saved in the editor: its settings apply (a broken file changes nothing).
+    pub(crate) fn reload_config(&mut self) {
+        let text = std::fs::read_to_string(self.config_file()).unwrap_or_default();
+        match toml::from_str::<Config>(&text) {
+            Ok(c) => {
+                self.apply_config(c);
+                self.set_status("Einstellungen übernommen");
+            }
+            Err(e) => self.set_error(format!("config.toml: {e} – die bisherigen Einstellungen bleiben")),
+        }
+    }
+
+    /// Takes `cfg` as the configuration; what can change while running changes now.
+    fn apply_config(&mut self, cfg: Config) {
+        let old = std::mem::replace(&mut self.config, cfg);
+        self.settings = self.config.settings();
+        let h = &self.config.history;
+        self.history.set_limits(h.max_versions, h.max_mb.saturating_mul(1024 * 1024));
+        #[cfg(feature = "vim")]
+        if old.editor.vim != self.config.editor.vim {
+            self.vim.on = self.config.editor.vim && crate::features::on(Feature::Vim, &self.config);
+        }
+        #[cfg(feature = "lsp")]
+        if old.editor.inlay_hints != self.config.editor.inlay_hints
+            && self.inlay_hints != self.config.editor.inlay_hints
+        {
+            self.toggle_inlays();
+        }
+        let _ = old;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
