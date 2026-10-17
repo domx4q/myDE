@@ -88,13 +88,43 @@ pub fn diff_rows(area: Rect) -> usize {
     area.height.saturating_sub(3) as usize
 }
 
-/// The diff in full screen with old and new line numbers.
+/// Width from which a diff shows old and new side by side.
+pub const SIDE_BY_SIDE: u16 = 120;
+
+/// Rows side by side as diff indices (old, new): equal lines on both sides, and in a changed
+/// block the n-th deleted line beside the n-th inserted one.
+pub fn side_rows(diff: &[DiffLine]) -> Vec<(Option<usize>, Option<usize>)> {
+    let mut rows = Vec::new();
+    let mut i = 0;
+    while i < diff.len() {
+        if diff[i].tag == Tag::Equal {
+            rows.push((Some(i), Some(i)));
+            i += 1;
+            continue;
+        }
+        let end = (i..diff.len()).find(|&j| diff[j].tag == Tag::Equal).unwrap_or(diff.len());
+        let dels: Vec<usize> = (i..end).filter(|&j| diff[j].tag == Tag::Delete).collect();
+        let ins: Vec<usize> = (i..end).filter(|&j| diff[j].tag == Tag::Insert).collect();
+        for k in 0..dels.len().max(ins.len()) {
+            rows.push((dels.get(k).copied(), ins.get(k).copied()));
+        }
+        i = end;
+    }
+    rows
+}
+
+/// The diff in full screen with old and new line numbers; side by side when wide enough.
 pub fn render_diff(buf: &mut Buffer, area: Rect, v: &DiffView, theme: &Theme) {
     let inner = draw_box(buf, area, v.title, theme);
     if inner.height < 2 || inner.width < 12 {
         return;
     }
     let style = dialog(theme);
+    if inner.width >= SIDE_BY_SIDE {
+        render_side(buf, inner, v, theme);
+        buf.set_stringn(inner.x, inner.bottom() - 1, DIFF_HELP, inner.width as usize, style.fg(theme.gutter_fg));
+        return;
+    }
     let (mut old, mut new) = (0, 0);
     for l in v.diff.iter().take(v.top) {
         old += usize::from(l.tag != Tag::Insert);
@@ -119,6 +149,36 @@ pub fn render_diff(buf: &mut Buffer, area: Rect, v: &DiffView, theme: &Theme) {
         draw_diff(buf, text, std::slice::from_ref(l), 0, theme);
     }
     buf.set_stringn(inner.x, inner.bottom() - 1, DIFF_HELP, inner.width as usize, style.fg(theme.gutter_fg));
+}
+
+fn render_side(buf: &mut Buffer, inner: Rect, v: &DiffView, theme: &Theme) {
+    let style = dialog(theme);
+    // Line numbers on each side.
+    let (mut old, mut new) = (Vec::with_capacity(v.diff.len()), Vec::with_capacity(v.diff.len()));
+    let (mut o, mut n) = (0, 0);
+    for l in v.diff {
+        o += usize::from(l.tag != Tag::Insert);
+        n += usize::from(l.tag != Tag::Delete);
+        old.push(o);
+        new.push(n);
+    }
+    let digits = o.max(n).max(1).to_string().len();
+    let half = (inner.width - 1) / 2;
+    let rows = (inner.height - 1) as usize;
+    let shown = side_rows(v.diff).into_iter().filter(|(a, b)| a.or(*b).is_some_and(|i| i >= v.top));
+    for (row, (a, b)) in shown.take(rows).enumerate() {
+        let y = inner.y + row as u16;
+        for (side, i, nums) in [(0, a, &old), (1, b, &new)] {
+            let x = inner.x + side * (half + 1);
+            let w = if side == 0 { half } else { inner.width - half - 1 };
+            let Some(i) = i else { continue };
+            buf.set_stringn(x, y, format!("{:>digits$} ", nums[i]), w as usize, style.fg(theme.gutter_fg));
+            let nw = (digits + 1) as u16;
+            let text = Rect::new(x + nw, y, w.saturating_sub(nw), 1);
+            draw_diff(buf, text, std::slice::from_ref(&v.diff[i]), 0, theme);
+        }
+        buf.set_string(inner.x + half, y, "│", style.fg(theme.gutter_fg));
+    }
 }
 
 /// First line of the next (`forward`) or previous change block from `top`.
@@ -202,6 +262,31 @@ mod tests {
         let mut buf = Buffer::empty(area);
         render_diff(&mut buf, area, &DiffView { title: "Diff", diff: &diff, top: 3 }, &Theme::darcula());
         assert!(buffer_lines(&buf)[1].contains("3 3   c"), "numbers count the lines above the top");
+    }
+
+    #[test]
+    fn wide_diffs_stand_side_by_side() {
+        // a, -b, -x, +B, c, +n
+        let diff = diff_lines("a\nb\nx\nc", "a\nB\nc\nn");
+        assert_eq!(
+            side_rows(&diff),
+            [(Some(0), Some(0)), (Some(1), Some(3)), (Some(2), None), (Some(4), Some(4)), (None, Some(5))]
+        );
+        let area = Rect::new(0, 0, 130, 10);
+        let mut buf = Buffer::empty(area);
+        render_diff(&mut buf, area, &DiffView { title: "Diff", diff: &diff, top: 0 }, &Theme::darcula());
+        let l = buffer_lines(&buf);
+        let words = |s: &str| s.replace('│', " │ ").split_whitespace().collect::<Vec<_>>().join(" ");
+        let row = |i: usize| words(&l[i]);
+        assert!(row(1).contains("1 a │ 1 a"), "{l:#?}");
+        assert!(row(2).contains("2 - b │ 2 + B"), "{l:#?}");
+        assert!(row(3).contains("3 - x │"), "{l:#?}");
+        assert!(row(4).contains("4 c │ 3 c"), "{l:#?}");
+        assert!(row(5).contains("│ 4 + n"), "{l:#?}");
+        // The top line of the diff is the first row shown.
+        let mut buf = Buffer::empty(area);
+        render_diff(&mut buf, area, &DiffView { title: "Diff", diff: &diff, top: 4 }, &Theme::darcula());
+        assert!(words(&buffer_lines(&buf)[1]).contains("4 c │ 3 c"));
     }
 
     #[test]
