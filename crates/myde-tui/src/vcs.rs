@@ -113,6 +113,24 @@ pub fn side_rows(diff: &[DiffLine]) -> Vec<(Option<usize>, Option<usize>)> {
     rows
 }
 
+/// A diff over the whole `area` is drawn side by side.
+pub fn side_by_side(area: Rect) -> bool {
+    area.width.saturating_sub(2) >= SIDE_BY_SIDE
+}
+
+/// First diff line of each side-by-side row.
+fn row_starts(diff: &[DiffLine]) -> Vec<usize> {
+    side_rows(diff).into_iter().filter_map(|(a, b)| a.min(b).or(a).or(b)).collect()
+}
+
+/// `top` moved by `delta` side-by-side rows (from the row that contains it).
+pub fn side_step(diff: &[DiffLine], top: usize, delta: isize) -> usize {
+    let starts = row_starts(diff);
+    let Some(last) = starts.len().checked_sub(1) else { return 0 };
+    let here = starts.iter().rposition(|&s| s <= top).unwrap_or(0);
+    starts[here.saturating_add_signed(delta).min(last)]
+}
+
 /// The diff in full screen with old and new line numbers; side by side when wide enough.
 pub fn render_diff(buf: &mut Buffer, area: Rect, v: &DiffView, theme: &Theme) {
     let inner = draw_box(buf, area, v.title, theme);
@@ -165,8 +183,10 @@ fn render_side(buf: &mut Buffer, inner: Rect, v: &DiffView, theme: &Theme) {
     let digits = o.max(n).max(1).to_string().len();
     let half = (inner.width - 1) / 2;
     let rows = (inner.height - 1) as usize;
-    let shown = side_rows(v.diff).into_iter().filter(|(a, b)| a.or(*b).is_some_and(|i| i >= v.top));
-    for (row, (a, b)) in shown.take(rows).enumerate() {
+    // From the row that contains `top`.
+    let all = side_rows(v.diff);
+    let first = row_starts(v.diff).iter().rposition(|&s| s <= v.top).unwrap_or(0);
+    for (row, &(a, b)) in all.iter().skip(first).take(rows).enumerate() {
         let y = inner.y + row as u16;
         for (side, i, nums) in [(0, a, &old), (1, b, &new)] {
             let x = inner.x + side * (half + 1);
@@ -287,6 +307,28 @@ mod tests {
         let mut buf = Buffer::empty(area);
         render_diff(&mut buf, area, &DiffView { title: "Diff", diff: &diff, top: 4 }, &Theme::darcula());
         assert!(words(&buffer_lines(&buf)[1]).contains("4 c │ 3 c"));
+    }
+
+    #[test]
+    fn side_by_side_scrolls_row_by_row() {
+        // Rows (0,0) (1,3) (2,-) (4,4) (-,5): starts 0 1 2 4 5.
+        let diff = diff_lines("a\nb\nx\nc", "a\nB\nc\nn");
+        let downs: Vec<usize> = (0..5)
+            .scan(0, |top, _| {
+                *top = side_step(&diff, *top, 1);
+                Some(*top)
+            })
+            .collect();
+        assert_eq!(downs, [1, 2, 4, 5, 5]);
+        assert_eq!(side_step(&diff, 4, -1), 2);
+        assert_eq!(side_step(&diff, 3, -1), 1, "from inside a row");
+        assert_eq!(side_step(&diff, 0, 10), 5);
+        // A top inside a row shows that row.
+        let area = Rect::new(0, 0, 130, 10);
+        let mut buf = Buffer::empty(area);
+        render_diff(&mut buf, area, &DiffView { title: "Diff", diff: &diff, top: 3 }, &Theme::darcula());
+        assert!(buffer_lines(&buf)[1].contains("3 - x"), "{:#?}", buffer_lines(&buf));
+        assert!(side_by_side(Rect::new(0, 0, 122, 5)) && !side_by_side(Rect::new(0, 0, 121, 5)));
     }
 
     #[test]
