@@ -80,6 +80,8 @@ pub struct App {
     pub keymap: Keymap,
     pub settings: Settings,
     pub config: Config,
+    /// Where `config.toml` and the other settings files are (Spec 7.4).
+    pub config_dir: PathBuf,
     pub templates: Templates,
     pub theme: Theme,
     pub overlay: Overlay,
@@ -245,6 +247,7 @@ impl App {
             keymap,
             settings: config.settings(),
             config,
+            config_dir: opts.config_dir.clone(),
             templates,
             theme: Theme::darcula(),
             overlay: Overlay::None,
@@ -555,6 +558,9 @@ impl App {
                 }
                 self.git_saved();
                 self.save_bookmarks();
+                if myde_core::paths::clean(&path) == myde_core::paths::clean(&self.config_dir.join("config.toml")) {
+                    self.reload_config();
+                }
                 true
             }
             Err(e) => {

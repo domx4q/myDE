@@ -127,6 +127,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "FindPrevWordAtCaret",
     "GotoLine",
     "LocalHistory.ShowHistory",
+    "ShowSettings",
     "CloseContent",
     "CloseActiveTab",
     "NextTab",
@@ -701,6 +702,10 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         }
         "LocalHistory.ShowHistory" => {
             app.open_history();
+            true
+        }
+        "ShowSettings" => {
+            app.open_settings();
             true
         }
         "CloseContent" | "CloseActiveTab" => {

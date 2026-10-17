@@ -23,6 +23,12 @@ impl LocalHistory {
         Self { root, max_per_file, max_bytes }
     }
 
+    /// New limits (settings changed); they apply from the next snapshot.
+    pub fn set_limits(&mut self, max_per_file: usize, max_bytes: u64) {
+        self.max_per_file = max_per_file;
+        self.max_bytes = max_bytes;
+    }
+
     fn file_dir(&self, doc: &Path) -> PathBuf {
         self.root.join(hash_path(doc))
     }

@@ -80,7 +80,7 @@ fn list_unbound_shows_unimplemented_actions() {
     let d = tmp("unbound");
     let out = Command::new(EXE).arg("--list-unbound").env("MYDE_CONFIG_DIR", &d).output().unwrap();
     let s = String::from_utf8_lossy(&out.stdout);
-    assert!(s.contains("ShowSettings\tCtrl+Alt+S"), "{s}");
+    assert!(s.contains("ShowProjectStructureSettings\tCtrl+Alt+Shift+S"), "{s}");
     assert!(!s.lines().any(|l| l.starts_with("Debug\t")), "the debugger is implemented");
     assert!(!s.lines().any(|l| l.starts_with("ActivateTerminalToolWindow\t")));
     assert!(!s.lines().any(|l| l.starts_with("FindUsages\t")));
@@ -112,10 +112,10 @@ fn config_beside_the_program_is_used() {
     let d = tmp("beside");
     fs::create_dir_all(d.join("config")).unwrap();
     fs::copy(EXE, d.join("myde")).unwrap();
-    // An empty action entry removes the shortcut, so ShowSettings is no longer listed.
+    // An empty action entry removes the shortcut, so ShowProjectStructureSettings is no longer listed.
     fs::write(
         d.join("config/keymap.xml"),
-        r#"<keymap name="k" parent="$default"><action id="ShowSettings"/></keymap>"#,
+        r#"<keymap name="k" parent="$default"><action id="ShowProjectStructureSettings"/></keymap>"#,
     )
     .unwrap();
     // A thread forking while the copy's write handle is open makes exec fail with ETXTBSY: retry.
@@ -130,9 +130,9 @@ fn config_beside_the_program_is_used() {
         .expect("copied program stays busy");
     let s = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success());
-    assert!(!s.lines().any(|l| l.starts_with("ShowSettings\t")), "{s}");
+    assert!(!s.lines().any(|l| l.starts_with("ShowProjectStructureSettings\t")), "{s}");
     let plain = Command::new(EXE).arg("--list-unbound").env("MYDE_CONFIG_DIR", d.join("none")).output().unwrap();
-    assert!(String::from_utf8_lossy(&plain.stdout).lines().any(|l| l.starts_with("ShowSettings\t")));
+    assert!(String::from_utf8_lossy(&plain.stdout).lines().any(|l| l.starts_with("ShowProjectStructureSettings\t")));
 }
 
 /// Runs `myde --check` in its own session: no controlling terminal, so the terminal point is skipped.

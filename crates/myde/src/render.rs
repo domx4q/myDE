@@ -659,6 +659,24 @@ impl App {
                     cursor =
                         Some(overlays::render_prompt(buf, area, "Umbenennen", " Neuer Name: ", &st.field, &self.theme));
                 }
+                Overlay::Settings(st) => {
+                    let rows = self.settings_rows(st);
+                    let refs: Vec<(char, &str, &str)> =
+                        rows.iter().map(|(c, n, d)| (*c, n.as_str(), d.as_str())).collect();
+                    let help = " Tippen filtert · Enter ändern · Alt+Entf Standardwert · Esc schließen";
+                    let view = GotoView {
+                        title: "Einstellungen",
+                        tabs: &[],
+                        field: &st.filter,
+                        rows: &refs,
+                        selected: st.selected,
+                        footer: help,
+                    };
+                    cursor = Some(render_goto(buf, area, &view, &self.theme).cursor);
+                    if let Some((label, field)) = self.settings_editing(st) {
+                        cursor = Some(overlays::render_prompt(buf, area, &label, " Wert: ", field, &self.theme));
+                    }
+                }
                 Overlay::Goto(st) => {
                     let tabs: Vec<(&str, bool)> = if GotoTab::CYCLE.contains(&st.tab) {
                         GotoTab::CYCLE.iter().map(|&t| (t.title(), t == st.tab)).collect()
@@ -671,8 +689,14 @@ impl App {
                         .map(|&i| (st.items[i].kind, st.items[i].name.as_str(), st.items[i].detail.as_str()))
                         .collect();
                     let footer = st.footer();
-                    let view =
-                        GotoView { tabs: &tabs, field: &st.field, rows: &rows, selected: st.selected, footer: &footer };
+                    let view = GotoView {
+                        title: "Suchen",
+                        tabs: &tabs,
+                        field: &st.field,
+                        rows: &rows,
+                        selected: st.selected,
+                        footer: &footer,
+                    };
                     let hits = render_goto(buf, area, &view, &self.theme);
                     cursor = Some(hits.cursor);
                     goto_rows = Some((hits.rows, hits.first));
