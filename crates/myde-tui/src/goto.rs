@@ -70,8 +70,11 @@ pub fn render_goto(buf: &mut Buffer, area: Rect, v: &GotoView, theme: &Theme) ->
     buf.set_stringn(inner.x + 3, y, &shown, fw as usize, style.add_modifier(Modifier::BOLD));
     let cursor = (inner.x + 3 + (at as u16).min(fw.saturating_sub(1)), y);
     y += 1;
-    let extra = if v.preview.is_empty() { 0 } else { v.preview.len() as u16 + 1 };
-    let body = inner.bottom().saturating_sub(y + 1 + extra);
+    // The preview only when at least three rows of the list stay.
+    let room = inner.bottom().saturating_sub(y + 1);
+    let want = if v.preview.is_empty() { 0 } else { v.preview.len() as u16 + 1 };
+    let extra = if room >= want + 3 { want } else { 0 };
+    let body = room - extra;
     let rows = Rect::new(inner.x, y, inner.width, body);
     let first = v.selected.saturating_sub((body as usize).saturating_sub(1));
     for (row, (i, (kind, name, detail))) in v.rows.iter().enumerate().skip(first).take(body as usize).enumerate() {
@@ -112,6 +115,30 @@ mod tests {
         selected: usize,
     ) -> GotoView<'a> {
         GotoView { title: "Suchen", tabs, field, rows, selected, footer: " 2 Treffer", preview: &[] }
+    }
+
+    #[test]
+    fn a_preview_never_hides_the_rows() {
+        let field = TextField::new("");
+        let rows = [('E', "a.c:11", "x")];
+        let preview: Vec<String> = ["  10 a", "› 11 b", "  12 c"].map(String::from).to_vec();
+        for (h, shows_preview) in [(12, false), (14, false), (30, true)] {
+            let area = Rect::new(0, 0, 80, h);
+            let mut buf = Buffer::empty(area);
+            let v = GotoView {
+                title: "Suchen",
+                tabs: &[],
+                field: &field,
+                rows: &rows,
+                selected: 0,
+                footer: "f",
+                preview: &preview,
+            };
+            render_goto(&mut buf, area, &v, &Theme::darcula());
+            let l = buffer_lines(&buf);
+            assert!(l.iter().any(|x| x.contains("a.c:11")), "{h}: {l:#?}");
+            assert_eq!(l.iter().any(|x| x.contains("› 11 b")), shows_preview, "{h}: {l:#?}");
+        }
     }
 
     #[test]
