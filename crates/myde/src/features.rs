@@ -213,7 +213,7 @@ impl Feature {
         }
     }
 
-    fn enabled_in(self, cfg: &Config) -> bool {
+    pub(crate) fn enabled_in(self, cfg: &Config) -> bool {
         let f = &cfg.features;
         match self {
             Feature::Lsp => f.lsp,

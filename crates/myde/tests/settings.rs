@@ -1,0 +1,166 @@
+//! Settings dialog (Spec 14.2): Ctrl+Alt+S, written into config.toml, applied at once.
+
+use myde::app::{App, Options};
+use myde::overlay::Overlay;
+use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers as M};
+use std::fs;
+use std::path::PathBuf;
+
+const TEMPLATE: &str = include_str!("../../../dist/config.toml");
+
+fn tmp(name: &str) -> PathBuf {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let d = std::env::temp_dir().join(format!("myde-set-{name}-{}-{nanos}", std::process::id()));
+    fs::create_dir_all(d.join("config")).unwrap();
+    d
+}
+
+/// A project with `main.c`; `config` is the content of config.toml (`None`: no file).
+fn app(name: &str, config: Option<&str>) -> (PathBuf, App) {
+    let d = tmp(name);
+    if let Some(c) = config {
+        fs::write(d.join("config/config.toml"), c).unwrap();
+    }
+    fs::write(d.join("main.c"), "int main(void) { return 0; }\n").unwrap();
+    let a = App::new(Options {
+        files: vec![d.join("main.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    (d, a)
+}
+
+fn key(a: &mut App, code: KeyCode, mods: M) {
+    a.handle_event(Event::Key(KeyEvent::new(code, mods)));
+    a.after_event();
+}
+
+fn typ(a: &mut App, s: &str) {
+    for c in s.chars() {
+        key(a, KeyCode::Char(c), M::NONE);
+    }
+}
+
+fn open(a: &mut App, filter: &str) {
+    key(a, KeyCode::Char('s'), M::CONTROL | M::ALT);
+    assert!(matches!(a.overlay, Overlay::Settings(_)), "dialog open");
+    typ(a, filter);
+}
+
+fn config_text(d: &std::path::Path) -> String {
+    fs::read_to_string(d.join("config/config.toml")).unwrap_or_default()
+}
+
+fn screen(a: &mut App) -> String {
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    let buf = term.backend().buffer().clone();
+    (0..buf.area.height)
+        .map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn ctrl_alt_s_lists_and_a_switch_toggles_at_once() {
+    let (d, mut a) = app("toggle", Some(TEMPLATE));
+    open(&mut a, "");
+    let s = screen(&mut a);
+    assert!(s.contains("Einstellungen") && s.contains("Editor › Tab-Breite"), "{s}");
+    typ(&mut a, "tabs statt");
+    let s = screen(&mut a);
+    assert!(s.contains("Tabs statt Leerzeichen") && !s.contains("Tab-Breite"), "{s}");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(config_text(&d).contains("\nuse_tabs = true\n"), "{}", config_text(&d));
+    assert!(!config_text(&d).contains("# use_tabs"));
+    assert_eq!(a.settings.indent_unit, "\t");
+    assert!(matches!(a.overlay, Overlay::Settings(_)), "stays open");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(a.settings.indent_unit, "    ");
+}
+
+#[test]
+fn numbers_are_checked_and_applied() {
+    let (d, mut a) = app("number", Some(TEMPLATE));
+    open(&mut a, "tab-breite");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    typ(&mut a, "acht");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(a.status().unwrap().contains("Zahl"), "{:?}", a.status());
+    assert_eq!(config_text(&d), TEMPLATE);
+    for _ in 0..4 {
+        key(&mut a, KeyCode::Backspace, M::NONE);
+    }
+    typ(&mut a, "8");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(config_text(&d).contains("\ntab_width = 8\n"));
+    assert_eq!(a.settings.tab_width, 8);
+    assert!(screen(&mut a).contains('8'));
+    // Alt+Entf: back to the default, commented out again.
+    key(&mut a, KeyCode::Delete, M::ALT);
+    assert_eq!(config_text(&d), TEMPLATE);
+    assert_eq!(a.settings.tab_width, 4);
+}
+
+#[test]
+fn lists_are_written_like_shell_words() {
+    let (d, mut a) = app("list", Some(TEMPLATE));
+    open(&mut a, "cflags");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    typ(&mut a, "-Wall \"-DX=a b\"");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(config_text(&d).contains("\ncflags = [\"-Wall\", \"-DX=a b\"]\n"), "{}", config_text(&d));
+    assert_eq!(a.config.build.cflags, ["-Wall", "-DX=a b"]);
+}
+
+#[test]
+fn restart_settings_say_so() {
+    let (d, mut a) = app("restart", Some(TEMPLATE));
+    open(&mut a, "sprachserver");
+    let s = screen(&mut a);
+    assert!(s.contains("nach Neustart"), "{s}");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(matches!(a.overlay, Overlay::None));
+    open(&mut a, "funktionen › format");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(config_text(&d).contains("\nformat = false\n"), "{}", config_text(&d));
+    assert!(a.status().unwrap().contains("Neustart"), "{:?}", a.status());
+}
+
+#[test]
+fn a_broken_config_is_never_overwritten() {
+    let (d, mut a) = app("broken", Some("[editor\n"));
+    open(&mut a, "tabs statt");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(config_text(&d), "[editor\n");
+    assert!(a.status().unwrap().contains("fehlerhaft"), "{:?}", a.status());
+}
+
+#[test]
+fn a_missing_config_is_created() {
+    let (d, mut a) = app("missing", None);
+    open(&mut a, "vim");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(config_text(&d), "[editor]\nvim = true\n");
+}
+
+#[test]
+fn the_last_row_opens_config_toml_and_saving_it_applies() {
+    let (d, mut a) = app("edit", Some(TEMPLATE));
+    open(&mut a, "config.toml");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    let path = d.join("config/config.toml");
+    assert_eq!(a.docs[a.active].doc.path, path);
+    // Writes "tab_width = 6" in place of the example and saves.
+    let text = TEMPLATE.replace("# tab_width = 4", "tab_width = 6");
+    let i = a.active;
+    a.docs[i].doc.replace_all(&text).unwrap();
+    key(&mut a, KeyCode::Char('s'), M::CONTROL);
+    assert_eq!(a.settings.tab_width, 6);
+    // Broken: a message, the values stay.
+    a.docs[i].doc.replace_all("[editor\n").unwrap();
+    key(&mut a, KeyCode::Char('s'), M::CONTROL);
+    assert_eq!(a.settings.tab_width, 6);
+    assert!(a.status().unwrap().contains("config.toml"), "{:?}", a.status());
+}
