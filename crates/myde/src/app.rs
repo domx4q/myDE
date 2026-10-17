@@ -244,6 +244,7 @@ impl App {
         let tree_open = opts.files.is_empty() || opts.files.iter().any(|f| f.is_dir());
         let recent_file = opts.state_dir.join("recent").join(format!("{}.txt", hash_path(&root)));
         let bookmarks_file = opts.state_dir.join("bookmarks").join(format!("{}.txt", hash_path(&root)));
+        let places_file = opts.state_dir.join("places").join(format!("{}.txt", hash_path(&root)));
         let mut app = App {
             docs: Vec::new(),
             active: 0,
@@ -317,7 +318,7 @@ impl App {
             recent: crate::goto::load_recent(&recent_file),
             recent_file,
             bookmarks: crate::bookmarks::BookmarkState::load(bookmarks_file),
-            places: Default::default(),
+            places: crate::places::PlacesState::load(places_file),
             hippie: None,
             last_shift: None,
         };
@@ -562,6 +563,7 @@ impl App {
                 }
                 self.git_saved();
                 self.save_bookmarks();
+                self.save_places();
                 if myde_core::paths::clean(&path) == myde_core::paths::clean(&self.config_dir.join("config.toml")) {
                     self.reload_config();
                 }
@@ -809,6 +811,7 @@ impl App {
         self.finish_inplace_renames();
         // Always try to save again: an earlier failure may be fixed by now.
         if self.save_all() || self.quit_armed {
+            self.save_places();
             self.quit = true;
             return;
         }
@@ -836,6 +839,7 @@ impl App {
                 let _ = j.sync();
             }
         }
+        self.save_places();
         self.quit = true;
     }
 
