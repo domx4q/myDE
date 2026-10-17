@@ -89,6 +89,7 @@ pub mod semantic;
 #[cfg(not(feature = "lsp"))]
 #[path = "semantic_off.rs"]
 pub mod semantic;
+pub mod settings;
 pub mod side;
 #[cfg(feature = "lsp")]
 pub mod signature;
