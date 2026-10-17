@@ -202,7 +202,6 @@ impl App {
             Overlay::Evaluate(_) => self.evaluate_key(k),
             #[cfg(feature = "git")]
             Overlay::Commit(_) => self.commit_key(k),
-            #[cfg(feature = "git")]
             Overlay::Diff(_) => self.diff_key(k),
             Overlay::Recovery(_) => self.recovery_key(k),
             Overlay::History(_) => self.history_key(k),

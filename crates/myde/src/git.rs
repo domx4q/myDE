@@ -3,7 +3,7 @@
 
 use crate::app::{App, Waker};
 use crate::docview::DocView;
-use crate::overlay::{Overlay, PickKind, PickState};
+use crate::overlay::{DiffState, Overlay, PickKind, PickState};
 use myde_core::diff::{self, DiffLine, Hunk, Mark};
 use myde_core::git::{self as parse, Blame, Entry, FileState};
 use myde_core::text::{last_line, line_start};
@@ -338,13 +338,6 @@ pub struct CommitFile {
 }
 
 /// Diff in full screen; `back` is the commit dialog it came from.
-pub struct DiffState {
-    pub title: String,
-    pub diff: Vec<DiffLine>,
-    pub top: usize,
-    pub back: Option<Box<CommitState>>,
-}
-
 /// Name color of a file or folder state.
 pub fn color(theme: &myde_tui::theme::Theme, s: FileState) -> Color {
     match s {
@@ -803,10 +796,9 @@ impl App {
                 match (&c.note, c.files.get(c.selected)) {
                     (None, Some(f)) => {
                         let title = format!("Diff: {} (HEAD ↔ Arbeitskopie)", f.entry.path);
-                        let diff = c.diff.clone();
-                        let top = myde_tui::vcs::next_change(&diff, 0, true).unwrap_or(0).saturating_sub(3);
-                        let top = if diff.first().is_some_and(|l| l.tag != diff::Tag::Equal) { 0 } else { top };
-                        self.overlay = Overlay::Diff(DiffState { title, diff, top, back: Some(c) });
+                        let mut d = DiffState::new(title, c.diff.clone(), None);
+                        d.back = Some(c);
+                        self.overlay = Overlay::Diff(d);
                     }
                     _ => self.overlay = Overlay::Commit(c),
                 }
@@ -897,48 +889,8 @@ impl App {
         if diff.iter().all(|l| l.tag == diff::Tag::Equal) {
             return self.set_status("Keine Änderungen gegenüber HEAD");
         }
-        let top = myde_tui::vcs::next_change(&diff, 0, true).unwrap_or(0).saturating_sub(3);
-        let top = if diff.first().is_some_and(|l| l.tag != diff::Tag::Equal) { 0 } else { top };
-        self.overlay =
-            Overlay::Diff(DiffState { title: format!("Diff: {rel} (HEAD ↔ jetzt)"), diff, top, back: None });
-    }
-
-    pub(crate) fn diff_key(&mut self, k: &KeyEvent) -> bool {
-        let rows = myde_tui::vcs::diff_rows(self.layout.screen).max(1);
-        let Overlay::Diff(d) = &mut self.overlay else { return false };
-        let max = d.diff.len().saturating_sub(1);
-        let shift = k.modifiers.contains(KeyModifiers::SHIFT);
-        let alt_shift = shift && k.modifiers.contains(KeyModifiers::ALT);
-        match k.code {
-            KeyCode::Up => d.top = d.top.saturating_sub(1),
-            KeyCode::Down => d.top = (d.top + 1).min(max),
-            KeyCode::PageUp => d.top = d.top.saturating_sub(rows),
-            KeyCode::PageDown => d.top = (d.top + rows).min(max),
-            KeyCode::Home => d.top = 0,
-            KeyCode::End => d.top = max,
-            KeyCode::F(7) | KeyCode::Right | KeyCode::Left if k.code == KeyCode::F(7) || alt_shift => {
-                let forward = if k.code == KeyCode::F(7) { !shift } else { k.code == KeyCode::Right };
-                // The view shows three lines above a change: look from the change itself.
-                let from = (d.top + 3).min(max);
-                let from = if d.top == 0 && forward && d.diff.first().is_some_and(|l| l.tag != diff::Tag::Equal) {
-                    0
-                } else {
-                    from
-                };
-                match myde_tui::vcs::next_change(&d.diff, from, forward) {
-                    Some(i) => d.top = i.saturating_sub(3),
-                    None => self.set_status(if forward { "Letzte Änderung" } else { "Erste Änderung" }),
-                }
-            }
-            KeyCode::Esc | KeyCode::Enter => {
-                let Overlay::Diff(d) = std::mem::replace(&mut self.overlay, Overlay::None) else { return true };
-                if let Some(c) = d.back {
-                    self.overlay = Overlay::Commit(c);
-                }
-            }
-            _ => {}
-        }
-        true
+        let path = dv.doc.path.clone();
+        self.overlay = Overlay::Diff(DiffState::new(format!("Diff: {rel} (HEAD ↔ jetzt)"), diff, Some(path)));
     }
 
     // ---- menu ----
