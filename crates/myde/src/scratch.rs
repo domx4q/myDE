@@ -35,11 +35,13 @@ impl App {
         self.config_dir.join("scratches")
     }
 
+    #[cfg(feature = "run")]
     pub(crate) fn is_scratch(&self, path: &Path) -> bool {
         path.starts_with(self.scratch_dir())
     }
 
     /// Where a build of `path` puts `build/` and runs: the scratch folder or the project.
+    #[cfg(feature = "run")]
     pub(crate) fn build_root(&self, path: &Path) -> PathBuf {
         if self.is_scratch(path) { self.scratch_dir() } else { self.root.clone() }
     }
