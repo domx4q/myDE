@@ -55,6 +55,7 @@ und einzelne Shift-Tasten gar nicht. myDE merkt das beim Start und nimmt dann zu
 | Alt+Shift+F | Ctrl+Shift+F | In Dateien suchen |
 | Alt+Shift+R | Ctrl+Shift+R | In Dateien ersetzen |
 | Alt+Shift+A | Ctrl+Shift+A | Aktion suchen |
+| Ctrl+Alt+S | Einstellungen (wirken sofort, landen in `config.toml`) |
 | Alt+Shift+Z | Ctrl+Shift+Z | Wiederherstellen (Redo) |
 | Alt+Shift+Q | Ctrl+Shift+Q | Beenden |
 | Alt+Shift+B | Ctrl+Shift+B | Zur Typdeklaration |
