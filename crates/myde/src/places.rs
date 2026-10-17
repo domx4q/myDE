@@ -27,9 +27,53 @@ pub struct PlacesState {
     seq: u64,
     /// How far `Ctrl+Shift+Backspace` went back (index into the edits, newest first).
     step: Option<usize>,
+    /// Where the places are kept between starts (Spec 14.6), and what was written last.
+    file: PathBuf,
+    written: String,
+}
+
+/// Text of a file as a buffer has it (LF only); `None` if missing or too big.
+fn disk_text(path: &Path) -> Option<String> {
+    let small = std::fs::metadata(path).ok()?.len() <= 2 * 1024 * 1024;
+    small.then(|| std::fs::read_to_string(path).ok()).flatten().map(|t| t.replace("\r\n", "\n"))
+}
+
+/// Line and column of char `pos` in `text`.
+fn line_col(text: &str, pos: usize) -> (usize, usize) {
+    let before: String = text.chars().take(pos).collect();
+    let line = before.matches('\n').count();
+    (line, before.rsplit('\n').next().map_or(0, |l| l.chars().count()))
+}
+
+/// Char position of `line`, `col` in `text`; beyond the end: the end.
+fn pos_of(text: &str, line: usize, col: usize) -> usize {
+    let lines: Vec<&str> = text.split('\n').collect();
+    if line >= lines.len() {
+        return text.chars().count();
+    }
+    lines[..line].iter().map(|l| l.chars().count() + 1).sum::<usize>() + col.min(lines[line].chars().count())
 }
 
 impl PlacesState {
+    /// The places kept in `file`: `e|j  line  column  path` per line, oldest first.
+    pub(crate) fn load(file: PathBuf) -> PlacesState {
+        let mut st = PlacesState { file, ..Default::default() };
+        let text = std::fs::read_to_string(&st.file).unwrap_or_default();
+        for l in text.lines() {
+            let mut f = l.splitn(4, '\t');
+            let (Some(kind), Some(line), Some(col), Some(path)) = (f.next(), f.next(), f.next(), f.next()) else {
+                continue;
+            };
+            let (Ok(line), Ok(col)) = (line.parse(), col.parse()) else { continue };
+            let path = PathBuf::from(path);
+            let Some(t) = disk_text(&path) else { continue };
+            st.seq += 1;
+            st.list.push(Place { pos: pos_of(&t, line, col), path, edit: kind == "e", seq: st.seq });
+        }
+        st.written = text;
+        st
+    }
+
     /// The files of all places (a renamed file takes its places along).
     pub(crate) fn paths_mut(&mut self) -> impl Iterator<Item = &mut PathBuf> {
         self.list.iter_mut().map(|p| &mut p.path)
@@ -148,7 +192,12 @@ impl App {
                     let l = r.char_to_line(p.pos.min(r.len_chars()));
                     (l, r.line(l).to_string())
                 }
-                None => continue,
+                // A closed file (places from an earlier start): as it is on disk.
+                None => {
+                    let Some(t) = disk_text(&p.path) else { continue };
+                    let (l, _) = line_col(&t, p.pos);
+                    (l, t.split('\n').nth(l).unwrap_or_default().to_string())
+                }
             };
             if seen.contains(&(p.path.clone(), line)) {
                 continue;
@@ -164,6 +213,36 @@ impl App {
             });
         }
         items
+    }
+
+    /// Writes the places for the next start when they changed.
+    pub(crate) fn save_places(&mut self) {
+        let mut out = String::new();
+        for p in &self.places.list {
+            let text = match self.docs.iter().find(|d| d.doc.path == p.path) {
+                Some(d) => Some(d.doc.rope().to_string()),
+                None => disk_text(&p.path),
+            };
+            let path = p.path.to_string_lossy();
+            let Some(t) = text.filter(|_| !path.contains('\n')) else { continue };
+            let (line, col) = line_col(&t, p.pos);
+            out.push_str(&format!("{}\t{line}\t{col}\t{path}\n", if p.edit { 'e' } else { 'j' }));
+        }
+        if out != self.places.written && crate::goto::save_private_atomic(&self.places.file, &out).is_ok() {
+            self.places.written = out;
+        }
+    }
+
+    /// The selected place of `Ctrl+Shift+E` with a line before and after it.
+    pub(crate) fn place_preview(&self, path: &Path, line: usize) -> Vec<String> {
+        let text = match self.docs.iter().find(|d| d.doc.path == path) {
+            Some(d) => d.doc.rope().to_string(),
+            None => disk_text(path).unwrap_or_default(),
+        };
+        let lines: Vec<&str> = text.split('\n').collect();
+        (line.saturating_sub(1)..=line + 1)
+            .filter_map(|i| lines.get(i).map(|l| format!("{} {:>4}  {l}", if i == line { '›' } else { ' ' }, i + 1)))
+            .collect()
     }
 
     /// `Ctrl+Shift+E` in the list: only changes / everything.
