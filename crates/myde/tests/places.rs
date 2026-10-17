@@ -262,3 +262,70 @@ fn vim_deletes_stay_out_of_the_clipboard_history() {
     assert_eq!(shown.iter().filter(|l| l.contains("Zeile")).count(), 1, "only the yank: {shown:#?}");
     assert!(shown.iter().any(|l| l.contains("keep")));
 }
+
+// ---- M9f: snippet and across restarts (Spec 14.6) ----
+
+#[test]
+fn recent_locations_show_a_snippet_of_the_selected_place() {
+    let d = tmp("snippet");
+    fs::write(d.join("a.c"), lines(20)).unwrap();
+    let mut a = app(&d, &["a.c"]);
+    to_line(&mut a, 10);
+    typ(&mut a, "x");
+    assert!(dispatch(&mut a, "RecentLocations"));
+    let s = screen(&mut a, 100, 30);
+    let at = |t: &str| s.iter().position(|l| l.contains(t));
+    let (before, here, after) = (at("10  int v9;"), at("›   11  xint v10;"), at("12  int v11;"));
+    assert!(before.is_some() && here.is_some() && after.is_some(), "{s:#?}");
+    assert!(before < here && here < after, "{s:#?}");
+}
+
+#[test]
+fn places_survive_a_restart() {
+    let d = tmp("restart");
+    fs::write(d.join("a.c"), lines(30)).unwrap();
+    fs::write(d.join("b.c"), "int b;\r\nint c;\r\nint d;\r\n").unwrap();
+    let mut a = app(&d, &["a.c", "b.c"]);
+    to_line(&mut a, 2);
+    typ(&mut a, "y");
+    a.open(&d.join("a.c"));
+    to_line(&mut a, 20);
+    typ(&mut a, "x");
+    a.request_quit();
+    assert!(a.should_exit());
+    drop(a);
+    // Opened without those files: the places are back, read from disk.
+    fs::write(d.join("c.c"), "int main(void) { return 0; }\n").unwrap();
+    let mut a = app(&d, &["c.c"]);
+    assert!(dispatch(&mut a, "RecentLocations"));
+    let s = screen(&mut a, 100, 30);
+    assert!(s.iter().any(|l| l.contains("a.c:21") && l.contains("xint v20;")), "{s:#?}");
+    assert!(s.iter().any(|l| l.contains("b.c:3") && l.contains("yint d;")), "{s:#?}");
+    // Enter on the newest (a.c:21) opens the file at that place.
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(file_name(&a), "a.c");
+    assert_eq!(caret_line(&a), 20);
+}
+
+#[test]
+fn places_of_vanished_files_are_dropped_and_lines_clamped() {
+    let d = tmp("vanish");
+    fs::write(d.join("a.c"), lines(30)).unwrap();
+    fs::write(d.join("b.c"), lines(30)).unwrap();
+    let mut a = app(&d, &["a.c", "b.c"]);
+    to_line(&mut a, 25);
+    typ(&mut a, "x");
+    a.open(&d.join("a.c"));
+    to_line(&mut a, 25);
+    typ(&mut a, "x");
+    a.request_quit();
+    drop(a);
+    fs::remove_file(d.join("b.c")).unwrap();
+    fs::write(d.join("a.c"), "kurz\n").unwrap();
+    fs::write(d.join("c.c"), "int c;\n").unwrap();
+    let mut a = app(&d, &["c.c"]);
+    assert!(dispatch(&mut a, "RecentLocations"));
+    let s = screen(&mut a, 100, 30);
+    assert!(!s.iter().any(|l| l.contains("b.c")), "{s:#?}");
+    assert!(s.iter().any(|l| l.contains("a.c:")), "{s:#?}");
+}

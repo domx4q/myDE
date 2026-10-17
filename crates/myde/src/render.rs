@@ -672,6 +672,7 @@ impl App {
                         rows: &refs,
                         selected: st.selected,
                         footer: help,
+                        preview: &[],
                     };
                     cursor = Some(render_goto(buf, area, &view, &self.theme).cursor);
                     if let Some((label, field)) = self.settings_editing(st) {
@@ -690,6 +691,14 @@ impl App {
                         .map(|&i| (st.items[i].kind, st.items[i].name.as_str(), st.items[i].detail.as_str()))
                         .collect();
                     let footer = st.footer();
+                    let preview = match st.current().map(|it| &it.target) {
+                        Some(crate::goto::Target::Place(p, line, _))
+                            if matches!(st.tab, GotoTab::Locations | GotoTab::Changes) =>
+                        {
+                            self.place_preview(p, *line)
+                        }
+                        _ => Vec::new(),
+                    };
                     let view = GotoView {
                         title: if st.compare.is_some() { "Vergleichen mit …" } else { "Suchen" },
                         tabs: &tabs,
@@ -697,6 +706,7 @@ impl App {
                         rows: &rows,
                         selected: st.selected,
                         footer: &footer,
+                        preview: &preview,
                     };
                     let hits = render_goto(buf, area, &view, &self.theme);
                     cursor = Some(hits.cursor);
