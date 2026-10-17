@@ -337,6 +337,8 @@ impl App {
             KeyCode::Down if n > 0 => st.selected = (st.selected + 1) % n,
             KeyCode::PageUp => st.selected = st.selected.saturating_sub(10),
             KeyCode::PageDown => st.selected = (st.selected + 10).min(n.saturating_sub(1)),
+            // Choosing a file to compare with: only files, no other tab.
+            KeyCode::Tab | KeyCode::BackTab if st.compare.is_some() => {}
             KeyCode::Tab | KeyCode::BackTab => {
                 let back = k.code == KeyCode::BackTab || k.modifiers.contains(KeyModifiers::SHIFT);
                 if let Some(tab) = st.tab.next(!back) {
