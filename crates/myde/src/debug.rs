@@ -332,11 +332,11 @@ impl App {
             return self.set_status("Keine main()-Funktion in dieser Datei");
         };
         if target.kind == Kind::Auto {
+            let root = self.build_root(&target.file);
             let b = &self.config.build;
             let cc = if lang.is_some_and(|l| l.id == "cpp") { &b.cxx } else { &b.cc };
-            let (argv, out) =
-                build::auto_command(cc, &debug_cflags(&b.cflags), &b.ldflags, &target.sources, &self.root);
-            target.steps = vec![crate::run::Step { argv: crate::run::with_byte_columns(argv), cwd: self.root.clone() }];
+            let (argv, out) = build::auto_command(cc, &debug_cflags(&b.cflags), &b.ldflags, &target.sources, &root);
+            target.steps = vec![crate::run::Step { argv: crate::run::with_byte_columns(argv), cwd: root }];
             target.program = Some(out);
         }
         self.run.debug_after = true;

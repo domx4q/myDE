@@ -628,6 +628,8 @@ impl App {
                         crate::overlay::PickKind::Unwrap(..) => " ↑↓ wählen · Enter ausführen · Esc schließen",
                         crate::overlay::PickKind::Surround(..) => " 1–9 oder ↑↓ Enter · Esc schließen",
                         crate::overlay::PickKind::Menu(_) => " ↑↓ wählen · Enter ausführen · Esc schließen",
+                        crate::overlay::PickKind::NewScratch(_) => " ↑↓ wählen · Enter anlegen · Esc schließen",
+                        crate::overlay::PickKind::Scratches(_) => " ↑↓ · Enter öffnen · Entf in den Papierkorb · Esc",
                         #[cfg(feature = "lsp")]
                         crate::overlay::PickKind::Calls(..) => {
                             " ↑↓ · → auf · ← zu · Enter springen · Ctrl+Alt+H Richtung · Esc"

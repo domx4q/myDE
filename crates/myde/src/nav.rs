@@ -118,6 +118,14 @@ impl App {
                 }
             }
             KeyCode::Delete if matches!(p.kind, PickKind::Paste) => self.forget_history_entry(),
+            KeyCode::Delete if matches!(p.kind, PickKind::Scratches(_)) => {
+                if let Overlay::Pick(PickState { kind: PickKind::Scratches(mut list), selected, .. }) =
+                    std::mem::replace(&mut self.overlay, Overlay::None)
+                    && selected < list.len()
+                {
+                    self.delete_scratch(list.swap_remove(selected));
+                }
+            }
             #[cfg(feature = "run")]
             KeyCode::F(4) | KeyCode::Delete
                 if matches!(&p.kind, PickKind::RunConfig(l)
@@ -157,6 +165,16 @@ impl App {
             PickKind::Unwrap(mut list, version) => {
                 if p.selected < list.len() && self.menu_still_fits(version) {
                     self.apply_unwrap(list.swap_remove(p.selected));
+                }
+            }
+            PickKind::NewScratch(exts) => {
+                if let Some(e) = exts.get(p.selected) {
+                    self.new_scratch(e);
+                }
+            }
+            PickKind::Scratches(list) => {
+                if let Some(path) = list.get(p.selected) {
+                    self.open(path);
                 }
             }
             PickKind::Menu(ids) => {

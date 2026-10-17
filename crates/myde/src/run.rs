@@ -230,7 +230,8 @@ impl App {
     /// Starts `target`, after asking for compile_flags.txt the first time in an automatic build.
     pub(crate) fn start_or_ask(&mut self, target: Target, run: bool) {
         let c_file = self.lang_of(&target.file) == Lang::C;
-        if target.kind == Kind::Auto && c_file && !self.run.flags_asked && !self.has_compile_db() {
+        let scratch = self.is_scratch(&target.file);
+        if target.kind == Kind::Auto && c_file && !scratch && !self.run.flags_asked && !self.has_compile_db() {
             self.run.flags_asked = true;
             self.run.pending_target = Some(target);
             self.overlay = Overlay::Confirm(ConfirmState {
@@ -336,6 +337,9 @@ impl App {
     /// Target for `path` with the project as it is now.
     pub(crate) fn plan_for(&mut self, path: &Path) -> Option<Target> {
         let path = path.to_path_buf();
+        // A scratch file builds on its own, beside itself (Spec 14.3).
+        let scratch = self.is_scratch(&path);
+        let root = self.build_root(&path);
         let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned());
         let lang = self.lang_of(&path);
         let cpp = lang.id == "cpp";
@@ -343,11 +347,11 @@ impl App {
         // in a C project) builds the project as before.
         let text = if lang != Lang::C && !cpp { self.read_text(&path).unwrap_or_default() } else { String::new() };
         let plan = (lang != Lang::C && !cpp)
-            .then(|| build::language_plan(lang.id, &path, &self.root, text.lines().next().unwrap_or("")))
+            .then(|| build::language_plan(lang.id, &path, &root, text.lines().next().unwrap_or("")))
             .flatten();
         if let Some(plan) = plan {
             let (program, command, cwd) = match plan.launch {
-                Launch::Program(p) => (Some(p), None, path.parent().unwrap_or(&self.root).to_path_buf()),
+                Launch::Program(p) => (Some(p), None, path.parent().unwrap_or(&root).to_path_buf()),
                 Launch::Command(c) => (None, Some(c), plan.cwd.clone()),
             };
             return Some(Target {
@@ -362,21 +366,21 @@ impl App {
                 config: None,
             });
         }
-        match build::detect(&self.root) {
+        match if scratch { Kind::Auto } else { build::detect(&root) } {
             Kind::Make => Some(Target {
                 file: path,
                 kind: Kind::Make,
-                steps: vec![Step { argv: vec!["make".into()], cwd: self.root.clone() }],
+                steps: vec![Step { argv: vec!["make".into()], cwd: root.clone() }],
                 program: None,
                 command: None,
                 stem,
-                cwd: self.root.clone(),
+                cwd: root.clone(),
                 sources: Vec::new(),
                 config: None,
             }),
             Kind::CMake => {
                 let mut steps = Vec::new();
-                if !self.root.join("build/CMakeCache.txt").is_file() {
+                if !root.join("build/CMakeCache.txt").is_file() {
                     let argv = [
                         "cmake",
                         "-S",
@@ -386,12 +390,9 @@ impl App {
                         "-DCMAKE_BUILD_TYPE=Debug",
                         "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
                     ];
-                    steps.push(Step { argv: argv.map(String::from).to_vec(), cwd: self.root.clone() });
+                    steps.push(Step { argv: argv.map(String::from).to_vec(), cwd: root.clone() });
                 }
-                steps.push(Step {
-                    argv: ["cmake", "--build", "build"].map(String::from).to_vec(),
-                    cwd: self.root.clone(),
-                });
+                steps.push(Step { argv: ["cmake", "--build", "build"].map(String::from).to_vec(), cwd: root.clone() });
                 Some(Target {
                     file: path,
                     kind: Kind::CMake,
@@ -399,7 +400,7 @@ impl App {
                     program: None,
                     command: None,
                     stem,
-                    cwd: self.root.clone(),
+                    cwd: root.clone(),
                     sources: Vec::new(),
                     config: None,
                 })
@@ -412,17 +413,17 @@ impl App {
                 }
                 let read = |p: &Path| self.read_text(p);
                 let exts = if cpp { build::CPP_SOURCES } else { build::C_SOURCES };
-                let src = build::auto_sources_ext(&path, &self.root, &read, exts);
+                let src = build::auto_sources_ext(&path, &root, &read, exts);
                 let b = &self.config.build;
                 let cc = if cpp { &b.cxx } else { &b.cc };
-                let (argv, out) = build::auto_command(cc, &b.cflags, &b.ldflags, &src.files, &self.root);
+                let (argv, out) = build::auto_command(cc, &b.cflags, &b.ldflags, &src.files, &root);
                 Some(Target {
                     kind: Kind::Auto,
-                    steps: vec![Step { argv: with_byte_columns(argv), cwd: self.root.clone() }],
+                    steps: vec![Step { argv: with_byte_columns(argv), cwd: root.clone() }],
                     program: Some(out),
                     command: None,
                     stem,
-                    cwd: path.parent().unwrap_or(&self.root).to_path_buf(),
+                    cwd: path.parent().unwrap_or(&root).to_path_buf(),
                     file: path,
                     sources: src.files,
                     config: None,
@@ -441,10 +442,11 @@ impl App {
         self.run.stopped = false;
         self.run.selected = None;
         // The automatic build and rustc write to build/ (Spec 7.3: created when needed).
-        let auto = target.program.as_ref().is_some_and(|p| p.starts_with(self.root.join("build")));
+        let out = self.build_root(&target.file).join("build");
+        let auto = target.program.as_ref().is_some_and(|p| p.starts_with(&out));
         self.run.target = Some(target);
         self.show_run(run);
-        if auto && let Err(e) = std::fs::create_dir_all(self.root.join("build")) {
+        if auto && let Err(e) = std::fs::create_dir_all(&out) {
             self.run.console.print(&format!("\x1b[31mbuild/: {e}\x1b[0m\n"));
             return self.build_failed(None);
         }
