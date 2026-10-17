@@ -168,9 +168,16 @@ impl Feature {
             ],
             Feature::Format => &["ReformatCode"],
             Feature::Templates => &["ExpandLiveTemplateByTab", "InsertLiveTemplate"],
-            Feature::Run => {
-                &["ActivateRunToolWindow", "CompileDirty", "Run", "Rerun", "Stop", "NextOccurence", "PreviousOccurence"]
-            }
+            Feature::Run => &[
+                "ActivateRunToolWindow",
+                "CompileDirty",
+                "Run",
+                "Rerun",
+                "ChooseRunConfiguration",
+                "Stop",
+                "NextOccurence",
+                "PreviousOccurence",
+            ],
             Feature::Terminal => &["ActivateTerminalToolWindow"],
             Feature::FindInPath => &["FindInPath", "ReplaceInPath"],
             Feature::Notes => &[

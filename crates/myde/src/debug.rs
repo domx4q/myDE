@@ -126,6 +126,8 @@ struct Session {
     exit_code: Option<i64>,
     program: PathBuf,
     cwd: PathBuf,
+    /// Arguments of the run configuration for gdb's shell (`a 'b c' < datei`); `None`: none.
+    args: Option<String>,
     /// Since when the program runs (a step or `continue` without a stop yet).
     running_since: Option<Instant>,
     ending_since: Option<Instant>,
@@ -326,7 +328,7 @@ impl App {
             return self.set_error("Nicht alle Dateien gespeichert – nichts gebaut");
         }
         // Like Shift+F10: from a file without main() (a helper file), the last program.
-        let Some(mut target) = self.plan_for(&path).or_else(|| self.replan_last()) else {
+        let Some(mut target) = self.plan_configured(&path).or_else(|| self.replan_last()) else {
             return self.set_status("Keine main()-Funktion in dieser Datei");
         };
         if target.kind == Kind::Auto {
@@ -343,6 +345,11 @@ impl App {
 
     /// The build is done: `program` starts under gdb (instead of in the Run window).
     pub(crate) fn launch_debug(&mut self, program: PathBuf) {
+        let cwd = self.run.target.as_ref().map_or_else(|| self.root.clone(), |t| t.cwd.clone());
+        let config = self.run.target.as_ref().and_then(|t| t.config.clone()).unwrap_or_default();
+        if !config.input.is_empty() && !cwd.join(&config.input).is_file() {
+            return self.set_error(format!("Eingabedatei {} gibt es nicht", config.input));
+        }
         let (rows, cols) = self.console_size();
         self.debug.console = Console::new(rows, cols);
         let (tty, tty_path) = match Proc::tty(rows, cols, self.waker.clone()) {
@@ -358,8 +365,23 @@ impl App {
                 w();
             }
         };
-        let cwd = self.run.target.as_ref().map_or_else(|| self.root.clone(), |t| t.cwd.clone());
-        let client = match DapClient::spawn(&gdb_argv(&tty_path), &cwd, sink) {
+        let mut argv = gdb_argv(&tty_path);
+        // gdb starts the program through $SHELL: /bin/sh, whose quoting `shellwords::join` writes
+        // (fish or zsh would change some arguments); the program still sees the user's shell.
+        let mut env_lines: Vec<String> = std::env::var("SHELL").map(|s| format!("SHELL={s}")).into_iter().collect();
+        env_lines.extend(config.env_pairs().into_iter().map(|(k, v)| format!("{k}={v}")));
+        // Before `-i dap`; gdb takes `set environment` lines verbatim.
+        let at = argv.len() - 2;
+        let lines = env_lines.iter().flat_map(|e| ["-iex".to_string(), format!("set environment {e}")]);
+        argv.splice(at..at, lines.collect::<Vec<_>>());
+        // The program starts through gdb's shell: there `< datei` redirects standard input.
+        let mut args = myde_core::shellwords::join(&config.args);
+        if !config.input.is_empty() {
+            let input = myde_core::shellwords::join(std::slice::from_ref(&config.input));
+            args = format!("{args} < {input}").trim_start().to_string();
+        }
+        let args = (!args.is_empty()).then_some(args);
+        let client = match DapClient::spawn(&argv, &cwd, &[("SHELL", "/bin/sh")], sink) {
             Ok(c) => c,
             Err(e) => return self.set_error(format!("gdb: {e} (apt: gdb)")),
         };
@@ -375,6 +397,7 @@ impl App {
             exit_code: None,
             program,
             cwd,
+            args,
             running_since: None,
             ending_since: None,
         });
@@ -503,7 +526,8 @@ impl App {
         match what {
             Pending::Initialize if success => {
                 let Some(s) = &self.debug.session else { return };
-                let args = json!({"program": s.program, "cwd": s.cwd, "args": []});
+                // A string reaches the shell as it is (a list would be quoted word by word).
+                let args = json!({"program": s.program, "cwd": s.cwd, "args": s.args.as_deref().map_or(json!([]), |a| json!(a))});
                 self.debug_request("launch", args, Pending::Launch);
             }
             Pending::Initialize | Pending::Launch if !success => {

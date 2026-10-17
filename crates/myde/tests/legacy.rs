@@ -105,8 +105,13 @@ fn without_legacy_mode_nothing_changes() {
 fn readme_lists_every_replacement() {
     let (_, a) = legacy_app("readme");
     let readme = include_str!("../../../README.md");
-    let table: Vec<&str> =
-        readme.lines().filter(|l| l.starts_with("| Alt+Shift+")).map(|l| l.split('|').nth(1).unwrap().trim()).collect();
+    // Replacements are Alt+Shift+letter; Alt+Shift+F10 (run configurations) is JetBrains' own key.
+    let table: Vec<&str> = readme
+        .lines()
+        .filter(|l| l.starts_with("| Alt+Shift+"))
+        .map(|l| l.split('|').nth(1).unwrap().trim())
+        .filter(|k| k.len() == "Alt+Shift+A".len())
+        .collect();
     let mut bound: Vec<String> = a
         .keymap
         .action_ids()

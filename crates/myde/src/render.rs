@@ -617,6 +617,10 @@ impl App {
                         crate::overlay::PickKind::Actions(..) => " ↑↓ wählen · Enter ausführen · Esc schließen",
                         #[cfg(feature = "run")]
                         crate::overlay::PickKind::Program(_) => " ↑↓ wählen · Enter starten · Esc abbrechen",
+                        #[cfg(feature = "run")]
+                        crate::overlay::PickKind::RunConfig(_) => {
+                            " ↑↓ · Enter starten · F4 bearbeiten · Entf löschen · Esc"
+                        }
                         #[cfg(feature = "git")]
                         crate::overlay::PickKind::Vcs(_) => " ↑↓ wählen · Enter ausführen · Esc schließen",
                         crate::overlay::PickKind::Paste => " ↑↓ wählen · Enter einfügen · Entf entfernen · Esc",
@@ -638,6 +642,17 @@ impl App {
                     let title = format!("Signatur von {}", st.name);
                     let help = " ↑↓ · Alt+↑↓ verschieben · Alt+Einfg neu (Typ Name = Wert) · Alt+Entf weg · Enter";
                     cursor = overlays::render_form(buf, area, &title, &rows, st.selected, help, &self.theme);
+                }
+                #[cfg(feature = "run")]
+                Overlay::RunConfig(f) => {
+                    let rows: Vec<(String, &myde_tui::field::TextField)> = crate::runconfig::LABELS
+                        .iter()
+                        .zip(&f.fields)
+                        .map(|(l, field)| (format!("{l:<14}"), field))
+                        .collect();
+                    let help = " ↑↓ Feld · Argumente wie in der Shell · Enter speichern · Esc";
+                    cursor =
+                        overlays::render_form(buf, area, "Run-Konfiguration", &rows, f.selected, help, &self.theme);
                 }
                 #[cfg(feature = "lsp")]
                 Overlay::Rename(st) => {
