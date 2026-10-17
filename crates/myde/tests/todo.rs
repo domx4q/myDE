@@ -77,3 +77,18 @@ fn todo_comments_get_their_own_color() {
     assert_eq!(buf[(x, row)].fg, a.theme.todo);
     assert_ne!(a.theme.todo, a.theme.comment);
 }
+
+#[test]
+fn many_todos_are_all_listed_and_filter_by_path() {
+    let (d, mut a) = app();
+    fs::create_dir_all(d.join("sub")).unwrap();
+    for i in 0..250 {
+        fs::write(d.join(format!("sub/f{i}.c")), "// TODO x\n").unwrap();
+    }
+    assert!(myde::actions::dispatch(&mut a, "ActivateTODOToolWindow"));
+    assert_eq!(items(&a).len(), 252);
+    for c in "sub/f249".chars() {
+        key(&mut a, KeyCode::Char(c), M::NONE);
+    }
+    assert_eq!(items(&a), [("TODO x".to_string(), "sub/f249.c:1".to_string())]);
+}

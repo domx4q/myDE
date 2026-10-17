@@ -139,10 +139,15 @@ impl GotoState {
         let keys =
             self.items.iter().map(|i| if by_path && !i.key.is_empty() { i.key.as_str() } else { i.name.trim_start() });
         let mut shown = fuzzy::rank(query, keys);
-        self.more = shown.len() > MAX_SHOWN;
-        shown.truncate(MAX_SHOWN);
+        self.more = shown.len() > self.max_shown();
+        shown.truncate(self.max_shown());
         self.shown = shown;
         self.selected = 0;
+    }
+
+    /// The TODO list shows every hit (they cannot be found by a symbol name).
+    fn max_shown(&self) -> usize {
+        if self.tab == GotoTab::Todo { 5000 } else { MAX_SHOWN }
     }
 
     pub fn current(&self) -> Option<&GotoItem> {
@@ -150,7 +155,7 @@ impl GotoState {
     }
 
     pub fn footer(&self) -> String {
-        let count = if self.more { format!("{MAX_SHOWN}+") } else { self.shown.len().to_string() };
+        let count = if self.more { format!("{}+", self.max_shown()) } else { self.shown.len().to_string() };
         let cut = if self.truncated { " (Dateiliste gekürzt)" } else { "" };
         let tabs = match self.tab {
             t if GotoTab::CYCLE.contains(&t) => " · Tab Reiter",
@@ -298,7 +303,9 @@ impl App {
                     // Like Find in Path: big and binary files are skipped.
                     let small = std::fs::metadata(&path).is_ok_and(|m| m.len() <= 1024 * 1024);
                     let Some(bytes) = small.then(|| std::fs::read(&path).ok()).flatten() else { continue };
-                    if bytes.contains(&0) {
+                    // Most files have none: no lexing for them.
+                    let has = |w: &[u8]| bytes.windows(w.len()).any(|x| x == w);
+                    if bytes.contains(&0) || !(has(b"TODO") || has(b"FIXME")) {
                         continue;
                     }
                     (String::from_utf8_lossy(&bytes).into_owned(), myde_core::Lang::from_path(&path))
@@ -309,7 +316,8 @@ impl App {
                     kind: 'T',
                     name: t.text,
                     detail: format!("{}:{}", rel.display(), t.line + 1),
-                    key: String::new(),
+                    // With a `/` in the query the path filters.
+                    key: rel.display().to_string(),
                     target: Target::Place(path.clone(), t.line, t.col),
                 });
             }
