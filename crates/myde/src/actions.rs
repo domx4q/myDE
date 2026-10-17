@@ -128,6 +128,8 @@ pub const IMPLEMENTED: &[&str] = &[
     "GotoLine",
     "LocalHistory.ShowHistory",
     "ShowSettings",
+    "NewScratchFile",
+    "ShowScratchFiles",
     "CloseContent",
     "CloseActiveTab",
     "NextTab",
@@ -706,6 +708,14 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         }
         "ShowSettings" => {
             app.open_settings();
+            true
+        }
+        "NewScratchFile" => {
+            app.new_scratch_menu();
+            true
+        }
+        "ShowScratchFiles" => {
+            app.show_scratches();
             true
         }
         "CloseContent" | "CloseActiveTab" => {
