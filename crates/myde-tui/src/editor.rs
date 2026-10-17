@@ -116,7 +116,7 @@ pub fn render_editor(
         .into_iter()
         .map(|r| (r.line, r.sub, r.from, r.to, r.col, r.last))
         .collect();
-    let mut spans = (usize::MAX, Vec::new());
+    let mut spans = (usize::MAX, Vec::new(), Vec::new());
     for (row, &(line, sub, from, to, base, last)) in rows.iter().enumerate() {
         let y = area.y + row as u16;
         let gutter = Style::default().fg(theme.gutter_fg).bg(theme.gutter_bg);
@@ -179,9 +179,18 @@ pub fn render_editor(
         // A caret on a row start belongs to that row; the line end to the last row.
         let on_row = |p: usize| p >= from && (p < to || (last && p == le));
         if spans.0 != line {
-            spans = (line, hl.line_spans(rope, line));
+            let s = hl.line_spans(rope, line);
+            // Comments with TODO or FIXME get their own color (Spec 14.5).
+            let chars: Vec<char> = rope.line(line).chars().collect();
+            let todo = s
+                .iter()
+                .map(|x| {
+                    x.tok == Tok::Comment && myde_core::todo::word_at(&chars[x.start..x.end.min(chars.len())]).is_some()
+                })
+                .collect();
+            spans = (line, s, todo);
         }
-        let spans = &spans.1;
+        let (todo, spans) = (&spans.2, &spans.1);
         let mut span_i = 0;
         // Without wrap `base` is the first column shown, not the column of `from`. `col` counts
         // the hints shown before chars, `pure` the text's own columns (tab stops).
@@ -206,7 +215,8 @@ pub fn render_editor(
                 span_i += 1;
             }
             let tok = spans.get(span_i).filter(|s| s.start <= i).map_or(Tok::Text, |s| s.tok);
-            let mut style = Style::default().fg(theme.tok(tok)).bg(cell_bg(ls + i, doc, deco, theme, line_bg));
+            let fg = if tok == Tok::Comment && todo.get(span_i) == Some(&true) { theme.todo } else { theme.tok(tok) };
+            let mut style = Style::default().fg(fg).bg(cell_bg(ls + i, doc, deco, theme, line_bg));
             if let Some(k) = sem_at(ls + i)
                 && (k == Sem::Inactive || !matches!(tok, Tok::Comment | Tok::String))
             {
