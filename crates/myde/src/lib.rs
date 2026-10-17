@@ -13,6 +13,7 @@ pub mod bottom;
 pub mod calls;
 pub mod check;
 pub mod clipboard;
+pub mod compare;
 pub mod completion;
 pub mod config;
 #[cfg(feature = "debugger")]
