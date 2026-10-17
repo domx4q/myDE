@@ -117,3 +117,14 @@ fn binary_files_are_not_compared() {
     assert!(!matches!(a.overlay, Overlay::Diff(_)));
     assert!(a.status().unwrap().contains("Binärdatei"), "{:?}", a.status());
 }
+
+#[test]
+fn tab_keys_keep_the_file_chooser_comparing() {
+    let (_d, mut a) = app("tabkeys");
+    assert!(myde::actions::dispatch(&mut a, "CompareTwoFiles"));
+    key(&mut a, KeyCode::Tab, M::NONE);
+    key(&mut a, KeyCode::BackTab, M::SHIFT);
+    typ(&mut a, "b.c");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(shown(&a).0.contains("b.c"));
+}
