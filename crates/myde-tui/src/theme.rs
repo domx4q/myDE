@@ -23,6 +23,8 @@ pub struct Theme {
     pub number: Color,
     pub string: Color,
     pub comment: Color,
+    /// Comments with TODO or FIXME.
+    pub todo: Color,
     pub preproc: Color,
     pub tab_bg: Color,
     pub tab_active_bg: Color,
@@ -71,6 +73,7 @@ impl Theme {
             number: rgb(104, 151, 187),
             string: rgb(106, 135, 89),
             comment: rgb(128, 128, 128),
+            todo: rgb(168, 192, 35),
             preproc: rgb(187, 181, 41),
             tab_bg: rgb(60, 63, 65),
             tab_active_bg: rgb(78, 82, 84),
