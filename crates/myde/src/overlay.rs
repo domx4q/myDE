@@ -108,6 +108,10 @@ pub enum PickKind {
     Constant(Vec<Vec<(usize, usize)>>, usize, u64),
     /// Unwrap: one change per row; the document version.
     Unwrap(Vec<myde_core::Change>, u64),
+    /// Languages for a new scratch file (their extensions).
+    NewScratch(Vec<&'static str>),
+    /// Scratch files.
+    Scratches(Vec<PathBuf>),
     /// A menu of action IDs (Refactor menu).
     Menu(Vec<&'static str>),
     /// Call hierarchy (Ctrl+Alt+H): the file it was asked in (its server) and the tree.
