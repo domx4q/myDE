@@ -130,6 +130,8 @@ pub const IMPLEMENTED: &[&str] = &[
     "ShowSettings",
     "NewScratchFile",
     "ShowScratchFiles",
+    "CompareTwoFiles",
+    "CompareClipboardWithSelection",
     "CloseContent",
     "CloseActiveTab",
     "NextTab",
@@ -716,6 +718,14 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         }
         "ShowScratchFiles" => {
             app.show_scratches();
+            true
+        }
+        "CompareTwoFiles" => {
+            app.compare_two_files();
+            true
+        }
+        "CompareClipboardWithSelection" => {
+            app.compare_with_clipboard();
             true
         }
         "CloseContent" | "CloseActiveTab" => {

@@ -97,6 +97,8 @@ pub struct GotoState {
     pub truncated: bool,
     /// Line asked for with `name:12` (0-based).
     pub line: Option<usize>,
+    /// Choosing a file compares this one with it (Compare Two Files).
+    pub compare: Option<PathBuf>,
 }
 
 /// `main.c:12` → (`main.c`, line 11); other text unchanged.
@@ -120,6 +122,7 @@ impl GotoState {
             more: false,
             truncated,
             line: None,
+            compare: None,
         };
         s.refilter();
         s
@@ -385,6 +388,7 @@ impl App {
             self.unfocus_tools();
         }
         match item.target {
+            Target::File(p) if st.compare.is_some() => self.compare_files(st.compare.as_deref().unwrap_or(&p), &p),
             Target::File(p) => self.goto_file(&p, st.line),
             Target::Place(p, line, col) => self.goto_place(&p, line, col),
             Target::Note(rel) => {
