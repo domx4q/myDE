@@ -1,0 +1,426 @@
+//! Run configurations (Spec 14.1): arguments, standard input, environment and working folder
+//! per main file, kept in `.myde/run.toml` of the project.
+
+use serde::Deserialize;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct RunConfig {
+    pub name: String,
+    /// Main file, relative to the project root.
+    pub file: String,
+    pub args: Vec<String>,
+    /// Standard input from this file (relative to the working folder); empty: the keyboard.
+    pub input: String,
+    /// `NAME=value`.
+    pub env: Vec<String>,
+    /// Working folder relative to the project root; empty: as without a configuration.
+    pub cwd: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RunFile {
+    config: Vec<RunConfig>,
+}
+
+pub fn path(root: &Path) -> PathBuf {
+    root.join(".myde/run.toml")
+}
+
+/// Configurations of the project; a broken file gives none and a message, two with one name
+/// a message too (the list stays usable for starting, never for writing).
+pub fn load(root: &Path) -> (Vec<RunConfig>, Option<String>) {
+    match std::fs::read_to_string(path(root)) {
+        Ok(s) => match toml::from_str::<RunFile>(&s) {
+            Ok(mut f) => {
+                for c in &mut f.config {
+                    if let Ok(file) = normalize(root, &c.file) {
+                        c.file = file;
+                    }
+                }
+                let twice = f.config.iter().enumerate().find(|(i, c)| f.config[..*i].iter().any(|o| o.name == c.name));
+                let err = twice.map(|(_, c)| format!(".myde/run.toml: Name „{}“ doppelt", c.name));
+                (f.config, err)
+            }
+            Err(e) => (Vec::new(), Some(format!(".myde/run.toml: {e}"))),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Vec::new(), None),
+        Err(e) => (Vec::new(), Some(format!(".myde/run.toml: {e}"))),
+    }
+}
+
+/// `file` relative to the project without `./`; absolute paths inside the project are shortened.
+pub fn normalize(root: &Path, file: &str) -> Result<String, String> {
+    use std::path::Component;
+    let p = Path::new(file);
+    let rel = if p.is_absolute() {
+        p.strip_prefix(root).map_err(|_| format!("Datei {file} liegt nicht im Projekt"))?
+    } else {
+        p
+    };
+    let mut parts = Vec::new();
+    for c in rel.components() {
+        match c {
+            Component::Normal(s) => parts.push(s.to_string_lossy().into_owned()),
+            Component::CurDir => {}
+            _ => return Err(format!("Datei {file} liegt nicht im Projekt")),
+        }
+    }
+    Ok(parts.join("/"))
+}
+
+/// Writes all configurations (atomic; creates `.myde/`).
+pub fn save(root: &Path, list: &[RunConfig]) -> std::io::Result<()> {
+    use crate::config::{toml_string as s, toml_strings as l};
+    let mut out = String::from("# Run-Konfigurationen von myDE (Alt+Shift+F10).\n");
+    for c in list {
+        out.push_str(&format!(
+            "\n[[config]]\nname = {}\nfile = {}\nargs = {}\ninput = {}\nenv = {}\ncwd = {}\n",
+            s(&c.name),
+            s(&c.file),
+            l(&c.args),
+            s(&c.input),
+            l(&c.env),
+            s(&c.cwd)
+        ));
+    }
+    let p = path(root);
+    if let Some(dir) = p.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    myde_core::fileio::save_atomic(&p, out.as_bytes()).map(|_| ())
+}
+
+/// Checks a configuration before saving; `others` are the remaining ones of the project.
+pub fn check(c: &RunConfig, root: &Path, others: &[RunConfig]) -> Result<(), String> {
+    let name = c.name.trim();
+    if name.is_empty() {
+        return Err("Name fehlt".into());
+    }
+    if others.iter().any(|o| o.name.trim() == name) {
+        return Err(format!("Name „{name}“ gibt es schon"));
+    }
+    if c.file.is_empty() || !root.join(&c.file).is_file() {
+        return Err(format!("Datei {} gibt es nicht", c.file));
+    }
+    let var = |k: &str| {
+        k.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    };
+    if let Some(e) = c.env.iter().find(|e| !e.split_once('=').is_some_and(|(k, _)| var(k))) {
+        return Err(format!("Umgebung: „{e}“ ist nicht NAME=wert"));
+    }
+    if !c.cwd.is_empty() && !root.join(&c.cwd).is_dir() {
+        return Err(format!("Ordner {} gibt es nicht", c.cwd));
+    }
+    Ok(())
+}
+
+impl RunConfig {
+    /// Working folder: the configured one, else `default`.
+    pub fn cwd_in(&self, root: &Path, default: &Path) -> PathBuf {
+        if self.cwd.is_empty() { default.to_path_buf() } else { root.join(&self.cwd) }
+    }
+
+    /// `NAME=value` split at the first `=`.
+    pub fn env_pairs(&self) -> Vec<(String, String)> {
+        self.env.iter().filter_map(|e| e.split_once('=')).map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("myde-runcfg-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn sample() -> RunConfig {
+        RunConfig {
+            name: "mit \"Daten\"".into(),
+            file: "aufgabe1.c".into(),
+            args: vec!["10".into(), "zwei Wörter".into(), "back\\slash".into(), "".into()],
+            input: "eingabe.txt".into(),
+            env: vec!["LANG=C".into(), "X=a=b".into()],
+            cwd: "".into(),
+        }
+    }
+
+    #[test]
+    fn save_and_load_round_trip() {
+        let d = tmp("round");
+        assert_eq!(load(&d), (Vec::new(), None), "no file: nothing");
+        let list = vec![sample(), RunConfig { name: "b\n\t".into(), file: "b.c".into(), ..Default::default() }];
+        save(&d, &list).unwrap();
+        assert_eq!(load(&d), (list, None));
+        save(&d, &[]).unwrap();
+        assert_eq!(load(&d), (Vec::new(), None));
+    }
+
+    #[test]
+    fn broken_file_gives_a_message() {
+        let d = tmp("broken");
+        std::fs::create_dir_all(d.join(".myde")).unwrap();
+        std::fs::write(path(&d), "[[config]\n").unwrap();
+        let (list, err) = load(&d);
+        assert!(list.is_empty());
+        assert!(err.unwrap().starts_with(".myde/run.toml"));
+    }
+
+    #[test]
+    fn check_names_files_env_and_folder() {
+        let d = tmp("check");
+        std::fs::write(d.join("aufgabe1.c"), "int main(void) { return 0; }\n").unwrap();
+        let others = vec![RunConfig { name: "andere".into(), ..Default::default() }];
+        let ok = RunConfig { name: "a".into(), file: "aufgabe1.c".into(), ..Default::default() };
+        assert_eq!(check(&ok, &d, &others), Ok(()));
+        let bad = |c: RunConfig| check(&c, &d, &others).unwrap_err();
+        assert_eq!(bad(RunConfig { name: " ".into(), ..ok.clone() }), "Name fehlt");
+        assert_eq!(bad(RunConfig { name: "andere".into(), ..ok.clone() }), "Name „andere“ gibt es schon");
+        assert_eq!(bad(RunConfig { file: "fehlt.c".into(), ..ok.clone() }), "Datei fehlt.c gibt es nicht");
+        assert_eq!(bad(RunConfig { env: vec!["1X=2".into()], ..ok.clone() }), "Umgebung: „1X=2“ ist nicht NAME=wert");
+        assert_eq!(bad(RunConfig { env: vec!["X".into()], ..ok.clone() }), "Umgebung: „X“ ist nicht NAME=wert");
+        assert_eq!(bad(RunConfig { cwd: "nein".into(), ..ok.clone() }), "Ordner nein gibt es nicht");
+        std::fs::create_dir_all(d.join("daten")).unwrap();
+        assert_eq!(check(&RunConfig { cwd: "daten".into(), ..ok }, &d, &others), Ok(()));
+    }
+
+    #[test]
+    fn folder_and_environment() {
+        let root = Path::new("/p");
+        let c = sample();
+        assert_eq!(c.cwd_in(root, Path::new("/p/sub")), PathBuf::from("/p/sub"));
+        let c = RunConfig { cwd: "daten".into(), ..c };
+        assert_eq!(c.cwd_in(root, Path::new("/p/sub")), PathBuf::from("/p/daten"));
+        assert_eq!(c.env_pairs(), [("LANG".into(), "C".into()), ("X".into(), "a=b".into())]);
+    }
+}
+
+// ---- Alt+Shift+F10: list and form ----
+
+use crate::app::App;
+use crate::overlay::{ConfirmKind, ConfirmState, Overlay, PickKind, PickState};
+use myde_core::shellwords;
+use myde_tui::field::TextField;
+use myde_tui::input;
+use ratatui::crossterm::event::{KeyCode, KeyEvent};
+
+/// A row of the Alt+Shift+F10 list.
+#[derive(Clone, Debug)]
+pub enum Entry {
+    Config(RunConfig),
+    /// The active file without a configuration.
+    Plain,
+    /// New configuration for this file (relative; empty: none open).
+    New(String),
+}
+
+pub const LABELS: [&str; 6] = ["Name", "Datei", "Argumente", "Eingabedatei", "Umgebung", "Arbeitsordner"];
+
+/// The form of one configuration.
+pub struct Form {
+    pub fields: Vec<TextField>,
+    pub selected: usize,
+    /// Name of the configuration being edited; `None`: a new one.
+    pub editing: Option<String>,
+}
+
+impl Form {
+    fn new(c: &RunConfig, editing: Option<String>) -> Form {
+        let fields = vec![
+            TextField::selected(&c.name),
+            TextField::new(&c.file),
+            TextField::new(&shellwords::join(&c.args)),
+            TextField::new(&c.input),
+            TextField::new(&shellwords::join(&c.env)),
+            TextField::new(&c.cwd),
+        ];
+        Form { fields, selected: 0, editing }
+    }
+
+    /// The configuration the fields describe.
+    fn config(&self) -> Result<RunConfig, String> {
+        let f = |i: usize| self.fields[i].text.trim().to_string();
+        let args = shellwords::split(&self.fields[2].text).map_err(|e| format!("Argumente: {e}"))?;
+        let env = shellwords::split(&self.fields[4].text).map_err(|e| format!("Umgebung: {e}"))?;
+        Ok(RunConfig { name: f(0), file: f(1), args, input: f(3), env, cwd: f(5) })
+    }
+}
+
+impl App {
+    /// The active file relative to the project.
+    fn active_rel(&self) -> Option<String> {
+        let p = &self.active_doc()?.doc.path;
+        p.strip_prefix(&self.root).ok().map(|r| r.display().to_string())
+    }
+
+    /// `ChooseRunConfiguration` (Alt+Shift+F10).
+    pub fn choose_run_configuration(&mut self) {
+        let list = self.run_configs();
+        let rel = self.active_rel();
+        let chosen = rel.as_ref().and_then(|r| self.run.config_choice.get(r).cloned());
+        let mut entries = Vec::new();
+        let mut rows = Vec::new();
+        for c in list {
+            let mut row = format!("{} – {}", c.name, c.file);
+            if !c.args.is_empty() {
+                row = format!("{row} {}", shellwords::join(&c.args));
+            }
+            if !c.input.is_empty() {
+                row = format!("{row} < {}", c.input);
+            }
+            rows.push(row);
+            entries.push(Entry::Config(c));
+        }
+        // Starts on the configuration Shift+F10 would use.
+        let mine = |c: &RunConfig, name: Option<&str>| {
+            Some(c.file.as_str()) == rel.as_deref() && name.is_none_or(|n| n == c.name)
+        };
+        let find = |name: Option<&str>| entries.iter().position(|e| matches!(e, Entry::Config(c) if mine(c, name)));
+        let selected = match chosen.as_deref() {
+            Some("") => entries.len(),
+            Some(n) => find(Some(n)).or_else(|| find(None)).unwrap_or(0),
+            None => find(None).unwrap_or(0),
+        };
+        rows.push("Aktuelle Datei (ohne Konfiguration)".into());
+        entries.push(Entry::Plain);
+        let file = rel.unwrap_or_default();
+        rows.push(if file.is_empty() {
+            "Neue Konfiguration …".into()
+        } else {
+            format!("Neue Konfiguration für {file} …")
+        });
+        entries.push(Entry::New(file));
+        self.overlay = Overlay::Pick(PickState {
+            title: "Run-Konfiguration".into(),
+            rows,
+            selected,
+            kind: PickKind::RunConfig(entries),
+        });
+    }
+
+    /// Enter in the list.
+    pub(crate) fn run_entry_chosen(&mut self, e: Entry) {
+        match e {
+            Entry::Config(c) => {
+                self.run.config_choice.insert(c.file.clone(), c.name.clone());
+                let path = self.root.join(&c.file);
+                if !path.is_file() {
+                    return self.set_error(format!("Datei {} gibt es nicht", c.file));
+                }
+                let missing = format!("Keine main()-Funktion in {}", c.file);
+                self.run_planned(missing, |app| {
+                    let t = app.plan_for(&path)?;
+                    Some(app.with_config(t, Some(c)))
+                });
+            }
+            Entry::Plain => {
+                // Also from a helper file (the last program then runs): without configuration.
+                self.run_planned("Keine main()-Funktion in dieser Datei".into(), |app| {
+                    let path = app.active_doc()?.doc.path.clone();
+                    let t = app.plan_for(&path).or_else(|| app.replan_last())?;
+                    let rel = t.file.strip_prefix(&app.root).unwrap_or(&t.file).display().to_string();
+                    app.run.config_choice.insert(rel, String::new());
+                    Some(app.with_config(t, None))
+                });
+            }
+            Entry::New(file) => {
+                let name = std::path::Path::new(&file).file_stem().map(|s| s.to_string_lossy().into_owned());
+                let c = RunConfig { name: name.unwrap_or_default(), file, ..Default::default() };
+                self.overlay = Overlay::RunConfig(Box::new(Form::new(&c, None)));
+            }
+        }
+    }
+
+    /// F4 in the list.
+    pub(crate) fn run_entry_edit(&mut self, e: &Entry) {
+        if let Entry::Config(c) = e {
+            self.overlay = Overlay::RunConfig(Box::new(Form::new(c, Some(c.name.clone()))));
+        }
+    }
+
+    /// Delete in the list: asks first.
+    pub(crate) fn run_entry_delete(&mut self, e: &Entry) {
+        if let Entry::Config(c) = e {
+            self.overlay = Overlay::Confirm(ConfirmState {
+                text: format!("Run-Konfiguration „{}“ löschen?\n\nEnter: löschen · Esc: behalten", c.name),
+                kind: ConfirmKind::DeleteRunConfig(c.name.clone()),
+            });
+        }
+    }
+
+    /// The configurations for changing them; `None` (with a message) while the file is broken.
+    fn run_configs_for_write(&mut self) -> Option<Vec<RunConfig>> {
+        let (list, err) = load(&self.root);
+        match err {
+            Some(e) => {
+                self.set_error(format!("{e} – erst reparieren"));
+                None
+            }
+            None => Some(list),
+        }
+    }
+
+    pub(crate) fn delete_run_config(&mut self, name: &str) {
+        let Some(mut list) = self.run_configs_for_write() else { return };
+        list.retain(|c| c.name != name);
+        match save(&self.root, &list) {
+            Ok(()) => self.set_status(format!("Run-Konfiguration „{name}“ gelöscht")),
+            Err(e) => self.set_error(format!(".myde/run.toml: {e}")),
+        }
+    }
+
+    pub(crate) fn run_config_key(&mut self, k: &KeyEvent) -> bool {
+        let Overlay::RunConfig(f) = &mut self.overlay else { return false };
+        let last = f.fields.len() - 1;
+        match k.code {
+            KeyCode::Esc => self.overlay = Overlay::None,
+            KeyCode::Enter => self.save_run_config(),
+            KeyCode::Up | KeyCode::BackTab => f.selected = f.selected.checked_sub(1).unwrap_or(last),
+            KeyCode::Down | KeyCode::Tab => f.selected = if f.selected >= last { 0 } else { f.selected + 1 },
+            _ => {
+                if let Some(fk) = input::field_key(k) {
+                    f.fields[f.selected].apply(fk);
+                }
+            }
+        }
+        true
+    }
+
+    /// Enter in the form: checks, then saves; the configuration becomes its file's choice.
+    fn save_run_config(&mut self) {
+        let Overlay::RunConfig(f) = &self.overlay else { return };
+        let editing = f.editing.clone();
+        let mut c = match f.config() {
+            Ok(c) => c,
+            Err(e) => return self.set_status(e),
+        };
+        match normalize(&self.root, &c.file) {
+            Ok(file) => c.file = file,
+            Err(e) => return self.set_status(e),
+        }
+        let Some(mut list) = self.run_configs_for_write() else { return };
+        let at = editing.as_ref().and_then(|n| list.iter().position(|o| &o.name == n));
+        let others: Vec<RunConfig> =
+            list.iter().enumerate().filter(|(i, _)| Some(*i) != at).map(|(_, o)| o.clone()).collect();
+        if let Err(e) = check(&c, &self.root, &others) {
+            return self.set_status(e);
+        }
+        match at {
+            Some(i) => list[i] = c.clone(),
+            None => list.push(c.clone()),
+        }
+        if let Err(e) = save(&self.root, &list) {
+            return self.set_error(format!(".myde/run.toml: {e}"));
+        }
+        self.run.config_choice.insert(c.file.clone(), c.name.clone());
+        self.overlay = Overlay::None;
+        self.set_status(format!("Run-Konfiguration „{}“ gespeichert", c.name));
+    }
+}

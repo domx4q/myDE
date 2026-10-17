@@ -32,6 +32,7 @@ pub mod pathsearch;
 pub mod project;
 pub mod search;
 pub mod selection;
+pub mod shellwords;
 pub mod signature;
 pub mod statement;
 pub mod surround;
