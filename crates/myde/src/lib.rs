@@ -84,6 +84,7 @@ pub mod runconfig;
 pub mod runtime;
 #[cfg(feature = "lsp")]
 pub mod safedelete;
+pub mod scratch;
 #[cfg(feature = "lsp")]
 pub mod semantic;
 #[cfg(not(feature = "lsp"))]
