@@ -84,6 +84,11 @@ pub fn install_panic_hook(log: PathBuf) {
         if let Some(dir) = log.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
+        // Repeated panics (a hostile program output) never fill the disk: past 1 MB the log
+        // becomes crash.log.old, the newest panics stay.
+        if std::fs::metadata(&log).is_ok_and(|m| m.len() > 1 << 20) {
+            let _ = std::fs::rename(&log, log.with_extension("log.old"));
+        }
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(&log) {
             let _ = writeln!(f, "[{}] {info}\n{bt}\n", now_ms());
         }
@@ -190,4 +195,25 @@ pub fn run(opts: Options) -> io::Result<()> {
     #[cfg(feature = "media")]
     crate::media::cleanup();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_full_crash_log_is_rotated_instead_of_growing() {
+        let d = std::env::temp_dir().join(format!("myde-crashlog-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let log = d.join("crash.log");
+        std::fs::write(&log, vec![b'x'; (1 << 20) + 1]).unwrap();
+        let old = panic::take_hook();
+        install_panic_hook(log.clone());
+        let _ = panic::catch_unwind(|| panic!("boom"));
+        panic::set_hook(old);
+        assert!(std::fs::metadata(&log).unwrap().len() < 1 << 20, "the log starts anew");
+        assert!(std::fs::read_to_string(&log).unwrap().contains("boom"), "the newest panic is kept");
+        assert_eq!(std::fs::metadata(log.with_extension("log.old")).unwrap().len(), (1 << 20) + 1);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 }
