@@ -20,6 +20,11 @@ pub enum ExtractError {
     Jump,
     /// `case`/`default` without its `switch`.
     Case,
+    /// A label of the lines is the target of a `goto` outside them.
+    Label,
+    /// `#define`/`#undef` (it would reach the code before the lines), half an `#if` group or
+    /// part of a macro.
+    Preprocessor,
 }
 
 /// The selected lines inside their function.
@@ -188,7 +193,7 @@ pub fn region(rope: &Rope, lang: Lang, first: usize, last: usize) -> Result<Regi
     }
     let from = line_start(rope, first);
     let to = if last + 1 < rope.len_lines() { line_start(rope, last + 1) } else { rope.len_chars() };
-    let (list, _, _) = crate::decl::structure(rope, lang);
+    let (list, states, pp) = crate::decl::structure(rope, lang);
     let pairs = pairs(&list);
     let braces: Vec<(usize, usize)> = pairs.iter().filter(|p| p.2 == '{').map(|p| (p.0, p.1)).collect();
     let nested = |o: usize| braces.iter().any(|b| b.0 < o && o < b.1);
@@ -211,6 +216,25 @@ pub fn region(rope: &Rope, lang: Lang, first: usize, last: usize) -> Result<Regi
             }
     });
     let Some((fn_open, fn_close)) = body else { return Err(ExtractError::OutsideFunction) };
+    // Directives move with the lines: a `#define` then reaches the code before them, half an
+    // `#if` group or a macro cut in two breaks both functions.
+    let continues = |l: usize| pp[l] && line_string(rope, l).trim_end().ends_with('\\');
+    if (first > 0 && continues(first - 1)) || continues(last) {
+        return Err(ExtractError::Preprocessor);
+    }
+    let mut groups = 0usize;
+    for line in (first..=last).filter(|&l| pp[l] && states[l] == LexState::Normal && (l == 0 || !continues(l - 1))) {
+        match crate::constant::directive(&line_string(rope, line)) {
+            "define" | "undef" => return Err(ExtractError::Preprocessor),
+            "if" | "ifdef" | "ifndef" => groups += 1,
+            "else" | "elif" | "elifdef" | "elifndef" if groups == 0 => return Err(ExtractError::Preprocessor),
+            "endif" => groups = groups.checked_sub(1).ok_or(ExtractError::Preprocessor)?,
+            _ => {}
+        }
+    }
+    if groups != 0 {
+        return Err(ExtractError::Preprocessor);
+    }
     let code = spans(rope, lang);
     let inside: Vec<&(usize, usize, Tok)> = code.iter().filter(|s| from <= s.0 && s.1 <= to).collect();
     let (Some(&&first_tok), Some(&&last_tok)) = (inside.first(), inside.last()) else {
@@ -278,6 +302,19 @@ pub fn region(rope: &Rope, lang: Lang, first: usize, last: usize) -> Result<Regi
             "continue" if !in_selected_block(&LOOPS) => return Err(ExtractError::Jump),
             "case" | "default" if !in_selected_block(&["switch"]) => return Err(ExtractError::Case),
             _ => {}
+        }
+    }
+    // A label of the lines (`name:` at the start of a statement) that a `goto` outside them targets.
+    for (k, t) in inside.iter().enumerate() {
+        let next = inside.get(k + 1).map(|n| text_of(n)).unwrap_or_default();
+        let prev = code.iter().rev().find(|s| s.1 <= t.0).map(text_of).unwrap_or_default();
+        if t.2 != Tok::Ident || next != ":" || !prev.ends_with([';', '{', '}', ':']) {
+            continue;
+        }
+        let name = text_of(t);
+        let outside = |p: usize| fn_open < p && p < fn_close && (p < from || p >= to);
+        if code.windows(2).any(|w| outside(w[0].0) && text_of(&w[0]) == "goto" && text_of(&w[1]) == name) {
+            return Err(ExtractError::Label);
         }
     }
     let loop_start = enclosing_loop(rope, &list, &pairs, &code, fn_open, first_tok.0);
@@ -564,6 +601,27 @@ mod tests {
         let w = "void f(int n) {\n    while (n) {\n        if (n > 2) {\n            n--;\n        }\n    }\n}\n";
         assert_eq!(reg(w, 3, 3).unwrap().loop_start, Some(w.find("while").unwrap()));
         assert_eq!(reg(P, 4, 4).unwrap().loop_start, None);
+    }
+
+    #[test]
+    fn review_directives_and_labels_in_the_lines() {
+        let e =
+            "int main(void) {\n    int v = 1;\n#ifdef NOPE\n    v = 2;\n#else\n    v = 3;\n#endif\n    return v;\n}\n";
+        assert!(reg(e, 2, 6).is_ok(), "a whole #ifdef group");
+        assert!(reg(e, 5, 5).is_ok(), "inside one branch");
+        assert_eq!(reg(e, 3, 5), Err(ExtractError::Preprocessor), "#else without its #ifdef");
+        assert_eq!(reg(e, 1, 2), Err(ExtractError::Preprocessor), "#ifdef without its #endif");
+        assert_eq!(reg(e, 5, 6), Err(ExtractError::Preprocessor), "#endif without its #ifdef");
+        let d = "int N = 5;\nint main(void) {\n    int a = N;\n    int b = 0;\n#define N 7\n    b = N;\n    return a + b;\n}\n";
+        assert_eq!(reg(d, 4, 5), Err(ExtractError::Preprocessor), "the define would reach `int a = N`");
+        let m = "int main(void) {\n    int a = 0;\n#define M(x) \\\n    x\n    a = M(1);\n    return a;\n}\n";
+        assert_eq!(reg(m, 3, 4), Err(ExtractError::Preprocessor), "the rest of a macro");
+        let g =
+            "int main(void) {\n    int i = 0;\nloop:\n    i++;\n    if (i < 3)\n        goto loop;\n    return i;\n}\n";
+        assert_eq!(reg(g, 2, 3), Err(ExtractError::Label));
+        assert!(reg(g, 3, 3).is_ok(), "the statement after the label");
+        let t = "int f(int c) {\n    int x = 0;\n    x = c ? c : 2;\n    return x;\n}\n";
+        assert!(reg(t, 2, 2).is_ok(), "`?:` holds no label");
     }
 
     #[test]
