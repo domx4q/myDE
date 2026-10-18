@@ -112,6 +112,25 @@ fn scratches_count_up_and_text_ones_are_empty() {
 }
 
 #[test]
+fn a_new_scratch_never_takes_a_name_in_use() {
+    let (d, mut a) = app("taken");
+    let dir = d.join("config/scratches");
+    fs::create_dir_all(&dir).unwrap();
+    // A dangling link holds scratch_1.c; scratch_2.c is open with unsaved text, gone on disk.
+    std::os::unix::fs::symlink(d.join("nirgends.c"), dir.join("scratch_1.c")).unwrap();
+    new_scratch(&mut a, "C");
+    assert_eq!(path(&a), dir.join("scratch_2.c"));
+    let i = a.active;
+    a.docs[i].doc.replace_all("mein ungespeicherter Text\n").unwrap();
+    fs::remove_file(dir.join("scratch_2.c")).unwrap();
+    new_scratch(&mut a, "C");
+    assert_eq!(path(&a), dir.join("scratch_3.c"));
+    assert!(text(&a).contains("int main(void)"), "{}", text(&a));
+    assert_eq!(a.docs[i].doc.rope().to_string(), "mein ungespeicherter Text\n");
+    assert!(!d.join("nirgends.c").exists());
+}
+
+#[test]
 fn the_list_opens_and_deletes_scratches() {
     let (d, mut a) = app("list");
     new_scratch(&mut a, "C");
