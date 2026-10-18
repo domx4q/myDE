@@ -62,6 +62,7 @@ const RUN_GLOBAL: &[&str] = &[
     "ActivateBookmarksToolWindow",
     "ActivateFindToolWindow",
     "ActivateProblemsViewToolWindow",
+    "HideActiveWindow",
     "Stop",
     "Run",
     "Rerun",

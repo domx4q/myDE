@@ -16,6 +16,7 @@ const TERM_GLOBAL: &[&str] = &[
     "ActivateFindToolWindow",
     "ActivateRunToolWindow",
     "ActivateProblemsViewToolWindow",
+    "HideActiveWindow",
 ];
 
 #[derive(Default)]

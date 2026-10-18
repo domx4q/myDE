@@ -51,6 +51,7 @@ const DEBUG_GLOBAL: &[&str] = &[
     "ActivateProblemsViewToolWindow",
     "ActivateBookmarksToolWindow",
     "ActivateFindToolWindow",
+    "HideActiveWindow",
     "Run",
     "Rerun",
 ];
