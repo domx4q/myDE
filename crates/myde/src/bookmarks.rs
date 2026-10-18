@@ -212,7 +212,7 @@ impl App {
                 let text = match self.docs.iter().find(|dv| dv.doc.path == path) {
                     Some(dv) => {
                         let r = dv.doc.rope();
-                        (line < r.len_lines()).then(|| r.line(line).to_string()).unwrap_or_default()
+                        if line < r.len_lines() { r.line(line).to_string() } else { String::new() }
                     }
                     None => texts
                         .entry(path.clone())
