@@ -21,6 +21,35 @@ use std::time::{Duration, Instant};
 enum Msg {
     Term(event::Event),
     Wake,
+    /// The terminal input is gone for good (see `read_input`).
+    InputGone,
+}
+
+/// Reads terminal events until the app is gone. Reading that keeps failing, or a panic in the
+/// terminal's input parser (crossterm keeps the bad bytes and fails on them again), ends with
+/// `Msg::InputGone`: without input the app would run on deaf, unable to be quit.
+fn read_input(mut read: impl FnMut() -> io::Result<event::Event>, tx: &mpsc::Sender<Msg>) {
+    let mut errors = 0;
+    let gone = panic::catch_unwind(AssertUnwindSafe(|| {
+        loop {
+            match read() {
+                Ok(ev) => {
+                    errors = 0;
+                    if tx.send(Msg::Term(ev)).is_err() {
+                        return false;
+                    }
+                }
+                Err(_) if errors < 20 => {
+                    errors += 1;
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Err(_) => return true,
+            }
+        }
+    }));
+    if gone.unwrap_or(true) {
+        let _ = tx.send(Msg::InputGone);
+    }
 }
 
 /// Restores the terminal on every exit path, including panics that unwind out of `run`.
@@ -123,20 +152,23 @@ pub fn run(opts: Options) -> io::Result<()> {
     app.waker = Some(Arc::new(move || {
         let _ = wake_tx2.send(Msg::Wake);
     }));
-    std::thread::spawn(move || {
-        while let Ok(ev) = event::read() {
-            if tx.send(Msg::Term(ev)).is_err() {
-                break;
-            }
-        }
-    });
+    std::thread::spawn(move || read_input(event::read, &tx));
+    let mut input_gone = false;
     loop {
         match rx.recv_timeout(Duration::from_millis(100)) {
             Ok(msg) => {
                 for msg in std::iter::once(msg).chain(std::iter::from_fn(|| rx.try_recv().ok())) {
-                    if let Msg::Term(ev) = msg {
-                        guarded(&mut app, |a| a.handle_event(ev));
-                        guarded(&mut app, App::after_event);
+                    match msg {
+                        Msg::Term(ev) => {
+                            guarded(&mut app, |a| a.handle_event(ev));
+                            guarded(&mut app, App::after_event);
+                        }
+                        // Like a closed terminal: everything saved, then out.
+                        Msg::InputGone => {
+                            input_gone = true;
+                            app.force_quit();
+                        }
+                        Msg::Wake => {}
                     }
                 }
             }
@@ -189,5 +221,55 @@ pub fn run(opts: Options) -> io::Result<()> {
     drop(guard);
     #[cfg(feature = "media")]
     crate::media::cleanup();
+    if input_gone {
+        return Err(io::Error::other("Terminaleingabe nicht mehr lesbar – alles gespeichert, myDE beendet"));
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+
+    fn key() -> io::Result<Event> {
+        Ok(Event::Key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE)))
+    }
+
+    #[test]
+    fn input_that_breaks_never_leaves_the_app_deaf() {
+        // The parser panics after one key (crossterm's mouse parse in a debug build).
+        let (tx, rx) = mpsc::channel();
+        let mut n = 0;
+        read_input(
+            || {
+                n += 1;
+                if n > 1 { panic!("attempt to subtract with overflow") } else { key() }
+            },
+            &tx,
+        );
+        assert!(matches!(rx.try_recv(), Ok(Msg::Term(_))));
+        assert!(matches!(rx.try_recv(), Ok(Msg::InputGone)));
+        // A passing error is read over; one that stays ends the input.
+        let (tx, rx) = mpsc::channel();
+        let mut n = 0;
+        read_input(
+            || {
+                n += 1;
+                match n {
+                    1 => Err(io::Error::other("EINTR")),
+                    2 => key(),
+                    _ => Err(io::Error::other("EIO")),
+                }
+            },
+            &tx,
+        );
+        assert!(matches!(rx.try_recv(), Ok(Msg::Term(_))));
+        assert!(matches!(rx.try_recv(), Ok(Msg::InputGone)));
+        assert!(n > 20);
+        // The app gone: the reader just stops.
+        let (tx, rx) = mpsc::channel::<Msg>();
+        drop(rx);
+        read_input(key, &tx);
+    }
 }
