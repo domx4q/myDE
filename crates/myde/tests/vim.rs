@@ -391,13 +391,18 @@ fn review_word_motion_at_line_end_and_empty_deletes() {
     assert_eq!(run("|a\nb\n", "M"), "|a\nb\n");
     assert_eq!(run("|a\nb\n", "L"), "a\n|b\n");
     assert_eq!(run("|a\nb\nc\n", "M"), "a\n|b\nc\n");
+    // `ciw` on an empty line inserts; the typed text is no command (`dd` here).
+    assert_eq!(run("a\n|\nb", "ciwdd<Esc>"), "a\nd|d\nb");
+    assert_eq!(run("a\n|\nb", "caWx<Esc>"), "a\n|x\nb");
+    assert_eq!(run("a\n|\nb", "diw"), "a\n|\nb");
     // The last line joins nothing: the final line break stays.
     assert_eq!(run("a\n|b\n", "J"), "a\n|b\n");
     assert_eq!(run("a\n|b\n", "VJ"), "a\n|b\n");
     assert_eq!(run("|a\nb\n", "5J"), "a| b\n");
     assert_eq!(run("a\n|b", "J"), "a\n|b");
-    // Doubled case operators end on the first non-blank (as in Vim).
+    // Doubled case operators go back to the first non-blank (as in Vim), not forward to it.
     assert_eq!(run("    abc D|EF", "guu"), "    |abc def");
+    assert_eq!(run("  | abc DEF", "gUU"), "  | ABC DEF");
     assert_eq!(run("  ab\n  c|d", "g~~"), "  ab\n  |CD");
     // x on an empty line deletes nothing and keeps the clipboard.
     let (mut a, _) = vim_app("emptyx", "abc\n|\nx");

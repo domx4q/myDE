@@ -763,6 +763,11 @@ impl App {
                 Some((line_start(&rope, line), line_start(&rope, l2), true))
             }
             Target::Object(o, around) => {
+                if op == Op::Change && matches!(o, Object::Word(_)) && ch(&rope, pos) == '\n' {
+                    // `ciw` on an empty line starts Insert there (as in Vim): the typed text must
+                    // never run as Normal-mode commands.
+                    return Some((pos, pos, false));
+                }
                 let list = self.docs.get_mut(self.active)?.bracket_list().to_vec();
                 let r = v::object_range(&rope, pos, o, around, &list)?;
                 // `ci(` between empty brackets still starts Insert there.
@@ -832,10 +837,17 @@ impl App {
         if ranges.is_empty() {
             return false;
         }
+        let head = heads[primary];
+        let line = self.rope().map_or(0, |r| r.char_to_line(head.min(r.len_chars())));
         let done = self.apply_op(op, ranges, cmd.reg);
-        if done && t == Target::Lines && matches!(op, Op::Lower | Op::Upper | Op::Toggle) {
-            // `guu` `gUU` `g~~` end on the first non-blank, as in Vim.
-            self.carets_to_first_non_blank();
+        if done
+            && t == Target::Lines
+            && matches!(op, Op::Lower | Op::Upper | Op::Toggle)
+            && let Some(r) = self.rope()
+        {
+            // `guu` `gUU` `g~~`: the caret goes back to the first non-blank, as in Vim (case
+            // changes add no lines, and the indent before it keeps its length).
+            self.set_caret(head.min(first_non_ws(&r, line.min(last_line(&r)))));
         }
         done
     }
