@@ -214,3 +214,41 @@ fn review_menus_do_nothing_after_the_text_changed() {
     assert_eq!(text(&a), format!("// x\n{F}"));
     assert!(status(&a).contains("geändert"), "{}", status(&a));
 }
+
+// ---- Surround selection on typing quote or brace (Smart Keys) ----
+
+#[test]
+fn typed_brackets_and_quotes_surround_the_selection() {
+    let mut a = app("smart-surround", "main.c", "int f(void) {\n    foo bar;\n}\n");
+    caret(&mut a, 1, 4);
+    for _ in 0..3 {
+        key(&mut a, KeyCode::Right, M::SHIFT);
+    }
+    // kitty reports Shift+8 on a German layout as `(` with Shift; AltGr+8 may arrive as Ctrl+Alt+[.
+    key(&mut a, KeyCode::Char('('), M::SHIFT);
+    key(&mut a, KeyCode::Char('['), M::CONTROL | M::ALT);
+    key(&mut a, KeyCode::Char('"'), M::SHIFT);
+    key(&mut a, KeyCode::Char('`'), M::SHIFT);
+    assert_eq!(text(&a), "int f(void) {\n    ([\"`foo`\"]) bar;\n}\n");
+    let d = &a.docs[a.active].doc;
+    let s = d.sels().primary();
+    assert_eq!(d.rope().slice(s.from()..s.to()).to_string(), "foo", "the content stays selected");
+    key(&mut a, KeyCode::Char('z'), M::CONTROL);
+    assert_eq!(text(&a), "int f(void) {\n    foo bar;\n}\n", "one undo step");
+}
+
+#[test]
+fn surround_on_typing_can_be_switched_off() {
+    let d = tmp("smart-surround-off");
+    fs::write(d.join("config/config.toml"), "[lsp]\ncommand = []\n[editor]\nsurround_selection = false\n").unwrap();
+    fs::write(d.join("main.c"), "foo\n").unwrap();
+    let mut a = App::new(Options {
+        files: vec![d.join("main.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    key(&mut a, KeyCode::End, M::SHIFT);
+    key(&mut a, KeyCode::Char('('), M::SHIFT);
+    assert_eq!(text(&a), "(\n");
+}

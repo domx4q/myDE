@@ -6,6 +6,8 @@
 # tab_width = 4
 # indent_size = 4
 # use_tabs = false
+## Anführungszeichen oder öffnende Klammer über einer Auswahl umschließt sie (wie JetBrains):
+# surround_selection = true
 ## Automatisch speichern nach so vielen Millisekunden ohne Tastendruck:
 # autosave_idle_ms = 2000
 ## Vim-Modus beim Start (nur Alltags-Ausgabe; umschalten: Ctrl+Shift+A „Vim Emulator“):
