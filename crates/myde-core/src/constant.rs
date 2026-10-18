@@ -73,7 +73,7 @@ pub fn occurrences(rope: &Rope, lang: Lang, lit: &str) -> Vec<(usize, usize)> {
 }
 
 /// The directive word of a `#` line (`if`, `endif` …).
-fn directive(t: &str) -> &str {
+pub(crate) fn directive(t: &str) -> &str {
     let w = t.trim_start().strip_prefix('#').unwrap_or("").trim_start();
     &w[..w.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(w.len())]
 }
