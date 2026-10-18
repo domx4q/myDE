@@ -5,7 +5,8 @@
 //! that gets one line `method<TAB>text` per received message; `exit_on` ends the server.
 //! `capabilities` replaces the initialize capabilities; a result `{"__error": msg}` becomes an error
 //! response; `then` maps a method to a request the server sends after answering it; client responses
-//! are recorded as `response<TAB>result`.
+//! are recorded as `response<TAB>result`. Each message's lines go out in one write: `writeln!`
+//! writes piece by piece, and a test waiting for `response\t` could read the line half written.
 
 use myde_lsp::rpc::{encode, read_message};
 use myde_lsp::serde_json::{self, Value, json};
@@ -27,7 +28,7 @@ fn main() {
             if let Some(rec) = rec
                 && let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(rec)
             {
-                let _ = writeln!(f, "response\t{}", msg["result"]);
+                let _ = f.write_all(format!("response\t{}\n", msg["result"]).as_bytes());
             }
             continue;
         }
@@ -36,14 +37,15 @@ fn main() {
                 .as_str()
                 .or(msg["params"]["contentChanges"][0]["text"].as_str())
                 .unwrap_or("");
+            let mut lines = format!("{method}\t{}\n", text.escape_default());
+            if let Some(id) = msg["params"]["textDocument"]["languageId"].as_str() {
+                lines.push_str(&format!("languageId\t{id}\n"));
+            }
+            if let Some(enc) = msg["params"]["capabilities"]["general"]["positionEncodings"].as_array() {
+                lines.push_str(&format!("positionEncodings\t{enc:?}\n"));
+            }
             if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(rec) {
-                let _ = writeln!(f, "{method}\t{}", text.escape_default());
-                if let Some(id) = msg["params"]["textDocument"]["languageId"].as_str() {
-                    let _ = writeln!(f, "languageId\t{id}");
-                }
-                if let Some(enc) = msg["params"]["capabilities"]["general"]["positionEncodings"].as_array() {
-                    let _ = writeln!(f, "positionEncodings\t{enc:?}");
-                }
+                let _ = f.write_all(lines.as_bytes());
             }
         }
         if script.get("exit_on").and_then(Value::as_str) == Some(method.as_str()) {
