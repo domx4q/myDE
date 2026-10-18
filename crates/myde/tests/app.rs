@@ -2229,6 +2229,25 @@ fn semantic_tokens_color_and_follow_edits() {
 }
 
 #[test]
+fn semantic_tokens_and_hints_past_the_last_line_are_dropped() {
+    let d = tmp("semantic-past");
+    fs::write(d.join("a.c"), "int total;").unwrap();
+    // A function token in line 5 of a one-line file (an answer for a longer text).
+    let data = json!({"data": [5, 0, 3, 1, 0]});
+    let mut caps = sem_legend_caps();
+    caps["inlayHintProvider"] = json!(true);
+    let hints = json!([{"position": {"line": 5, "character": 0}, "label": "n:", "kind": 2}]);
+    let (_, mut a) = lsp_app_at(
+        &d,
+        json!({"capabilities": caps, "textDocument/semanticTokens/full": data, "textDocument/inlayHint": hints}),
+    );
+    a.tick(Instant::now() + Duration::from_secs(1));
+    assert!(pump(&mut a, |a| a.docs[0].sem_version.is_some() && a.docs[0].inlay_version.is_some()));
+    assert!(a.docs[0].sem.is_empty(), "{:?}", a.docs[0].sem);
+    assert!(a.docs[0].inlays.is_empty(), "{:?}", a.docs[0].inlays);
+}
+
+#[test]
 fn ctrl_w_uses_clangd_selection_ranges() {
     let d = tmp("selrange");
     fs::write(d.join("a.c"), "x = add(1, 2) * 3;").unwrap();
