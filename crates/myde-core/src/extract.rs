@@ -94,31 +94,34 @@ fn pairs(list: &[(usize, char)]) -> Vec<(usize, usize, char)> {
     out
 }
 
-/// The word that ends before `p` (spaces skipped) and where it starts.
-fn word_before(rope: &Rope, mut p: usize) -> (String, usize) {
-    while p > 0 && rope.char(p - 1).is_whitespace() {
-        p -= 1;
+/// The word of `code` that ends before `p` (spaces and comments skipped) and where it starts;
+/// none: `("", p)`.
+fn word_before(rope: &Rope, code: &[(usize, usize, Tok)], p: usize) -> (String, usize) {
+    let k = code.partition_point(|t| t.1 <= p);
+    match k.checked_sub(1).map(|j| code[j]) {
+        Some((a, b, _)) if rope.slice(a..b).chars().all(crate::text::is_word_char) => (rope.slice(a..b).to_string(), a),
+        _ => (String::new(), p),
     }
-    let end = p;
-    while p > 0 && crate::text::is_word_char(rope.char(p - 1)) {
-        p -= 1;
-    }
-    (rope.slice(p..end).to_string(), p)
 }
 
 /// The keyword that heads the block opening at `open` (`for`, `while`, `switch`, `if`, `do`,
 /// `else`) or the name before `(…) {` of a function, and where that word starts (`open` for a
-/// plain block). Comments between `)` and `{` do not matter (`list` has none).
-fn head(rope: &Rope, list: &[(usize, char)], pairs: &[(usize, usize, char)], open: usize) -> (String, usize) {
+/// plain block). Comments before `{` do not matter (`list` and `code` have none).
+fn head(
+    rope: &Rope,
+    list: &[(usize, char)],
+    pairs: &[(usize, usize, char)],
+    code: &[(usize, usize, Tok)],
+    open: usize,
+) -> (String, usize) {
     let i = list.partition_point(|t| t.0 < open);
     if i > 0 && list[i - 1].1 == ')' {
         let close = list[i - 1].0;
         if let Some(&(o, _, _)) = pairs.iter().find(|p| p.1 == close && p.2 == '(') {
-            return word_before(rope, o);
+            return word_before(rope, code, o);
         }
     }
-    let (w, at) = word_before(rope, open);
-    if w.is_empty() { (w, open) } else { (w, at) }
+    word_before(rope, code, open)
 }
 
 const LOOPS: [&str; 3] = ["for", "while", "do"];
@@ -140,7 +143,7 @@ fn enclosing_loop(
         match prev {
             // The single statement of a braceless head.
             Some((p, t)) if t == ")" => {
-                let (w, at) = pairs.iter().find(|q| q.1 == p && q.2 == '(').map(|q| word_before(rope, q.0))?;
+                let (w, at) = pairs.iter().find(|q| q.1 == p && q.2 == '(').map(|q| word_before(rope, code, q.0))?;
                 match w.as_str() {
                     "for" | "while" => return Some(at),
                     "if" | "switch" => {
@@ -158,7 +161,7 @@ fn enclosing_loop(
                 match before {
                     Some((q, _, _)) if rope.char(q) == '}' => {
                         let open = pairs.iter().find(|x| x.1 == q && x.2 == '{')?.0;
-                        cur = head(rope, list, pairs, open).1;
+                        cur = head(rope, list, pairs, code, open).1;
                     }
                     _ => cur = p,
                 }
@@ -169,7 +172,7 @@ fn enclosing_loop(
         // The innermost block around: a loop ends the search, other blocks go outward.
         let block = pairs.iter().filter(|q| q.2 == '{' && fn_open < q.0 && q.0 < cur && cur <= q.1).max_by_key(|q| q.0);
         let (o, _, _) = *block?;
-        let (w, at) = head(rope, list, pairs, o);
+        let (w, at) = head(rope, list, pairs, code, o);
         if LOOPS.contains(&w.as_str()) {
             return Some(at);
         }
@@ -194,6 +197,7 @@ pub fn region(rope: &Rope, lang: Lang, first: usize, last: usize) -> Result<Regi
     let from = line_start(rope, first);
     let to = if last + 1 < rope.len_lines() { line_start(rope, last + 1) } else { rope.len_chars() };
     let (list, states, pp) = crate::decl::structure(rope, lang);
+    let code = spans(rope, lang);
     let pairs = pairs(&list);
     let braces: Vec<(usize, usize)> = pairs.iter().filter(|p| p.2 == '{').map(|p| (p.0, p.1)).collect();
     let nested = |o: usize| braces.iter().any(|b| b.0 < o && o < b.1);
@@ -211,7 +215,7 @@ pub fn region(rope: &Rope, lang: Lang, first: usize, last: usize) -> Result<Regi
             && last < rope.char_to_line(c)
             && after_paren(o)
             && {
-                let h = head(rope, &list, &pairs, o).0;
+                let h = head(rope, &list, &pairs, &code, o).0;
                 !h.is_empty() && !keyword(&h)
             }
     });
@@ -235,7 +239,11 @@ pub fn region(rope: &Rope, lang: Lang, first: usize, last: usize) -> Result<Regi
     if groups != 0 {
         return Err(ExtractError::Preprocessor);
     }
-    let code = spans(rope, lang);
+    // A comment or string over the first or last line's edge would be cut in two.
+    let end_state = lex_line(lang, &line_string(rope, last), states[last]).1;
+    if [states[first], end_state].iter().any(|s| !matches!(s, LexState::Normal | LexState::Preproc)) {
+        return Err(ExtractError::Partial);
+    }
     let inside: Vec<&(usize, usize, Tok)> = code.iter().filter(|s| from <= s.0 && s.1 <= to).collect();
     let (Some(&&first_tok), Some(&&last_tok)) = (inside.first(), inside.last()) else {
         return Err(ExtractError::Empty);
@@ -273,7 +281,11 @@ pub fn region(rope: &Rope, lang: Lang, first: usize, last: usize) -> Result<Regi
         let head_word = match before.as_str() {
             ")" => {
                 let close = before_tok.map(|t| t.0).unwrap_or(0);
-                pairs.iter().find(|q| q.1 == close && q.2 == '(').map(|q| word_before(rope, q.0).0).unwrap_or_default()
+                pairs
+                    .iter()
+                    .find(|q| q.1 == close && q.2 == '(')
+                    .map(|q| word_before(rope, &code, q.0).0)
+                    .unwrap_or_default()
             }
             w => w.to_string(),
         };
@@ -291,7 +303,7 @@ pub fn region(rope: &Rope, lang: Lang, first: usize, last: usize) -> Result<Regi
         let word = text_of(t);
         let in_selected_block = |kinds: &[&str]| {
             braces.iter().any(|&(o, c)| {
-                let h = head(rope, &list, &pairs, o).0;
+                let h = head(rope, &list, &pairs, &code, o).0;
                 from <= o && c < to && o < t.0 && t.0 < c && kinds.contains(&h.as_str())
             })
         };
@@ -601,6 +613,23 @@ mod tests {
         let w = "void f(int n) {\n    while (n) {\n        if (n > 2) {\n            n--;\n        }\n    }\n}\n";
         assert_eq!(reg(w, 3, 3).unwrap().loop_start, Some(w.find("while").unwrap()));
         assert_eq!(reg(P, 4, 4).unwrap().loop_start, None);
+    }
+
+    #[test]
+    fn review_comments_before_a_do_body_and_over_the_edges() {
+        let d = "int main(void) {\n    int last = 0, k = 0;\n    do // c\n    {\n        g(last);\n        last = k * 2;\n        k++;\n    } while (k < 3);\n    return 0;\n}\n";
+        assert_eq!(reg(d, 5, 5).unwrap().loop_start, Some(d.find("do").unwrap()), "the do loop despite the comment");
+        let b = "int main(void) {\n    int k = 0;\n    do /* c */ {\n        if (k > 5)\n            break;\n        k++;\n    } while (k < 9);\n    return k;\n}\n";
+        assert!(reg(b, 2, 6).is_ok(), "the break belongs to the selected do loop");
+        let e = "int main(void) {\n    int x = 0;\n    if (x) // c\n    {\n        x = 1;\n    }\n    else // d\n    {\n        x = 2;\n    }\n    return x;\n}\n";
+        assert_eq!(reg(e, 2, 5), Err(ExtractError::Partial), "the else would stay behind");
+        assert!(reg(e, 2, 9).is_ok());
+        let c = "int main(void) {\n    int x = 0;\n    x++; /* starts\n    ends */ x++;\n    return x;\n}\n";
+        assert_eq!(reg(c, 2, 2), Err(ExtractError::Partial), "the comment would lose its end");
+        assert_eq!(reg(c, 3, 3), Err(ExtractError::Partial), "the comment would lose its start");
+        assert!(reg(c, 2, 3).is_ok());
+        let l = "int main(void) {\n    int x = 0;\n    x++; // goes on \\\n    x++;\n    return x;\n}\n";
+        assert_eq!(reg(l, 2, 2), Err(ExtractError::Partial));
     }
 
     #[test]
