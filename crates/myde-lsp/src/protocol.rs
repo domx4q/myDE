@@ -51,8 +51,13 @@ pub fn pos_json(p: LspPos) -> Value {
     json!({"line": p.0, "character": p.1})
 }
 
+/// A position number; too big ones saturate (cut to 32 bits they could land in the text).
+pub fn lsp_u32(v: &Value) -> Option<u32> {
+    v.as_u64().map(|n| u32::try_from(n).unwrap_or(u32::MAX))
+}
+
 fn parse_pos(v: &Value) -> Option<LspPos> {
-    Some((v.get("line")?.as_u64()? as u32, v.get("character")?.as_u64()? as u32))
+    Some((lsp_u32(v.get("line")?)?, lsp_u32(v.get("character")?)?))
 }
 
 pub fn parse_range(v: &Value) -> Option<LspRange> {
@@ -319,7 +324,7 @@ pub fn decode_semantic_tokens(v: &Value) -> Vec<SemToken> {
     let data: Vec<u32> = v
         .get("data")
         .and_then(Value::as_array)
-        .map(|a| a.iter().map(|x| x.as_u64().unwrap_or(0) as u32).collect())
+        .map(|a| a.iter().map(|x| lsp_u32(x).unwrap_or(0)).collect())
         .unwrap_or_default();
     let (mut line, mut start) = (0u32, 0u32);
     data.as_chunks::<5>()
@@ -593,6 +598,17 @@ mod tests {
         let t = decode_semantic_tokens(&json!({"data": [max, max, 1, 0, 0, max, 0, 1, 0, 0, 0, max, 1, 0, 0]}));
         assert_eq!(t.len(), 3);
         assert_eq!((t[2].line, t[2].start), (u32::MAX, u32::MAX));
+    }
+
+    #[test]
+    fn positions_beyond_32_bits_saturate() {
+        let big = (1u64 << 32) + 1;
+        let r = json!({"start": {"line": big, "character": 0}, "end": {"line": 0, "character": big}});
+        assert_eq!(parse_range(&r), Some(((u32::MAX, 0), (0, u32::MAX))), "not line 1 and column 1");
+        assert_eq!(
+            parse_range(&json!({"start": {"line": -1, "character": 0}, "end": {"line": 0, "character": 0}})),
+            None
+        );
     }
 
     #[test]
