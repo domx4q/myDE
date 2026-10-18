@@ -764,19 +764,77 @@ fn hl(spots: &[(u32, u32, u32, u32)]) -> Value {
 }
 
 fn inline_app(name: &str, content: &str, spots: Value) -> App {
+    inline_app_ast(name, content, spots, Value::Null)
+}
+
+/// Like `inline_app`; `ast` is clangd's syntax tree of the function body.
+fn inline_app_ast(name: &str, content: &str, spots: Value, ast: Value) -> App {
     let (_, _, mut a) = lsp_app_cfg(
         name,
         content,
-        json!({"textDocument/documentHighlight": spots}),
+        json!({"textDocument/documentHighlight": spots, "textDocument/ast": ast}),
         "[editor]\nhighlight_usages = false\n",
     );
     caret(&mut a, 2, 11);
     a
 }
 
+// A syntax tree like clangd's `textDocument/ast`: `at` is a range, `None` for macro text.
+
+fn node(role: &str, kind: &str, detail: &str, at: Option<Value>, arcana: &str, kids: Vec<Value>) -> Value {
+    json!({"role": role, "kind": kind, "detail": detail, "range": at, "arcana": arcana, "children": kids})
+}
+
+fn ex(kind: &str, detail: &str, at: Option<Value>, kids: Vec<Value>) -> Value {
+    node("expression", kind, detail, at, "", kids)
+}
+
+fn span(l: u32, a: u32, l2: u32, b: u32) -> Value {
+    json!({"start": {"line": l, "character": a}, "end": {"line": l2, "character": b}})
+}
+
+/// Reading the `int` variable `name` (declaration `id`, `kind` `Var` or `ParmVar`).
+fn read(name: &str, kind: &str, id: &str, (l, a): (u32, u32)) -> Value {
+    let at = Some(range(l, a, a + name.len() as u32));
+    let arcana = format!("DeclRefExpr 0x9 <col:1> 'int' lvalue {kind} {id} '{name}' 'int'");
+    ex("ImplicitCast", "LValueToRValue", at.clone(), vec![node("expression", "DeclRef", name, at, &arcana, vec![])])
+}
+
+/// The statement `int name = init;` on line `l` (the type at column 4).
+fn int_decl(name: &str, id: &str, l: u32, end: u32, init: Value) -> Value {
+    let arcana = format!("VarDecl {id} <col:5> col:9 used {name} 'int' cinit");
+    let ty = node("type", "Builtin", "int", Some(range(l, 4, 7)), "QualType 0x8 'int'", vec![]);
+    let var = node("declaration", "Var", name, Some(range(l, 4, end - 1)), &arcana, vec![ty, init]);
+    node("statement", "Decl", "", Some(range(l, 4, end)), "", vec![var])
+}
+
+/// `int d = i * 2;` on line 1, `i` a parameter.
+fn twice_i() -> Value {
+    let two = ex("IntegerLiteral", "2", Some(range(1, 16, 17)), vec![]);
+    int_decl(
+        "d",
+        "0xd",
+        1,
+        18,
+        ex("BinaryOperator", "*", Some(range(1, 12, 17)), vec![read("i", "ParmVar", "0x1", (1, 12)), two]),
+    )
+}
+
+/// The function body of `INLINE_C`.
+fn inline_c_ast() -> Value {
+    let sum = ex(
+        "BinaryOperator",
+        "+",
+        Some(range(2, 11, 16)),
+        vec![read("d", "Var", "0xd", (2, 11)), read("d", "Var", "0xd", (2, 15))],
+    );
+    let ret = node("statement", "Return", "", Some(range(2, 4, 17)), "", vec![sum]);
+    node("statement", "Compound", "", Some(span(0, 13, 3, 1)), "", vec![twice_i(), ret])
+}
+
 #[test]
 fn inline_variable_puts_the_value_in_and_removes_the_declaration() {
-    let mut a = inline_app("inline", INLINE_C, hl(&[(1, 8, 9, 1), (2, 11, 12, 2), (2, 15, 16, 2)]));
+    let mut a = inline_app_ast("inline", INLINE_C, hl(&[(1, 8, 9, 1), (2, 11, 12, 2), (2, 15, 16, 2)]), inline_c_ast());
     key(&mut a, KeyCode::Char('n'), M::CONTROL | M::ALT);
     assert!(pump(&mut a, |a| !text(a).contains("int d")), "{} {}", text(&a), status(&a));
     assert_eq!(text(&a), "int f(int i) {\n    return (i * 2) + (i * 2);\n}\n");
@@ -787,7 +845,7 @@ fn inline_variable_puts_the_value_in_and_removes_the_declaration() {
 #[test]
 fn inline_variable_with_repeated_server_places_does_not_crash() {
     let spots = hl(&[(1, 8, 9, 1), (2, 11, 12, 2), (2, 11, 12, 2), (2, 15, 16, 2)]);
-    let mut a = inline_app("inline-dup", INLINE_C, spots);
+    let mut a = inline_app_ast("inline-dup", INLINE_C, spots, inline_c_ast());
     key(&mut a, KeyCode::Char('n'), M::CONTROL | M::ALT);
     assert!(pump(&mut a, |a| !text(a).contains("int d")), "{} {}", text(&a), status(&a));
     assert_eq!(text(&a), "int f(int i) {\n    return (i * 2) + (i * 2);\n}\n");
@@ -869,11 +927,192 @@ fn review_inline_refuses_macros_member_writes_arrays_and_later_changes() {
 #[test]
 fn review_inline_allows_a_logical_and() {
     let t = "int f(int i, int k) {\n    int d = i * 2;\n    return k && d;\n}\n";
-    let mut a = inline_app("inline-and", t, hl(&[(1, 8, 9, 1), (2, 16, 17, 2)]));
+    let and = ex(
+        "BinaryOperator",
+        "&&",
+        Some(range(2, 11, 17)),
+        vec![read("k", "ParmVar", "0x2", (2, 11)), read("d", "Var", "0xd", (2, 16))],
+    );
+    let ret = node("statement", "Return", "", Some(range(2, 4, 18)), "", vec![and]);
+    let ast = node("statement", "Compound", "", Some(span(0, 20, 3, 1)), "", vec![twice_i(), ret]);
+    let mut a = inline_app_ast("inline-and", t, hl(&[(1, 8, 9, 1), (2, 16, 17, 2)]), ast);
     caret(&mut a, 2, 16);
     key(&mut a, KeyCode::Char('n'), M::CONTROL | M::ALT);
     assert!(pump(&mut a, |a| !text(a).contains("int d")), "{}", status(&a));
     assert_eq!(text(&a), "int f(int i, int k) {\n    return k && (i * 2);\n}\n");
+}
+
+/// `return v * 2;` on line `l`, `v` declared as `0xv`.
+fn v_times_2(l: u32) -> Value {
+    let two = ex("IntegerLiteral", "2", Some(range(l, 15, 16)), vec![]);
+    let times = ex("BinaryOperator", "*", Some(range(l, 11, 16)), vec![read("v", "Var", "0xv", (l, 11)), two]);
+    node("statement", "Return", "", Some(range(l, 4, 17)), "", vec![times])
+}
+
+#[test]
+fn audit_inline_a_macro_start_value_keeps_its_meaning() {
+    // `M1 * 2` would be `1 + 2 * 2`; only the syntax tree shows the `+` behind the name.
+    let t = "#define M1 1 + 2\nint f(void) {\n    int v = M1;\n    return v * 2;\n}\n";
+    let lit = |d: &str| ex("IntegerLiteral", d, None, vec![]);
+    let init = ex("BinaryOperator", "+", Some(range(2, 12, 14)), vec![lit("1"), lit("2")]);
+    let ast = node(
+        "statement",
+        "Compound",
+        "",
+        Some(span(1, 12, 4, 1)),
+        "",
+        vec![int_decl("v", "0xv", 2, 15, init), v_times_2(3)],
+    );
+    let mut a = inline_app_ast("inline-macro-value", t, hl(&[(2, 8, 9, 1), (3, 11, 12, 2)]), ast);
+    caret(&mut a, 2, 8);
+    key(&mut a, KeyCode::Char('n'), M::CONTROL | M::ALT);
+    assert!(pump(&mut a, |a| !text(a).contains("int v")), "{}", status(&a));
+    assert_eq!(text(&a), "#define M1 1 + 2\nint f(void) {\n    return (M1) * 2;\n}\n");
+}
+
+#[test]
+fn audit_inline_keeps_the_conversion_of_the_declaration() {
+    // `int v = 2.5;` holds 2: the use gets the cast the declaration did silently.
+    let t = "int f(void) {\n    int v = 2.5;\n    return v * 2;\n}\n";
+    let lit = ex("FloatingLiteral", "2.5", Some(range(1, 12, 15)), vec![]);
+    let init = ex("ImplicitCast", "FloatingToIntegral", Some(range(1, 12, 15)), vec![lit]);
+    let ast = node(
+        "statement",
+        "Compound",
+        "",
+        Some(span(0, 12, 3, 1)),
+        "",
+        vec![int_decl("v", "0xv", 1, 16, init), v_times_2(2)],
+    );
+    let mut a = inline_app_ast("inline-convert", t, hl(&[(1, 8, 9, 1), (2, 11, 12, 2)]), ast);
+    key(&mut a, KeyCode::Char('n'), M::CONTROL | M::ALT);
+    assert!(pump(&mut a, |a| !text(a).contains("int v")), "{}", status(&a));
+    assert_eq!(text(&a), "int f(void) {\n    return (int)2.5 * 2;\n}\n");
+    assert!(status(&a).contains("Umwandlung (int)"), "{}", status(&a));
+}
+
+#[test]
+fn audit_inline_refuses_side_effects_twice_and_without_a_tree() {
+    let t = "int g(void);\nint f(void) {\n    int v = g();\n    return v + v;\n}\n";
+    let callee = node(
+        "expression",
+        "DeclRef",
+        "g",
+        Some(range(2, 12, 13)),
+        "DeclRefExpr 0x7 <col:13> 'int (void)' Function 0x3 'g' 'int (void)'",
+        vec![],
+    );
+    let call = ex(
+        "Call",
+        "",
+        Some(range(2, 12, 15)),
+        vec![ex("ImplicitCast", "FunctionToPointerDecay", Some(range(2, 12, 13)), vec![callee])],
+    );
+    let sum = ex(
+        "BinaryOperator",
+        "+",
+        Some(range(3, 11, 16)),
+        vec![read("v", "Var", "0xv", (3, 11)), read("v", "Var", "0xv", (3, 15))],
+    );
+    let ret = node("statement", "Return", "", Some(range(3, 4, 17)), "", vec![sum]);
+    let ast =
+        node("statement", "Compound", "", Some(span(1, 12, 4, 1)), "", vec![int_decl("v", "0xv", 2, 16, call), ret]);
+    let mut a = inline_app_ast("inline-effect", t, hl(&[(2, 8, 9, 1), (3, 11, 12, 2), (3, 15, 16, 2)]), ast);
+    caret(&mut a, 2, 8);
+    key(&mut a, KeyCode::Char('n'), M::CONTROL | M::ALT);
+    assert!(pump(&mut a, |a| status(a).contains("Nebenwirkungen")), "{}", status(&a));
+    assert_eq!(text(&a), t, "g() would run twice");
+
+    // No syntax tree (an old or busy server): nothing happens.
+    // (A real clangd always sends one.)
+    let mut b = inline_app("inline-no-tree", INLINE_C, hl(&[(1, 8, 9, 1), (2, 11, 12, 2), (2, 15, 16, 2)]));
+    key(&mut b, KeyCode::Char('n'), M::CONTROL | M::ALT);
+    assert!(pump(&mut b, |a| status(a).contains("Syntaxbaum")), "{}", status(&b));
+    assert_eq!(text(&b), INLINE_C);
+}
+
+/// Real clangd: Inline Variable on the name at `line`, `col` (retried while clangd starts);
+/// the text and the message. `None` without clangd.
+fn real_inline(name: &str, src: &str, line: usize, col: usize) -> Option<(String, String)> {
+    if !clangd_available() {
+        eprintln!("clangd fehlt – Test übersprungen");
+        return None;
+    }
+    let mut a = real_app(name, src);
+    for _ in 0..6 {
+        caret(&mut a, line, col);
+        key(&mut a, KeyCode::Char('n'), M::CONTROL | M::ALT);
+        let done =
+            |a: &App| text(a) != src || ["einbettbar", "eingebettet", "Hand"].iter().any(|w| status(a).contains(w));
+        if pump(&mut a, done) {
+            break;
+        }
+    }
+    Some((text(&a), status(&a)))
+}
+
+/// `int f(…) {` + `body` + `}`: the variable is declared at the start of line 2.
+fn in_f(head: &str, body: &str) -> String {
+    format!("{head}\nint f(int a) {{\n{body}}}\n")
+}
+
+#[test]
+fn real_clangd_audit_inline_respects_macros() {
+    let t = in_f("#define M1 1 + 2", "    int v = M1;\n    return v * 2;\n");
+    let Some((out, st)) = real_inline("real-inline-m1", &t, 2, 8) else { return };
+    assert_eq!(out, in_f("#define M1 1 + 2", "    return (M1) * 2;\n"), "{st}");
+    let t = in_f("#define SQ(x) x*x", "    int v = a + 1;\n    return SQ(v);\n");
+    let Some((out, st)) = real_inline("real-inline-sq", &t, 2, 8) else { return };
+    assert_eq!(out, in_f("#define SQ(x) x*x", "    return SQ((a + 1));\n"), "{st}");
+    let show = "#include <stdio.h>\n#define SHOW(x) printf(#x \" = %d\\n\", x)";
+    let t = in_f(show, "    int v = a + 1;\n    SHOW(v);\n    return 0;\n");
+    let Some((out, st)) = real_inline("real-inline-show", &t, 3, 8) else { return };
+    assert_eq!(out, t, "it would print „a + 1 = …“");
+    assert!(st.contains("Makro"), "{st}");
+}
+
+#[test]
+fn real_clangd_audit_inline_keeps_conversions() {
+    for (decl, ret, want) in [
+        ("unsigned u = -1;", "u > 0", "(unsigned)-1 > 0"),
+        ("char c = 300;", "c", "(char)300"),
+        ("float f = 1 / 3.0;", "f * 3 == 1", "(float)(1 / 3.0) * 3 == 1"),
+        ("long l = 2000000000;", "l * 2 > 0", "2000000000L * 2 > 0"),
+        ("char c = 'a';", "c + 1", "'a' + 1"),
+        ("char c = 'a';", "_Generic(c, char: 1, default: 2)", "_Generic(((char)'a'), char: 1, default: 2)"),
+    ] {
+        let t = in_f("", &format!("    {decl}\n    return {ret};\n"));
+        let col = decl.find(" = ").unwrap() + 3;
+        let Some((out, st)) = real_inline("real-inline-conv", &t, 2, col) else { return };
+        assert_eq!(out, in_f("", &format!("    return {want};\n")), "{decl} {st}");
+    }
+}
+
+#[test]
+fn real_clangd_audit_inline_refuses_what_may_change_in_between() {
+    let head = "int counter, glob;\nint g(void) { return ++counter; }\nvoid h(void) { counter += 10; }";
+    for (body, line) in [
+        // Runs twice; runs after h(); reads a global a call may change.
+        ("    int v = g();\n    return v + v;\n", 4),
+        ("    int v = g();\n    h();\n    return v;\n", 4),
+        ("    int v = glob;\n    h();\n    return v;\n", 4),
+        // A loop around the use; an element changed before it; unused but with a side effect.
+        (
+            "    int x = a;\n    int v = x;\n    for (int k = 0; k < 3; k++) {\n        g();\n        x += v;\n    }\n    return x;\n",
+            5,
+        ),
+        ("    int arr[2] = {a, 2};\n    int v = arr[0];\n    arr[0] = 9;\n    return v;\n", 5),
+        ("    int v = g();\n    return counter;\n", 4),
+    ] {
+        let t = in_f(head, body);
+        let Some((out, st)) = real_inline("real-inline-between", &t, line, 8) else { return };
+        assert_eq!(out, t, "{body} {st}");
+        assert!(st.contains("einbettbar") || st.contains("Hand"), "{body} {st}");
+    }
+    // A call as the first thing the next statement needs is fine.
+    let t = in_f(head, "    int v = g();\n    return v - 1;\n");
+    let Some((out, st)) = real_inline("real-inline-once", &t, 4, 8) else { return };
+    assert_eq!(out, in_f(head, "    return g() - 1;\n"), "{st}");
 }
 
 // ---- Extract Function ----
