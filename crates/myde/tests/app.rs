@@ -1635,6 +1635,54 @@ fn workspace_edit_refuses_all_when_one_file_is_read_only() {
 }
 
 #[test]
+fn workspace_edit_naming_a_file_twice_changes_nothing() {
+    let d = tmp("wsedit-twice");
+    fs::write(d.join("a.c"), A_C).unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    // Both lists are relative to the same text: one after the other would hit the wrong places.
+    for other in ["a.c", "sub/../a.c"] {
+        let edit = vec![
+            (d.join("a.c"), vec![(((0, 4), (0, 9)), "s".to_string())]),
+            (d.join(other), vec![(((1, 21), (1, 26)), "s".to_string())]),
+        ];
+        let err = a.apply_workspace_edit(&edit).unwrap_err();
+        assert!(err.contains("mehrfach"), "{err}");
+        assert_eq!(text(&a), A_C, "nothing changed");
+    }
+}
+
+#[test]
+fn workspace_edit_for_a_missing_file_creates_nothing() {
+    let d = tmp("wsedit-missing");
+    fs::write(d.join("a.c"), A_C).unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    let edit = vec![
+        (d.join("a.c"), vec![(((0, 4), (0, 9)), "sum".to_string())]),
+        (d.join("gone.c"), vec![(((3, 0), (3, 5)), "sum".to_string())]),
+    ];
+    let err = a.apply_workspace_edit(&edit).unwrap_err();
+    assert!(err.contains("gone.c"), "{err}");
+    assert_eq!(text(&a), A_C, "nothing changed");
+    later(&mut a);
+    assert!(!d.join("gone.c").exists(), "autosave must not create the file");
+}
+
+#[test]
+fn overlapping_server_edits_change_nothing() {
+    let d = tmp("wsedit-overlap");
+    fs::write(d.join("a.c"), A_C).unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    let edit =
+        vec![(d.join("a.c"), vec![(((0, 4), (0, 9)), "sum".to_string()), (((0, 6), (0, 13)), "x = 2".to_string())])];
+    assert!(a.apply_workspace_edit(&edit).is_err(), "half of it would leave broken code");
+    assert_eq!(text(&a), A_C);
+    // The same edit twice is one edit.
+    let twice = vec![(d.join("a.c"), vec![(((0, 4), (0, 9)), "sum".to_string()); 2])];
+    assert_eq!(a.apply_workspace_edit(&twice), Ok(1));
+    assert_eq!(text(&a), "int sum = 1;\nint f(void) { return total; }\n");
+}
+
+#[test]
 fn server_apply_edit_request_is_applied_and_answered() {
     let d = tmp("applyedit");
     fs::write(d.join("a.c"), "int x = 1;\n").unwrap();
