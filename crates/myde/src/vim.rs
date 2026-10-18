@@ -1013,6 +1013,13 @@ impl App {
         }
     }
 
+    /// The primary caret is on the last line with text (no line below to join with).
+    fn on_last_text_line(&self) -> bool {
+        let Some(dv) = self.active_doc() else { return true };
+        let r = dv.doc.rope();
+        r.char_to_line(dv.doc.sels().primary().head.min(r.len_chars())) >= v::last_text_line(r)
+    }
+
     fn carets_to_first_non_blank(&mut self) {
         let Some(dv) = self.active_doc() else { return };
         let r = dv.doc.rope();
@@ -1086,6 +1093,9 @@ impl App {
                     if one_line {
                         let p = self.vim.vis.1;
                         self.set_caret(p);
+                        if self.on_last_text_line() {
+                            return false;
+                        }
                     }
                     let before = self.active_doc().map(|d| d.doc.version());
                     actions::edit_op(self, |d, _| lines::join_lines(d));
@@ -1093,6 +1103,10 @@ impl App {
                     return self.active_doc().map(|d| d.doc.version()) != before;
                 }
                 for _ in 0..n.saturating_sub(1).max(1) {
+                    // The last line joins nothing: the final line break is no line for Vim.
+                    if self.on_last_text_line() {
+                        break;
+                    }
                     let before = self.active_doc().map(|d| d.doc.version());
                     actions::edit_op(self, |d, _| lines::join_lines(d));
                     done |= self.active_doc().map(|d| d.doc.version()) != before;
