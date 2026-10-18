@@ -25,10 +25,16 @@ use std::time::Instant;
 
 impl App {
     fn doc_index_or_open(&mut self, path: &Path) -> Option<usize> {
+        // Tabs hold cleaned paths (`open` cleans them too).
+        let path = myde_core::paths::clean(path);
         if let Some(i) = self.docs.iter().position(|d| d.doc.path == path) {
             return Some(i);
         }
-        self.open(path);
+        // The edit is meant for text the server saw: a missing file is not created.
+        if !path.is_file() {
+            return None;
+        }
+        self.open(&path);
         self.docs.iter().position(|d| d.doc.path == path)
     }
 
@@ -47,12 +53,16 @@ impl App {
 
     fn apply_edits(&mut self, edit: &[FileEdits], restyle: bool) -> Result<usize, String> {
         let back = self.active_doc().map(|d| d.doc.path.clone());
-        let mut targets = Vec::new();
+        let mut targets: Vec<(usize, &Vec<(LspRange, String)>)> = Vec::new();
         let mut error = None;
         for (path, edits) in edit.iter().filter(|(_, e)| !e.is_empty()) {
             match self.doc_index_or_open(path) {
                 Some(i) if self.docs[i].doc.read_only.is_some() => {
                     error.get_or_insert(format!("{} ist schreibgeschützt – nichts geändert", self.docs[i].title()));
+                }
+                // Each list is relative to the same text: one after the other would miss.
+                Some(i) if targets.iter().any(|t| t.0 == i) => {
+                    error.get_or_insert(format!("{} wird mehrfach geändert – nichts geändert", self.docs[i].title()));
                 }
                 Some(i) => targets.push((i, edits)),
                 None => {
@@ -68,10 +78,16 @@ impl App {
         if let Some(e) = error {
             return Err(e);
         }
-        let mut count = 0;
+        let mut planned = Vec::new();
         for (i, edits) in targets {
             let enc = self.lsp.enc_of(&self.docs[i].doc.path);
-            let changes = edits_to_changes_in(self.docs[i].doc.rope(), edits, enc);
+            let Some(changes) = edits_to_changes_in(self.docs[i].doc.rope(), edits, enc) else {
+                return Err(format!("Änderungen an {} überschneiden sich – nichts geändert", self.docs[i].title()));
+            };
+            planned.push((i, changes));
+        }
+        let mut count = 0;
+        for (i, changes) in planned {
             count += changes.len();
             let changes = if restyle { self.restyled(i, changes) } else { changes };
             let dv = &mut self.docs[i];

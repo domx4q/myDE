@@ -478,12 +478,16 @@ mod tests {
         let edits = parse_text_edits(&serde_json::json!([
             {"range": {"start": {"line": 0, "character": 6}, "end": {"line": 0, "character": 7}}, "newText": " = "},
             {"range": {"start": {"line": 0, "character": 3}, "end": {"line": 0, "character": 5}}, "newText": " "},
-            {"range": {"start": {"line": 0, "character": 4}, "end": {"line": 0, "character": 6}}, "newText": "overlap"}]));
-        let changes = edits_to_changes(&rope, &edits);
-        assert_eq!(changes.len(), 2);
+            {"range": {"start": {"line": 0, "character": 3}, "end": {"line": 0, "character": 5}}, "newText": " "}]));
+        let changes = edits_to_changes(&rope, &edits).unwrap();
+        assert_eq!(changes.len(), 2, "the repeated edit counts once");
         let mut out = rope.clone();
         myde_core::Transaction::new(&rope, changes).apply(&mut out);
         assert_eq!(out.to_string(), "int x = 1;");
+        let overlap = parse_text_edits(&serde_json::json!([
+            {"range": {"start": {"line": 0, "character": 3}, "end": {"line": 0, "character": 5}}, "newText": " "},
+            {"range": {"start": {"line": 0, "character": 4}, "end": {"line": 0, "character": 6}}, "newText": "overlap"}]));
+        assert_eq!(edits_to_changes(&rope, &overlap), None);
     }
 
     #[test]

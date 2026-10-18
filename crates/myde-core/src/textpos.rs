@@ -148,13 +148,14 @@ pub fn strip_snippet(s: &str) -> (String, usize) {
     (out, caret.unwrap_or(len))
 }
 
-/// LSP text edits (all relative to the same document state) → sorted, non-overlapping changes.
-pub fn edits_to_changes(rope: &Rope, edits: &[(LspRange, String)]) -> Vec<Change> {
+/// LSP text edits (all relative to the same document state) → sorted changes. A replacement sent
+/// twice counts once; edits that overlap otherwise give `None` (half of them would break the code).
+pub fn edits_to_changes(rope: &Rope, edits: &[(LspRange, String)]) -> Option<Vec<Change>> {
     edits_to_changes_in(rope, edits, Enc::Utf32)
 }
 
 /// Like `edits_to_changes`, positions counted in `enc`.
-pub fn edits_to_changes_in(rope: &Rope, edits: &[(LspRange, String)], enc: Enc) -> Vec<Change> {
+pub fn edits_to_changes_in(rope: &Rope, edits: &[(LspRange, String)], enc: Enc) -> Option<Vec<Change>> {
     let mut v: Vec<Change> = edits
         .iter()
         .map(|(r, t)| {
@@ -165,12 +166,13 @@ pub fn edits_to_changes_in(rope: &Rope, edits: &[(LspRange, String)], enc: Enc) 
     v.sort_by_key(|c| (c.from, c.to));
     let mut out: Vec<Change> = Vec::with_capacity(v.len());
     for c in v {
-        if out.last().is_some_and(|l| c.from < l.to) {
-            continue;
+        match out.last() {
+            Some(l) if l.from < l.to && *l == c => continue,
+            Some(l) if c.from < l.to => return None,
+            _ => out.push(c),
         }
-        out.push(c);
     }
-    out
+    Some(out)
 }
 
 /// Edits of one file inside a `WorkspaceEdit`.
@@ -215,7 +217,7 @@ mod enc_tests {
     #[test]
     fn edits_in_utf16() {
         let rope = Rope::from_str("😀ab");
-        let ch = edits_to_changes_in(&rope, &[(((0, 2), (0, 3)), "X".into())], Enc::Utf16);
+        let ch = edits_to_changes_in(&rope, &[(((0, 2), (0, 3)), "X".into())], Enc::Utf16).unwrap();
         assert_eq!((ch[0].from, ch[0].to), (1, 2));
     }
 }
