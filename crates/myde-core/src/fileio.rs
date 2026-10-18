@@ -152,7 +152,15 @@ fn writable(path: &Path) -> bool {
 /// Writes via temp file + fsync + rename. Falls back to in-place write only
 /// when the directory forbids creating the temp file but the file itself is writable.
 pub fn save_atomic(path: &Path, data: &[u8]) -> io::Result<Stamp> {
-    let target: PathBuf = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let target: PathBuf = match fs::canonicalize(path) {
+        Ok(t) => t,
+        // Dangling or looping link: following it could create a file wherever the link's
+        // owner points it (cf. fs.protected_symlinks), replacing it would break the link.
+        Err(_) if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) => {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Symlink ohne gültiges Ziel"));
+        }
+        Err(_) => path.to_path_buf(),
+    };
     let dir = target.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let name = target.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "kein Dateiname"))?;
     let mut tmp_name = std::ffi::OsString::from(".");
@@ -352,6 +360,20 @@ mod tests {
         save_atomic(&p, b"y").unwrap();
         assert_eq!(fs::metadata(&p).unwrap().gid(), group, "group members must keep write access");
         assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o664);
+    }
+
+    #[test]
+    fn save_refuses_dangling_and_looping_symlinks() {
+        let d = tmp("dangling");
+        fs::create_dir_all(d.join("shared")).unwrap();
+        std::os::unix::fs::symlink("shared/new.c", d.join("link.c")).unwrap();
+        assert!(save_atomic(&d.join("link.c"), b"y").is_err());
+        assert!(fs::symlink_metadata(d.join("link.c")).unwrap().file_type().is_symlink());
+        assert!(!d.join("shared/new.c").exists(), "a dangling link must not create its target");
+        std::os::unix::fs::symlink("loop2.c", d.join("loop1.c")).unwrap();
+        std::os::unix::fs::symlink("loop1.c", d.join("loop2.c")).unwrap();
+        assert!(save_atomic(&d.join("loop1.c"), b"y").is_err());
+        assert!(fs::symlink_metadata(d.join("loop1.c")).unwrap().file_type().is_symlink());
     }
 
     #[test]
