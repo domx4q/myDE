@@ -82,7 +82,8 @@ fn copy_rec(from: &Path, to: &Path) -> io::Result<()> {
             let e = e?;
             copy_rec(&e.path(), &to.join(e.file_name()))?;
         }
-        Ok(())
+        // After the content (a read-only folder could not be filled): a private folder stays private.
+        std::fs::set_permissions(to, from.symlink_metadata()?.permissions())
     } else if ft.is_file() {
         std::fs::copy(from, to).map(|_| ())
     } else {
@@ -339,6 +340,17 @@ mod tests {
         // A link itself may go into the folder it points to: it is copied as a link.
         copy(&d.join("alias"), &d.join("src/alias")).unwrap();
         assert!(fs::symlink_metadata(d.join("src/alias")).unwrap().file_type().is_symlink());
+    }
+
+    #[test]
+    fn copied_folders_keep_their_permissions() {
+        // Also what a move across file systems (e.g. into the trash) does.
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmp("dirperm");
+        fs::create_dir_all(d.join("private/sub")).unwrap();
+        fs::set_permissions(d.join("private"), fs::Permissions::from_mode(0o700)).unwrap();
+        copy(&d.join("private"), &d.join("copy")).unwrap();
+        assert_eq!(fs::metadata(d.join("copy")).unwrap().permissions().mode() & 0o777, 0o700);
     }
 
     #[test]
