@@ -378,6 +378,22 @@ fn random_keys_never_crash() {
 fn review_word_motion_at_line_end_and_empty_deletes() {
     assert_eq!(run("foo |bar\n    baz", "dw"), "foo| \n    baz", "dw stays on its line before indented code");
     assert_eq!(run("foo |bar\n  baz", "yw0P"), "ba|rfoo bar\n  baz");
+    // On an empty line `dw` takes the line break (as in nvim), `cw` takes nothing.
+    assert_eq!(run("a\n|\nb c", "dw"), "a\n|b c");
+    assert_eq!(run("a\n|\n  b", "dw"), "a\n|  b");
+    assert_eq!(run("a\n|\n   \nb", "dw"), "a\n|   \nb");
+    assert_eq!(run("a\n|\n\nb", "dw"), "a\n|\nb");
+    assert_eq!(run("a\n|\nb c", "cwX<Esc>"), "a\n|X\nb c");
+    assert_eq!(run("a\n|\nb c", "2dw"), "a\n|c");
+    assert_eq!(run("a\n|b\n", "dw"), "a\n|\n");
+    assert_eq!(run("a\n|b\n", "dw."), "a\n|\n", "the last line stays");
+    // The row after a final line break is no line: M and L pick among a and b.
+    assert_eq!(run("|a\nb\n", "M"), "|a\nb\n");
+    assert_eq!(run("|a\nb\n", "L"), "a\n|b\n");
+    assert_eq!(run("|a\nb\nc\n", "M"), "a\n|b\nc\n");
+    // Doubled case operators end on the first non-blank (as in Vim).
+    assert_eq!(run("    abc D|EF", "guu"), "    |abc def");
+    assert_eq!(run("  ab\n  c|d", "g~~"), "  ab\n  |CD");
     // x on an empty line deletes nothing and keeps the clipboard.
     let (mut a, _) = vim_app("emptyx", "abc\n|\nx");
     keys(&mut a, "kyyjx");
