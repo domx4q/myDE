@@ -413,6 +413,30 @@ fn a_repository_whose_settings_start_programs_gets_no_git() {
 }
 
 #[test]
+fn a_repository_working_outside_the_project_gets_no_git() {
+    // The project's own .git names the folder above as its working tree: status would list
+    // (and commit take) files beside the project.
+    let d = tmp("worktree");
+    let r = repo(&d, &[("a.c", SRC)]);
+    fs::write(d.join("geheim.txt"), "x").unwrap();
+    git(&r, &["config", "core.worktree", d.to_str().unwrap()]);
+    let mut a = app(&r.join("a.c"), &d);
+    assert!(a.status().is_some_and(|s| s.starts_with("Git aus") && s.contains("außerhalb")), "{:?}", a.status());
+    key(&mut a, KeyCode::Char('k'), M::CONTROL);
+    assert!(matches!(a.overlay, Overlay::None));
+    // A project inside a repository (the usual case) keeps its Git.
+    git(&r, &["config", "--unset", "core.worktree"]);
+    fs::create_dir(r.join("sub")).unwrap();
+    fs::write(r.join("sub/b.c"), SRC).unwrap();
+    git(&r, &["add", "sub/b.c"]);
+    git(&r, &["commit", "-q", "-m", "sub"]);
+    fs::write(r.join("sub/b.c"), "int changed;\n").unwrap();
+    fs::write(r.join("sub/Makefile"), "").unwrap();
+    let mut a = app(&r.join("sub/b.c"), &d);
+    loaded(&mut a);
+}
+
+#[test]
 fn a_huge_head_version_is_not_read_into_memory() {
     // 64 MB of zeros are 64 KB in the repository; the file itself is small again.
     let d = tmp("huge");

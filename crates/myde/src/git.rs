@@ -180,6 +180,16 @@ impl Repo {
         // Reading settings starts nothing; `status` could, through the repository's own settings.
         check_settings(project)?;
         let project_real = std::fs::canonicalize(project).unwrap_or_else(|_| project.to_path_buf());
+        // A repository brought by the project whose working tree is above or beside it
+        // (`core.worktree`, `.git` file): status and commit would show and take files outside
+        // the project, e.g. ~/.ssh listed in a planted index, ticked and pushed to its remote.
+        let real = |p: &str| std::fs::canonicalize(p).unwrap_or_else(|_| PathBuf::from(p));
+        if real(git_dir).starts_with(&project_real) && !real(root).starts_with(&project_real) {
+            return Err(format!(
+                "Git aus: das Repository im Projekt arbeitet auf {} außerhalb des Projekts – myDE führt hier kein git aus",
+                root
+            ));
+        }
         Ok(Repo { root: root.into(), git_dir: git_dir.into(), project: project.to_path_buf(), project_real })
     }
 
