@@ -573,6 +573,8 @@ impl App {
                     .map(|r| r.line)
                     .collect();
                 shown.dedup();
+                // The empty row after a final line break is no line for Vim.
+                shown.retain(|&l| l <= last);
                 let k = (n - 1).min(shown.len().saturating_sub(1));
                 let l = match m {
                     Motion::ScreenTop => shown.get(k),
@@ -794,6 +796,11 @@ impl App {
                 let (lf, lt) = (rope.char_to_line(from), rope.char_to_line(to));
                 let word = matches!(m, Motion::WordFwd(_));
                 if word && lt > lf && rope.slice(line_start(&rope, lt)..to).chars().all(|c| c == ' ' || c == '\t') {
+                    // On an empty line `dw` and `yw` take its line break (as in Vim), `cw` nothing.
+                    let empty = line_start(&rope, lf) == line_end(&rope, lf);
+                    if empty && op != Op::Change && lt <= v::last_text_line(&rope) {
+                        return Some((from, from + 1, false));
+                    }
                     // `w` after the last word of a line ends there (`dw`, `yw`), even before indent.
                     return Some((from, line_end(&rope, lt - 1), false));
                 }
@@ -825,7 +832,12 @@ impl App {
         if ranges.is_empty() {
             return false;
         }
-        self.apply_op(op, ranges, cmd.reg)
+        let done = self.apply_op(op, ranges, cmd.reg);
+        if done && t == Target::Lines && matches!(op, Op::Lower | Op::Upper | Op::Toggle) {
+            // `guu` `gUU` `g~~` end on the first non-blank, as in Vim.
+            self.carets_to_first_non_blank();
+        }
+        done
     }
 
     /// Runs an operator on ranges `(from, to, whole lines)`.
@@ -990,8 +1002,13 @@ impl App {
                     .iter()
                     .map(|&(a, b)| Change { from: a, to: b, text: conv(&rope.slice(a..b).to_string()) })
                     .collect();
-                let carets = vec![first];
-                self.vim_edit(changes, &carets, Assoc::Before)
+                let done = self.vim_edit(changes, &[first], Assoc::Before);
+                // Whole lines: the caret on their first line (the span of a last line starts on
+                // the line before). Case changes add no line breaks, the line numbers stay.
+                if linewise && let Some(r) = self.rope() {
+                    self.set_caret(line_start(&r, line_ranges[0].0.min(last_line(&r))));
+                }
+                done
             }
         }
     }
