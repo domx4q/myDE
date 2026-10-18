@@ -4131,3 +4131,136 @@ fn unwritable_state_dir_is_reported() {
     });
     assert_eq!(app.status(), Some(myde_core::paths::NO_BACKUPS));
 }
+
+// ---- audit: core data integrity ----
+
+fn read_only_project(name: &str) -> (PathBuf, App) {
+    let d = tmp(name);
+    let proj = d.join("proj");
+    fs::create_dir_all(&proj).unwrap();
+    fs::write(proj.join("a.c"), "a").unwrap();
+    no_lsp(&d);
+    let a = App::new(Options {
+        files: vec![proj.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    (proj, a)
+}
+
+#[test]
+fn undo_after_quit_warning_disarms_quit() {
+    let (proj, mut a) = read_only_project("quit-undo");
+    insert(&mut a, "xy");
+    insert(&mut a, "z");
+    fs::set_permissions(proj.join("a.c"), fs::Permissions::from_mode(0o444)).unwrap();
+    fs::set_permissions(&proj, fs::Permissions::from_mode(0o555)).unwrap();
+    a.request_quit();
+    assert!(matches!(a.overlay, Overlay::Message(_)));
+    // Any key closes the message and still acts: here it changes the buffer.
+    ctrl(&mut a, 'z');
+    a.request_quit();
+    fs::set_permissions(&proj, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(!a.should_exit(), "a changed buffer needs a fresh confirmation");
+    assert!(matches!(a.overlay, Overlay::Message(_)));
+}
+
+/// A regular file where the Local History directory should be: every snapshot fails.
+fn break_history(d: &Path) {
+    let h = d.join("state/history");
+    let _ = fs::remove_dir_all(&h);
+    fs::create_dir_all(d.join("state")).unwrap();
+    fs::write(h, "not a directory").unwrap();
+}
+
+#[test]
+fn reload_without_backup_keeps_unsaved_buffer() {
+    let d = tmp("reload-nobackup");
+    fs::write(d.join("a.c"), "a").unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    insert(&mut a, "x");
+    fs::write(d.join("a.c"), "external").unwrap();
+    later(&mut a);
+    assert!(matches!(a.overlay, Overlay::ExternalChange(0)));
+    break_history(&d);
+    key(&mut a, KeyCode::Char('r'), M::NONE);
+    assert_eq!(text(&a), "xa", "unsaved edits must not be dropped without a Local History copy");
+    assert!(a.docs[0].conflict);
+    assert!(a.status().unwrap().contains("Local History"));
+    // Asked again and confirmed: goes ahead (no backup folder must not block the decision forever).
+    ctrl(&mut a, 's');
+    assert!(matches!(a.overlay, Overlay::ExternalChange(0)));
+    key(&mut a, KeyCode::Char('r'), M::NONE);
+    assert_eq!(text(&a), "external");
+}
+
+#[test]
+fn keep_mine_without_backup_keeps_external_version() {
+    let d = tmp("keep-nobackup");
+    fs::write(d.join("a.c"), "a").unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    insert(&mut a, "x");
+    fs::write(d.join("a.c"), "external work").unwrap();
+    later(&mut a);
+    assert!(matches!(a.overlay, Overlay::ExternalChange(0)));
+    break_history(&d);
+    key(&mut a, KeyCode::Char('k'), M::NONE);
+    assert_eq!(fs::read_to_string(d.join("a.c")).unwrap(), "external work");
+    assert!(a.docs[0].conflict);
+    assert!(a.status().unwrap().contains("Local History"));
+    ctrl(&mut a, 's');
+    assert!(matches!(a.overlay, Overlay::ExternalChange(0)));
+    key(&mut a, KeyCode::Char('k'), M::NONE);
+    assert_eq!(fs::read_to_string(d.join("a.c")).unwrap(), "xa");
+}
+
+fn history_texts(d: &Path, doc: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    for root in fs::read_dir(d.join("state/history")).unwrap().flatten() {
+        let h = myde_core::local_history::LocalHistory::new(root.path(), 50, 1 << 30);
+        for ts in h.list(doc).unwrap() {
+            out.push(h.load(doc, ts).unwrap());
+        }
+    }
+    out
+}
+
+#[test]
+fn restoring_a_journal_keeps_the_newer_disk_version_in_history() {
+    let d = tmp("restore-ext");
+    fs::write(d.join("a.c"), "orig").unwrap();
+    crash_with(&d, "a.c", "QQ");
+    fs::write(d.join("a.c"), "external work").unwrap();
+    let mut b = app_in(&d, &[]);
+    assert!(matches!(b.overlay, Overlay::Recovery(_)));
+    b.resolve_recovery(true);
+    later(&mut b);
+    assert_eq!(fs::read_to_string(d.join("a.c")).unwrap(), "QQorig");
+    assert!(history_texts(&d, &d.join("a.c")).contains(&"external work".to_string()));
+}
+
+#[test]
+fn failed_save_does_not_switch_a_latin1_file_to_utf8() {
+    let d = tmp("latin1-fail");
+    let proj = d.join("proj");
+    fs::create_dir_all(&proj).unwrap();
+    fs::write(proj.join("a.c"), b"// Gr\xfc\xdfe\n").unwrap();
+    no_lsp(&d);
+    let mut a = App::new(Options {
+        files: vec![proj.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    ch(&mut a, '€');
+    fs::set_permissions(proj.join("a.c"), fs::Permissions::from_mode(0o444)).unwrap();
+    fs::set_permissions(&proj, fs::Permissions::from_mode(0o555)).unwrap();
+    ctrl(&mut a, 's');
+    fs::set_permissions(&proj, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(proj.join("a.c"), fs::Permissions::from_mode(0o644)).unwrap();
+    // The € is gone again: the file still fits Latin-1 and must stay byte for byte.
+    ctrl(&mut a, 'z');
+    ctrl(&mut a, 's');
+    assert_eq!(fs::read(proj.join("a.c")).unwrap(), b"// Gr\xfc\xdfe\n");
+}

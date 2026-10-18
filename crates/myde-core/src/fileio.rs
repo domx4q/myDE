@@ -2,7 +2,7 @@
 
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -84,6 +84,10 @@ pub fn stamp(path: &Path) -> io::Result<Stamp> {
 }
 
 pub fn load(path: &Path) -> io::Result<Loaded> {
+    load_limited(path, MAX_EDITABLE)
+}
+
+fn load_limited(path: &Path, max: u64) -> io::Result<Loaded> {
     let meta = match fs::metadata(path) {
         Ok(m) => m,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
@@ -107,8 +111,11 @@ pub fn load(path: &Path) -> io::Result<Loaded> {
     }
     let mut read_only = None;
     let mut bytes = Vec::new();
-    File::open(path)?.take(MAX_EDITABLE).read_to_end(&mut bytes)?;
-    if meta.len() > MAX_EDITABLE {
+    // Decide by what was read: the size in `meta` may be stale (growing file) or 0 (procfs).
+    // A silently cut, editable buffer would truncate the file on the next save.
+    File::open(path)?.take(max + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > max || meta.len() > max {
+        bytes.truncate(max as usize);
         read_only = Some("Datei größer als 10 MB (gekürzt angezeigt)".to_string());
     }
     if bytes[..bytes.len().min(8192)].contains(&0) {
@@ -145,11 +152,23 @@ fn writable(path: &Path) -> bool {
 /// Writes via temp file + fsync + rename. Falls back to in-place write only
 /// when the directory forbids creating the temp file but the file itself is writable.
 pub fn save_atomic(path: &Path, data: &[u8]) -> io::Result<Stamp> {
-    let target: PathBuf = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let target: PathBuf = match fs::canonicalize(path) {
+        Ok(t) => t,
+        // Dangling or looping link: following it could create a file wherever the link's
+        // owner points it (cf. fs.protected_symlinks), replacing it would break the link.
+        Err(_) if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) => {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Symlink ohne gültiges Ziel"));
+        }
+        Err(_) => path.to_path_buf(),
+    };
     let dir = target.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let name = target.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "kein Dateiname"))?;
-    let tmp = dir.join(format!(".{}.myde-tmp", name.to_string_lossy()));
-    let perms = fs::metadata(&target).ok().map(|m| m.permissions());
+    let mut tmp_name = std::ffi::OsString::from(".");
+    tmp_name.push(name);
+    tmp_name.push(".myde-tmp");
+    let tmp = dir.join(tmp_name);
+    let meta = fs::metadata(&target).ok();
+    let perms = meta.as_ref().map(|m| m.permissions());
     let mode = perms.as_ref().map_or(0o666, |p| p.mode() & 0o777);
     let write_tmp = || -> io::Result<()> {
         // Never follow a stale or planted temp entry: remove it, then create exclusively
@@ -160,10 +179,18 @@ pub fn save_atomic(path: &Path, data: &[u8]) -> io::Result<Stamp> {
         }
         let mut f = fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(&tmp)?;
         f.write_all(data)?;
-        f.sync_all()?;
+        if let Some(m) = &meta {
+            // The new inode belongs to us: give it the old owner and group, or at least the
+            // group (allowed for members), so a shared file stays writable for the others.
+            // Before set_permissions: chown clears setuid/setgid.
+            if std::os::unix::fs::fchown(&f, Some(m.uid()), Some(m.gid())).is_err() {
+                let _ = std::os::unix::fs::fchown(&f, None, Some(m.gid()));
+            }
+        }
         if let Some(p) = &perms {
             f.set_permissions(p.clone())?;
         }
+        f.sync_all()?;
         fs::rename(&tmp, &target)?;
         if let Ok(d) = File::open(dir) {
             let _ = d.sync_all();
@@ -237,6 +264,18 @@ mod tests {
     }
 
     #[test]
+    fn content_beyond_stated_size_makes_read_only() {
+        // procfs reports size 0 for files with content, like a file growing during load.
+        // /proc/self/comm is writable by its owner, so only the size check can flag it.
+        let l = load_limited(Path::new("/proc/self/comm"), 4).unwrap();
+        assert_eq!(l.text.len(), 4);
+        assert!(l.read_only.is_some(), "a cut buffer must never be editable");
+        let small = tmp("limit").join("a.c");
+        fs::write(&small, "x".repeat(64)).unwrap();
+        assert!(load_limited(&small, 64).unwrap().read_only.is_none());
+    }
+
+    #[test]
     fn binary_is_read_only() {
         let d = tmp("bin");
         fs::write(d.join("b"), [0u8, 1, 2]).unwrap();
@@ -305,6 +344,36 @@ mod tests {
         fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).unwrap();
         save_atomic(&p, b"y").unwrap();
         assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    #[test]
+    fn save_keeps_the_group_of_a_shared_file() {
+        let d = tmp("group");
+        let p = d.join("shared.c");
+        fs::write(&p, "x").unwrap();
+        let own = fs::metadata(&p).unwrap().gid();
+        let ids = std::process::Command::new("id").arg("-G").output().unwrap().stdout;
+        let other = String::from_utf8_lossy(&ids).split_whitespace().filter_map(|g| g.parse().ok()).find(|g| *g != own);
+        let Some(group) = other else { return }; // no second group to test with
+        std::os::unix::fs::chown(&p, None, Some(group)).unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o664)).unwrap();
+        save_atomic(&p, b"y").unwrap();
+        assert_eq!(fs::metadata(&p).unwrap().gid(), group, "group members must keep write access");
+        assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o664);
+    }
+
+    #[test]
+    fn save_refuses_dangling_and_looping_symlinks() {
+        let d = tmp("dangling");
+        fs::create_dir_all(d.join("shared")).unwrap();
+        std::os::unix::fs::symlink("shared/new.c", d.join("link.c")).unwrap();
+        assert!(save_atomic(&d.join("link.c"), b"y").is_err());
+        assert!(fs::symlink_metadata(d.join("link.c")).unwrap().file_type().is_symlink());
+        assert!(!d.join("shared/new.c").exists(), "a dangling link must not create its target");
+        std::os::unix::fs::symlink("loop2.c", d.join("loop1.c")).unwrap();
+        std::os::unix::fs::symlink("loop1.c", d.join("loop2.c")).unwrap();
+        assert!(save_atomic(&d.join("loop1.c"), b"y").is_err());
+        assert!(fs::symlink_metadata(d.join("loop1.c")).unwrap().file_type().is_symlink());
     }
 
     #[test]

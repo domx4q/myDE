@@ -165,7 +165,8 @@ pub fn comment_line(doc: &Document, st: &Settings) -> Option<Edit> {
     let lines = selected_lines(rope, doc.sels());
     let content: Vec<usize> = lines.iter().copied().filter(|&l| !line_string(rope, l).trim().is_empty()).collect();
     let targets = if content.is_empty() { lines } else { content };
-    let uncomment = targets.iter().all(|&l| line_string(rope, l).trim_start().starts_with(prefix));
+    // Same notion of indentation as `first_non_ws`, which locates the prefix to remove.
+    let uncomment = targets.iter().all(|&l| line_string(rope, l).trim_start_matches([' ', '\t']).starts_with(prefix));
     let plen = prefix.chars().count();
     // `#` comments (Python, Shell, …) get a space after the mark, as PEP 8 and shellcheck want.
     let spaced = prefix == "#";
@@ -307,6 +308,14 @@ mod tests {
         assert_eq!(cl("«a\nb»"), "«//a\n//b»");
         assert_eq!(cl("«a\n\nb»"), "«//a\n\n//b»");
         assert_eq!(cl("    //x|"), "    x|");
+    }
+
+    #[test]
+    fn uncomment_never_eats_non_indent_whitespace() {
+        // Only spaces and tabs are indentation; a no-break space before `//` is content.
+        let cl = |s: &str| run(s, |d| comment_line(d, &st()));
+        assert_eq!(cl("\u{a0}//x|"), "//\u{a0}/|/x");
+        assert_eq!(cl("«\u{a0}//a\n//b»"), "«//\u{a0}//a\n////b»");
     }
 
     #[test]

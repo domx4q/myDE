@@ -34,8 +34,9 @@ impl LocalHistory {
     }
 
     pub fn snapshot(&self, doc: &Path, content: &str, now_ms: u64) -> io::Result<bool> {
+        let last = self.list(doc)?.first().copied();
         // An unreadable newest entry (cut off by a crash) must not stop new snapshots.
-        if let Some(&last) = self.list(doc)?.first()
+        if let Some(last) = last
             && self.load(doc, last).is_ok_and(|s| s == content)
         {
             return Ok(false);
@@ -43,15 +44,17 @@ impl LocalHistory {
         let dir = self.file_dir(doc);
         create_private_dir(&dir)?;
         write_private(&dir.join("path"), doc.as_os_str().as_bytes())?;
-        let mut ts = now_ms;
+        // Newest content keeps the highest timestamp, even if the clock went back.
+        let mut ts = last.map_or(now_ms, |l| now_ms.max(l + 1));
         while dir.join(format!("{ts}.zst")).exists() {
             ts += 1;
         }
         // Temp file + rename: a crash or full disk never leaves a cut-off snapshot behind.
         let tmp = dir.join(format!("{ts}.zst.tmp"));
         write_private(&tmp, &compress_to_vec(content.as_bytes(), CompressionLevel::Fastest))?;
-        fs::rename(&tmp, dir.join(format!("{ts}.zst")))?;
-        self.prune(doc)?;
+        let written = dir.join(format!("{ts}.zst"));
+        fs::rename(&tmp, &written)?;
+        self.prune(doc, &written)?;
         Ok(true)
     }
 
@@ -75,24 +78,28 @@ impl LocalHistory {
         String::from_utf8(out).map_err(io_err)
     }
 
-    fn prune(&self, doc: &Path) -> io::Result<()> {
+    /// Never deletes `written`, the snapshot just taken.
+    fn prune(&self, doc: &Path, written: &Path) -> io::Result<()> {
         let dir = self.file_dir(doc);
-        for ts in self.list(doc)?.into_iter().skip(self.max_per_file) {
+        for ts in self.list(doc)?.into_iter().skip(self.max_per_file.max(1)) {
             let _ = fs::remove_file(dir.join(format!("{ts}.zst")));
         }
         let mut all: Vec<(u64, PathBuf, u64)> = Vec::new();
+        // Stray files in the root and snapshots pruned meanwhile by another instance are skipped.
         for d in fs::read_dir(&self.root)?.flatten() {
-            for f in fs::read_dir(d.path())?.flatten() {
+            let Ok(files) = fs::read_dir(d.path()) else { continue };
+            for f in files.flatten() {
                 let name = f.file_name();
                 let Some(ts) = name.to_str().and_then(|n| n.strip_suffix(".zst")).and_then(|n| n.parse().ok()) else {
                     continue;
                 };
-                all.push((ts, f.path(), f.metadata()?.len()));
+                let Ok(meta) = f.metadata() else { continue };
+                all.push((ts, f.path(), meta.len()));
             }
         }
         let mut total: u64 = all.iter().map(|x| x.2).sum();
         all.sort_unstable_by_key(|x| x.0);
-        all.pop(); // never delete the snapshot just written
+        all.retain(|x| x.1 != written);
         for (_, path, size) in all {
             if total <= self.max_bytes {
                 break;
@@ -156,6 +163,36 @@ mod tests {
         h.snapshot(p, "a", 5).unwrap();
         h.snapshot(p, "b", 5).unwrap();
         assert_eq!(h.list(p).unwrap(), vec![6, 5]);
+    }
+
+    #[test]
+    fn stray_entries_in_root_are_ignored() {
+        let r = root("stray");
+        fs::create_dir_all(&r).unwrap();
+        fs::write(r.join("notes.txt"), "not a snapshot dir").unwrap();
+        let h = LocalHistory::new(r, 50, 1 << 20);
+        assert!(h.snapshot(Path::new("/x/a.c"), "v1", 1).unwrap());
+    }
+
+    #[test]
+    fn clock_going_back_keeps_the_newest_content_first() {
+        let h = LocalHistory::new(root("clock"), 1, 1 << 20);
+        let p = Path::new("/x/a.c");
+        h.snapshot(p, "old", 5000).unwrap();
+        h.snapshot(p, "new", 1000).unwrap();
+        let list = h.list(p).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(h.load(p, list[0]).unwrap(), "new");
+    }
+
+    #[test]
+    fn zero_limits_keep_the_snapshot_just_written() {
+        // Reload and "keep mine" rely on the snapshot as their safety net.
+        let h = LocalHistory::new(root("zero"), 0, 0);
+        let p = Path::new("/x/a.c");
+        h.snapshot(p, "v1", 1).unwrap();
+        h.snapshot(p, "v2", 2).unwrap();
+        assert_eq!(h.list(p).unwrap(), vec![2]);
     }
 
     #[test]
