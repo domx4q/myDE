@@ -66,7 +66,8 @@ fn key(a: &mut App, code: KeyCode, mods: M) {
 
 fn typing(a: &mut App, s: &str) {
     for c in s.chars() {
-        key(a, KeyCode::Char(c), M::NONE);
+        // A terminal sends Enter for a line break, never a Char('\n') key.
+        if c == '\n' { key(a, KeyCode::Enter, M::NONE) } else { key(a, KeyCode::Char(c), M::NONE) }
     }
 }
 
