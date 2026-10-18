@@ -1692,9 +1692,30 @@ fn server_apply_edit_request_is_applied_and_answered() {
         &d,
         json!({"then": {"workspace/executeCommand": {"method": "workspace/applyEdit", "params": {"edit": edit}}}}),
     );
-    a.lsp.request("workspace/executeCommand", json!({"command": "x"}), myde::lsp::Pending::Command);
+    let action = myde_lsp::protocol::CodeAction {
+        title: "x".into(),
+        edit: Vec::new(),
+        command: Some(json!({"command": "x"})),
+        preferred: false,
+    };
+    a.run_code_action(&d.join("a.c"), action);
     assert!(pump(&mut a, |a| text(a) == "int y = 1;\n"));
     assert!(pump(&mut a, |_| recorded(&rec).contains("response\t{\"applied\":true}")), "{}", recorded(&rec));
+}
+
+#[test]
+fn server_edit_nobody_asked_for_is_refused() {
+    let d = tmp("applyedit-unasked");
+    fs::write(d.join("a.c"), "int x = 1;\n").unwrap();
+    let uri = path_to_uri(&d.join("a.c"));
+    let edit = json!({"changes": {uri: [{"range": lsp_range(0, 4, 5), "newText": "y"}]}});
+    let (rec, mut a) = lsp_app_at(
+        &d,
+        json!({"then": {"textDocument/hover": {"method": "workspace/applyEdit", "params": {"edit": edit}}}}),
+    );
+    a.quick_doc();
+    assert!(pump(&mut a, |_| recorded(&rec).contains("response\t{\"applied\":false")), "{}", recorded(&rec));
+    assert_eq!(text(&a), "int x = 1;\n");
 }
 
 fn usages_app(name: &str) -> (PathBuf, PathBuf, App) {
