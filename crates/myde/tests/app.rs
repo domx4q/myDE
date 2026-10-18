@@ -2084,6 +2084,21 @@ fn stale_code_actions_are_dropped_and_empty_lists_say_so() {
 }
 
 #[test]
+fn code_action_chosen_after_the_file_changed_does_nothing() {
+    let fix = json!({"title": "Use puts", "kind": "quickfix",
+                     "edit": {"changes": {"$URI": [{"range": lsp_range(1, 4, 10), "newText": "puts"}]}}});
+    let (d, _, mut a) = actions_app("actions-reload", json!([fix]), json!({}));
+    key(&mut a, KeyCode::Enter, M::ALT);
+    assert!(pump(&mut a, |a| matches!(a.overlay, Overlay::Pick(_))));
+    // While the list is open the file changes on disk and is reloaded.
+    let changed = "int main(void) {\n    return 0;\n}\n";
+    fs::write(d.join("a.c"), changed).unwrap();
+    a.reload(0);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), changed, "the fix was made for the old text");
+}
+
+#[test]
 fn problems_window_lists_diagnostics_and_jumps() {
     let d = tmp("problems");
     fs::write(d.join("a.c"), "int x;\nint y;").unwrap();

@@ -530,12 +530,23 @@ impl App {
             return;
         }
         let rows = actions.iter().map(|a| a.title.clone()).collect();
+        let versions = self.docs.iter().map(|d| (d.doc.path.clone(), d.doc.version())).collect();
         self.overlay = Overlay::Pick(PickState {
             title: "Aktionen".into(),
             rows,
             selected: 0,
-            kind: PickKind::Actions(from.0, actions),
+            kind: PickKind::Actions(from.0, versions, actions),
         });
+    }
+
+    /// The open documents still have the `versions` the listed actions were made for (a reload
+    /// may change them while the list is open).
+    pub(crate) fn actions_still_fit(&mut self, versions: &[(PathBuf, u64)]) -> bool {
+        let fits = versions.iter().all(|(p, v)| self.docs.iter().all(|d| d.doc.path != *p || d.doc.version() == *v));
+        if !fits {
+            self.set_status("Datei wurde inzwischen geändert – bitte nochmals");
+        }
+        fits
     }
 
     /// Applies the action's edit, then runs its command on the server (whose edits come back as applyEdit).
