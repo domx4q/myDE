@@ -46,6 +46,11 @@ pub(crate) fn file_text(path: &Path, max: u64) -> Option<String> {
     myde_core::fileio::load(path).ok().map(|l| l.text)
 }
 
+/// Bytes of a file as text the way `fileio::load` decodes them: UTF-8, else ISO-8859-1.
+pub(crate) fn decode(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes).unwrap_or_else(|e| e.as_bytes().iter().map(|&b| char::from(b)).collect())
+}
+
 /// `file_text` for places: at most 2 MB.
 fn disk_text(path: &Path) -> Option<String> {
     file_text(path, 2 * 1024 * 1024)

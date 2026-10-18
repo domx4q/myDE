@@ -308,7 +308,7 @@ impl App {
                     if bytes.contains(&0) || !(has(b"TODO") || has(b"FIXME")) {
                         continue;
                     }
-                    (String::from_utf8_lossy(&bytes).into_owned(), myde_core::Lang::from_path(&path))
+                    (crate::places::decode(bytes), myde_core::Lang::from_path(&path))
                 }
             };
             for t in myde_core::todo::find(&text, lang) {

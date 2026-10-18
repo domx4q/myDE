@@ -62,7 +62,7 @@ fn read_text(path: &Path) -> Option<String> {
         return None;
     }
     // Not UTF-8: ISO-8859-1, as the editor opens it (so hits and their columns match the tab).
-    Some(String::from_utf8(data).unwrap_or_else(|e| e.as_bytes().iter().map(|&b| char::from(b)).collect()))
+    Some(crate::places::decode(data))
 }
 
 pub fn run(job: &SearchJob, cancel: &AtomicBool, progress: &Mutex<Progress>, wake: &Option<Waker>) {
