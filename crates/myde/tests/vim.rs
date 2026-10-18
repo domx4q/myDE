@@ -315,6 +315,22 @@ fn toggle_status_and_block_caret() {
 }
 
 #[test]
+fn command_line_cursor_counts_cells() {
+    let (mut a, _) = vim_app("cmdcells", "|a");
+    let mut t = Terminal::new(TestBackend::new(20, 6)).unwrap();
+    keys(&mut a, "/日本");
+    t.draw(|f| a.render(f)).unwrap();
+    let last: String = (0..20).map(|x| t.backend().buffer()[(x, 5)].symbol().to_string()).collect();
+    assert!(last.starts_with(" /日"), "{last:?}");
+    assert_eq!(t.get_cursor_position().unwrap(), (6, 5).into(), "after `/` and two wide chars");
+    // Longer than the bar: the end with the cursor stays in view.
+    keys(&mut a, &"本".repeat(20));
+    t.draw(|f| a.render(f)).unwrap();
+    let pos = t.get_cursor_position().unwrap();
+    assert!(pos.x < 20 && pos.y == 5, "{pos:?}");
+}
+
+#[test]
 fn random_keys_never_crash() {
     const ALPHABET: &str = "hjklwbeWBE0^$gGfFtT;,%{}xXdcypPuJ~r.iaIAoOvV<>q@m`'\"*#nN/?:sSCDYR123 _-+zZ(){}";
     let texts = ["", "\n", "a", "int main() {\n    return 0;\n}\n", "a b\n\n  c(d, \"e\")\n\tx\n", "äöü 日本\n<>[]"];

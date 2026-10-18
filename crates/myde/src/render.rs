@@ -488,14 +488,15 @@ impl App {
             if let Some((line, at)) = self.vim_cmdline()
                 && status.width > 2
             {
-                // Vim command line over the status bar; a long line shows its end.
+                // Vim command line over the status bar; a long line shows its end. Cells, not
+                // chars, place the cursor (`/日本` is five cells wide).
                 let room = (status.width - 2) as usize;
-                let skip = at.saturating_sub(room - 1);
+                let field = myde_tui::field::TextField { cursor: at, ..myde_tui::field::TextField::new(&line) };
+                let (shown, _, x) = field.view(room);
                 let style = ratatui::style::Style::default().bg(self.theme.status_bg).fg(self.theme.status_fg);
                 buf.set_stringn(status.x, status.y, " ".repeat(status.width as usize), status.width as usize, style);
-                let shown: String = line.chars().skip(skip).collect();
                 buf.set_stringn(status.x + 1, status.y, &shown, room, style);
-                cursor = Some((status.x + 1 + (at - skip) as u16, status.y));
+                cursor = Some((status.x + 1 + x as u16, status.y));
             }
 
             match &self.overlay {
