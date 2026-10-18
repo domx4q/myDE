@@ -413,6 +413,81 @@ fn a_repository_whose_settings_start_programs_gets_no_git() {
 }
 
 #[test]
+fn a_repository_working_outside_the_project_gets_no_git() {
+    // The project's own .git names the folder above as its working tree: status would list
+    // (and commit take) files beside the project.
+    let d = tmp("worktree");
+    let r = repo(&d, &[("a.c", SRC)]);
+    fs::write(d.join("geheim.txt"), "x").unwrap();
+    git(&r, &["config", "core.worktree", d.to_str().unwrap()]);
+    let mut a = app(&r.join("a.c"), &d);
+    assert!(a.status().is_some_and(|s| s.starts_with("Git aus") && s.contains("außerhalb")), "{:?}", a.status());
+    key(&mut a, KeyCode::Char('k'), M::CONTROL);
+    assert!(matches!(a.overlay, Overlay::None));
+    // A project inside a repository (the usual case) keeps its Git.
+    git(&r, &["config", "--unset", "core.worktree"]);
+    fs::create_dir(r.join("sub")).unwrap();
+    fs::write(r.join("sub/b.c"), SRC).unwrap();
+    git(&r, &["add", "sub/b.c"]);
+    git(&r, &["commit", "-q", "-m", "sub"]);
+    fs::write(r.join("sub/b.c"), "int changed;\n").unwrap();
+    fs::write(r.join("sub/Makefile"), "").unwrap();
+    let mut a = app(&r.join("sub/b.c"), &d);
+    loaded(&mut a);
+}
+
+#[test]
+fn a_huge_head_version_is_not_read_into_memory() {
+    // 64 MB of zeros are 64 KB in the repository; the file itself is small again.
+    let d = tmp("huge");
+    let r = repo(&d, &[("a.c", SRC)]);
+    fs::write(r.join("big.c"), vec![0u8; 64 << 20]).unwrap();
+    git(&r, &["add", "big.c"]);
+    git(&r, &["commit", "-q", "-m", "big"]);
+    fs::write(r.join("big.c"), SRC).unwrap();
+    let mut a = App::new(Options {
+        files: vec![r.join("big.c"), r.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    // Both HEAD texts come in one go; the big one stays out.
+    let small = |a: &App| a.docs.iter().any(|dv| dv.doc.path.ends_with("a.c") && myde::git::base_of(dv).is_some());
+    wait(&mut a, "HEAD text of a.c", small);
+    let big = a.docs.iter().find(|dv| dv.doc.path.ends_with("big.c")).unwrap();
+    assert_eq!(myde::git::base_of(big), None);
+}
+
+#[test]
+fn opening_a_file_of_a_partial_clone_fetches_nothing() {
+    let d = tmp("partial");
+    let src = repo(&d, &[("a.c", SRC)]);
+    git(&src, &["config", "uploadpack.allowFilter", "true"]);
+    let url = format!("file://{}", src.display());
+    let clone = d.join("clone");
+    git(&d, &["clone", "-q", "--filter=blob:none", "--no-checkout", &url, clone.to_str().unwrap()]);
+    fs::write(clone.join("a.c"), "int changed;\n").unwrap();
+    let blob = git(&src, &["rev-parse", "HEAD:a.c"]);
+    let present = || {
+        Command::new("git")
+            .args(["cat-file", "-e", blob.trim()])
+            .current_dir(&clone)
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .status()
+            .unwrap()
+            .success()
+    };
+    assert!(!present(), "the clone lacks the blob");
+    let mut a = app(&clone.join("a.c"), &d);
+    wait(&mut a, "status", |a| !a.git.branch.is_empty());
+    for _ in 0..50 {
+        a.tick(Instant::now());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!present(), "myDE fetched from the remote the repository names");
+}
+
+#[test]
 fn file_names_are_not_patterns() {
     let d = tmp("literal");
     let r = repo(&d, &[("a.c", SRC), ("b.c", SRC)]);

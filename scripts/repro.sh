@@ -21,14 +21,14 @@ case ${1:-} in
     }
     # Source read-only at /src; the output folder is the only thing written on the host.
     mkdir -p "$repo/target/repro"
-    notes=
+    # The notes mount as arguments of their own: its path may contain spaces.
+    set --
     if [ -n "${MYDE_EMBED_NOTES:-}" ]; then
-        notes="-v $(cd "$MYDE_EMBED_NOTES" && pwd):/notes:ro -e MYDE_EMBED_NOTES=/notes"
+        set -- -v "$(cd "$MYDE_EMBED_NOTES" && pwd):/notes:ro" -e MYDE_EMBED_NOTES=/notes
     fi
-    # shellcheck disable=SC2086 # $notes is word-split on purpose
     exec docker run --rm -v "$repo:/src:ro" -v "$repo/target/repro:/out" -e MYDE_FEATURES="$features" \
         -e REPRO_OUT=/out -e REPRO_HOST_OUT="$repo/target/repro" -e REPRO_OWNER="$(id -u):$(id -g)" \
-        $notes "rust:$rust-bookworm" sh /src/scripts/repro.sh --inside
+        "$@" "rust:$rust-bookworm" sh /src/scripts/repro.sh --inside
     ;;
 --inside)
     rustup target add "$target" >/dev/null 2>&1
@@ -58,9 +58,12 @@ sysroot=$(rustc --print sysroot)
 commit=$(rustc -vV | sed -n 's/^commit-hash: //p')
 export CARGO_TARGET_DIR="$out/build"
 export SOURCE_DATE_EPOCH=0
-export RUSTFLAGS="--remap-path-prefix=$cargo_home=/cargo --remap-path-prefix=$repo=/src \
---remap-path-prefix=$CARGO_TARGET_DIR=/target \
---remap-path-prefix=$sysroot/lib/rustlib/src/rust=/rustc/$commit -Clinker=rust-lld -Clinker-flavor=ld.lld"
+# Separated by 0x1f instead of spaces (RUSTFLAGS): the paths may contain spaces.
+sep=$(printf '\037')
+unset RUSTFLAGS
+export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$cargo_home=/cargo$sep--remap-path-prefix=$repo=/src\
+$sep--remap-path-prefix=$CARGO_TARGET_DIR=/target\
+$sep--remap-path-prefix=$sysroot/lib/rustlib/src/rust=/rustc/$commit$sep-Clinker=rust-lld$sep-Clinker-flavor=ld.lld"
 if [ -n "${MYDE_EMBED_NOTES:-}" ]; then
     features="$features embedded-notes"
 fi
