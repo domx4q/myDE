@@ -68,7 +68,7 @@ fn replacement(rope: &ropey::Rope, h: &Hit, re: &Regex, repl: &str, regex: bool)
         return None;
     }
     let mut out = String::new();
-    caps.expand(repl, &mut out);
+    caps.expand(&crate::search::template(repl), &mut out);
     Some(out)
 }
 
@@ -153,6 +153,12 @@ mod tests {
         let mut doc = doc;
         doc.apply(e.unwrap()).unwrap();
         assert_eq!(doc.rope().to_string(), "f<oo>\n");
+        let doc = Document::new(PathBuf::from("/p/a.c"), "foo\n");
+        let (e, _) = replacement_edit(&doc, &hits, &rr, "$1x", true);
+        let mut doc = doc;
+        doc.apply(e.unwrap()).unwrap();
+        assert_eq!(doc.rope().to_string(), "foox\n", "`$1x` is group 1 and `x`");
+        assert_eq!(replaced_line(&hits[0], &rr, "$1x", true), "foox");
     }
 
     #[test]

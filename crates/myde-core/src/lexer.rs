@@ -44,6 +44,8 @@ pub enum LexState {
     #[default]
     Normal,
     BlockComment,
+    /// A `//` comment that a `\` at the end of its line carries on (C, C++).
+    LineComment,
     Preproc,
     /// Inside a string that continues on the next line.
     Str(StrEnd),
@@ -74,6 +76,21 @@ fn find_str(chars: &[char], from: usize, pat: &str) -> Option<usize> {
 
 fn ends_with_backslash(chars: &[char]) -> bool {
     chars.iter().rev().find(|c| !c.is_whitespace()) == Some(&'\\')
+}
+
+/// The `"…"` string whose text starts at `from` runs to the end of the line, where a `\` carries
+/// it on (C splices the line break away, also with spaces after the `\`).
+fn escapes_line_end(chars: &[char], from: usize) -> bool {
+    let mut j = from;
+    while j < chars.len() {
+        match chars[j] {
+            '\\' if chars[j + 1..].iter().all(|c| c.is_whitespace()) => return true,
+            '\\' => j += 2,
+            '"' => return false,
+            _ => j += 1,
+        }
+    }
+    false
 }
 
 fn scan_string(chars: &[char], start: usize, quote: char) -> usize {
@@ -191,9 +208,18 @@ fn lex_code(lang: Lang, chars: &[char], mut spans: Vec<Span>, mut i: usize, stat
             let next = if ends_with_backslash(chars) { LexState::Preproc } else { LexState::Normal };
             return (spans, next);
         }
+        LexState::LineComment => {
+            push(&mut spans, 0, n, Tok::Comment);
+            let next = if ends_with_backslash(chars) { LexState::LineComment } else { LexState::Normal };
+            return (spans, next);
+        }
         LexState::Str(end) => match open_string(&mut spans, chars, 0, 0, end) {
             Ok(e) => i = e,
-            Err(st) => return (spans, st),
+            // In C a string goes on only after a `\`.
+            Err(st) if r.multiline_double || end != StrEnd::Double || escapes_line_end(chars, 0) => {
+                return (spans, st);
+            }
+            Err(_) => return (spans, LexState::Normal),
         },
         LexState::Normal | LexState::Fence => {}
     }
@@ -208,6 +234,9 @@ fn lex_code(lang: Lang, chars: &[char], mut spans: Vec<Span>, mut i: usize, stat
             && (!r.comment_after_space || i == 0 || chars[i - 1].is_whitespace())
         {
             push(&mut spans, i, n, Tok::Comment);
+            if r.preproc && ends_with_backslash(chars) {
+                return (spans, LexState::LineComment);
+            }
             i = n;
         } else if let Some((open, close)) = lang.block_comment
             && starts(chars, i, open)
@@ -320,6 +349,9 @@ fn lex_code(lang: Lang, chars: &[char], mut spans: Vec<Span>, mut i: usize, stat
         } else if c == '"' || (c == '\'' && r.single_quote) {
             let j = scan_string(chars, i, c);
             push(&mut spans, i, j, Tok::String);
+            if c == '"' && r.preproc && !preproc && escapes_line_end(chars, i + 1) {
+                return (spans, LexState::Str(StrEnd::Double));
+            }
             i = j;
         } else if c.is_ascii_digit() || (c == '.' && next.is_some_and(|d| d.is_ascii_digit())) {
             let mut j = i + 1;
@@ -511,6 +543,17 @@ fn lex_make(lang: Lang, chars: &[char], state: LexState) -> (Vec<Span>, LexState
     lex_code(lang, chars, spans, i, LexState::Normal)
 }
 
+/// The lexer state at the start of every line of `rope`.
+pub fn line_states(lang: Lang, rope: &Rope) -> Vec<LexState> {
+    let mut out = Vec::with_capacity(rope.len_lines());
+    let mut state = LexState::Normal;
+    for line in 0..rope.len_lines() {
+        out.push(state);
+        state = lex_line(lang, &line_string(rope, line), state).1;
+    }
+    out
+}
+
 /// Caches the lexer state at the start of each line.
 pub struct Highlighter {
     lang: Lang,
@@ -635,6 +678,26 @@ mod tests {
                     .collect()
             })
             .collect()
+    }
+
+    #[test]
+    fn review_backslash_continues_c_strings_and_line_comments() {
+        let l = lines_of(Lang::C, "char *s = \"a{\\\n};\"; int x;\nint y;");
+        assert_eq!(l[1], vec![t("};\"", Tok::String), t("int", Tok::Type), t("x", Tok::Ident)]);
+        assert_eq!(l[2], vec![t("int", Tok::Type), t("y", Tok::Ident)]);
+        let l = lines_of(Lang::C, "char *s = \"a\\\\\";\nint y;");
+        assert_eq!(l[1][0], t("int", Tok::Type), "an escaped backslash ends nothing");
+        let l = lines_of(Lang::C, "char *s = \"open\nint y;");
+        assert_eq!(l[1][0], t("int", Tok::Type), "without `\\` an unclosed string ends at the line");
+        let l = lines_of(Lang::C, "x = 1; // note \\\n{ int y; \\  \nz();\nint w;");
+        assert_eq!(l[1], vec![t("{ int y; \\  ", Tok::Comment)]);
+        assert_eq!(l[2], vec![t("z();", Tok::Comment)]);
+        assert_eq!(l[3], vec![t("int", Tok::Type), t("w", Tok::Ident)]);
+        let rope = Rope::from_str("a \"b\\\nc\" d\ne");
+        assert_eq!(
+            line_states(Lang::C, &rope),
+            vec![LexState::Normal, LexState::Str(StrEnd::Double), LexState::Normal]
+        );
     }
 
     #[allow(dead_code)]
