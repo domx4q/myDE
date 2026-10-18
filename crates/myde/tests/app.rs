@@ -3825,6 +3825,18 @@ fn compile_flags_are_offered_and_written() {
 }
 
 #[test]
+fn compile_flags_are_never_written_through_a_link() {
+    // A project may bring compile_flags.txt as a dangling link to a file elsewhere.
+    let (d, mut a) = flags_project("run-flags-link");
+    std::os::unix::fs::symlink(d.join("anderswo.txt"), d.join("compile_flags.txt")).unwrap();
+    shift_f10(&mut a);
+    assert!(matches!(a.overlay, Overlay::Confirm(_)));
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(!d.join("anderswo.txt").exists(), "written through the link");
+    assert!(fs::symlink_metadata(d.join("compile_flags.txt")).unwrap().file_type().is_symlink());
+}
+
+#[test]
 fn declined_compile_flags_still_build_and_are_not_asked_again() {
     if !has("gcc") {
         return;
