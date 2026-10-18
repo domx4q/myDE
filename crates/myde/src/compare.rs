@@ -42,11 +42,12 @@ impl App {
         if size > MAX_BYTES {
             return Err(format!("{name} ist zu groß zum Vergleichen (über 2 MB)"));
         }
-        let bytes = std::fs::read(path).map_err(|e| format!("{name}: {e}"))?;
-        if bytes.contains(&0) {
+        // As the editor would read it (ISO-8859-1, LF), so that a tab and a closed file match.
+        let text = crate::places::file_text(path, MAX_BYTES).ok_or_else(|| format!("{name}: nicht lesbar"))?;
+        if text.contains('\0') {
             return Err(format!("{name} ist eine Binärdatei"));
         }
-        Ok(String::from_utf8_lossy(&bytes).into_owned())
+        Ok(text)
     }
 
     /// Shows `left` (old) beside `right` (new).
@@ -119,7 +120,8 @@ impl App {
                 if k.code == KeyCode::Enter
                     && let Some(path) = d.right.clone()
                 {
-                    self.open_diff_line(&path, right_line(&d.diff, d.top));
+                    let end = visible_end(&d.diff, d.top, rows, side);
+                    self.open_diff_line(&path, right_line(&d.diff, d.top, end));
                 }
             }
             _ => {}
@@ -142,8 +144,19 @@ impl App {
     }
 }
 
-/// Line (0-based) of the right side at the first change from `top` on, else at `top`.
-fn right_line(diff: &[diff::DiffLine], top: usize) -> usize {
-    let at = (top..diff.len()).find(|&i| diff[i].tag != Tag::Equal).unwrap_or(top);
+/// Line (0-based) of the right side at the first change shown (diff lines `top..end`), else at `top`.
+fn right_line(diff: &[diff::DiffLine], top: usize, end: usize) -> usize {
+    let at = (top..end.min(diff.len())).find(|&i| diff[i].tag != Tag::Equal).unwrap_or(top);
     diff[..at.min(diff.len())].iter().filter(|l| l.tag != Tag::Delete).count()
+}
+
+/// End (exclusive) of the diff lines on screen: `rows` rows from `top`; side by side a row can
+/// hold two lines (as `vcs::render_diff` draws them).
+fn visible_end(diff: &[diff::DiffLine], top: usize, rows: usize, side: bool) -> usize {
+    if !side {
+        return (top + rows).min(diff.len());
+    }
+    let all = myde_tui::vcs::side_rows(diff);
+    let first = all.iter().rposition(|&(a, b)| a.min(b).or(a).or(b).is_some_and(|s| s <= top)).unwrap_or(0);
+    all.iter().skip(first).take(rows).filter_map(|&(a, b)| a.max(b)).max().map_or(top, |m| m + 1)
 }

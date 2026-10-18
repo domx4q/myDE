@@ -318,12 +318,14 @@ impl App {
         t
     }
 
+    /// The tab's text, else the file's as the editor reads it (ISO-8859-1 too: its includes and
+    /// `main()` count).
     fn read_text(&self, p: &Path) -> Option<String> {
         self.docs
             .iter()
             .find(|d| d.doc.path == p)
             .map(|d| d.doc.rope().to_string())
-            .or_else(|| std::fs::read_to_string(p).ok())
+            .or_else(|| crate::places::file_text(p, myde_core::fileio::MAX_EDITABLE))
     }
 
     /// Language of `path`: the open tab's, else from the name and the first line.
@@ -552,7 +554,13 @@ impl App {
     /// Answer to the compile_flags.txt question; the build runs either way.
     pub(crate) fn compile_flags_answer(&mut self, create: bool, run: bool) {
         if create {
-            match std::fs::write(self.root.join("compile_flags.txt"), "-Wall\n-Wextra\n-I.\n") {
+            // Only a new file: never through a (planted) link, never over one made meanwhile.
+            let made = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(self.root.join("compile_flags.txt"))
+                .and_then(|mut f| std::io::Write::write_all(&mut f, b"-Wall\n-Wextra\n-I.\n"));
+            match made {
                 Ok(()) => self.lsp.restart(),
                 Err(e) => return self.set_error(format!("compile_flags.txt: {e}")),
             }

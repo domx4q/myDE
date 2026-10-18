@@ -234,6 +234,7 @@ fn ctrl_shift_v_pastes_from_the_history() {
     assert_eq!(shown.iter().filter(|l| l.contains("1 Zeile")).count(), 2, "{shown:#?}");
 }
 
+#[cfg(feature = "templates")]
 #[test]
 fn alt_slash_leaves_a_live_template_intact() {
     let d = tmp("hippie-tpl");
@@ -249,6 +250,7 @@ fn alt_slash_leaves_a_live_template_intact() {
     assert!(text(&a).starts_with("for (int kx = 0; kx < n; kx++)"), "the template still works: {}", text(&a));
 }
 
+#[cfg(feature = "vim")]
 #[test]
 fn vim_deletes_stay_out_of_the_clipboard_history() {
     let d = tmp("vim-history");
@@ -328,4 +330,50 @@ fn places_of_vanished_files_are_dropped_and_lines_clamped() {
     let s = screen(&mut a, 100, 30);
     assert!(!s.iter().any(|l| l.contains("b.c")), "{s:#?}");
     assert!(s.iter().any(|l| l.contains("a.c:")), "{s:#?}");
+}
+
+#[test]
+fn places_in_latin1_files_survive_a_restart() {
+    let d = tmp("latin1");
+    // "Größe" in ISO-8859-1: not UTF-8.
+    let mut bytes = b"int a;\n/* Gr\xf6\xdfe */\n".to_vec();
+    bytes.extend(lines(10).into_bytes());
+    fs::write(d.join("a.c"), &bytes).unwrap();
+    let mut a = app(&d, &["a.c"]);
+    to_line(&mut a, 2);
+    typ(&mut a, "x");
+    a.request_quit();
+    drop(a);
+    fs::write(d.join("c.c"), "int c;\n").unwrap();
+    let mut a = app(&d, &["c.c"]);
+    assert!(dispatch(&mut a, "RecentLocations"));
+    let s = screen(&mut a, 100, 30);
+    assert!(s.iter().any(|l| l.contains("a.c:3") && l.contains("xint v0;")), "{s:#?}");
+    assert!(s.iter().any(|l| l.contains("Größe")), "snippet decoded like the editor: {s:#?}");
+}
+
+#[test]
+fn a_damaged_places_file_keeps_at_most_the_newest_places() {
+    let d = tmp("damaged");
+    fs::write(d.join("a.c"), lines(10)).unwrap();
+    let mut a = app(&d, &["a.c"]);
+    to_line(&mut a, 1);
+    typ(&mut a, "x");
+    a.request_quit();
+    drop(a);
+    let file = fs::read_dir(d.join("state/places")).unwrap().flatten().map(|e| e.path()).next().unwrap();
+    let a_c = d.join("a.c").display().to_string();
+    let mut text = String::from("Unsinn\n\t\t\t\nj\tx\t0\tnirgends\n");
+    for i in 0..5000 {
+        text.push_str(&format!("j\t{}\t0\t{a_c}\n", i % 10));
+    }
+    fs::write(&file, text).unwrap();
+    let mut a = app(&d, &["a.c"]);
+    assert!(dispatch(&mut a, "RecentLocations"));
+    let s = screen(&mut a, 100, 40);
+    assert!(s.iter().any(|l| l.contains("a.c:10")), "{s:#?}");
+    a.request_quit();
+    drop(a);
+    let kept = fs::read_to_string(&file).unwrap().lines().count();
+    assert!(kept <= 100, "{kept} places kept");
 }
