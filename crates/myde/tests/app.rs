@@ -1696,6 +1696,19 @@ fn workspace_edit_for_a_missing_file_creates_nothing() {
 }
 
 #[test]
+fn whole_text_replacement_up_to_the_line_count_keeps_no_old_last_line() {
+    let d = tmp("wsedit-whole");
+    fs::write(d.join("a.c"), "int a;\nint b;").unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    // pylsp's rename: one edit from (0, 0) to (number of lines, 0).
+    let edit = vec![(d.join("a.c"), vec![(((0, 0), (2, 0)), "int x;\nint b;\n".to_string())])];
+    assert_eq!(a.apply_workspace_edit(&edit), Ok(1));
+    assert_eq!(text(&a), "int x;\nint b;\n");
+    let back = vec![(d.join("a.c"), vec![(((0, 5), (0, 4)), "y".to_string())])];
+    assert!(a.apply_workspace_edit(&back).is_err(), "a range running backwards is refused");
+}
+
+#[test]
 fn overlapping_server_edits_change_nothing() {
     let d = tmp("wsedit-overlap");
     fs::write(d.join("a.c"), A_C).unwrap();
