@@ -55,8 +55,9 @@ pub(crate) fn structure(rope: &Rope, lang: Lang) -> (Vec<(usize, char)>, Vec<Lex
         }
         for s in spans.iter().filter(|s| s.tok == Tok::Punct) {
             for (i, &c) in chars.iter().enumerate().take(s.end).skip(s.start) {
+                // Not `==`, `<=`, `+=` …; `x=-1` and `p=&a` assign.
                 let op = |j: Option<usize>| j.and_then(|j| chars.get(j)).is_some_and(|c| "=!<>+-*/%&|^".contains(*c));
-                let lone_eq = c == '=' && !op(i.checked_sub(1)) && !op(Some(i + 1));
+                let lone_eq = c == '=' && !op(i.checked_sub(1)) && chars.get(i + 1) != Some(&'=');
                 if matches!(c, ';' | ',' | '(' | ')' | '[' | ']' | '{' | '}') || lone_eq {
                     out.push((ls + i, c));
                 }
@@ -621,6 +622,16 @@ mod tests {
         };
         assert_eq!(init("d ="), Ok("a + b".into()));
         assert_eq!(init("e ="), Ok("a".into()));
+        let r = Rope::from_str("    int x=-1;\n    int *p=&x;\n    int y=x==1;\n");
+        let init = |name: &str| {
+            let text = r.to_string();
+            let pos = r.byte_to_char(text.find(name).unwrap());
+            let e = decl_extent(&r, Lang::C, pos).unwrap();
+            initializer(&r, Lang::C, pos, e.to - 1).map(|(a, b)| r.slice(a..b).to_string())
+        };
+        assert_eq!(init("x="), Ok("-1".into()), "no space around `=`");
+        assert_eq!(init("p="), Ok("&x".into()));
+        assert_eq!(init("y="), Ok("x==1".into()));
         let b = Rope::from_str("    struct p v = /* c */ {1, 2};\n");
         let pos = 13;
         assert_eq!(initializer(&b, Lang::C, pos, b.len_chars() - 1), Err(InitError::Braced));
