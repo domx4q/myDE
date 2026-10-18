@@ -792,11 +792,21 @@ impl App {
                 if m.linewise() {
                     return Some((from, to, true));
                 }
+                // As in Vim: a delete over several lines from the indent up to a line end takes
+                // whole lines (`d2e`, `2d$`, `d%` on a lone `{`), no empty line stays.
+                let whole = |from: usize, to: usize| {
+                    let (lf, lt) = (rope.char_to_line(from), rope.char_to_line(to));
+                    let le = line_end(&rope, lt);
+                    op == Op::Delete
+                        && lt > lf
+                        && from <= first_non_ws(&rope, lf)
+                        && rope.slice(to.min(le)..le).chars().all(|c| c == ' ' || c == '\t')
+                };
                 if m.inclusive() {
                     if ch(&rope, to) != '\n' && to < rope.len_chars() {
                         to += 1;
                     }
-                    return Some((from, to, false));
+                    return Some((from, to, whole(from, to)));
                 }
                 let (lf, lt) = (rope.char_to_line(from), rope.char_to_line(to));
                 let word = matches!(m, Motion::WordFwd(_));
@@ -817,7 +827,7 @@ impl App {
                     }
                     to = line_end(&rope, lt - 1);
                 }
-                Some((from, to, false))
+                Some((from, to, whole(from, to)))
             }
         }
     }
