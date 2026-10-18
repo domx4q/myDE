@@ -236,6 +236,14 @@ fn ex_commands() {
     let (mut a, _) = vim_app("unknown", "|a");
     keys(&mut a, ":frob<CR>");
     assert_eq!(a.status(), Some("Unbekannter Befehl: :frob"));
+    // Writing into another file or only some lines is refused, not done as a plain `:w`.
+    let (mut a, file) = vim_app("write-other", "|a");
+    keys(&mut a, "x:w other.c<CR>");
+    assert_eq!(a.status(), Some(":w nur ohne Bereich und Dateiname – nichts gespeichert"));
+    keys(&mut a, ":1w<CR>:wq other.c<CR>");
+    assert_eq!(fs::read_to_string(&file).unwrap(), "a", "nothing saved yet");
+    assert!(!file.with_file_name("other.c").exists());
+    assert_eq!(a.docs.len(), 1, ":wq with a file name closes nothing");
 }
 
 #[test]

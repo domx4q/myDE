@@ -1763,6 +1763,11 @@ impl App {
                     self.vim_settle();
                 }
             }
+            // Writing lines or into another file is not supported: never save the whole buffer
+            // to its own file instead of what was asked.
+            "w" | "write" | "w!" | "wq" | "wq!" | "x" | "x!" | "xit" | "exit" if !arg.is_empty() || range.is_some() => {
+                self.set_error(format!(":{name} nur ohne Bereich und Dateiname – nichts gespeichert"));
+            }
             "w" | "write" | "w!" => {
                 let i = self.active;
                 if self.save_doc(i) {
