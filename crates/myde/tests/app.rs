@@ -1874,6 +1874,26 @@ fn inplace_app(name: &str) -> (PathBuf, PathBuf, App) {
     (d, rec, a)
 }
 
+#[test]
+fn inplace_rename_ignores_server_places_inside_other_words() {
+    let d = tmp("inplace-overlap");
+    fs::write(d.join("a.c"), "int aaa = 1;\n").unwrap();
+    let ua = path_to_uri(&d.join("a.c"));
+    // Both ranges hold the text "aa", but neither is the whole name: they overlap.
+    let refs = json!([{"uri": ua, "range": lsp_range(0, 4, 6)}, {"uri": ua, "range": lsp_range(0, 5, 7)}]);
+    let (rec, mut a) = lsp_app_at(
+        &d,
+        json!({"textDocument/prepareRename": {"range": lsp_range(0, 4, 6), "placeholder": "aa"},
+               "textDocument/references": refs}),
+    );
+    a.docs[0].doc.set_sels(Selections::caret(5));
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    assert!(pump(&mut a, |_| recorded(&rec).contains("textDocument/references")));
+    pump(&mut a, |a| a.docs[0].rename.is_some() || matches!(a.overlay, Overlay::Rename(_)));
+    assert!(a.docs[0].rename.is_none(), "no linked places inside a longer name");
+    assert!(matches!(a.overlay, Overlay::Rename(_)), "the dialog takes over");
+}
+
 fn doc_text(a: &App, p: &Path) -> Option<String> {
     a.docs.iter().find(|x| x.doc.path == p).map(|x| x.doc.rope().to_string())
 }

@@ -785,6 +785,15 @@ fn inline_variable_puts_the_value_in_and_removes_the_declaration() {
 }
 
 #[test]
+fn inline_variable_with_repeated_server_places_does_not_crash() {
+    let spots = hl(&[(1, 8, 9, 1), (2, 11, 12, 2), (2, 11, 12, 2), (2, 15, 16, 2)]);
+    let mut a = inline_app("inline-dup", INLINE_C, spots);
+    key(&mut a, KeyCode::Char('n'), M::CONTROL | M::ALT);
+    assert!(pump(&mut a, |a| !text(a).contains("int d")), "{} {}", text(&a), status(&a));
+    assert_eq!(text(&a), "int f(int i) {\n    return (i * 2) + (i * 2);\n}\n");
+}
+
+#[test]
 fn inline_variable_refusals() {
     let mut a = inline_app("inline-write", INLINE_C, hl(&[(1, 8, 9, 1), (2, 11, 12, 3), (2, 15, 16, 2)]));
     key(&mut a, KeyCode::Char('n'), M::CONTROL | M::ALT);
