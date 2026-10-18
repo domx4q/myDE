@@ -3505,6 +3505,30 @@ fn shift_f10_builds_with_included_sources_and_runs_with_input() {
 }
 
 #[test]
+fn the_automatic_build_follows_includes_of_closed_latin1_files() {
+    if !has("gcc") {
+        return;
+    }
+    let (d, mut a) = c_project(
+        "run-latin1",
+        &[
+            ("main.c", "#include \"liste.h\"\nint main(void) { return doppelt(0) + halb(0); }\n"),
+            ("liste.c", "#include \"liste.h\"\nint doppelt(int x) { return 2 * x; }\n"),
+            ("werkzeug.h", "int halb(int x);\n"),
+            ("werkzeug.c", "int halb(int x) { return x / 2; }\n"),
+        ],
+        FAST,
+    );
+    // ISO-8859-1 (umlaut in a comment): not UTF-8.
+    fs::write(d.join("liste.h"), b"/* f\xfcr main.c */\n#include \"werkzeug.h\"\nint doppelt(int x);\n").unwrap();
+    shift_f10(&mut a);
+    wait_for(&mut a, "end", |a| ["Prozess beendet", "fehlgeschlagen"].iter().any(|t| run_text(a).contains(t)));
+    let text = run_text(&mut a);
+    assert!(text.contains("$ gcc -Wall main.c liste.c werkzeug.c -o build/main -lm"), "{text}");
+    assert!(text.contains("Prozess beendet mit Code 0"), "{text}");
+}
+
+#[test]
 fn build_errors_are_counted_selected_and_open_on_enter() {
     if !has("gcc") {
         return;

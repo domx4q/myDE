@@ -318,12 +318,14 @@ impl App {
         t
     }
 
+    /// The tab's text, else the file's as the editor reads it (ISO-8859-1 too: its includes and
+    /// `main()` count).
     fn read_text(&self, p: &Path) -> Option<String> {
         self.docs
             .iter()
             .find(|d| d.doc.path == p)
             .map(|d| d.doc.rope().to_string())
-            .or_else(|| std::fs::read_to_string(p).ok())
+            .or_else(|| crate::places::file_text(p, myde_core::fileio::MAX_EDITABLE))
     }
 
     /// Language of `path`: the open tab's, else from the name and the first line.
