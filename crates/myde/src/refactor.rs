@@ -385,7 +385,7 @@ impl App {
         let mut edits: Vec<FileEdits> = Vec::new();
         for (file, ranges) in &r.others {
             let open = self.docs.iter().find(|d| d.doc.path == *file).map(|d| d.doc.rope().clone());
-            let rope = open.or_else(|| std::fs::read_to_string(file).ok().map(|s| Rope::from_str(&s)));
+            let rope = open.or_else(|| disk_text(file, myde_core::fileio::MAX_EDITABLE).map(|s| Rope::from_str(&s)));
             let enc = self.lsp.enc_of(file);
             let fits = rope.is_some_and(|rope| {
                 ranges
@@ -463,6 +463,13 @@ impl App {
             Err(e) => self.set_error(e),
         }
     }
+}
+
+/// The text of a file that is not open, as its tab would hold it (LF inside, Latin-1 decoded):
+/// places found in it fit the tab that applying an edit opens. `None` when missing or over `max`.
+pub(crate) fn disk_text(path: &Path, max: u64) -> Option<String> {
+    let ok = std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= max);
+    ok.then(|| myde_core::fileio::load(path).ok().map(|l| l.text)).flatten()
 }
 
 fn is_c_identifier(name: &str) -> bool {
