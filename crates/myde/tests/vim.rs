@@ -380,8 +380,12 @@ fn review_word_motion_at_line_end_and_empty_deletes() {
     assert_eq!(run("foo |bar\n  baz", "yw0P"), "ba|rfoo bar\n  baz");
     // On an empty line `dw` takes the line break (as in nvim), `cw` takes nothing.
     assert_eq!(run("a\n|\nb c", "dw"), "a\n|b c");
-    assert_eq!(run("a\n|\n  b", "dw"), "a\n|  b");
-    assert_eq!(run("a\n|\n   \nb", "dw"), "a\n|   \nb");
+    assert_eq!(run("a\n|\n  b", "dw"), "a\n  |b");
+    assert_eq!(run("a\n|\n   \nb", "dw"), "a\n  | \nb");
+    // With a count `w` crosses empty lines as words; the rest of nvim's results.
+    assert_eq!(run("one\n|\n\nthree four\n", "2dw"), "one\n|three four\n");
+    assert_eq!(run("  |foo bar\n  baz\nx", "3dw"), "|x");
+    assert_eq!(run("a\n|b\n\n", "jdw"), "a\nb\n|\n", "the last empty line stays");
     assert_eq!(run("a\n|\n\nb", "dw"), "a\n|\nb");
     assert_eq!(run("a\n|\nb c", "cwX<Esc>"), "a\n|X\nb c");
     assert_eq!(run("a\n|\nb c", "2dw"), "a\n|c");

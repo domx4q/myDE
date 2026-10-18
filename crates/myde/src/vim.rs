@@ -788,7 +788,11 @@ impl App {
                     // Past the last word of the text `e` stops on the final line break: it stays.
                     return Some((pos, end + usize::from(ch(&rope, end) != '\n'), false));
                 }
-                let target = self.resolve(m, pos, count, true)?;
+                let target = match m {
+                    // After an operator `w` ends at the end of its line (`dw` on a line's last word).
+                    Motion::WordFwd(big) => v::word_fwd_op(&rope, pos, big, n),
+                    _ => self.resolve(m, pos, count, true)?,
+                };
                 let (from, mut to) = (pos.min(target), pos.max(target));
                 if m.linewise() {
                     return Some((from, to, true));
@@ -810,16 +814,6 @@ impl App {
                     return Some((from, to, whole(from, to)));
                 }
                 let (lf, lt) = (rope.char_to_line(from), rope.char_to_line(to));
-                let word = matches!(m, Motion::WordFwd(_));
-                if word && lt > lf && rope.slice(line_start(&rope, lt)..to).chars().all(|c| c == ' ' || c == '\t') {
-                    // On an empty line `dw` and `yw` take its line break (as in Vim), `cw` nothing.
-                    let empty = line_start(&rope, lf) == line_end(&rope, lf);
-                    if empty && op != Op::Change && lt <= v::last_text_line(&rope) {
-                        return Some((from, from + 1, false));
-                    }
-                    // `w` after the last word of a line ends there (`dw`, `yw`), even before indent.
-                    return Some((from, line_end(&rope, lt - 1), false));
-                }
                 if lt > lf && to == line_start(&rope, lt) && to > from {
                     // An exclusive motion that ends at a line start stops at the line end before;
                     // starting at or before the first non-blank it takes whole lines (`d}`).
