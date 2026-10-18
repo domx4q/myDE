@@ -1,6 +1,6 @@
 //! JSON-RPC framing with `Content-Length` headers (LSP base protocol).
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::io::{self, BufRead, Read};
 
 const MAX_MESSAGE: usize = 64 * 1024 * 1024;
@@ -49,7 +49,55 @@ pub fn read_message(r: &mut impl BufRead) -> io::Result<Option<Value>> {
     let len = len.filter(|n| *n <= MAX_MESSAGE).ok_or_else(|| invalid("ungültige Content-Length"))?;
     let mut buf = vec![0; len];
     r.read_exact(&mut buf)?;
-    serde_json::from_slice(&buf).map(Some).map_err(|e| invalid(&e.to_string()))
+    match serde_json::from_slice(&buf) {
+        Ok(v) => Ok(Some(v)),
+        // The whole message came, so the stream is still in step: a response that does not parse
+        // (serde_json stops at 128 levels, clangd's syntax trees go deeper) fails its request,
+        // anything else is skipped. The connection stays.
+        Err(e) => Ok(Some(match response_id(&buf) {
+            Some(id) => json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32700, "message": e.to_string()}}),
+            None => json!({}),
+        })),
+    }
+}
+
+/// The `id` of a response, found without parsing all of it; `None` for a request or
+/// notification (it has a `method`) or when there is none.
+fn response_id(buf: &[u8]) -> Option<Value> {
+    let mut depth = 0usize;
+    let mut id = None;
+    let mut i = 0;
+    while i < buf.len() {
+        match buf[i] {
+            b'"' => {
+                let start = i + 1;
+                i += 1;
+                while i < buf.len() && buf[i] != b'"' {
+                    i += if buf[i] == b'\\' { 2 } else { 1 };
+                }
+                let key = buf.get(start..i)?;
+                let rest = buf.get(i + 1..)?;
+                let colon = rest.iter().position(|c| !c.is_ascii_whitespace()).filter(|&p| rest[p] == b':');
+                if depth == 1
+                    && let Some(c) = colon
+                {
+                    if key == b"method" {
+                        return None;
+                    }
+                    if key == b"id" {
+                        let v = &rest[c + 1..];
+                        let end = v.iter().position(|c| matches!(c, b',' | b'}')).unwrap_or(v.len());
+                        id = serde_json::from_slice::<Value>(&v[..end]).ok().filter(|v| v.is_u64() || v.is_string());
+                    }
+                }
+            }
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        i += 1;
+    }
+    id
 }
 
 #[cfg(test)]
@@ -89,6 +137,22 @@ mod tests {
     fn broken_input_is_an_error() {
         assert!(read_message(&mut Cursor::new("Content-Length: 5\r\n\r\n{")).is_err());
         assert!(read_message(&mut Cursor::new("X: 1\r\n\r\n{}")).is_err());
-        assert!(read_message(&mut Cursor::new("Content-Length: 2\r\n\r\nxx")).is_err());
+    }
+
+    #[test]
+    fn a_message_that_does_not_parse_keeps_the_connection() {
+        let frame = |body: &str| format!("Content-Length: {}\r\n\r\n{body}", body.len());
+        let deep = |head: &str| format!("{{{head}{}{}}}", "[".repeat(200), "]".repeat(200));
+        assert_eq!(read_message(&mut Cursor::new(frame("xx"))).unwrap(), Some(json!({})));
+        // Deeper than serde_json allows: the request gets an error, the next message still comes.
+        let mut r = Cursor::new(frame(&deep(r#""id": 7, "jsonrpc": "2.0", "result": "#)) + &frame(r#"{"id":8}"#));
+        let first = read_message(&mut r).unwrap().unwrap();
+        assert_eq!(first["id"], 7);
+        assert!(first["error"]["message"].is_string(), "{first}");
+        assert_eq!(read_message(&mut r).unwrap(), Some(json!({"id": 8})));
+        let req = frame(&deep(r#""id": 3, "method": "x", "params": "#));
+        assert_eq!(read_message(&mut Cursor::new(req)).unwrap(), Some(json!({})), "no made-up response");
+        let inner = frame(&deep(r#""result": {"id": 5}, "x": "#));
+        assert_eq!(read_message(&mut Cursor::new(inner)).unwrap(), Some(json!({})), "only a top-level id");
     }
 }
