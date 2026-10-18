@@ -20,6 +20,12 @@ fn is_closer(c: char) -> bool {
     PAIRS.iter().any(|p| p.1 == c)
 }
 
+/// What closes `c` around a selection: the pairs plus the backtick (Markdown, shell, JS), which
+/// is not paired when typed alone. Not `<`: in most languages it is a comparison.
+fn surround_closer(c: char) -> Option<char> {
+    closing_of(c).or((c == '`').then_some('`'))
+}
+
 fn del(from: usize, to: usize) -> (Change, isize, isize) {
     (Change { from, to, text: String::new() }, 0, 0)
 }
@@ -73,10 +79,12 @@ pub fn type_char(doc: &Document, st: &Settings, c: char) -> Edit {
         let (from, to) = (s.from(), s.to());
         let prev = from.checked_sub(1).map(|i| rope.char(i));
         let next = rope.get_char(to);
-        if let (Some(close), false) = (closing_of(c), s.is_empty()) {
+        if let Some(close) = surround_closer(c).filter(|_| st.surround_selection && !s.is_empty()) {
+            // The content stays selected (same direction): typing `(` again wraps it again.
             let inner = rope.slice(from..to).to_string();
             let n = len_of(&inner);
-            return (Change { from, to, text: format!("{c}{inner}{close}") }, 1, 1 + n);
+            let (a, h) = if s.is_backward() { (1 + n, 1) } else { (1, 1 + n) };
+            return (Change { from, to, text: format!("{c}{inner}{close}") }, a, h);
         }
         if s.is_empty() && next == Some(c) && is_closer(c) {
             return (Change { from, to, text: String::new() }, 1, 1);
@@ -383,6 +391,28 @@ mod tests {
         assert_eq!(typed("x = |;", '"'), "x = \"|\";");
         assert_eq!(typed("\"abc|\"", '"'), "\"abc\"|");
         assert_eq!(typed("don|", '\''), "don'|");
+    }
+
+    #[test]
+    fn typing_an_opener_or_quote_surrounds_the_selection() {
+        assert_eq!(typed("«foo»", '`'), "`«foo»`");
+        assert_eq!(typed("x = |", '`'), "x = `|", "backticks pair only around a selection");
+        assert_eq!(run("«foo»", |d| Some(type_char(d, &st(), '['))), "[«foo»]");
+        // Again: the content stays selected, so wrapping twice works.
+        let twice = run("«foo»", |d| Some(type_char(d, &st(), '(')));
+        assert_eq!(run(&twice, |d| Some(type_char(d, &st(), '('))), "((«foo»))");
+        assert_eq!(typed("«a\n  b»", '{'), "{«a\n  b»}");
+        assert_eq!(typed("«a» «b»", '"'), "\"«a»\" \"«b»\"");
+        assert_eq!(typed("»foo«", '('), "(»foo«)", "the selection keeps its direction");
+        assert_eq!(typed("«foo»", ')'), ")|", "a closer replaces the selection");
+        assert_eq!(typed("«foo»", '<'), "<|", "no angle brackets: `<` is mostly a comparison");
+        let off = Settings { surround_selection: false, ..st() };
+        assert_eq!(run("«foo»", |d| Some(type_char(d, &off, '('))), "(|", "setting off: typing replaces");
+        let mut d = doc("«a»\n«b»");
+        d.apply(type_char(&d, &st(), '[')).unwrap();
+        assert_eq!(crate::testutil::show(&d), "[«a»]\n[«b»]");
+        assert!(d.undo());
+        assert_eq!(d.rope().to_string(), "a\nb", "one undo step");
     }
 
     #[test]
