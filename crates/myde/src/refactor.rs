@@ -25,10 +25,16 @@ use std::time::Instant;
 
 impl App {
     fn doc_index_or_open(&mut self, path: &Path) -> Option<usize> {
+        // Tabs hold cleaned paths (`open` cleans them too).
+        let path = myde_core::paths::clean(path);
         if let Some(i) = self.docs.iter().position(|d| d.doc.path == path) {
             return Some(i);
         }
-        self.open(path);
+        // The edit is meant for text the server saw: a missing file is not created.
+        if !path.is_file() {
+            return None;
+        }
+        self.open(&path);
         self.docs.iter().position(|d| d.doc.path == path)
     }
 
@@ -47,12 +53,16 @@ impl App {
 
     fn apply_edits(&mut self, edit: &[FileEdits], restyle: bool) -> Result<usize, String> {
         let back = self.active_doc().map(|d| d.doc.path.clone());
-        let mut targets = Vec::new();
+        let mut targets: Vec<(usize, &Vec<(LspRange, String)>)> = Vec::new();
         let mut error = None;
         for (path, edits) in edit.iter().filter(|(_, e)| !e.is_empty()) {
             match self.doc_index_or_open(path) {
                 Some(i) if self.docs[i].doc.read_only.is_some() => {
                     error.get_or_insert(format!("{} ist schreibgeschützt – nichts geändert", self.docs[i].title()));
+                }
+                // Each list is relative to the same text: one after the other would miss.
+                Some(i) if targets.iter().any(|t| t.0 == i) => {
+                    error.get_or_insert(format!("{} wird mehrfach geändert – nichts geändert", self.docs[i].title()));
                 }
                 Some(i) => targets.push((i, edits)),
                 None => {
@@ -68,10 +78,16 @@ impl App {
         if let Some(e) = error {
             return Err(e);
         }
-        let mut count = 0;
+        let mut planned = Vec::new();
         for (i, edits) in targets {
             let enc = self.lsp.enc_of(&self.docs[i].doc.path);
-            let changes = edits_to_changes_in(self.docs[i].doc.rope(), edits, enc);
+            let Some(changes) = edits_to_changes_in(self.docs[i].doc.rope(), edits, enc) else {
+                return Err(format!("Änderungen an {} passen nicht zum Text – nichts geändert", self.docs[i].title()));
+            };
+            planned.push((i, changes));
+        }
+        let mut count = 0;
+        for (i, changes) in planned {
             count += changes.len();
             let changes = if restyle { self.restyled(i, changes) } else { changes };
             let dv = &mut self.docs[i];
@@ -275,7 +291,8 @@ impl App {
         for (path, r) in parse_locations(&result) {
             if path == from.0 {
                 let (a, b) = (from_lsp_in(rope, r.0, enc), from_lsp_in(rope, r.1, enc));
-                if a < b && rope.slice(a..b) == old.as_str() {
+                // Only whole names: places inside a longer word could overlap.
+                if a < b && rope.slice(a..b) == old.as_str() && word_at(rope, a) == (a, b) {
                     places.push((a, b));
                 }
             } else {
@@ -368,7 +385,7 @@ impl App {
         let mut edits: Vec<FileEdits> = Vec::new();
         for (file, ranges) in &r.others {
             let open = self.docs.iter().find(|d| d.doc.path == *file).map(|d| d.doc.rope().clone());
-            let rope = open.or_else(|| std::fs::read_to_string(file).ok().map(|s| Rope::from_str(&s)));
+            let rope = open.or_else(|| disk_text(file, myde_core::fileio::MAX_EDITABLE).map(|s| Rope::from_str(&s)));
             let enc = self.lsp.enc_of(file);
             let fits = rope.is_some_and(|rope| {
                 ranges
@@ -448,6 +465,13 @@ impl App {
     }
 }
 
+/// The text of a file that is not open, as its tab would hold it (LF inside, Latin-1 decoded):
+/// places found in it fit the tab that applying an edit opens. `None` when missing or over `max`.
+pub(crate) fn disk_text(path: &Path, max: u64) -> Option<String> {
+    let ok = std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= max);
+    ok.then(|| myde_core::fileio::load(path).ok().map(|l| l.text)).flatten()
+}
+
 fn is_c_identifier(name: &str) -> bool {
     name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
@@ -514,12 +538,27 @@ impl App {
             return;
         }
         let rows = actions.iter().map(|a| a.title.clone()).collect();
+        let versions = self.docs.iter().map(|d| (d.doc.path.clone(), d.doc.version())).collect();
         self.overlay = Overlay::Pick(PickState {
             title: "Aktionen".into(),
             rows,
             selected: 0,
-            kind: PickKind::Actions(from.0, actions),
+            kind: PickKind::Actions(from.0, versions, actions),
         });
+    }
+
+    /// The action's document (`path`) and the files its edit touches still have the `versions` the
+    /// listed actions were made for (a reload may change them while the list is open).
+    pub(crate) fn action_still_fits(&mut self, path: &Path, a: &CodeAction, versions: &[(PathBuf, u64)]) -> bool {
+        let touched = |p: &Path| p == path || a.edit.iter().any(|(f, _)| myde_core::paths::clean(f) == p);
+        let fits = versions
+            .iter()
+            .filter(|(p, _)| touched(p))
+            .all(|(p, v)| self.docs.iter().all(|d| d.doc.path != *p || d.doc.version() == *v));
+        if !fits {
+            self.set_status("Datei wurde inzwischen geändert – bitte nochmals");
+        }
+        fits
     }
 
     /// Applies the action's edit, then runs its command on the server (whose edits come back as applyEdit).

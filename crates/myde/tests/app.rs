@@ -934,6 +934,34 @@ fn enter_accepts_only_when_popup_open() {
     assert_eq!(text(&a), "zz\n", "no matching items: Enter inserts a newline");
 }
 
+/// One completion item whose edit starts at `start` (line, character).
+fn ranged_completion(start: (u32, u32)) -> Value {
+    json!({"textDocument/completion": {"isIncomplete": false, "items": [
+        {"label": "print_point", "filterText": "print_point", "kind": 3,
+         "textEdit": {"newText": "print_point", "range": {"start": {"line": start.0, "character": start.1},
+                                                         "end": {"line": 9, "character": 0}}}}]}})
+}
+
+#[test]
+fn completion_range_reaching_into_other_lines_never_deletes_them() {
+    let (_, _, mut a) = lsp_app("compl-far", "int keep = 1;\n", ranged_completion((0, 0)));
+    typ(&mut a, "pr");
+    assert!(pump(&mut a, |a| shown(a).first().is_some_and(|s| s == "print_point")), "{:?}", shown(&a));
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), "int keep = 1;\nprint_point");
+}
+
+#[test]
+fn completion_range_wider_than_linked_fields_does_not_crash() {
+    let (_, _, mut a) = lsp_app("compl-far-linked", "", ranged_completion((0, 0)));
+    typ(&mut a, "fori");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    typ(&mut a, "pr");
+    assert!(pump(&mut a, |a| shown(a).first().is_some_and(|s| s == "print_point")), "{:?}", shown(&a));
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), "for (int print_point = 0; print_point < n; print_point++) {\n    \n}");
+}
+
 #[test]
 fn typing_space_and_esc_close_popup() {
     let (_, _, mut a) = lsp_app("compl-close", "", completion_script());
@@ -1635,6 +1663,67 @@ fn workspace_edit_refuses_all_when_one_file_is_read_only() {
 }
 
 #[test]
+fn workspace_edit_naming_a_file_twice_changes_nothing() {
+    let d = tmp("wsedit-twice");
+    fs::write(d.join("a.c"), A_C).unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    // Both lists are relative to the same text: one after the other would hit the wrong places.
+    for other in ["a.c", "sub/../a.c"] {
+        let edit = vec![
+            (d.join("a.c"), vec![(((0, 4), (0, 9)), "s".to_string())]),
+            (d.join(other), vec![(((1, 21), (1, 26)), "s".to_string())]),
+        ];
+        let err = a.apply_workspace_edit(&edit).unwrap_err();
+        assert!(err.contains("mehrfach"), "{err}");
+        assert_eq!(text(&a), A_C, "nothing changed");
+    }
+}
+
+#[test]
+fn workspace_edit_for_a_missing_file_creates_nothing() {
+    let d = tmp("wsedit-missing");
+    fs::write(d.join("a.c"), A_C).unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    let edit = vec![
+        (d.join("a.c"), vec![(((0, 4), (0, 9)), "sum".to_string())]),
+        (d.join("gone.c"), vec![(((3, 0), (3, 5)), "sum".to_string())]),
+    ];
+    let err = a.apply_workspace_edit(&edit).unwrap_err();
+    assert!(err.contains("gone.c"), "{err}");
+    assert_eq!(text(&a), A_C, "nothing changed");
+    later(&mut a);
+    assert!(!d.join("gone.c").exists(), "autosave must not create the file");
+}
+
+#[test]
+fn whole_text_replacement_up_to_the_line_count_keeps_no_old_last_line() {
+    let d = tmp("wsedit-whole");
+    fs::write(d.join("a.c"), "int a;\nint b;").unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    // pylsp's rename: one edit from (0, 0) to (number of lines, 0).
+    let edit = vec![(d.join("a.c"), vec![(((0, 0), (2, 0)), "int x;\nint b;\n".to_string())])];
+    assert_eq!(a.apply_workspace_edit(&edit), Ok(1));
+    assert_eq!(text(&a), "int x;\nint b;\n");
+    let back = vec![(d.join("a.c"), vec![(((0, 5), (0, 4)), "y".to_string())])];
+    assert!(a.apply_workspace_edit(&back).is_err(), "a range running backwards is refused");
+}
+
+#[test]
+fn overlapping_server_edits_change_nothing() {
+    let d = tmp("wsedit-overlap");
+    fs::write(d.join("a.c"), A_C).unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    let edit =
+        vec![(d.join("a.c"), vec![(((0, 4), (0, 9)), "sum".to_string()), (((0, 6), (0, 13)), "x = 2".to_string())])];
+    assert!(a.apply_workspace_edit(&edit).is_err(), "half of it would leave broken code");
+    assert_eq!(text(&a), A_C);
+    // The same edit twice is one edit.
+    let twice = vec![(d.join("a.c"), vec![(((0, 4), (0, 9)), "sum".to_string()); 2])];
+    assert_eq!(a.apply_workspace_edit(&twice), Ok(1));
+    assert_eq!(text(&a), "int sum = 1;\nint f(void) { return total; }\n");
+}
+
+#[test]
 fn server_apply_edit_request_is_applied_and_answered() {
     let d = tmp("applyedit");
     fs::write(d.join("a.c"), "int x = 1;\n").unwrap();
@@ -1644,9 +1733,30 @@ fn server_apply_edit_request_is_applied_and_answered() {
         &d,
         json!({"then": {"workspace/executeCommand": {"method": "workspace/applyEdit", "params": {"edit": edit}}}}),
     );
-    a.lsp.request("workspace/executeCommand", json!({"command": "x"}), myde::lsp::Pending::Command);
+    let action = myde_lsp::protocol::CodeAction {
+        title: "x".into(),
+        edit: Vec::new(),
+        command: Some(json!({"command": "x"})),
+        preferred: false,
+    };
+    a.run_code_action(&d.join("a.c"), action);
     assert!(pump(&mut a, |a| text(a) == "int y = 1;\n"));
     assert!(pump(&mut a, |_| recorded(&rec).contains("response\t{\"applied\":true}")), "{}", recorded(&rec));
+}
+
+#[test]
+fn server_edit_nobody_asked_for_is_refused() {
+    let d = tmp("applyedit-unasked");
+    fs::write(d.join("a.c"), "int x = 1;\n").unwrap();
+    let uri = path_to_uri(&d.join("a.c"));
+    let edit = json!({"changes": {uri: [{"range": lsp_range(0, 4, 5), "newText": "y"}]}});
+    let (rec, mut a) = lsp_app_at(
+        &d,
+        json!({"then": {"textDocument/hover": {"method": "workspace/applyEdit", "params": {"edit": edit}}}}),
+    );
+    a.quick_doc();
+    assert!(pump(&mut a, |_| recorded(&rec).contains("response\t{\"applied\":false")), "{}", recorded(&rec));
+    assert_eq!(text(&a), "int x = 1;\n");
 }
 
 fn usages_app(name: &str) -> (PathBuf, PathBuf, App) {
@@ -1803,6 +1913,26 @@ fn inplace_app(name: &str) -> (PathBuf, PathBuf, App) {
     key(&mut a, KeyCode::F(6), M::SHIFT);
     assert!(pump(&mut a, |a| a.docs[0].rename.is_some()));
     (d, rec, a)
+}
+
+#[test]
+fn inplace_rename_ignores_server_places_inside_other_words() {
+    let d = tmp("inplace-overlap");
+    fs::write(d.join("a.c"), "int aaa = 1;\n").unwrap();
+    let ua = path_to_uri(&d.join("a.c"));
+    // Both ranges hold the text "aa", but neither is the whole name: they overlap.
+    let refs = json!([{"uri": ua, "range": lsp_range(0, 4, 6)}, {"uri": ua, "range": lsp_range(0, 5, 7)}]);
+    let (rec, mut a) = lsp_app_at(
+        &d,
+        json!({"textDocument/prepareRename": {"range": lsp_range(0, 4, 6), "placeholder": "aa"},
+               "textDocument/references": refs}),
+    );
+    a.docs[0].doc.set_sels(Selections::caret(5));
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    assert!(pump(&mut a, |_| recorded(&rec).contains("textDocument/references")));
+    pump(&mut a, |a| a.docs[0].rename.is_some() || matches!(a.overlay, Overlay::Rename(_)));
+    assert!(a.docs[0].rename.is_none(), "no linked places inside a longer name");
+    assert!(matches!(a.overlay, Overlay::Rename(_)), "the dialog takes over");
 }
 
 fn doc_text(a: &App, p: &Path) -> Option<String> {
@@ -2015,6 +2145,33 @@ fn stale_code_actions_are_dropped_and_empty_lists_say_so() {
 }
 
 #[test]
+fn code_action_chosen_after_the_file_changed_does_nothing() {
+    let fix = json!({"title": "Use puts", "kind": "quickfix",
+                     "edit": {"changes": {"$URI": [{"range": lsp_range(1, 4, 10), "newText": "puts"}]}}});
+    let (d, _, mut a) = actions_app("actions-reload", json!([fix]), json!({}));
+    key(&mut a, KeyCode::Enter, M::ALT);
+    assert!(pump(&mut a, |a| matches!(a.overlay, Overlay::Pick(_))));
+    // While the list is open the file changes on disk and is reloaded.
+    let changed = "int main(void) {\n    return 0;\n}\n";
+    fs::write(d.join("a.c"), changed).unwrap();
+    a.reload(0);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), changed, "the fix was made for the old text");
+}
+
+#[test]
+fn diagnostics_for_another_document_version_are_dropped() {
+    let d = tmp("diag-stale");
+    fs::write(d.join("a.c"), "int x;\n").unwrap();
+    let diags = json!({"diagnostics": [{"range": lsp_range(0, 4, 5), "severity": 1, "message": "boom"}],
+                       "diagnostics_version": 77});
+    let (rec, mut a) = lsp_app_at(&d, diags);
+    assert!(pump(&mut a, |_| recorded(&rec).contains("didOpen")));
+    pump(&mut a, |a| !a.docs[0].diags.is_empty());
+    assert!(a.docs[0].diags.is_empty(), "positions of version 77 do not fit version 0");
+}
+
+#[test]
 fn problems_window_lists_diagnostics_and_jumps() {
     let d = tmp("problems");
     fs::write(d.join("a.c"), "int x;\nint y;").unwrap();
@@ -2082,6 +2239,25 @@ fn semantic_tokens_color_and_follow_edits() {
     term.draw(|f| a.render(f)).unwrap();
     let t = myde_tui::theme::Theme::darcula();
     assert_eq!(term.backend().buffer()[(3 + 4, 2)].fg, t.sem(myde_core::lexer::Sem::GlobalVar).0);
+}
+
+#[test]
+fn semantic_tokens_and_hints_past_the_last_line_are_dropped() {
+    let d = tmp("semantic-past");
+    fs::write(d.join("a.c"), "int total;").unwrap();
+    // A function token in line 5 of a one-line file (an answer for a longer text).
+    let data = json!({"data": [5, 0, 3, 1, 0]});
+    let mut caps = sem_legend_caps();
+    caps["inlayHintProvider"] = json!(true);
+    let hints = json!([{"position": {"line": 5, "character": 0}, "label": "n:", "kind": 2}]);
+    let (_, mut a) = lsp_app_at(
+        &d,
+        json!({"capabilities": caps, "textDocument/semanticTokens/full": data, "textDocument/inlayHint": hints}),
+    );
+    a.tick(Instant::now() + Duration::from_secs(1));
+    assert!(pump(&mut a, |a| a.docs[0].sem_version.is_some() && a.docs[0].inlay_version.is_some()));
+    assert!(a.docs[0].sem.is_empty(), "{:?}", a.docs[0].sem);
+    assert!(a.docs[0].inlays.is_empty(), "{:?}", a.docs[0].inlays);
 }
 
 #[test]

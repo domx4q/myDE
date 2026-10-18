@@ -785,6 +785,15 @@ fn inline_variable_puts_the_value_in_and_removes_the_declaration() {
 }
 
 #[test]
+fn inline_variable_with_repeated_server_places_does_not_crash() {
+    let spots = hl(&[(1, 8, 9, 1), (2, 11, 12, 2), (2, 11, 12, 2), (2, 15, 16, 2)]);
+    let mut a = inline_app("inline-dup", INLINE_C, spots);
+    key(&mut a, KeyCode::Char('n'), M::CONTROL | M::ALT);
+    assert!(pump(&mut a, |a| !text(a).contains("int d")), "{} {}", text(&a), status(&a));
+    assert_eq!(text(&a), "int f(int i) {\n    return (i * 2) + (i * 2);\n}\n");
+}
+
+#[test]
 fn inline_variable_refusals() {
     let mut a = inline_app("inline-write", INLINE_C, hl(&[(1, 8, 9, 1), (2, 11, 12, 3), (2, 15, 16, 2)]));
     key(&mut a, KeyCode::Char('n'), M::CONTROL | M::ALT);
@@ -1042,6 +1051,26 @@ fn change_signature_renames_in_the_body_and_refuses_removing_a_used_parameter() 
     assert!(status(&b).contains("„b“"), "{}", status(&b));
     assert!(matches!(b.overlay, Overlay::Signature(_)), "the dialog stays open");
     assert_eq!(text(&b), SIG_C);
+}
+
+#[test]
+fn change_signature_in_a_closed_crlf_file_keeps_its_line_ends() {
+    let script = json!({
+        "textDocument/definition": [{"uri": "$URI", "range": range(1, 4, 7)}],
+        "textDocument/references": [{"uri": "$URI", "range": range(0, 4, 7)}, {"uri": "$URI", "range": range(1, 4, 7)}, {"uri": "$URI", "range": range(5, 11, 14)}],
+        "textDocument/declaration": [{"uri": "$URI", "range": range(0, 4, 7)}],
+    });
+    let (d, _, mut a) = lsp_app_cfg("sig-crlf", SIG_C, script, "[editor]\nhighlight_usages = false\n");
+    // Not open: found by the project scan. The first argument spans two lines.
+    fs::write(d.join("b.c"), "int g(void) {\r\n    return sum(1 +\r\n               2, 3);\r\n}\r\n").unwrap();
+    caret(&mut a, 5, 12);
+    key(&mut a, KeyCode::F(6), M::CONTROL);
+    assert!(pump(&mut a, |a| !sig_rows(a).is_empty()), "{}", status(&a));
+    key(&mut a, KeyCode::Down, M::ALT);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(matches!(a.overlay, Overlay::None), "{}", status(&a));
+    let b = a.docs.iter().find(|x| x.doc.path == d.join("b.c")).expect("b.c opened");
+    assert_eq!(b.doc.rope().to_string(), "int g(void) {\n    return sum(3, 1 +\n               2);\n}\n");
 }
 
 #[test]
