@@ -2,7 +2,7 @@
 
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -155,8 +155,12 @@ pub fn save_atomic(path: &Path, data: &[u8]) -> io::Result<Stamp> {
     let target: PathBuf = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let dir = target.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let name = target.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "kein Dateiname"))?;
-    let tmp = dir.join(format!(".{}.myde-tmp", name.to_string_lossy()));
-    let perms = fs::metadata(&target).ok().map(|m| m.permissions());
+    let mut tmp_name = std::ffi::OsString::from(".");
+    tmp_name.push(name);
+    tmp_name.push(".myde-tmp");
+    let tmp = dir.join(tmp_name);
+    let meta = fs::metadata(&target).ok();
+    let perms = meta.as_ref().map(|m| m.permissions());
     let mode = perms.as_ref().map_or(0o666, |p| p.mode() & 0o777);
     let write_tmp = || -> io::Result<()> {
         // Never follow a stale or planted temp entry: remove it, then create exclusively
@@ -167,10 +171,18 @@ pub fn save_atomic(path: &Path, data: &[u8]) -> io::Result<Stamp> {
         }
         let mut f = fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(&tmp)?;
         f.write_all(data)?;
-        f.sync_all()?;
+        if let Some(m) = &meta {
+            // The new inode belongs to us: give it the old owner and group, or at least the
+            // group (allowed for members), so a shared file stays writable for the others.
+            // Before set_permissions: chown clears setuid/setgid.
+            if std::os::unix::fs::fchown(&f, Some(m.uid()), Some(m.gid())).is_err() {
+                let _ = std::os::unix::fs::fchown(&f, None, Some(m.gid()));
+            }
+        }
         if let Some(p) = &perms {
             f.set_permissions(p.clone())?;
         }
+        f.sync_all()?;
         fs::rename(&tmp, &target)?;
         if let Ok(d) = File::open(dir) {
             let _ = d.sync_all();
@@ -324,6 +336,22 @@ mod tests {
         fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).unwrap();
         save_atomic(&p, b"y").unwrap();
         assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    #[test]
+    fn save_keeps_the_group_of_a_shared_file() {
+        let d = tmp("group");
+        let p = d.join("shared.c");
+        fs::write(&p, "x").unwrap();
+        let own = fs::metadata(&p).unwrap().gid();
+        let ids = std::process::Command::new("id").arg("-G").output().unwrap().stdout;
+        let other = String::from_utf8_lossy(&ids).split_whitespace().filter_map(|g| g.parse().ok()).find(|g| *g != own);
+        let Some(group) = other else { return }; // no second group to test with
+        std::os::unix::fs::chown(&p, None, Some(group)).unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o664)).unwrap();
+        save_atomic(&p, b"y").unwrap();
+        assert_eq!(fs::metadata(&p).unwrap().gid(), group, "group members must keep write access");
+        assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o664);
     }
 
     #[test]
