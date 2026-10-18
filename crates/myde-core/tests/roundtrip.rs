@@ -86,7 +86,7 @@ proptest! {
         ),
         tabs in any::<bool>(),
     ) {
-        let st = if tabs { Settings { tab_width: 4, indent_unit: "\t".into() } } else { Settings::default() };
+        let st = if tabs { Settings { indent_unit: "\t".into(), ..Settings::default() } } else { Settings::default() };
         let mut d = Document::new("t.c".into(), &text);
         let mut journal = Rope::from_str(&text);
         for (op, sels) in ops {

@@ -58,11 +58,13 @@ pub struct Settings {
     pub tab_width: usize,
     /// Four spaces or "\t".
     pub indent_unit: String,
+    /// A quote or opening bracket typed over a selection surrounds it (JetBrains Smart Keys).
+    pub surround_selection: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { tab_width: 4, indent_unit: "    ".into() }
+        Self { tab_width: 4, indent_unit: "    ".into(), surround_selection: true }
     }
 }
 
