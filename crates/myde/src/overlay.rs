@@ -87,8 +87,9 @@ pub enum PickKind {
     #[cfg(feature = "lsp")]
     Usages(Vec<(PathBuf, LspPos)>),
     #[cfg(feature = "lsp")]
-    /// Code actions of a file (its server runs their commands).
-    Actions(PathBuf, Vec<myde_lsp::protocol::CodeAction>),
+    /// Code actions of a file (its server runs their commands) and the versions of all open
+    /// documents they were made for.
+    Actions(PathBuf, Vec<(PathBuf, u64)>, Vec<myde_lsp::protocol::CodeAction>),
     /// Programs after a make/CMake build.
     #[cfg(feature = "run")]
     Program(Vec<PathBuf>),

@@ -191,8 +191,10 @@ impl App {
             #[cfg(feature = "lsp")]
             PickKind::Calls(_, tree) => self.call_chosen(&tree, p.selected),
             #[cfg(feature = "lsp")]
-            PickKind::Actions(path, list) => {
-                if let Some(a) = list.get(p.selected).cloned() {
+            PickKind::Actions(path, versions, list) => {
+                if let Some(a) = list.get(p.selected).cloned()
+                    && self.actions_still_fit(&versions)
+                {
                     self.run_code_action(&path, a);
                 }
             }
