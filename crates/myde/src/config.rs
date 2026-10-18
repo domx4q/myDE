@@ -92,6 +92,8 @@ pub struct EditorConfig {
     pub tab_width: usize,
     pub indent_size: usize,
     pub use_tabs: bool,
+    /// A quote or opening bracket typed over a selection surrounds it (Smart Keys).
+    pub surround_selection: bool,
     pub autosave_idle_ms: u64,
     /// Vim mode at start (feature `vim`, Spec 11.6).
     pub vim: bool,
@@ -107,6 +109,7 @@ impl Default for EditorConfig {
             tab_width: 4,
             indent_size: 4,
             use_tabs: false,
+            surround_selection: true,
             autosave_idle_ms: 2000,
             vim: false,
             highlight_usages: true,
@@ -229,7 +232,11 @@ impl Config {
     pub fn settings(&self) -> Settings {
         let indent_unit =
             if self.editor.use_tabs { "\t".to_string() } else { " ".repeat(self.editor.indent_size.clamp(1, 16)) };
-        Settings { tab_width: self.editor.tab_width.clamp(1, 16), indent_unit }
+        Settings {
+            tab_width: self.editor.tab_width.clamp(1, 16),
+            indent_unit,
+            surround_selection: self.editor.surround_selection,
+        }
     }
 }
 
@@ -269,7 +276,7 @@ mod tests {
         let (c, e) = Config::load(&d);
         assert!(e.is_none());
         assert_eq!((c.editor.tab_width, c.editor.autosave_idle_ms), (8, 2000));
-        assert_eq!(c.settings(), Settings { tab_width: 8, indent_unit: "\t".into() });
+        assert_eq!(c.settings(), Settings { tab_width: 8, indent_unit: "\t".into(), surround_selection: true });
         std::fs::write(d.join("config.toml"), "[editor\n").unwrap();
         let (c, e) = Config::load(&d);
         assert_eq!(c, Config::default());

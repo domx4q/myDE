@@ -237,6 +237,9 @@ pub fn all() -> Vec<Setting> {
         small(s("Editor", "editor", "tab_width", "Tab-Breite", |c| Int(c.editor.tab_width as u64))),
         small(s("Editor", "editor", "indent_size", "Einrückung (Leerzeichen)", |c| Int(c.editor.indent_size as u64))),
         s("Editor", "editor", "use_tabs", "Tabs statt Leerzeichen", |c| Bool(c.editor.use_tabs)),
+        s("Editor", "editor", "surround_selection", "Auswahl mit Klammer/Anführungszeichen umschließen", |c| {
+            Bool(c.editor.surround_selection)
+        }),
         s("Editor", "editor", "autosave_idle_ms", "Automatisch speichern nach (ms)", |c| {
             Int(c.editor.autosave_idle_ms)
         }),

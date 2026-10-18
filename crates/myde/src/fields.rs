@@ -38,11 +38,12 @@ impl App {
         self.active_doc().is_some_and(|dv| dv.template.is_some())
     }
 
-    /// The selection is a field value: the next typed key replaces it.
+    /// The selection is a whole field value: the next typed key replaces it. A part selected by
+    /// hand is an ordinary selection (a typed bracket surrounds it).
     pub fn field_selected(&self) -> bool {
         self.active_doc().is_some_and(|dv| {
             let p = dv.doc.sels().primary();
-            dv.template.as_ref().is_some_and(|s| !p.is_empty() && s.contains(p.from()) && s.contains(p.to()))
+            dv.template.as_ref().is_some_and(|s| !p.is_empty() && s.places().contains(&(p.from(), p.to())))
         })
     }
 }
