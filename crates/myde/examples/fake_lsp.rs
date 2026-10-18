@@ -2,7 +2,8 @@
 //!
 //! Usage: `fake_lsp <script.json>`. Script keys: a method name maps to the result returned for
 //! that request; `diagnostics` is published after every didOpen/didChange; `record` names a file
-//! that gets one line `method<TAB>text` per received message; `exit_on` ends the server.
+//! that gets one line `method<TAB>text` per received message; `diagnostics_version` replaces the
+//! version they are published for; `exit_on` ends the server.
 //! `capabilities` replaces the initialize capabilities; a result `{"__error": msg}` becomes an error
 //! response; `then` maps a method to a request the server sends after answering it; client responses
 //! are recorded as `response<TAB>result`.
@@ -71,8 +72,10 @@ fn main() {
         } else if method == "textDocument/didOpen" || method == "textDocument/didChange" {
             script.get("diagnostics").map(|d| {
                 let td = &msg["params"]["textDocument"];
+                // `diagnostics_version`: published for another (stale) version.
+                let version = script.get("diagnostics_version").cloned().unwrap_or(td["version"].clone());
                 json!({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
-                       "params": {"uri": td["uri"], "version": td["version"], "diagnostics": d}})
+                       "params": {"uri": td["uri"], "version": version, "diagnostics": d}})
             })
         } else {
             None

@@ -2147,6 +2147,18 @@ fn code_action_chosen_after_the_file_changed_does_nothing() {
 }
 
 #[test]
+fn diagnostics_for_another_document_version_are_dropped() {
+    let d = tmp("diag-stale");
+    fs::write(d.join("a.c"), "int x;\n").unwrap();
+    let diags = json!({"diagnostics": [{"range": lsp_range(0, 4, 5), "severity": 1, "message": "boom"}],
+                       "diagnostics_version": 77});
+    let (rec, mut a) = lsp_app_at(&d, diags);
+    assert!(pump(&mut a, |_| recorded(&rec).contains("didOpen")));
+    pump(&mut a, |a| !a.docs[0].diags.is_empty());
+    assert!(a.docs[0].diags.is_empty(), "positions of version 77 do not fit version 0");
+}
+
+#[test]
 fn problems_window_lists_diagnostics_and_jumps() {
     let d = tmp("problems");
     fs::write(d.join("a.c"), "int x;\nint y;").unwrap();
