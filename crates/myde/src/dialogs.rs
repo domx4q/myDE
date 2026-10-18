@@ -37,6 +37,8 @@ impl App {
             computed_for: None,
             reading_width: None,
         });
+        // The bar belongs to the editor: opened from a tool window it takes the focus there.
+        self.unfocus_tools();
         self.refresh_find(false);
     }
 
