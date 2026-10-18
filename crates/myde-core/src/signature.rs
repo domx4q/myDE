@@ -59,7 +59,7 @@ fn trim(rope: &Rope, mut from: usize, mut to: usize) -> (usize, usize) {
     (from, to.max(from))
 }
 
-/// Where a `//` comment starts in `line` (outside strings and characters).
+/// Where a `//` comment starts in `line` (outside strings, characters and `/* */`).
 fn line_comment(line: &str) -> Option<usize> {
     let c: Vec<char> = line.chars().collect();
     let mut quote = None;
@@ -71,6 +71,9 @@ fn line_comment(line: &str) -> Option<usize> {
             (Some(_), _) => {}
             (None, '"' | '\'') => quote = Some(c[i]),
             (None, '/') if c.get(i + 1) == Some(&'/') => return Some(i),
+            (None, '/') if c.get(i + 1) == Some(&'*') => {
+                i = (i + 2..c.len()).find(|&k| c[k] == '*' && c.get(k + 1) == Some(&'/')).map_or(c.len(), |k| k + 1);
+            }
             _ => {}
         }
         i += 1;
@@ -92,7 +95,7 @@ pub fn param_name(decl: &str) -> Option<String> {
     let last = *words.last()?;
     let types = [
         "void", "int", "char", "short", "long", "float", "double", "signed", "unsigned", "const", "volatile", "struct",
-        "union", "enum", "_Bool", "bool",
+        "union", "enum", "_Bool", "bool", "restrict", "_Atomic", "register",
     ];
     let after_tag = words.len() >= 2 && ["struct", "union", "enum"].contains(&words[words.len() - 2]);
     let has_type = words.len() >= 2 || base.contains('*');
@@ -166,9 +169,12 @@ pub fn is_declaration(rope: &Rope, lang: Lang, name_pos: usize) -> bool {
 pub fn side_effect(arg: &str) -> bool {
     let c: Vec<char> = arg.chars().collect();
     let mut quote = None;
+    let mut escaped = false;
     for i in 0..c.len() {
         match (quote, c[i]) {
-            (Some(q), ch) if ch == q && (i == 0 || c[i - 1] != '\\') => quote = None,
+            (Some(_), _) if escaped => escaped = false,
+            (Some(_), '\\') => escaped = true,
+            (Some(q), ch) if ch == q => quote = None,
             (Some(_), _) => {}
             (None, '"' | '\'') => quote = Some(c[i]),
             (None, '(') => {
@@ -251,6 +257,20 @@ mod tests {
         for a in ["x", "1 + 2", "a == b", "\"(\"", "p->x", "a[i]", "x <= 2"] {
             assert!(!side_effect(a), "{a}");
         }
+    }
+
+    #[test]
+    fn review_slashes_in_block_comments_escaped_quotes_and_qualifiers() {
+        let t = "int x = sum(a /* // */, b /* c */);\n";
+        let r = Rope::from_str(t);
+        let (o, c) = call_parens(&r, Lang::C, t.find("sum").unwrap()).unwrap();
+        assert_eq!(texts(&r, &parts(&r, Lang::C, o, c)), ["a", "b"], "`//` in a block comment starts nothing");
+        assert!(side_effect("x == '\\\\' ? g() : 0"), "the call after an escaped backslash");
+        assert!(side_effect("\"a\\\\\" + f(1)"));
+        assert!(!side_effect("'\\''"));
+        assert_eq!(param_name("int *restrict"), None);
+        assert_eq!(param_name("char *restrict s").as_deref(), Some("s"));
+        assert_eq!(param_name("_Atomic int"), None);
     }
 
     #[test]
