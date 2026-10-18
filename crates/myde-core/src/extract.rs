@@ -381,13 +381,23 @@ pub fn build(
         }
     }
     body.push_str(&rope.slice(at..r.to).to_string());
-    // Common indentation off, one step on.
+    // Common indentation off, one step on; a line that goes on with a string stays as it is.
     let lines: Vec<&str> = body.split_inclusive('\n').collect();
+    let states = crate::lexer::line_states(lang, rope);
+    let in_string = |k: usize| matches!(states.get(r.first + k), Some(LexState::Str(_)));
     let lead = |l: &str| l.chars().take_while(|c| *c == ' ' || *c == '\t').count();
-    let common = lines.iter().filter(|l| !l.trim().is_empty()).map(|l| lead(l)).min().unwrap_or(0);
+    let common = lines
+        .iter()
+        .enumerate()
+        .filter(|&(k, l)| !l.trim().is_empty() && !in_string(k))
+        .map(|(_, l)| lead(l))
+        .min()
+        .unwrap_or(0);
     let mut inner = String::new();
-    for l in &lines {
-        if l.trim().is_empty() {
+    for (k, l) in lines.iter().enumerate() {
+        if in_string(k) {
+            inner.push_str(l);
+        } else if l.trim().is_empty() {
             inner.push_str(if l.ends_with('\n') { "\n" } else { "" });
         } else {
             inner.push_str(unit);
@@ -554,6 +564,16 @@ mod tests {
         let w = "void f(int n) {\n    while (n) {\n        if (n > 2) {\n            n--;\n        }\n    }\n}\n";
         assert_eq!(reg(w, 3, 3).unwrap().loop_start, Some(w.find("while").unwrap()));
         assert_eq!(reg(P, 4, 4).unwrap().loop_start, None);
+    }
+
+    #[test]
+    fn review_a_string_continued_by_a_backslash_keeps_its_text() {
+        let t = "void f(int q) {\n    printf(\"%d\\\n!\\n\", q);\n    g();\n}\n";
+        let (out, _) = apply(t, 1, 2, &[var("q", "int", Pass::Value)]);
+        assert_eq!(
+            out,
+            "static void teil(int q) {\n    printf(\"%d\\\n!\\n\", q);\n}\n\nvoid f(int q) {\n    teil(q);\n    g();\n}\n"
+        );
     }
 
     #[test]
