@@ -1054,6 +1054,26 @@ fn change_signature_renames_in_the_body_and_refuses_removing_a_used_parameter() 
 }
 
 #[test]
+fn change_signature_in_a_closed_crlf_file_keeps_its_line_ends() {
+    let script = json!({
+        "textDocument/definition": [{"uri": "$URI", "range": range(1, 4, 7)}],
+        "textDocument/references": [{"uri": "$URI", "range": range(0, 4, 7)}, {"uri": "$URI", "range": range(1, 4, 7)}, {"uri": "$URI", "range": range(5, 11, 14)}],
+        "textDocument/declaration": [{"uri": "$URI", "range": range(0, 4, 7)}],
+    });
+    let (d, _, mut a) = lsp_app_cfg("sig-crlf", SIG_C, script, "[editor]\nhighlight_usages = false\n");
+    // Not open: found by the project scan. The first argument spans two lines.
+    fs::write(d.join("b.c"), "int g(void) {\r\n    return sum(1 +\r\n               2, 3);\r\n}\r\n").unwrap();
+    caret(&mut a, 5, 12);
+    key(&mut a, KeyCode::F(6), M::CONTROL);
+    assert!(pump(&mut a, |a| !sig_rows(a).is_empty()), "{}", status(&a));
+    key(&mut a, KeyCode::Down, M::ALT);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(matches!(a.overlay, Overlay::None), "{}", status(&a));
+    let b = a.docs.iter().find(|x| x.doc.path == d.join("b.c")).expect("b.c opened");
+    assert_eq!(b.doc.rope().to_string(), "int g(void) {\n    return sum(3, 1 +\n               2);\n}\n");
+}
+
+#[test]
 fn real_clangd_changes_a_signature_across_files() {
     if !clangd_available() {
         eprintln!("clangd fehlt – Test übersprungen");
