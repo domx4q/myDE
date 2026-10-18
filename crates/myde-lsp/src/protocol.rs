@@ -20,8 +20,14 @@ pub fn path_to_uri(p: &Path) -> String {
     s
 }
 
+/// The local path of a `file:` URI; another host (`file://server/x`) gives none.
 pub fn uri_to_path(uri: &str) -> Option<PathBuf> {
-    let rest = uri.strip_prefix("file://")?.as_bytes();
+    let rest = uri.strip_prefix("file://")?;
+    let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+    if !rest.starts_with('/') {
+        return None;
+    }
+    let rest = rest.as_bytes();
     let mut out = Vec::with_capacity(rest.len());
     let mut i = 0;
     while i < rest.len() {
@@ -206,10 +212,12 @@ pub fn parse_text_edits(v: &Value) -> Vec<(LspRange, String)> {
     })
 }
 
-/// Text edits of a `WorkspaceEdit` (`changes` and `documentChanges`); file operations are skipped.
+/// Text edits of a `WorkspaceEdit` (`documentChanges`, else `changes`: a server may send both,
+/// with the same edits); file operations are skipped.
 pub fn parse_workspace_edit(v: &Value) -> Vec<FileEdits> {
     let mut out: Vec<FileEdits> = Vec::new();
-    if let Some(map) = v.get("changes").and_then(Value::as_object) {
+    let versioned = v.get("documentChanges").and_then(Value::as_array).is_some();
+    if !versioned && let Some(map) = v.get("changes").and_then(Value::as_object) {
         for (uri, edits) in map {
             if let Some(p) = uri_to_path(uri) {
                 out.push((p, parse_text_edits(edits)));
@@ -318,11 +326,12 @@ pub fn decode_semantic_tokens(v: &Value) -> Vec<SemToken> {
         .0
         .iter()
         .map(|c| {
+            // Server numbers: a wrong delta must not overflow.
             if c[0] > 0 {
-                line += c[0];
+                line = line.saturating_add(c[0]);
                 start = c[1];
             } else {
-                start += c[1];
+                start = start.saturating_add(c[1]);
             }
             SemToken { line, start, len: c[2], kind: c[3], mods: c[4] }
         })
@@ -572,6 +581,33 @@ mod tests {
             ]
         );
         assert!(decode_semantic_tokens(&json!({"data": [1, 2]})).is_empty());
+    }
+
+    #[test]
+    fn huge_semantic_token_deltas_do_not_overflow() {
+        let max = u64::from(u32::MAX);
+        let t = decode_semantic_tokens(&json!({"data": [max, max, 1, 0, 0, max, 0, 1, 0, 0, 0, max, 1, 0, 0]}));
+        assert_eq!(t.len(), 3);
+        assert_eq!((t[2].line, t[2].start), (u32::MAX, u32::MAX));
+    }
+
+    #[test]
+    fn uris_of_other_hosts_are_no_local_paths() {
+        assert_eq!(uri_to_path("file://localhost/p/a.c").unwrap(), PathBuf::from("/p/a.c"));
+        assert!(uri_to_path("file://server/p/a.c").is_none(), "would be the relative path server/p/a.c");
+        assert!(uri_to_path("file://").is_none());
+    }
+
+    #[test]
+    fn document_changes_win_over_changes() {
+        let r = json!({"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}});
+        let v = json!({"changes": {"file:///p/a.c": [{"range": r, "newText": "x"}]},
+                       "documentChanges": [{"textDocument": {"uri": "file:///p/a.c", "version": 1},
+                                            "edits": [{"range": r, "newText": "x"}]}]});
+        assert_eq!(
+            parse_workspace_edit(&v),
+            vec![(PathBuf::from("/p/a.c"), vec![(((0, 0), (0, 1)), "x".to_string())])]
+        );
     }
 
     #[test]
