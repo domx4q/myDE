@@ -48,6 +48,8 @@ pub fn render_lookup(
     let label_w = rows.iter().map(|r| r.label.chars().count()).max().unwrap_or(0);
     let detail_w = rows.iter().map(|r| r.detail.chars().count()).max().unwrap_or(0).min(25);
     let width = ((label_w + detail_w + 6) as u16).clamp(20, 70).min(bounds.width);
+    // In a narrow window the detail keeps the kind column free.
+    let detail_w = detail_w.min(width as usize - 4);
     let below = bounds.bottom().saturating_sub(caret.1 + 1);
     let above = caret.1.saturating_sub(bounds.y);
     let want = rows.len().min(MAX_ROWS) as u16;
@@ -191,6 +193,16 @@ mod tests {
         let t = Theme::darcula();
         assert!((0..5).any(|y| buf[(1, y)].bg == t.selection), "selected row is visible above the caret");
         assert!(buffer_lines(&buf)[5].trim().is_empty());
+    }
+
+    #[test]
+    fn lookup_in_a_narrow_window_with_long_details() {
+        let area = Rect::new(0, 0, 12, 6);
+        let mut buf = Buffer::empty(area);
+        let detail = "unsigned long long int (*)(void)";
+        let rows = [LookupRow { kind: 'f', label: "a_rather_long_function_name", detail }];
+        render_lookup(&mut buf, area, (3, 1), &rows, 0, &Theme::darcula());
+        assert!(buffer_lines(&buf)[2].starts_with(" f "), "{:?}", buffer_lines(&buf));
     }
 
     #[test]
