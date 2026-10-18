@@ -29,6 +29,10 @@ pub fn options(rope: &Rope, lang: Lang, pos: usize, unit: &str) -> Vec<(String, 
     let paren_open = |close: usize| pairs.iter().find(|&&(_, c, k)| k == '(' && c == close).map(|&(o, _, _)| o);
     let mut out = Vec::new();
     for (o, c) in around {
+        // Outside every block: a function body (also K&R's after `int a;`), a type or an initializer.
+        if !pairs.iter().any(|&(po, pc, k)| k == '{' && po < o && c < pc) {
+            break;
+        }
         let Some(b) = Block::read(rope, o, c, &paren_open) else { continue };
         match b.head {
             Head::Function => break,
@@ -313,6 +317,13 @@ mod tests {
         assert!(labels(chain, "b()").is_empty(), "else if");
         assert!(labels("void f(int k) {\n    switch (k) {\n    case 1:\n        a();\n    }\n}\n", "a()").is_empty());
         assert!(labels("struct p {\n    int x;\n};\n", "int x").is_empty());
+    }
+
+    #[test]
+    fn review_a_knr_body_is_no_block() {
+        let t = "int f(a)\nint a;\n{\n    if (a) {\n        g();\n    }\n    return a;\n}\n";
+        assert!(labels(t, "return").is_empty(), "the function body of a K&R definition");
+        assert_eq!(labels(t, "g()"), ["if auspacken"]);
     }
 
     #[test]
