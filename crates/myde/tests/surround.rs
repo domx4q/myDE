@@ -238,6 +238,21 @@ fn typed_brackets_and_quotes_surround_the_selection() {
 }
 
 #[test]
+fn typed_bracket_surrounds_a_selection_inside_a_template_field() {
+    let mut a = app("smart-surround-field", "main.c", F);
+    select_lines(&mut a, 1, 1);
+    key(&mut a, KeyCode::Char('t'), M::CONTROL | M::ALT);
+    key(&mut a, KeyCode::Char('3'), M::NONE);
+    typ(&mut a, "n > 0");
+    for _ in 0..4 {
+        key(&mut a, KeyCode::Left, M::NONE);
+    }
+    key(&mut a, KeyCode::Left, M::SHIFT);
+    key(&mut a, KeyCode::Char('('), M::SHIFT);
+    assert!(text(&a).contains("    while ((n) > 0) {\n"), "{}", text(&a));
+}
+
+#[test]
 fn surround_on_typing_can_be_switched_off() {
     let d = tmp("smart-surround-off");
     fs::write(d.join("config/config.toml"), "[lsp]\ncommand = []\n[editor]\nsurround_selection = false\n").unwrap();
