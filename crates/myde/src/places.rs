@@ -274,7 +274,10 @@ impl App {
         let around = line.saturating_sub(1)..=line + 1;
         if let Some(d) = self.docs.iter().find(|d| d.doc.path == path) {
             let r = d.doc.rope();
-            return around.filter(|&i| i < r.len_lines()).map(|i| show(i, r.line(i).to_string().trim_end_matches('\n'))).collect();
+            return around
+                .filter(|&i| i < r.len_lines())
+                .map(|i| show(i, r.line(i).to_string().trim_end_matches('\n')))
+                .collect();
         }
         let stamp = myde_core::fileio::stamp(path).ok();
         let mut cache = self.places.preview.borrow_mut();
@@ -286,7 +289,8 @@ impl App {
             return rows.clone();
         }
         let text = disk_text(path).unwrap_or_default();
-        let rows: Vec<String> = text.split('\n').enumerate().skip(*around.start()).take(3).map(|(i, l)| show(i, l)).collect();
+        let rows: Vec<String> =
+            text.split('\n').enumerate().skip(*around.start()).take(3).map(|(i, l)| show(i, l)).collect();
         *cache = Some((path.to_path_buf(), line, stamp, rows.clone()));
         rows
     }
