@@ -16,7 +16,11 @@ pub fn to_lsp(rope: &Rope, pos: usize) -> LspPos {
 }
 
 pub fn from_lsp(rope: &Rope, (line, ch): LspPos) -> usize {
-    let line = (line as usize).min(last_line(rope));
+    if line as usize > last_line(rope) {
+        // Past the last line, like VS Code: the document end (a range "up to the next line").
+        return rope.len_chars();
+    }
+    let line = line as usize;
     (line_start(rope, line) + ch as usize).min(line_end(rope, line))
 }
 
@@ -61,7 +65,11 @@ pub fn to_lsp_in(rope: &Rope, pos: usize, enc: Enc) -> LspPos {
 
 /// Like `from_lsp`, counted in `enc`; an offset inside a character means that character.
 pub fn from_lsp_in(rope: &Rope, (line, units): LspPos, enc: Enc) -> usize {
-    let line = (line as usize).min(last_line(rope));
+    if line as usize > last_line(rope) {
+        // Past the last line, like VS Code: the document end (a range "up to the next line").
+        return rope.len_chars();
+    }
+    let line = line as usize;
     let (start, end) = (line_start(rope, line), line_end(rope, line));
     let mut seen = 0usize;
     for (k, c) in rope.slice(start..end).chars().enumerate() {
@@ -202,7 +210,18 @@ mod enc_tests {
         // Past the end of the line, and inside the emoji (UTF-16 offset 3): clamped, never panics.
         assert_eq!(from_lsp_in(&rope, (1, 99), Enc::Utf16), rope.len_chars());
         assert_eq!(from_lsp_in(&rope, (1, 3), Enc::Utf16), 4);
-        assert_eq!(from_lsp_in(&rope, (9, 0), Enc::Utf16), 2, "line past the end: last line");
+        assert_eq!(from_lsp_in(&rope, (9, 0), Enc::Utf16), rope.len_chars(), "line past the end: document end");
+    }
+
+    #[test]
+    fn range_ending_after_the_last_line_reaches_the_document_end() {
+        // A whole-file edit of "a\nb" (no final newline) ends at (2, 0), the line after the last one.
+        let rope = Rope::from_str("a\nb");
+        for enc in [Enc::Utf8, Enc::Utf16, Enc::Utf32] {
+            let ch = edits_to_changes_in(&rope, &[(((0, 0), (2, 0)), "X\n".into())], enc);
+            assert_eq!((ch[0].from, ch[0].to), (0, 3), "{enc:?}: must not leave the last line behind");
+        }
+        assert_eq!(from_lsp(&rope, (2, 0)), 3);
     }
 
     #[test]
