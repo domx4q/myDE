@@ -326,6 +326,8 @@ pub fn word_hits(text: &str, lang: Lang, word: &str) -> Vec<(usize, usize)> {
     let mut state = LexState::Normal;
     for (n, line) in text.split('\n').enumerate() {
         let (spans, next) = lex_line(lang, line, state);
+        // A macro's continuation line is one preprocessor span: its names count too.
+        let spans = if state == LexState::Preproc { lex_line(lang, line, LexState::Normal).0 } else { spans };
         state = next;
         if !line.contains(word) {
             continue;
@@ -638,5 +640,13 @@ mod tests {
     fn word_hits_skip_comments_strings_and_longer_names() {
         let t = "int sum;\n// sum\nchar *s = \"sum\";\nint summe = sum + 1;\n";
         assert_eq!(word_hits(t, Lang::C, "sum"), vec![(0, 4), (3, 12)]);
+    }
+
+    #[test]
+    fn review_word_hits_in_macro_continuation_lines() {
+        let t = "#define TWICE(x) \\\n    (sum(x) + \\\n     sum(x))\nint sum(int a);\n";
+        assert_eq!(word_hits(t, Lang::C, "sum"), vec![(1, 5), (2, 5), (3, 4)], "every use stays visible");
+        let t = "#define S \\\n    \"sum\"\nint y;\n";
+        assert!(word_hits(t, Lang::C, "sum").is_empty(), "not in a string");
     }
 }
