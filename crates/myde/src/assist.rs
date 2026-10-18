@@ -25,7 +25,12 @@ impl App {
                         v.iter().any(|(p, ver)| self.docs.iter().any(|d| d.doc.path == *p && d.doc.version() != *ver))
                     };
                     // The versions belong to this edit, whichever arrives first: edit or command reply.
-                    if self.command_versions.take().as_ref().is_some_and(changed) {
+                    let Some(versions) = self.command_versions.take() else {
+                        // Unasked (no command of the user runs): no text the edit was made for.
+                        self.lsp.respond(id, json!({"applied": false, "failureReason": "no command pending"}));
+                        continue;
+                    };
+                    if changed(&versions) {
                         self.set_error("Datei wurde inzwischen geändert – Aktion verworfen");
                         self.lsp.respond(id, json!({"applied": false, "failureReason": "document changed"}));
                         continue;
@@ -58,6 +63,10 @@ impl App {
         let Some((path, list)) = parse_diagnostics(params) else { return };
         let enc = self.lsp.enc_of(&path);
         let Some(dv) = self.docs.iter_mut().find(|d| d.doc.path == path) else { return };
+        // Late ones for an older text: their places no longer fit (the current ones follow).
+        if params["version"].as_u64().is_some_and(|v| v != dv.doc.version()) {
+            return;
+        }
         let rope = dv.doc.rope();
         let mut diags: Vec<Diag> = list
             .into_iter()

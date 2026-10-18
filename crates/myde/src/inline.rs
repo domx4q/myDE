@@ -50,6 +50,15 @@ impl App {
             })
             .collect();
         spots.sort();
+        // A place sent twice is one place (two changes there would overlap); any kind but
+        // reading wins.
+        spots.dedup_by(|b, a| {
+            let same = (a.0, a.1) == (b.0, b.1);
+            if same && a.2 == 2 {
+                a.2 = b.2;
+            }
+            same
+        });
         let (a, b) = word_at(rope, head);
         let name = rope.slice(a..b).to_string();
         // A local is declared before its uses: the first place is the declaration.
@@ -57,7 +66,7 @@ impl App {
             return self.set_status(format!("„{name}“ ist hier keine Variable"));
         };
         // clangd reports a use inside a macro at the macro's name.
-        if spots.iter().any(|s| rope.slice(s.0..s.1) != name.as_str()) {
+        if spots.iter().any(|s| rope.slice(s.0..s.1) != name.as_str() || word_at(rope, s.0) != (s.0, s.1)) {
             return self.set_status(format!("„{name}“ wird in einem Makro benutzt – nicht einbettbar"));
         }
         // Writes are kind 3; writes to a member or element (`p.x = 1`) come as kind 1.

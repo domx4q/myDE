@@ -4,9 +4,10 @@
 use crate::app::App;
 use crate::lsp::{Pending, lsp_doc};
 use myde_core::Assoc;
+use myde_core::text::last_line;
 use myde_core::textpos::{from_lsp_in, to_lsp_in};
 use myde_core::transaction::Change;
-use myde_lsp::protocol::{LspPos, path_to_uri, pos_json};
+use myde_lsp::protocol::{LspPos, lsp_u32, path_to_uri, pos_json};
 use myde_lsp::serde_json::{Value, json};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -55,7 +56,11 @@ impl App {
             .iter()
             .filter(|h| h["kind"].as_u64() == Some(2))
             .filter_map(|h| {
-                let pos: LspPos = (h["position"]["line"].as_u64()? as u32, h["position"]["character"].as_u64()? as u32);
+                let pos: LspPos = (lsp_u32(&h["position"]["line"])?, lsp_u32(&h["position"]["character"])?);
+                // A line past the end would be clamped onto the last one.
+                if pos.0 as usize > last_line(rope) {
+                    return None;
+                }
                 let label = match &h["label"] {
                     Value::String(s) => s.clone(),
                     Value::Array(parts) => parts.iter().filter_map(|p| p["value"].as_str()).collect(),

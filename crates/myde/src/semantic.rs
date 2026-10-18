@@ -3,6 +3,7 @@
 use crate::app::App;
 use crate::lsp::{Pending, lsp_doc};
 use myde_core::lexer::Sem;
+use myde_core::text::last_line;
 use myde_core::textpos::from_lsp_in;
 use myde_lsp::protocol::{decode_semantic_tokens, path_to_uri};
 use myde_lsp::serde_json::{Value, json};
@@ -65,6 +66,8 @@ impl App {
         let rope = dv.doc.rope();
         let mut sem: Vec<(usize, usize, Sem)> = decode_semantic_tokens(&result)
             .into_iter()
+            // Lines past the end would be clamped onto the last one.
+            .filter(|t| t.line as usize <= last_line(rope))
             .filter_map(|t| {
                 let k = sem_kind(&legend, t.kind, t.mods)?;
                 let from = from_lsp_in(rope, (t.line, t.start), enc);

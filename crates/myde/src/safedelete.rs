@@ -129,10 +129,7 @@ impl App {
     fn rope_of(&self, path: &Path) -> Option<Rope> {
         match self.docs.iter().find(|d| d.doc.path == path) {
             Some(d) => Some(d.doc.rope().clone()),
-            None => {
-                let ok = std::fs::metadata(path).is_ok_and(|m| m.len() <= MAX_BYTES);
-                ok.then(|| std::fs::read_to_string(path).ok()).flatten().map(|t| Rope::from_str(&t))
-            }
+            None => crate::refactor::disk_text(path, MAX_BYTES).map(|t| Rope::from_str(&t)),
         }
     }
 
