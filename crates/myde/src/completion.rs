@@ -5,7 +5,8 @@ use crate::app::App;
 #[cfg(feature = "lsp")]
 use crate::lsp::Pending;
 use myde_core::lexer::Tok;
-use myde_core::text::{is_word_char, line_start, line_string};
+use myde_core::template;
+use myde_core::text::{indent_of, is_word_char, line_start, line_string};
 #[cfg(feature = "lsp")]
 use myde_core::textpos::to_lsp_in;
 use myde_core::textpos::{CompletionItem, Signature, from_lsp_in, strip_snippet};
@@ -205,8 +206,16 @@ impl App {
         if item.kind == TEMPLATE_KIND {
             return self.expand_template(&item.text, c.anchor);
         }
-        let (text, caret) =
-            if item.snippet { strip_snippet(&item.text) } else { (item.text.clone(), item.text.chars().count()) };
+        // Later lines of a multi-line item (clangd's `while`, `if` …) follow the caret line.
+        let raw = match self.active_doc() {
+            Some(dv) if item.text.contains('\n') => {
+                let rope = dv.doc.rope();
+                let indent = indent_of(rope, rope.char_to_line(dv.doc.sels().primary().head));
+                template::indent_snippet(&item.text, &indent, template::unit_at(&indent, &self.settings.indent_unit))
+            }
+            _ => item.text.clone(),
+        };
+        let (text, caret) = if item.snippet { strip_snippet(&raw) } else { (raw.clone(), raw.chars().count()) };
         let opens_call = text.chars().nth(caret.wrapping_sub(1)) == Some('(');
         // In a linked template field every caret gets the same replacement.
         let linked = self.in_template();
