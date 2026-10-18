@@ -4008,3 +4008,28 @@ fn restoring_a_journal_keeps_the_newer_disk_version_in_history() {
     assert_eq!(fs::read_to_string(d.join("a.c")).unwrap(), "QQorig");
     assert!(history_texts(&d, &d.join("a.c")).contains(&"external work".to_string()));
 }
+
+#[test]
+fn failed_save_does_not_switch_a_latin1_file_to_utf8() {
+    let d = tmp("latin1-fail");
+    let proj = d.join("proj");
+    fs::create_dir_all(&proj).unwrap();
+    fs::write(proj.join("a.c"), b"// Gr\xfc\xdfe\n").unwrap();
+    no_lsp(&d);
+    let mut a = App::new(Options {
+        files: vec![proj.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    ch(&mut a, '€');
+    fs::set_permissions(proj.join("a.c"), fs::Permissions::from_mode(0o444)).unwrap();
+    fs::set_permissions(&proj, fs::Permissions::from_mode(0o555)).unwrap();
+    ctrl(&mut a, 's');
+    fs::set_permissions(&proj, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(proj.join("a.c"), fs::Permissions::from_mode(0o644)).unwrap();
+    // The € is gone again: the file still fits Latin-1 and must stay byte for byte.
+    ctrl(&mut a, 'z');
+    ctrl(&mut a, 's');
+    assert_eq!(fs::read(proj.join("a.c")).unwrap(), b"// Gr\xfc\xdfe\n");
+}
