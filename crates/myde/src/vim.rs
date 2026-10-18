@@ -984,7 +984,9 @@ impl App {
                     line_ranges.clone()
                 };
                 // Vim never indents an empty line (`>>` there would leave trailing blanks).
-                if op == Op::Indent && lr.iter().all(|&(l1, l2)| l1 == l2 && line_start(&rope, l1) == line_end(&rope, l1)) {
+                if op == Op::Indent
+                    && lr.iter().all(|&(l1, l2)| l1 == l2 && line_start(&rope, l1) == line_end(&rope, l1))
+                {
                     return false;
                 }
                 let sels: Vec<Selection> =
@@ -1284,19 +1286,43 @@ impl App {
             Act::BlockInsert(append) => {
                 let Some(dv) = self.active_doc() else { return false };
                 let block = self.vim.mode == Mode::Visual(VKind::Block);
-                let sels: Vec<Selection> = if block {
-                    dv.doc
-                        .sels()
-                        .ranges()
-                        .iter()
-                        .map(|s| Selection::caret(if append { s.to() } else { s.from() }))
-                        .collect()
-                } else {
-                    let s = dv.doc.sels().primary();
-                    vec![Selection::caret(if append { s.to() } else { s.from() })]
-                };
+                let ranges = dv.doc.sels().ranges().to_vec();
+                let primary = dv.doc.sels().primary();
+                let rope = dv.doc.rope().clone();
+                let tab = self.settings.tab_width;
                 self.vim.mode = Mode::Normal;
-                self.set_carets(sels, 0);
+                if block {
+                    // As in Vim: `I` leaves lines that end before the block alone, `A` pads them
+                    // with blanks up to the block's right side (after `$` it appends at each end).
+                    let (a, c) = self.vim.vis;
+                    let (ca, cc) = (visual_col(&rope, a, tab), visual_col(&rope, c, tab));
+                    let (left, right) = (ca.min(cc), ca.max(cc));
+                    let dollar = self.vim.goal == Some(usize::MAX);
+                    let mut carets = Vec::new();
+                    let mut pads = Vec::new();
+                    for s in &ranges {
+                        let le = line_end(&rope, rope.char_to_line(s.from()));
+                        let end_col = visual_col(&rope, le, tab);
+                        if append && !dollar && end_col <= right {
+                            pads.push(Change { from: le, to: le, text: " ".repeat(right + 1 - end_col) });
+                            carets.push(le);
+                        } else if append {
+                            carets.push(s.to());
+                        } else if end_col >= left {
+                            carets.push(s.from());
+                        }
+                    }
+                    if carets.is_empty() {
+                        carets.push(primary.from());
+                    }
+                    if pads.is_empty() {
+                        self.set_carets(carets.into_iter().map(Selection::caret).collect(), 0);
+                    } else {
+                        self.vim_edit(pads, &carets, Assoc::After);
+                    }
+                } else {
+                    self.set_caret(if append { primary.to() } else { primary.from() });
+                }
                 self.begin_insert(1, false);
                 self.vim.block_insert = block;
                 true

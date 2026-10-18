@@ -315,6 +315,55 @@ fn toggle_status_and_block_caret() {
 }
 
 #[test]
+fn write_and_quit_on_files_that_cannot_be_saved() {
+    use std::os::unix::fs::PermissionsExt;
+    // A write-protected file: edits are refused, `:w` and `:q!` lose nothing.
+    let (mut a, file) = vim_app("ro", "|abc");
+    drop(a);
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o444)).unwrap();
+    a = App::new(Options {
+        files: vec![file.clone()],
+        state_dir: file.parent().unwrap().parent().unwrap().join("state"),
+        config_dir: file.parent().unwrap().parent().unwrap().join("config"),
+        system_clipboard: false,
+    });
+    a.after_event();
+    keys(&mut a, "x:w<CR>");
+    assert_eq!(text(&a), "abc");
+    keys(&mut a, ":q!<CR>");
+    assert!(a.docs.is_empty(), "nothing unsaved: the tab closes");
+    assert_eq!(fs::read_to_string(&file).unwrap(), "abc");
+    // File and folder write-protected after opening: `:w` fails loudly, `:q!` keeps the tab once,
+    // the second closes it and the journal keeps the text (Spec 11.6: `:q!` throws nothing away).
+    let (mut a, file) = vim_app("rodir", "|abc");
+    let dir = file.parent().unwrap().to_path_buf();
+    keys(&mut a, "x");
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o444)).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+    keys(&mut a, ":w<CR>");
+    let failed = a.status().map(str::to_string);
+    keys(&mut a, ":q!<CR>");
+    let still_open = !a.docs.is_empty();
+    keys(&mut a, ":q!<CR>");
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(failed.as_ref().is_some_and(|s| !s.contains("gespeichert")), "{failed:?}");
+    assert!(still_open, "the first :q! keeps the unsaved tab");
+    assert_eq!(fs::read_to_string(&file).unwrap(), "abc", "the file itself is untouched");
+    let state = dir.parent().unwrap().join("state");
+    let journaled = walk(&state).iter().any(|p| fs::read(p).is_ok_and(|b| b.windows(2).any(|w| w == b"bc")));
+    assert!(a.docs.is_empty() && journaled, "closed, the edit is in the journal");
+}
+
+fn walk(d: &std::path::Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for e in fs::read_dir(d).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() { out.extend(walk(&p)) } else { out.push(p) }
+    }
+    out
+}
+
+#[test]
 fn command_line_cursor_counts_cells() {
     let (mut a, _) = vim_app("cmdcells", "|a");
     let mut t = Terminal::new(TestBackend::new(20, 6)).unwrap();
@@ -454,6 +503,13 @@ fn review_ide_multi_selections_switch_to_insert() {
 fn review_smaller_findings() {
     assert_eq!(run("|a\nb", ":%s/$/;/<CR>"), "a;\n|b;");
     assert_eq!(run("|ab\ncd\nef", "<C-v>jjc-<Esc>"), "|-b\n-d\n-f", "one caret after a block change");
+    // Block I/A over a shorter line (nvim's results): I leaves it, A pads it, $A appends.
+    let text_of = |m: &str, k: &str| run(m, k).replace('|', "");
+    assert_eq!(text_of("abc|def\nab\nabcdef\n", "<C-v>jjIZ<Esc>"), "abcZdef\nab\nabcZdef\n");
+    assert_eq!(text_of("abc|def\nab\nabcdef\n", "<C-v>jjAZ<Esc>"), "abcdZef\nab  Z\nabcdZef\n");
+    assert_eq!(text_of("abc|def\nab\nabcdef\n", "<C-v>jj$AZ<Esc>"), "abcdefZ\nabZ\nabcdefZ\n");
+    assert_eq!(text_of("ab|c\nab\nabc\n", "<C-v>jjIZ<Esc>"), "abZc\nabZ\nabZc\n", "a line ending at the block");
+    assert_eq!(text_of("|abc\n\nabc\n", "<C-v>jjI//<Esc>"), "//abc\n//\n//abc\n");
     assert_eq!(run("|x", "Rabc<BS><BS><Esc>"), "|a", "backspace in Replace restores");
     assert_eq!(run("|xyz", "Rab<BS><BS><Esc>"), "|xyz");
     let (mut a, _) = vim_app("cut", "|abc");
