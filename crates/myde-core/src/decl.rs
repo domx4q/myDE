@@ -396,6 +396,48 @@ pub fn initializer(rope: &Rope, lang: Lang, pos: usize, end: usize) -> Result<(u
     Ok((a, b))
 }
 
+/// The `{` of the function body around `pos`.
+pub fn function_body(rope: &Rope, lang: Lang, pos: usize) -> Option<usize> {
+    let (list, _, _) = structure(rope, lang);
+    let at = list.partition_point(|t| t.0 < pos);
+    // Each open `{` and whether a `)` came right before (a body, not a type or initializer).
+    let mut open: Vec<(usize, bool)> = Vec::new();
+    for (j, &(p, c)) in list[..at].iter().enumerate() {
+        match c {
+            '{' => open.push((p, j > 0 && list[j - 1].1 == ')')),
+            '}' => {
+                open.pop();
+            }
+            _ => {}
+        }
+    }
+    open.into_iter().find(|o| o.1).map(|o| o.0)
+}
+
+/// The text `from..to` fills a whole slot (comments and spaces around do not count): an
+/// argument or index `(…)`, `[…]`, `,…,`, the right side of `=` or `+=`, a `return` value, a
+/// statement or an element of `{…}`. Any expression but a comma expression goes in there
+/// without parentheses – as long as no macro stands around it, which only the syntax tree tells.
+pub fn fills_slot(rope: &Rope, lang: Lang, from: usize, to: usize) -> bool {
+    let (_, states, pp) = structure(rope, lang);
+    let after = first_code(rope, lang, &states, &pp, to, rope.len_chars());
+    if after >= rope.len_chars() || !")],;}".contains(rope.char(after)) {
+        return false;
+    }
+    let Some(p) = last_code(rope, lang, &states, &pp, from) else { return false };
+    match rope.char(p) {
+        '(' | '[' | ',' | '{' | ';' | '}' => true,
+        // `=` and `+=` …, not `==`, `<=`, `>=`, `!=` (nor `<<=`, `>>=` – that is only careful).
+        '=' => p == 0 || !"=!<>".contains(rope.char(p - 1)),
+        _ => {
+            let start = (0..=p).rev().take_while(|&q| crate::text::is_word_char(rope.char(q))).last();
+            start.is_some_and(|s| {
+                rope.slice(s..p + 1) == "return" && (s == 0 || !crate::text::is_word_char(rope.char(s - 1)))
+            })
+        }
+    }
+}
+
 /// The value needs parentheses where the name stood (not for one name, number, string, call or
 /// an already fully parenthesized value).
 pub fn needs_parens(value: &str) -> bool {
@@ -645,6 +687,24 @@ mod tests {
         for v in ["a + b", "i * 2", "(a) + (b)", "-x", "f(a) + 1", "x ? 1 : 2"] {
             assert!(needs_parens(v), "{v}");
         }
+    }
+
+    #[test]
+    fn function_bodies_and_whole_slots() {
+        let t = "struct s { int a; };\nint f(int v) {\n    if (v) {\n        g(v, x[v]);\n    }\n    return v /* c */;\n}\n";
+        let r = Rope::from_str(t);
+        let at = |s: &str, nth: usize| r.byte_to_char(t.match_indices(s).nth(nth).unwrap().0);
+        assert_eq!(function_body(&r, Lang::C, at("g(", 0)), Some(at("{", 1)), "not the `if` block");
+        assert_eq!(function_body(&r, Lang::C, at("int a", 0)), None);
+        let slot = |nth: usize| {
+            let p = at("v", nth);
+            fills_slot(&r, Lang::C, p, p + 1)
+        };
+        // Not after a type word: `int f(int v)`.
+        assert!(!slot(0) && (1..=4).all(slot), "`(v)`, `g(v,`, `[v]`, `return v /* c */;`");
+        let r = Rope::from_str("x = v * 2; y == v; y <= v; -v; return_v;\n");
+        let s = |a: usize| fills_slot(&r, Lang::C, a, a + 1);
+        assert!(!s(4) && !s(16) && !s(24) && !s(28));
     }
 
     #[test]
