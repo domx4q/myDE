@@ -841,7 +841,7 @@ impl App {
                 }
             }
             _ => {
-                return ids.iter().any(|id| actions::is_mutating(id))
+                return ids.iter().any(|id| actions::at_caret(id))
                     || (ids.is_empty() && input::typed_char(k).is_some());
             }
         }
