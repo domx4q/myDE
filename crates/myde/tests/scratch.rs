@@ -5,6 +5,7 @@ use myde::overlay::Overlay;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers as M};
 use std::fs;
 use std::path::PathBuf;
+#[cfg(feature = "run")]
 use std::time::{Duration, Instant};
 
 fn tmp(name: &str) -> PathBuf {
@@ -74,10 +75,17 @@ fn a_c_scratch_starts_with_main_and_runs_beside_itself() {
     for c in "printf(\"hallo\\n\");".chars() {
         key(&mut a, KeyCode::Char(c), M::NONE);
     }
+    #[cfg(feature = "run")]
+    runs_beside_itself(&d, &mut a);
+}
+
+/// Shift+F10 in the scratch file of the test above (feature `run`).
+#[cfg(feature = "run")]
+fn runs_beside_itself(d: &std::path::Path, a: &mut App) {
     if std::process::Command::new("gcc").arg("--version").output().is_err() {
         return;
     }
-    key(&mut a, KeyCode::F(10), M::SHIFT);
+    key(a, KeyCode::F(10), M::SHIFT);
     assert!(!matches!(a.overlay, Overlay::Confirm(_)), "no compile_flags.txt question for a scratch");
     let end = Instant::now() + Duration::from_secs(30);
     while !a.run.console.text().contains("Prozess beendet") {
@@ -124,6 +132,7 @@ fn the_list_opens_and_deletes_scratches() {
     assert!(d.join("config/scratches/scratch_1.c").exists());
 }
 
+#[cfg(feature = "run")]
 #[test]
 fn a_scratch_is_recognised_with_an_uncleaned_config_path() {
     if std::process::Command::new("gcc").arg("--version").output().is_err() {
