@@ -154,17 +154,26 @@ fn enclosing_loop(
                 }
             }
             Some((p, t)) if t == "do" => return Some(p),
-            Some((p, t)) if t == "else" => {
-                // Up to the `if` of this `else`.
-                let k = code.partition_point(|t| t.1 <= p);
-                let before = k.checked_sub(1).map(|j| code[j]);
-                match before {
-                    Some((q, _, _)) if rope.char(q) == '}' => {
-                        let open = pairs.iter().find(|x| x.1 == q && x.2 == '{')?.0;
-                        cur = head(rope, list, pairs, code, open).1;
+            Some((_, t)) if t == "else" => {
+                // Up to the `if` of this `else` (its branch with or without braces): the nearest
+                // `if` before it at the same level that no other `else` took.
+                let (mut depth, mut elses) = (0usize, 0usize);
+                let mut found = None;
+                for &(a, b, _) in code[..k - 1].iter().rev() {
+                    match rope.slice(a..b).to_string().as_str() {
+                        ")" | "]" | "}" => depth += 1,
+                        "(" | "[" | "{" if depth == 0 => break,
+                        "(" | "[" | "{" => depth -= 1,
+                        "else" if depth == 0 => elses += 1,
+                        "if" if depth == 0 && elses == 0 => {
+                            found = Some(a);
+                            break;
+                        }
+                        "if" if depth == 0 => elses -= 1,
+                        _ => {}
                     }
-                    _ => cur = p,
                 }
+                cur = found?;
                 continue;
             }
             _ => {}
@@ -620,6 +629,18 @@ mod tests {
         let w = "void f(int n) {\n    while (n) {\n        if (n > 2) {\n            n--;\n        }\n    }\n}\n";
         assert_eq!(reg(w, 3, 3).unwrap().loop_start, Some(w.find("while").unwrap()));
         assert_eq!(reg(P, 4, 4).unwrap().loop_start, None);
+    }
+
+    #[test]
+    fn review_braceless_else_branches_inside_loops() {
+        let t = "void f(int n) {\n    int s = 0;\n    while (n)\n        if (n > 2)\n            s++;\n        else\n            s--;\n}\n";
+        assert_eq!(reg(t, 6, 6).unwrap().loop_start, Some(t.find("while").unwrap()), "the next round reads s");
+        let c = "void f(int n) {\n    int s = 0;\n    while (n--)\n        if (n)\n            s++;\n        else if (s)\n            s--;\n        else\n            s += 2;\n}\n";
+        assert_eq!(reg(c, 8, 8).unwrap().loop_start, Some(c.find("while").unwrap()), "an else-if chain");
+        let b = "void f(int n) {\n    int s = 0;\n    for (;;) {\n        if (n) {\n            s++;\n        } else\n            s--;\n    }\n}\n";
+        assert_eq!(reg(b, 6, 6).unwrap().loop_start, Some(b.find("for").unwrap()));
+        let n = "void f(int n) {\n    int s = 0;\n    if (n) { s++; } else\n        s--;\n    while (n--) {\n        s++;\n    }\n}\n";
+        assert_eq!(reg(n, 3, 3).unwrap().loop_start, None, "no loop around");
     }
 
     #[test]
