@@ -542,16 +542,21 @@ impl App {
         }
         let content = dv.doc.contents();
         let path = dv.doc.path.clone();
-        let mut note = None;
-        let bytes = dv.doc.encoding.encode(&content).unwrap_or_else(|| {
-            // A char Latin-1 cannot hold (e.g. €): UTF-8 keeps every char, and says so.
-            dv.doc.encoding = fileio::Encoding::Utf8;
-            note =
-                Some(format!("{} enthält Zeichen außerhalb von ISO-8859-1 – jetzt als UTF-8 gespeichert", dv.title()));
-            content.clone().into_bytes()
-        });
+        // A char Latin-1 cannot hold (e.g. €): UTF-8 keeps every char, and says so. The document
+        // switches only once that save worked, else a later save would convert silently.
+        let encoded = dv.doc.encoding.encode(&content);
+        let to_utf8 = encoded.is_none();
+        let bytes = encoded.unwrap_or_else(|| content.clone().into_bytes());
         match fileio::save_atomic(&path, &bytes) {
             Ok(stamp) => {
+                let mut note = None;
+                if to_utf8 {
+                    dv.doc.encoding = fileio::Encoding::Utf8;
+                    note = Some(format!(
+                        "{} enthält Zeichen außerhalb von ISO-8859-1 – jetzt als UTF-8 gespeichert",
+                        dv.title()
+                    ));
+                }
                 dv.doc.mark_saved(stamp);
                 if let Some(j) = dv.journal.take() {
                     let _ = j.discard();
