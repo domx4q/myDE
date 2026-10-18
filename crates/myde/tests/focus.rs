@@ -1,0 +1,79 @@
+//! Focus: keys and the terminal cursor go to the same place; Esc returns to the caret (Spec 7.7/7.8).
+
+use myde::app::{App, Options};
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers as M};
+use ratatui::layout::Position;
+use std::fs;
+use std::path::PathBuf;
+
+/// Where a frame without cursor leaves it: ratatui only hides it then.
+const HIDDEN: Position = Position::new(500, 500);
+
+fn tmp(name: &str) -> PathBuf {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let d = std::env::temp_dir().join(format!("myde-focus-{name}-{}-{nanos}", std::process::id()));
+    fs::create_dir_all(d.join("config")).unwrap();
+    fs::write(d.join("config/config.toml"), "[lsp]\ncommand = []\n").unwrap();
+    d
+}
+
+fn app(name: &str) -> App {
+    let d = tmp(name);
+    fs::write(d.join("main.c"), "int main() {\n    int value = 1;\n    return value;\n}\n").unwrap();
+    App::new(Options {
+        files: vec![d.join("main.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    })
+}
+
+fn key(a: &mut App, code: KeyCode, mods: M) {
+    a.handle_event(Event::Key(KeyEvent::new(code, mods)));
+    a.after_event();
+}
+
+fn typed(a: &mut App, s: &str) {
+    for c in s.chars() {
+        key(a, KeyCode::Char(c), M::NONE);
+    }
+}
+
+fn text(a: &App) -> String {
+    a.docs[a.active].doc.rope().to_string()
+}
+
+/// The terminal cursor after one frame; `HIDDEN` when the frame hides it.
+fn cursor(a: &mut App) -> Position {
+    let mut t = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    t.set_cursor_position(HIDDEN).unwrap();
+    t.draw(|f| a.render(f)).unwrap();
+    t.get_cursor_position().unwrap()
+}
+
+/// Caret on line 2 after `value`; returns the cursor there.
+fn caret_in_line_2(a: &mut App) -> Position {
+    key(a, KeyCode::Down, M::NONE);
+    key(a, KeyCode::End, M::NONE);
+    let at = cursor(a);
+    assert_ne!(at, HIDDEN);
+    at
+}
+
+#[cfg(feature = "debugger")]
+#[test]
+fn a_focused_debug_window_hides_the_editor_caret() {
+    let mut a = app("debug");
+    let caret = caret_in_line_2(&mut a);
+    key(&mut a, KeyCode::Char('5'), M::ALT);
+    assert!(a.debug_focused());
+    typed(&mut a, "q");
+    assert!(!text(&a).contains('q'), "the window swallows typing");
+    assert_eq!(cursor(&mut a), HIDDEN, "no caret blinks in the editor while the keys go elsewhere");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert_eq!(cursor(&mut a), caret, "Esc: back at the caret");
+    typed(&mut a, "q");
+    assert!(text(&a).contains("1;q"), "{}", text(&a));
+}

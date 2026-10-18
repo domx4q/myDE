@@ -19,13 +19,14 @@ pub struct SideState {
 }
 
 impl App {
-    /// A tool window (tree, notes tree, terminal, Run, Problems) has the keys.
+    /// A tool window (tree, notes tree, terminal, Run, Debug, Problems) has the keys.
     pub(crate) fn tool_focused(&self) -> bool {
-        self.tree.focused
-            || self.notes.focused
-            || self.term.focused
-            || self.run.focused
-            || self.problems.as_ref().is_some_and(|p| p.focused)
+        self.tree_focused()
+            || self.notes_focused()
+            || self.terminal_focused()
+            || self.run_focused()
+            || self.debug_focused()
+            || self.problems_focused()
     }
 
     /// The notes panel has the keys.

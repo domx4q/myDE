@@ -246,7 +246,8 @@ impl App {
                         let (c, p, g) = self.draw_doc(buf, i, b, focused);
                         panes[k].gutter = g;
                         if i == self.active {
-                            cursor = c;
+                            // The caret blinks only where the keys go.
+                            cursor = c.filter(|_| editor_focused);
                             position = p;
                         }
                     }
