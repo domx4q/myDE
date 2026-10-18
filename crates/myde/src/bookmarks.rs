@@ -33,7 +33,8 @@ impl BookmarkState {
                 continue;
             };
             let m = m.and_then(|m| m.chars().next()).filter(|&c| valid(c));
-            if !path.is_empty() && line > 0 {
+            // A file gone since then takes its bookmarks along (Spec 12.1: dropped silently).
+            if !path.is_empty() && line > 0 && Path::new(path).is_file() {
                 closed.entry(PathBuf::from(path)).or_default().push((line - 1, m));
             }
         }
