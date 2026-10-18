@@ -16,7 +16,7 @@ pub fn set_line(text: &str, table: &str, key: &str, value: &str) -> Result<Strin
         }
         return Ok(format!("{out}[{table}]{eol}{key} = {value}{eol}"));
     };
-    match find(&lines, head, key)? {
+    match find(&lines, head, table, key)? {
         Some(i) => {
             let keep = comment_after(&lines[i]).to_string();
             lines[i] = with_ending(&lines[i], format!("{}{key} = {value}{keep}", indent(&lines[i])));
@@ -36,7 +36,7 @@ pub fn set_line(text: &str, table: &str, key: &str, value: &str) -> Result<Strin
 pub fn reset_line(text: &str, table: &str, key: &str, default: &str) -> Result<String, String> {
     let mut lines: Vec<String> = text.split_inclusive('\n').map(String::from).collect();
     let Some(head) = lines.iter().position(|l| header(l) == Some(table)) else { return Ok(text.to_string()) };
-    match find(&lines, head, key)? {
+    match find(&lines, head, table, key)? {
         Some(i) if entry(&lines[i]).is_some_and(|(active, ..)| active) => {
             let keep = comment_after(&lines[i]).to_string();
             lines[i] = with_ending(&lines[i], format!("{}# {key} = {default}{keep}", indent(&lines[i])));
@@ -46,9 +46,9 @@ pub fn reset_line(text: &str, table: &str, key: &str, default: &str) -> Result<S
     }
 }
 
-/// Name of the table a `[table]` line opens.
+/// Name of the table a `[table]` line opens (the first line may start with a byte order mark).
 fn header(line: &str) -> Option<&str> {
-    let t = line.trim().strip_prefix('[')?;
+    let t = line.trim_start_matches('\u{feff}').trim().strip_prefix('[')?;
     if t.starts_with('[') {
         return None;
     }
@@ -67,22 +67,27 @@ fn entry(line: &str) -> Option<(bool, &str, &str)> {
     Some((active, k.trim().trim_matches('"'), v.trim()))
 }
 
+/// `k` names `key` in `table`; in `[features]` also in the Cargo spelling (`find-in-path`).
+fn same_key(table: &str, k: &str, key: &str) -> bool {
+    k == key || (table == "features" && k.replace('-', "_") == key)
+}
+
 /// The key's line in the table starting at `head`: the set one, else its example. A set value
 /// over several lines cannot be changed line by line.
-fn find(lines: &[String], head: usize, key: &str) -> Result<Option<usize>, String> {
+fn find(lines: &[String], head: usize, table: &str, key: &str) -> Result<Option<usize>, String> {
     let end =
         lines[head + 1..].iter().position(|l| l.trim_start().starts_with('[')).map_or(lines.len(), |e| head + 1 + e);
     let one_line = |v: &str| toml::from_str::<toml::Table>(&format!("x = {v}")).is_ok();
     let mut example = None;
     for (i, l) in lines.iter().enumerate().take(end).skip(head + 1) {
         match entry(l) {
-            Some((true, k, v)) if k == key => {
+            Some((true, k, v)) if same_key(table, k, key) => {
                 if !one_line(v) {
                     return Err(format!("{key} steht über mehrere Zeilen – bitte direkt in config.toml ändern"));
                 }
                 return Ok(Some(i));
             }
-            Some((false, k, v)) if k == key && example.is_none() && one_line(v) => example = Some(i),
+            Some((false, k, v)) if same_key(table, k, key) && example.is_none() && one_line(v) => example = Some(i),
             _ => {}
         }
     }
@@ -448,7 +453,7 @@ impl App {
         let without = |text: &str| {
             let mut t: toml::Table = toml::from_str(text).ok()?;
             if let Some(toml::Value::Table(tab)) = t.get_mut(s.table) {
-                tab.remove(&s.key);
+                tab.retain(|k, _| !same_key(s.table, k, &s.key));
                 if tab.is_empty() {
                     t.remove(s.table);
                 }
@@ -583,6 +588,19 @@ mod tests {
         assert_eq!(no_newline, "[editor]\nvim = true\ntab_width = 2");
         let no_newline = set_line("[build]\ncc = \"x\"", "editor", "vim", "true").unwrap();
         assert_eq!(no_newline, "[build]\ncc = \"x\"\n\n[editor]\nvim = true\n");
+    }
+
+    #[test]
+    fn a_byte_order_mark_and_the_cargo_spelling_of_a_feature_are_found() {
+        let t = set_line("\u{feff}[editor]\ntab_width = 2\n", "editor", "tab_width", "8").unwrap();
+        assert_eq!(t, "\u{feff}[editor]\ntab_width = 8\n");
+        let t = set_line("[features]\nfind-in-path = false # aus\n", "features", "find_in_path", "true").unwrap();
+        assert_eq!(t, "[features]\nfind_in_path = true # aus\n");
+        let t = reset_line("[features]\nfind-in-path = false\n", "features", "find_in_path", "true").unwrap();
+        assert_eq!(t, "[features]\n# find_in_path = true\n");
+        // Elsewhere a dash is another (unknown) key.
+        let t = set_line("[editor]\ntab-width = 2\n", "editor", "tab_width", "8").unwrap();
+        assert_eq!(t, "[editor]\ntab_width = 8\ntab-width = 2\n");
     }
 
     #[test]

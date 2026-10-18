@@ -249,6 +249,15 @@ fn reloading_reports_unknown_features_and_keeps_values_of_an_unreadable_file() {
     assert!(a.status().unwrap().contains("config.toml"), "{:?}", a.status());
 }
 
+#[cfg(feature = "find-in-path")]
+#[test]
+fn the_cargo_spelling_of_a_feature_and_a_byte_order_mark_are_changed_in_place() {
+    let (d, mut a) = app("alias", Some("\u{feff}[features]\nfind-in-path = false\n"));
+    open(&mut a, "funktionen › find-in-path");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(config_text(&d), "\u{feff}[features]\nfind_in_path = true\n", "{:?}", a.status());
+}
+
 #[test]
 fn numbers_out_of_range_are_refused() {
     let (d, mut a) = app("range", Some(TEMPLATE));
