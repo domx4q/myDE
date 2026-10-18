@@ -332,20 +332,30 @@ pub fn region(rope: &Rope, lang: Lang, first: usize, last: usize) -> Result<Regi
             _ => {}
         }
     }
-    // A label of the lines (`name:` at the start of a statement) that a `goto` outside them targets.
-    for (k, t) in inside.iter().enumerate() {
-        let next = inside.get(k + 1).map(|n| text_of(n)).unwrap_or_default();
-        let prev = code.iter().rev().find(|s| s.1 <= t.0).map(text_of).unwrap_or_default();
-        if t.2 != Tok::Ident || next != ":" || !prev.ends_with([';', '{', '}', ':']) {
+    // Labels (`name:` at the start of a statement): one of the lines must not be the target of a
+    // `goto` outside them; one before them with a `goto` after them makes a loop around them.
+    let body_code: Vec<&(usize, usize, Tok)> = code.iter().filter(|s| fn_open < s.0 && s.1 <= fn_close).collect();
+    let gotos = |name: &str, place: &dyn Fn(usize) -> bool| {
+        body_code.windows(2).any(|w| place(w[0].0) && text_of(w[0]) == "goto" && text_of(w[1]) == name)
+    };
+    let mut goto_loop = None;
+    for k in 1..body_code.len().saturating_sub(1) {
+        let t = body_code[k];
+        if t.2 != Tok::Ident
+            || text_of(body_code[k + 1]) != ":"
+            || !text_of(body_code[k - 1]).ends_with([';', '{', '}', ':'])
+        {
             continue;
         }
         let name = text_of(t);
-        let outside = |p: usize| fn_open < p && p < fn_close && (p < from || p >= to);
-        if code.windows(2).any(|w| outside(w[0].0) && text_of(&w[0]) == "goto" && text_of(&w[1]) == name) {
+        if from <= t.0 && t.0 < to && gotos(&name, &|p| p < from || p >= to) {
             return Err(ExtractError::Label);
         }
+        if t.0 < from && gotos(&name, &|p| p >= to) {
+            goto_loop = Some(t.0);
+        }
     }
-    let loop_start = enclosing_loop(rope, &list, &pairs, &code, fn_open, first_tok.0);
+    let loop_start = enclosing_loop(rope, &list, &pairs, &code, fn_open, first_tok.0).max(goto_loop);
     // The definition starts at the function's name (its comment and type included).
     let name_end = list.iter().rev().find(|t| t.0 < fn_open && t.1 == '(').map_or(fn_open, |t| t.0);
     let mut np = name_end;
@@ -690,6 +700,10 @@ mod tests {
         assert!(reg(g, 3, 3).is_ok(), "the statement after the label");
         let t = "int f(int c) {\n    int x = 0;\n    x = c ? c : 2;\n    return x;\n}\n";
         assert!(reg(t, 2, 2).is_ok(), "`?:` holds no label");
+        let back = "int main(void) {\n    int last = 0, i = 0;\nagain:\n    g(last);\n    last = i;\n    i++;\n    if (i < 3)\n        goto again;\n    return 0;\n}\n";
+        assert_eq!(reg(back, 4, 4).unwrap().loop_start, Some(back.find("again:").unwrap()), "a goto back is a loop");
+        let fwd = "int main(void) {\n    int i = 0;\n    if (i)\n        goto out;\n    i++;\nout:\n    return i;\n}\n";
+        assert_eq!(reg(fwd, 4, 4).unwrap().loop_start, None, "a goto forward is none");
     }
 
     #[test]
