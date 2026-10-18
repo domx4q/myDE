@@ -3245,6 +3245,25 @@ fn replace_preview_shows_the_line_before_and_after() {
     assert!(t.contains("Ctrl+Alt+Enter alle ersetzen"), "{t}");
 }
 
+#[test]
+fn find_in_path_finds_and_replaces_in_a_closed_latin1_file() {
+    let (d, mut a) = project("rip-latin1");
+    fs::write(d.join("src/alt.c"), b"int a;\n/* Gr\xf6\xdfe */\nint b;\n").unwrap();
+    ctrl_shift(&mut a, 'r');
+    typ(&mut a, "Größe");
+    wait_find(&mut a);
+    assert_eq!(find_hits(&a).len(), 1, "{:?}", find_hits(&a));
+    let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    let t = myde_tui::buffer_lines(term.backend().buffer()).join("\n");
+    assert!(t.contains("int a;") && t.contains("int b;"), "preview of the file: {t}");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    typ(&mut a, "Maß");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(a.save_all());
+    assert_eq!(fs::read(d.join("src/alt.c")).unwrap(), b"int a;\n/* Ma\xdf */\nint b;\n", "still ISO-8859-1");
+}
+
 // ---- M3b: review fixes ----
 
 #[test]
