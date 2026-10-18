@@ -61,9 +61,13 @@ pub fn candidates(ev: &KeyEvent) -> Vec<KeyStroke> {
     vec![KeyStroke::new(mods, key)]
 }
 
-/// Text produced by a key press; AltGr (reported as Ctrl+Alt) symbols count as text.
+/// Text produced by a key press; AltGr (reported as Ctrl+Alt) symbols count as text. Control
+/// chars never do (a malformed key sequence like `ESC [ 0 u` must not put a NUL into the text).
 pub fn typed_char(ev: &KeyEvent) -> Option<char> {
     let KeyCode::Char(c) = ev.code else { return None };
+    if c.is_control() {
+        return None;
+    }
     let ctrl = ev.modifiers.contains(KeyModifiers::CONTROL);
     let alt = ev.modifiers.contains(KeyModifiers::ALT);
     if (!ctrl && !alt) || (ctrl && alt && !c.is_ascii_alphanumeric()) { Some(c) } else { None }
@@ -120,5 +124,9 @@ mod tests {
         assert_eq!(typed_char(&ev(KeyCode::Char('a'), M::CONTROL)), None);
         assert_eq!(typed_char(&ev(KeyCode::Char('@'), M::CONTROL | M::ALT)), Some('@'));
         assert_eq!(typed_char(&ev(KeyCode::Enter, M::NONE)), None);
+        for c in ['\0', '\u{1b}', '\u{7f}', '\u{9b}', '\t'] {
+            assert_eq!(typed_char(&ev(KeyCode::Char(c), M::NONE)), None, "{c:?}");
+            assert_eq!(field_key(&ev(KeyCode::Char(c), M::NONE)), None);
+        }
     }
 }
