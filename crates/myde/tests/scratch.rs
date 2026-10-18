@@ -134,6 +134,10 @@ fn a_new_scratch_never_takes_a_name_in_use() {
 fn the_list_opens_and_deletes_scratches() {
     let (d, mut a) = app("list");
     new_scratch(&mut a, "C");
+    // File times are coarse (both could get the same): the first one is clearly older.
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(10);
+    let first = fs::File::options().write(true).open(d.join("config/scratches/scratch_1.c")).unwrap();
+    first.set_modified(old).unwrap();
     new_scratch(&mut a, "Text");
     a.open(&d.join("projekt/main.c"));
     assert!(myde::actions::dispatch(&mut a, "ShowScratchFiles"));
