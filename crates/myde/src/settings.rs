@@ -475,15 +475,34 @@ impl App {
         true
     }
 
-    /// `config.toml` was saved in the editor: its settings apply (a broken file changes nothing).
+    /// `path` (just saved) is the `config.toml` myDE reads, also through a link or another
+    /// spelling of the folder.
+    pub(crate) fn is_config_file(&self, path: &std::path::Path) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        let config = self.config_file();
+        match (std::fs::metadata(path), std::fs::metadata(&config)) {
+            (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+            _ => myde_core::paths::clean(path) == myde_core::paths::clean(&config),
+        }
+    }
+
+    /// `config.toml` was saved in the editor: its settings apply (a broken or unreadable file
+    /// changes nothing).
     pub(crate) fn reload_config(&mut self) {
-        let text = std::fs::read_to_string(self.config_file()).unwrap_or_default();
+        let keep = "die bisherigen Einstellungen bleiben";
+        let text = match std::fs::read_to_string(self.config_file()) {
+            Ok(t) => t,
+            Err(e) => return self.set_error(format!("config.toml: {e} – {keep}")),
+        };
         match toml::from_str::<Config>(&text) {
             Ok(c) => {
                 self.apply_config(c);
-                self.set_status("Einstellungen übernommen");
+                match crate::config::unknown_features(&text) {
+                    Some(m) => self.set_error(m),
+                    None => self.set_status("Einstellungen übernommen"),
+                }
             }
-            Err(e) => self.set_error(format!("config.toml: {e} – die bisherigen Einstellungen bleiben")),
+            Err(e) => self.set_error(format!("config.toml: {e} – {keep}")),
         }
     }
 
@@ -497,9 +516,12 @@ impl App {
         self.settings = self.config.settings();
         let h = &self.config.history;
         self.history.set_limits(h.max_versions, h.max_mb.saturating_mul(1024 * 1024));
+        // Like the action: an insert session ends, Normal mode starts clean.
         #[cfg(feature = "vim")]
-        if old.editor.vim != self.config.editor.vim {
-            self.vim.on = self.config.editor.vim && crate::features::on(Feature::Vim, &self.config);
+        if old.editor.vim != self.config.editor.vim
+            && self.vim.on != (self.config.editor.vim && crate::features::on(Feature::Vim, &self.config))
+        {
+            self.vim_toggle();
         }
         #[cfg(feature = "lsp")]
         if old.editor.inlay_hints != self.config.editor.inlay_hints

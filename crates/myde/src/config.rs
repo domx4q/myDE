@@ -41,7 +41,7 @@ pub struct FeaturesConfig {
 }
 
 /// Keys in `[features]` that name no feature (a typo would otherwise keep a function on).
-fn unknown_features(text: &str) -> Option<String> {
+pub(crate) fn unknown_features(text: &str) -> Option<String> {
     let table: toml::Table = toml::from_str(text).ok()?;
     let features = table.get("features")?.as_table()?;
     let known =

@@ -564,7 +564,7 @@ impl App {
                 self.git_saved();
                 self.save_bookmarks();
                 self.save_places();
-                if myde_core::paths::clean(&path) == myde_core::paths::clean(&self.config_dir.join("config.toml")) {
+                if self.is_config_file(&path) {
                     self.reload_config();
                 }
                 true
