@@ -95,9 +95,7 @@ pub fn define_at(rope: &Rope) -> usize {
         let is_directive = continued || (!in_comment && t.starts_with('#'));
         kinds.push(is_directive.then(|| if continued { "" } else { directive(t) }));
         continued = is_directive && t.ends_with('\\');
-        if in_comment {
-            in_comment = !t.contains("*/");
-        } else if t.starts_with("/*") && !is_directive {
+        if in_comment || (t.starts_with("/*") && !is_directive) {
             in_comment = !t.contains("*/");
         } else if !(is_directive || t.is_empty() || t.starts_with("//")) {
             code[line] = true;
