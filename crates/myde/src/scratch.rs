@@ -60,16 +60,29 @@ impl App {
 
     /// Creates `scratch_<n>.<ext>` and opens it.
     pub(crate) fn new_scratch(&mut self, ext: &str) {
+        use std::io::Write;
         let dir = self.scratch_dir();
-        let path = (1..).map(|n| dir.join(format!("scratch_{n}.{ext}"))).find(|p| !p.exists()).expect("a free name");
         let (text, caret) = template(ext);
+        // A free name: nothing on disk (not even a dangling link) and no tab (whose file may be
+        // gone while its text is unsaved); created exclusively, so a race only moves on.
         let made = std::fs::create_dir_all(&dir).and_then(|()| {
-            std::fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
-            std::fs::write(&path, text)
+            for n in 1..=10_000 {
+                let path = dir.join(format!("scratch_{n}.{ext}"));
+                if std::fs::symlink_metadata(&path).is_ok() || self.docs.iter().any(|d| d.doc.path == path) {
+                    continue;
+                }
+                match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+                    Ok(mut f) => return f.write_all(text.as_bytes()).map(|()| path),
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                    Err(e) => return Err(e),
+                }
+            }
+            Err(std::io::Error::other("kein freier Name"))
         });
-        if let Err(e) = made {
-            return self.set_error(format!("Scratch-Datei: {e}"));
-        }
+        let path = match made {
+            Ok(p) => p,
+            Err(e) => return self.set_error(format!("Scratch-Datei: {e}")),
+        };
         self.open(&path);
         if let Some(dv) = self.docs.iter_mut().find(|d| d.doc.path == path) {
             dv.doc.set_sels(Selections::caret(caret));

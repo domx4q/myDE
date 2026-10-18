@@ -154,6 +154,38 @@ fn shift_f11_lists_bookmarks_and_deletes() {
 }
 
 #[test]
+fn bookmarks_of_vanished_files_are_dropped_at_the_start() {
+    let d = tmp("vanished");
+    fs::write(d.join("main.c"), TEXT).unwrap();
+    fs::write(d.join("weg.c"), TEXT).unwrap();
+    let mut a = app(&d, &["main.c", "weg.c"]);
+    to_line(&mut a, 1);
+    assert!(dispatch(&mut a, "ToggleBookmark3"));
+    a.save_all();
+    drop(a);
+    fs::remove_file(d.join("weg.c")).unwrap();
+    let mut a = app(&d, &["main.c"]);
+    key(&mut a, KeyCode::F(11), M::SHIFT);
+    let lines = screen(&mut a, 70, 14);
+    assert!(!lines.iter().any(|l| l.contains("weg.c")), "{lines:#?}");
+    assert!(dispatch(&mut a, "GotoBookmark3"));
+    assert!(a.status().unwrap_or_default().contains("Kein Lesezeichen 3"), "{:?}", a.status());
+}
+
+#[test]
+fn the_list_shows_lines_of_closed_latin1_files() {
+    let d = tmp("latin1");
+    fs::write(d.join("a.c"), b"int a;\n/* Gr\xf6\xdfe */\nint b;\n").unwrap();
+    let mut a = app(&d, &["a.c"]);
+    to_line(&mut a, 1);
+    key(&mut a, KeyCode::F(11), M::NONE);
+    assert!(dispatch(&mut a, "CloseContent"));
+    key(&mut a, KeyCode::F(11), M::SHIFT);
+    let lines = screen(&mut a, 70, 14);
+    assert!(lines.iter().any(|l| l.contains("a.c:2") && l.contains("Größe")), "{lines:#?}");
+}
+
+#[test]
 fn bookmarks_follow_a_renamed_file() {
     let d = tmp("rename");
     fs::create_dir_all(d.join("p")).unwrap();

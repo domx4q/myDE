@@ -58,7 +58,11 @@ fn read_text(path: &Path) -> Option<String> {
         return None;
     }
     let data = std::fs::read(path).ok()?;
-    (!pathsearch::is_binary(&data)).then(|| String::from_utf8_lossy(&data).into_owned())
+    if pathsearch::is_binary(&data) {
+        return None;
+    }
+    // Not UTF-8: ISO-8859-1, as the editor opens it (so hits and their columns match the tab).
+    Some(crate::places::decode(data))
 }
 
 pub fn run(job: &SearchJob, cancel: &AtomicBool, progress: &Mutex<Progress>, wake: &Option<Waker>) {
@@ -347,7 +351,7 @@ impl App {
             .iter()
             .find(|d| d.doc.path == h.path)
             .map(|d| d.doc.rope().to_string())
-            .or_else(|| std::fs::read_to_string(&h.path).ok())
+            .or_else(|| crate::places::file_text(&h.path, MAX_BYTES))
             .or_else(|| {
                 let rel = self.note_rel(&h.path)?;
                 String::from_utf8(self.note_bytes(&rel)?).ok()
@@ -512,6 +516,15 @@ mod tests {
         assert!(p.done && !p.more);
         j.scope = Some(PathBuf::from("src"));
         assert_eq!(run_sync(&j).hits.len(), 1);
+    }
+
+    #[test]
+    fn latin1_files_are_searched_like_the_editor_reads_them() {
+        let d = tmp("latin1");
+        fs::write(d.join("a.c"), b"int x; /* Gr\xf6\xdfe */\n").unwrap();
+        let p = run_sync(&job(&d, "Größe"));
+        let v: Vec<(usize, usize, &str)> = p.hits.iter().map(|h| (h.line, h.col, h.text.as_str())).collect();
+        assert_eq!(v, vec![(0, 10, "int x; /* Größe */")]);
     }
 
     #[test]

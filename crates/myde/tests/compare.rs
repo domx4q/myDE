@@ -86,6 +86,8 @@ fn compare_the_tab_with_a_chosen_file_and_jump_to_the_change() {
     assert!(title.contains("a.c") && title.contains("b.c"), "{title}");
     assert_eq!(lines, [" eins", "-zwei", "+ZWEI", " drei", " vier", "-x", "+fünf"]);
     // Enter opens the right file at the first change shown.
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 20)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
     key(&mut a, KeyCode::Enter, M::NONE);
     let dv = &a.docs[a.active];
     assert_eq!(dv.doc.path, d.join("b.c"));
@@ -127,4 +129,50 @@ fn tab_keys_keep_the_file_chooser_comparing() {
     typ(&mut a, "b.c");
     key(&mut a, KeyCode::Enter, M::NONE);
     assert!(shown(&a).0.contains("b.c"));
+}
+
+#[test]
+fn closed_latin1_and_crlf_files_compare_like_the_editor_reads_them() {
+    let (d, mut a) = app("latin1");
+    // b.c on disk: ISO-8859-1 and CRLF, otherwise like the tab's a.c plus one line.
+    fs::write(d.join("b.c"), b"eins\r\nzwei\r\ndrei\r\nvier\r\nf\xfcnf\r\n").unwrap();
+    assert!(myde::actions::dispatch(&mut a, "CompareTwoFiles"));
+    typ(&mut a, "b.c");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(shown(&a).1, [" eins", " zwei", " drei", " vier", "+fünf"]);
+}
+
+#[test]
+fn enter_opens_the_change_only_when_it_is_on_screen() {
+    let (d, mut a) = app("visible");
+    let text: String = (0..60).map(|i| format!("zeile {i}\n")).collect();
+    fs::write(d.join("a.c"), &text).unwrap();
+    fs::write(d.join("b.c"), text.replace("zeile 50\n", "ZEILE 50\n")).unwrap();
+    a.reload(a.active);
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 20)).unwrap();
+    assert!(myde::actions::dispatch(&mut a, "CompareTwoFiles"));
+    typ(&mut a, "b.c");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    term.draw(|f| a.render(f)).unwrap();
+    // From the top the change (line 51) is far below the 17 rows shown: Enter opens the top line.
+    key(&mut a, KeyCode::Home, M::NONE);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    let dv = &a.docs[a.active];
+    assert_eq!(dv.doc.path, d.join("b.c"));
+    assert_eq!(dv.doc.rope().char_to_line(dv.doc.sels().primary().head), 0);
+    // Side by side the same; as opened (three lines above the change) Enter takes the change.
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(130, 20)).unwrap();
+    for (home, line) in [(true, 0), (false, 50)] {
+        a.open(&d.join("a.c"));
+        assert!(myde::actions::dispatch(&mut a, "CompareTwoFiles"));
+        typ(&mut a, "b.c");
+        key(&mut a, KeyCode::Enter, M::NONE);
+        term.draw(|f| a.render(f)).unwrap();
+        if home {
+            key(&mut a, KeyCode::Home, M::NONE);
+        }
+        key(&mut a, KeyCode::Enter, M::NONE);
+        let dv = &a.docs[a.active];
+        assert_eq!(dv.doc.rope().char_to_line(dv.doc.sels().primary().head), line, "home: {home}");
+    }
 }

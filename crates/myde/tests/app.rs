@@ -3421,6 +3421,25 @@ fn replace_preview_shows_the_line_before_and_after() {
     assert!(t.contains("Ctrl+Alt+Enter alle ersetzen"), "{t}");
 }
 
+#[test]
+fn find_in_path_finds_and_replaces_in_a_closed_latin1_file() {
+    let (d, mut a) = project("rip-latin1");
+    fs::write(d.join("src/alt.c"), b"int a;\n/* Gr\xf6\xdfe */\nint b;\n").unwrap();
+    ctrl_shift(&mut a, 'r');
+    typ(&mut a, "Größe");
+    wait_find(&mut a);
+    assert_eq!(find_hits(&a).len(), 1, "{:?}", find_hits(&a));
+    let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    let t = myde_tui::buffer_lines(term.backend().buffer()).join("\n");
+    assert!(t.contains("int a;") && t.contains("int b;"), "preview of the file: {t}");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    typ(&mut a, "Maß");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(a.save_all());
+    assert_eq!(fs::read(d.join("src/alt.c")).unwrap(), b"int a;\n/* Ma\xdf */\nint b;\n", "still ISO-8859-1");
+}
+
 // ---- M3b: review fixes ----
 
 #[test]
@@ -3659,6 +3678,30 @@ fn shift_f10_builds_with_included_sources_and_runs_with_input() {
     assert!(run_text(&mut a).contains("doppelt 42"));
     assert!(d.join("build/main").is_file());
     assert!(!a.docs[0].doc.is_dirty(), "input went to the program");
+}
+
+#[test]
+fn the_automatic_build_follows_includes_of_closed_latin1_files() {
+    if !has("gcc") {
+        return;
+    }
+    let (d, mut a) = c_project(
+        "run-latin1",
+        &[
+            ("main.c", "#include \"liste.h\"\nint main(void) { return doppelt(0) + halb(0); }\n"),
+            ("liste.c", "#include \"liste.h\"\nint doppelt(int x) { return 2 * x; }\n"),
+            ("werkzeug.h", "int halb(int x);\n"),
+            ("werkzeug.c", "int halb(int x) { return x / 2; }\n"),
+        ],
+        FAST,
+    );
+    // ISO-8859-1 (umlaut in a comment): not UTF-8.
+    fs::write(d.join("liste.h"), b"/* f\xfcr main.c */\n#include \"werkzeug.h\"\nint doppelt(int x);\n").unwrap();
+    shift_f10(&mut a);
+    wait_for(&mut a, "end", |a| ["Prozess beendet", "fehlgeschlagen"].iter().any(|t| run_text(a).contains(t)));
+    let text = run_text(&mut a);
+    assert!(text.contains("$ gcc -Wall main.c liste.c werkzeug.c -o build/main -lm"), "{text}");
+    assert!(text.contains("Prozess beendet mit Code 0"), "{text}");
 }
 
 #[test]
@@ -3998,6 +4041,18 @@ fn compile_flags_are_offered_and_written() {
     key(&mut a, KeyCode::Enter, M::NONE);
     assert_eq!(fs::read_to_string(d.join("compile_flags.txt")).unwrap(), "-Wall\n-Wextra\n-I.\n");
     wait_for(&mut a, "run", |a| run_text(a).contains("Prozess beendet mit Code 0"));
+}
+
+#[test]
+fn compile_flags_are_never_written_through_a_link() {
+    // A project may bring compile_flags.txt as a dangling link to a file elsewhere.
+    let (d, mut a) = flags_project("run-flags-link");
+    std::os::unix::fs::symlink(d.join("anderswo.txt"), d.join("compile_flags.txt")).unwrap();
+    shift_f10(&mut a);
+    assert!(matches!(a.overlay, Overlay::Confirm(_)));
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(!d.join("anderswo.txt").exists(), "written through the link");
+    assert!(fs::symlink_metadata(d.join("compile_flags.txt")).unwrap().file_type().is_symlink());
 }
 
 #[test]
