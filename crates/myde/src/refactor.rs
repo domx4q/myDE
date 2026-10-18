@@ -82,7 +82,7 @@ impl App {
         for (i, edits) in targets {
             let enc = self.lsp.enc_of(&self.docs[i].doc.path);
             let Some(changes) = edits_to_changes_in(self.docs[i].doc.rope(), edits, enc) else {
-                return Err(format!("Änderungen an {} überschneiden sich – nichts geändert", self.docs[i].title()));
+                return Err(format!("Änderungen an {} passen nicht zum Text – nichts geändert", self.docs[i].title()));
             };
             planned.push((i, changes));
         }

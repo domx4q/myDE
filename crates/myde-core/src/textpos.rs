@@ -149,18 +149,27 @@ pub fn strip_snippet(s: &str) -> (String, usize) {
 }
 
 /// LSP text edits (all relative to the same document state) → sorted changes. A replacement sent
-/// twice counts once; edits that overlap otherwise give `None` (half of them would break the code).
+/// twice counts once; edits that overlap otherwise, run backwards or start lines past the end
+/// give `None` (they were made for another text, and half of them would break the code).
 pub fn edits_to_changes(rope: &Rope, edits: &[(LspRange, String)]) -> Option<Vec<Change>> {
     edits_to_changes_in(rope, edits, Enc::Utf32)
 }
 
 /// Like `edits_to_changes`, positions counted in `enc`.
 pub fn edits_to_changes_in(rope: &Rope, edits: &[(LspRange, String)], enc: Enc) -> Option<Vec<Change>> {
+    // One line past the end is the end for servers that count a last line break as a line.
+    let last = last_line(rope);
+    if edits.iter().any(|(r, _)| r.0 > r.1 || r.0.0 as usize > last + 1) {
+        return None;
+    }
+    // Past the last line is the end (a whole-text replacement ends at line `line count`), not
+    // the start of the last line.
+    let at = |p: LspPos| if p.0 as usize > last { rope.len_chars() } else { from_lsp_in(rope, p, enc) };
     let mut v: Vec<Change> = edits
         .iter()
         .map(|(r, t)| {
-            let from = from_lsp_in(rope, r.0, enc);
-            Change { from, to: from_lsp_in(rope, r.1, enc).max(from), text: t.clone() }
+            let from = at(r.0);
+            Change { from, to: at(r.1).max(from), text: t.clone() }
         })
         .collect();
     v.sort_by_key(|c| (c.from, c.to));
@@ -219,5 +228,20 @@ mod enc_tests {
         let rope = Rope::from_str("😀ab");
         let ch = edits_to_changes_in(&rope, &[(((0, 2), (0, 3)), "X".into())], Enc::Utf16).unwrap();
         assert_eq!((ch[0].from, ch[0].to), (1, 2));
+    }
+
+    #[test]
+    fn backward_ranges_and_lines_far_past_the_end_are_refused() {
+        let rope = Rope::from_str("ab\ncd");
+        let one = |r: LspRange| edits_to_changes(&rope, &[(r, "X".into())]);
+        assert_eq!(one(((0, 2), (0, 1))), None, "backwards");
+        assert_eq!(one(((1, 0), (0, 1))), None, "backwards over lines");
+        assert_eq!(one(((7, 0), (7, 0))), None, "made for a longer text");
+        let end = one(((2, 0), (2, 0))).unwrap();
+        assert_eq!((end[0].from, end[0].to), (5, 5), "the line after the last one is the end");
+        assert_eq!(one(((1, 0), (9, 0))).unwrap()[0].to, 5, "an end past the text is the end");
+        // A whole-text replacement up to (line count, 0) keeps no last line without line break.
+        let all = edits_to_changes(&rope, &[(((0, 0), (2, 0)), "x\n".into())]).unwrap();
+        assert_eq!((all[0].from, all[0].to), (0, 5));
     }
 }
