@@ -111,6 +111,9 @@ pub struct App {
     pub(crate) quit_armed: bool,
     /// File whose tab closes on the next close request although saving failed (its journal keeps the text).
     pub(crate) close_armed: Option<PathBuf>,
+    /// File whose conflict is resolved on the next R/K although Local History could not keep
+    /// the version that gets replaced.
+    pub(crate) unbacked_armed: Option<(PathBuf, char)>,
     pub(crate) last_sync: Instant,
     pub(crate) last_stamp_check: Instant,
     pub(crate) layout: Layout,
@@ -309,6 +312,7 @@ impl App {
             quit: false,
             quit_armed: false,
             close_armed: None,
+            unbacked_armed: None,
             last_sync: now,
             last_stamp_check: now,
             layout: Layout::default(),
@@ -601,6 +605,7 @@ impl App {
             self.side.hidden = false;
         }
         let mut errors = Vec::new();
+        let mut changed = false;
         let mut renamed = Vec::new();
         let mut edited = Vec::new();
         let active = self.active;
@@ -630,6 +635,7 @@ impl App {
             if log.is_empty() {
                 continue;
             }
+            changed = true;
             self.vim.map_marks(&dv.doc.path, &log);
             edited.push((i, dv.doc.path.clone(), log.clone(), i == active));
             let min_from = log.iter().flatten().map(|c| c.from).min().unwrap_or(0);
@@ -668,6 +674,10 @@ impl App {
                 }
                 errors.push(e.to_string());
             }
+        }
+        // Any buffer change (edit, undo, revert, restore) needs a fresh quit confirmation.
+        if changed {
+            self.quit_armed = false;
         }
         if let Some(e) = errors.pop() {
             self.set_error(format!("Journal: {e}"));
@@ -760,9 +770,13 @@ impl App {
             self.set_error(msg);
             return;
         }
-        if dv.doc.is_dirty() {
-            let _ = self.history.snapshot(&dv.doc.path, &dv.doc.contents(), now_ms());
+        if dv.doc.is_dirty()
+            && let Err(e) = self.history.snapshot(&dv.doc.path, &dv.doc.contents(), now_ms())
+            && !self.confirm_unbacked(i, &e, 'R')
+        {
+            return;
         }
+        let Some(dv) = self.docs.get_mut(i) else { return };
         dv.conflict = false;
         dv.end_sessions();
         let result = match fileio::load(&dv.doc.path) {
@@ -796,13 +810,33 @@ impl App {
     pub fn keep_mine(&mut self, i: usize) {
         if let Some(dv) = self.docs.get_mut(i) {
             // The external version goes to Local History before it is overwritten.
-            if let Ok(l) = fileio::load(&dv.doc.path) {
-                let _ = self.history.snapshot(&dv.doc.path, &l.line_ending.apply(&l.text), now_ms());
+            if let Ok(l) = fileio::load(&dv.doc.path)
+                && l.stamp.is_some()
+                && let Err(e) = self.history.snapshot(&dv.doc.path, &l.line_ending.apply(&l.text), now_ms())
+                && !self.confirm_unbacked(i, &e, 'K')
+            {
+                return;
             }
+            let Some(dv) = self.docs.get_mut(i) else { return };
             dv.conflict = false;
             dv.doc.stamp = fileio::stamp(&dv.doc.path).ok();
         }
         self.save_doc(i);
+    }
+
+    /// Local History could not keep the version a conflict resolution replaces: the first try
+    /// only warns (the conflict stays open), the same choice again goes ahead.
+    fn confirm_unbacked(&mut self, i: usize, e: &std::io::Error, choice: char) -> bool {
+        let armed = (self.docs[i].doc.path.clone(), choice);
+        if self.unbacked_armed.as_ref() == Some(&armed) {
+            self.unbacked_armed = None;
+            return true;
+        }
+        self.unbacked_armed = Some(armed);
+        self.set_error(format!(
+            "Abgebrochen – Local History kann die ersetzte Version nicht sichern ({e}); Ctrl+S, dann nochmals {choice}: trotzdem"
+        ));
+        false
     }
 
     // ---- quitting ----
@@ -896,6 +930,15 @@ impl App {
         };
         // A note opens locked; restored edits need it unlocked like F4 does.
         if self.docs[i].note == Some(crate::notes::NoteLock::Locked) && !self.unlock_note(i) {
+            return;
+        }
+        // The disk version may be newer than the journal's base: keep it in Local History.
+        let doc = &self.docs[i].doc;
+        if doc.read_only.is_none()
+            && doc.stamp.is_some()
+            && let Err(e) = self.history.snapshot(&doc.path, &doc.contents(), now_ms())
+        {
+            self.set_error(format!("Wiederherstellen abgebrochen, Local History: {e} – Journal bleibt erhalten"));
             return;
         }
         self.docs[i].end_sessions();
