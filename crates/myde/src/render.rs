@@ -389,7 +389,11 @@ impl App {
                     total: fs.matches.len(),
                     error: fs.error.as_deref(),
                 };
-                cursor = Some(overlays::render_find_bar(buf, find_area, &fb, &self.theme));
+                let at = overlays::render_find_bar(buf, find_area, &fb, &self.theme);
+                // A focused tool window keeps the keys; the bar stays open.
+                if editor_focused {
+                    cursor = Some(at);
+                }
             }
 
             if let Some(p) = &self.problems
@@ -497,7 +501,9 @@ impl App {
                 let style = ratatui::style::Style::default().bg(self.theme.status_bg).fg(self.theme.status_fg);
                 buf.set_stringn(status.x, status.y, " ".repeat(status.width as usize), status.width as usize, style);
                 buf.set_stringn(status.x + 1, status.y, &shown, room, style);
-                cursor = Some((status.x + 1 + x as u16, status.y));
+                if editor_focused {
+                    cursor = Some((status.x + 1 + x as u16, status.y));
+                }
             }
 
             match &self.overlay {

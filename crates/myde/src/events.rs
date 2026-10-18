@@ -62,25 +62,26 @@ impl App {
             Event::Paste(text) if text.contains('\r') => {
                 self.handle_event(Event::Paste(text.replace("\r\n", "\n").replace('\r', "\n")))
             }
-            Event::Paste(text) if self.vim_cmdline().is_some() => {
+            Event::Paste(text) if self.vim_cmdline().is_some() && !self.tool_focused() => {
                 self.vim_paste(&text);
             }
+            // Like keys: a focused tool window takes it, also below the find bar.
             Event::Paste(text) => match self.overlay {
                 #[cfg(feature = "terminal")]
-                Overlay::None if self.terminal_focused() => {
+                Overlay::None | Overlay::Find(_) if self.terminal_focused() => {
                     if let Some(c) = &mut self.term.console {
                         c.paste(&text)
                     }
                 }
                 #[cfg(feature = "run")]
-                Overlay::None if self.run_focused() => {
+                Overlay::None | Overlay::Find(_) if self.run_focused() => {
                     if self.run.phase == crate::run::Phase::Running {
                         self.run.console.paste(&text)
                     }
                 }
                 #[cfg(feature = "debugger")]
-                Overlay::None if self.debug_focused() => self.debug_paste(&text),
-                Overlay::None if self.problems_focused() || self.tree_focused() || self.notes_focused() => {}
+                Overlay::None | Overlay::Find(_) if self.debug_focused() => self.debug_paste(&text),
+                Overlay::None | Overlay::Find(_) if self.tool_focused() => {}
                 Overlay::None if self.completion.is_some() || self.signature.is_some() => {
                     self.completion = None;
                     self.signature = None;
@@ -196,6 +197,8 @@ impl App {
     fn overlay_key(&mut self, k: &KeyEvent) -> bool {
         match self.overlay {
             Overlay::None => false,
+            // The find bar is no dialog: a focused tool window keeps the keys while it is open.
+            Overlay::Find(_) if self.tool_focused() => false,
             Overlay::Find(_) => self.find_key(k),
             Overlay::GotoLine(_) => self.goto_key(k),
             #[cfg(feature = "debugger")]

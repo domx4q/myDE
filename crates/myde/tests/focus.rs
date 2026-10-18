@@ -1,6 +1,7 @@
 //! Focus: keys and the terminal cursor go to the same place; Esc returns to the caret (Spec 7.7/7.8).
 
 use myde::app::{App, Options};
+use myde::overlay::Overlay;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers as M};
@@ -53,6 +54,13 @@ fn cursor(a: &mut App) -> Position {
     t.get_cursor_position().unwrap()
 }
 
+fn find_query(a: &App) -> String {
+    match &a.overlay {
+        Overlay::Find(fs) => fs.query.text.clone(),
+        _ => panic!("no find bar"),
+    }
+}
+
 /// Caret on line 2 after `value`; returns the cursor there.
 fn caret_in_line_2(a: &mut App) -> Position {
     key(a, KeyCode::Down, M::NONE);
@@ -76,4 +84,30 @@ fn a_focused_debug_window_hides_the_editor_caret() {
     assert_eq!(cursor(&mut a), caret, "Esc: back at the caret");
     typed(&mut a, "q");
     assert!(text(&a).contains("1;q"), "{}", text(&a));
+}
+
+#[test]
+fn a_focused_tool_window_takes_the_keys_from_the_find_bar() {
+    let mut a = app("findtree");
+    caret_in_line_2(&mut a);
+    key(&mut a, KeyCode::Char('f'), M::CONTROL);
+    typed(&mut a, "va");
+    let field = cursor(&mut a);
+    key(&mut a, KeyCode::Char('1'), M::ALT);
+    assert!(a.tree_focused());
+    assert_eq!(cursor(&mut a), HIDDEN, "the tree has the keys, not the find field");
+    typed(&mut a, "m");
+    a.handle_event(Event::Paste("zz".into()));
+    a.after_event();
+    assert_eq!(find_query(&a), "va", "typing and pasting do not reach the find field");
+    assert!(!text(&a).contains('z'), "nor the editor");
+    // Esc leaves the tree: the find bar has the keys again.
+    key(&mut a, KeyCode::Esc, M::NONE);
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(!a.tree_focused());
+    // In the find row; the open tree moved it right.
+    let back = cursor(&mut a);
+    assert!(back != HIDDEN && back.y == field.y && back.x > field.x, "{back:?}");
+    typed(&mut a, "l");
+    assert_eq!(find_query(&a), "val");
 }
