@@ -161,6 +161,7 @@ fn ctrl_period_folds_the_selection() {
     assert_eq!(rows(&mut a).len(), 6, "Ctrl+. on such a fold opens it");
 }
 
+#[cfg(feature = "debugger")]
 #[test]
 fn gutter_click_after_a_fold_sets_the_right_breakpoint() {
     let d = tmp("gutter");
@@ -172,6 +173,7 @@ fn gutter_click_after_a_fold_sets_the_right_breakpoint() {
     assert_eq!(a.docs[a.active].doc.mark_lines(), vec![5]);
 }
 
+#[cfg(feature = "vim")]
 #[test]
 fn vim_z_commands() {
     let d = tmp("vim");
@@ -196,6 +198,7 @@ fn vim_z_commands() {
     assert_eq!(rows(&mut a).len(), 9);
 }
 
+#[cfg(feature = "vim")]
 #[test]
 fn vim_j_and_k_step_over_a_fold() {
     let d = tmp("vim-jk");

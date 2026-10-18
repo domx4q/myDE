@@ -234,6 +234,7 @@ fn ctrl_shift_v_pastes_from_the_history() {
     assert_eq!(shown.iter().filter(|l| l.contains("1 Zeile")).count(), 2, "{shown:#?}");
 }
 
+#[cfg(feature = "templates")]
 #[test]
 fn alt_slash_leaves_a_live_template_intact() {
     let d = tmp("hippie-tpl");
@@ -249,6 +250,7 @@ fn alt_slash_leaves_a_live_template_intact() {
     assert!(text(&a).starts_with("for (int kx = 0; kx < n; kx++)"), "the template still works: {}", text(&a));
 }
 
+#[cfg(feature = "vim")]
 #[test]
 fn vim_deletes_stay_out_of_the_clipboard_history() {
     let d = tmp("vim-history");
