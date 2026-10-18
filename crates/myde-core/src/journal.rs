@@ -4,8 +4,10 @@ use crate::crc32::crc32;
 use crate::paths::{create_private_dir, hash_path};
 use crate::transaction::{Change, Transaction};
 use ropey::Rope;
+use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
@@ -49,9 +51,13 @@ fn put_u32(buf: &mut Vec<u8>, v: u32) {
     buf.extend_from_slice(&v.to_le_bytes());
 }
 
+fn put_bytes(buf: &mut Vec<u8>, b: &[u8]) {
+    put_u32(buf, b.len() as u32);
+    buf.extend_from_slice(b);
+}
+
 fn put_str(buf: &mut Vec<u8>, s: &str) {
-    put_u32(buf, s.len() as u32);
-    buf.extend_from_slice(s.as_bytes());
+    put_bytes(buf, s.as_bytes());
 }
 
 impl Journal {
@@ -64,7 +70,8 @@ impl Journal {
         file.try_lock().map_err(|e| io::Error::other(e.to_string()))?;
         let mut j = Self { file, path, unsynced: false };
         let mut p = vec![KIND_BASE];
-        put_str(&mut p, &doc_path.to_string_lossy());
+        // Raw bytes: a lossy path would restore into a different file.
+        put_bytes(&mut p, doc_path.as_os_str().as_bytes());
         put_str(&mut p, base);
         match j.write_record(&p).and_then(|_| j.sync()) {
             Ok(()) => Ok(j),
@@ -131,11 +138,14 @@ impl Reader<'_> {
         self.pos += 4;
         Some(u32::from_le_bytes(b.try_into().ok()?))
     }
-    fn str(&mut self) -> Option<String> {
+    fn bytes(&mut self) -> Option<&[u8]> {
         let n = self.u32()? as usize;
         let b = self.buf.get(self.pos..self.pos + n)?;
         self.pos += n;
-        String::from_utf8(b.to_vec()).ok()
+        Some(b)
+    }
+    fn str(&mut self) -> Option<String> {
+        String::from_utf8(self.bytes()?.to_vec()).ok()
     }
     fn changes(&mut self) -> Option<Vec<Change>> {
         let n = self.u32()?;
@@ -172,8 +182,9 @@ pub fn read(path: &Path) -> io::Result<Option<Recovered>> {
         let mut r = Reader { buf: payload, pos: 0 };
         match r.u8() {
             Some(KIND_BASE) => {
-                let (Some(p), Some(base)) = (r.str(), r.str()) else { break };
-                doc_path = Some(PathBuf::from(p));
+                let Some(p) = r.bytes().map(|b| PathBuf::from(OsStr::from_bytes(b))) else { break };
+                let Some(base) = r.str() else { break };
+                doc_path = Some(p);
                 rope = Rope::from_str(&base);
             }
             Some(KIND_EDIT) if doc_path.is_some() => {
@@ -232,6 +243,16 @@ mod tests {
         let r = read(j.path()).unwrap().unwrap();
         assert_eq!(r.doc_path, PathBuf::from("/p/a.c"));
         assert_eq!(r.text, "Hello Welt");
+    }
+
+    #[test]
+    fn non_utf8_path_is_recovered_exactly() {
+        use std::os::unix::ffi::OsStrExt;
+        let d = dir("bytes");
+        let p = Path::new(std::ffi::OsStr::from_bytes(b"/p/caf\xe9.c"));
+        let mut j = Journal::create(&d, p, "x").unwrap();
+        j.append(&[ch(1, 1, "y")]).unwrap();
+        assert_eq!(read(j.path()).unwrap().unwrap().doc_path, p);
     }
 
     #[test]

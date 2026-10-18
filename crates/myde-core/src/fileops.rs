@@ -60,6 +60,14 @@ fn check_target(from: &Path, to: &Path) -> io::Result<()> {
     }
     if let Some(p) = to.parent() {
         std::fs::create_dir_all(p)?;
+        // Also through symlinks: a folder copied into itself would copy its own output forever.
+        // The last component of `from` stays unresolved, a link is moved or copied as a link.
+        let real_from = from.parent().and_then(|d| std::fs::canonicalize(d).ok()).zip(from.file_name());
+        if let (Some((d, name)), Ok(real_to)) = (real_from, std::fs::canonicalize(p))
+            && real_to.starts_with(d.join(name))
+        {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Ziel liegt im Ordner selbst"));
+        }
     }
     Ok(())
 }
@@ -74,7 +82,8 @@ fn copy_rec(from: &Path, to: &Path) -> io::Result<()> {
             let e = e?;
             copy_rec(&e.path(), &to.join(e.file_name()))?;
         }
-        Ok(())
+        // After the content (a read-only folder could not be filled): a private folder stays private.
+        std::fs::set_permissions(to, from.symlink_metadata()?.permissions())
     } else if ft.is_file() {
         std::fs::copy(from, to).map(|_| ())
     } else {
@@ -315,6 +324,33 @@ mod tests {
         t.put(&d.join("b.c"), 2, std::slice::from_ref(&a.stored)).unwrap();
         assert!(a.stored.exists(), "still on the undo stack");
         t.restore(&a).unwrap();
+    }
+
+    #[test]
+    fn copy_into_itself_through_a_symlink_is_refused() {
+        // Without the check the copy recursed into its own output until the path got too long.
+        let d = tmp("selfcopy");
+        fs::create_dir_all(d.join("src")).unwrap();
+        fs::write(d.join("src/a.c"), "A").unwrap();
+        std::os::unix::fs::symlink("src", d.join("alias")).unwrap();
+        assert!(copy(&d.join("src"), &d.join("alias/inner")).is_err());
+        assert!(!d.join("src/inner").exists());
+        assert!(move_to(&d.join("src"), &d.join("alias/inner")).is_err());
+        assert_eq!(fs::read_to_string(d.join("src/a.c")).unwrap(), "A");
+        // A link itself may go into the folder it points to: it is copied as a link.
+        copy(&d.join("alias"), &d.join("src/alias")).unwrap();
+        assert!(fs::symlink_metadata(d.join("src/alias")).unwrap().file_type().is_symlink());
+    }
+
+    #[test]
+    fn copied_folders_keep_their_permissions() {
+        // Also what a move across file systems (e.g. into the trash) does.
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmp("dirperm");
+        fs::create_dir_all(d.join("private/sub")).unwrap();
+        fs::set_permissions(d.join("private"), fs::Permissions::from_mode(0o700)).unwrap();
+        copy(&d.join("private"), &d.join("copy")).unwrap();
+        assert_eq!(fs::metadata(d.join("copy")).unwrap().permissions().mode() & 0o777, 0o700);
     }
 
     #[test]

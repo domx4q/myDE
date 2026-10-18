@@ -400,7 +400,7 @@ mod tests {
         assert_eq!(to_lsp(&r, 4), (1, 1));
         assert_eq!(from_lsp(&r, (1, 1)), 4);
         assert_eq!(from_lsp(&r, (0, 99)), 2);
-        assert_eq!(from_lsp(&r, (9, 0)), 3);
+        assert_eq!(from_lsp(&r, (9, 0)), r.len_chars(), "past the last line: the document end");
     }
 
     #[test]
