@@ -154,6 +154,19 @@ fn shift_f11_lists_bookmarks_and_deletes() {
 }
 
 #[test]
+fn the_list_shows_lines_of_closed_latin1_files() {
+    let d = tmp("latin1");
+    fs::write(d.join("a.c"), b"int a;\n/* Gr\xf6\xdfe */\nint b;\n").unwrap();
+    let mut a = app(&d, &["a.c"]);
+    to_line(&mut a, 1);
+    key(&mut a, KeyCode::F(11), M::NONE);
+    assert!(dispatch(&mut a, "CloseContent"));
+    key(&mut a, KeyCode::F(11), M::SHIFT);
+    let lines = screen(&mut a, 70, 14);
+    assert!(lines.iter().any(|l| l.contains("a.c:2") && l.contains("Größe")), "{lines:#?}");
+}
+
+#[test]
 fn bookmarks_follow_a_renamed_file() {
     let d = tmp("rename");
     fs::create_dir_all(d.join("p")).unwrap();
