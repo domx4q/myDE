@@ -374,6 +374,35 @@ impl ViewState {
         }
     }
 
+    /// New text width. Without wrap a wider view scrolls no further right than the caret at `pos`
+    /// needs: a window made wider shows the line starts again, not empty columns.
+    pub fn set_width(&mut self, width: usize, rope: &Rope, pos: usize, tab: usize) {
+        if width > self.width && !self.wrap {
+            let col = self.display_col(rope, pos.min(rope.len_chars()), tab);
+            self.left = self.left.min((col + 1 + H_MARGIN).saturating_sub(width));
+        }
+        self.width = width;
+    }
+
+    /// The caret at `pos` is on screen (its row drawn and, without wrap, its column).
+    pub fn shows(&self, rope: &Rope, pos: usize, tab: usize) -> bool {
+        let v = self.fresh(tab);
+        let pos = pos.min(rope.len_chars());
+        let caret = v.row_of(rope, pos);
+        let mut r = Some(v.top_row(rope));
+        for _ in 0..self.height {
+            match r {
+                Some(row) if row == caret => {
+                    let col = self.display_col(rope, pos, tab);
+                    return self.wrap || (col >= self.left && col < self.left + self.width.max(1));
+                }
+                Some(row) => r = v.next_row(rope, row),
+                None => return false,
+            }
+        }
+        false
+    }
+
     /// Moves the view by `delta` screen rows.
     pub fn scroll(&mut self, delta: isize, rope: &Rope) {
         self.memo = RowMemo::default();
