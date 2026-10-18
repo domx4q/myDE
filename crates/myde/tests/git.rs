@@ -413,6 +413,57 @@ fn a_repository_whose_settings_start_programs_gets_no_git() {
 }
 
 #[test]
+fn a_huge_head_version_is_not_read_into_memory() {
+    // 64 MB of zeros are 64 KB in the repository; the file itself is small again.
+    let d = tmp("huge");
+    let r = repo(&d, &[("a.c", SRC)]);
+    fs::write(r.join("big.c"), vec![0u8; 64 << 20]).unwrap();
+    git(&r, &["add", "big.c"]);
+    git(&r, &["commit", "-q", "-m", "big"]);
+    fs::write(r.join("big.c"), SRC).unwrap();
+    let mut a = App::new(Options {
+        files: vec![r.join("big.c"), r.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    // Both HEAD texts come in one go; the big one stays out.
+    let small = |a: &App| a.docs.iter().any(|dv| dv.doc.path.ends_with("a.c") && myde::git::base_of(dv).is_some());
+    wait(&mut a, "HEAD text of a.c", small);
+    let big = a.docs.iter().find(|dv| dv.doc.path.ends_with("big.c")).unwrap();
+    assert_eq!(myde::git::base_of(big), None);
+}
+
+#[test]
+fn opening_a_file_of_a_partial_clone_fetches_nothing() {
+    let d = tmp("partial");
+    let src = repo(&d, &[("a.c", SRC)]);
+    git(&src, &["config", "uploadpack.allowFilter", "true"]);
+    let url = format!("file://{}", src.display());
+    let clone = d.join("clone");
+    git(&d, &["clone", "-q", "--filter=blob:none", "--no-checkout", &url, clone.to_str().unwrap()]);
+    fs::write(clone.join("a.c"), "int changed;\n").unwrap();
+    let blob = git(&src, &["rev-parse", "HEAD:a.c"]);
+    let present = || {
+        Command::new("git")
+            .args(["cat-file", "-e", blob.trim()])
+            .current_dir(&clone)
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .status()
+            .unwrap()
+            .success()
+    };
+    assert!(!present(), "the clone lacks the blob");
+    let mut a = app(&clone.join("a.c"), &d);
+    wait(&mut a, "status", |a| !a.git.branch.is_empty());
+    for _ in 0..50 {
+        a.tick(Instant::now());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!present(), "myDE fetched from the remote the repository names");
+}
+
+#[test]
 fn file_names_are_not_patterns() {
     let d = tmp("literal");
     let r = repo(&d, &[("a.c", SRC), ("b.c", SRC)]);

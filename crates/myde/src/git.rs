@@ -53,6 +53,12 @@ impl Out {
 /// prompts), `GIT_TERMINAL_PROMPT=0`, stdin from `input` or closed. Killed with its children after `limit`.
 pub fn git(dir: &Path, args: &[&str], input: Option<Vec<u8>>, limit: Duration) -> Result<Out, String> {
     let mut cmd = Command::new("git");
+    // What runs on its own (open, save, poll) does not fetch: in a partial clone, reading a
+    // missing `HEAD` text would contact the remote the repository names. Annotate, commit and
+    // push may (blame needs the old versions).
+    if matches!(args.first(), Some(&("status" | "cat-file" | "rev-parse" | "config"))) {
+        cmd.env("GIT_NO_LAZY_FETCH", "1");
+    }
     cmd.args(args)
         .current_dir(dir)
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -208,9 +214,15 @@ impl Repo {
     }
 }
 
-/// The `HEAD` version of a repository path; `None` when it is not in `HEAD`.
+/// The `HEAD` version of a repository path; `None` when it is not in `HEAD` or larger than any
+/// file the editor opens (a few MB in the repository can be gigabytes unpacked).
 fn head_text(root: &Path, rel: &str) -> Option<String> {
-    let out = git(root, &["cat-file", "-p", &format!("HEAD:{rel}")], None, QUICK).ok()?;
+    let spec = format!("HEAD:{rel}");
+    let size = git(root, &["cat-file", "-s", &spec], None, QUICK).ok().filter(|o| o.ok)?;
+    if text(&size.stdout).trim().parse::<u64>().ok()? > myde_core::fileio::MAX_EDITABLE {
+        return None;
+    }
+    let out = git(root, &["cat-file", "-p", &spec], None, QUICK).ok()?;
     out.ok.then(|| text(&out.stdout))
 }
 
