@@ -25,7 +25,12 @@ impl App {
                         v.iter().any(|(p, ver)| self.docs.iter().any(|d| d.doc.path == *p && d.doc.version() != *ver))
                     };
                     // The versions belong to this edit, whichever arrives first: edit or command reply.
-                    if self.command_versions.take().as_ref().is_some_and(changed) {
+                    let Some(versions) = self.command_versions.take() else {
+                        // Unasked (no command of the user runs): no text the edit was made for.
+                        self.lsp.respond(id, json!({"applied": false, "failureReason": "no command pending"}));
+                        continue;
+                    };
+                    if changed(&versions) {
                         self.set_error("Datei wurde inzwischen geändert – Aktion verworfen");
                         self.lsp.respond(id, json!({"applied": false, "failureReason": "document changed"}));
                         continue;
