@@ -60,6 +60,14 @@ fn check_target(from: &Path, to: &Path) -> io::Result<()> {
     }
     if let Some(p) = to.parent() {
         std::fs::create_dir_all(p)?;
+        // Also through symlinks: a folder copied into itself would copy its own output forever.
+        // The last component of `from` stays unresolved, a link is moved or copied as a link.
+        let real_from = from.parent().and_then(|d| std::fs::canonicalize(d).ok()).zip(from.file_name());
+        if let (Some((d, name)), Ok(real_to)) = (real_from, std::fs::canonicalize(p))
+            && real_to.starts_with(d.join(name))
+        {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Ziel liegt im Ordner selbst"));
+        }
     }
     Ok(())
 }
@@ -315,6 +323,22 @@ mod tests {
         t.put(&d.join("b.c"), 2, std::slice::from_ref(&a.stored)).unwrap();
         assert!(a.stored.exists(), "still on the undo stack");
         t.restore(&a).unwrap();
+    }
+
+    #[test]
+    fn copy_into_itself_through_a_symlink_is_refused() {
+        // Without the check the copy recursed into its own output until the path got too long.
+        let d = tmp("selfcopy");
+        fs::create_dir_all(d.join("src")).unwrap();
+        fs::write(d.join("src/a.c"), "A").unwrap();
+        std::os::unix::fs::symlink("src", d.join("alias")).unwrap();
+        assert!(copy(&d.join("src"), &d.join("alias/inner")).is_err());
+        assert!(!d.join("src/inner").exists());
+        assert!(move_to(&d.join("src"), &d.join("alias/inner")).is_err());
+        assert_eq!(fs::read_to_string(d.join("src/a.c")).unwrap(), "A");
+        // A link itself may go into the folder it points to: it is copied as a link.
+        copy(&d.join("alias"), &d.join("src/alias")).unwrap();
+        assert!(fs::symlink_metadata(d.join("src/alias")).unwrap().file_type().is_symlink());
     }
 
     #[test]
