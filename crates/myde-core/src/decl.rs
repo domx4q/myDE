@@ -100,8 +100,7 @@ fn last_code(rope: &Rope, lang: Lang, states: &[LexState], pp: &[bool], pos: usi
             .iter()
             .filter(|s| s.tok != Tok::Comment)
             .flat_map(|s| s.start..s.end)
-            .filter(|&i| ls + i < pos && !chars[i].is_whitespace())
-            .last();
+            .rfind(|&i| ls + i < pos && !chars[i].is_whitespace());
         if let Some(i) = hit {
             return Some(ls + i);
         }
@@ -372,9 +371,10 @@ pub fn initializer(rope: &Rope, lang: Lang, pos: usize, end: usize) -> Result<(u
     let stop = if end > 0 && rope.char(end - 1) == ';' { end - 1 } else { end };
     // Comments at its ends stay out: `a + b // why` would swallow the rest of the line it goes to.
     let mut comments: Vec<(usize, usize)> = Vec::new();
-    for line in rope.char_to_line(eq)..=rope.char_to_line(stop) {
+    let first = rope.char_to_line(eq);
+    for (line, &state) in states.iter().enumerate().take(rope.char_to_line(stop) + 1).skip(first) {
         let ls = line_start(rope, line);
-        let (spans, _) = lex_line(lang, &line_string(rope, line), states[line]);
+        let (spans, _) = lex_line(lang, &line_string(rope, line), state);
         comments.extend(spans.iter().filter(|s| s.tok == Tok::Comment).map(|s| (ls + s.start, ls + s.end)));
     }
     let skip = |p: usize| rope.char(p).is_whitespace() || comments.iter().any(|c| c.0 <= p && p < c.1);

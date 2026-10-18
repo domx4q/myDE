@@ -197,9 +197,9 @@ impl Block {
     fn body(&self, rope: &Rope, states: &[LexState], unit: &str) -> Option<String> {
         let (a, z) = (rope.char_to_line(self.open) + 1, self.close_line);
         let mut out = String::new();
-        for l in a..z {
+        for (l, state) in states.iter().enumerate().take(z).skip(a) {
             let line = line_string(rope, l);
-            if matches!(states[l], LexState::Str(_)) {
+            if matches!(state, LexState::Str(_)) {
                 out.push_str(&line);
                 out.push('\n');
                 continue;
