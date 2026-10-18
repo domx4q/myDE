@@ -109,4 +109,46 @@ mod tests {
         assert_eq!(e(C::F(12), M::NONE), b"\x1b[24~");
         assert!(e(C::F(13), M::NONE).is_empty());
     }
+
+    #[test]
+    fn every_key_encodes_without_panic() {
+        let mods: Vec<M> = (0..64u8).map(M::from_bits_truncate).collect();
+        let mut codes: Vec<C> = vec![
+            C::Enter,
+            C::Tab,
+            C::BackTab,
+            C::Backspace,
+            C::Esc,
+            C::Up,
+            C::Down,
+            C::Left,
+            C::Right,
+            C::Home,
+            C::End,
+            C::Insert,
+            C::Delete,
+            C::PageUp,
+            C::PageDown,
+            C::Null,
+            C::CapsLock,
+            C::Menu,
+            C::KeypadBegin,
+        ];
+        codes.extend((0..=255u8).map(C::F));
+        codes.extend((0..0x3000u32).chain([0xD7FF, 0xE000, 0xFFFF, 0x10FFFF]).filter_map(char::from_u32).map(C::Char));
+        for code in codes {
+            for &m in &mods {
+                for app in [false, true] {
+                    let k = KeyEvent::new(code, m);
+                    let _ = (crate::input::candidates(&k), crate::input::typed_char(&k), crate::input::field_key(&k));
+                    let out = encode(&k, app);
+                    if let C::Char(c) = code
+                        && m.is_empty()
+                    {
+                        assert_eq!(out, c.to_string().into_bytes());
+                    }
+                }
+            }
+        }
+    }
 }

@@ -573,6 +573,8 @@ impl App {
                     .map(|r| r.line)
                     .collect();
                 shown.dedup();
+                // The empty row after a final line break is no line for Vim.
+                shown.retain(|&l| l <= last);
                 let k = (n - 1).min(shown.len().saturating_sub(1));
                 let l = match m {
                     Motion::ScreenTop => shown.get(k),
@@ -761,6 +763,11 @@ impl App {
                 Some((line_start(&rope, line), line_start(&rope, l2), true))
             }
             Target::Object(o, around) => {
+                if op == Op::Change && matches!(o, Object::Word(_)) && ch(&rope, pos) == '\n' {
+                    // `ciw` on an empty line starts Insert there (as in Vim): the typed text must
+                    // never run as Normal-mode commands.
+                    return Some((pos, pos, false));
+                }
                 let list = self.docs.get_mut(self.active)?.bracket_list().to_vec();
                 let r = v::object_range(&rope, pos, o, around, &list)?;
                 // `ci(` between empty brackets still starts Insert there.
@@ -778,25 +785,35 @@ impl App {
                     } else {
                         v::target(&rope, pos, Motion::WordEnd(big), count, true)?
                     };
-                    return Some((pos, (end + 1).min(line_end(&rope, rope.char_to_line(end)).max(end + 1)), false));
+                    // Past the last word of the text `e` stops on the final line break: it stays.
+                    return Some((pos, end + usize::from(ch(&rope, end) != '\n'), false));
                 }
-                let target = self.resolve(m, pos, count, true)?;
+                let target = match m {
+                    // After an operator `w` ends at the end of its line (`dw` on a line's last word).
+                    Motion::WordFwd(big) => v::word_fwd_op(&rope, pos, big, n),
+                    _ => self.resolve(m, pos, count, true)?,
+                };
                 let (from, mut to) = (pos.min(target), pos.max(target));
                 if m.linewise() {
                     return Some((from, to, true));
                 }
+                // As in Vim: a delete over several lines from the indent up to a line end takes
+                // whole lines (`d2e`, `2d$`, `d%` on a lone `{`), no empty line stays.
+                let whole = |from: usize, to: usize| {
+                    let (lf, lt) = (rope.char_to_line(from), rope.char_to_line(to));
+                    let le = line_end(&rope, lt);
+                    op == Op::Delete
+                        && lt > lf
+                        && from <= first_non_ws(&rope, lf)
+                        && rope.slice(to.min(le)..le).chars().all(|c| c == ' ' || c == '\t')
+                };
                 if m.inclusive() {
                     if ch(&rope, to) != '\n' && to < rope.len_chars() {
                         to += 1;
                     }
-                    return Some((from, to, false));
+                    return Some((from, to, whole(from, to)));
                 }
                 let (lf, lt) = (rope.char_to_line(from), rope.char_to_line(to));
-                let word = matches!(m, Motion::WordFwd(_));
-                if word && lt > lf && rope.slice(line_start(&rope, lt)..to).chars().all(|c| c == ' ' || c == '\t') {
-                    // `w` after the last word of a line ends there (`dw`, `yw`), even before indent.
-                    return Some((from, line_end(&rope, lt - 1), false));
-                }
                 if lt > lf && to == line_start(&rope, lt) && to > from {
                     // An exclusive motion that ends at a line start stops at the line end before;
                     // starting at or before the first non-blank it takes whole lines (`d}`).
@@ -805,7 +822,7 @@ impl App {
                     }
                     to = line_end(&rope, lt - 1);
                 }
-                Some((from, to, false))
+                Some((from, to, whole(from, to)))
             }
         }
     }
@@ -825,7 +842,19 @@ impl App {
         if ranges.is_empty() {
             return false;
         }
-        self.apply_op(op, ranges, cmd.reg)
+        let head = heads[primary];
+        let line = self.rope().map_or(0, |r| r.char_to_line(head.min(r.len_chars())));
+        let done = self.apply_op(op, ranges, cmd.reg);
+        if done
+            && t == Target::Lines
+            && matches!(op, Op::Lower | Op::Upper | Op::Toggle)
+            && let Some(r) = self.rope()
+        {
+            // `guu` `gUU` `g~~`: the caret goes back to the first non-blank, as in Vim (case
+            // changes add no lines, and the indent before it keeps its length).
+            self.set_caret(head.min(first_non_ws(&r, line.min(last_line(&r)))));
+        }
+        done
     }
 
     /// Runs an operator on ranges `(from, to, whole lines)`.
@@ -954,6 +983,12 @@ impl App {
                 } else {
                     line_ranges.clone()
                 };
+                // Vim never indents an empty line (`>>` there would leave trailing blanks).
+                if op == Op::Indent
+                    && lr.iter().all(|&(l1, l2)| l1 == l2 && line_start(&rope, l1) == line_end(&rope, l1))
+                {
+                    return false;
+                }
                 let sels: Vec<Selection> =
                     lr.iter().map(|&(l1, l2)| Selection::new(line_start(&rope, l1), line_end(&rope, l2))).collect();
                 self.set_carets(sels, 0);
@@ -990,10 +1025,22 @@ impl App {
                     .iter()
                     .map(|&(a, b)| Change { from: a, to: b, text: conv(&rope.slice(a..b).to_string()) })
                     .collect();
-                let carets = vec![first];
-                self.vim_edit(changes, &carets, Assoc::Before)
+                let done = self.vim_edit(changes, &[first], Assoc::Before);
+                // Whole lines: the caret on their first line (the span of a last line starts on
+                // the line before). Case changes add no line breaks, the line numbers stay.
+                if linewise && let Some(r) = self.rope() {
+                    self.set_caret(line_start(&r, line_ranges[0].0.min(last_line(&r))));
+                }
+                done
             }
         }
+    }
+
+    /// The primary caret is on the last line with text (no line below to join with).
+    fn on_last_text_line(&self) -> bool {
+        let Some(dv) = self.active_doc() else { return true };
+        let r = dv.doc.rope();
+        r.char_to_line(dv.doc.sels().primary().head.min(r.len_chars())) >= v::last_text_line(r)
     }
 
     fn carets_to_first_non_blank(&mut self) {
@@ -1069,6 +1116,9 @@ impl App {
                     if one_line {
                         let p = self.vim.vis.1;
                         self.set_caret(p);
+                        if self.on_last_text_line() {
+                            return false;
+                        }
                     }
                     let before = self.active_doc().map(|d| d.doc.version());
                     actions::edit_op(self, |d, _| lines::join_lines(d));
@@ -1076,6 +1126,10 @@ impl App {
                     return self.active_doc().map(|d| d.doc.version()) != before;
                 }
                 for _ in 0..n.saturating_sub(1).max(1) {
+                    // The last line joins nothing: the final line break is no line for Vim.
+                    if self.on_last_text_line() {
+                        break;
+                    }
                     let before = self.active_doc().map(|d| d.doc.version());
                     actions::edit_op(self, |d, _| lines::join_lines(d));
                     done |= self.active_doc().map(|d| d.doc.version()) != before;
@@ -1232,19 +1286,43 @@ impl App {
             Act::BlockInsert(append) => {
                 let Some(dv) = self.active_doc() else { return false };
                 let block = self.vim.mode == Mode::Visual(VKind::Block);
-                let sels: Vec<Selection> = if block {
-                    dv.doc
-                        .sels()
-                        .ranges()
-                        .iter()
-                        .map(|s| Selection::caret(if append { s.to() } else { s.from() }))
-                        .collect()
-                } else {
-                    let s = dv.doc.sels().primary();
-                    vec![Selection::caret(if append { s.to() } else { s.from() })]
-                };
+                let ranges = dv.doc.sels().ranges().to_vec();
+                let primary = dv.doc.sels().primary();
+                let rope = dv.doc.rope().clone();
+                let tab = self.settings.tab_width;
                 self.vim.mode = Mode::Normal;
-                self.set_carets(sels, 0);
+                if block {
+                    // As in Vim: `I` leaves lines that end before the block alone, `A` pads them
+                    // with blanks up to the block's right side (after `$` it appends at each end).
+                    let (a, c) = self.vim.vis;
+                    let (ca, cc) = (visual_col(&rope, a, tab), visual_col(&rope, c, tab));
+                    let (left, right) = (ca.min(cc), ca.max(cc));
+                    let dollar = self.vim.goal == Some(usize::MAX);
+                    let mut carets = Vec::new();
+                    let mut pads = Vec::new();
+                    for s in &ranges {
+                        let le = line_end(&rope, rope.char_to_line(s.from()));
+                        let end_col = visual_col(&rope, le, tab);
+                        if append && !dollar && end_col <= right {
+                            pads.push(Change { from: le, to: le, text: " ".repeat(right + 1 - end_col) });
+                            carets.push(le);
+                        } else if append {
+                            carets.push(s.to());
+                        } else if end_col >= left {
+                            carets.push(s.from());
+                        }
+                    }
+                    if carets.is_empty() {
+                        carets.push(primary.from());
+                    }
+                    if pads.is_empty() {
+                        self.set_carets(carets.into_iter().map(Selection::caret).collect(), 0);
+                    } else {
+                        self.vim_edit(pads, &carets, Assoc::After);
+                    }
+                } else {
+                    self.set_caret(if append { primary.to() } else { primary.from() });
+                }
                 self.begin_insert(1, false);
                 self.vim.block_insert = block;
                 true

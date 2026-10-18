@@ -328,4 +328,63 @@ mod tests {
         }
         assert!(!added.iter().any(|(a, _)| a == "EditorJoinLines"), "Alt+Shift+J is used when every action counts");
     }
+
+    #[test]
+    fn broken_user_keymaps_never_panic() {
+        let base = format!(
+            "{MYDE}<keymap name=\"u\"><action id=\"A\"><keyboard-shortcut first-keystroke=\"ctrl ä\" second-keystroke=\"F99999\"/></action></keymap>"
+        );
+        let chars: Vec<char> = base.chars().collect();
+        let pieces = [
+            "<",
+            ">",
+            "/",
+            "\"",
+            "'",
+            "=",
+            "<!--",
+            "-->",
+            "&amp;",
+            "ä",
+            "日",
+            " ",
+            "\n",
+            "<action",
+            "</action>",
+            "<?",
+            "F",
+            "F0",
+        ];
+        let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for n in 0..3000 {
+            let mut c = chars.clone();
+            for _ in 0..1 + next() % 8 {
+                let at = next() as usize % (c.len() + 1);
+                match next() % 3 {
+                    0 if at < c.len() => {
+                        c.remove(at);
+                    }
+                    1 => c.splice(at..at, pieces[next() as usize % pieces.len()].chars()).for_each(drop),
+                    _ => c.truncate(at),
+                }
+            }
+            let src: String = c.into_iter().collect();
+            let _ = parse_layer(&src);
+            if n % 20 == 0 {
+                let _ = Keymap::load(Some(&src));
+            }
+        }
+        for s in ["", "<", ">", "<!--", "<a", "<keymap name=", "<keymap name='x", "<keymap a=\"1\" b>"] {
+            let _ = parse_layer(s);
+        }
+        for s in ["", "F", "Fä", "shift", "ctrl F256", "NUMPADä", "ä", "日本", "pressed released"] {
+            let _ = KeyStroke::parse_java(s);
+        }
+    }
 }
