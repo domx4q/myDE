@@ -4,7 +4,7 @@
 use crate::proc::Proc;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::process::ExitStatus;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub const SCROLLBACK: usize = 5000;
 /// Chunks fed to the screen per poll: endless output costs at most this per loop turn.
@@ -13,6 +13,96 @@ const PER_POLL: usize = 64;
 const MIN_SIZE: u16 = 2;
 /// Shown when a panic in vt100 cost the screen content.
 const RESET_NOTICE: &str = "[Anzeige zurückgesetzt]\r\n";
+/// Output goes to the screen in slices of this size for at most `BUDGET` per poll: some
+/// sequences cost vt100 a whole row each, and the event loop must get its turn.
+const SLICE: usize = 256;
+const BUDGET: Duration = Duration::from_millis(20);
+/// Replies to status queries only while the program reads its input: a program that asks
+/// without end and never reads would otherwise queue them without limit.
+const REPLY_ROOM: usize = 4096;
+/// Bytes of an OSC string (window title) kept; vte collects all of it in memory.
+const OSC_MAX: usize = 4096;
+
+/// Keeps output away from vt100 that costs unbounded memory or time: vte stores an OSC string
+/// without end in full, and vt100 inserts lines (`CSI n L`), scrolls down (`CSI n T`) and
+/// inserts cells (`CSI n @`) one step per count – 65535 steps of a whole row each. Tracks
+/// vte's states as far as they matter: ESC starts a sequence in every state.
+#[derive(Default)]
+struct Guard {
+    state: GuardState,
+    /// OSC: bytes so far. CSI: the first parameter.
+    count: usize,
+    /// CSI: still in the first parameter; no private marker or intermediate seen.
+    first: bool,
+    plain: bool,
+}
+
+#[derive(Default)]
+enum GuardState {
+    #[default]
+    Ground,
+    Esc,
+    Csi,
+    Osc,
+}
+
+impl Guard {
+    fn filter(&mut self, bytes: &[u8], rows: u16, cols: u16) -> Vec<u8> {
+        let mut out = Vec::with_capacity(bytes.len());
+        for &b in bytes {
+            // CAN and SUB end every sequence, ESC starts a new one.
+            if matches!(b, 0x18 | 0x1a | 0x1b) {
+                self.state = if b == 0x1b { GuardState::Esc } else { GuardState::Ground };
+                out.push(b);
+                continue;
+            }
+            match self.state {
+                GuardState::Ground => {}
+                // Other controls and bytes above 0x7e leave vte in its escape state.
+                GuardState::Esc => match b {
+                    b'[' => (self.state, self.count, self.first, self.plain) = (GuardState::Csi, 0, true, true),
+                    b']' => (self.state, self.count) = (GuardState::Osc, 0),
+                    0x20..=0x7e => self.state = GuardState::Ground,
+                    _ => {}
+                },
+                GuardState::Osc => {
+                    if b == 0x07 {
+                        self.state = GuardState::Ground;
+                    } else if self.count >= OSC_MAX {
+                        continue;
+                    } else {
+                        self.count += 1;
+                    }
+                }
+                GuardState::Csi => match b {
+                    b'0'..=b'9' if self.first => {
+                        self.count = self.count.saturating_mul(10).saturating_add(usize::from(b - b'0'));
+                    }
+                    b'0'..=b'9' => {}
+                    b';' | b':' => self.first = false,
+                    0x20..=0x2f | 0x3c..=0x3f => self.plain = false,
+                    0x40..=0x7e => {
+                        self.state = GuardState::Ground;
+                        let max = match b {
+                            b'L' | b'T' => usize::from(rows),
+                            b'@' => usize::from(cols),
+                            _ => usize::MAX,
+                        };
+                        if self.plain && self.count > max {
+                            // CAN drops the sequence vte has collected; the same with a count
+                            // the screen can hold has the same effect.
+                            out.push(0x18);
+                            out.extend_from_slice(format!("\x1b[{max}").as_bytes());
+                        }
+                    }
+                    _ => {}
+                },
+            }
+            out.push(b);
+        }
+        out
+    }
+}
 
 /// Answers the status queries programs send to the terminal: shells such as fish wait
 /// for them at start (`ESC [ c`, `ESC [ 6 n`).
@@ -21,6 +111,9 @@ struct Replies(Vec<u8>);
 
 impl vt100::Callbacks for Replies {
     fn unhandled_csi(&mut self, screen: &mut vt100::Screen, i1: Option<u8>, _: Option<u8>, params: &[&[u16]], c: char) {
+        if self.0.len() >= REPLY_ROOM {
+            return;
+        }
         let first = params.first().and_then(|p| p.first()).copied().unwrap_or(0);
         match (i1, c, first) {
             // Primary Device Attributes: a VT100 with advanced video.
@@ -39,9 +132,14 @@ impl vt100::Callbacks for Replies {
 
 pub struct Console {
     parser: vt100::Parser<Replies>,
+    guard: Guard,
     proc: Option<Proc>,
     /// Build steps print `\n` without `\r`.
     pipe: bool,
+    /// Output read but not shown yet (see `BUDGET`).
+    pending: Vec<u8>,
+    /// Exit status of the process, held back until its last output is shown.
+    ended: Option<ExitStatus>,
 }
 
 fn new_parser(rows: u16, cols: u16) -> vt100::Parser<Replies> {
@@ -61,14 +159,22 @@ fn crlf(b: &[u8]) -> Vec<u8> {
 
 impl Console {
     pub fn new(rows: u16, cols: u16) -> Self {
-        Self { parser: new_parser(rows, cols), proc: None, pipe: false }
+        Self {
+            parser: new_parser(rows, cols),
+            guard: Guard::default(),
+            proc: None,
+            pipe: false,
+            pending: Vec::new(),
+            ended: None,
+        }
     }
 
     /// Feeds `bytes` to the screen. vt100 has panics on rare input after a resize: then the
     /// screen starts over with a notice instead of taking the process status down with it.
     fn process(&mut self, bytes: &[u8]) {
-        if catch_unwind(AssertUnwindSafe(|| self.parser.process(bytes))).is_err() {
-            let (rows, cols) = self.size();
+        let (rows, cols) = self.size();
+        let bytes = self.guard.filter(bytes, rows, cols);
+        if catch_unwind(AssertUnwindSafe(|| self.parser.process(&bytes))).is_err() {
             self.reset(rows, cols);
         }
     }
@@ -76,8 +182,23 @@ impl Console {
     fn reset(&mut self, rows: u16, cols: u16) {
         let replies = std::mem::take(&mut self.parser.callbacks_mut().0);
         self.parser = new_parser(rows, cols);
+        self.guard = Guard::default();
         self.parser.callbacks_mut().0 = replies;
         self.parser.process(RESET_NOTICE.as_bytes());
+    }
+
+    /// Shows pending output for about `BUDGET`, or all of it.
+    fn show_pending(&mut self, all: bool) {
+        let pending = std::mem::take(&mut self.pending);
+        let start = Instant::now();
+        let mut done = 0;
+        while done < pending.len() && (all || start.elapsed() < BUDGET) {
+            let end = pending.len().min(done + SLICE);
+            self.process(&pending[done..end]);
+            done = end;
+        }
+        self.pending = pending;
+        self.pending.drain(..done);
     }
 
     pub fn screen(&self) -> &vt100::Screen {
@@ -90,11 +211,13 @@ impl Console {
 
     /// Text from myDE itself (commands, results); `\n` starts a new line.
     pub fn print(&mut self, text: &str) {
+        self.show_pending(true);
         self.process(&crlf(text.as_bytes()));
     }
 
     /// Moves to the start of a new line unless the cursor is at one already.
     pub fn line_start(&mut self) {
+        self.show_pending(true);
         if self.parser.screen().cursor_position().1 > 0 {
             self.process(b"\r\n");
         }
@@ -102,8 +225,10 @@ impl Console {
 
     /// The output of `p` goes to this screen; `pipe`: it prints `\n` without `\r`.
     pub fn attach(&mut self, p: Proc, pipe: bool) {
+        self.show_pending(true);
         self.proc = Some(p);
         self.pipe = pipe;
+        self.ended = None;
     }
 
     pub fn running(&self) -> bool {
@@ -114,24 +239,26 @@ impl Console {
         self.proc.as_ref().map(Proc::id)
     }
 
-    /// Feeds new output to the screen. Returns the exit status once, when the process ended.
+    /// Feeds new output to the screen. Returns the exit status once, when the process ended
+    /// and all its output is shown.
     pub fn poll(&mut self, now: Instant) -> Option<ExitStatus> {
-        let p = self.proc.as_mut()?;
-        let mut bytes = p.read(PER_POLL);
-        let status = p.poll_exit(now);
-        if status.is_some() {
-            bytes.extend(p.read(usize::MAX));
-            self.proc = None;
+        if let Some(p) = self.proc.as_mut() {
+            // New output only once the screen caught up: the program waits meanwhile.
+            let mut bytes = if self.pending.is_empty() { p.read(PER_POLL) } else { Vec::new() };
+            let status = p.poll_exit(now);
+            if status.is_some() {
+                bytes.extend(p.read(usize::MAX));
+                self.proc = None;
+                self.ended = status;
+            }
+            self.pending.extend(if self.pipe { crlf(&bytes) } else { bytes });
         }
-        if !bytes.is_empty() {
-            let bytes = if self.pipe { crlf(&bytes) } else { bytes };
-            self.process(&bytes);
-        }
+        self.show_pending(false);
         let replies = std::mem::take(&mut self.parser.callbacks_mut().0);
-        if let Some(p) = self.proc.as_mut().filter(|_| !replies.is_empty() && !self.pipe) {
+        if let Some(p) = self.proc.as_mut().filter(|p| !replies.is_empty() && !self.pipe && p.backlog() < REPLY_ROOM) {
             p.write(&replies);
         }
-        status
+        if self.pending.is_empty() { self.ended.take() } else { None }
     }
 
     /// Keys for the program; the view jumps back to the newest output.
@@ -248,8 +375,8 @@ impl Console {
 mod tests {
     use super::*;
     use crate::proc::Spec;
+    use std::os::unix::process::ExitStatusExt;
     use std::path::Path;
-    use std::time::Duration;
 
     fn run_to_end(c: &mut Console) -> ExitStatus {
         let end = Instant::now() + Duration::from_secs(10);
@@ -347,6 +474,103 @@ mod tests {
         c.attach(p, false);
         assert_eq!(run_to_end(&mut c).code(), Some(0));
         assert_eq!(c.text(), "E[0nE[1;1RE[?1;2c");
+    }
+
+    #[test]
+    fn huge_counts_cost_no_time_and_keep_their_effect() {
+        // vt100 takes about a second for one of these in a release build.
+        let mut c = Console::new(4, 10);
+        c.print("1\n2\n3\n4");
+        let t = Instant::now();
+        c.process(b"\x1b[2;1H\x1b[65535L");
+        assert_eq!(c.screen().contents(), "1", "lines from the cursor on pushed out");
+        c.process(b"\x1b[1;1Habcdef\x1b[1;3H\x1b[65535@");
+        assert_eq!(c.screen().contents(), "ab");
+        c.process(b"\x1b[3;1Hzz\x1b[65535T");
+        for _ in 0..200 {
+            c.process(b"\x1b[65535L\x1b[65535T\x1b[65535@\x1b[0000000000000000000099999@");
+        }
+        assert!(t.elapsed() < Duration::from_secs(1), "took {:?}", t.elapsed());
+        // Other sequences and counts within the screen stay as they are.
+        c.process(b"\x1b[1;1Habc\x1b[1;1H\x1b[2@\x1b[?65535l\x1b[4;65535H\x1b[38;5;200mX");
+        assert_eq!(c.screen().contents(), "  abc\n\n\n         X");
+    }
+
+    #[test]
+    fn an_endless_window_title_keeps_only_its_start() {
+        let mut g = Guard::default();
+        let mut shown = g.filter(b"\x1b]0;", 24, 80).len();
+        for _ in 0..100 {
+            shown += g.filter(&[b'A'; 1000], 24, 80).len();
+        }
+        assert_eq!(shown, 2 + OSC_MAX, "ESC ] and the first bytes of the string");
+        // The title ends; output after it is shown in full.
+        assert_eq!(g.filter(b"\x07after", 24, 80), b"\x07after");
+        let mut c = Console::new(3, 20);
+        c.process(b"\x1b]2;");
+        c.process(&vec![b'x'; 100_000]);
+        c.process(b"\x1b\\sichtbar \x1b]0;t\x07ja\x1b[31m\x1b]0;\x1b[0m!");
+        assert_eq!(c.text(), "sichtbar ja!");
+    }
+
+    #[test]
+    fn hostile_output_leaves_the_event_loop_its_turn() {
+        // Each `CSI 80 @` shifts a row 80 times; a flood of them must not hold up one poll.
+        let script = "while :; do printf '\\033[1;1Hx\\033[200@%.0s' 1 2 3 4 5 6 7 8 9 10; done";
+        let argv: Vec<String> = ["sh", "-c", script].map(String::from).to_vec();
+        let p = Proc::pty(
+            &Spec { argv: &argv, cwd: Path::new("/"), env: &[], env_remove: &[], stdin: None },
+            60,
+            200,
+            None,
+        )
+        .unwrap();
+        let mut c = Console::new(60, 200);
+        c.attach(p, false);
+        let end = Instant::now() + Duration::from_secs(2);
+        let mut slowest = Duration::ZERO;
+        while Instant::now() < end {
+            let t = Instant::now();
+            c.poll(Instant::now());
+            slowest = slowest.max(t.elapsed());
+        }
+        c.stop();
+        assert!(slowest < Duration::from_millis(500), "one poll took {slowest:?}");
+        assert_eq!(run_to_end(&mut c).signal(), Some(libc::SIGTERM));
+    }
+
+    #[test]
+    fn the_last_output_is_shown_before_the_end_is_reported() {
+        let argv: Vec<String> =
+            ["sh", "-c", "i=0; while [ $i -lt 3000 ]; do printf 'zeile %d\\n' $i; i=$((i+1)); done; printf ende"]
+                .map(String::from)
+                .to_vec();
+        let p = Proc::pipe(&Spec { argv: &argv, cwd: Path::new("/"), env: &[], env_remove: &[], stdin: None }, None)
+            .unwrap();
+        let mut c = Console::new(5, 20);
+        c.attach(p, true);
+        assert_eq!(run_to_end(&mut c).code(), Some(0));
+        assert!(c.text().ends_with("zeile 2999\nende"), "{}", c.text());
+    }
+
+    #[test]
+    fn status_queries_without_reading_queue_no_replies_without_end() {
+        // Asks for the terminal type without end and never reads the answers.
+        let argv: Vec<String> = ["sh", "-c", "exec yes \"$(printf '\\033[c')\""].map(String::from).to_vec();
+        let p =
+            Proc::pty(&Spec { argv: &argv, cwd: Path::new("/"), env: &[], env_remove: &[], stdin: None }, 24, 80, None)
+                .unwrap();
+        let mut c = Console::new(24, 80);
+        c.attach(p, false);
+        let end = Instant::now() + Duration::from_secs(2);
+        let mut most = 0;
+        while Instant::now() < end {
+            c.poll(Instant::now());
+            most = most.max(c.proc.as_ref().map_or(0, Proc::backlog));
+        }
+        assert!(most < 64 * 1024, "{most} bytes of replies queued");
+        c.stop();
+        run_to_end(&mut c);
     }
 
     #[test]

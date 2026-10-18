@@ -16,6 +16,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
@@ -50,6 +51,8 @@ pub struct Proc {
     /// Pseudo terminal (resize); `None` for pipes.
     master: Option<File>,
     input: Option<Sender<Vec<u8>>>,
+    /// Input bytes the writer thread has not handed to the terminal yet.
+    backlog: Arc<AtomicUsize>,
     rx: Receiver<Vec<u8>>,
     eof: bool,
     stop_at: Option<Instant>,
@@ -137,11 +140,13 @@ fn reader(mut src: impl Read + Send + 'static, wake: Option<Waker>) -> Receiver<
     rx
 }
 
-fn writer(mut dst: File) -> Sender<Vec<u8>> {
+fn writer(mut dst: File, backlog: Arc<AtomicUsize>) -> Sender<Vec<u8>> {
     let (tx, rx) = mpsc::channel::<Vec<u8>>();
     std::thread::spawn(move || {
         while let Ok(bytes) = rx.recv() {
-            if dst.write_all(&bytes).is_err() {
+            let ok = dst.write_all(&bytes).is_ok();
+            backlog.fetch_sub(bytes.len(), Ordering::Relaxed);
+            if !ok {
                 return;
             }
         }
@@ -291,12 +296,14 @@ impl Proc {
             // EIO once the program and its children closed the terminal.
         };
         let rx = reader(master.try_clone()?, wake);
-        let input = Some(writer(master.try_clone()?));
+        let backlog = Arc::default();
+        let input = Some(writer(master.try_clone()?, Arc::clone(&backlog)));
         Ok(Proc {
             child: Some(child),
             _slave: None,
             master: Some(master),
             input,
+            backlog,
             rx,
             eof: false,
             stop_at: None,
@@ -318,6 +325,7 @@ impl Proc {
             _slave: None,
             master: None,
             input: None,
+            backlog: Arc::default(),
             rx,
             eof: false,
             stop_at: None,
@@ -330,12 +338,14 @@ impl Proc {
     pub fn tty(rows: u16, cols: u16, wake: Option<Waker>) -> io::Result<(Proc, PathBuf)> {
         let (master, slave, path) = open_pty(rows, cols)?;
         let rx = reader(master.try_clone()?, wake);
-        let input = Some(writer(master.try_clone()?));
+        let backlog = Arc::default();
+        let input = Some(writer(master.try_clone()?, Arc::clone(&backlog)));
         let p = Proc {
             child: None,
             _slave: Some(slave),
             master: Some(master),
             input,
+            backlog,
             rx,
             eof: false,
             stop_at: None,
@@ -368,8 +378,16 @@ impl Proc {
     /// Input for the program (pseudo terminal only); never blocks.
     pub fn write(&mut self, bytes: &[u8]) {
         if let Some(tx) = &self.input {
-            let _ = tx.send(bytes.to_vec());
+            self.backlog.fetch_add(bytes.len(), Ordering::Relaxed);
+            if tx.send(bytes.to_vec()).is_err() {
+                self.backlog.fetch_sub(bytes.len(), Ordering::Relaxed);
+            }
         }
+    }
+
+    /// Input bytes waiting for the program to read them.
+    pub fn backlog(&self) -> usize {
+        self.backlog.load(Ordering::Relaxed)
     }
 
     pub fn resize(&self, rows: u16, cols: u16) {
@@ -633,6 +651,19 @@ mod tests {
         let t = Instant::now();
         p.write(&vec![b'x'; 1024 * 1024]);
         assert!(t.elapsed() < Duration::from_millis(500), "write returned at once");
+        assert!(p.backlog() > 512 * 1024, "the program reads nothing: {}", p.backlog());
+    }
+
+    #[test]
+    fn backlog_falls_as_the_program_reads() {
+        let argv = sh("cat > /dev/null");
+        let mut p = Proc::pty(&spec(&argv), 24, 80, None).unwrap();
+        p.write("zeile\n".repeat(20_000).as_bytes());
+        let end = Instant::now() + Duration::from_secs(10);
+        while p.backlog() > 0 {
+            assert!(Instant::now() < end, "backlog stays at {}", p.backlog());
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     #[test]
