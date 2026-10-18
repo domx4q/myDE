@@ -915,6 +915,30 @@ fn function_snippet_inserts_call_with_caret_inside() {
     assert_eq!(sel(&a), (7, 7));
 }
 
+/// clangd's `while` keyword snippet: no indentation of its own, the word at `line` from `col`.
+fn while_snippet(line: u32, col: u32) -> Value {
+    json!({"textDocument/completion": {"isIncomplete": false, "items": [
+        {"label": " while (expression) {statements}", "filterText": "while", "kind": 15, "insertTextFormat": 2,
+         "sortText": "1", "textEdit": {"newText": "while (${1:expression}) {\n${0:statements}\n}",
+         "range": {"start": {"line": line, "character": col}, "end": {"line": line, "character": col + 3}}}}]}})
+}
+
+#[test]
+fn keyword_snippet_takes_the_indentation_of_its_line() {
+    for (indent, step) in [("        ", "    "), ("\t\t", "\t")] {
+        let content = format!("int f(void) {{\n    if (x) {{\n{indent}\n    }}\n}}\n");
+        let (_, _, mut a) = lsp_app("compl-while", &content, while_snippet(2, indent.len() as u32));
+        let p = a.docs[0].doc.rope().line_to_char(2) + indent.len();
+        a.docs[0].doc.set_sels(Selections::caret(p));
+        typ(&mut a, "whi");
+        assert!(pump(&mut a, |a| shown(a).first().is_some_and(|s| s.contains("while"))), "{:?}", shown(&a));
+        key(&mut a, KeyCode::Enter, M::NONE);
+        let want = format!("{indent}while () {{\n{indent}{step}\n{indent}}}");
+        assert!(text(&a).contains(&format!("    if (x) {{\n{want}\n    }}")), "{:?}", text(&a));
+        assert_eq!(sel(&a).0, p + "while (".len(), "the caret between the parentheses");
+    }
+}
+
 #[test]
 fn tab_replaces_rest_of_identifier() {
     let (_, _, mut a) = lsp_app("compl-tab", "fooo", completion_script());
@@ -1387,6 +1411,23 @@ fn template_keeps_indentation() {
     key(&mut a, KeyCode::Tab, M::NONE);
     assert_eq!(text(&a), "int main(void) {\n    if (condition) {\n        \n    }\n}");
     assert_eq!(sel(&a), (25, 34));
+}
+
+#[test]
+fn nested_template_closes_under_its_line_with_tabs_too() {
+    for (indent, step) in [("        ", "    "), ("\t\t", "\t")] {
+        let content = format!("int main(void) {{\n    if (x) {{\n{indent}\n    }}\n}}");
+        // Tab expands; Enter picks the entry from the list.
+        for accept in [KeyCode::Tab, KeyCode::Enter] {
+            let (_, mut a) = file("tpl-nested", &content);
+            let p = a.docs[0].doc.rope().line_to_char(2) + indent.len();
+            a.docs[0].doc.set_sels(Selections::caret(p));
+            typ(&mut a, "while");
+            key(&mut a, accept, M::NONE);
+            let want = format!("    if (x) {{\n{indent}while (condition) {{\n{indent}{step}\n{indent}}}\n    }}");
+            assert!(text(&a).contains(&want), "{accept:?}: {:?}", text(&a));
+        }
+    }
 }
 
 #[test]
@@ -3580,6 +3621,9 @@ fn esc_goes_to_the_shell_and_the_bottom_slot_shows_one_window() {
     assert!(a.problems.is_some() && !a.term.open);
     alt_f12(&mut a);
     assert!(a.problems.is_none() && a.term.open && a.term.focused);
+    // Shift+Esc (HideActiveWindow) hides it like any tool window (JetBrains); the shell keeps running.
+    key(&mut a, KeyCode::Esc, M::SHIFT);
+    assert!(!a.term.open && !a.term.focused && a.term.console.is_some());
 }
 
 #[test]
@@ -3850,6 +3894,10 @@ fn shift_f10_while_running_restarts() {
     shift_f10(&mut a);
     wait_for(&mut a, "first run", |a| run_text(a).contains("start"));
     let first = a.run.console.pid().expect("running");
+    // The title promises Shift+Esc: it hides the window also while the program runs.
+    assert!(a.run_focused());
+    key(&mut a, KeyCode::Esc, M::SHIFT);
+    assert!(!a.run.open && a.run.console.pid() == Some(first), "hidden, still running");
     shift_f10(&mut a);
     wait_for(&mut a, "second run", |a| run_text(a).contains("start"));
     assert_ne!(a.run.console.pid(), Some(first));

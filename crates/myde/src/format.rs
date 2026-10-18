@@ -355,7 +355,7 @@ mod tests {
         let four = Settings::default();
         let s = style_arg(&file, "", &four);
         assert!(s.starts_with("--style={BasedOnStyle: LLVM, IndentWidth: 4, TabWidth: 4, UseTab: Never"), "{s}");
-        let tabs = Settings { tab_width: 8, indent_unit: "\t".into() };
+        let tabs = Settings { tab_width: 8, indent_unit: "\t".into(), ..Settings::default() };
         let s = style_arg(&file, "", &tabs);
         assert!(s.contains("IndentWidth: 8, TabWidth: 8, UseTab: ForIndentation"), "{s}");
         assert_eq!(style_arg(&file, "Google", &four), "--style=Google");
