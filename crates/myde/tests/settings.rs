@@ -196,6 +196,59 @@ fn feature_switches_and_the_server_wait_for_a_restart() {
     assert_eq!(a.config.lsp.command[0], "clangd");
 }
 
+#[cfg(feature = "vim")]
+#[test]
+fn the_vim_switch_ends_insert_mode_like_the_action() {
+    use myde::vim::Mode;
+    let (_d, mut a) = app("vim", Some("[editor]\nvim = true\n"));
+    assert!(a.vim.on);
+    key(&mut a, KeyCode::Char('i'), M::NONE);
+    assert_eq!(a.vim.mode, Mode::Insert);
+    open(&mut a, "vim-modus");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(!a.vim.on);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(a.vim.on);
+    assert_eq!(a.vim.mode, Mode::Normal, "on again: Normal, not the old Insert");
+}
+
+#[test]
+fn saving_config_toml_through_a_link_applies_too() {
+    let d = tmp("link");
+    fs::write(d.join("config/config.toml"), TEMPLATE).unwrap();
+    std::os::unix::fs::symlink(d.join("config/config.toml"), d.join("verweis.toml")).unwrap();
+    fs::write(d.join("main.c"), "int main(void) { return 0; }\n").unwrap();
+    let mut a = App::new(Options {
+        files: vec![d.join("verweis.toml")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    let i = a.active;
+    a.docs[i].doc.replace_all(&TEMPLATE.replace("# tab_width = 4", "tab_width = 7")).unwrap();
+    key(&mut a, KeyCode::Char('s'), M::CONTROL);
+    assert_eq!(a.settings.tab_width, 7);
+}
+
+#[test]
+fn reloading_reports_unknown_features_and_keeps_values_of_an_unreadable_file() {
+    let (d, mut a) = app("reload", Some(TEMPLATE));
+    a.open(&d.join("config/config.toml"));
+    let i = a.active;
+    a.docs[i].doc.replace_all("[editor]\ntab_width = 5\n[features]\nterminl = false\n").unwrap();
+    key(&mut a, KeyCode::Char('s'), M::CONTROL);
+    assert_eq!(a.settings.tab_width, 5);
+    assert!(a.status().unwrap().contains("terminl"), "{:?}", a.status());
+    // Not UTF-8 any more (saved as ISO-8859-1): the old values stay, not the defaults.
+    fs::write(d.join("config/config.toml"), b"[editor]\ntab_width = 5 # Gr\xf6\xdfe\n").unwrap();
+    a.reload(i);
+    a.docs[i].doc.replace_all("[editor]\ntab_width = 3 # Größe\n").unwrap();
+    key(&mut a, KeyCode::Char('s'), M::CONTROL);
+    assert_eq!(fs::read(d.join("config/config.toml")).unwrap(), b"[editor]\ntab_width = 3 # Gr\xf6\xdfe\n");
+    assert_eq!(a.settings.tab_width, 5, "{:?}", a.status());
+    assert!(a.status().unwrap().contains("config.toml"), "{:?}", a.status());
+}
+
 #[test]
 fn numbers_out_of_range_are_refused() {
     let (d, mut a) = app("range", Some(TEMPLATE));
