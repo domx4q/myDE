@@ -273,7 +273,14 @@ pub fn region(rope: &Rope, lang: Lang, first: usize, last: usize) -> Result<Regi
     let starts = before.ends_with([';', '{', '}']) || label || control;
     let ends = text_of(&last_tok).ends_with([';', '}']);
     let after = code.iter().find(|s| s.0 >= to).map(text_of).unwrap_or_default();
-    if depth != 0 || !starts || !ends || after == "else" {
+    // `else …` and the `while (…);` of a do loop belong to the statement before the lines.
+    let do_close = before == "}"
+        && before_tok
+            .and_then(|t| pairs.iter().find(|q| q.1 == t.0 && q.2 == '{'))
+            .is_some_and(|q| head(rope, &list, &pairs, &code, q.0).0 == "do");
+    let opening = text_of(&first_tok);
+    let tail = opening == "else" || (opening == "while" && do_close);
+    if depth != 0 || !starts || !ends || after == "else" || tail {
         return Err(ExtractError::Partial);
     }
     // The body of a braceless `if`/loop/`else` is one statement: more would become conditional.
@@ -613,6 +620,17 @@ mod tests {
         let w = "void f(int n) {\n    while (n) {\n        if (n > 2) {\n            n--;\n        }\n    }\n}\n";
         assert_eq!(reg(w, 3, 3).unwrap().loop_start, Some(w.find("while").unwrap()));
         assert_eq!(reg(P, 4, 4).unwrap().loop_start, None);
+    }
+
+    #[test]
+    fn review_an_else_or_the_while_of_a_do_alone_is_refused() {
+        let e = "void f(int x) {\n    if (x) {\n        a();\n    }\n    else {\n        b();\n    }\n}\n";
+        assert_eq!(reg(e, 4, 6), Err(ExtractError::Partial), "else without its if");
+        let d = "void f(int x) {\n    do {\n        x++;\n    }\n    while (x < 3);\n    g(x);\n}\n";
+        assert_eq!(reg(d, 4, 4), Err(ExtractError::Partial), "the end of the do loop");
+        assert!(reg(d, 4, 5).is_err());
+        let w = "void f(int x) {\n    {\n        x++;\n    }\n    while (x < 3)\n        x++;\n}\n";
+        assert!(reg(w, 4, 5).is_ok(), "a while loop after a block");
     }
 
     #[test]
