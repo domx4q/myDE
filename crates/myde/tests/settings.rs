@@ -103,6 +103,7 @@ fn numbers_are_checked_and_applied() {
     assert_eq!(a.settings.tab_width, 4);
 }
 
+#[cfg(feature = "run")]
 #[test]
 fn lists_are_written_like_shell_words() {
     let (d, mut a) = app("list", Some(TEMPLATE));
@@ -114,6 +115,7 @@ fn lists_are_written_like_shell_words() {
     assert_eq!(a.config.build.cflags, ["-Wall", "-DX=a b"]);
 }
 
+#[cfg(all(feature = "lsp", feature = "format"))]
 #[test]
 fn restart_settings_say_so() {
     let (d, mut a) = app("restart", Some(TEMPLATE));
@@ -137,6 +139,7 @@ fn a_broken_config_is_never_overwritten() {
     assert!(a.status().unwrap().contains("fehlerhaft"), "{:?}", a.status());
 }
 
+#[cfg(feature = "vim")]
 #[test]
 fn a_missing_config_is_created() {
     let (d, mut a) = app("missing", None);
@@ -167,6 +170,7 @@ fn the_last_row_opens_config_toml_and_saving_it_applies() {
 
 // ---- review fixes ----
 
+#[cfg(feature = "format")]
 #[test]
 fn a_key_inside_a_multi_line_string_is_not_touched() {
     let text = "[format]\nstyle = \"\"\"\ncommand = [\"evil\"]\n\"\"\"\n";
@@ -177,6 +181,7 @@ fn a_key_inside_a_multi_line_string_is_not_touched() {
     assert!(a.status().unwrap().contains("anderen Form"), "{:?}", a.status());
 }
 
+#[cfg(all(feature = "terminal", feature = "lsp"))]
 #[test]
 fn feature_switches_and_the_server_wait_for_a_restart() {
     let (d, mut a) = app("features", Some(TEMPLATE));

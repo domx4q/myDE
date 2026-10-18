@@ -437,6 +437,7 @@ fn make_projects_keep_the_configuration_from_other_files() {
     assert!(t.contains("arg1=[1]"), "{t}");
 }
 
+#[cfg(feature = "lang-go")]
 #[test]
 fn go_run_keeps_its_module_folder() {
     if !has("go") {
