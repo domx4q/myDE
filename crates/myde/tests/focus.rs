@@ -124,3 +124,30 @@ fn ctrl_f_from_a_tool_window_focuses_the_find_bar() {
     assert!(!a.problems_focused(), "the bar belongs to the editor");
     assert_eq!(cursor(&mut a).y, 1, "the cursor is in the find row");
 }
+
+/// Problems, Run and Debug let global keys through (save, tool windows); caret, selection and
+/// refactorings stay away from the editor behind them, as in JetBrains.
+#[test]
+fn editor_actions_do_not_reach_the_editor_behind_a_bottom_window() {
+    for window in ['6', '4', '5'] {
+        let mut a = app("bottomkeys");
+        caret_in_line_2(&mut a);
+        typed(&mut a, "x");
+        key(&mut a, KeyCode::Char(window), M::ALT);
+        assert!(a.problems_focused() || a.run_focused() || a.debug_focused(), "Alt+{window}");
+        let sels = format!("{:?}", a.docs[a.active].doc.sels());
+        for (code, m) in [
+            (KeyCode::Char('w'), M::CONTROL),
+            (KeyCode::Char('a'), M::CONTROL),
+            (KeyCode::Right, M::SHIFT),
+            (KeyCode::Char('t'), M::CONTROL | M::ALT),
+            (KeyCode::Char('j'), M::CONTROL),
+        ] {
+            key(&mut a, code, m);
+            assert!(matches!(a.overlay, Overlay::None), "Alt+{window}, {code:?}: no popup on the editor");
+            assert_eq!(format!("{:?}", a.docs[a.active].doc.sels()), sels, "Alt+{window}, {code:?}");
+        }
+        key(&mut a, KeyCode::Char('s'), M::CONTROL);
+        assert!(!a.docs[a.active].doc.is_dirty(), "Alt+{window}: Ctrl+S still saves");
+    }
+}

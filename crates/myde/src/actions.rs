@@ -535,6 +535,51 @@ pub fn is_mutating(id: &str) -> bool {
     )
 }
 
+/// Actions at the editor's caret: edits, caret and selection moves, popups and refactorings there.
+/// Tool windows swallow them, so nothing changes unseen behind them (JetBrains: editor only).
+pub fn at_caret(id: &str) -> bool {
+    is_mutating(id)
+        || id.starts_with("Editor")
+        || id.starts_with("ToggleBookmark")
+        || matches!(
+            id,
+            "$SelectAll"
+                | "$Copy"
+                | "SelectNextOccurrence"
+                | "UnselectPreviousOccurrence"
+                | "SelectAllOccurrences"
+                | "FindNext"
+                | "FindPrevious"
+                | "FindWordAtCaret"
+                | "FindPrevWordAtCaret"
+                | "CodeCompletion"
+                | "SmartTypeCompletion"
+                | "ParameterInfo"
+                | "QuickJavaDoc"
+                | "ExpressionTypeInfo"
+                | "HighlightUsagesInFile"
+                | "InsertLiveTemplate"
+                | "ShowIntentionActions"
+                | "RenameElement"
+                | "IntroduceVariable"
+                | "IntroduceConstant"
+                | "ExtractMethod"
+                | "Inline"
+                | "ChangeSignature"
+                | "SafeDelete"
+                | "SurroundWith"
+                | "Unwrap"
+                | "OptimizeImports"
+                | "CollapseRegion"
+                | "CollapseRegionRecursively"
+                | "ExpandRegion"
+                | "ExpandRegionRecursively"
+                | "CollapseSelection"
+                | "CollapseBlock"
+                | "ToggleFold"
+        )
+}
+
 /// Keys of the completion popup, parameter info and template fields; tried before the normal keymap.
 pub fn dispatch_popup(app: &mut App, id: &str) -> bool {
     if !app.action_on(id) {
