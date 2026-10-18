@@ -132,6 +132,12 @@ type Row = (usize, usize);
 
 const H_MARGIN: usize = 4;
 
+/// The columns kept beside the caret when scrolling sideways: fewer in a narrow view, so the
+/// caret itself always fits.
+fn h_margin(width: usize) -> usize {
+    H_MARGIN.min(width.saturating_sub(1) / 2)
+}
+
 // The one mapping of lines to screen rows (Spec 12.2): soft wrap splits a line into rows, folded
 // lines have none. Everything that walks rows (drawing, arrows, paging, clicks, scrolling) goes
 // through `next_row`/`prev_row`.
@@ -368,9 +374,9 @@ impl ViewState {
         let col = self.display_col(rope, pos, tab);
         let w = self.width.max(1);
         if col < self.left {
-            self.left = col.saturating_sub(H_MARGIN);
+            self.left = col.saturating_sub(h_margin(w));
         } else if col >= self.left + w {
-            self.left = (col + 1 + H_MARGIN).saturating_sub(w);
+            self.left = (col + 1 + h_margin(w)).saturating_sub(w);
         }
     }
 
@@ -379,7 +385,7 @@ impl ViewState {
     pub fn set_width(&mut self, width: usize, rope: &Rope, pos: usize, tab: usize) {
         if width > self.width && !self.wrap {
             let col = self.display_col(rope, pos.min(rope.len_chars()), tab);
-            self.left = self.left.min((col + 1 + H_MARGIN).saturating_sub(width));
+            self.left = self.left.min((col + 1 + h_margin(width)).saturating_sub(width));
         }
         self.width = width;
     }
@@ -650,5 +656,78 @@ mod tests {
         let mut h = ViewState { height: 5, width: 10, inlays: vec![(1, 20)], ..Default::default() };
         h.ensure_visible(&r, 2, 4);
         assert!(h.left > 0, "the hint pushes the caret past the right edge: {}", h.left);
+    }
+
+    /// Random texts (wide chars, tabs, accents, long lines), folds, hints, wrap and sizes: the
+    /// mapping never panics, rows stay in order and outside folds, a caret made visible is shown.
+    #[test]
+    fn random_views_keep_their_invariants() {
+        let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed as usize
+        };
+        let parts = ["a", "bc ", "日本", "\t", "e\u{301}", "👍", " ", "\n", "\n\n", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"];
+        let runs = std::env::var("MYDE_FUZZ_STEPS").ok().and_then(|v| v.parse().ok()).unwrap_or(400);
+        for _ in 0..runs {
+            let text: String = (0..next() % 60).map(|_| parts[next() % parts.len()]).collect();
+            let rope = Rope::from_str(&text);
+            let (len, last) = (rope.len_chars(), last_line(&rope));
+            let mut hidden = Vec::new();
+            let mut l = 1;
+            while l < last {
+                let a = l + next() % 3;
+                let b = a + next() % 3;
+                if b <= last && next() % 2 == 0 {
+                    hidden.push((a, b));
+                }
+                l = b + 2;
+            }
+            let mut inlays: Vec<(usize, usize)> =
+                (0..next() % 4).map(|_| (next() % (len + 1), 1 + next() % 6)).collect();
+            inlays.sort_unstable();
+            inlays.dedup_by_key(|h| h.0);
+            let tab = 1 + next() % 8;
+            let mut v = ViewState {
+                height: next() % 6,
+                width: next() % 12,
+                wrap: next() % 2 == 0,
+                hidden,
+                inlays,
+                top: next() % (last + 2),
+                top_sub: next() % 4,
+                left: next() % 20,
+                ..Default::default()
+            };
+            for _ in 0..20 {
+                let pos = next() % (len + 1);
+                match next() % 6 {
+                    0 => v.ensure_visible(&rope, pos, tab),
+                    1 => v.scroll(next() as isize % 7 - 3, &rope),
+                    2 => v.center_on(&rope, pos, tab),
+                    3 => assert!(v.rows_step(&rope, pos, next() as isize % 9 - 4, next() % 30, tab) <= len),
+                    4 => assert!(v.pos_at(&rope, next() % 30, next() % 8, tab) <= len),
+                    _ => {
+                        let w = next() % 12;
+                        v.set_width(w, &rope, pos, tab);
+                    }
+                }
+                let rows = v.visible_rows(&rope, tab);
+                assert!(rows.len() <= v.height);
+                for w in rows.windows(2) {
+                    assert!((w[0].line, w[0].sub) < (w[1].line, w[1].sub), "rows in order: {rows:?}");
+                }
+                for r in &rows {
+                    assert!(r.from <= r.to && r.to <= len && v.visible_line(r.line) == r.line, "{r:?} in {v:?}");
+                }
+                let _ = (v.x_of(&rope, pos, tab), v.line_at_row(&rope, next() % 8), v.shows(&rope, pos, tab));
+                if v.height > 0 && next() % 3 == 0 {
+                    v.ensure_visible(&rope, pos, tab);
+                    assert!(v.shows(&rope, pos, tab) || v.width == 0, "caret {pos} hidden in {v:?} of {text:?}");
+                }
+            }
+        }
     }
 }
