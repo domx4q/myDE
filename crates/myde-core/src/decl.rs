@@ -89,19 +89,36 @@ fn first_code(rope: &Rope, lang: Lang, states: &[LexState], pp: &[bool], from: u
     limit
 }
 
-/// The `{` at `open` starts a function or statement body (after `)`, `else`, `do`, `;`, `{`,
-/// `}`, `:` or at the start), not a type body or an initializer.
-fn ends_statement(rope: &Rope, open: usize) -> bool {
-    let before = rope.slice(open.saturating_sub(80)..open).to_string();
-    let before = before.trim_end();
-    match before.chars().last() {
-        None => true,
-        Some(c) if ";{}:)".contains(c) => true,
-        Some(_) => {
-            let word = before.rsplit(|c: char| !(c.is_alphanumeric() || c == '_')).next().unwrap_or("");
-            word == "else" || word == "do"
+/// The last code before `pos` (no space, comment or preprocessor line).
+fn last_code(rope: &Rope, lang: Lang, states: &[LexState], pp: &[bool], pos: usize) -> Option<usize> {
+    for line in (0..=rope.char_to_line(pos)).rev().filter(|&l| !pp[l]) {
+        let text = line_string(rope, line);
+        let ls = line_start(rope, line);
+        let chars: Vec<char> = text.chars().collect();
+        let (spans, _) = lex_line(lang, &text, states[line]);
+        let hit = spans
+            .iter()
+            .filter(|s| s.tok != Tok::Comment)
+            .flat_map(|s| s.start..s.end)
+            .filter(|&i| ls + i < pos && !chars[i].is_whitespace())
+            .last();
+        if let Some(i) = hit {
+            return Some(ls + i);
         }
     }
+    None
+}
+
+/// The `{` at `open` starts a function or statement body (after `)`, `else`, `do`, `;`, `{`,
+/// `}`, `:` or at the start; comments between do not matter), not a type body or an initializer.
+fn ends_statement(rope: &Rope, lang: Lang, states: &[LexState], pp: &[bool], open: usize) -> bool {
+    let Some(p) = last_code(rope, lang, states, pp, open) else { return true };
+    if ";{}:)".contains(rope.char(p)) {
+        return true;
+    }
+    let start = (0..=p).rev().take_while(|&q| crate::text::is_word_char(rope.char(q))).last().unwrap_or(p + 1);
+    let word = rope.slice(start..p + 1).to_string();
+    word == "else" || word == "do"
 }
 
 fn opener(c: char) -> char {
@@ -152,7 +169,7 @@ pub fn decl_extent(rope: &Rope, lang: Lang, pos: usize) -> Result<Extent, DeclEr
                 Some(close) if opener(close) == c => {
                     if stack.is_empty() && c == '{' {
                         // A function or statement body ended there: the declaration starts after it.
-                        if ends_statement(rope, p) {
+                        if ends_statement(rope, lang, &states, &pp, p) {
                             start = last_close + 1;
                             break;
                         }
@@ -578,6 +595,16 @@ mod tests {
         assert_eq!(cut(t, "x;", 0), Ok(("// d\nint x;\n".into(), true)));
         let t = "int y;\n/* a\n * b */\nint x;\n";
         assert_eq!(cut(t, "x;", 0), Ok(("/* a\n * b */\nint x;\n".into(), true)));
+    }
+
+    #[test]
+    fn review_a_comment_before_a_function_body_ends_that_function() {
+        let t = "int g;\nint f(void) // why\n{\n    g = 1;\n}\nint h(void) {\n    g = 2;\n}\n";
+        assert_eq!(cut(t, "h(", 0), Ok(("int h(void) {\n    g = 2;\n}\n".into(), true)), "f stays");
+        let t = "int g;\nint f(void) /* c */ {\n    g = 1;\n}\nint x;\n";
+        assert_eq!(cut(t, "x;", 0), Ok(("int x;\n".into(), true)));
+        let t = "void f(void) {\n    if (a) /* c */ {\n        g();\n    }\n    int y = 0;\n}\n";
+        assert_eq!(cut(t, "y", 0), Ok(("    int y = 0;\n".into(), false)));
     }
 
     #[test]
