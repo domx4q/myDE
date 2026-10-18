@@ -111,3 +111,16 @@ fn a_focused_tool_window_takes_the_keys_from_the_find_bar() {
     typed(&mut a, "l");
     assert_eq!(find_query(&a), "val");
 }
+
+#[test]
+fn ctrl_f_from_a_tool_window_focuses_the_find_bar() {
+    let mut a = app("findfromtool");
+    caret_in_line_2(&mut a);
+    key(&mut a, KeyCode::Char('6'), M::ALT);
+    assert!(a.problems_focused());
+    key(&mut a, KeyCode::Char('f'), M::CONTROL);
+    typed(&mut a, "va");
+    assert_eq!(find_query(&a), "va");
+    assert!(!a.problems_focused(), "the bar belongs to the editor");
+    assert_eq!(cursor(&mut a).y, 1, "the cursor is in the find row");
+}
