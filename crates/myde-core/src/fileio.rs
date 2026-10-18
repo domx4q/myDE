@@ -84,6 +84,10 @@ pub fn stamp(path: &Path) -> io::Result<Stamp> {
 }
 
 pub fn load(path: &Path) -> io::Result<Loaded> {
+    load_limited(path, MAX_EDITABLE)
+}
+
+fn load_limited(path: &Path, max: u64) -> io::Result<Loaded> {
     let meta = match fs::metadata(path) {
         Ok(m) => m,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
@@ -107,8 +111,11 @@ pub fn load(path: &Path) -> io::Result<Loaded> {
     }
     let mut read_only = None;
     let mut bytes = Vec::new();
-    File::open(path)?.take(MAX_EDITABLE).read_to_end(&mut bytes)?;
-    if meta.len() > MAX_EDITABLE {
+    // Decide by what was read: the size in `meta` may be stale (growing file) or 0 (procfs).
+    // A silently cut, editable buffer would truncate the file on the next save.
+    File::open(path)?.take(max + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > max || meta.len() > max {
+        bytes.truncate(max as usize);
         read_only = Some("Datei größer als 10 MB (gekürzt angezeigt)".to_string());
     }
     if bytes[..bytes.len().min(8192)].contains(&0) {
@@ -234,6 +241,18 @@ mod tests {
         let c = std::ffi::CString::new(p.as_os_str().as_encoded_bytes()).unwrap();
         assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
         assert!(load(&p).is_err());
+    }
+
+    #[test]
+    fn content_beyond_stated_size_makes_read_only() {
+        // procfs reports size 0 for files with content, like a file growing during load.
+        // /proc/self/comm is writable by its owner, so only the size check can flag it.
+        let l = load_limited(Path::new("/proc/self/comm"), 4).unwrap();
+        assert_eq!(l.text.len(), 4);
+        assert!(l.read_only.is_some(), "a cut buffer must never be editable");
+        let small = tmp("limit").join("a.c");
+        fs::write(&small, "x".repeat(64)).unwrap();
+        assert!(load_limited(&small, 64).unwrap().read_only.is_none());
     }
 
     #[test]
