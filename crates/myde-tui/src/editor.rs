@@ -71,6 +71,12 @@ fn cell_bg(pos: usize, doc: &Document, deco: &Deco, theme: &Theme, line_bg: Colo
     line_bg
 }
 
+/// Combining accents (no width of their own). Joiners and variation selectors are not: they
+/// would change how wide a terminal draws the chars around them.
+fn combining(c: char) -> bool {
+    matches!(c, '\u{300}'..='\u{36F}' | '\u{1AB0}'..='\u{1AFF}' | '\u{1DC0}'..='\u{1DFF}' | '\u{20D0}'..='\u{20FF}' | '\u{FE20}'..='\u{FE2F}')
+}
+
 /// Returns the terminal cursor position of the primary caret if visible.
 #[allow(clippy::too_many_arguments)]
 pub fn render_editor(
@@ -202,6 +208,8 @@ pub fn render_editor(
         let mut col = if view.wrap { base } else { 0 };
         let mut pure = if view.wrap { visual_col(rope, from, st.tab_width) } else { 0 };
         let mut hint_i = deco.inlays.partition_point(|h| h.0 < from);
+        // The cell of the last char drawn: a combining accent after it joins it (`e` + U+0301 = é).
+        let mut last_cell = None;
         for (i, c) in rope.slice(from..to).chars().enumerate() {
             let i = i + (from - ls);
             while let Some((_, text)) = deco.inlays.get(hint_i).filter(|h| h.0 == ls + i) {
@@ -238,9 +246,16 @@ pub fn render_editor(
                 let x = x0 + (col - base) as u16;
                 if c == '\t' {
                     buf.set_stringn(x, y, " ".repeat(w), w, style);
+                    last_cell = None;
+                } else if combining(c) {
+                    if let Some(at) = last_cell {
+                        let joined = format!("{}{c}", buf[at].symbol());
+                        buf[at].set_symbol(&joined);
+                    }
                 } else {
                     let shown = if c.is_control() { '?' } else { c };
                     buf.set_stringn(x, y, shown.to_string(), w, style);
+                    last_cell = (w > 0).then_some((x, y));
                 }
             }
             col += w;
@@ -450,6 +465,12 @@ mod tests {
         assert!(cur.is_some(), "caret visible");
         let (_, cur) = draw_wrapped("aaa bbbb ccc dddd|", 11, 4, true);
         assert!(cur.is_some(), "caret visible after a word-wrapped full row");
+    }
+
+    #[test]
+    fn combining_accents_join_their_char() {
+        let (buf, _, _) = draw("|e\u{301}x\u{200d}y", 12, 1);
+        assert_eq!((buf[(3, 0)].symbol(), buf[(4, 0)].symbol(), buf[(5, 0)].symbol()), ("e\u{301}", "x", "y"));
     }
 
     #[test]
