@@ -934,6 +934,34 @@ fn enter_accepts_only_when_popup_open() {
     assert_eq!(text(&a), "zz\n", "no matching items: Enter inserts a newline");
 }
 
+/// One completion item whose edit starts at `start` (line, character).
+fn ranged_completion(start: (u32, u32)) -> Value {
+    json!({"textDocument/completion": {"isIncomplete": false, "items": [
+        {"label": "print_point", "filterText": "print_point", "kind": 3,
+         "textEdit": {"newText": "print_point", "range": {"start": {"line": start.0, "character": start.1},
+                                                         "end": {"line": 9, "character": 0}}}}]}})
+}
+
+#[test]
+fn completion_range_reaching_into_other_lines_never_deletes_them() {
+    let (_, _, mut a) = lsp_app("compl-far", "int keep = 1;\n", ranged_completion((0, 0)));
+    typ(&mut a, "pr");
+    assert!(pump(&mut a, |a| shown(a).first().is_some_and(|s| s == "print_point")), "{:?}", shown(&a));
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), "int keep = 1;\nprint_point");
+}
+
+#[test]
+fn completion_range_wider_than_linked_fields_does_not_crash() {
+    let (_, _, mut a) = lsp_app("compl-far-linked", "", ranged_completion((0, 0)));
+    typ(&mut a, "fori");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    typ(&mut a, "pr");
+    assert!(pump(&mut a, |a| shown(a).first().is_some_and(|s| s == "print_point")), "{:?}", shown(&a));
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), "for (int print_point = 0; print_point < n; print_point++) {\n    \n}");
+}
+
 #[test]
 fn typing_space_and_esc_close_popup() {
     let (_, _, mut a) = lsp_app("compl-close", "", completion_script());
