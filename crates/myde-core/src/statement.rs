@@ -59,7 +59,10 @@ pub fn complete_statement(doc: &Document, st: &Settings) -> Edit {
 fn finish_line(rope: &Rope, lang: Lang, st: &Settings, list: &[(usize, char)], line: usize) -> (Change, isize) {
     let (ls, le) = (line_start(rope, line), line_end(rope, line));
     let chars: Vec<char> = line_string(rope, line).chars().collect();
-    let (spans, _) = lex_line(lang, &chars.iter().collect::<String>(), state_at(rope, lang, line));
+    let state = state_at(rope, lang, line);
+    let (spans, next) = lex_line(lang, &chars.iter().collect::<String>(), state);
+    // A macro's continuation line, or a line whose string or comment goes on: no `;` or block.
+    let carried = state == LexState::Preproc || matches!(next, LexState::Str(_) | LexState::LineComment);
     let comment = |i: usize| spans.iter().any(|sp| sp.tok == Tok::Comment && sp.start <= i && i < sp.end);
     let code_end = (0..chars.len()).rev().find(|&i| !chars[i].is_whitespace() && !comment(i)).map_or(0, |i| i + 1);
     let balance = |open: char, close: char| -> usize {
@@ -82,7 +85,9 @@ fn finish_line(rope: &Rope, lang: Lang, st: &Settings, list: &[(usize, char)], l
     let trailing: String = chars[code_end..].iter().collect();
     let indent: String = chars.iter().take_while(|c| **c == ' ' || **c == '\t').collect();
     let unit = if indent.contains('\t') || lang.id == "go" { "\t".to_string() } else { st.indent_unit.clone() };
-    let finish = if lang.id == "python" {
+    let finish = if carried {
+        Finish::Nothing
+    } else if lang.id == "python" {
         python(code.trim())
     } else if c_like(lang) {
         let brace = ls + code.chars().count().saturating_sub(1);
@@ -285,6 +290,13 @@ mod tests {
         assert_eq!(c("struct list {\n    struct node *next|\n};"), "struct list {\n    struct node *next;\n    |\n};");
         assert_eq!(f("    case 1"), "int main() {\n    case 1:\n    |\n}");
         assert_eq!(f("    default"), "int main() {\n    default:\n    |\n}");
+    }
+
+    #[test]
+    fn review_macro_continuations_and_continued_strings_get_no_semicolon() {
+        assert_eq!(c("#define M(x) \\\n    foo(x)|\nint y;"), "#define M(x) \\\n    foo(x)\n    |\nint y;");
+        assert_eq!(c("#define M(x) \\\n    foo(x) \\|\n    + 1\n"), "#define M(x) \\\n    foo(x) \\\n    |\n    + 1\n");
+        assert_eq!(c("    s = \"ab\\|\ncd\";\n"), "    s = \"ab\\\n    |\ncd\";\n");
     }
 
     #[test]

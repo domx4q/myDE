@@ -55,8 +55,9 @@ pub(crate) fn structure(rope: &Rope, lang: Lang) -> (Vec<(usize, char)>, Vec<Lex
         }
         for s in spans.iter().filter(|s| s.tok == Tok::Punct) {
             for (i, &c) in chars.iter().enumerate().take(s.end).skip(s.start) {
+                // Not `==`, `<=`, `+=` …; `x=-1` and `p=&a` assign.
                 let op = |j: Option<usize>| j.and_then(|j| chars.get(j)).is_some_and(|c| "=!<>+-*/%&|^".contains(*c));
-                let lone_eq = c == '=' && !op(i.checked_sub(1)) && !op(Some(i + 1));
+                let lone_eq = c == '=' && !op(i.checked_sub(1)) && chars.get(i + 1) != Some(&'=');
                 if matches!(c, ';' | ',' | '(' | ')' | '[' | ']' | '{' | '}') || lone_eq {
                     out.push((ls + i, c));
                 }
@@ -89,19 +90,35 @@ fn first_code(rope: &Rope, lang: Lang, states: &[LexState], pp: &[bool], from: u
     limit
 }
 
-/// The `{` at `open` starts a function or statement body (after `)`, `else`, `do`, `;`, `{`,
-/// `}`, `:` or at the start), not a type body or an initializer.
-fn ends_statement(rope: &Rope, open: usize) -> bool {
-    let before = rope.slice(open.saturating_sub(80)..open).to_string();
-    let before = before.trim_end();
-    match before.chars().last() {
-        None => true,
-        Some(c) if ";{}:)".contains(c) => true,
-        Some(_) => {
-            let word = before.rsplit(|c: char| !(c.is_alphanumeric() || c == '_')).next().unwrap_or("");
-            word == "else" || word == "do"
+/// The last code before `pos` (no space, comment or preprocessor line).
+fn last_code(rope: &Rope, lang: Lang, states: &[LexState], pp: &[bool], pos: usize) -> Option<usize> {
+    for line in (0..=rope.char_to_line(pos)).rev().filter(|&l| !pp[l]) {
+        let text = line_string(rope, line);
+        let ls = line_start(rope, line);
+        let chars: Vec<char> = text.chars().collect();
+        let (spans, _) = lex_line(lang, &text, states[line]);
+        let hit = spans
+            .iter()
+            .filter(|s| s.tok != Tok::Comment)
+            .flat_map(|s| s.start..s.end)
+            .rfind(|&i| ls + i < pos && !chars[i].is_whitespace());
+        if let Some(i) = hit {
+            return Some(ls + i);
         }
     }
+    None
+}
+
+/// The `{` at `open` starts a function or statement body (after `)`, `else`, `do`, `;`, `{`,
+/// `}`, `:` or at the start; comments between do not matter), not a type body or an initializer.
+fn ends_statement(rope: &Rope, lang: Lang, states: &[LexState], pp: &[bool], open: usize) -> bool {
+    let Some(p) = last_code(rope, lang, states, pp, open) else { return true };
+    if ";{}:)".contains(rope.char(p)) {
+        return true;
+    }
+    let start = (0..=p).rev().take_while(|&q| crate::text::is_word_char(rope.char(q))).last().unwrap_or(p + 1);
+    let word = rope.slice(start..p + 1).to_string();
+    word == "else" || word == "do"
 }
 
 fn opener(c: char) -> char {
@@ -127,7 +144,7 @@ pub fn decl_extent(rope: &Rope, lang: Lang, pos: usize) -> Result<Extent, DeclEr
         while last + 1 < rope.len_lines() && line_string(rope, last).trim_end().ends_with('\\') {
             last += 1;
         }
-        return Ok(widen(rope, line_start(rope, first), crate::text::line_end(rope, last), true));
+        return Ok(widen(rope, lang, &states, line_start(rope, first), crate::text::line_end(rope, last), true));
     }
     let at = list.partition_point(|t| t.0 < pos);
     // Backwards to the start of the statement.
@@ -152,7 +169,7 @@ pub fn decl_extent(rope: &Rope, lang: Lang, pos: usize) -> Result<Extent, DeclEr
                 Some(close) if opener(close) == c => {
                     if stack.is_empty() && c == '{' {
                         // A function or statement body ended there: the declaration starts after it.
-                        if ends_statement(rope, p) {
+                        if ends_statement(rope, lang, &states, &pp, p) {
                             start = last_close + 1;
                             break;
                         }
@@ -184,6 +201,8 @@ pub fn decl_extent(rope: &Rope, lang: Lang, pos: usize) -> Result<Extent, DeclEr
     // Forwards to its end.
     let mut depth = 0usize;
     let mut end = None;
+    // The `;` that ends it (not for a function definition).
+    let mut semi = None;
     let mut init = false;
     for (j, &(p, c)) in list.iter().enumerate().skip(at) {
         match c {
@@ -212,6 +231,7 @@ pub fn decl_extent(rope: &Rope, lang: Lang, pos: usize) -> Result<Extent, DeclEr
             ')' | ']' | '}' => depth -= 1,
             ';' if depth == 0 => {
                 end = Some(p + 1);
+                semi = Some(j);
                 break;
             }
             ',' if depth == 0 => return Err(DeclError::Several),
@@ -231,6 +251,17 @@ pub fn decl_extent(rope: &Rope, lang: Lang, pos: usize) -> Result<Extent, DeclEr
         }
     }
     let top_level = !open.contains(&true);
+    // K&R (`int f(c) int c; {…}`): its parameter declarations end right before the body, which
+    // would stay behind.
+    if top_level
+        && let Some(k) = semi
+        && let Some(b) = list[k + 1..].iter().position(|t| matches!(t.1, '{' | '}')).map(|b| k + 1 + b)
+        && list[b].1 == '{'
+        && list[b - 1].1 == ';'
+        && first_code(rope, lang, &states, &pp, list[b - 1].0 + 1, list[b].0) == list[b].0
+    {
+        return Err(DeclError::Unknown);
+    }
     let first = first_code(rope, lang, &states, &pp, start, pos);
     // Only type words may stand before the name: no label, `case`, `else` …
     let prefix = rope.slice(first..pos).to_string();
@@ -247,31 +278,31 @@ pub fn decl_extent(rope: &Rope, lang: Lang, pos: usize) -> Result<Extent, DeclEr
             return Err(DeclError::Several);
         }
     }
-    Ok(widen(rope, first, end, top_level))
+    Ok(widen(rope, lang, &states, first, end, top_level))
+}
+
+/// Line `line` (starting in `state`) holds nothing but comments.
+fn comment_only(rope: &Rope, lang: Lang, state: LexState, line: usize) -> bool {
+    let (spans, _) = lex_line(lang, &line_string(rope, line), state);
+    !spans.is_empty() && spans.iter().all(|s| s.tok == Tok::Comment)
 }
 
 /// `from..to` plus a comment right above, a comment after it on its last line and the line
 /// breaks, when the declaration has its lines to itself.
-fn widen(rope: &Rope, from: usize, to: usize, top_level: bool) -> Extent {
+fn widen(rope: &Rope, lang: Lang, states: &[LexState], from: usize, to: usize, top_level: bool) -> Extent {
     let first_line = rope.char_to_line(from);
     let ls = line_start(rope, first_line);
     let from = if rope.slice(ls..from).chars().all(char::is_whitespace) { ls } else { from };
     let mut top = rope.char_to_line(from);
     if from == line_start(rope, top) {
-        while let Some(above) = top.checked_sub(1) {
-            let t = line_string(rope, above);
-            let t = t.trim();
-            if t.starts_with("//") {
-                top = above;
-            } else if t.ends_with("*/") {
-                let open = (0..=above).rev().find(|&l| line_string(rope, l).contains("/*"));
-                match open {
-                    Some(l) if line_string(rope, l).trim_start().starts_with("/*") => top = l,
-                    _ => break,
-                }
-            } else {
-                break;
-            }
+        while let Some(above) = top.checked_sub(1)
+            && comment_only(rope, lang, states[above], above)
+        {
+            top = above;
+        }
+        // A comment that began after code on its line: only its lines after the code go.
+        while top < first_line && states[top] != LexState::Normal {
+            top += 1;
         }
     }
     let from = if top < rope.char_to_line(from) { line_start(rope, top) } else { from };
@@ -295,6 +326,8 @@ pub fn word_hits(text: &str, lang: Lang, word: &str) -> Vec<(usize, usize)> {
     let mut state = LexState::Normal;
     for (n, line) in text.split('\n').enumerate() {
         let (spans, next) = lex_line(lang, line, state);
+        // A macro's continuation line is one preprocessor span: its names count too.
+        let spans = if state == LexState::Preproc { lex_line(lang, line, LexState::Normal).0 } else { spans };
         state = next;
         if !line.contains(word) {
             continue;
@@ -321,7 +354,7 @@ pub enum InitError {
 /// The start value of the declaration of the name at `pos` that ends at `end` (its `;`
 /// included): the text between `=` and `;`, without surrounding space.
 pub fn initializer(rope: &Rope, lang: Lang, pos: usize, end: usize) -> Result<(usize, usize), InitError> {
-    let (list, _, _) = structure(rope, lang);
+    let (list, states, _) = structure(rope, lang);
     let mut depth = 0usize;
     let mut eq = None;
     for &(p, c) in list.iter().filter(|t| t.0 > pos && t.0 < end) {
@@ -337,12 +370,21 @@ pub fn initializer(rope: &Rope, lang: Lang, pos: usize, end: usize) -> Result<(u
     }
     let eq = eq.ok_or(InitError::None)?;
     let stop = if end > 0 && rope.char(end - 1) == ';' { end - 1 } else { end };
+    // Comments at its ends stay out: `a + b // why` would swallow the rest of the line it goes to.
+    let mut comments: Vec<(usize, usize)> = Vec::new();
+    let first = rope.char_to_line(eq);
+    for (line, &state) in states.iter().enumerate().take(rope.char_to_line(stop) + 1).skip(first) {
+        let ls = line_start(rope, line);
+        let (spans, _) = lex_line(lang, &line_string(rope, line), state);
+        comments.extend(spans.iter().filter(|s| s.tok == Tok::Comment).map(|s| (ls + s.start, ls + s.end)));
+    }
+    let skip = |p: usize| rope.char(p).is_whitespace() || comments.iter().any(|c| c.0 <= p && p < c.1);
     let mut a = eq + 1;
-    while a < stop && rope.char(a).is_whitespace() {
+    while a < stop && skip(a) {
         a += 1;
     }
     let mut b = stop;
-    while b > a && rope.char(b - 1).is_whitespace() {
+    while b > a && skip(b - 1) {
         b -= 1;
     }
     if a == b {
@@ -542,6 +584,60 @@ mod tests {
     }
 
     #[test]
+    fn review_knr_bodies_and_comments_after_code_stay() {
+        let knr = "int f(c)\nint c;\n{\n  return c;\n}\nint g;\n";
+        assert_eq!(cut(knr, "f(", 0), Err(DeclError::Unknown), "the body would stay behind");
+        assert_eq!(cut(knr, "c;", 0), Err(DeclError::Unknown));
+        assert_eq!(cut(knr, "g;", 0), Ok(("int g;\n".into(), true)));
+        let two = "int f(a, b)\nint a;\nint b;\n{\n  return a;\n}\n";
+        assert_eq!(cut(two, "f(", 0), Err(DeclError::Unknown));
+        assert_eq!(cut("int g;\nstruct s {\n  int a;\n};\n", "g;", 0), Ok(("int g;\n".into(), true)), "no K&R");
+        let t = "/* a */ int y; /* b\n   c */\nint x;\n";
+        assert_eq!(cut(t, "x;", 0), Ok(("int x;\n".into(), true)), "`int y;` before the comment stays");
+        let t = "int y; /* b\n   c */\n// d\nint x;\n";
+        assert_eq!(cut(t, "x;", 0), Ok(("// d\nint x;\n".into(), true)));
+        let t = "int y;\n/* a\n * b */\nint x;\n";
+        assert_eq!(cut(t, "x;", 0), Ok(("/* a\n * b */\nint x;\n".into(), true)));
+    }
+
+    #[test]
+    fn review_a_comment_before_a_function_body_ends_that_function() {
+        let t = "int g;\nint f(void) // why\n{\n    g = 1;\n}\nint h(void) {\n    g = 2;\n}\n";
+        assert_eq!(cut(t, "h(", 0), Ok(("int h(void) {\n    g = 2;\n}\n".into(), true)), "f stays");
+        let t = "int g;\nint f(void) /* c */ {\n    g = 1;\n}\nint x;\n";
+        assert_eq!(cut(t, "x;", 0), Ok(("int x;\n".into(), true)));
+        let t = "void f(void) {\n    if (a) /* c */ {\n        g();\n    }\n    int y = 0;\n}\n";
+        assert_eq!(cut(t, "y", 0), Ok(("    int y = 0;\n".into(), false)));
+    }
+
+    #[test]
+    fn review_comments_at_the_ends_of_an_initializer_stay_out() {
+        let r = Rope::from_str("    int d = /* c */ a + b // why\n        ;\n    int e = a; /* x */\n");
+        let init = |name: &str| {
+            let text = r.to_string();
+            let pos = r.byte_to_char(text.find(name).unwrap());
+            let e = decl_extent(&r, Lang::C, pos).unwrap();
+            let end = (e.from..e.to).rev().find(|&p| r.char(p) == ';').unwrap() + 1;
+            initializer(&r, Lang::C, pos, end).map(|(a, b)| r.slice(a..b).to_string())
+        };
+        assert_eq!(init("d ="), Ok("a + b".into()));
+        assert_eq!(init("e ="), Ok("a".into()));
+        let r = Rope::from_str("    int x=-1;\n    int *p=&x;\n    int y=x==1;\n");
+        let init = |name: &str| {
+            let text = r.to_string();
+            let pos = r.byte_to_char(text.find(name).unwrap());
+            let e = decl_extent(&r, Lang::C, pos).unwrap();
+            initializer(&r, Lang::C, pos, e.to - 1).map(|(a, b)| r.slice(a..b).to_string())
+        };
+        assert_eq!(init("x="), Ok("-1".into()), "no space around `=`");
+        assert_eq!(init("p="), Ok("&x".into()));
+        assert_eq!(init("y="), Ok("x==1".into()));
+        let b = Rope::from_str("    struct p v = /* c */ {1, 2};\n");
+        let pos = 13;
+        assert_eq!(initializer(&b, Lang::C, pos, b.len_chars() - 1), Err(InitError::Braced));
+    }
+
+    #[test]
     fn parentheses_only_where_needed() {
         for v in ["x", "42", "\"a b\"", "f(a, b)", "(a + b)", "'c'", "p->x", "a[2]"] {
             assert!(!needs_parens(v), "{v}");
@@ -555,5 +651,13 @@ mod tests {
     fn word_hits_skip_comments_strings_and_longer_names() {
         let t = "int sum;\n// sum\nchar *s = \"sum\";\nint summe = sum + 1;\n";
         assert_eq!(word_hits(t, Lang::C, "sum"), vec![(0, 4), (3, 12)]);
+    }
+
+    #[test]
+    fn review_word_hits_in_macro_continuation_lines() {
+        let t = "#define TWICE(x) \\\n    (sum(x) + \\\n     sum(x))\nint sum(int a);\n";
+        assert_eq!(word_hits(t, Lang::C, "sum"), vec![(1, 5), (2, 5), (3, 4)], "every use stays visible");
+        let t = "#define S \\\n    \"sum\"\nint y;\n";
+        assert!(word_hits(t, Lang::C, "sum").is_empty(), "not in a string");
     }
 }

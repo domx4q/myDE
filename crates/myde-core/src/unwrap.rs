@@ -2,7 +2,7 @@
 //! one indentation step to the left; with `else`: remove or keep only the else branch.
 
 use crate::brackets::scan;
-use crate::lexer::Lang;
+use crate::lexer::{Lang, LexState};
 use crate::text::{line_start, line_string};
 use crate::transaction::Change;
 use ropey::Rope;
@@ -10,6 +10,7 @@ use ropey::Rope;
 /// The options at `pos`, innermost block first: menu text and the change.
 pub fn options(rope: &Rope, lang: Lang, pos: usize, unit: &str) -> Vec<(String, Change)> {
     let list = scan(rope, lang);
+    let states = crate::lexer::line_states(lang, rope);
     // `{}` and `()` pairs.
     let mut pairs: Vec<(usize, usize, char)> = Vec::new();
     let mut stack: Vec<(usize, char)> = Vec::new();
@@ -29,22 +30,27 @@ pub fn options(rope: &Rope, lang: Lang, pos: usize, unit: &str) -> Vec<(String, 
     let paren_open = |close: usize| pairs.iter().find(|&&(_, c, k)| k == '(' && c == close).map(|&(o, _, _)| o);
     let mut out = Vec::new();
     for (o, c) in around {
+        // Outside every block: a function body (also K&R's after `int a;`), a type or an initializer.
+        if !pairs.iter().any(|&(po, pc, k)| k == '{' && po < o && c < pc) {
+            break;
+        }
         let Some(b) = Block::read(rope, o, c, &paren_open) else { continue };
         match b.head {
             Head::Function => break,
             Head::Skip => {}
             Head::Keyword(k) => {
-                if let Some(ch) = b.unwrap_lines(rope, unit, b.head_line, b.close_line) {
+                if let Some(ch) = b.unwrap_lines(rope, &states, unit, b.head_line, b.close_line) {
                     out.push((format!("{k} auspacken"), ch));
                 }
             }
             Head::If => match b.else_block(rope, &pairs) {
                 Err(()) => {}
                 Ok(None) => out.extend(
-                    b.unwrap_lines(rope, unit, b.head_line, b.close_line).map(|ch| ("if auspacken".into(), ch)),
+                    b.unwrap_lines(rope, &states, unit, b.head_line, b.close_line)
+                        .map(|ch| ("if auspacken".into(), ch)),
                 ),
                 Ok(Some(e)) => {
-                    let then = b.body(rope, unit).map(|text| Change {
+                    let then = b.body(rope, &states, unit).map(|text| Change {
                         from: line_start(rope, b.head_line),
                         to: next_line(rope, e.close_line),
                         text,
@@ -60,7 +66,7 @@ pub fn options(rope: &Rope, lang: Lang, pos: usize, unit: &str) -> Vec<(String, 
                 let if_open = pairs.iter().find(|&&(_, c, k)| k == '{' && c == then_close).map(|&(o, _, _)| o);
                 let if_head = if_open.and_then(|io| Block::read(rope, io, then_close, &paren_open));
                 if let Some(h) = if_head.filter(|h| h.head == Head::If)
-                    && let Some(text) = b.body(rope, unit)
+                    && let Some(text) = b.body(rope, &states, unit)
                 {
                     let ch = Change { from: line_start(rope, h.head_line), to: next_line(rope, b.close_line), text };
                     out.push(("else auspacken".into(), ch));
@@ -187,12 +193,17 @@ impl Block {
         Some(b)
     }
 
-    /// The lines between `{` and `}`, one step to the left.
-    fn body(&self, rope: &Rope, unit: &str) -> Option<String> {
+    /// The lines between `{` and `}`, one step to the left (a line going on with a string as it is).
+    fn body(&self, rope: &Rope, states: &[LexState], unit: &str) -> Option<String> {
         let (a, z) = (rope.char_to_line(self.open) + 1, self.close_line);
         let mut out = String::new();
-        for l in a..z {
+        for (l, state) in states.iter().enumerate().take(z).skip(a) {
             let line = line_string(rope, l);
+            if matches!(state, LexState::Str(_)) {
+                out.push_str(&line);
+                out.push('\n');
+                continue;
+            }
             let line = line.strip_prefix(unit).map(str::to_string).unwrap_or_else(|| {
                 let n = line.chars().take(unit.chars().count()).take_while(|c| *c == ' ' || *c == '\t').count();
                 line.chars().skip(n).collect()
@@ -204,8 +215,8 @@ impl Block {
     }
 
     /// Lines `head..=close` replaced by the body.
-    fn unwrap_lines(&self, rope: &Rope, unit: &str, head: usize, close: usize) -> Option<Change> {
-        let text = self.body(rope, unit)?;
+    fn unwrap_lines(&self, rope: &Rope, states: &[LexState], unit: &str, head: usize, close: usize) -> Option<Change> {
+        let text = self.body(rope, states, unit)?;
         Some(Change { from: line_start(rope, head), to: next_line(rope, close), text })
     }
 
@@ -313,6 +324,19 @@ mod tests {
         assert!(labels(chain, "b()").is_empty(), "else if");
         assert!(labels("void f(int k) {\n    switch (k) {\n    case 1:\n        a();\n    }\n}\n", "a()").is_empty());
         assert!(labels("struct p {\n    int x;\n};\n", "int x").is_empty());
+    }
+
+    #[test]
+    fn review_a_string_continued_by_a_backslash_keeps_its_text() {
+        let t = "void f(void) {\n    if (x) {\n        puts(\"a\\\n    b\");\n    }\n}\n";
+        assert_eq!(apply(t, "puts", "if auspacken"), Ok("void f(void) {\n    puts(\"a\\\n    b\");\n}\n".into()));
+    }
+
+    #[test]
+    fn review_a_knr_body_is_no_block() {
+        let t = "int f(a)\nint a;\n{\n    if (a) {\n        g();\n    }\n    return a;\n}\n";
+        assert!(labels(t, "return").is_empty(), "the function body of a K&R definition");
+        assert_eq!(labels(t, "g()"), ["if auspacken"]);
     }
 
     #[test]
