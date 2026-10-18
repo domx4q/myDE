@@ -41,9 +41,18 @@ pub fn surround(rope: &Rope, first: usize, last: usize, kind: Kind, unit: &str) 
         .map_or_else(String::new, |l| indent_of(rope, l));
     let esc = |s: &str| s.replace('$', "$$");
     let raw = lines.iter().map(|l| esc(l)).collect::<Vec<_>>().join("\n");
+    // A line going on with a string (after a `\`) keeps its text.
+    let states = crate::lexer::line_states(crate::Lang::C, rope);
     let inner = lines
         .iter()
-        .map(|l| if l.trim().is_empty() { esc(l) } else { format!("{unit}{}", esc(l)) })
+        .zip(first..)
+        .map(|(l, k)| {
+            if l.trim().is_empty() || matches!(states[k], crate::lexer::LexState::Str(_)) {
+                esc(l)
+            } else {
+                format!("{unit}{}", esc(l))
+            }
+        })
         .collect::<Vec<_>>()
         .join("\n");
     let i = esc(&indent);
@@ -100,6 +109,12 @@ mod tests {
         assert_eq!(wrap("x();\n", 0, 0, Kind::For, "  ").1, ["int i = 0; i < n; i++"]);
         assert_eq!(wrap("x();\n", 0, 0, Kind::Block, "  ").0, "{\n  x();\n}\n");
         assert_eq!(wrap("x();\n", 0, 0, Kind::While, "  ").0, "while (bedingung) {\n  x();\n}\n");
+    }
+
+    #[test]
+    fn review_a_string_continued_by_a_backslash_keeps_its_text() {
+        let t = "    puts(\"a\\\nb\");\n";
+        assert_eq!(wrap(t, 0, 1, Kind::Block, "    ").0, "    {\n        puts(\"a\\\nb\");\n    }\n");
     }
 
     #[test]
