@@ -552,7 +552,13 @@ impl App {
     /// Answer to the compile_flags.txt question; the build runs either way.
     pub(crate) fn compile_flags_answer(&mut self, create: bool, run: bool) {
         if create {
-            match std::fs::write(self.root.join("compile_flags.txt"), "-Wall\n-Wextra\n-I.\n") {
+            // Only a new file: never through a (planted) link, never over one made meanwhile.
+            let made = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(self.root.join("compile_flags.txt"))
+                .and_then(|mut f| std::io::Write::write_all(&mut f, b"-Wall\n-Wextra\n-I.\n"));
+            match made {
                 Ok(()) => self.lsp.restart(),
                 Err(e) => return self.set_error(format!("compile_flags.txt: {e}")),
             }
