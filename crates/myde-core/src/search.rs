@@ -55,13 +55,41 @@ pub fn next_index(matches: &[(usize, usize)], pos: usize, forward: bool) -> Opti
     }
 }
 
+/// `replacement` for the regex crate: `$1a` is group 1 and `a`, as in JetBrains (the crate reads
+/// a group named `1a`, which cannot exist, and would drop the text).
+pub fn template(replacement: &str) -> String {
+    let c: Vec<char> = replacement.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < c.len() {
+        if c[i] == '$' && c.get(i + 1) == Some(&'$') {
+            out.push_str("$$");
+            i += 2;
+            continue;
+        }
+        if c[i] == '$' {
+            let j = (i + 1..c.len()).find(|&j| !c[j].is_ascii_digit()).unwrap_or(c.len());
+            if j > i + 1 && (c[j..].first().is_some_and(|d| d.is_alphanumeric() || *d == '_')) {
+                out.push_str("${");
+                out.extend(&c[i + 1..j]);
+                out.push('}');
+                i = j;
+                continue;
+            }
+        }
+        out.push(c[i]);
+        i += 1;
+    }
+    out
+}
+
 pub fn expand(re: &Regex, hay: &str, replacement: &str, regex: bool) -> String {
     if !regex {
         return replacement.to_string();
     }
     let mut dst = String::new();
     if let Some(caps) = re.captures(hay) {
-        caps.expand(replacement, &mut dst);
+        caps.expand(&template(replacement), &mut dst);
     }
     dst
 }
@@ -77,7 +105,7 @@ fn expand_at(rope: &Rope, range: (usize, usize), re: &Regex, replacement: &str, 
             && caps.get(0).is_some_and(|m| (m.start(), m.end()) == (a, b))
         {
             let mut dst = String::new();
-            caps.expand(replacement, &mut dst);
+            caps.expand(&template(replacement), &mut dst);
             return dst;
         }
     }
@@ -98,6 +126,7 @@ pub fn replace_one(doc: &Document, range: (usize, usize), re: &Regex, replacemen
 pub fn replace_all(doc: &Document, re: &Regex, replacement: &str, regex: bool) -> Option<Edit> {
     let rope = doc.rope();
     let text = rope.to_string();
+    let replacement = &template(replacement);
     let changes: Vec<Change> = re
         .captures_iter(&text)
         .filter_map(|caps| {
@@ -171,6 +200,17 @@ mod tests {
         assert_eq!(run("foo fooo|", |d| replace_all(d, &re, "$1", true)), "oo ooo|");
         let re = q("$").compile().unwrap().unwrap();
         assert_eq!(run("a$b|", |d| replace_all(d, &re, "$1", false)), "a$1b|");
+    }
+
+    #[test]
+    fn review_a_group_number_followed_by_a_word_char_keeps_both() {
+        let re = Query { regex: true, ..q("(\\w+)=(\\d)") }.compile().unwrap().unwrap();
+        assert_eq!(run("x=1 y=2|", |d| replace_all(d, &re, "$1_old=$2a", true)), "x_old=1a y_old=2a|");
+        assert_eq!(template("$1a $$1a ${2}b $name $12 $"), "${1}a $$1a ${2}b $name $12 $");
+        let d = doc("|k=5");
+        let mut d2 = doc("|k=5");
+        d2.apply(replace_one(&d, (0, 3), &re, "$1x$2", true).unwrap()).unwrap();
+        assert_eq!(d2.rope().to_string(), "kx5");
     }
 
     #[test]

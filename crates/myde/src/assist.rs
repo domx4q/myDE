@@ -25,7 +25,12 @@ impl App {
                         v.iter().any(|(p, ver)| self.docs.iter().any(|d| d.doc.path == *p && d.doc.version() != *ver))
                     };
                     // The versions belong to this edit, whichever arrives first: edit or command reply.
-                    if self.command_versions.take().as_ref().is_some_and(changed) {
+                    let Some(versions) = self.command_versions.take() else {
+                        // Unasked (no command of the user runs): no text the edit was made for.
+                        self.lsp.respond(id, json!({"applied": false, "failureReason": "no command pending"}));
+                        continue;
+                    };
+                    if changed(&versions) {
                         self.set_error("Datei wurde inzwischen geändert – Aktion verworfen");
                         self.lsp.respond(id, json!({"applied": false, "failureReason": "document changed"}));
                         continue;
@@ -58,6 +63,10 @@ impl App {
         let Some((path, list)) = parse_diagnostics(params) else { return };
         let enc = self.lsp.enc_of(&path);
         let Some(dv) = self.docs.iter_mut().find(|d| d.doc.path == path) else { return };
+        // Late ones for an older text: their places no longer fit (the current ones follow).
+        if params["version"].as_u64().is_some_and(|v| v != dv.doc.version()) {
+            return;
+        }
         let rope = dv.doc.rope();
         let mut diags: Vec<Diag> = list
             .into_iter()
@@ -161,6 +170,7 @@ impl App {
                         self.set_error(format!("Aktion fehlgeschlagen: {e}"))
                     }
                     Pending::SafeDelete(sd) => self.on_safe_delete(Err(e), *sd),
+                    Pending::InlineAst(p) => self.on_inline_ast(Err(e), *p),
                     Pending::ExtractFn(st) => self.on_extract_fn(Err(e), *st),
                     Pending::ChangeSig(f) => self.on_signature_flow(Err(e), *f),
                     // Not again for this version: a failing server would be asked on every tick.
@@ -201,6 +211,7 @@ impl App {
             Pending::ChangeSig(f) => self.on_signature_flow(Ok(v), *f),
             Pending::Inlays { doc, version } => self.on_inlays(v, doc, version),
             Pending::Inline { doc, version, head } => self.on_inline(v, (doc, head, version)),
+            Pending::InlineAst(p) => self.on_inline_ast(Ok(v), *p),
             Pending::TypeInfo { from, version } => self.on_type_info(v, from, version),
             Pending::Highlight { doc, version, head, pin } => self.on_highlight(v, (doc, head, version), pin),
             Pending::Imports { doc, version, count } => self.on_imports(v, doc, version, count),

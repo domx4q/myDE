@@ -89,6 +89,8 @@ pub enum Pending {
         version: u64,
         head: usize,
     },
+    /// The syntax tree of the function body for an Inline Variable.
+    InlineAst(Box<crate::inline::Plan>),
     /// One of the three questions of a Safe Delete.
     SafeDelete(Box<crate::safedelete::SafeDelete>),
     /// `documentHighlight` at `head`; `pin`: Ctrl+Shift+F7.
@@ -135,6 +137,9 @@ pub enum Pending {
 }
 
 const STALL: Duration = Duration::from_secs(20);
+/// An answer this late is no use any more: the request is forgotten (a server that talks but
+/// never answers must not fill memory).
+const FORGET: Duration = Duration::from_secs(600);
 /// A server ready this long counts as stable: its earlier crashes are forgiven.
 const STABLE: Duration = Duration::from_secs(60);
 /// Crashes in a row without a stable phase before the server is given up.
@@ -388,6 +393,7 @@ impl Server {
             LspState::Restarting(at) if now >= at => self.start(),
             LspState::Starting | LspState::Ready => {
                 self.forgive(now);
+                self.pending.retain(|_, (_, t)| now.saturating_duration_since(*t) < FORGET);
                 let waiting = self.pending.values().any(|(_, t)| now.saturating_duration_since(*t) > STALL);
                 let silent = now.saturating_duration_since(self.last_rx) > STALL;
                 let dead = self.client.as_ref().is_some_and(|c| !c.is_alive());
@@ -605,5 +611,25 @@ impl Lsp {
         if let Some(s) = self.servers.get(self.current) {
             s.respond(id, result);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unanswered_requests_are_forgotten_while_the_server_talks() {
+        let mut s = Server::new(vec!["true".into()], vec!["c"], PathBuf::from("/"), Arc::new(OnceLock::new()));
+        let t0 = Instant::now();
+        s.state = LspState::Ready;
+        s.pending.insert(1, (Pending::Completion, t0));
+        let later = t0 + FORGET;
+        s.pending.insert(2, (Pending::Signature, later));
+        // Notifications keep coming: no restart, but the old question goes.
+        s.last_rx = later;
+        s.tick(later);
+        assert_eq!(s.state, LspState::Ready);
+        assert_eq!(s.pending.keys().copied().collect::<Vec<_>>(), vec![2]);
     }
 }

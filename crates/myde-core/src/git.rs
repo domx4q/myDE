@@ -161,6 +161,10 @@ fn harmless(key: &str, value: &str) -> bool {
         ("gpg", false, "format") | ("gpg", true, "allowedsignersfile") => true,
         ("protocol", false, "version") => true,
         ("url", true, n) => matches!(n, "insteadof" | "pushinsteadof"),
+        // `git gc --auto` after a commit runs it; `--trailer` runs trailer commands.
+        ("gc", _, "recentobjectshook") | ("trailer", true, "cmd" | "command") => false,
+        // Push over HTTP writes the server's cookies into any file named here.
+        ("http", _, "savecookies" | "cookiefile") => false,
         ("diff" | "merge" | "gpg" | "protocol" | "url" | "push" | "core" | "filter", _, _) => false,
         // Programs only: helpers, hooks, tools, editors, pagers, transports, tracing.
         (
@@ -358,6 +362,13 @@ filename a.c
             ("local", "core.worktree", "../../../cli"),
             ("local", "core.hookspath", ".husky"),
             ("local", "includeif.onbranch:feature.path", "evil.cfg"),
+            ("local", "gc.auto", "1"),
+            ("local", "gc.recentObjectsHook", "./evil"),
+            ("local", "trailer.sign.key", "Signed-off-by: "),
+            ("local", "trailer.sign.cmd", "./evil"),
+            ("local", "http.proxy", "http://proxy:3128"),
+            ("local", "http.https://example.org.saveCookies", "true"),
+            ("local", "http.cookieFile", "/home/ann/.bashrc"),
         ]);
         assert_eq!(
             risky_config(&out),
@@ -374,6 +385,10 @@ filename a.c
                 "hook.lint.command",
                 "remote.origin.uploadpack",
                 "includeif.onbranch:feature.path",
+                "gc.recentobjectshook",
+                "trailer.sign.cmd",
+                "http.https://example.org.savecookies",
+                "http.cookiefile",
             ]
         );
         assert!(risky_config(&cfg(&[("global", "core.sshcommand", "ssh -i k")])).is_empty(), "own settings count");

@@ -20,8 +20,14 @@ pub fn path_to_uri(p: &Path) -> String {
     s
 }
 
+/// The local path of a `file:` URI; another host (`file://server/x`) gives none.
 pub fn uri_to_path(uri: &str) -> Option<PathBuf> {
-    let rest = uri.strip_prefix("file://")?.as_bytes();
+    let rest = uri.strip_prefix("file://")?;
+    let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+    if !rest.starts_with('/') {
+        return None;
+    }
+    let rest = rest.as_bytes();
     let mut out = Vec::with_capacity(rest.len());
     let mut i = 0;
     while i < rest.len() {
@@ -45,8 +51,13 @@ pub fn pos_json(p: LspPos) -> Value {
     json!({"line": p.0, "character": p.1})
 }
 
+/// A position number; too big ones saturate (cut to 32 bits they could land in the text).
+pub fn lsp_u32(v: &Value) -> Option<u32> {
+    v.as_u64().map(|n| u32::try_from(n).unwrap_or(u32::MAX))
+}
+
 fn parse_pos(v: &Value) -> Option<LspPos> {
-    Some((v.get("line")?.as_u64()? as u32, v.get("character")?.as_u64()? as u32))
+    Some((lsp_u32(v.get("line")?)?, lsp_u32(v.get("character")?)?))
 }
 
 pub fn parse_range(v: &Value) -> Option<LspRange> {
@@ -206,10 +217,12 @@ pub fn parse_text_edits(v: &Value) -> Vec<(LspRange, String)> {
     })
 }
 
-/// Text edits of a `WorkspaceEdit` (`changes` and `documentChanges`); file operations are skipped.
+/// Text edits of a `WorkspaceEdit` (`documentChanges`, else `changes`: a server may send both,
+/// with the same edits); file operations are skipped.
 pub fn parse_workspace_edit(v: &Value) -> Vec<FileEdits> {
     let mut out: Vec<FileEdits> = Vec::new();
-    if let Some(map) = v.get("changes").and_then(Value::as_object) {
+    let versioned = v.get("documentChanges").and_then(Value::as_array).is_some();
+    if !versioned && let Some(map) = v.get("changes").and_then(Value::as_object) {
         for (uri, edits) in map {
             if let Some(p) = uri_to_path(uri) {
                 out.push((p, parse_text_edits(edits)));
@@ -311,18 +324,19 @@ pub fn decode_semantic_tokens(v: &Value) -> Vec<SemToken> {
     let data: Vec<u32> = v
         .get("data")
         .and_then(Value::as_array)
-        .map(|a| a.iter().map(|x| x.as_u64().unwrap_or(0) as u32).collect())
+        .map(|a| a.iter().map(|x| lsp_u32(x).unwrap_or(0)).collect())
         .unwrap_or_default();
     let (mut line, mut start) = (0u32, 0u32);
     data.as_chunks::<5>()
         .0
         .iter()
         .map(|c| {
+            // Server numbers: a wrong delta must not overflow.
             if c[0] > 0 {
-                line += c[0];
+                line = line.saturating_add(c[0]);
                 start = c[1];
             } else {
-                start += c[1];
+                start = start.saturating_add(c[1]);
             }
             SemToken { line, start, len: c[2], kind: c[3], mods: c[4] }
         })
@@ -386,7 +400,7 @@ mod tests {
         assert_eq!(to_lsp(&r, 4), (1, 1));
         assert_eq!(from_lsp(&r, (1, 1)), 4);
         assert_eq!(from_lsp(&r, (0, 99)), 2);
-        assert_eq!(from_lsp(&r, (9, 0)), 3);
+        assert_eq!(from_lsp(&r, (9, 0)), r.len_chars(), "past the last line: the document end");
     }
 
     #[test]
@@ -469,12 +483,16 @@ mod tests {
         let edits = parse_text_edits(&serde_json::json!([
             {"range": {"start": {"line": 0, "character": 6}, "end": {"line": 0, "character": 7}}, "newText": " = "},
             {"range": {"start": {"line": 0, "character": 3}, "end": {"line": 0, "character": 5}}, "newText": " "},
-            {"range": {"start": {"line": 0, "character": 4}, "end": {"line": 0, "character": 6}}, "newText": "overlap"}]));
-        let changes = edits_to_changes(&rope, &edits);
-        assert_eq!(changes.len(), 2);
+            {"range": {"start": {"line": 0, "character": 3}, "end": {"line": 0, "character": 5}}, "newText": " "}]));
+        let changes = edits_to_changes(&rope, &edits).unwrap();
+        assert_eq!(changes.len(), 2, "the repeated edit counts once");
         let mut out = rope.clone();
         myde_core::Transaction::new(&rope, changes).apply(&mut out);
         assert_eq!(out.to_string(), "int x = 1;");
+        let overlap = parse_text_edits(&serde_json::json!([
+            {"range": {"start": {"line": 0, "character": 3}, "end": {"line": 0, "character": 5}}, "newText": " "},
+            {"range": {"start": {"line": 0, "character": 4}, "end": {"line": 0, "character": 6}}, "newText": "overlap"}]));
+        assert_eq!(edits_to_changes(&rope, &overlap), None);
     }
 
     #[test]
@@ -572,6 +590,44 @@ mod tests {
             ]
         );
         assert!(decode_semantic_tokens(&json!({"data": [1, 2]})).is_empty());
+    }
+
+    #[test]
+    fn huge_semantic_token_deltas_do_not_overflow() {
+        let max = u64::from(u32::MAX);
+        let t = decode_semantic_tokens(&json!({"data": [max, max, 1, 0, 0, max, 0, 1, 0, 0, 0, max, 1, 0, 0]}));
+        assert_eq!(t.len(), 3);
+        assert_eq!((t[2].line, t[2].start), (u32::MAX, u32::MAX));
+    }
+
+    #[test]
+    fn positions_beyond_32_bits_saturate() {
+        let big = (1u64 << 32) + 1;
+        let r = json!({"start": {"line": big, "character": 0}, "end": {"line": 0, "character": big}});
+        assert_eq!(parse_range(&r), Some(((u32::MAX, 0), (0, u32::MAX))), "not line 1 and column 1");
+        assert_eq!(
+            parse_range(&json!({"start": {"line": -1, "character": 0}, "end": {"line": 0, "character": 0}})),
+            None
+        );
+    }
+
+    #[test]
+    fn uris_of_other_hosts_are_no_local_paths() {
+        assert_eq!(uri_to_path("file://localhost/p/a.c").unwrap(), PathBuf::from("/p/a.c"));
+        assert!(uri_to_path("file://server/p/a.c").is_none(), "would be the relative path server/p/a.c");
+        assert!(uri_to_path("file://").is_none());
+    }
+
+    #[test]
+    fn document_changes_win_over_changes() {
+        let r = json!({"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}});
+        let v = json!({"changes": {"file:///p/a.c": [{"range": r, "newText": "x"}]},
+                       "documentChanges": [{"textDocument": {"uri": "file:///p/a.c", "version": 1},
+                                            "edits": [{"range": r, "newText": "x"}]}]});
+        assert_eq!(
+            parse_workspace_edit(&v),
+            vec![(PathBuf::from("/p/a.c"), vec![(((0, 0), (0, 1)), "x".to_string())])]
+        );
     }
 
     #[test]

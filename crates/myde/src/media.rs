@@ -11,6 +11,8 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 pub const PDF_LIMIT: Duration = Duration::from_secs(10);
+/// Text of a PDF beyond what the editor opens is not shown.
+const PDF_TEXT_MAX: u64 = myde_core::fileio::MAX_EDITABLE;
 pub const PDF_RO: &str = "PDF – F4 öffnet das Original";
 pub const IMAGE_RO: &str = "Bild – F4 öffnet das Original";
 
@@ -190,15 +192,19 @@ pub fn pdf_text(cmd: &[String], file: &Path, limit: Duration) -> Result<String, 
     let out = private_dir().map_err(|e| e.to_string())?.join(format!("pdf-{n}.txt"));
     let _ = std::fs::remove_file(&out);
     let file_out = std::fs::OpenOptions::new().write(true).create_new(true).open(&out).map_err(|e| e.to_string())?;
-    let mut child = match Command::new(exe)
-        .args(extra)
-        .arg(arg(file))
-        .arg("-")
-        .stdin(Stdio::null())
-        .stdout(file_out)
-        .stderr(Stdio::null())
-        .spawn()
-    {
+    let mut command = Command::new(exe);
+    command.args(extra).arg(arg(file)).arg("-").stdin(Stdio::null()).stdout(file_out).stderr(Stdio::null());
+    // A crafted PDF unpacks to gigabytes of text: the extractor writes at most one byte more than
+    // a tab may hold (SIGXFSZ ends it), instead of filling the temp folder and myDE's memory.
+    // SAFETY: setrlimit is async-signal-safe and only reads the local behind the pointer.
+    unsafe {
+        command.pre_exec(|| {
+            let max = PDF_TEXT_MAX + 1;
+            libc::setrlimit(libc::RLIMIT_FSIZE, &libc::rlimit { rlim_cur: max, rlim_max: max });
+            Ok(())
+        });
+    }
+    let mut child = match command.spawn() {
         Ok(c) => c,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(format!("{exe} nicht gefunden")),
         Err(e) => return Err(format!("{exe}: {e}")),
@@ -216,8 +222,12 @@ pub fn pdf_text(cmd: &[String], file: &Path, limit: Duration) -> Result<String, 
             }
         }
     };
+    let too_big = std::fs::metadata(&out).is_ok_and(|m| m.len() > PDF_TEXT_MAX);
     let text = std::fs::read(&out).map(|b| String::from_utf8_lossy(&b).into_owned());
     let _ = std::fs::remove_file(&out);
+    if too_big {
+        return Err(format!("Text der PDF über {} MB", PDF_TEXT_MAX / 1_000_000));
+    }
     match text {
         Ok(t) if status.success() && t.replace('\u{c}', "").trim().is_empty() => {
             Err("die PDF enthält keinen Text (eingescannt?)".into())
@@ -371,6 +381,15 @@ mod tests {
         let r = pdf_text(&cmd, Path::new("/x.pdf"), Duration::from_millis(200));
         assert_eq!(r, Err("sh antwortet nicht".into()));
         assert!(t.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn endless_text_from_a_pdf_is_cut_off() {
+        let cmd: Vec<String> = ["sh", "-c", "head -c 50000000 /dev/zero | tr '\\0' a"].map(String::from).to_vec();
+        let t = Instant::now();
+        let r = pdf_text(&cmd, Path::new("/bombe.pdf"), Duration::from_secs(20));
+        assert_eq!(r, Err("Text der PDF über 10 MB".into()));
+        assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
     }
 
     #[test]

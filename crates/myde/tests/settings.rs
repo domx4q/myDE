@@ -103,6 +103,7 @@ fn numbers_are_checked_and_applied() {
     assert_eq!(a.settings.tab_width, 4);
 }
 
+#[cfg(feature = "run")]
 #[test]
 fn lists_are_written_like_shell_words() {
     let (d, mut a) = app("list", Some(TEMPLATE));
@@ -114,6 +115,7 @@ fn lists_are_written_like_shell_words() {
     assert_eq!(a.config.build.cflags, ["-Wall", "-DX=a b"]);
 }
 
+#[cfg(all(feature = "lsp", feature = "format"))]
 #[test]
 fn restart_settings_say_so() {
     let (d, mut a) = app("restart", Some(TEMPLATE));
@@ -137,6 +139,7 @@ fn a_broken_config_is_never_overwritten() {
     assert!(a.status().unwrap().contains("fehlerhaft"), "{:?}", a.status());
 }
 
+#[cfg(feature = "vim")]
 #[test]
 fn a_missing_config_is_created() {
     let (d, mut a) = app("missing", None);
@@ -167,6 +170,7 @@ fn the_last_row_opens_config_toml_and_saving_it_applies() {
 
 // ---- review fixes ----
 
+#[cfg(feature = "format")]
 #[test]
 fn a_key_inside_a_multi_line_string_is_not_touched() {
     let text = "[format]\nstyle = \"\"\"\ncommand = [\"evil\"]\n\"\"\"\n";
@@ -177,6 +181,7 @@ fn a_key_inside_a_multi_line_string_is_not_touched() {
     assert!(a.status().unwrap().contains("anderen Form"), "{:?}", a.status());
 }
 
+#[cfg(all(feature = "terminal", feature = "lsp"))]
 #[test]
 fn feature_switches_and_the_server_wait_for_a_restart() {
     let (d, mut a) = app("features", Some(TEMPLATE));
@@ -194,6 +199,68 @@ fn feature_switches_and_the_server_wait_for_a_restart() {
     key(&mut a, KeyCode::Enter, M::NONE);
     assert!(config_text(&d).contains("command = [\"mein-server\"]"));
     assert_eq!(a.config.lsp.command[0], "clangd");
+}
+
+#[cfg(feature = "vim")]
+#[test]
+fn the_vim_switch_ends_insert_mode_like_the_action() {
+    use myde::vim::Mode;
+    let (_d, mut a) = app("vim", Some("[editor]\nvim = true\n"));
+    assert!(a.vim.on);
+    key(&mut a, KeyCode::Char('i'), M::NONE);
+    assert_eq!(a.vim.mode, Mode::Insert);
+    open(&mut a, "vim-modus");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(!a.vim.on);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(a.vim.on);
+    assert_eq!(a.vim.mode, Mode::Normal, "on again: Normal, not the old Insert");
+}
+
+#[test]
+fn saving_config_toml_through_a_link_applies_too() {
+    let d = tmp("link");
+    fs::write(d.join("config/config.toml"), TEMPLATE).unwrap();
+    std::os::unix::fs::symlink(d.join("config/config.toml"), d.join("verweis.toml")).unwrap();
+    fs::write(d.join("main.c"), "int main(void) { return 0; }\n").unwrap();
+    let mut a = App::new(Options {
+        files: vec![d.join("verweis.toml")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    let i = a.active;
+    a.docs[i].doc.replace_all(&TEMPLATE.replace("# tab_width = 4", "tab_width = 7")).unwrap();
+    key(&mut a, KeyCode::Char('s'), M::CONTROL);
+    assert_eq!(a.settings.tab_width, 7);
+}
+
+#[test]
+fn reloading_reports_unknown_features_and_keeps_values_of_an_unreadable_file() {
+    let (d, mut a) = app("reload", Some(TEMPLATE));
+    a.open(&d.join("config/config.toml"));
+    let i = a.active;
+    a.docs[i].doc.replace_all("[editor]\ntab_width = 5\n[features]\nterminl = false\n").unwrap();
+    key(&mut a, KeyCode::Char('s'), M::CONTROL);
+    assert_eq!(a.settings.tab_width, 5);
+    assert!(a.status().unwrap().contains("terminl"), "{:?}", a.status());
+    // Not UTF-8 any more (saved as ISO-8859-1): the old values stay, not the defaults.
+    fs::write(d.join("config/config.toml"), b"[editor]\ntab_width = 5 # Gr\xf6\xdfe\n").unwrap();
+    a.reload(i);
+    a.docs[i].doc.replace_all("[editor]\ntab_width = 3 # Größe\n").unwrap();
+    key(&mut a, KeyCode::Char('s'), M::CONTROL);
+    assert_eq!(fs::read(d.join("config/config.toml")).unwrap(), b"[editor]\ntab_width = 3 # Gr\xf6\xdfe\n");
+    assert_eq!(a.settings.tab_width, 5, "{:?}", a.status());
+    assert!(a.status().unwrap().contains("config.toml"), "{:?}", a.status());
+}
+
+#[cfg(feature = "find-in-path")]
+#[test]
+fn the_cargo_spelling_of_a_feature_and_a_byte_order_mark_are_changed_in_place() {
+    let (d, mut a) = app("alias", Some("\u{feff}[features]\nfind-in-path = false\n"));
+    open(&mut a, "funktionen › find-in-path");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(config_text(&d), "\u{feff}[features]\nfind_in_path = true\n", "{:?}", a.status());
 }
 
 #[test]

@@ -33,7 +33,8 @@ impl BookmarkState {
                 continue;
             };
             let m = m.and_then(|m| m.chars().next()).filter(|&c| valid(c));
-            if !path.is_empty() && line > 0 {
+            // A file gone since then takes its bookmarks along (Spec 12.1: dropped silently).
+            if !path.is_empty() && line > 0 && Path::new(path).is_file() {
                 closed.entry(PathBuf::from(path)).or_default().push((line - 1, m));
             }
         }
@@ -203,17 +204,25 @@ impl App {
 
     /// The entries of the list `Shift+F11`.
     pub(crate) fn bookmark_items(&self) -> Vec<GotoItem> {
+        // A closed file is read once, decoded like the editor does (ISO-8859-1, no FIFO).
+        let mut texts: HashMap<PathBuf, Option<String>> = HashMap::new();
         self.all_bookmarks()
             .into_iter()
             .map(|(path, line, m)| {
                 let shown = path.strip_prefix(&self.root).unwrap_or(&path).display().to_string();
-                let text = self
-                    .docs
-                    .iter()
-                    .find(|dv| dv.doc.path == path)
-                    .map(|dv| dv.doc.rope().line(line).to_string())
-                    .or_else(|| std::fs::read_to_string(&path).ok().and_then(|t| t.lines().nth(line).map(String::from)))
-                    .unwrap_or_default();
+                let text = match self.docs.iter().find(|dv| dv.doc.path == path) {
+                    Some(dv) => {
+                        let r = dv.doc.rope();
+                        if line < r.len_lines() { r.line(line).to_string() } else { String::new() }
+                    }
+                    None => texts
+                        .entry(path.clone())
+                        .or_insert_with(|| crate::places::file_text(&path, myde_core::fileio::MAX_EDITABLE))
+                        .as_deref()
+                        .and_then(|t| t.lines().nth(line))
+                        .unwrap_or_default()
+                        .to_string(),
+                };
                 GotoItem {
                     kind: 'B',
                     name: format!("{} {shown}:{}", m.unwrap_or('✓'), line + 1),

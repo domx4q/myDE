@@ -652,6 +652,49 @@ fn word_fwd(rope: &Rope, pos: usize, big: bool) -> usize {
     p
 }
 
+/// `w` after an operator (`dw`, `yw`), as Vim's `fwd_word` with `eol`: the last step stops at
+/// the end of its line instead of going on to the next word; an empty line counts as a word.
+/// The operator then turns an end at a line start into whole lines or the line end before.
+pub fn word_fwd_op(rope: &Rope, pos: usize, big: bool, count: usize) -> usize {
+    let len = rope.len_chars();
+    let last_text = last_text_line(rope);
+    // One char on: `None` at the end of the text (the last line's end goes nowhere); `true`
+    // when it lands on or leaves a line end (Vim's `inc_cursor() >= 1`).
+    let step = |p: usize| -> Option<(usize, bool)> {
+        if p >= len || (ch(rope, p) == '\n' && rope.char_to_line(p) >= last_text) {
+            return None;
+        }
+        Some((p + 1, ch(rope, p) == '\n' || ch(rope, p + 1) == '\n'))
+    };
+    let mut p = pos.min(len);
+    for k in 0..count.max(1) {
+        let last = k + 1 == count.max(1);
+        let sclass = class(ch(rope, p), big);
+        let Some((q, edge)) = step(p) else { return p };
+        p = q;
+        if edge && last {
+            return p;
+        }
+        if sclass != 0 {
+            while class(ch(rope, p), big) == sclass {
+                let Some((q, edge)) = step(p) else { return p };
+                p = q;
+                if edge && last {
+                    return p;
+                }
+            }
+        }
+        while class(ch(rope, p), big) == 0 && !empty_line_at(rope, p) {
+            let Some((q, edge)) = step(p) else { return p };
+            p = q;
+            if edge && last {
+                return p;
+            }
+        }
+    }
+    p
+}
+
 fn word_end(rope: &Rope, pos: usize, big: bool) -> usize {
     let len = rope.len_chars();
     let mut p = pos + 1;

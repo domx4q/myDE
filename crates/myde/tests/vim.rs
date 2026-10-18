@@ -236,6 +236,14 @@ fn ex_commands() {
     let (mut a, _) = vim_app("unknown", "|a");
     keys(&mut a, ":frob<CR>");
     assert_eq!(a.status(), Some("Unbekannter Befehl: :frob"));
+    // Writing into another file or only some lines is refused, not done as a plain `:w`.
+    let (mut a, file) = vim_app("write-other", "|a");
+    keys(&mut a, "x:w other.c<CR>");
+    assert_eq!(a.status(), Some(":w nur ohne Bereich und Dateiname – nichts gespeichert"));
+    keys(&mut a, ":1w<CR>:wq other.c<CR>");
+    assert_eq!(fs::read_to_string(&file).unwrap(), "a", "nothing saved yet");
+    assert!(!file.with_file_name("other.c").exists());
+    assert_eq!(a.docs.len(), 1, ":wq with a file name closes nothing");
 }
 
 #[test]
@@ -315,6 +323,71 @@ fn toggle_status_and_block_caret() {
 }
 
 #[test]
+fn write_and_quit_on_files_that_cannot_be_saved() {
+    use std::os::unix::fs::PermissionsExt;
+    // A write-protected file: edits are refused, `:w` and `:q!` lose nothing.
+    let (mut a, file) = vim_app("ro", "|abc");
+    drop(a);
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o444)).unwrap();
+    a = App::new(Options {
+        files: vec![file.clone()],
+        state_dir: file.parent().unwrap().parent().unwrap().join("state"),
+        config_dir: file.parent().unwrap().parent().unwrap().join("config"),
+        system_clipboard: false,
+    });
+    a.after_event();
+    keys(&mut a, "x:w<CR>");
+    assert_eq!(text(&a), "abc");
+    keys(&mut a, ":q!<CR>");
+    assert!(a.docs.is_empty(), "nothing unsaved: the tab closes");
+    assert_eq!(fs::read_to_string(&file).unwrap(), "abc");
+    // File and folder write-protected after opening: `:w` fails loudly, `:q!` keeps the tab once,
+    // the second closes it and the journal keeps the text (Spec 11.6: `:q!` throws nothing away).
+    let (mut a, file) = vim_app("rodir", "|abc");
+    let dir = file.parent().unwrap().to_path_buf();
+    keys(&mut a, "x");
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o444)).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+    keys(&mut a, ":w<CR>");
+    let failed = a.status().map(str::to_string);
+    keys(&mut a, ":q!<CR>");
+    let still_open = !a.docs.is_empty();
+    keys(&mut a, ":q!<CR>");
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(failed.as_ref().is_some_and(|s| !s.contains("gespeichert")), "{failed:?}");
+    assert!(still_open, "the first :q! keeps the unsaved tab");
+    assert_eq!(fs::read_to_string(&file).unwrap(), "abc", "the file itself is untouched");
+    let state = dir.parent().unwrap().join("state");
+    let journaled = walk(&state).iter().any(|p| fs::read(p).is_ok_and(|b| b.windows(2).any(|w| w == b"bc")));
+    assert!(a.docs.is_empty() && journaled, "closed, the edit is in the journal");
+}
+
+fn walk(d: &std::path::Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for e in fs::read_dir(d).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() { out.extend(walk(&p)) } else { out.push(p) }
+    }
+    out
+}
+
+#[test]
+fn command_line_cursor_counts_cells() {
+    let (mut a, _) = vim_app("cmdcells", "|a");
+    let mut t = Terminal::new(TestBackend::new(20, 6)).unwrap();
+    keys(&mut a, "/日本");
+    t.draw(|f| a.render(f)).unwrap();
+    let last: String = (0..20).map(|x| t.backend().buffer()[(x, 5)].symbol().to_string()).collect();
+    assert!(last.starts_with(" /日"), "{last:?}");
+    assert_eq!(t.get_cursor_position().unwrap(), (6, 5).into(), "after `/` and two wide chars");
+    // Longer than the bar: the end with the cursor stays in view.
+    keys(&mut a, &"本".repeat(20));
+    t.draw(|f| a.render(f)).unwrap();
+    let pos = t.get_cursor_position().unwrap();
+    assert!(pos.x < 20 && pos.y == 5, "{pos:?}");
+}
+
+#[test]
 fn random_keys_never_crash() {
     const ALPHABET: &str = "hjklwbeWBE0^$gGfFtT;,%{}xXdcypPuJ~r.iaIAoOvV<>q@m`'\"*#nN/?:sSCDYR123 _-+zZ(){}";
     let texts = ["", "\n", "a", "int main() {\n    return 0;\n}\n", "a b\n\n  c(d, \"e\")\n\tx\n", "äöü 日本\n<>[]"];
@@ -362,6 +435,50 @@ fn random_keys_never_crash() {
 fn review_word_motion_at_line_end_and_empty_deletes() {
     assert_eq!(run("foo |bar\n    baz", "dw"), "foo| \n    baz", "dw stays on its line before indented code");
     assert_eq!(run("foo |bar\n  baz", "yw0P"), "ba|rfoo bar\n  baz");
+    // On an empty line `dw` takes the line break (as in nvim), `cw` takes nothing.
+    assert_eq!(run("a\n|\nb c", "dw"), "a\n|b c");
+    assert_eq!(run("a\n|\n  b", "dw"), "a\n  |b");
+    assert_eq!(run("a\n|\n   \nb", "dw"), "a\n  | \nb");
+    // With a count `w` crosses empty lines as words; the rest of nvim's results.
+    assert_eq!(run("one\n|\n\nthree four\n", "2dw"), "one\n|three four\n");
+    assert_eq!(run("  |foo bar\n  baz\nx", "3dw"), "|x");
+    assert_eq!(run("a\n|b\n\n", "jdw"), "a\nb\n|\n", "the last empty line stays");
+    assert_eq!(run("a\n|\n\nb", "dw"), "a\n|\nb");
+    assert_eq!(run("a\n|\nb c", "cwX<Esc>"), "a\n|X\nb c");
+    assert_eq!(run("a\n|\nb c", "2dw"), "a\n|c");
+    assert_eq!(run("a\n|b\n", "dw"), "a\n|\n");
+    assert_eq!(run("a\n|b\n", "dw."), "a\n|\n", "the last line stays");
+    // The row after a final line break is no line: M and L pick among a and b.
+    assert_eq!(run("|a\nb\n", "M"), "|a\nb\n");
+    assert_eq!(run("|a\nb\n", "L"), "a\n|b\n");
+    assert_eq!(run("|a\nb\nc\n", "M"), "a\n|b\nc\n");
+    // A delete over lines from the indent to a line end takes whole lines (results of nvim).
+    assert_eq!(run("a\nb\n|c\nd\ne\n", "de"), "a\nb\n|e\n");
+    assert_eq!(run("|ab\ncd\nef\n", "d2e"), "|ef\n");
+    assert_eq!(run("a|b\ncd\nef\n", "d2e"), "|a\n", "not from the indent: chars");
+    assert_eq!(run("|a\nb\nc\n", "2d$"), "|c\n");
+    assert_eq!(run("  |{\n  x\n  }\ny\n", "d%"), "|y\n");
+    assert_eq!(run("a |{\n  x\n}  \ny\n", "d%"), "a |  \ny\n");
+    assert_eq!(run("|a\nc\nd e\n", "jde"), "a\n| e\n");
+    assert_eq!(run("|ab\ncd\nef\n", "y2eP"), "|ab\ncdab\ncd\nef\n", "yank stays charwise");
+    // `c2w` on the last word keeps the final line break; `>>` leaves an empty line empty.
+    assert_eq!(run("a\n|}\n", "c2wZ<Esc>"), "a\n|Z\n");
+    assert_eq!(run("bar |äb\n", "c2wZ<Esc>"), "bar |Z\n");
+    assert_eq!(run("a\n|\nb\n", ">>"), "a\n|\nb\n");
+    assert_eq!(run("a\n|  \nb\n", ">>"), "a\n     | \nb\n");
+    // `ciw` on an empty line inserts; the typed text is no command (`dd` here).
+    assert_eq!(run("a\n|\nb", "ciwdd<Esc>"), "a\nd|d\nb");
+    assert_eq!(run("a\n|\nb", "caWx<Esc>"), "a\n|x\nb");
+    assert_eq!(run("a\n|\nb", "diw"), "a\n|\nb");
+    // The last line joins nothing: the final line break stays.
+    assert_eq!(run("a\n|b\n", "J"), "a\n|b\n");
+    assert_eq!(run("a\n|b\n", "VJ"), "a\n|b\n");
+    assert_eq!(run("|a\nb\n", "5J"), "a| b\n");
+    assert_eq!(run("a\n|b", "J"), "a\n|b");
+    // Doubled case operators go back to the first non-blank (as in Vim), not forward to it.
+    assert_eq!(run("    abc D|EF", "guu"), "    |abc def");
+    assert_eq!(run("  | abc DEF", "gUU"), "  | ABC DEF");
+    assert_eq!(run("  ab\n  c|d", "g~~"), "  ab\n  |CD");
     // x on an empty line deletes nothing and keeps the clipboard.
     let (mut a, _) = vim_app("emptyx", "abc\n|\nx");
     keys(&mut a, "kyyjx");
@@ -394,6 +511,13 @@ fn review_ide_multi_selections_switch_to_insert() {
 fn review_smaller_findings() {
     assert_eq!(run("|a\nb", ":%s/$/;/<CR>"), "a;\n|b;");
     assert_eq!(run("|ab\ncd\nef", "<C-v>jjc-<Esc>"), "|-b\n-d\n-f", "one caret after a block change");
+    // Block I/A over a shorter line (nvim's results): I leaves it, A pads it, $A appends.
+    let text_of = |m: &str, k: &str| run(m, k).replace('|', "");
+    assert_eq!(text_of("abc|def\nab\nabcdef\n", "<C-v>jjIZ<Esc>"), "abcZdef\nab\nabcZdef\n");
+    assert_eq!(text_of("abc|def\nab\nabcdef\n", "<C-v>jjAZ<Esc>"), "abcdZef\nab  Z\nabcdZef\n");
+    assert_eq!(text_of("abc|def\nab\nabcdef\n", "<C-v>jj$AZ<Esc>"), "abcdefZ\nabZ\nabcdefZ\n");
+    assert_eq!(text_of("ab|c\nab\nabc\n", "<C-v>jjIZ<Esc>"), "abZc\nabZ\nabZc\n", "a line ending at the block");
+    assert_eq!(text_of("|abc\n\nabc\n", "<C-v>jjI//<Esc>"), "//abc\n//\n//abc\n");
     assert_eq!(run("|x", "Rabc<BS><BS><Esc>"), "|a", "backspace in Replace restores");
     assert_eq!(run("|xyz", "Rab<BS><BS><Esc>"), "|xyz");
     let (mut a, _) = vim_app("cut", "|abc");
@@ -404,4 +528,228 @@ fn review_smaller_findings() {
     let (mut a, _) = vim_app("altgr", "|a\n\nb");
     key(&mut a, KeyCode::Char('}'), M::CONTROL | M::ALT);
     assert_eq!(shown(&a), "a\n|\nb");
+}
+
+/// Random complete commands on random text: each command that changes the text is one undo
+/// step that `u` takes back exactly and Ctrl+R brings back; no panic at any window size, with
+/// soft wrap and folds. More with MYDE_FUZZ_STEPS / MYDE_FUZZ_SEED.
+#[test]
+fn random_commands_undo_exactly() {
+    const COMMANDS: &[&str] = &[
+        "x",
+        "X",
+        "dd",
+        "99999999dd",
+        "3dw",
+        "D",
+        "C<Esc>",
+        "cwxy<Esc>",
+        "ciwz<Esc>",
+        "di(",
+        "da\"",
+        "ci{<Esc>",
+        "yyp",
+        "\"ayy\"ap",
+        "\"Ayy",
+        "\"_dd",
+        "\"bp",
+        "P",
+        "99999999P",
+        "J",
+        "5J",
+        "99999999J",
+        "~",
+        "50~",
+        "g~~",
+        "gUiw",
+        "guu",
+        ">>",
+        "<<",
+        "5>>",
+        "gcc",
+        "gc3j",
+        "r日",
+        "5rx",
+        "99999999rx",
+        "R ab<BS><Esc>",
+        "R日本<BS><Esc>",
+        "o new<Esc>",
+        "Ohi<Esc>",
+        "3ia<Esc>",
+        "99ia b<Esc>",
+        "A;<Esc>",
+        "i<CR><Esc>",
+        "a<Tab>x<BS><Esc>",
+        ".",
+        "3.",
+        "<C-a>",
+        "5<C-x>",
+        "99999999<C-a>",
+        "vjd",
+        "vjy",
+        "Vjd",
+        "Vj>",
+        "V<",
+        "Vjc-<Esc>",
+        "vU",
+        "v~",
+        "VJ",
+        "vp",
+        "<C-v>jjd",
+        "<C-v>jj$Ax<Esc>",
+        "<C-v>jjIy<Esc>",
+        "<C-v>2jlcz<Esc>",
+        "<C-v>jjr#",
+        "<C-v>3jo$d",
+        "<C-v>jjy",
+        "<C-v>jj~",
+        "vipd",
+        "vapy",
+        "dap",
+        "yiwP",
+        "dgg",
+        "dG",
+        "d}",
+        "d%",
+        "dfx",
+        "dt)",
+        "d/a<CR>",
+        "c$q<Esc>",
+        "S<Esc>",
+        "s日<Esc>",
+        ":s/a/b/g<CR>",
+        ":%s/\\w/&&/g<CR>",
+        ":%s/x*/-/g<CR>",
+        ":2,1s/^/#/<CR>",
+        ":$-99999,.+99999s/$/;/<CR>",
+        ":'<,'>s/a/b/<CR>",
+        ":99999999999999999999999<CR>",
+        ":s/(/[/<CR>",
+        ":s/a/\\0\\9/<CR>",
+        ":%s/\\n//g<CR>",
+        ":%s/^/日/<CR>",
+        ":g/x/d<CR>",
+        ":<CR>",
+        ":noh<CR>",
+        ":s#a#\\##<CR>",
+        ":.,$s/./&\\n/g<CR>",
+        ":%s/$/\\t/<CR>",
+        ":5<CR>",
+        ":-3<CR>",
+        "w",
+        "b",
+        "e",
+        "ge",
+        "W",
+        "B",
+        "$",
+        "0",
+        "^",
+        "gg",
+        "G",
+        "99999999G",
+        "%",
+        "50%",
+        "}",
+        "{",
+        "fx",
+        "t)",
+        ";",
+        ",",
+        "H",
+        "M",
+        "L",
+        "<C-d>",
+        "<C-u>",
+        "*",
+        "#",
+        "n",
+        "N",
+        "/a<CR>",
+        "?b<CR>",
+        "/[<CR>",
+        "j",
+        "k",
+        "5j",
+        "99999999j",
+        "h",
+        "l",
+        "99999999l",
+        "ma",
+        "'a",
+        "`a",
+        "d'a",
+        "y`a",
+        "zc",
+        "zo",
+        "zM",
+        "zR",
+        "za",
+        "zz",
+        "zt",
+        "zb",
+        "u",
+        "<C-r>",
+        "gv",
+        "v<Esc>",
+    ];
+    let texts = [
+        "",
+        "a",
+        "int main() {\n    if (x) {\n        f(a, \"b\");\n    }\n    return 0;\n}\n",
+        "a b\n\n  c(d, \"e\")\n\tx\n\n\nlast",
+        "äöü 日本語 👍🏽 e\u{301}\n\t<>[]{}()\nxx\tyy x\n日\n\n",
+        "x\nxx\nxxx\nxxxx\n",
+    ];
+    let env = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<u64>().ok());
+    let steps = env("MYDE_FUZZ_STEPS").unwrap_or(150);
+    let mut seed: u64 = env("MYDE_FUZZ_SEED").unwrap_or(0x5851_f42d_4c95_7f2d) | 1;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let sizes = [(1, 1), (10, 3), (12, 4), (30, 8), (80, 24)];
+    for (n, t) in texts.iter().enumerate() {
+        let (mut a, file) = vim_app(&format!("undo{n}"), &format!("|{t}"));
+        let mut size = (30, 8);
+        let mut term = Terminal::new(TestBackend::new(size.0, size.1)).unwrap();
+        let mut history = Vec::new();
+        for step in 0..steps {
+            let r = next();
+            match r % 40 {
+                0 => {
+                    myde::actions::dispatch(&mut a, "EditorToggleUseSoftWraps");
+                }
+                1 => {
+                    size = sizes[(r >> 8) as usize % sizes.len()];
+                    term = Terminal::new(TestBackend::new(size.0, size.1)).unwrap();
+                }
+                _ => {}
+            }
+            keys(&mut a, "<Esc>");
+            let cmd = COMMANDS[(r >> 16) as usize % COMMANDS.len()];
+            history.push(cmd);
+            let before = text(&a);
+            keys(&mut a, cmd);
+            assert!(!a.docs.is_empty(), "no command here closes the tab");
+            let after = text(&a);
+            let len = a.docs[0].doc.rope().len_chars();
+            let sels = a.docs[0].doc.sels();
+            assert!(sels.ranges().iter().all(|s| s.head <= len && s.anchor <= len), "caret out of text");
+            let normal = a.vim_status().as_deref() == Some("NORMAL");
+            if normal && before != after && !matches!(cmd, "u" | "<C-r>") {
+                let tail: Vec<&str> = history.iter().rev().take(6).rev().copied().collect();
+                keys(&mut a, "u");
+                assert_eq!(text(&a), before, "text {n} step {step}: `u` after {cmd:?} (last {tail:?})");
+                keys(&mut a, "<C-r>");
+                assert_eq!(text(&a), after, "text {n} step {step}: Ctrl+R after {cmd:?} (last {tail:?})");
+            }
+            if step % 3 == 0 {
+                term.draw(|f| a.render(f)).unwrap();
+            }
+        }
+        let _ = fs::remove_dir_all(file.parent().unwrap().parent().unwrap());
+    }
 }

@@ -146,11 +146,7 @@ impl App {
     fn text_of(&self, path: &Path) -> Option<(Rope, Option<u64>)> {
         match self.docs.iter().find(|d| d.doc.path == path) {
             Some(d) => Some((d.doc.rope().clone(), Some(d.doc.version()))),
-            None => {
-                let ok = std::fs::metadata(path).is_ok_and(|m| m.len() <= MAX_BYTES);
-                let text = ok.then(|| std::fs::read_to_string(path).ok()).flatten()?;
-                Some((Rope::from_str(&text), None))
-            }
+            None => Some((Rope::from_str(&crate::refactor::disk_text(path, MAX_BYTES)?), None)),
         }
     }
 

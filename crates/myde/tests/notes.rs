@@ -161,6 +161,23 @@ fn opening_notes_locks_them() {
 }
 
 #[test]
+fn a_huge_note_is_not_read() {
+    // Sparse: 12 GB on the size, nothing on the disk (like a zip bomb unpacked).
+    let (d, mut a) = notes_app("huge");
+    for name in ["riesig.md", "riesig.pdf"] {
+        let f = fs::File::create(d.join("config/notes").join(name)).unwrap();
+        f.set_len(12 << 30).unwrap();
+        let n = a.docs.len();
+        assert!(!a.open_note(name));
+        assert_eq!(a.docs.len(), n);
+        assert!(a.status().unwrap().contains("zu groß"), "{:?}", a.status());
+    }
+    fs::write(d.join("config/notes/gross.md"), "a".repeat(11 << 20)).unwrap();
+    assert!(!a.open_note("gross.md"), "text notes like any file: at most 10 MB");
+    assert!(a.status().unwrap().contains("zu groß"), "{:?}", a.status());
+}
+
+#[test]
 fn notes_window_keys_open_a_note() {
     let (d, mut a) = notes_app("keys");
     alt(&mut a, '2');

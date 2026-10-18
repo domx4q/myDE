@@ -934,6 +934,34 @@ fn enter_accepts_only_when_popup_open() {
     assert_eq!(text(&a), "zz\n", "no matching items: Enter inserts a newline");
 }
 
+/// One completion item whose edit starts at `start` (line, character).
+fn ranged_completion(start: (u32, u32)) -> Value {
+    json!({"textDocument/completion": {"isIncomplete": false, "items": [
+        {"label": "print_point", "filterText": "print_point", "kind": 3,
+         "textEdit": {"newText": "print_point", "range": {"start": {"line": start.0, "character": start.1},
+                                                         "end": {"line": 9, "character": 0}}}}]}})
+}
+
+#[test]
+fn completion_range_reaching_into_other_lines_never_deletes_them() {
+    let (_, _, mut a) = lsp_app("compl-far", "int keep = 1;\n", ranged_completion((0, 0)));
+    typ(&mut a, "pr");
+    assert!(pump(&mut a, |a| shown(a).first().is_some_and(|s| s == "print_point")), "{:?}", shown(&a));
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), "int keep = 1;\nprint_point");
+}
+
+#[test]
+fn completion_range_wider_than_linked_fields_does_not_crash() {
+    let (_, _, mut a) = lsp_app("compl-far-linked", "", ranged_completion((0, 0)));
+    typ(&mut a, "fori");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    typ(&mut a, "pr");
+    assert!(pump(&mut a, |a| shown(a).first().is_some_and(|s| s == "print_point")), "{:?}", shown(&a));
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), "for (int print_point = 0; print_point < n; print_point++) {\n    \n}");
+}
+
 #[test]
 fn typing_space_and_esc_close_popup() {
     let (_, _, mut a) = lsp_app("compl-close", "", completion_script());
@@ -1635,6 +1663,67 @@ fn workspace_edit_refuses_all_when_one_file_is_read_only() {
 }
 
 #[test]
+fn workspace_edit_naming_a_file_twice_changes_nothing() {
+    let d = tmp("wsedit-twice");
+    fs::write(d.join("a.c"), A_C).unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    // Both lists are relative to the same text: one after the other would hit the wrong places.
+    for other in ["a.c", "sub/../a.c"] {
+        let edit = vec![
+            (d.join("a.c"), vec![(((0, 4), (0, 9)), "s".to_string())]),
+            (d.join(other), vec![(((1, 21), (1, 26)), "s".to_string())]),
+        ];
+        let err = a.apply_workspace_edit(&edit).unwrap_err();
+        assert!(err.contains("mehrfach"), "{err}");
+        assert_eq!(text(&a), A_C, "nothing changed");
+    }
+}
+
+#[test]
+fn workspace_edit_for_a_missing_file_creates_nothing() {
+    let d = tmp("wsedit-missing");
+    fs::write(d.join("a.c"), A_C).unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    let edit = vec![
+        (d.join("a.c"), vec![(((0, 4), (0, 9)), "sum".to_string())]),
+        (d.join("gone.c"), vec![(((3, 0), (3, 5)), "sum".to_string())]),
+    ];
+    let err = a.apply_workspace_edit(&edit).unwrap_err();
+    assert!(err.contains("gone.c"), "{err}");
+    assert_eq!(text(&a), A_C, "nothing changed");
+    later(&mut a);
+    assert!(!d.join("gone.c").exists(), "autosave must not create the file");
+}
+
+#[test]
+fn whole_text_replacement_up_to_the_line_count_keeps_no_old_last_line() {
+    let d = tmp("wsedit-whole");
+    fs::write(d.join("a.c"), "int a;\nint b;").unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    // pylsp's rename: one edit from (0, 0) to (number of lines, 0).
+    let edit = vec![(d.join("a.c"), vec![(((0, 0), (2, 0)), "int x;\nint b;\n".to_string())])];
+    assert_eq!(a.apply_workspace_edit(&edit), Ok(1));
+    assert_eq!(text(&a), "int x;\nint b;\n");
+    let back = vec![(d.join("a.c"), vec![(((0, 5), (0, 4)), "y".to_string())])];
+    assert!(a.apply_workspace_edit(&back).is_err(), "a range running backwards is refused");
+}
+
+#[test]
+fn overlapping_server_edits_change_nothing() {
+    let d = tmp("wsedit-overlap");
+    fs::write(d.join("a.c"), A_C).unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    let edit =
+        vec![(d.join("a.c"), vec![(((0, 4), (0, 9)), "sum".to_string()), (((0, 6), (0, 13)), "x = 2".to_string())])];
+    assert!(a.apply_workspace_edit(&edit).is_err(), "half of it would leave broken code");
+    assert_eq!(text(&a), A_C);
+    // The same edit twice is one edit.
+    let twice = vec![(d.join("a.c"), vec![(((0, 4), (0, 9)), "sum".to_string()); 2])];
+    assert_eq!(a.apply_workspace_edit(&twice), Ok(1));
+    assert_eq!(text(&a), "int sum = 1;\nint f(void) { return total; }\n");
+}
+
+#[test]
 fn server_apply_edit_request_is_applied_and_answered() {
     let d = tmp("applyedit");
     fs::write(d.join("a.c"), "int x = 1;\n").unwrap();
@@ -1644,9 +1733,30 @@ fn server_apply_edit_request_is_applied_and_answered() {
         &d,
         json!({"then": {"workspace/executeCommand": {"method": "workspace/applyEdit", "params": {"edit": edit}}}}),
     );
-    a.lsp.request("workspace/executeCommand", json!({"command": "x"}), myde::lsp::Pending::Command);
+    let action = myde_lsp::protocol::CodeAction {
+        title: "x".into(),
+        edit: Vec::new(),
+        command: Some(json!({"command": "x"})),
+        preferred: false,
+    };
+    a.run_code_action(&d.join("a.c"), action);
     assert!(pump(&mut a, |a| text(a) == "int y = 1;\n"));
     assert!(pump(&mut a, |_| recorded(&rec).contains("response\t{\"applied\":true}")), "{}", recorded(&rec));
+}
+
+#[test]
+fn server_edit_nobody_asked_for_is_refused() {
+    let d = tmp("applyedit-unasked");
+    fs::write(d.join("a.c"), "int x = 1;\n").unwrap();
+    let uri = path_to_uri(&d.join("a.c"));
+    let edit = json!({"changes": {uri: [{"range": lsp_range(0, 4, 5), "newText": "y"}]}});
+    let (rec, mut a) = lsp_app_at(
+        &d,
+        json!({"then": {"textDocument/hover": {"method": "workspace/applyEdit", "params": {"edit": edit}}}}),
+    );
+    a.quick_doc();
+    assert!(pump(&mut a, |_| recorded(&rec).contains("response\t{\"applied\":false")), "{}", recorded(&rec));
+    assert_eq!(text(&a), "int x = 1;\n");
 }
 
 fn usages_app(name: &str) -> (PathBuf, PathBuf, App) {
@@ -1803,6 +1913,26 @@ fn inplace_app(name: &str) -> (PathBuf, PathBuf, App) {
     key(&mut a, KeyCode::F(6), M::SHIFT);
     assert!(pump(&mut a, |a| a.docs[0].rename.is_some()));
     (d, rec, a)
+}
+
+#[test]
+fn inplace_rename_ignores_server_places_inside_other_words() {
+    let d = tmp("inplace-overlap");
+    fs::write(d.join("a.c"), "int aaa = 1;\n").unwrap();
+    let ua = path_to_uri(&d.join("a.c"));
+    // Both ranges hold the text "aa", but neither is the whole name: they overlap.
+    let refs = json!([{"uri": ua, "range": lsp_range(0, 4, 6)}, {"uri": ua, "range": lsp_range(0, 5, 7)}]);
+    let (rec, mut a) = lsp_app_at(
+        &d,
+        json!({"textDocument/prepareRename": {"range": lsp_range(0, 4, 6), "placeholder": "aa"},
+               "textDocument/references": refs}),
+    );
+    a.docs[0].doc.set_sels(Selections::caret(5));
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    assert!(pump(&mut a, |_| recorded(&rec).contains("textDocument/references")));
+    pump(&mut a, |a| a.docs[0].rename.is_some() || matches!(a.overlay, Overlay::Rename(_)));
+    assert!(a.docs[0].rename.is_none(), "no linked places inside a longer name");
+    assert!(matches!(a.overlay, Overlay::Rename(_)), "the dialog takes over");
 }
 
 fn doc_text(a: &App, p: &Path) -> Option<String> {
@@ -2015,6 +2145,33 @@ fn stale_code_actions_are_dropped_and_empty_lists_say_so() {
 }
 
 #[test]
+fn code_action_chosen_after_the_file_changed_does_nothing() {
+    let fix = json!({"title": "Use puts", "kind": "quickfix",
+                     "edit": {"changes": {"$URI": [{"range": lsp_range(1, 4, 10), "newText": "puts"}]}}});
+    let (d, _, mut a) = actions_app("actions-reload", json!([fix]), json!({}));
+    key(&mut a, KeyCode::Enter, M::ALT);
+    assert!(pump(&mut a, |a| matches!(a.overlay, Overlay::Pick(_))));
+    // While the list is open the file changes on disk and is reloaded.
+    let changed = "int main(void) {\n    return 0;\n}\n";
+    fs::write(d.join("a.c"), changed).unwrap();
+    a.reload(0);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), changed, "the fix was made for the old text");
+}
+
+#[test]
+fn diagnostics_for_another_document_version_are_dropped() {
+    let d = tmp("diag-stale");
+    fs::write(d.join("a.c"), "int x;\n").unwrap();
+    let diags = json!({"diagnostics": [{"range": lsp_range(0, 4, 5), "severity": 1, "message": "boom"}],
+                       "diagnostics_version": 77});
+    let (rec, mut a) = lsp_app_at(&d, diags);
+    assert!(pump(&mut a, |_| recorded(&rec).contains("didOpen")));
+    pump(&mut a, |a| !a.docs[0].diags.is_empty());
+    assert!(a.docs[0].diags.is_empty(), "positions of version 77 do not fit version 0");
+}
+
+#[test]
 fn problems_window_lists_diagnostics_and_jumps() {
     let d = tmp("problems");
     fs::write(d.join("a.c"), "int x;\nint y;").unwrap();
@@ -2082,6 +2239,25 @@ fn semantic_tokens_color_and_follow_edits() {
     term.draw(|f| a.render(f)).unwrap();
     let t = myde_tui::theme::Theme::darcula();
     assert_eq!(term.backend().buffer()[(3 + 4, 2)].fg, t.sem(myde_core::lexer::Sem::GlobalVar).0);
+}
+
+#[test]
+fn semantic_tokens_and_hints_past_the_last_line_are_dropped() {
+    let d = tmp("semantic-past");
+    fs::write(d.join("a.c"), "int total;").unwrap();
+    // A function token in line 5 of a one-line file (an answer for a longer text).
+    let data = json!({"data": [5, 0, 3, 1, 0]});
+    let mut caps = sem_legend_caps();
+    caps["inlayHintProvider"] = json!(true);
+    let hints = json!([{"position": {"line": 5, "character": 0}, "label": "n:", "kind": 2}]);
+    let (_, mut a) = lsp_app_at(
+        &d,
+        json!({"capabilities": caps, "textDocument/semanticTokens/full": data, "textDocument/inlayHint": hints}),
+    );
+    a.tick(Instant::now() + Duration::from_secs(1));
+    assert!(pump(&mut a, |a| a.docs[0].sem_version.is_some() && a.docs[0].inlay_version.is_some()));
+    assert!(a.docs[0].sem.is_empty(), "{:?}", a.docs[0].sem);
+    assert!(a.docs[0].inlays.is_empty(), "{:?}", a.docs[0].inlays);
 }
 
 #[test]
@@ -3245,6 +3421,25 @@ fn replace_preview_shows_the_line_before_and_after() {
     assert!(t.contains("Ctrl+Alt+Enter alle ersetzen"), "{t}");
 }
 
+#[test]
+fn find_in_path_finds_and_replaces_in_a_closed_latin1_file() {
+    let (d, mut a) = project("rip-latin1");
+    fs::write(d.join("src/alt.c"), b"int a;\n/* Gr\xf6\xdfe */\nint b;\n").unwrap();
+    ctrl_shift(&mut a, 'r');
+    typ(&mut a, "Größe");
+    wait_find(&mut a);
+    assert_eq!(find_hits(&a).len(), 1, "{:?}", find_hits(&a));
+    let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    let t = myde_tui::buffer_lines(term.backend().buffer()).join("\n");
+    assert!(t.contains("int a;") && t.contains("int b;"), "preview of the file: {t}");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    typ(&mut a, "Maß");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(a.save_all());
+    assert_eq!(fs::read(d.join("src/alt.c")).unwrap(), b"int a;\n/* Ma\xdf */\nint b;\n", "still ISO-8859-1");
+}
+
 // ---- M3b: review fixes ----
 
 #[test]
@@ -3483,6 +3678,30 @@ fn shift_f10_builds_with_included_sources_and_runs_with_input() {
     assert!(run_text(&mut a).contains("doppelt 42"));
     assert!(d.join("build/main").is_file());
     assert!(!a.docs[0].doc.is_dirty(), "input went to the program");
+}
+
+#[test]
+fn the_automatic_build_follows_includes_of_closed_latin1_files() {
+    if !has("gcc") {
+        return;
+    }
+    let (d, mut a) = c_project(
+        "run-latin1",
+        &[
+            ("main.c", "#include \"liste.h\"\nint main(void) { return doppelt(0) + halb(0); }\n"),
+            ("liste.c", "#include \"liste.h\"\nint doppelt(int x) { return 2 * x; }\n"),
+            ("werkzeug.h", "int halb(int x);\n"),
+            ("werkzeug.c", "int halb(int x) { return x / 2; }\n"),
+        ],
+        FAST,
+    );
+    // ISO-8859-1 (umlaut in a comment): not UTF-8.
+    fs::write(d.join("liste.h"), b"/* f\xfcr main.c */\n#include \"werkzeug.h\"\nint doppelt(int x);\n").unwrap();
+    shift_f10(&mut a);
+    wait_for(&mut a, "end", |a| ["Prozess beendet", "fehlgeschlagen"].iter().any(|t| run_text(a).contains(t)));
+    let text = run_text(&mut a);
+    assert!(text.contains("$ gcc -Wall main.c liste.c werkzeug.c -o build/main -lm"), "{text}");
+    assert!(text.contains("Prozess beendet mit Code 0"), "{text}");
 }
 
 #[test]
@@ -3825,6 +4044,18 @@ fn compile_flags_are_offered_and_written() {
 }
 
 #[test]
+fn compile_flags_are_never_written_through_a_link() {
+    // A project may bring compile_flags.txt as a dangling link to a file elsewhere.
+    let (d, mut a) = flags_project("run-flags-link");
+    std::os::unix::fs::symlink(d.join("anderswo.txt"), d.join("compile_flags.txt")).unwrap();
+    shift_f10(&mut a);
+    assert!(matches!(a.overlay, Overlay::Confirm(_)));
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(!d.join("anderswo.txt").exists(), "written through the link");
+    assert!(fs::symlink_metadata(d.join("compile_flags.txt")).unwrap().file_type().is_symlink());
+}
+
+#[test]
 fn declined_compile_flags_still_build_and_are_not_asked_again() {
     if !has("gcc") {
         return;
@@ -3899,4 +4130,137 @@ fn unwritable_state_dir_is_reported() {
         system_clipboard: false,
     });
     assert_eq!(app.status(), Some(myde_core::paths::NO_BACKUPS));
+}
+
+// ---- audit: core data integrity ----
+
+fn read_only_project(name: &str) -> (PathBuf, App) {
+    let d = tmp(name);
+    let proj = d.join("proj");
+    fs::create_dir_all(&proj).unwrap();
+    fs::write(proj.join("a.c"), "a").unwrap();
+    no_lsp(&d);
+    let a = App::new(Options {
+        files: vec![proj.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    (proj, a)
+}
+
+#[test]
+fn undo_after_quit_warning_disarms_quit() {
+    let (proj, mut a) = read_only_project("quit-undo");
+    insert(&mut a, "xy");
+    insert(&mut a, "z");
+    fs::set_permissions(proj.join("a.c"), fs::Permissions::from_mode(0o444)).unwrap();
+    fs::set_permissions(&proj, fs::Permissions::from_mode(0o555)).unwrap();
+    a.request_quit();
+    assert!(matches!(a.overlay, Overlay::Message(_)));
+    // Any key closes the message and still acts: here it changes the buffer.
+    ctrl(&mut a, 'z');
+    a.request_quit();
+    fs::set_permissions(&proj, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(!a.should_exit(), "a changed buffer needs a fresh confirmation");
+    assert!(matches!(a.overlay, Overlay::Message(_)));
+}
+
+/// A regular file where the Local History directory should be: every snapshot fails.
+fn break_history(d: &Path) {
+    let h = d.join("state/history");
+    let _ = fs::remove_dir_all(&h);
+    fs::create_dir_all(d.join("state")).unwrap();
+    fs::write(h, "not a directory").unwrap();
+}
+
+#[test]
+fn reload_without_backup_keeps_unsaved_buffer() {
+    let d = tmp("reload-nobackup");
+    fs::write(d.join("a.c"), "a").unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    insert(&mut a, "x");
+    fs::write(d.join("a.c"), "external").unwrap();
+    later(&mut a);
+    assert!(matches!(a.overlay, Overlay::ExternalChange(0)));
+    break_history(&d);
+    key(&mut a, KeyCode::Char('r'), M::NONE);
+    assert_eq!(text(&a), "xa", "unsaved edits must not be dropped without a Local History copy");
+    assert!(a.docs[0].conflict);
+    assert!(a.status().unwrap().contains("Local History"));
+    // Asked again and confirmed: goes ahead (no backup folder must not block the decision forever).
+    ctrl(&mut a, 's');
+    assert!(matches!(a.overlay, Overlay::ExternalChange(0)));
+    key(&mut a, KeyCode::Char('r'), M::NONE);
+    assert_eq!(text(&a), "external");
+}
+
+#[test]
+fn keep_mine_without_backup_keeps_external_version() {
+    let d = tmp("keep-nobackup");
+    fs::write(d.join("a.c"), "a").unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    insert(&mut a, "x");
+    fs::write(d.join("a.c"), "external work").unwrap();
+    later(&mut a);
+    assert!(matches!(a.overlay, Overlay::ExternalChange(0)));
+    break_history(&d);
+    key(&mut a, KeyCode::Char('k'), M::NONE);
+    assert_eq!(fs::read_to_string(d.join("a.c")).unwrap(), "external work");
+    assert!(a.docs[0].conflict);
+    assert!(a.status().unwrap().contains("Local History"));
+    ctrl(&mut a, 's');
+    assert!(matches!(a.overlay, Overlay::ExternalChange(0)));
+    key(&mut a, KeyCode::Char('k'), M::NONE);
+    assert_eq!(fs::read_to_string(d.join("a.c")).unwrap(), "xa");
+}
+
+fn history_texts(d: &Path, doc: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    for root in fs::read_dir(d.join("state/history")).unwrap().flatten() {
+        let h = myde_core::local_history::LocalHistory::new(root.path(), 50, 1 << 30);
+        for ts in h.list(doc).unwrap() {
+            out.push(h.load(doc, ts).unwrap());
+        }
+    }
+    out
+}
+
+#[test]
+fn restoring_a_journal_keeps_the_newer_disk_version_in_history() {
+    let d = tmp("restore-ext");
+    fs::write(d.join("a.c"), "orig").unwrap();
+    crash_with(&d, "a.c", "QQ");
+    fs::write(d.join("a.c"), "external work").unwrap();
+    let mut b = app_in(&d, &[]);
+    assert!(matches!(b.overlay, Overlay::Recovery(_)));
+    b.resolve_recovery(true);
+    later(&mut b);
+    assert_eq!(fs::read_to_string(d.join("a.c")).unwrap(), "QQorig");
+    assert!(history_texts(&d, &d.join("a.c")).contains(&"external work".to_string()));
+}
+
+#[test]
+fn failed_save_does_not_switch_a_latin1_file_to_utf8() {
+    let d = tmp("latin1-fail");
+    let proj = d.join("proj");
+    fs::create_dir_all(&proj).unwrap();
+    fs::write(proj.join("a.c"), b"// Gr\xfc\xdfe\n").unwrap();
+    no_lsp(&d);
+    let mut a = App::new(Options {
+        files: vec![proj.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    ch(&mut a, '€');
+    fs::set_permissions(proj.join("a.c"), fs::Permissions::from_mode(0o444)).unwrap();
+    fs::set_permissions(&proj, fs::Permissions::from_mode(0o555)).unwrap();
+    ctrl(&mut a, 's');
+    fs::set_permissions(&proj, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(proj.join("a.c"), fs::Permissions::from_mode(0o644)).unwrap();
+    // The € is gone again: the file still fits Latin-1 and must stay byte for byte.
+    ctrl(&mut a, 'z');
+    ctrl(&mut a, 's');
+    assert_eq!(fs::read(proj.join("a.c")).unwrap(), b"// Gr\xfc\xdfe\n");
 }

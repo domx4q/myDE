@@ -214,7 +214,14 @@ impl App {
         actions::edit_op(self, |d, _| {
             let rope = d.rope();
             let head = d.sels().primary().head;
-            let start = item.range.map_or(c.anchor, |r| from_lsp_in(rope, r.0, enc)).min(head);
+            // The server's range may start before the word (`#include <sys/…`), but never on
+            // another line; in linked fields not before the word (it would reach the next field).
+            let earliest = if linked { c.anchor } else { line_start(rope, rope.char_to_line(head)) };
+            let start = item
+                .range
+                .map(|r| from_lsp_in(rope, r.0, enc))
+                .filter(|&s| earliest <= s && s <= head)
+                .unwrap_or(c.anchor);
             let mut end = head;
             if replace {
                 while end < rope.len_chars() && is_word_char(rope.char(end)) {
@@ -231,6 +238,9 @@ impl App {
                 sels.push(Selection::caret((from as isize + delta) as usize + caret));
                 delta += n - (to - from) as isize;
                 changes.push(Change { from, to, text: text.clone() });
+            }
+            if changes.windows(2).any(|w| w[1].from < w[0].to) {
+                return None;
             }
             let primary = if linked { d.sels().primary_index() } else { 0 };
             Some(Edit::new(Transaction::new(rope, changes), Selections::new(sels, primary)))

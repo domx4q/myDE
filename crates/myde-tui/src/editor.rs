@@ -71,6 +71,12 @@ fn cell_bg(pos: usize, doc: &Document, deco: &Deco, theme: &Theme, line_bg: Colo
     line_bg
 }
 
+/// Combining accents (no width of their own). Joiners and variation selectors are not: they
+/// would change how wide a terminal draws the chars around them.
+fn combining(c: char) -> bool {
+    matches!(c, '\u{300}'..='\u{36F}' | '\u{1AB0}'..='\u{1AFF}' | '\u{1DC0}'..='\u{1DFF}' | '\u{20D0}'..='\u{20FF}' | '\u{FE20}'..='\u{FE2F}')
+}
+
 /// Returns the terminal cursor position of the primary caret if visible.
 #[allow(clippy::too_many_arguments)]
 pub fn render_editor(
@@ -87,16 +93,21 @@ pub fn render_editor(
     let bw = blame_width(deco.blame).min(area.width);
     let gw = (gutter_width(rope) + bw).min(area.width);
     let text_w = (area.width - gw) as usize;
-    view.height = area.height as usize;
+    let primary = doc.sels().primary();
     // With wrap one column stays free: a caret after a full row is still on screen.
-    view.width = if view.wrap { text_w.saturating_sub(1).max(1) } else { text_w.max(1) };
+    let width = if view.wrap { text_w.saturating_sub(1).max(1) } else { text_w.max(1) };
+    if (area.height as usize, width) != (view.height, view.width) && !view.follow {
+        // A caret on screen stays there when the window (or a panel beside it) changes size.
+        view.follow = view.shows(rope, primary.head, st.tab_width);
+    }
+    view.height = area.height as usize;
+    view.set_width(width, rope, primary.head, st.tab_width);
     view.tab = st.tab_width;
     if view.wrap {
         view.left = 0;
         let top = view.top.min(last_line(rope));
         view.top_sub = view.top_sub.min(view.line_rows(rope, top, st.tab_width) - 1);
     }
-    let primary = doc.sels().primary();
     if view.follow {
         view.ensure_visible(rope, primary.head, st.tab_width);
         view.follow = false;
@@ -197,6 +208,8 @@ pub fn render_editor(
         let mut col = if view.wrap { base } else { 0 };
         let mut pure = if view.wrap { visual_col(rope, from, st.tab_width) } else { 0 };
         let mut hint_i = deco.inlays.partition_point(|h| h.0 < from);
+        // The cell of the last char drawn: a combining accent after it joins it (`e` + U+0301 = é).
+        let mut last_cell = None;
         for (i, c) in rope.slice(from..to).chars().enumerate() {
             let i = i + (from - ls);
             while let Some((_, text)) = deco.inlays.get(hint_i).filter(|h| h.0 == ls + i) {
@@ -233,9 +246,16 @@ pub fn render_editor(
                 let x = x0 + (col - base) as u16;
                 if c == '\t' {
                     buf.set_stringn(x, y, " ".repeat(w), w, style);
+                    last_cell = None;
+                } else if combining(c) {
+                    if let Some(at) = last_cell {
+                        let joined = format!("{}{c}", buf[at].symbol());
+                        buf[at].set_symbol(&joined);
+                    }
                 } else {
                     let shown = if c.is_control() { '?' } else { c };
                     buf.set_stringn(x, y, shown.to_string(), w, style);
+                    last_cell = (w > 0).then_some((x, y));
                 }
             }
             col += w;
@@ -448,6 +468,12 @@ mod tests {
     }
 
     #[test]
+    fn combining_accents_join_their_char() {
+        let (buf, _, _) = draw("|e\u{301}x\u{200d}y", 12, 1);
+        assert_eq!((buf[(3, 0)].symbol(), buf[(4, 0)].symbol(), buf[(5, 0)].symbol()), ("e\u{301}", "x", "y"));
+    }
+
+    #[test]
     fn tabs_expand() {
         let (buf, _, _) = draw("|\tx", 10, 1);
         assert_eq!(buffer_lines(&buf), vec![" 1     x  "]);
@@ -459,6 +485,44 @@ mod tests {
         let (_, cur, view) = draw(&src, 12, 1);
         assert_eq!(view.left, 26);
         assert_eq!(cur, Some((7, 0)));
+    }
+
+    #[test]
+    fn a_wider_window_shows_the_line_starts_again() {
+        let d = doc(&format!("int main() {{\n{}|\n}}", "x".repeat(40)));
+        let mut view = ViewState::default();
+        let mut hl = Highlighter::new(d.lang);
+        let (t, st) = (Theme::darcula(), Settings::default());
+        let draw = |w: u16, view: &mut ViewState, hl: &mut Highlighter| {
+            let mut buf = Buffer::empty(Rect::new(0, 0, w, 3));
+            let area = buf.area;
+            let cur = render_editor(&mut buf, area, &d, view, hl, &Deco::default(), &t, &st);
+            (buffer_lines(&buf), cur)
+        };
+        let (_, cur) = draw(20, &mut view, &mut hl);
+        assert!(view.left > 0 && cur.is_some());
+        let (lines, cur) = draw(100, &mut view, &mut hl);
+        assert_eq!(view.left, 0);
+        assert!(lines[0].starts_with(" 1 int main() {"), "{lines:?}");
+        assert_eq!(cur, Some((43, 1)));
+        // Narrower: the caret stays on screen; a bit wider again: it keeps its place at the right.
+        let (_, cur) = draw(20, &mut view, &mut hl);
+        let (_, wider) = draw(30, &mut view, &mut hl);
+        assert!(cur.is_some() && wider.is_some());
+        assert_eq!(view.left, 40 + 1 + 4 - 27);
+        // Lower: the caret's line stays on screen; scrolled away (wheel) it is left alone.
+        let d = doc(&format!("{}|x\n{}", "a\n".repeat(25), "b\n".repeat(5)));
+        let mut view = ViewState::default();
+        let mut cur = |h: u16, view: &mut ViewState| {
+            let mut buf = Buffer::empty(Rect::new(0, 0, 20, h));
+            let area = buf.area;
+            render_editor(&mut buf, area, &d, view, &mut hl, &Deco::default(), &t, &st)
+        };
+        assert_eq!(cur(40, &mut view), Some((4, 25)));
+        assert_eq!(cur(5, &mut view), Some((4, 4)));
+        view.scroll(-10, d.rope());
+        assert_eq!(cur(5, &mut view), None);
+        assert_eq!(cur(6, &mut view), None);
     }
 
     #[test]
@@ -572,9 +636,18 @@ mod tests {
     fn wrapped_rows_of_hints_keep_the_top_row() {
         let d = doc("|aaaa bbbb\nc\n");
         let mut buf = Buffer::empty(Rect::new(0, 0, 12, 3));
-        // Width 12 - gutter 3 - 1 = 8: the hints make the first line three rows.
-        let mut view =
-            ViewState { wrap: true, follow: false, top: 0, top_sub: 2, inlays: vec![(5, 6)], ..Default::default() };
+        // Width 12 - gutter 3 - 1 = 8: the hints make the first line three rows. The view has that
+        // size already (a new size would bring the caret back on screen).
+        let mut view = ViewState {
+            wrap: true,
+            follow: false,
+            top: 0,
+            top_sub: 2,
+            inlays: vec![(5, 6)],
+            height: 3,
+            width: 8,
+            ..Default::default()
+        };
         let mut hl = Highlighter::new(d.lang);
         let hints = [(5, "xxxxx ".to_string())];
         let deco = Deco { inlays: &hints, ..Default::default() };

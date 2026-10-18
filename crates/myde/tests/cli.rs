@@ -291,3 +291,17 @@ fn check_reports_pdf_tools() {
     assert!(s.contains("⚠ Betrachter "), "{s}");
     assert!(s.contains("PDFs und Bilder nicht extern zu öffnen (apt: xdg-utils)"), "{s}");
 }
+
+#[test]
+fn recover_keeps_non_utf8_file_names() {
+    use std::os::unix::ffi::OsStrExt;
+    let d = tmp("recover-bytes");
+    let state = d.join("state");
+    let doc = d.join(std::ffi::OsStr::from_bytes(b"caf\xe9.c"));
+    Journal::create(&state.join("journal"), &doc, "latin1 name").unwrap();
+    journals_settle(&state);
+    let out = Command::new(EXE).arg("--recover").env("MYDE_STATE_DIR", &state).output().unwrap();
+    assert!(out.status.success());
+    let written = d.join(std::ffi::OsStr::from_bytes(b"caf\xe9.c.recovered"));
+    assert_eq!(fs::read_to_string(written).unwrap(), "latin1 name");
+}
