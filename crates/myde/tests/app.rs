@@ -3621,6 +3621,9 @@ fn esc_goes_to_the_shell_and_the_bottom_slot_shows_one_window() {
     assert!(a.problems.is_some() && !a.term.open);
     alt_f12(&mut a);
     assert!(a.problems.is_none() && a.term.open && a.term.focused);
+    // Shift+Esc (HideActiveWindow) hides it like any tool window (JetBrains); the shell keeps running.
+    key(&mut a, KeyCode::Esc, M::SHIFT);
+    assert!(!a.term.open && !a.term.focused && a.term.console.is_some());
 }
 
 #[test]
@@ -3891,6 +3894,10 @@ fn shift_f10_while_running_restarts() {
     shift_f10(&mut a);
     wait_for(&mut a, "first run", |a| run_text(a).contains("start"));
     let first = a.run.console.pid().expect("running");
+    // The title promises Shift+Esc: it hides the window also while the program runs.
+    assert!(a.run_focused());
+    key(&mut a, KeyCode::Esc, M::SHIFT);
+    assert!(!a.run.open && a.run.console.pid() == Some(first), "hidden, still running");
     shift_f10(&mut a);
     wait_for(&mut a, "second run", |a| run_text(a).contains("start"));
     assert_ne!(a.run.console.pid(), Some(first));

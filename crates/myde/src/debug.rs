@@ -51,6 +51,7 @@ const DEBUG_GLOBAL: &[&str] = &[
     "ActivateProblemsViewToolWindow",
     "ActivateBookmarksToolWindow",
     "ActivateFindToolWindow",
+    "HideActiveWindow",
     "Run",
     "Rerun",
 ];
@@ -970,10 +971,10 @@ impl App {
             (View::Vars, KeyCode::Right | KeyCode::Enter) if plain => self.expand_var(true),
             (View::Vars, KeyCode::Left) if plain => self.expand_var(false),
             (_, KeyCode::Up | KeyCode::Down | KeyCode::Left | KeyCode::Right | KeyCode::Enter) if plain => {}
-            // Other keys reach myDE (save, quit, tool windows); edits and typing must not land in the
-            // editor unseen.
+            // Other keys reach myDE (save, quit, tool windows); edits, caret moves and typing must not
+            // land in the editor unseen.
             _ => {
-                return ids.iter().any(|id| crate::actions::is_mutating(id))
+                return ids.iter().any(|id| crate::actions::at_caret(id))
                     || (ids.is_empty() && input::typed_char(k).is_some());
             }
         }

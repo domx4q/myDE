@@ -12,6 +12,8 @@ pub struct FindBar<'a> {
     pub query: &'a TextField,
     pub replace: Option<&'a TextField>,
     pub focus_replace: bool,
+    /// The bar has the keys (no tool window took them): only then a field shows the focus color.
+    pub focused: bool,
     pub case_sensitive: bool,
     pub whole_words: bool,
     pub regex: bool,
@@ -80,15 +82,16 @@ pub fn render_find_bar(buf: &mut Buffer, area: Rect, fb: &FindBar, theme: &Theme
     ];
     let rw: u16 = right.iter().map(|r| r.0.chars().count() as u16).sum();
     let fw = area.width.saturating_sub(rw + 1);
+    let (query_focus, replace_focus) = (fb.focused && !fb.focus_replace, fb.focused && fb.focus_replace);
     let mut cursor =
-        (field(buf, (area.x, area.y, fw), " Suchen:   ", fb.query, style, focus(theme, !fb.focus_replace)), area.y);
+        (field(buf, (area.x, area.y, fw), " Suchen:   ", fb.query, style, focus(theme, query_focus)), area.y);
     let mut x = area.right().saturating_sub(rw);
     for (t, s) in &right {
         buf.set_stringn(x, area.y, t, area.right().saturating_sub(x) as usize, *s);
         x += t.chars().count() as u16;
     }
     if let (Some(r), true) = (fb.replace, area.height > 1) {
-        let rx = field(buf, (area.x, area.y + 1, fw), " Ersetzen: ", r, style, focus(theme, fb.focus_replace));
+        let rx = field(buf, (area.x, area.y + 1, fw), " Ersetzen: ", r, style, focus(theme, replace_focus));
         let help = " Alt+P ersetzen · Alt+A alle ";
         let hx = area.right().saturating_sub(help.chars().count() as u16);
         buf.set_stringn(hx, area.y + 1, help, area.right().saturating_sub(hx) as usize, style.fg(theme.gutter_fg));
@@ -261,6 +264,7 @@ mod tests {
             query: &q,
             replace: Some(&r),
             focus_replace: false,
+            focused: true,
             case_sensitive: true,
             whole_words: false,
             regex: false,
