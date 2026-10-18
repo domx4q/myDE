@@ -400,6 +400,11 @@ fn review_word_motion_at_line_end_and_empty_deletes() {
     assert_eq!(run("a |{\n  x\n}  \ny\n", "d%"), "a |  \ny\n");
     assert_eq!(run("|a\nc\nd e\n", "jde"), "a\n| e\n");
     assert_eq!(run("|ab\ncd\nef\n", "y2eP"), "|ab\ncdab\ncd\nef\n", "yank stays charwise");
+    // `c2w` on the last word keeps the final line break; `>>` leaves an empty line empty.
+    assert_eq!(run("a\n|}\n", "c2wZ<Esc>"), "a\n|Z\n");
+    assert_eq!(run("bar |äb\n", "c2wZ<Esc>"), "bar |Z\n");
+    assert_eq!(run("a\n|\nb\n", ">>"), "a\n|\nb\n");
+    assert_eq!(run("a\n|  \nb\n", ">>"), "a\n     | \nb\n");
     // `ciw` on an empty line inserts; the typed text is no command (`dd` here).
     assert_eq!(run("a\n|\nb", "ciwdd<Esc>"), "a\nd|d\nb");
     assert_eq!(run("a\n|\nb", "caWx<Esc>"), "a\n|x\nb");

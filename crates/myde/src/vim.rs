@@ -785,7 +785,8 @@ impl App {
                     } else {
                         v::target(&rope, pos, Motion::WordEnd(big), count, true)?
                     };
-                    return Some((pos, (end + 1).min(line_end(&rope, rope.char_to_line(end)).max(end + 1)), false));
+                    // Past the last word of the text `e` stops on the final line break: it stays.
+                    return Some((pos, end + usize::from(ch(&rope, end) != '\n'), false));
                 }
                 let target = self.resolve(m, pos, count, true)?;
                 let (from, mut to) = (pos.min(target), pos.max(target));
@@ -988,6 +989,10 @@ impl App {
                 } else {
                     line_ranges.clone()
                 };
+                // Vim never indents an empty line (`>>` there would leave trailing blanks).
+                if op == Op::Indent && lr.iter().all(|&(l1, l2)| l1 == l2 && line_start(&rope, l1) == line_end(&rope, l1)) {
+                    return false;
+                }
                 let sels: Vec<Selection> =
                     lr.iter().map(|&(l1, l2)| Selection::new(line_start(&rope, l1), line_end(&rope, l2))).collect();
                 self.set_carets(sels, 0);
