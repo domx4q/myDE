@@ -246,7 +246,8 @@ impl App {
                         let (c, p, g) = self.draw_doc(buf, i, b, focused);
                         panes[k].gutter = g;
                         if i == self.active {
-                            cursor = c;
+                            // The caret blinks only where the keys go.
+                            cursor = c.filter(|_| editor_focused);
                             position = p;
                         }
                     }
@@ -381,6 +382,7 @@ impl App {
                     query: &fs.query,
                     replace: fs.replace.as_ref(),
                     focus_replace: fs.focus_replace,
+                    focused: editor_focused,
                     case_sensitive: fs.opts.case_sensitive,
                     whole_words: fs.opts.whole_words,
                     regex: fs.opts.regex,
@@ -388,7 +390,11 @@ impl App {
                     total: fs.matches.len(),
                     error: fs.error.as_deref(),
                 };
-                cursor = Some(overlays::render_find_bar(buf, find_area, &fb, &self.theme));
+                let at = overlays::render_find_bar(buf, find_area, &fb, &self.theme);
+                // A focused tool window keeps the keys; the bar stays open.
+                if editor_focused {
+                    cursor = Some(at);
+                }
             }
 
             if let Some(p) = &self.problems
@@ -496,7 +502,9 @@ impl App {
                 let style = ratatui::style::Style::default().bg(self.theme.status_bg).fg(self.theme.status_fg);
                 buf.set_stringn(status.x, status.y, " ".repeat(status.width as usize), status.width as usize, style);
                 buf.set_stringn(status.x + 1, status.y, &shown, room, style);
-                cursor = Some((status.x + 1 + x as u16, status.y));
+                if editor_focused {
+                    cursor = Some((status.x + 1 + x as u16, status.y));
+                }
             }
 
             match &self.overlay {
