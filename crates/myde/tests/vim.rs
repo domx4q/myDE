@@ -391,6 +391,15 @@ fn review_word_motion_at_line_end_and_empty_deletes() {
     assert_eq!(run("|a\nb\n", "M"), "|a\nb\n");
     assert_eq!(run("|a\nb\n", "L"), "a\n|b\n");
     assert_eq!(run("|a\nb\nc\n", "M"), "a\n|b\nc\n");
+    // A delete over lines from the indent to a line end takes whole lines (results of nvim).
+    assert_eq!(run("a\nb\n|c\nd\ne\n", "de"), "a\nb\n|e\n");
+    assert_eq!(run("|ab\ncd\nef\n", "d2e"), "|ef\n");
+    assert_eq!(run("a|b\ncd\nef\n", "d2e"), "|a\n", "not from the indent: chars");
+    assert_eq!(run("|a\nb\nc\n", "2d$"), "|c\n");
+    assert_eq!(run("  |{\n  x\n  }\ny\n", "d%"), "|y\n");
+    assert_eq!(run("a |{\n  x\n}  \ny\n", "d%"), "a |  \ny\n");
+    assert_eq!(run("|a\nc\nd e\n", "jde"), "a\n| e\n");
+    assert_eq!(run("|ab\ncd\nef\n", "y2eP"), "|ab\ncdab\ncd\nef\n", "yank stays charwise");
     // `ciw` on an empty line inserts; the typed text is no command (`dd` here).
     assert_eq!(run("a\n|\nb", "ciwdd<Esc>"), "a\nd|d\nb");
     assert_eq!(run("a\n|\nb", "caWx<Esc>"), "a\n|x\nb");
