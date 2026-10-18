@@ -1,4 +1,5 @@
 //! Run configurations (Spec 14.1): arguments, standard input, environment and working folder.
+#![cfg(feature = "run")]
 
 use myde::app::{App, Options};
 use myde::run::Phase;
