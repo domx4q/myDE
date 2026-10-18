@@ -75,8 +75,11 @@ impl TextField {
         let chars: Vec<char> = self.text.chars().collect();
         let cursor = self.cursor.min(chars.len());
         let mut skip = 0;
-        // Leave one cell for the cursor behind the last char.
-        while skip < cursor && chars[skip..cursor].iter().map(|&c| w(c)).sum::<usize>() + 1 > room {
+        // Leave one cell for the cursor behind the last char. `before`: cells of `skip..cursor`
+        // (kept as a sum: a long pasted query is drawn every frame).
+        let mut before: usize = chars[..cursor].iter().map(|&c| w(c)).sum();
+        while skip < cursor && before + 1 > room {
+            before -= w(chars[skip]);
             skip += 1;
         }
         let mut shown = String::new();
@@ -88,7 +91,7 @@ impl TextField {
             used += w(c);
             shown.push(c);
         }
-        (shown, skip, chars[skip..cursor].iter().map(|&c| w(c)).sum())
+        (shown, skip, before)
     }
 
     /// Applies a key; returns true when the text changed.
@@ -191,6 +194,13 @@ mod tests {
         let f = TextField::new("日本語");
         assert_eq!(f.view(10), ("日本語".to_string(), 0, 6));
         assert_eq!(f.view(4).2, 2);
+        // A field full to the limit is drawn in a few milliseconds, not hundreds per frame.
+        let f = TextField::new(&"日".repeat(MAX_CHARS));
+        let t = std::time::Instant::now();
+        for _ in 0..10 {
+            assert_eq!(f.view(40), ("日".repeat(19), MAX_CHARS - 19, 38));
+        }
+        assert!(t.elapsed().as_millis() < 300, "{:?}", t.elapsed());
     }
 
     #[test]
