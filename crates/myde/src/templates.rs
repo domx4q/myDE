@@ -146,7 +146,7 @@ impl App {
         let head = dv.doc.sels().primary().head;
         let start = start.min(head);
         let indent = indent_of(rope, rope.char_to_line(start));
-        let body = template::indent_body(&tpl.text, &indent, &self.settings.indent_unit);
+        let body = template::indent_body(&tpl.text, &indent, template::unit_at(&indent, &self.settings.indent_unit));
         let Ok(parsed) = template::parse(&body) else { return false };
         let version = dv.doc.version();
         let caret = start + parsed.end.unwrap_or(parsed.text.chars().count());

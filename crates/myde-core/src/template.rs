@@ -122,6 +122,42 @@ pub fn indent_body(body: &str, indent: &str, unit: &str) -> String {
         .join("\n")
 }
 
+/// Prepares a multi-line completion snippet for a line indented by `indent`, like `indent_body`.
+/// Servers send keyword snippets unindented (clangd: `while (${1:expression}) {\n${0:statements}\n}`):
+/// such lines get one level per `{` still open, so the body sits one level deeper and `}` under
+/// the statement. Lines the server indented itself keep that indentation.
+pub fn indent_snippet(snippet: &str, indent: &str, unit: &str) -> String {
+    let mut depth = 0usize;
+    let leveled: Vec<String> = snippet
+        .split('\n')
+        .enumerate()
+        .map(|(i, line)| {
+            let level = if line.starts_with('}') { depth.saturating_sub(1) } else { depth };
+            let mut prev = ' ';
+            for c in line.chars() {
+                match c {
+                    '{' if prev != '\\' => depth += 1,
+                    '}' if prev != '\\' => depth = depth.saturating_sub(1),
+                    _ => {}
+                }
+                prev = c;
+            }
+            if i == 0 || line.is_empty() || line.starts_with([' ', '\t']) {
+                line.to_string()
+            } else {
+                format!("{}{line}", "\t".repeat(level))
+            }
+        })
+        .collect();
+    indent_body(&leveled.join("\n"), indent, unit)
+}
+
+/// One indentation step at a line indented by `indent`: a tab where the line is indented with
+/// tabs (as Complete Statement does), else the editor's `unit`.
+pub fn unit_at<'a>(indent: &str, unit: &'a str) -> &'a str {
+    if indent.contains('\t') { "\t" } else { unit }
+}
+
 impl Session {
     /// `offset` is where `p.text` was inserted. `None` when the template has no fields.
     pub fn new(p: &Parsed, offset: usize) -> Option<Session> {
@@ -248,6 +284,30 @@ mod tests {
     fn indent_body_converts_tabs_and_indents_following_lines() {
         assert_eq!(indent_body("if {\n\tx;\n\n}", "  ", "    "), "if {\n      x;\n\n  }");
         assert_eq!(indent_body("\tx", "  ", "\t"), "\tx");
+    }
+
+    #[test]
+    fn snippet_bodies_go_one_level_deeper_and_the_brace_under_the_statement() {
+        // clangd's `while` snippet has no indentation at all.
+        let w = "while (${1:expression}) {\n${0:statements}\n}";
+        assert_eq!(
+            indent_snippet(w, "        ", "    "),
+            "while (${1:expression}) {\n            ${0:statements}\n        }"
+        );
+        assert_eq!(indent_snippet(w, "\t", "\t"), "while (${1:expression}) {\n\t\t${0:statements}\n\t}");
+        let nested = "if (x) {\nif (y) {\n$0\n}\n} else {\n}";
+        assert_eq!(indent_snippet(nested, "", "  "), "if (x) {\n  if (y) {\n    $0\n  }\n} else {\n}");
+        assert_eq!(indent_snippet("a {\n  b\n}", "  ", "    "), "a {\n    b\n  }", "own indentation stays");
+        assert_eq!(indent_snippet("x\n\ty", "", "  "), "x\n  y", "a leading tab is one level");
+        assert_eq!(indent_snippet("s(\"\\}\")\nt", " ", "  "), "s(\"\\}\")\n t", "escaped braces do not count");
+        assert_eq!(indent_snippet("one", "    ", "    "), "one");
+    }
+
+    #[test]
+    fn a_line_indented_with_tabs_steps_by_tabs() {
+        assert_eq!(unit_at("\t\t", "    "), "\t");
+        assert_eq!(unit_at("    ", "  "), "  ");
+        assert_eq!(unit_at("", "\t"), "\t");
     }
 
     #[test]
