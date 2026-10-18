@@ -291,7 +291,8 @@ impl App {
         for (path, r) in parse_locations(&result) {
             if path == from.0 {
                 let (a, b) = (from_lsp_in(rope, r.0, enc), from_lsp_in(rope, r.1, enc));
-                if a < b && rope.slice(a..b) == old.as_str() {
+                // Only whole names: places inside a longer word could overlap.
+                if a < b && rope.slice(a..b) == old.as_str() && word_at(rope, a) == (a, b) {
                     places.push((a, b));
                 }
             } else {
