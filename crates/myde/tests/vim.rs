@@ -391,6 +391,11 @@ fn review_word_motion_at_line_end_and_empty_deletes() {
     assert_eq!(run("|a\nb\n", "M"), "|a\nb\n");
     assert_eq!(run("|a\nb\n", "L"), "a\n|b\n");
     assert_eq!(run("|a\nb\nc\n", "M"), "a\n|b\nc\n");
+    // The last line joins nothing: the final line break stays.
+    assert_eq!(run("a\n|b\n", "J"), "a\n|b\n");
+    assert_eq!(run("a\n|b\n", "VJ"), "a\n|b\n");
+    assert_eq!(run("|a\nb\n", "5J"), "a| b\n");
+    assert_eq!(run("a\n|b", "J"), "a\n|b");
     // Doubled case operators end on the first non-blank (as in Vim).
     assert_eq!(run("    abc D|EF", "guu"), "    |abc def");
     assert_eq!(run("  ab\n  c|d", "g~~"), "  ab\n  |CD");
