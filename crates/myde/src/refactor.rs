@@ -547,10 +547,14 @@ impl App {
         });
     }
 
-    /// The open documents still have the `versions` the listed actions were made for (a reload
-    /// may change them while the list is open).
-    pub(crate) fn actions_still_fit(&mut self, versions: &[(PathBuf, u64)]) -> bool {
-        let fits = versions.iter().all(|(p, v)| self.docs.iter().all(|d| d.doc.path != *p || d.doc.version() == *v));
+    /// The action's document (`path`) and the files its edit touches still have the `versions` the
+    /// listed actions were made for (a reload may change them while the list is open).
+    pub(crate) fn action_still_fits(&mut self, path: &Path, a: &CodeAction, versions: &[(PathBuf, u64)]) -> bool {
+        let touched = |p: &Path| p == path || a.edit.iter().any(|(f, _)| myde_core::paths::clean(f) == p);
+        let fits = versions
+            .iter()
+            .filter(|(p, _)| touched(p))
+            .all(|(p, v)| self.docs.iter().all(|d| d.doc.path != *p || d.doc.version() == *v));
         if !fits {
             self.set_status("Datei wurde inzwischen geändert – bitte nochmals");
         }
