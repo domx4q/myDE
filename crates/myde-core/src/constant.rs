@@ -24,10 +24,16 @@ fn literals(rope: &Rope, lang: Lang) -> Vec<(usize, usize)> {
     out
 }
 
+/// A word stands right before the literal at `a`: a prefix (`L"ab"`, `u8"ab"`).
+fn prefixed(rope: &Rope, a: usize) -> bool {
+    a > 0 && is_word_char(rope.char(a - 1))
+}
+
 /// The literal to turn into a constant: the selection when it is one literal (a `-` before a
 /// number allowed), else the literal at the caret.
 pub fn literal_at(rope: &Rope, lang: Lang, from: usize, to: usize) -> Option<(usize, usize)> {
-    let list = literals(rope, lang);
+    // `L"ab"`, `u8"ab"`: without its prefix the literal would turn into `LWERT`.
+    let list: Vec<(usize, usize)> = literals(rope, lang).into_iter().filter(|&(a, _)| !prefixed(rope, a)).collect();
     if from == to {
         return list.into_iter().find(|&(a, b)| a <= from && from <= b);
     }
@@ -52,7 +58,7 @@ pub fn occurrences(rope: &Rope, lang: Lang, lit: &str) -> Vec<(usize, usize)> {
         .into_iter()
         .filter(|&(a, b)| rope.slice(a..b) == body)
         // `L"ab"`, `u8"ab"`: a prefix makes another literal.
-        .filter(|&(a, _)| a == 0 || !is_word_char(rope.char(a - 1)))
+        .filter(|&(a, _)| !prefixed(rope, a))
         .filter_map(|(a, b)| {
             let sign = a > 0 && rope.char(a - 1) == '-' && unary_operator(rope, a - 1);
             match (minus, sign) {
@@ -66,25 +72,72 @@ pub fn occurrences(rope: &Rope, lang: Lang, lit: &str) -> Vec<(usize, usize)> {
         .collect()
 }
 
+/// The directive word of a `#` line (`if`, `endif` …).
+fn directive(t: &str) -> &str {
+    let w = t.trim_start().strip_prefix('#').unwrap_or("").trim_start();
+    &w[..w.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(w.len())]
+}
+
 /// Where `#define` lines go: after the last preprocessor line of the block of preprocessor
-/// lines, comments and blank lines at the start of the file; else at the very start.
+/// lines, comments and blank lines at the start of the file; else at the very start. Never inside
+/// an `#if` group that ends before the code does (the name would be missing elsewhere); a header
+/// guard, which holds the rest of the file, is fine.
 pub fn define_at(rope: &Rope) -> usize {
-    let mut at = 0;
+    let lines = rope.len_lines();
     let mut in_comment = false;
     let mut continued = false;
-    for line in 0..rope.len_lines() {
-        let text = line_string(rope, line);
+    // Per line: a directive (its word, `""` for continuations), code, or neither.
+    let mut kinds: Vec<Option<&str>> = Vec::with_capacity(lines);
+    let mut code = vec![false; lines];
+    let texts: Vec<String> = (0..lines).map(|l| line_string(rope, l)).collect();
+    for (line, text) in texts.iter().enumerate() {
         let t = text.trim();
-        let directive = continued || t.starts_with('#');
-        continued = directive && t.ends_with('\\');
+        let is_directive = continued || (!in_comment && t.starts_with('#'));
+        kinds.push(is_directive.then(|| if continued { "" } else { directive(t) }));
+        continued = is_directive && t.ends_with('\\');
         if in_comment {
             in_comment = !t.contains("*/");
-        } else if directive {
-            at = if line + 1 < rope.len_lines() { line_start(rope, line + 1) } else { rope.len_chars() };
-        } else if t.starts_with("/*") {
+        } else if t.starts_with("/*") && !is_directive {
             in_comment = !t.contains("*/");
-        } else if !(t.is_empty() || t.starts_with("//")) {
+        } else if !(is_directive || t.is_empty() || t.starts_with("//")) {
+            code[line] = true;
+        }
+    }
+    // A group holds the rest of the file when it has no `#else`/`#elif` and no code follows its `#endif`.
+    let mut whole = vec![false; lines];
+    let mut open: Vec<(usize, bool)> = Vec::new();
+    for line in 0..lines {
+        match kinds[line].unwrap_or("") {
+            "if" | "ifdef" | "ifndef" => open.push((line, false)),
+            "else" | "elif" | "elifdef" | "elifndef" => {
+                if let Some(g) = open.last_mut() {
+                    g.1 = true;
+                }
+            }
+            "endif" => {
+                if let Some((start, branched)) = open.pop() {
+                    whole[start] = !branched && !code[line..].contains(&true);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut at = 0;
+    let mut groups: Vec<usize> = Vec::new();
+    for line in 0..lines {
+        if code[line] {
             break;
+        }
+        match kinds[line] {
+            None => continue,
+            Some("if" | "ifdef" | "ifndef") => groups.push(line),
+            Some("endif") => {
+                groups.pop();
+            }
+            Some(_) => {}
+        }
+        if groups.iter().all(|&g| whole[g]) {
+            at = if line + 1 < lines { line_start(rope, line + 1) } else { rope.len_chars() };
         }
     }
     at
@@ -144,5 +197,29 @@ mod tests {
         assert_eq!(occurrences(&Rope::from_str(p), Lang::C, "\"ab\"").len(), 1, "L\"ab\" is another literal");
         let mac = "#define M(a) \\\n    ((a) + 10)\nint x;\n";
         assert_eq!(define_at(&Rope::from_str(mac)), at(mac, "int x"));
+    }
+
+    #[test]
+    fn review_defines_stay_out_of_conditional_groups() {
+        let t =
+            "#include <stdio.h>\n#ifdef A\nint m = 1;\n#else\nint m = 2;\n#endif\nint main(void) { return m + 10; }\n";
+        assert_eq!(define_at(&Rope::from_str(t)), at(t, "#ifdef"), "a define inside #ifdef A is missing without A");
+        let cpp = "#ifndef A_H\n#define A_H\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nint f(void);\n#ifdef __cplusplus\n}\n#endif\n#endif\n";
+        assert_eq!(define_at(&Rope::from_str(cpp)), at(cpp, "#ifdef __cplusplus"), "in the guard, not in the C++ part");
+        let all = "#if X\n#include <a.h>\n#endif\n#ifdef Y\nint y = 3;\n#endif\nint z = 4;\n";
+        assert_eq!(define_at(&Rope::from_str(all)), at(all, "#ifdef Y"));
+        let guard_else = "#ifndef A\n#define A 1\n#else\nint z = 3;\n#endif\n";
+        assert_eq!(define_at(&Rope::from_str(guard_else)), 0, "a group with #else is no guard");
+    }
+
+    #[test]
+    fn review_a_prefixed_literal_is_not_offered() {
+        let p = "char *s = L\"ab\";\nint n = 10;\n";
+        let r = Rope::from_str(p);
+        let a = at(p, "\"ab\"");
+        assert_eq!(literal_at(&r, Lang::C, a + 1, a + 1), None, "L\"ab\": `\"ab\"` alone would become `LWERT`");
+        assert_eq!(literal_at(&r, Lang::C, a, a + 4), None);
+        let n = at(p, "10");
+        assert_eq!(literal_at(&r, Lang::C, n, n), Some((n, n + 2)));
     }
 }
