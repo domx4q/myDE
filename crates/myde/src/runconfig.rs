@@ -87,6 +87,14 @@ pub fn save(root: &Path, list: &[RunConfig]) -> std::io::Result<()> {
         ));
     }
     let p = path(root);
+    // The file comes with the project: a link there (`.myde` or `run.toml`) could point at any
+    // file of the user, which saving would overwrite.
+    for q in [root.join(".myde"), p.clone()] {
+        if std::fs::symlink_metadata(&q).is_ok_and(|m| m.file_type().is_symlink()) {
+            let msg = format!("{} ist ein symbolischer Link – nicht geschrieben", q.display());
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, msg));
+        }
+    }
     if let Some(dir) = p.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -161,6 +169,23 @@ mod tests {
         assert_eq!(load(&d), (list, None));
         save(&d, &[]).unwrap();
         assert_eq!(load(&d), (Vec::new(), None));
+    }
+
+    #[test]
+    fn never_writes_through_a_link() {
+        // A project can bring `.myde/run.toml` (or `.myde`) as a link to any TOML file.
+        let d = tmp("link");
+        let other = d.join("other.toml");
+        std::fs::write(&other, "x = 1\n").unwrap();
+        std::fs::create_dir_all(d.join("p/.myde")).unwrap();
+        std::os::unix::fs::symlink(&other, path(&d.join("p"))).unwrap();
+        assert!(save(&d.join("p"), &[sample()]).is_err());
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "x = 1\n");
+        std::fs::create_dir_all(d.join("dir")).unwrap();
+        std::fs::create_dir_all(d.join("q")).unwrap();
+        std::os::unix::fs::symlink(d.join("dir"), d.join("q/.myde")).unwrap();
+        assert!(save(&d.join("q"), &[sample()]).is_err());
+        assert!(!d.join("dir/run.toml").exists());
     }
 
     #[test]
