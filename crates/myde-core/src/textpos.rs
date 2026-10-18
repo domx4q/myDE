@@ -170,14 +170,11 @@ pub fn edits_to_changes_in(rope: &Rope, edits: &[(LspRange, String)], enc: Enc) 
     if edits.iter().any(|(r, _)| r.0 > r.1 || r.0.0 as usize > last + 1) {
         return None;
     }
-    // Past the last line is the end (a whole-text replacement ends at line `line count`), not
-    // the start of the last line.
-    let at = |p: LspPos| if p.0 as usize > last { rope.len_chars() } else { from_lsp_in(rope, p, enc) };
     let mut v: Vec<Change> = edits
         .iter()
         .map(|(r, t)| {
-            let from = at(r.0);
-            Change { from, to: at(r.1).max(from), text: t.clone() }
+            let from = from_lsp_in(rope, r.0, enc);
+            Change { from, to: from_lsp_in(rope, r.1, enc).max(from), text: t.clone() }
         })
         .collect();
     v.sort_by_key(|c| (c.from, c.to));
@@ -229,7 +226,7 @@ mod enc_tests {
         // A whole-file edit of "a\nb" (no final newline) ends at (2, 0), the line after the last one.
         let rope = Rope::from_str("a\nb");
         for enc in [Enc::Utf8, Enc::Utf16, Enc::Utf32] {
-            let ch = edits_to_changes_in(&rope, &[(((0, 0), (2, 0)), "X\n".into())], enc);
+            let ch = edits_to_changes_in(&rope, &[(((0, 0), (2, 0)), "X\n".into())], enc).unwrap();
             assert_eq!((ch[0].from, ch[0].to), (0, 3), "{enc:?}: must not leave the last line behind");
         }
         assert_eq!(from_lsp(&rope, (2, 0)), 3);
