@@ -824,6 +824,7 @@ mod tests {
         assert!(!features_item(&Config::default()).result.contains("aus:"));
     }
 
+    #[cfg(feature = "media")]
     #[test]
     fn notes_tools_respect_the_settings() {
         let d = tmp("notes-tools");
@@ -889,12 +890,14 @@ mod tests {
         assert!(!utf8_locale([None, None, None]));
     }
 
+    #[cfg(feature = "lsp")]
     fn lsp(cmd: &[&str]) -> Config {
         let mut c = Config::default();
         c.lsp.command = cmd.iter().map(|s| s.to_string()).collect();
         c
     }
 
+    #[cfg(feature = "lsp")]
     #[test]
     fn clangd_that_never_answers_fails_within_the_limit() {
         let d = tmp("clangd-hang");
@@ -905,6 +908,7 @@ mod tests {
         assert!(start.elapsed() < Duration::from_secs(5));
     }
 
+    #[cfg(feature = "lsp")]
     #[test]
     fn missing_or_disabled_clangd() {
         let d = tmp("clangd-missing");
@@ -914,6 +918,7 @@ mod tests {
         assert_eq!(clangd(&lsp(&[]), &d, Duration::from_secs(1)).level, Level::Warn);
     }
 
+    #[cfg(feature = "lsp")]
     #[test]
     fn real_clangd_completes_struct_fields() {
         if Command::new("clangd").arg("--version").output().is_err() {

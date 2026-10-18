@@ -65,6 +65,14 @@ fn the_list_shows_todos_of_all_files_and_jumps() {
 }
 
 #[test]
+fn todos_of_closed_latin1_files_read_like_the_editor() {
+    let (d, mut a) = app();
+    fs::write(d.join("alt.c"), b"int x; // TODO Gr\xf6\xdfe pr\xfcfen\n").unwrap();
+    assert!(myde::actions::dispatch(&mut a, "ActivateTODOToolWindow"));
+    assert!(items(&a).contains(&("TODO Größe prüfen".to_string(), "alt.c:1".to_string())), "{:?}", items(&a));
+}
+
+#[test]
 fn todo_comments_get_their_own_color() {
     let (_d, mut a) = app();
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 10)).unwrap();

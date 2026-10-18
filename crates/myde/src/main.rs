@@ -3,7 +3,7 @@ use myde::app::Options;
 use myde_core::{journal, paths};
 use myde_keymap::Keymap;
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const HELP: &str = "myde – leichtgewichtige IDE mit JetBrains-Bedienung
@@ -23,11 +23,15 @@ Einstellungen: Ordner config/ neben dem Programm, sonst ~/.config/myde
 
 /// Writes to `base`, `base.1`, … whichever does not exist yet. Never follows or replaces an
 /// existing entry (O_EXCL) and keeps the recovered source readable only by the user.
-fn write_new_private(base: &str, text: &str) -> std::io::Result<PathBuf> {
+fn write_new_private(base: &Path, text: &str) -> std::io::Result<PathBuf> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     for n in 0..100 {
-        let path = PathBuf::from(if n == 0 { base.to_string() } else { format!("{base}.{n}") });
+        let mut path = base.as_os_str().to_owned();
+        if n > 0 {
+            path.push(format!(".{n}"));
+        }
+        let path = PathBuf::from(path);
         match std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path) {
             Ok(mut f) => {
                 f.write_all(text.as_bytes())?;
@@ -69,11 +73,14 @@ fn main() -> ExitCode {
                 println!("Keine ungespeicherten Änderungen gefunden.");
             }
             for r in found {
-                let base = format!("{}.recovered", r.doc_path.display());
+                // Built from the raw path: a lossy name would land next to the wrong file.
+                let mut base = r.doc_path.clone().into_os_string();
+                base.push(".recovered");
+                let base = PathBuf::from(base);
                 match write_new_private(&base, &r.text) {
                     Ok(out) => println!("{} -> {}", r.doc_path.display(), out.display()),
                     Err(e) => {
-                        eprintln!("{base}: {e}");
+                        eprintln!("{}: {e}", base.display());
                         return ExitCode::FAILURE;
                     }
                 }

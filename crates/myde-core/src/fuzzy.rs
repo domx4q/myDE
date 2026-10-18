@@ -15,9 +15,11 @@ const NONE: i64 = i64::MIN / 4;
 
 /// Score of `cand` for `query` (higher is better), `None` if the characters do not occur in order.
 pub fn score(query: &str, cand: &str) -> Option<i64> {
-    let q: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
+    // One char each for query and candidate (`İ` lowers to two): both sides alike.
+    let low = |ch: char| ch.to_lowercase().next().unwrap_or(ch);
+    let q: Vec<char> = query.chars().map(low).collect();
     let c: Vec<char> = cand.chars().collect();
-    let lower: Vec<char> = c.iter().map(|ch| ch.to_lowercase().next().unwrap_or(*ch)).collect();
+    let lower: Vec<char> = c.iter().map(|&ch| low(ch)).collect();
     if q.is_empty() {
         return Some(0);
     }
@@ -84,6 +86,8 @@ mod tests {
         assert_eq!(score("ba", "ab"), None);
         assert_eq!(score("fmc", "format"), None);
         assert_eq!(score("x", ""), None);
+        assert!(score("İst", "İstanbul.c").is_some(), "a capital that lowers to two chars");
+        assert!(score("ist", "İstanbul.c").is_some());
     }
 
     #[test]

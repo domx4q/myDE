@@ -16,7 +16,11 @@ pub fn to_lsp(rope: &Rope, pos: usize) -> LspPos {
 }
 
 pub fn from_lsp(rope: &Rope, (line, ch): LspPos) -> usize {
-    let line = (line as usize).min(last_line(rope));
+    if line as usize > last_line(rope) {
+        // Past the last line, like VS Code: the document end (a range "up to the next line").
+        return rope.len_chars();
+    }
+    let line = line as usize;
     (line_start(rope, line) + ch as usize).min(line_end(rope, line))
 }
 
@@ -61,7 +65,11 @@ pub fn to_lsp_in(rope: &Rope, pos: usize, enc: Enc) -> LspPos {
 
 /// Like `from_lsp`, counted in `enc`; an offset inside a character means that character.
 pub fn from_lsp_in(rope: &Rope, (line, units): LspPos, enc: Enc) -> usize {
-    let line = (line as usize).min(last_line(rope));
+    if line as usize > last_line(rope) {
+        // Past the last line, like VS Code: the document end (a range "up to the next line").
+        return rope.len_chars();
+    }
+    let line = line as usize;
     let (start, end) = (line_start(rope, line), line_end(rope, line));
     let mut seen = 0usize;
     for (k, c) in rope.slice(start..end).chars().enumerate() {
@@ -148,13 +156,20 @@ pub fn strip_snippet(s: &str) -> (String, usize) {
     (out, caret.unwrap_or(len))
 }
 
-/// LSP text edits (all relative to the same document state) → sorted, non-overlapping changes.
-pub fn edits_to_changes(rope: &Rope, edits: &[(LspRange, String)]) -> Vec<Change> {
+/// LSP text edits (all relative to the same document state) → sorted changes. A replacement sent
+/// twice counts once; edits that overlap otherwise, run backwards or start lines past the end
+/// give `None` (they were made for another text, and half of them would break the code).
+pub fn edits_to_changes(rope: &Rope, edits: &[(LspRange, String)]) -> Option<Vec<Change>> {
     edits_to_changes_in(rope, edits, Enc::Utf32)
 }
 
 /// Like `edits_to_changes`, positions counted in `enc`.
-pub fn edits_to_changes_in(rope: &Rope, edits: &[(LspRange, String)], enc: Enc) -> Vec<Change> {
+pub fn edits_to_changes_in(rope: &Rope, edits: &[(LspRange, String)], enc: Enc) -> Option<Vec<Change>> {
+    // One line past the end is the end for servers that count a last line break as a line.
+    let last = last_line(rope);
+    if edits.iter().any(|(r, _)| r.0 > r.1 || r.0.0 as usize > last + 1) {
+        return None;
+    }
     let mut v: Vec<Change> = edits
         .iter()
         .map(|(r, t)| {
@@ -165,12 +180,13 @@ pub fn edits_to_changes_in(rope: &Rope, edits: &[(LspRange, String)], enc: Enc) 
     v.sort_by_key(|c| (c.from, c.to));
     let mut out: Vec<Change> = Vec::with_capacity(v.len());
     for c in v {
-        if out.last().is_some_and(|l| c.from < l.to) {
-            continue;
+        match out.last() {
+            Some(l) if l.from < l.to && *l == c => continue,
+            Some(l) if c.from < l.to => return None,
+            _ => out.push(c),
         }
-        out.push(c);
     }
-    out
+    Some(out)
 }
 
 /// Edits of one file inside a `WorkspaceEdit`.
@@ -202,7 +218,18 @@ mod enc_tests {
         // Past the end of the line, and inside the emoji (UTF-16 offset 3): clamped, never panics.
         assert_eq!(from_lsp_in(&rope, (1, 99), Enc::Utf16), rope.len_chars());
         assert_eq!(from_lsp_in(&rope, (1, 3), Enc::Utf16), 4);
-        assert_eq!(from_lsp_in(&rope, (9, 0), Enc::Utf16), 2, "line past the end: last line");
+        assert_eq!(from_lsp_in(&rope, (9, 0), Enc::Utf16), rope.len_chars(), "line past the end: document end");
+    }
+
+    #[test]
+    fn range_ending_after_the_last_line_reaches_the_document_end() {
+        // A whole-file edit of "a\nb" (no final newline) ends at (2, 0), the line after the last one.
+        let rope = Rope::from_str("a\nb");
+        for enc in [Enc::Utf8, Enc::Utf16, Enc::Utf32] {
+            let ch = edits_to_changes_in(&rope, &[(((0, 0), (2, 0)), "X\n".into())], enc).unwrap();
+            assert_eq!((ch[0].from, ch[0].to), (0, 3), "{enc:?}: must not leave the last line behind");
+        }
+        assert_eq!(from_lsp(&rope, (2, 0)), 3);
     }
 
     #[test]
@@ -215,7 +242,22 @@ mod enc_tests {
     #[test]
     fn edits_in_utf16() {
         let rope = Rope::from_str("😀ab");
-        let ch = edits_to_changes_in(&rope, &[(((0, 2), (0, 3)), "X".into())], Enc::Utf16);
+        let ch = edits_to_changes_in(&rope, &[(((0, 2), (0, 3)), "X".into())], Enc::Utf16).unwrap();
         assert_eq!((ch[0].from, ch[0].to), (1, 2));
+    }
+
+    #[test]
+    fn backward_ranges_and_lines_far_past_the_end_are_refused() {
+        let rope = Rope::from_str("ab\ncd");
+        let one = |r: LspRange| edits_to_changes(&rope, &[(r, "X".into())]);
+        assert_eq!(one(((0, 2), (0, 1))), None, "backwards");
+        assert_eq!(one(((1, 0), (0, 1))), None, "backwards over lines");
+        assert_eq!(one(((7, 0), (7, 0))), None, "made for a longer text");
+        let end = one(((2, 0), (2, 0))).unwrap();
+        assert_eq!((end[0].from, end[0].to), (5, 5), "the line after the last one is the end");
+        assert_eq!(one(((1, 0), (9, 0))).unwrap()[0].to, 5, "an end past the text is the end");
+        // A whole-text replacement up to (line count, 0) keeps no last line without line break.
+        let all = edits_to_changes(&rope, &[(((0, 0), (2, 0)), "x\n".into())]).unwrap();
+        assert_eq!((all[0].from, all[0].to), (0, 5));
     }
 }

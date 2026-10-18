@@ -21,6 +21,9 @@ use std::time::{Duration, Instant};
 #[cfg(feature = "find-in-path")]
 const MAX_SEARCH_BYTES: u64 = 8 * 1024 * 1024;
 
+/// PDF and picture notes larger than this are not opened (text notes: `MAX_EDITABLE`).
+const MAX_MEDIA_BYTES: u64 = 128 * 1024 * 1024;
+
 const REFRESH: Duration = Duration::from_secs(2);
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
@@ -170,6 +173,17 @@ impl App {
             return true;
         }
         let name = rel.rsplit('/').next().unwrap_or(rel).to_string();
+        // A note is read whole: a huge file (a zip bomb in a project's notes/) must not fill the
+        // memory. Text like any file the editor opens; PDFs and pictures have more room.
+        #[cfg(feature = "media")]
+        let media = crate::media::is_pdf(rel) || crate::media::is_image(rel);
+        #[cfg(not(feature = "media"))]
+        let media = false;
+        let max = if media { MAX_MEDIA_BYTES } else { myde_core::fileio::MAX_EDITABLE };
+        if std::fs::metadata(&path).is_ok_and(|m| m.len() > max) {
+            self.set_error(format!("{name} ist zu groß zum Anzeigen (über {} MB)", max / 1_000_000));
+            return false;
+        }
         let Some(bytes) = self.notes.notes.read(rel) else {
             self.notes.refresh();
             self.set_error(format!("{rel} gibt es nicht mehr"));

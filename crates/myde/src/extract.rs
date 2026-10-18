@@ -57,6 +57,12 @@ fn message(e: ExtractError) -> &'static str {
         ExtractError::Goto => "Die Auswahl enthält goto – so nicht extrahierbar",
         ExtractError::Jump => "break/continue ohne ihre Schleife – die Schleife mit markieren",
         ExtractError::Case => "case/default ohne ihr switch – das switch mit markieren",
+        ExtractError::Label => {
+            "Eine Marke der Auswahl wird per goto von außerhalb angesprungen – so nicht extrahierbar"
+        }
+        ExtractError::Preprocessor => {
+            "Die Auswahl enthält #define/#undef, ein halbes #if oder einen Teil eines Makros – so nicht extrahierbar"
+        }
     }
 }
 

@@ -53,20 +53,24 @@ impl FileTree {
             ignore.add(rel, &text);
         }
         let Ok(rd) = std::fs::read_dir(&dir) else { return };
-        let mut entries: Vec<(String, bool)> = rd
+        // (shown name, raw name, folder): the path keeps the raw bytes, only the label is lossy.
+        let mut entries: Vec<(String, std::ffi::OsString, bool)> = rd
             .flatten()
-            .filter_map(|e| Some((e.file_name().to_string_lossy().into_owned(), e.file_type().ok()?.is_dir())))
-            .filter(|(n, _)| n != ".git")
+            .filter_map(|e| {
+                let raw = e.file_name();
+                Some((raw.to_string_lossy().into_owned(), raw, e.file_type().ok()?.is_dir()))
+            })
+            .filter(|(n, _, _)| n != ".git")
             .collect();
         entries.sort_by(|a, b| {
-            b.1.cmp(&a.1).then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase())).then_with(|| a.0.cmp(&b.0))
+            b.2.cmp(&a.2).then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase())).then_with(|| a.1.cmp(&b.1))
         });
-        for (name, is_dir) in entries {
+        for (name, raw, is_dir) in entries {
             if out.len() > MAX_FILES {
                 self.truncated = true;
                 return;
             }
-            let child = rel.join(&name);
+            let child = rel.join(&raw);
             let dim =
                 dimmed || name.starts_with('.') || (is_dir && skipped_dir(&name)) || ignore.ignored(&child, is_dir);
             let open = is_dir && self.expanded.contains(&child);
@@ -200,6 +204,17 @@ mod tests {
         assert!(!t.rows[l].dir, "symlinks are never expanded");
         t.set_expanded(Path::new("loop"), true);
         assert_eq!(t.rows.len(), 2);
+    }
+
+    #[test]
+    fn non_utf8_names_keep_their_real_path() {
+        // Shown lossy, but delete/rename/open must reach the real file (not a U+FFFD look-alike).
+        use std::os::unix::ffi::OsStrExt;
+        let d = tmp("bytes");
+        fs::write(d.join(std::ffi::OsStr::from_bytes(b"caf\xe9.c")), "x").unwrap();
+        let t = FileTree::new(d.clone());
+        let row = t.rows.iter().find(|e| e.name.starts_with("caf")).unwrap();
+        assert!(d.join(&row.rel).exists(), "{:?}", row.rel);
     }
 
     #[test]

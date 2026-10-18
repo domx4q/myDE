@@ -5,6 +5,7 @@ use myde::overlay::Overlay;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers as M};
 use std::fs;
 use std::path::PathBuf;
+#[cfg(feature = "run")]
 use std::time::{Duration, Instant};
 
 fn tmp(name: &str) -> PathBuf {
@@ -74,10 +75,17 @@ fn a_c_scratch_starts_with_main_and_runs_beside_itself() {
     for c in "printf(\"hallo\\n\");".chars() {
         key(&mut a, KeyCode::Char(c), M::NONE);
     }
+    #[cfg(feature = "run")]
+    runs_beside_itself(&d, &mut a);
+}
+
+/// Shift+F10 in the scratch file of the test above (feature `run`).
+#[cfg(feature = "run")]
+fn runs_beside_itself(d: &std::path::Path, a: &mut App) {
     if std::process::Command::new("gcc").arg("--version").output().is_err() {
         return;
     }
-    key(&mut a, KeyCode::F(10), M::SHIFT);
+    key(a, KeyCode::F(10), M::SHIFT);
     assert!(!matches!(a.overlay, Overlay::Confirm(_)), "no compile_flags.txt question for a scratch");
     let end = Instant::now() + Duration::from_secs(30);
     while !a.run.console.text().contains("Prozess beendet") {
@@ -104,9 +112,32 @@ fn scratches_count_up_and_text_ones_are_empty() {
 }
 
 #[test]
+fn a_new_scratch_never_takes_a_name_in_use() {
+    let (d, mut a) = app("taken");
+    let dir = d.join("config/scratches");
+    fs::create_dir_all(&dir).unwrap();
+    // A dangling link holds scratch_1.c; scratch_2.c is open with unsaved text, gone on disk.
+    std::os::unix::fs::symlink(d.join("nirgends.c"), dir.join("scratch_1.c")).unwrap();
+    new_scratch(&mut a, "C");
+    assert_eq!(path(&a), dir.join("scratch_2.c"));
+    let i = a.active;
+    a.docs[i].doc.replace_all("mein ungespeicherter Text\n").unwrap();
+    fs::remove_file(dir.join("scratch_2.c")).unwrap();
+    new_scratch(&mut a, "C");
+    assert_eq!(path(&a), dir.join("scratch_3.c"));
+    assert!(text(&a).contains("int main(void)"), "{}", text(&a));
+    assert_eq!(a.docs[i].doc.rope().to_string(), "mein ungespeicherter Text\n");
+    assert!(!d.join("nirgends.c").exists());
+}
+
+#[test]
 fn the_list_opens_and_deletes_scratches() {
     let (d, mut a) = app("list");
     new_scratch(&mut a, "C");
+    // File times are coarse (both could get the same): the first one is clearly older.
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(10);
+    let first = fs::File::options().write(true).open(d.join("config/scratches/scratch_1.c")).unwrap();
+    first.set_modified(old).unwrap();
     new_scratch(&mut a, "Text");
     a.open(&d.join("projekt/main.c"));
     assert!(myde::actions::dispatch(&mut a, "ShowScratchFiles"));
@@ -124,6 +155,7 @@ fn the_list_opens_and_deletes_scratches() {
     assert!(d.join("config/scratches/scratch_1.c").exists());
 }
 
+#[cfg(feature = "run")]
 #[test]
 fn a_scratch_is_recognised_with_an_uncleaned_config_path() {
     if std::process::Command::new("gcc").arg("--version").output().is_err() {
