@@ -170,6 +170,7 @@ impl App {
                         self.set_error(format!("Aktion fehlgeschlagen: {e}"))
                     }
                     Pending::SafeDelete(sd) => self.on_safe_delete(Err(e), *sd),
+                    Pending::InlineAst(p) => self.on_inline_ast(Err(e), *p),
                     Pending::ExtractFn(st) => self.on_extract_fn(Err(e), *st),
                     Pending::ChangeSig(f) => self.on_signature_flow(Err(e), *f),
                     // Not again for this version: a failing server would be asked on every tick.
@@ -210,6 +211,7 @@ impl App {
             Pending::ChangeSig(f) => self.on_signature_flow(Ok(v), *f),
             Pending::Inlays { doc, version } => self.on_inlays(v, doc, version),
             Pending::Inline { doc, version, head } => self.on_inline(v, (doc, head, version)),
+            Pending::InlineAst(p) => self.on_inline_ast(Ok(v), *p),
             Pending::TypeInfo { from, version } => self.on_type_info(v, from, version),
             Pending::Highlight { doc, version, head, pin } => self.on_highlight(v, (doc, head, version), pin),
             Pending::Imports { doc, version, count } => self.on_imports(v, doc, version, count),

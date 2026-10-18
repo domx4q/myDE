@@ -89,6 +89,8 @@ pub enum Pending {
         version: u64,
         head: usize,
     },
+    /// The syntax tree of the function body for an Inline Variable.
+    InlineAst(Box<crate::inline::Plan>),
     /// One of the three questions of a Safe Delete.
     SafeDelete(Box<crate::safedelete::SafeDelete>),
     /// `documentHighlight` at `head`; `pin`: Ctrl+Shift+F7.
