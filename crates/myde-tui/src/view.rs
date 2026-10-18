@@ -270,7 +270,8 @@ impl ViewState {
     /// `pos` at column `x` of a screen row (counted from the row start), never past the row's end.
     fn pos_in_row(&self, rope: &Rope, row: Row, x: usize) -> usize {
         let (_, col0) = self.row_start(rope, row);
-        let pos = self.pos_at_display(rope, row.0, col0 + x);
+        // `x` may be `usize::MAX` (Vim's goal after `$`): the row's end.
+        let pos = self.pos_at_display(rope, row.0, col0.saturating_add(x));
         match self.wrap.then(|| self.rows(rope, row.0).get(row.1 + 1).copied()).flatten() {
             Some((next, _)) => pos.min(line_start(rope, row.0) + next - 1),
             None => pos,
@@ -427,7 +428,7 @@ impl ViewState {
                 None => break,
             }
         }
-        let x = if self.wrap { x } else { self.left + x };
+        let x = if self.wrap { x } else { self.left.saturating_add(x) };
         v.pos_in_row(rope, r, x)
     }
 
@@ -502,6 +503,17 @@ mod tests {
         assert_eq!((v.top, v.top_sub), (0, 2));
         v.scroll(-100, &r);
         assert_eq!((v.top, v.top_sub), (0, 0));
+    }
+
+    #[test]
+    fn a_goal_past_every_column_means_the_row_end() {
+        let r = Rope::from_str("aaa bbb ccc\nddd eee fff\n");
+        let v = wv(8, 5);
+        assert_eq!(v.rows_step(&r, 0, 1, usize::MAX, 4), 11, "the end of line 0's second row");
+        assert_eq!(v.rows_step(&r, 1, 2, usize::MAX, 4), 19, "before the break of line 1");
+        assert_eq!(v.pos_in_screen_row(&r, usize::MAX, 0, 4), 7);
+        let flat = ViewState { left: 3, hidden: vec![(5, 6)], ..wv(8, 5) };
+        assert_eq!(ViewState { wrap: false, ..flat }.pos_at(&r, usize::MAX, 0, 4), 11);
     }
 
     #[test]
