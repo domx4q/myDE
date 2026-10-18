@@ -382,6 +382,7 @@ impl App {
                     query: &fs.query,
                     replace: fs.replace.as_ref(),
                     focus_replace: fs.focus_replace,
+                    focused: editor_focused,
                     case_sensitive: fs.opts.case_sensitive,
                     whole_words: fs.opts.whole_words,
                     regex: fs.opts.regex,

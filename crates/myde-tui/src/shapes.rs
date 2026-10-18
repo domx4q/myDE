@@ -222,6 +222,7 @@ mod tests {
             query: &q,
             replace: Some(&r),
             focus_replace: true,
+            focused: true,
             case_sensitive: false,
             whole_words: false,
             regex: false,
@@ -230,15 +231,20 @@ mod tests {
             error: None,
         };
         let t = Theme::darcula();
-        render_find_bar(&mut buf, area, &fb, &t);
-        let colors: Vec<(u16, Color)> = take()
-            .into_iter()
-            .map(|s| match s {
-                Shape::Field { area, color } => (area.y, color),
-                other => panic!("{other:?}"),
-            })
-            .collect();
-        assert_eq!(colors, vec![(0, t.dialog_border), (1, t.accent)]);
+        let colors = |buf: &mut Buffer, fb: &FindBar| -> Vec<(u16, Color)> {
+            render_find_bar(buf, area, fb, &t);
+            take()
+                .into_iter()
+                .map(|s| match s {
+                    Shape::Field { area, color } => (area.y, color),
+                    other => panic!("{other:?}"),
+                })
+                .collect()
+        };
+        assert_eq!(colors(&mut buf, &fb), vec![(0, t.dialog_border), (1, t.accent)]);
+        // A tool window has the keys: no field looks focused.
+        let fb = FindBar { focused: false, ..fb };
+        assert_eq!(colors(&mut buf, &fb), vec![(0, t.dialog_border), (1, t.dialog_border)]);
     }
 
     #[test]
