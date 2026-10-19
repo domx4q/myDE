@@ -37,11 +37,54 @@ const MAX_MATCHES: usize = 10_000;
 
 pub fn find_all(rope: &Rope, re: &Regex) -> Vec<(usize, usize)> {
     let text = rope.to_string();
-    re.find_iter(&text)
-        .filter(|m| !m.is_empty())
-        .take(MAX_MATCHES)
-        .map(|m| (rope.byte_to_char(m.start()), rope.byte_to_char(m.end())))
-        .collect()
+    let spans = re.find_iter(&text).filter(|m| !m.is_empty()).take(MAX_MATCHES).map(|m| (m.start(), m.end()));
+    spans.map(|(a, b)| (rope.byte_to_char(a), rope.byte_to_char(b))).collect()
+}
+
+/// The non-ASCII characters the regex's case folding equates with ASCII letters (ſ: s, K: k).
+const FOLD_TO_ASCII: [char; 2] = ['\u{17F}', '\u{212A}'];
+
+/// `find_all` for `q` compiled to `re`. Plain text is looked up with `str::find`: without the
+/// regex crate's perf features (+65 KB) its engine reads ~30 MB/s, 120 ms for 200 000 lines.
+pub fn find_query(rope: &Rope, q: &Query, re: &Regex) -> Vec<(usize, usize)> {
+    let text = rope.to_string();
+    match plain_spans(&text, q, re) {
+        Some(spans) => spans.into_iter().map(|(a, b)| (rope.byte_to_char(a), rope.byte_to_char(b))).collect(),
+        None => find_all(rope, re),
+    }
+}
+
+/// Byte spans of `q` in `text` as the regex finds them; `None` where that needs the regex.
+fn plain_spans(text: &str, q: &Query, re: &Regex) -> Option<Vec<(usize, usize)>> {
+    if q.regex || q.text.is_empty() {
+        return None;
+    }
+    let lower;
+    let (hay, needle) = if q.case_sensitive {
+        (text, q.text.clone())
+    } else {
+        // ASCII lowercase keeps every byte offset; other folds would need the regex.
+        if !q.text.is_ascii() || FOLD_TO_ASCII.iter().any(|c| text.contains(*c)) {
+            return None;
+        }
+        lower = text.to_ascii_lowercase();
+        (lower.as_str(), q.text.to_ascii_lowercase())
+    };
+    let (mut out, mut pos) = (Vec::new(), 0);
+    while out.len() < MAX_MATCHES
+        && let Some(i) = hay[pos..].find(&needle)
+    {
+        let (a, b) = (pos + i, pos + i + needle.len());
+        // Whole words: the regex decides on the match and the character after it.
+        let end = b + text[b..].chars().next().map_or(0, char::len_utf8);
+        if !q.whole_words || re.find_at(&text[..end], a).is_some_and(|m| (m.start(), m.end()) == (a, b)) {
+            out.push((a, b));
+            pos = b;
+        } else {
+            pos = a + text[a..].chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    Some(out)
 }
 
 pub fn next_index(matches: &[(usize, usize)], pos: usize, forward: bool) -> Option<usize> {
@@ -182,6 +225,32 @@ mod tests {
     fn unicode_positions_are_chars() {
         let r = Rope::from_str("äöü x");
         assert_eq!(find_all(&r, &q("x").compile().unwrap().unwrap()), vec![(4, 5)]);
+    }
+
+    #[test]
+    fn only_kelvin_and_long_s_fold_to_ascii() {
+        let re = Query { regex: true, ..q("^[a-z]$") }.compile().unwrap().unwrap();
+        let odd: Vec<char> =
+            (0x80..=0x10FFFF).filter_map(char::from_u32).filter(|c| re.is_match(c.encode_utf8(&mut [0; 4]))).collect();
+        assert_eq!(odd, FOLD_TO_ASCII);
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn plain_text_finds_what_the_regex_finds(
+            hay in proptest::collection::vec(
+                proptest::sample::select(vec!["a", "A", "b", "ab", "AB", " ", "_", "\n", "ä", "Ä", "s", "ſ", "K", "\u{212A}", "aa"]),
+                0..30,
+            ),
+            needle in proptest::sample::select(vec!["a", "ab", "aB", "a a", "aa", "ä", "s", "k", "_a", "b\na"]),
+            case_sensitive: bool,
+            whole_words: bool,
+        ) {
+            let r = Rope::from_str(&hay.concat());
+            let query = Query { text: needle.into(), case_sensitive, whole_words, regex: false };
+            let re = query.compile().unwrap().unwrap();
+            proptest::prop_assert_eq!(find_query(&r, &query, &re), find_all(&r, &re));
+        }
     }
 
     #[test]
