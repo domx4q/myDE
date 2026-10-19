@@ -55,7 +55,7 @@ impl App {
         // A reading view is searched in what it shows, not in the Markdown source.
         let shown = dv.reading.as_ref().map(|r| r.search_text());
         match fs.opts.compile() {
-            Ok(Some(re)) => fs.matches = search::find_all(shown.as_ref().unwrap_or(dv.doc.rope()), &re),
+            Ok(Some(re)) => fs.matches = search::find_query(shown.as_ref().unwrap_or(dv.doc.rope()), &fs.opts, &re),
             Ok(None) => {}
             Err(e) => fs.error = Some(e),
         }
@@ -105,7 +105,7 @@ impl App {
         let dv = &self.docs[self.active];
         let shown = dv.reading.as_ref().map(|r| r.search_text());
         match self.last_query.compile() {
-            Ok(Some(re)) => search::find_all(shown.as_ref().unwrap_or(dv.doc.rope()), &re),
+            Ok(Some(re)) => search::find_query(shown.as_ref().unwrap_or(dv.doc.rope()), &self.last_query, &re),
             _ => Vec::new(),
         }
     }
