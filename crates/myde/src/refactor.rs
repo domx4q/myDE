@@ -514,6 +514,7 @@ impl App {
             .diags
             .iter()
             .filter(|d| rope.char_to_line(d.from.min(len)) <= line && line <= rope.char_to_line(d.to.min(len)))
+            .filter(|d| !d.lsp.is_null()) // gcc's (without clangd) mean nothing to a server
             .map(|d| d.lsp.clone())
             .collect();
         let enc = self.lsp.enc_of(&dv.doc.path);

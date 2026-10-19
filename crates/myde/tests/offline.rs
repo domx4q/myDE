@@ -1,0 +1,168 @@
+//! C without clangd (Spec 15.2): Ctrl+B from the own scanner.
+#![cfg(feature = "lsp")]
+
+use myde::app::{App, Options};
+use myde_core::Selections;
+use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers as M};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+fn tmp(name: &str) -> PathBuf {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let d = std::env::temp_dir().join(format!("myde-offline-{name}-{}-{nanos}", std::process::id()));
+    fs::create_dir_all(d.join("config")).unwrap();
+    fs::write(d.join("config/config.toml"), "[lsp]\ncommand = []\n").unwrap();
+    d
+}
+
+const MAIN: &str = r#"#include <stdio.h>
+#include "helfer.h"
+
+#define GRENZE 10
+
+int main(void)
+{
+    int summe = 0;
+    for (int i = 0; i < GRENZE; i++)
+        summe += helfer(i); /* summe */
+    printf("summe\n");
+    return summe;
+}
+"#;
+
+fn project(name: &str) -> (PathBuf, App) {
+    let d = tmp(name);
+    fs::write(d.join("main.c"), MAIN).unwrap();
+    fs::write(d.join("helfer.h"), "int helfer(int x);\n").unwrap();
+    fs::write(d.join("helfer.c"), "#include \"helfer.h\"\n\nint helfer(int x)\n{\n    return 2 * x;\n}\n").unwrap();
+    let a = App::new(Options {
+        files: vec![d.join("main.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    (d, a)
+}
+
+fn key(a: &mut App, code: KeyCode, mods: M) {
+    a.handle_event(Event::Key(KeyEvent::new(code, mods)));
+    a.after_event();
+}
+
+/// Puts the caret on the `nth` (0-based) occurrence of `needle` in the active document.
+fn caret_on(a: &mut App, needle: &str, nth: usize) {
+    let text = a.docs[a.active].doc.rope().to_string();
+    let byte = text.match_indices(needle).nth(nth).unwrap().0;
+    let pos = text[..byte].chars().count() + 1;
+    a.docs[a.active].doc.set_sels(Selections::caret(pos));
+}
+
+/// (file name, 0-based line, char column) of the caret.
+fn place(a: &App) -> (String, usize, usize) {
+    let d = &a.docs[a.active].doc;
+    let head = d.sels().primary().head;
+    let line = d.rope().char_to_line(head);
+    let name = d.path.file_name().unwrap().to_string_lossy().into_owned();
+    (name, line, head - d.rope().line_to_char(line))
+}
+
+fn ctrl_b(a: &mut App) {
+    key(a, KeyCode::Char('b'), M::CONTROL);
+}
+
+#[test]
+fn ctrl_b_finds_functions_macros_and_locals_without_clangd() {
+    let (_d, mut a) = project("goto");
+    caret_on(&mut a, "helfer(i)", 0);
+    ctrl_b(&mut a);
+    assert_eq!(place(&a), ("helfer.c".into(), 2, 4), "definition, not the prototype");
+    // Back with Ctrl+Alt+← works like after a server jump.
+    key(&mut a, KeyCode::Left, M::CONTROL | M::ALT);
+    assert_eq!(place(&a).0, "main.c");
+
+    caret_on(&mut a, "GRENZE;", 0);
+    ctrl_b(&mut a);
+    assert_eq!(place(&a), ("main.c".into(), 3, 8));
+
+    caret_on(&mut a, "summe +=", 0);
+    ctrl_b(&mut a);
+    assert_eq!(place(&a), ("main.c".into(), 7, 8), "local: its declaration");
+
+    caret_on(&mut a, "i++", 0);
+    ctrl_b(&mut a);
+    assert_eq!(place(&a), ("main.c".into(), 8, 13));
+}
+
+#[test]
+fn ctrl_b_on_an_include_opens_the_header() {
+    let (_d, mut a) = project("include");
+    caret_on(&mut a, "helfer.h", 0);
+    ctrl_b(&mut a);
+    assert_eq!(place(&a), ("helfer.h".into(), 0, 0));
+}
+
+#[test]
+fn ctrl_b_skips_strings_and_comments_and_says_when_nothing_is_found() {
+    let (d, mut a) = project("nothing");
+    // `summe` in the comment and the string are no declarations; the declaration itself stays.
+    caret_on(&mut a, "summe */", 0);
+    ctrl_b(&mut a);
+    assert_eq!(place(&a), ("main.c".into(), 7, 8));
+    caret_on(&mut a, "printf", 0);
+    ctrl_b(&mut a);
+    assert_eq!(place(&a).0, "main.c", "printf is no project symbol");
+    assert!(a.status().is_some_and(|s| s.contains("ohne clangd")), "{:?}", a.status());
+    let _ = Path::new(&d);
+}
+
+fn has_gcc() -> bool {
+    std::process::Command::new("gcc").arg("--version").output().is_ok()
+}
+
+/// Ticks until `done` or 20 s.
+fn wait(a: &mut App, what: &str, done: impl Fn(&App) -> bool) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !done(a) {
+        assert!(std::time::Instant::now() < end, "timeout: {what}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        a.tick(std::time::Instant::now());
+        a.after_event();
+    }
+}
+
+/// (line, severity, message) of the active document's diagnostics.
+fn diags(a: &App) -> Vec<(usize, u8, String)> {
+    let dv = &a.docs[a.active];
+    dv.diags.iter().map(|d| (dv.doc.rope().char_to_line(d.from), d.severity, d.message.clone())).collect()
+}
+
+#[test]
+fn gcc_checks_unsaved_text_while_clangd_is_missing() {
+    if !has_gcc() {
+        return;
+    }
+    let (_d, mut a) = project("syntax");
+    caret_on(&mut a, "summe += helfer(i);", 0);
+    key(&mut a, KeyCode::End, M::NONE);
+    // `summe += helfer(i); /* summe */` → a call of an unknown function, no `;` at the end.
+    for c in "\n        x = fehlt(2)".chars() {
+        key(&mut a, if c == '\n' { KeyCode::Enter } else { KeyCode::Char(c) }, M::NONE);
+    }
+    wait(&mut a, "diagnostics", |a| diags(a).iter().any(|d| d.1 == 1));
+    let ds = diags(&a);
+    assert!(ds.iter().any(|d| d.0 == 10 && d.1 == 1 && d.2.contains('x')), "{ds:?}");
+    assert!(ds.iter().all(|d| !d.2.contains("helfer")), "the quoted include is found: {ds:?}");
+    // F2 jumps to the first problem like with clangd.
+    key(&mut a, KeyCode::Home, M::CONTROL);
+    key(&mut a, KeyCode::F(2), M::NONE);
+    assert_eq!(place(&a).1, 10);
+    // Fixed: the marks go away.
+    for _ in 0..20 {
+        if a.docs[a.active].doc.rope() == MAIN {
+            break;
+        }
+        key(&mut a, KeyCode::Char('z'), M::CONTROL);
+    }
+    assert_eq!(a.docs[a.active].doc.rope().to_string(), MAIN);
+    wait(&mut a, "no diagnostics", |a| diags(a).iter().all(|d| d.1 != 1));
+}

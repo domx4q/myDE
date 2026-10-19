@@ -160,6 +160,9 @@ pub struct App {
     /// Safe Delete found uses at this place (file, position, version): pressed again, it deletes.
     #[cfg(feature = "lsp")]
     pub(crate) safe_delete_armed: Option<(PathBuf, usize, u64)>,
+    /// gcc checking a file without clangd (Spec 15.2): file, version, its output once done.
+    #[cfg(feature = "lsp")]
+    pub(crate) syntax_job: Option<(PathBuf, u64, std::sync::mpsc::Receiver<String>)>,
     /// Parameter name hints shown (setting, switchable for the session).
     pub(crate) inlay_hints: bool,
     pub(crate) back: Vec<(PathBuf, usize)>,
@@ -306,6 +309,8 @@ impl App {
             usage_rest: None,
             #[cfg(feature = "lsp")]
             safe_delete_armed: None,
+            #[cfg(feature = "lsp")]
+            syntax_job: None,
             inlay_hints,
             back: Vec::new(),
             forward: Vec::new(),
@@ -718,6 +723,8 @@ impl App {
         self.tick_usages(now);
         #[cfg(feature = "lsp")]
         self.request_inlays(now);
+        #[cfg(feature = "lsp")]
+        self.tick_syntax(now);
         let idle = Duration::from_millis(self.config.editor.autosave_idle_ms);
         for i in 0..self.docs.len() {
             let due = self.docs[i].last_edit.is_some_and(|t| now.saturating_duration_since(t) >= idle);
