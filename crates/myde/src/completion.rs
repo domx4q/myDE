@@ -27,6 +27,8 @@ pub struct CompletionState {
     pub selected: usize,
     pub waiting: Option<u64>,
     pub incomplete: bool,
+    /// Items without a language server (Spec 15.2): a word typed in full closes the popup.
+    pub serverless: bool,
 }
 
 fn is_word_start(s: &[char], i: usize) -> bool {
@@ -150,6 +152,7 @@ impl App {
             selected: 0,
             waiting,
             incomplete: false,
+            serverless: waiting.is_none(),
         });
         self.refilter_completion();
         if explicit && waiting.is_none() && self.completion.is_none() {
@@ -196,7 +199,10 @@ impl App {
         let Some(c) = &mut self.completion else { return };
         c.shown = filter(&c.items, &prefix);
         c.selected = 0;
-        if c.shown.is_empty() && c.waiting.is_none() && !c.incomplete {
+        // Only the word as typed (`else`): Enter makes the new line instead of picking it.
+        let typed_in_full = c.serverless
+            && matches!(c.shown[..], [i] if c.items[i].label == prefix && c.items[i].kind != TEMPLATE_KIND);
+        if (c.shown.is_empty() || typed_in_full) && c.waiting.is_none() && !c.incomplete {
             self.completion = None;
         }
     }

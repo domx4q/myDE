@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 
 /// Pause after the last key before gcc looks at the text.
 const IDLE: Duration = Duration::from_millis(500);
+/// A check taking longer is killed.
+const GCC_LIMIT: Duration = Duration::from_secs(10);
 
 impl App {
     /// Ctrl+B without a server: `#include "x.h"` opens the file, a project symbol jumps to its
@@ -36,7 +38,7 @@ impl App {
         if word.is_empty() || word.starts_with(|c: char| c.is_ascii_digit()) {
             return self.set_status("Kein Name am Caret");
         }
-        let syms = self.project_symbols();
+        let syms = self.c_symbols();
         // In this file first, so a static helper wins over a namesake elsewhere.
         let found =
             syms.iter().filter(|(_, s)| s.name == word).min_by_key(|(p, s)| (*p != path, s.kind == SymKind::Prototype));
@@ -69,6 +71,18 @@ fn included(line: &str) -> Option<&str> {
 }
 
 impl App {
+    /// The project's symbols from C files (Python `def`s and the like do not count in C).
+    fn c_symbols(&mut self) -> Vec<(PathBuf, myde_core::symbols::Symbol)> {
+        let mut syms = self.project_symbols();
+        syms.retain(|(p, _)| Lang::from_path(p) == Lang::C);
+        syms
+    }
+
+    /// No gcc check is running (tests wait for it).
+    pub fn syntax_job_idle(&self) -> bool {
+        self.syntax_job.is_none()
+    }
+
     /// Starts gcc on the next C file that changed since its last check and has no server, and
     /// takes over the result of the running check.
     pub(crate) fn tick_syntax(&mut self, now: Instant) {
@@ -105,9 +119,12 @@ impl App {
         argv.extend(["-x", "c", "-"].map(String::from));
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
+            // English like the build: the parser looks for `error:`/`warning:`.
             let child = Command::new(myde_core::paths::program(&argv[0]))
                 .args(&argv[1..])
                 .current_dir(&dir)
+                .env("LC_MESSAGES", "C")
+                .env_remove("LC_ALL")
                 .stdin(Stdio::piped())
                 .stdout(Stdio::null())
                 .stderr(Stdio::piped())
@@ -116,8 +133,16 @@ impl App {
             if let Some(mut stdin) = child.stdin.take() {
                 std::thread::spawn(move || stdin.write_all(text.as_bytes()));
             }
-            if let Ok(out) = child.wait_with_output() {
-                let _ = tx.send(String::from_utf8_lossy(&out.stderr).into_owned());
+            let Some(mut stderr) = child.stderr.take() else { return };
+            let reader = std::thread::spawn(move || {
+                let mut s = String::new();
+                let _ = std::io::Read::read_to_string(&mut stderr, &mut s);
+                s
+            });
+            // `#include "/dev/tty"` and the like must not stop all later checks.
+            crate::clipboard::wait_with_timeout(&mut child, GCC_LIMIT);
+            if let Ok(out) = reader.join() {
+                let _ = tx.send(out);
             }
         });
         self.syntax_job = Some((path, version, rx));
@@ -155,8 +180,12 @@ impl App {
     pub(crate) fn offline_completion(&mut self, word_start: usize, taken: &[CompletionItem]) -> Vec<CompletionItem> {
         let Some(dv) = self.active_doc() else { return Vec::new() };
         let lang = dv.doc.lang;
-        // Field values are plain words, as with templates.
-        if lang != Lang::C || self.in_template() {
+        // Field values are plain words, as with templates; after `.`/`->` only fields would fit,
+        // which the scanner does not know.
+        let rope = dv.doc.rope();
+        let before = |n: usize| word_start.checked_sub(n).map(|i| rope.char(i));
+        let member = before(1) == Some('.') || (before(1) == Some('>') && before(2) == Some('-'));
+        if lang != Lang::C || member || self.in_template() {
             return Vec::new();
         }
         let item = |label: &str, detail: String, kind: u32, rank: char, call: Option<bool>| CompletionItem {
@@ -177,7 +206,7 @@ impl App {
         let mut out: Vec<CompletionItem> = Vec::new();
         let mut seen: std::collections::HashSet<String> = taken.iter().map(|t| t.label.clone()).collect();
         let root = self.root.clone();
-        for (p, s) in self.project_symbols() {
+        for (p, s) in self.c_symbols() {
             if !seen.insert(s.name.clone()) {
                 continue;
             }
@@ -231,7 +260,7 @@ impl App {
         let from = rope.line_to_char(rope.char_to_line(head).saturating_sub(10));
         let (name, arg) = myde_core::libc::open_call(&rope.slice(from..head).to_string())?;
         let label = match self
-            .project_symbols()
+            .c_symbols()
             .into_iter()
             .find(|(_, s)| s.name == name && matches!(s.kind, SymKind::Function | SymKind::Prototype))
         {
@@ -294,6 +323,10 @@ fn parse_gcc(out: &str) -> Vec<GccDiag> {
             let (severity, message) = [("error: ", 1), ("fatal error: ", 1), ("warning: ", 2)]
                 .iter()
                 .find_map(|(p, s)| rest.strip_prefix(p).map(|m| (*s, m)))?;
+            // Headers are checked as main files (`-x c-header` does not read stdin).
+            if message.contains("pragma once") && message.contains("in main file") {
+                return None;
+            }
             Some(GccDiag { line: line.checked_sub(1)?, col: col.saturating_sub(1), severity, message: message.into() })
         })
         .collect()
@@ -311,7 +344,8 @@ mod tests {
             <stdin>:4:12: warning: unused variable 'y' [-Wunused-variable]\n\
             In file included from <stdin>:2:\n\
             ./helfer.h:1:1: error: unknown type name 'intt'\n\
-            <stdin>:1:10: fatal error: nix.h: No such file or directory\n";
+            <stdin>:1:10: fatal error: nix.h: No such file or directory\n\
+            <stdin>:1:9: warning: #pragma once in main file\n";
         let g = parse_gcc(out);
         assert_eq!(
             g,

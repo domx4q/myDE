@@ -232,3 +232,54 @@ fn parameter_info_without_clangd_for_library_and_own_functions() {
     key(&mut a, KeyCode::Char('p'), M::CONTROL);
     assert_eq!(signature(&a).map(|s| s.0), Some("int helfer(int x)".into()));
 }
+
+#[test]
+fn review_findings_enter_after_a_whole_word_members_and_headers() {
+    let (d, mut a) = project("review");
+    caret_on(&mut a, "    return summe;", 0);
+    key(&mut a, KeyCode::End, M::NONE);
+    // A word typed in full: Enter makes a new line, no popup swallows it.
+    let lines = a.docs[a.active].doc.rope().len_lines();
+    type_text(&mut a, "\nelse");
+    assert!(a.completion.is_none(), "{:?}", shown(&a));
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(a.docs[a.active].doc.rope().len_lines(), lines + 2);
+    // No library names after `.` or `->`: the scanner knows no struct fields.
+    type_text(&mut a, "p->st");
+    assert!(!shown(&a).iter().any(|s| s == "strcat"), "{:?}", shown(&a));
+    key(&mut a, KeyCode::Esc, M::NONE);
+    type_text(&mut a, ";\nq.pri");
+    assert!(!shown(&a).iter().any(|s| s == "printf"), "{:?}", shown(&a));
+    // A header with `#pragma once` gets no "in main file" warning.
+    fs::write(d.join("kopf.h"), "#pragma once\nint kopf(void);\n").unwrap();
+    a.open(&d.join("kopf.h"));
+    wait(&mut a, "header checked", |a| {
+        let dv = &a.docs[a.active];
+        dv.syntax_version == Some(dv.doc.version()) && a.syntax_job_idle()
+    });
+    assert!(diags(&a).is_empty(), "{:?}", diags(&a));
+}
+
+/// The exam case: clangd is configured but not installed.
+#[test]
+fn a_missing_clangd_is_replaced_too() {
+    if !has_gcc() {
+        return;
+    }
+    let (d, mut a) = project("missing");
+    fs::write(d.join("config/config.toml"), "[lsp]\ncommand = [\"myde-kein-clangd\"]\n").unwrap();
+    let mut a2 = App::new(Options {
+        files: vec![d.join("main.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    std::mem::swap(&mut a, &mut a2);
+    caret_on(&mut a, "helfer(i)", 0);
+    ctrl_b(&mut a);
+    assert_eq!(place(&a).0, "helfer.c");
+    key(&mut a, KeyCode::Left, M::CONTROL | M::ALT);
+    caret_on(&mut a, "return summe;", 0);
+    type_text(&mut a, "x");
+    wait(&mut a, "diagnostics", |a| diags(a).iter().any(|d| d.1 == 1));
+}
