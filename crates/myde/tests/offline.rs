@@ -166,3 +166,42 @@ fn gcc_checks_unsaved_text_while_clangd_is_missing() {
     assert_eq!(a.docs[a.active].doc.rope().to_string(), MAIN);
     wait(&mut a, "no diagnostics", |a| diags(a).iter().all(|d| d.1 != 1));
 }
+
+fn type_text(a: &mut App, s: &str) {
+    for c in s.chars() {
+        key(a, if c == '\n' { KeyCode::Enter } else { KeyCode::Char(c) }, M::NONE);
+    }
+}
+
+/// Labels the completion popup shows right now.
+fn shown(a: &App) -> Vec<String> {
+    let Some(c) = &a.completion else { return Vec::new() };
+    c.shown.iter().map(|&i| c.items[i].label.clone()).collect()
+}
+
+#[test]
+fn completion_without_clangd_offers_symbols_library_keywords_and_words() {
+    let (_d, mut a) = project("complete");
+    caret_on(&mut a, "    return summe;", 0);
+    key(&mut a, KeyCode::End, M::NONE);
+    type_text(&mut a, "\nhel");
+    assert_eq!(shown(&a).first().map(String::as_str), Some("helfer"), "{:?}", shown(&a));
+    // Enter inserts the call with the caret between the parentheses.
+    key(&mut a, KeyCode::Enter, M::NONE);
+    let line = |a: &App| {
+        let d = &a.docs[a.active].doc;
+        d.rope().line(d.rope().char_to_line(d.sels().primary().head)).to_string()
+    };
+    assert!(line(&a).starts_with("    helfer()"), "{:?}", line(&a));
+    assert_eq!(place(&a).2, 11);
+    type_text(&mut a, "1);\n");
+    type_text(&mut a, "fge");
+    assert!(shown(&a).contains(&"fgets".to_string()), "{:?}", shown(&a));
+    key(&mut a, KeyCode::Esc, M::NONE);
+    type_text(&mut a, "\nunsi");
+    assert!(shown(&a).contains(&"unsigned".to_string()), "{:?}", shown(&a));
+    key(&mut a, KeyCode::Esc, M::NONE);
+    // Words of open files: `summe` is a local, unknown to the scanner.
+    type_text(&mut a, "\nsum");
+    assert_eq!(shown(&a), ["summe"]);
+}

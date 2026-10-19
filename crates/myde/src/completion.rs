@@ -129,6 +129,12 @@ impl App {
         };
         #[cfg(not(feature = "lsp"))]
         let waiting: Option<u64> = None;
+        let mut templates = templates;
+        #[cfg(feature = "lsp")]
+        if waiting.is_none() && trigger.is_none() {
+            let more = self.offline_completion(word_start, &templates);
+            templates.extend(more);
+        }
         if waiting.is_none() && templates.is_empty() {
             if explicit {
                 self.set_status("clangd nicht bereit – keine Vorschläge");

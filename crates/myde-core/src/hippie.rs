@@ -4,7 +4,7 @@
 use crate::text::is_word_char;
 
 /// Words of `text` with their start (char index).
-fn words(text: &str) -> Vec<(usize, &str)> {
+pub fn words(text: &str) -> Vec<(usize, &str)> {
     let mut out = Vec::new();
     let mut start: Option<(usize, usize)> = None; // (char index, byte index)
     for (ci, (bi, c)) in text.char_indices().enumerate() {
