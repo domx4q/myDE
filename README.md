@@ -1,7 +1,8 @@
 # myDE
 
 Leichtgewichtige IDE fürs Terminal mit JetBrains-Bedienung (CLion/IntelliJ-Tasten), gebaut für C.
-Ein Programm (~3 MB), keine eigenen Abhängigkeiten; Completion, Fehleranzeige und Navigation kommen von clangd.
+Ein Programm (~4 MB), keine eigenen Abhängigkeiten; Completion, Fehleranzeige und Navigation kommen von clangd
+(ohne clangd einfacher: siehe [C ohne clangd](#c-ohne-clangd)).
 
 ## Checkliste für den Klausurrechner
 
@@ -13,7 +14,7 @@ Diese Pakete vorher installieren lassen:
 | Paket | bringt | ohne es |
 |---|---|---|
 | gcc | Bauen und Ausführen (Shift+F10), Speicherprüfung | kein Bauen |
-| clangd | Completion, Fehleranzeige, Navigation, Umbenennen | nur Texteditor |
+| clangd | Completion, Fehleranzeige, Navigation, Umbenennen | einfacher Ersatz ([C ohne clangd](#c-ohne-clangd)) |
 | clang-format | Formatieren (Ctrl+Alt+L) | kein Formatieren |
 | man-db, manpages-dev | Doku zu printf & Co. (Ctrl+Q; `man` ist auf Desktop-Debian meist schon da) | Ctrl+Q nur mit clangd-Infos |
 | make, cmake | Projekte mit Makefile / CMakeLists.txt | nur automatischer Bau |
@@ -109,6 +110,23 @@ ausschalten und unter *Tastenkürzel* „Tastenkürzel aktivieren“ abschalten.
 
 Diese Anleitung liegt im Archiv auch als Notiz `myDE-Anleitung.md` (`Alt+2`, doppeltes Shift bzw.
 `Alt+Shift+S` und „Anleitung“ tippen).
+
+## C ohne clangd
+
+Fehlt clangd (z. B. am Uni-Rechner), hilft sich myDE bei C-Dateien selbst; die Statusleiste zeigt
+„clangd fehlt, Fehler von gcc“:
+
+- **Fehler und Warnungen:** in jeder Tipppause prüft `gcc -fsyntax-only` den ungespeicherten Text (mit
+  den `cflags` aus `[build]`). Markierung im Code, `F2`/`Shift+F2` und Probleme (`Alt+6`) wie mit clangd.
+- **Ctrl+B / Ctrl+Klick:** auf `#include "x.h"` öffnet die Datei; auf Funktionen, Typen, Makros und
+  globalen Variablen des Projekts springt es zur Definition; auf lokalen Variablen und Parametern zur
+  Deklaration (erstes Vorkommen in der Funktion).
+- **Completion:** Projekt-Symbole, gut 130 Funktionen der C-Bibliothek (mit Header und Prototyp),
+  Schlüsselwörter und Wörter aus offenen Dateien.
+- **Parameter-Info** (`Ctrl+P`, auch nach `(` und `,`): Prototyp der Bibliotheks- oder eigenen Funktion,
+  der aktuelle Parameter hervorgehoben.
+
+Nicht ohne clangd: Felder nach `.`/`->`, Umbenennen (`Shift+F6`), Find Usages, Refactorings.
 
 ## Notizen
 

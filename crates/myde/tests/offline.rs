@@ -205,3 +205,30 @@ fn completion_without_clangd_offers_symbols_library_keywords_and_words() {
     type_text(&mut a, "\nsum");
     assert_eq!(shown(&a), ["summe"]);
 }
+
+/// (label, active parameter text) of the parameter info shown.
+fn signature(a: &App) -> Option<(String, String)> {
+    let sig = a.signature.as_ref()?.sig.as_ref()?;
+    let active = sig.active.map(|(s, e)| sig.label.chars().skip(s).take(e - s).collect()).unwrap_or_default();
+    Some((sig.label.clone(), active))
+}
+
+#[test]
+fn parameter_info_without_clangd_for_library_and_own_functions() {
+    let (_d, mut a) = project("signature");
+    caret_on(&mut a, "    return summe;", 0);
+    key(&mut a, KeyCode::End, M::NONE);
+    type_text(&mut a, "\nfgets(");
+    let want = "char *fgets(char *s, int size, FILE *stream)";
+    assert_eq!(signature(&a), Some((want.into(), "char *s".into())));
+    type_text(&mut a, "b, 10, ");
+    assert_eq!(signature(&a), Some((want.into(), "FILE *stream".into())));
+    type_text(&mut a, "stdin);\nhelfer(");
+    assert_eq!(signature(&a), Some(("int helfer(int x)".into(), "int x".into())));
+    key(&mut a, KeyCode::Char(')'), M::NONE);
+    assert!(a.signature.is_none());
+    // Ctrl+P inside the parentheses asks again.
+    key(&mut a, KeyCode::Left, M::NONE);
+    key(&mut a, KeyCode::Char('p'), M::CONTROL);
+    assert_eq!(signature(&a).map(|s| s.0), Some("int helfer(int x)".into()));
+}

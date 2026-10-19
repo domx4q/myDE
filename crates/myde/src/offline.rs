@@ -217,6 +217,62 @@ impl App {
     }
 }
 
+impl App {
+    /// Parameter info without a server: the declaration of the call around the caret from the
+    /// library table or the project's scanner, the argument being typed marked.
+    pub(crate) fn offline_signature(&mut self) -> Option<myde_core::textpos::Signature> {
+        let dv = self.active_doc()?;
+        if dv.doc.lang != Lang::C {
+            return None;
+        }
+        let rope = dv.doc.rope();
+        let head = dv.doc.sels().primary().head;
+        // A call rarely spans more than a few lines; `;`, `{` and `}` end the search anyway.
+        let from = rope.line_to_char(rope.char_to_line(head).saturating_sub(10));
+        let (name, arg) = myde_core::libc::open_call(&rope.slice(from..head).to_string())?;
+        let label = match self
+            .project_symbols()
+            .into_iter()
+            .find(|(_, s)| s.name == name && matches!(s.kind, SymKind::Function | SymKind::Prototype))
+        {
+            Some((p, s)) => declaration_at(&p, s.line, &self.docs)?,
+            None => myde_core::libc::lookup(&name)?.1.to_string(),
+        };
+        let params = myde_core::libc::parameter_ranges(&label);
+        // Past the last parameter only a `...` takes more.
+        let active = params.get(arg).or_else(|| params.last().filter(|_| label.contains("...")));
+        Some(myde_core::textpos::Signature { active: active.copied(), label })
+    }
+}
+
+/// `int f(int a, char *b)` from the declaration starting on `line` of `path` (open text first),
+/// joined when it spans lines.
+fn declaration_at(path: &std::path::Path, line: usize, docs: &[crate::docview::DocView]) -> Option<String> {
+    let text = match docs.iter().find(|d| d.doc.path == path) {
+        Some(d) => d.doc.rope().to_string(),
+        None => std::fs::read_to_string(path).ok()?,
+    };
+    let mut decl = String::new();
+    let mut depth = 0i32;
+    for l in text.lines().skip(line).take(8) {
+        for c in l.chars() {
+            decl.push(c);
+            match c {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(decl.split_whitespace().collect::<Vec<_>>().join(" "));
+                    }
+                }
+                _ => {}
+            }
+        }
+        decl.push(' ');
+    }
+    None
+}
+
 #[derive(Debug, PartialEq)]
 struct GccDiag {
     /// 0-based line, 0-based byte column.

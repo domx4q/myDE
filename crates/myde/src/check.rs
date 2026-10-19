@@ -357,12 +357,12 @@ pub fn clangd(cfg: &Config, dir: &Path, limit: Duration) -> Item {
     use myde_lsp::protocol::{initialize_params, parse_completion, path_to_uri};
     use myde_lsp::serde_json::json;
     use myde_lsp::{LspClient, LspEvent};
-    let effect = "keine Completion, Fehleranzeige, Navigation, Umbenennen (apt: clangd)";
+    let effect = "nur einfache Completion, Fehler über gcc, Ctrl+B über eigene Suche; kein Umbenennen, keine Find Usages (apt: clangd)";
     let Some(exe) = cfg.lsp.command.first() else {
         return Item::warn(
             "clangd",
             "abgeschaltet ([lsp] command = [])",
-            "keine Completion, Fehleranzeige, Navigation",
+            "nur einfache Completion, Fehler über gcc, Ctrl+B über eigene Suche",
         );
     };
     let project = dir.join("clangd");
