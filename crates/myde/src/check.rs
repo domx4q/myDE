@@ -65,7 +65,8 @@ pub fn render(items: &[Item], color: bool) -> String {
             Level::Fail => ("✗", "31"),
         };
         let mark = if color { format!("\x1b[{code}m{mark}\x1b[0m") } else { mark.to_string() };
-        out += &format!("{mark} {:<18}{}\n", i.name, i.result);
+        // At least one space, also after names longer than the column.
+        out += &format!("{mark} {:<17} {}\n", i.name, i.result);
         if !i.effect.is_empty() {
             out += &format!("  → {}\n", i.effect);
         }
@@ -205,7 +206,7 @@ fn version(name: &'static str, exe: &str, effect: &str, dir: &Path) -> Item {
 
 /// `exe flag` → ✓ with its first line, else ⚠ with `effect`.
 fn version_with(name: &'static str, exe: &str, flag: &str, effect: &str, dir: &Path) -> Item {
-    match run(Command::new(exe).arg(flag), dir, LIMIT) {
+    match run(Command::new(myde_core::paths::program(exe)).arg(flag), dir, LIMIT) {
         Ok(r) if r.status.success() => Item::ok(name, first_line(&r.out)),
         Ok(r) => Item::warn(name, format!("gescheitert: {}", first_line(&r.out)), effect),
         Err(e) => Item::warn(name, problem(&e), effect),
@@ -388,7 +389,7 @@ pub fn clangd(cfg: &Config, dir: &Path, limit: Duration) -> Item {
         return Item::fail("clangd", format!("Completion ohne Felder x, y: {labels:?}"), effect);
     }
     drop(client);
-    match run(Command::new(exe).arg("--version"), dir, LIMIT) {
+    match run(Command::new(myde_core::paths::program(exe)).arg("--version"), dir, LIMIT) {
         Ok(r) => Item::ok("clangd", first_line(&r.out)),
         Err(_) => Item::ok("clangd", "Completion funktioniert"),
     }
@@ -861,6 +862,8 @@ mod tests {
         );
         assert!(!plain.contains('\x1b'));
         assert!(render(&items, true).contains("\x1b[31m✗\x1b[0m"));
+        let long = render(&[Item::ok("bash-language-server", "aus")], false);
+        assert!(long.starts_with("✓ bash-language-server aus\n"), "{long:?}");
     }
 
     #[test]
