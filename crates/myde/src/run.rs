@@ -203,11 +203,15 @@ impl App {
         if !self.save_all() {
             return self.set_error("Nicht alle Dateien gespeichert – nichts gebaut");
         }
-        let target = if rerun { self.replan_last() } else { self.plan_target().or_else(|| self.replan_last()) };
+        // Rerun before anything ran starts the current file (Shift+F10 is taken by some terminals).
+        let target = if rerun {
+            self.replan_last().or_else(|| self.plan_target())
+        } else {
+            self.plan_target().or_else(|| self.replan_last())
+        };
         let Some(target) = target else {
             let lang = self.active_doc().map(|d| d.doc.lang);
             return self.set_status(match lang {
-                _ if rerun => "Noch nichts gestartet".to_string(),
                 Some(l) if l != Lang::C && l.id != "cpp" => format!("{}-Dateien kann myDE nicht ausführen", l.name),
                 _ => "Keine main()-Funktion in dieser Datei".to_string(),
             });

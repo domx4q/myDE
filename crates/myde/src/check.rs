@@ -8,7 +8,7 @@ use crate::format;
 use myde_core::paths::{self, StateDir};
 use std::fs::File;
 use std::io::IsTerminal;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -268,6 +268,33 @@ fn man_pages(dir: &Path) -> Item {
             "Ctrl+Q ohne man-Seiten (apt: man-db manpages-dev)",
         ),
     }
+}
+
+/// Copying to other programs needs wl-copy/xclip/xsel in a desktop session (OSC 52 is not enough
+/// in VTE terminals); `has` says whether a program is on `$PATH`.
+pub fn clipboard_item(wayland: bool, x11: bool, has: impl Fn(&str) -> bool) -> Item {
+    const NAME: &str = "Zwischenablage";
+    if !wayland && !x11 {
+        return Item::ok(NAME, "nicht geprüft (keine Desktop-Sitzung)");
+    }
+    let tools: Vec<&str> = crate::clipboard::tools_for(true, wayland, x11).into_iter().map(|(t, _)| t).collect();
+    match tools.iter().find(|t| has(t)) {
+        Some(t) => Item::ok(NAME, *t),
+        None => Item::warn(
+            NAME,
+            format!("{} nicht gefunden", tools.join(", ")),
+            format!(
+                "Kopieren in andere Programme (Browser, Abgabe) geht nicht (apt: {})",
+                if x11 { "xclip" } else { "wl-clipboard" }
+            ),
+        ),
+    }
+}
+
+fn clipboard() -> Item {
+    let path: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    let has = |t: &str| path.iter().any(|d| d.join(t).is_file());
+    clipboard_item(std::env::var_os("WAYLAND_DISPLAY").is_some(), std::env::var_os("DISPLAY").is_some(), has)
 }
 
 fn utf8() -> Item {
@@ -738,6 +765,7 @@ pub fn run_all(cfg: &Config, config_dir: &Path, dir: &Path) -> Vec<Item> {
     let mut items = tool_items(cfg, dir);
     items.push(terminal_item(query_tty(), std::env::var("TERM").ok(), std::env::var("COLORTERM").ok()));
     items.push(gui(dir));
+    items.push(clipboard());
     items.push(utf8());
     items.push(backups());
     items.push(settings(config_dir));
@@ -940,6 +968,21 @@ mod tests {
         assert_eq!(kitty, Replies { name: Some("kitty(0.42.1)".into()), kitty_keys: true, complete: true });
         let vte = parse_replies(b"\x1b[?65;1;9c");
         assert_eq!(vte, Replies { name: None, kitty_keys: false, complete: true });
+    }
+
+    #[test]
+    fn clipboard_item_names_the_tool_or_what_to_install() {
+        let item = clipboard_item(false, true, |t| t == "xsel");
+        assert_eq!((item.level, item.result.as_str()), (Level::Ok, "xsel"));
+        let item = clipboard_item(true, true, |t| t == "wl-copy");
+        assert_eq!((item.level, item.result.as_str()), (Level::Ok, "wl-copy"));
+        let item = clipboard_item(true, false, |_| false);
+        assert_eq!((item.level, item.result.as_str()), (Level::Warn, "wl-copy nicht gefunden"));
+        let item = clipboard_item(false, true, |_| false);
+        assert_eq!(item.result, "xclip, xsel nicht gefunden");
+        assert_eq!(item.effect, "Kopieren in andere Programme (Browser, Abgabe) geht nicht (apt: xclip)");
+        let item = clipboard_item(false, false, |_| false);
+        assert_eq!((item.level, item.result.as_str()), (Level::Ok, "nicht geprüft (keine Desktop-Sitzung)"));
     }
 
     #[test]

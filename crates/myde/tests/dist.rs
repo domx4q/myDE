@@ -205,6 +205,7 @@ fn release_packs_everything_with_execute_bits() {
         "myde/config/config.toml",
         "myde/config/keymap.xml",
         "myde/notes/",
+        "myde/notes/myDE-Anleitung.md",
         "myde/THIRD-PARTY-LICENSES.txt",
         "myde/PRUEFSUMME.txt",
         "myde/LICENSE",
