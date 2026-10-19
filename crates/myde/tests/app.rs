@@ -2902,6 +2902,7 @@ fn wheel_in_pick_and_completion_lists() {
         selected: 0,
         waiting: None,
         incomplete: false,
+        serverless: false,
     });
     wheel(&mut a, true, 5, 2);
     wheel(&mut a, true, 5, 2);
