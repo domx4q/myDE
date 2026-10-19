@@ -106,6 +106,8 @@ if [ "$embed" = 0 ] && [ -d "$user_cfg/notes" ]; then
     cp -R "$stage/." "$pkg/notes/"
     echo "Notizen übernommen: $user_cfg/notes ($pdfs PDFs)"
 fi
+# The README as a note: readable inside myDE (Alt+2, double Shift) where no browser is at hand.
+[ -e "$pkg/notes/myDE-Anleitung.md" ] || install -m 644 "$repo/README.md" "$pkg/notes/myDE-Anleitung.md"
 if [ ! -f "$pkg/config/config.toml" ]; then
     install -m 644 "$repo/dist/config.toml" "$pkg/config/config.toml"
 fi

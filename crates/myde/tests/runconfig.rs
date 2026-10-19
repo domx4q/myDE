@@ -113,6 +113,20 @@ fn shift_f10_runs_the_files_configuration() {
     assert!(t.contains("Prozess beendet mit Code 0"), "{t}");
 }
 
+/// Ctrl+F5 before anything ran starts the current file: the way to run where the terminal takes
+/// Shift+F10 itself (GNOME Terminal opens its context menu).
+#[test]
+fn ctrl_f5_with_nothing_started_runs_the_current_file() {
+    if !has("gcc") {
+        return;
+    }
+    let (_d, mut a) = project("rerun", WITH_ALL);
+    key(&mut a, KeyCode::F(5), M::CONTROL);
+    let t = wait_end(&mut a);
+    assert!(t.contains("$ build/main 10 'zwei Wörter' < eingabe.txt"), "{t}");
+    assert!(t.contains("Prozess beendet mit Code 0"), "{t}");
+}
+
 #[test]
 fn missing_input_file_stops_with_a_message() {
     if !has("gcc") {
