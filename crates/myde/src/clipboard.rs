@@ -70,11 +70,16 @@ impl Clipboard {
 }
 
 fn tools(copy: bool) -> Vec<(&'static str, &'static [&'static str])> {
+    tools_for(copy, std::env::var_os("WAYLAND_DISPLAY").is_some(), std::env::var_os("DISPLAY").is_some())
+}
+
+/// The tools tried in a Wayland and/or X11 session, in order.
+pub(crate) fn tools_for(copy: bool, wayland: bool, x11: bool) -> Vec<(&'static str, &'static [&'static str])> {
     let mut v: Vec<(&'static str, &'static [&'static str])> = Vec::new();
-    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+    if wayland {
         v.push(if copy { ("wl-copy", &[]) } else { ("wl-paste", &["--no-newline"]) });
     }
-    if std::env::var_os("DISPLAY").is_some() {
+    if x11 {
         v.push(if copy {
             ("xclip", &["-selection", "clipboard"])
         } else {

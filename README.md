@@ -8,7 +8,7 @@ Ein Programm (~3 MB), keine eigenen Abhängigkeiten; Completion, Fehleranzeige u
 Der Rechner in der Klausur ist offline – was fehlt, lässt sich dort nicht nachinstallieren.
 Diese Pakete vorher installieren lassen:
 
-    sudo apt install gcc gdb make cmake clangd clang-format man-db manpages-dev kitty poppler-utils xdg-utils
+    sudo apt install gcc gdb make cmake clangd clang-format man-db manpages-dev kitty poppler-utils xdg-utils xclip
 
 | Paket | bringt | ohne es |
 |---|---|---|
@@ -20,6 +20,7 @@ Diese Pakete vorher installieren lassen:
 | kitty | Terminal, das alle Tasten meldet (Ctrl+Shift+…, doppeltes Shift); zeigt Bilder in den Notizen | myDE läuft im vorhandenen Terminal, manche Tasten fehlen |
 | poppler-utils | Text aus PDFs in den Notizen (`pdftotext`) | nur PDFs, für die `scripts/release.sh` den Text vorbereitet hat |
 | xdg-utils | F4 öffnet PDFs und Bilder im Betrachter (`xdg-open`) | Originale nicht zu öffnen |
+| xclip | Kopieren aus myDE in andere Programme (Browser, Abgabe) und zurück | Ctrl+C/Ctrl+V nur innerhalb von myDE (unter Wayland reicht auch `wl-clipboard`) |
 
 Sind clangd oder clang-format nur mit Versionsnummer installiert (`clangd-19`,
 `/usr/lib/llvm-19/bin/clangd`), nimmt myDE die neueste davon.
@@ -28,7 +29,9 @@ Sind clangd oder clang-format nur mit Versionsnummer installiert (`clangd-19`,
 
 1. Archiv im Terminal entpacken: `tar -xzf myde.tar.gz` oder `unzip myde.zip`. Grafische Entpacker
    und Browser verlieren mitunter das Ausführungsrecht („Keine Berechtigung“) – dann im Ordner
-   `myde`: `chmod +x myde myde-kitty install.sh`.
+   `myde`: `chmod +x myde myde-kitty install.sh`. Auf einem USB-Stick (FAT) oder in Ordnern, die
+   nichts ausführen dürfen, hilft das nicht: Archiv erst in den eigenen Ordner (`~`) kopieren und dort
+   entpacken.
 2. Im Ordner `myde`: `./myde --check | tee check.txt`
 3. Jede Zeile zeigt ✓ (geht), ⚠ (geht eingeschränkt) oder ✗ (geht nicht) und was fehlt.
    `check.txt` mitnehmen oder fotografieren – besonders die Zeilen „Terminal“ und „Fenster (GUI)“
@@ -84,6 +87,28 @@ Ohne Ersatz bleiben u. a. `Shift+Enter`, `Ctrl+Enter`, `Ctrl+Tab`, `Shift+Esc`, 
 `Ctrl+Alt+Shift+T` (kommt als `Ctrl+Alt+T`: Umgeben mit), `Ctrl+Alt+M` (kommt als `Alt+Enter`), `Ctrl+Alt+H` (in manchen Terminals als `Alt+Backspace`) und die
 Falt-Tasten (`Ctrl+-` kommt dort als `Ctrl+/` an: Kommentar) – über
 `Alt+Shift+A` (Aktion suchen) gehen sie trotzdem; Tabs wechseln mit `Ctrl+E`, Lesezeichen über `Shift+F11`.
+
+### GNOME Terminal einrichten
+
+Auf Debian-Rechnern (auch an der Uni: `--check` meldet „VTE“) läuft myDE meist in GNOME Terminal. Das
+behält einige Tasten für sich, bevor myDE sie sieht (im Probelauf prüfen):
+
+| Taste | GNOME Terminal macht | in myDE stattdessen |
+|---|---|---|
+| Shift+F10 | Kontextmenü | `Ctrl+F5` (startet beim ersten Mal die aktuelle Datei) |
+| F10 | Menüleiste | Header ↔ Quelle über `Alt+Shift+A` „Switch Header Source“ |
+| F11 | Vollbild | Lesezeichen über `Shift+F11` |
+| Ctrl+Shift+N / T / W / Q | neues Fenster / Tab / Tab schließen / beenden | `Alt+Shift+N`, `Alt+Shift+W`, `Alt+Shift+Q` |
+| Ctrl+Shift+C / V | kopieren / einfügen im Terminal | `Alt+Shift+C`; Einfügen in myDE: `Ctrl+V` |
+| Ctrl+- / Ctrl++ / Ctrl+0 | Schrift kleiner / größer / normal | Falten über `Alt+Shift+A` „Collapse Region“ |
+
+Besser: in GNOME Terminal unter *Einstellungen → Allgemein* „Menü-Tastenkürzel aktivieren (F10)“
+ausschalten und unter *Tastenkürzel* „Tastenkürzel aktivieren“ abschalten. Dann kommen F10, F11 und
+`Ctrl+-/+/0` bei myDE an; `Ctrl+Shift+Buchstabe` bleibt beim Ersatz `Alt+Shift+…` (siehe oben), und ob
+`Shift+F10` durchkommt, zeigt der Probelauf. Die Einstellung gilt nur für das eigene Konto.
+
+Diese Anleitung liegt im Archiv auch als Notiz `myDE-Anleitung.md` (`Alt+2`, doppeltes Shift bzw.
+`Alt+Shift+S` und „Anleitung“ tippen).
 
 ## Notizen
 
@@ -155,7 +180,7 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
 | Alt+6 | Probleme |
 | Shift+F10 | Bauen und Starten |
 | Ctrl+F9 | Bauen |
-| Ctrl+F5 | Erneut starten |
+| Ctrl+F5 | Erneut starten (noch nichts gestartet: aktuelle Datei wie Shift+F10) |
 | Alt+Shift+F10 | Run-Konfiguration wählen (Argumente, Eingabedatei) |
 | Ctrl+F2 | Stoppen |
 | Alt+4 | Run-Fenster |
@@ -187,8 +212,7 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
 | Ctrl+Shift+* dann 1…5 | alles bis Ebene n aufklappen (1: Funktionen offen, innere Blöcke zu) |
 | Ctrl+. | Auswahl falten / so eine Faltung aufklappen |
 
-GNOME Terminal belegt `F10` (Menü) und `F11` (Vollbild) selbst: in dessen Einstellungen abschalten
-oder `myde-kitty`/`myde-gui` nutzen; Lesezeichen gehen sonst über `Shift+F11`, beides über `Ctrl+Shift+A`.
+GNOME Terminal nimmt einige Tasten selbst – siehe [GNOME Terminal einrichten](#gnome-terminal-einrichten).
 
 ## Debugger (C und C++)
 
