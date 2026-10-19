@@ -80,9 +80,10 @@ pub struct GotoItem {
     /// F file, T type, f function, M macro, v variable, e enum constant, A action.
     pub kind: char,
     pub name: String,
-    /// Grey, right-aligned: folder, `file:line` or shortcut.
+    /// Grey, right-aligned: folder, `file:line` or shortcut (of an action: the best match).
     pub detail: String,
     /// Matched instead of the name when the query contains `/` (relative path of a file).
+    /// Of an action: its shortcuts, one per line, matched besides the name.
     pub key: String,
     pub target: Target,
 }
@@ -136,11 +137,21 @@ impl GotoState {
         let (query, line) = split_line(self.field.text.trim());
         self.line = line;
         let by_path = query.contains('/');
-        let keys =
-            self.items.iter().map(|i| if by_path && !i.key.is_empty() { i.key.as_str() } else { i.name.trim_start() });
-        let mut shown = fuzzy::rank(query, keys);
+        let keys = self.items.iter().map(|i| match i.kind {
+            'A' => std::iter::once(i.name.trim_start()).chain(i.key.lines()).collect(),
+            _ if by_path && !i.key.is_empty() => vec![i.key.as_str()],
+            _ => vec![i.name.trim_start()],
+        });
+        let mut shown = fuzzy::rank_any(query, keys);
         self.more = shown.len() > self.max_shown();
         shown.truncate(self.max_shown());
+        for &i in &shown {
+            let item = &mut self.items[i];
+            if item.kind == 'A' {
+                let best = item.key.lines().min_by_key(|k| std::cmp::Reverse(fuzzy::score(query, k)));
+                item.detail = best.unwrap_or_default().to_string();
+            }
+        }
         self.shown = shown;
         self.selected = 0;
     }
@@ -334,7 +345,7 @@ impl App {
                 kind: 'A',
                 name: action_name(id),
                 detail: self.keymap.label(id).unwrap_or_default(),
-                key: String::new(),
+                key: self.keymap.labels(id).join("\n"),
                 target: Target::Action(id.to_string()),
             })
             .collect();

@@ -2611,6 +2611,26 @@ fn find_action_shows_shortcuts_and_runs_the_action() {
 }
 
 #[test]
+fn find_action_finds_actions_by_their_shortcut() {
+    let (_, mut a) = project("goto-action-key");
+    ctrl_shift(&mut a, 'a');
+    typ(&mut a, "ctrl alt l");
+    let Overlay::Goto(st) = &a.overlay else { panic!("no popup") };
+    assert_eq!(st.current().map(|i| i.name.as_str()), Some("Reformat Code"));
+    for _ in 0.."ctrl alt l".len() {
+        key(&mut a, KeyCode::Backspace, M::NONE);
+    }
+    typ(&mut a, "ctrl+#");
+    let Overlay::Goto(st) = &a.overlay else { panic!("no popup") };
+    let first = st.current().unwrap();
+    assert_eq!(
+        (first.name.as_str(), first.detail.as_str()),
+        ("Comment By Line Comment", "Ctrl+#"),
+        "a later shortcut that matched is the one shown"
+    );
+}
+
+#[test]
 fn search_everywhere_tabs_and_all() {
     let (_, mut a) = symbol_project("goto-all");
     ctrl_shift(&mut a, 'a');

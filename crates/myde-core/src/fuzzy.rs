@@ -1,11 +1,11 @@
 //! JetBrains-style matching: the query's characters in order, word starts count most.
 
-/// Word start: the first character, one after `_ - . / : space`, a capital after a small letter.
+/// Word start: the first character, one after `_ - . / : + space`, a capital after a small letter.
 fn word_starts(c: &[char]) -> Vec<bool> {
     (0..c.len())
         .map(|i| {
             i == 0
-                || matches!(c[i - 1], '_' | '-' | '.' | '/' | ':' | ' ')
+                || matches!(c[i - 1], '_' | '-' | '.' | '/' | ':' | '+' | ' ')
                 || (c[i - 1].is_lowercase() && c[i].is_uppercase())
         })
         .collect()
@@ -15,8 +15,9 @@ const NONE: i64 = i64::MIN / 4;
 
 /// Score of `cand` for `query` (higher is better), `None` if the characters do not occur in order.
 pub fn score(query: &str, cand: &str) -> Option<i64> {
-    // One char each for query and candidate (`İ` lowers to two): both sides alike.
-    let low = |ch: char| ch.to_lowercase().next().unwrap_or(ch);
+    // One char each for query and candidate (`İ` lowers to two): both sides alike. `+` counts as a
+    // space, so `ctrl d` finds `Ctrl+D`.
+    let low = |ch: char| if ch == '+' { ' ' } else { ch.to_lowercase().next().unwrap_or(ch) };
     let q: Vec<char> = query.chars().map(low).collect();
     let c: Vec<char> = cand.chars().collect();
     let lower: Vec<char> = c.iter().map(|&ch| low(ch)).collect();
@@ -60,13 +61,25 @@ pub fn score(query: &str, cand: &str) -> Option<i64> {
 /// Indices of the keys matching `query`, best first (score, then shorter, then alphabetical).
 /// An empty query keeps the input order.
 pub fn rank<'a>(query: &str, keys: impl IntoIterator<Item = &'a str>) -> Vec<usize> {
+    rank_any(query, keys.into_iter().map(std::iter::once))
+}
+
+/// Like `rank` for entries with several keys (a name and its shortcuts): the best key counts.
+pub fn rank_any<'a, K: IntoIterator<Item = &'a str>>(query: &str, entries: impl IntoIterator<Item = K>) -> Vec<usize> {
     let query = query.trim();
+    let entries = entries.into_iter().enumerate();
     if query.is_empty() {
-        return keys.into_iter().enumerate().map(|(i, _)| i).collect();
+        return entries.map(|(i, _)| i).collect();
     }
-    let mut hits: Vec<(i64, usize, &str, usize)> =
-        keys.into_iter().enumerate().filter_map(|(i, k)| Some((score(query, k)?, k.chars().count(), k, i))).collect();
-    hits.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.cmp(b.2)).then(a.3.cmp(&b.3)));
+    let order = |a: &(i64, usize, &str, usize), b: &(i64, usize, &str, usize)| {
+        b.0.cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.cmp(b.2)).then(a.3.cmp(&b.3))
+    };
+    let mut hits: Vec<(i64, usize, &str, usize)> = entries
+        .filter_map(|(i, keys)| {
+            keys.into_iter().filter_map(|k| Some((score(query, k)?, k.chars().count(), k, i))).min_by(order)
+        })
+        .collect();
+    hits.sort_by(order);
     hits.into_iter().map(|h| h.3).collect()
 }
 
@@ -109,5 +122,20 @@ mod tests {
         assert_eq!(ranked("", &["z", "a"]), vec!["z", "a"]);
         assert_eq!(ranked("  ", &["z", "a"]), vec!["z", "a"]);
         assert_eq!(ranked("q", &["z", "a"]), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn plus_and_space_are_alike() {
+        assert!(score("ctrl d", "Ctrl+D") > score("ctrl d", "Ctrl+Shift+D"), "exact despite + vs space");
+        assert!(score("ctrl+d", "Ctrl D").is_some());
+        assert!(score("csa", "Ctrl+Shift+A") > score("csa", "Ctrl+Alt+S"), "+ starts a word");
+    }
+
+    #[test]
+    fn the_best_key_of_an_entry_counts() {
+        let entries = [vec!["Copy", "Ctrl+C", "Ctrl+Insert"], vec!["Paste", "Ctrl+V"]];
+        assert_eq!(rank_any("ctrl ins", entries.iter().map(|e| e.iter().copied())), vec![0]);
+        assert_eq!(rank_any("paste", entries.iter().map(|e| e.iter().copied())), vec![1]);
+        assert_eq!(rank_any("ctrl", entries.iter().map(|e| e.iter().copied())), vec![0, 1], "Ctrl+C before Ctrl+V");
     }
 }
