@@ -145,7 +145,7 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
 | Ctrl+Shift+N | Datei öffnen |
 | Ctrl+E | zuletzt geöffnete Dateien |
 | Ctrl+F12 | Struktur der Datei |
-| Ctrl+Shift+A | Aktion suchen |
+| Ctrl+Shift+A | Aktion suchen, auch nach Taste („ctrl d“) |
 | Ctrl+F / Ctrl+R | Suchen / Ersetzen |
 | Ctrl+Shift+F / Ctrl+Shift+R | in Dateien suchen / ersetzen |
 | Alt+1 | Projektbaum |

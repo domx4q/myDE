@@ -156,11 +156,22 @@ impl Keymap {
     }
 
     pub fn label(&self, id: &str) -> Option<String> {
-        let (a, b) = self.shortcuts(id).first()?;
-        Some(match b {
-            Some(b) => format!("{}, {}", a.label(), b.label()),
-            None => a.label(),
-        })
+        self.labels(id).into_iter().next()
+    }
+
+    /// Every shortcut of the action as text, without repeats (`Ctrl+/` and numpad `Ctrl+/`).
+    pub fn labels(&self, id: &str) -> Vec<String> {
+        let mut v: Vec<String> = Vec::new();
+        for (a, b) in self.shortcuts(id) {
+            let l = match b {
+                Some(b) => format!("{}, {}", a.label(), b.label()),
+                None => a.label(),
+            };
+            if !v.contains(&l) {
+                v.push(l);
+            }
+        }
+        v
     }
 }
 
@@ -221,6 +232,8 @@ mod tests {
         assert!(acts(&km, "control shift Q").contains(&"Exit".into()));
         assert!(acts(&km, "control NUMBER_SIGN").contains(&"CommentByLineComment".into()));
         assert_eq!(km.label("SaveAll").as_deref(), Some("Ctrl+S"));
+        assert_eq!(km.labels("$Copy"), ["Ctrl+C", "Ctrl+Insert"]);
+        assert_eq!(km.labels("CommentByLineComment"), ["Ctrl+/", "Ctrl+#"], "DIVIDE is SLASH: once");
     }
 
     #[test]
