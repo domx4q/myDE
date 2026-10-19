@@ -6,7 +6,7 @@ use crate::docview::Diag;
 use myde_core::Lang;
 use myde_core::symbols::{SymKind, first_ident};
 use myde_core::text::word_at;
-use myde_core::textpos::{Enc, from_lsp_in};
+use myde_core::textpos::{CompletionItem, Enc, from_lsp_in};
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -145,6 +145,75 @@ impl App {
             .collect();
         diags.sort_by_key(|d| (d.from, d.severity));
         dv.diags = diags;
+    }
+}
+
+impl App {
+    /// Completion without a server (C only): project symbols, library functions, keywords and
+    /// the words of open C files; `word_start` is where the word being typed begins. Names in
+    /// `taken` (the templates offered) are left out.
+    pub(crate) fn offline_completion(&mut self, word_start: usize, taken: &[CompletionItem]) -> Vec<CompletionItem> {
+        let Some(dv) = self.active_doc() else { return Vec::new() };
+        let lang = dv.doc.lang;
+        // Field values are plain words, as with templates.
+        if lang != Lang::C || self.in_template() {
+            return Vec::new();
+        }
+        let item = |label: &str, detail: String, kind: u32, rank: char, call: Option<bool>| CompletionItem {
+            label: label.into(),
+            detail,
+            kind,
+            filter: label.into(),
+            sort: format!("{rank}{label}"),
+            // Calls end up as `name()` with the caret inside, like clangd's.
+            text: match call {
+                Some(true) => format!("{label}($0)"),
+                Some(false) => format!("{label}()"),
+                None => label.into(),
+            },
+            snippet: call == Some(true),
+            range: None,
+        };
+        let mut out: Vec<CompletionItem> = Vec::new();
+        let mut seen: std::collections::HashSet<String> = taken.iter().map(|t| t.label.clone()).collect();
+        let root = self.root.clone();
+        for (p, s) in self.project_symbols() {
+            if !seen.insert(s.name.clone()) {
+                continue;
+            }
+            let (kind, call) = match s.kind {
+                SymKind::Function | SymKind::Prototype => (3, Some(true)),
+                SymKind::Type => (22, None),
+                SymKind::Macro | SymKind::EnumConst => (21, None),
+                SymKind::Global => (6, None),
+            };
+            let shown = p.strip_prefix(&root).unwrap_or(&p).display().to_string();
+            out.push(item(&s.name, format!("{shown}:{}", s.line + 1), kind, '0', call));
+        }
+        for (name, header, decl) in myde_core::libc::FUNCTIONS {
+            if seen.insert(name.to_string()) {
+                let args = !myde_core::libc::parameter_ranges(decl).is_empty();
+                out.push(item(name, format!("{decl}  <{header}>"), 3, '1', Some(args)));
+            }
+        }
+        for w in lang.keywords.iter().chain(lang.types) {
+            if seen.insert(w.to_string()) {
+                out.push(item(w, String::new(), 14, '2', None));
+            }
+        }
+        let active = self.active;
+        for (i, d) in self.docs.iter().enumerate().filter(|(_, d)| d.doc.lang == lang) {
+            let text = d.doc.rope().to_string();
+            // Char positions: `words` counts chars too.
+            for (at, w) in myde_core::hippie::words(&text) {
+                let typed = i == active && at == word_start;
+                let plain = w.chars().count() >= 3 && !w.starts_with(|c: char| c.is_ascii_digit());
+                if !typed && plain && seen.insert(w.to_string()) {
+                    out.push(item(w, String::new(), 1, '3', None));
+                }
+            }
+        }
+        out
     }
 }
 
