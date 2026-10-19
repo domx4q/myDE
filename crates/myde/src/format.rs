@@ -118,7 +118,7 @@ fn run_with(cmd: &[String], style: &str, file: &Path, text: &str, limit: &[Strin
     let Some((exe, extra)) = cmd.split_first() else {
         return Err("Formatieren ist abgeschaltet ([format] command)".into());
     };
-    let mut c = Command::new(exe);
+    let mut c = Command::new(myde_core::paths::program(exe));
     c.args(extra).arg(style).arg(format!("--assume-filename={}", file.display())).arg("--output-replacements-xml");
     c.args(limit);
     // Own process group: a wrapper script's helpers die with it and release the pipes.
@@ -279,7 +279,7 @@ impl App {
 /// Runs `argv` with `input` on stdin and returns stdout; a failure gives the first error line.
 pub fn pipe(argv: &[String], input: &str, cwd: &Path) -> Result<String, String> {
     let Some((exe, args)) = argv.split_first() else { return Err("kein Formatierer".into()) };
-    let mut c = Command::new(exe);
+    let mut c = Command::new(myde_core::paths::program(exe));
     c.args(args).current_dir(cwd).process_group(0);
     let mut child = match c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
         Ok(ch) => ch,
