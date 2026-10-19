@@ -501,6 +501,18 @@ impl App {
     /// Types (`types_only`) or all symbols of the project's C files and the open documents,
     /// alphabetically; open documents are scanned from the buffer, so unsaved code counts.
     fn symbol_items(&mut self, types_only: bool) -> Vec<GotoItem> {
+        let syms = self.project_symbols();
+        let mut items: Vec<GotoItem> = syms
+            .into_iter()
+            .filter(|(_, s)| !types_only || s.kind == SymKind::Type)
+            .map(|(p, s)| self.symbol_item(p, s))
+            .collect();
+        items.sort_by(|a, b| a.name.cmp(&b.name).then(a.detail.cmp(&b.detail)));
+        items
+    }
+
+    /// Symbols of the project's files and the open documents (unsaved text counts).
+    pub(crate) fn project_symbols(&mut self) -> Vec<(PathBuf, Symbol)> {
         let list = project::list_files(&self.root, MAX_FILES);
         let mut files: Vec<PathBuf> = list.files.iter().map(|r| self.root.join(r)).collect();
         for d in &self.docs {
@@ -510,14 +522,7 @@ impl App {
         }
         let docs = &self.docs;
         let open = |p: &Path| docs.iter().find(|d| d.doc.path == p).map(|d| d.doc.rope().to_string());
-        let syms = self.symbols.collect(&files, &open);
-        let mut items: Vec<GotoItem> = syms
-            .into_iter()
-            .filter(|(_, s)| !types_only || s.kind == SymKind::Type)
-            .map(|(p, s)| self.symbol_item(p, s))
-            .collect();
-        items.sort_by(|a, b| a.name.cmp(&b.name).then(a.detail.cmp(&b.detail)));
-        items
+        self.symbols.collect(&files, &open)
     }
 
     /// `area` → detail `geo.c:2`.

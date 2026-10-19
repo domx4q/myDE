@@ -252,6 +252,27 @@ pub fn scan(text: &str) -> Vec<Symbol> {
     out
 }
 
+/// First use of the name `word` in `lines` (not in strings, comments or `#include` lines) as
+/// (line index, char column). Started at a function's first line it finds the declaration of a
+/// local variable or parameter.
+pub fn first_ident<'a>(lang: Lang, lines: impl IntoIterator<Item = &'a str>, word: &str) -> Option<(usize, usize)> {
+    let want: Vec<char> = word.chars().collect();
+    let mut state = LexState::Normal;
+    for (n, line) in lines.into_iter().enumerate() {
+        let chars: Vec<char> = line.chars().collect();
+        let (spans, next) = lex_line(lang, line, state);
+        state = next;
+        let hit = spans.iter().find(|s| {
+            matches!(s.tok, Tok::Ident | Tok::Function | Tok::Type | Tok::Text)
+                && chars.get(s.start..s.end) == Some(&want)
+        });
+        if let Some(s) = hit {
+            return Some((n, s.start));
+        }
+    }
+    None
+}
+
 /// The scanner knows definitions in `lang`.
 pub fn has_symbols(lang: Lang) -> bool {
     lang == Lang::C || !lang.definitions.is_empty() || lang.id == "shellscript"
@@ -321,6 +342,17 @@ pub fn scan_lang(lang: Lang, text: &str) -> Vec<Symbol> {
 mod tests {
     use super::*;
     use SymKind::*;
+
+    #[test]
+    fn first_ident_skips_strings_comments_and_longer_names() {
+        let src =
+            ["int f(int n) {", "  /* sum */ char *s = \"sum\"; // sum", "  int sums = 0, sum = n;", "  return sum;"];
+        assert_eq!(first_ident(Lang::C, src, "sum"), Some((2, 16)));
+        assert_eq!(first_ident(Lang::C, src, "n"), Some((0, 10)));
+        assert_eq!(first_ident(Lang::C, src, "fehlt"), None);
+        // State carries over lines: a block comment spanning lines hides its words.
+        assert_eq!(first_ident(Lang::C, ["/* x", "x */ int x;"], "x"), Some((1, 9)));
+    }
 
     const SRC: &str = r#"#include <stdio.h>
 #define MAX 10

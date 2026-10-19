@@ -413,6 +413,10 @@ impl Server {
             LspState::Starting => Some(format!("{name} startet…")),
             LspState::Ready => Some(name.to_string()),
             LspState::Restarting(_) => Some(format!("{name} startet neu…")),
+            // Without clangd, gcc checks C files (Spec 15.2).
+            LspState::Missing if name == "clangd" => {
+                Some(format!("clangd fehlt, Fehler von gcc ({})", install_hint(name)))
+            }
             LspState::Missing => Some(format!("{name} fehlt ({})", install_hint(name))),
             LspState::Crashed => Some(format!("{name} abgestürzt")),
         }
@@ -492,6 +496,12 @@ impl Lsp {
     /// Some server is ready.
     pub fn is_ready(&self) -> bool {
         self.servers.iter().any(Server::is_ready)
+    }
+
+    /// No server will look at `path`: none configured, not installed, or given up after crashes.
+    pub fn lacks_server(&self, path: &Path) -> bool {
+        self.server_of(path)
+            .is_none_or(|i| matches!(self.servers[i].state, LspState::Disabled | LspState::Missing | LspState::Crashed))
     }
 
     pub fn is_ready_for(&self, path: &Path) -> bool {
