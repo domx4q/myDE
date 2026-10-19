@@ -25,34 +25,7 @@ use std::time::Instant;
 
 /// Files scanned for the `undefined reference` hint.
 const MAX_FILES: usize = 20_000;
-/// gcc ≥ 11 counts columns in display cells (a tab up to the next multiple of 8); this makes it
-/// count bytes, which myDE can map to chars.
-const BYTE_COLUMNS: &str = "-fdiagnostics-column-unit=byte";
-
-/// The automatic build `argv` with byte columns when the compiler knows the option.
-pub(crate) fn with_byte_columns(mut argv: Vec<String>) -> Vec<String> {
-    static KNOWN: std::sync::Mutex<Vec<(String, bool)>> = std::sync::Mutex::new(Vec::new());
-    let Some(cc) = argv.first().cloned() else { return argv };
-    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
-    let ok = match known.iter().find(|k| k.0 == cc) {
-        Some(k) => k.1,
-        None => {
-            let ok = std::process::Command::new(&cc)
-                .args([BYTE_COLUMNS, "-E", "-x", "c", "/dev/null", "-o", "/dev/null"])
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status()
-                .is_ok_and(|s| s.success());
-            known.push((cc, ok));
-            ok
-        }
-    };
-    if ok {
-        argv.push(BYTE_COLUMNS.into());
-    }
-    argv
-}
+pub(crate) use myde_core::build::{BYTE_COLUMNS, with_byte_columns};
 
 /// Keys that reach myDE while a program runs in the focused Run window (and Esc).
 const RUN_GLOBAL: &[&str] = &[

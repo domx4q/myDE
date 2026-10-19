@@ -1,0 +1,367 @@
+//! C without a running clangd (Spec 15.2): Ctrl+B from the own scanner, errors from
+//! `gcc -fsyntax-only` on the unsaved text.
+
+use crate::app::App;
+use crate::docview::Diag;
+use myde_core::Lang;
+use myde_core::symbols::{SymKind, first_ident};
+use myde_core::text::word_at;
+use myde_core::textpos::{CompletionItem, Enc, from_lsp_in};
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+/// Pause after the last key before gcc looks at the text.
+const IDLE: Duration = Duration::from_millis(500);
+/// A check taking longer is killed.
+const GCC_LIMIT: Duration = Duration::from_secs(10);
+
+impl App {
+    /// Ctrl+B without a server: `#include "x.h"` opens the file, a project symbol jumps to its
+    /// definition, any other name to its first use in the function around the caret – for
+    /// locals and parameters that is their declaration.
+    pub(crate) fn goto_declaration_offline(&mut self) {
+        let Some(dv) = self.active_doc() else { return };
+        let (rope, path, lang) = (dv.doc.rope(), dv.doc.path.clone(), dv.doc.lang);
+        let head = dv.doc.sels().primary().head;
+        let line = rope.char_to_line(head);
+        let text = rope.line(line).to_string();
+        if let Some(name) = included(&text) {
+            let dirs = [path.parent().map(PathBuf::from), Some(self.root.clone())];
+            if let Some(file) = dirs.into_iter().flatten().map(|d| d.join(name)).find(|f| f.is_file()) {
+                return self.go_to_place_in(file, (0, 0), Enc::Utf32);
+            }
+        }
+        let (a, b) = word_at(rope, head);
+        let word: String = rope.slice(a..b).to_string();
+        if word.is_empty() || word.starts_with(|c: char| c.is_ascii_digit()) {
+            return self.set_status("Kein Name am Caret");
+        }
+        let syms = self.c_symbols();
+        // In this file first, so a static helper wins over a namesake elsewhere.
+        let found =
+            syms.iter().filter(|(_, s)| s.name == word).min_by_key(|(p, s)| (*p != path, s.kind == SymKind::Prototype));
+        if let Some((p, s)) = found {
+            return self.go_to_place_in(p.clone(), (s.line as u32, s.col as u32), Enc::Utf32);
+        }
+        let start = syms
+            .iter()
+            .filter(|(p, s)| *p == path && s.kind == SymKind::Function && s.line <= line)
+            .map(|(_, s)| s.line)
+            .max()
+            .unwrap_or(0);
+        let Some(dv) = self.active_doc() else { return };
+        let rope = dv.doc.rope();
+        let lines = (start..=line).map(|l| rope.line(l).to_string()).collect::<Vec<_>>();
+        match first_ident(lang, lines.iter().map(String::as_str), &word) {
+            Some((l, c)) if (start + l, c) != (line, a - rope.line_to_char(line)) => {
+                self.go_to_place_in(path, ((start + l) as u32, c as u32), Enc::Utf32);
+            }
+            _ => self.set_status(format!("Keine Deklaration von „{word}“ gefunden (ohne clangd)")),
+        }
+    }
+}
+
+/// `"x.h"` of a line `#include "x.h"`.
+fn included(line: &str) -> Option<&str> {
+    let rest = line.trim_start().strip_prefix('#')?.trim_start().strip_prefix("include")?.trim_start();
+    let rest = rest.strip_prefix('"')?;
+    Some(&rest[..rest.find('"')?])
+}
+
+impl App {
+    /// The project's symbols from C files (Python `def`s and the like do not count in C).
+    fn c_symbols(&mut self) -> Vec<(PathBuf, myde_core::symbols::Symbol)> {
+        let mut syms = self.project_symbols();
+        syms.retain(|(p, _)| Lang::from_path(p) == Lang::C);
+        syms
+    }
+
+    /// No gcc check is running (tests wait for it).
+    pub fn syntax_job_idle(&self) -> bool {
+        self.syntax_job.is_none()
+    }
+
+    /// Starts gcc on the next C file that changed since its last check and has no server, and
+    /// takes over the result of the running check.
+    pub(crate) fn tick_syntax(&mut self, now: Instant) {
+        if let Some((path, version, rx)) = &self.syntax_job {
+            match rx.try_recv() {
+                Ok(out) => {
+                    let (path, version) = (path.clone(), *version);
+                    self.syntax_job = None;
+                    self.apply_syntax(&path, version, &out);
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => return,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.syntax_job = None,
+            }
+        }
+        let due = self.docs.iter().position(|dv| {
+            dv.doc.lang == Lang::C
+                && dv.note.is_none()
+                && dv.syntax_version != Some(dv.doc.version())
+                && dv.last_edit.is_none_or(|t| now.saturating_duration_since(t) >= IDLE)
+                && self.lsp.lacks_server(&dv.doc.path)
+        });
+        let Some(i) = due else { return };
+        let dv = &mut self.docs[i];
+        let version = dv.doc.version();
+        dv.syntax_version = Some(version);
+        let path = dv.doc.path.clone();
+        let text = dv.doc.rope().to_string();
+        let dir = path.parent().map(PathBuf::from).unwrap_or_else(|| self.root.clone());
+        let mut argv = vec![self.config.build.cc.clone()];
+        argv.extend(self.config.build.cflags.iter().cloned());
+        argv.extend(["-fsyntax-only", "-fno-diagnostics-color", "-fmax-errors=50", "-iquote"].map(String::from));
+        argv.push(dir.display().to_string());
+        let mut argv = myde_core::build::with_byte_columns(argv);
+        argv.extend(["-x", "c", "-"].map(String::from));
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            // English like the build: the parser looks for `error:`/`warning:`.
+            let child = Command::new(myde_core::paths::program(&argv[0]))
+                .args(&argv[1..])
+                .current_dir(&dir)
+                .env("LC_MESSAGES", "C")
+                .env_remove("LC_ALL")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn();
+            let Ok(mut child) = child else { return };
+            if let Some(mut stdin) = child.stdin.take() {
+                std::thread::spawn(move || stdin.write_all(text.as_bytes()));
+            }
+            let Some(mut stderr) = child.stderr.take() else { return };
+            let reader = std::thread::spawn(move || {
+                let mut s = String::new();
+                let _ = std::io::Read::read_to_string(&mut stderr, &mut s);
+                s
+            });
+            // `#include "/dev/tty"` and the like must not stop all later checks.
+            crate::clipboard::wait_with_timeout(&mut child, GCC_LIMIT);
+            if let Ok(out) = reader.join() {
+                let _ = tx.send(out);
+            }
+        });
+        self.syntax_job = Some((path, version, rx));
+    }
+
+    fn apply_syntax(&mut self, path: &std::path::Path, version: u64, out: &str) {
+        // A server may have come up meanwhile: its diagnostics win.
+        if !self.lsp.lacks_server(path) {
+            return;
+        }
+        let Some(dv) = self.docs.iter_mut().find(|d| d.doc.path == path) else { return };
+        if dv.doc.version() != version {
+            return; // stale: the next tick checks the current text
+        }
+        let rope = dv.doc.rope();
+        let mut diags: Vec<Diag> = parse_gcc(out)
+            .into_iter()
+            .filter(|g| g.line < rope.len_lines())
+            .map(|g| {
+                let from = from_lsp_in(rope, (g.line as u32, g.col as u32), Enc::Utf8);
+                let (a, b) = word_at(rope, from);
+                let to = if a == from && b > a { b } else { (from + 1).min(rope.len_chars()) };
+                Diag { from, to, severity: g.severity, message: g.message, lsp: myde_lsp::serde_json::Value::Null }
+            })
+            .collect();
+        diags.sort_by_key(|d| (d.from, d.severity));
+        dv.diags = diags;
+    }
+}
+
+impl App {
+    /// Completion without a server (C only): project symbols, library functions, keywords and
+    /// the words of open C files; `word_start` is where the word being typed begins. Names in
+    /// `taken` (the templates offered) are left out.
+    pub(crate) fn offline_completion(&mut self, word_start: usize, taken: &[CompletionItem]) -> Vec<CompletionItem> {
+        let Some(dv) = self.active_doc() else { return Vec::new() };
+        let lang = dv.doc.lang;
+        // Field values are plain words, as with templates; after `.`/`->` only fields would fit,
+        // which the scanner does not know.
+        let rope = dv.doc.rope();
+        let before = |n: usize| word_start.checked_sub(n).map(|i| rope.char(i));
+        let member = before(1) == Some('.') || (before(1) == Some('>') && before(2) == Some('-'));
+        if lang != Lang::C || member || self.in_template() {
+            return Vec::new();
+        }
+        let item = |label: &str, detail: String, kind: u32, rank: char, call: Option<bool>| CompletionItem {
+            label: label.into(),
+            detail,
+            kind,
+            filter: label.into(),
+            sort: format!("{rank}{label}"),
+            // Calls end up as `name()` with the caret inside, like clangd's.
+            text: match call {
+                Some(true) => format!("{label}($0)"),
+                Some(false) => format!("{label}()"),
+                None => label.into(),
+            },
+            snippet: call == Some(true),
+            range: None,
+        };
+        let mut out: Vec<CompletionItem> = Vec::new();
+        let mut seen: std::collections::HashSet<String> = taken.iter().map(|t| t.label.clone()).collect();
+        let root = self.root.clone();
+        for (p, s) in self.c_symbols() {
+            if !seen.insert(s.name.clone()) {
+                continue;
+            }
+            let (kind, call) = match s.kind {
+                SymKind::Function | SymKind::Prototype => (3, Some(true)),
+                SymKind::Type => (22, None),
+                SymKind::Macro | SymKind::EnumConst => (21, None),
+                SymKind::Global => (6, None),
+            };
+            let shown = p.strip_prefix(&root).unwrap_or(&p).display().to_string();
+            out.push(item(&s.name, format!("{shown}:{}", s.line + 1), kind, '0', call));
+        }
+        for (name, header, decl) in myde_core::libc::FUNCTIONS {
+            if seen.insert(name.to_string()) {
+                let args = !myde_core::libc::parameter_ranges(decl).is_empty();
+                out.push(item(name, format!("{decl}  <{header}>"), 3, '1', Some(args)));
+            }
+        }
+        for w in lang.keywords.iter().chain(lang.types) {
+            if seen.insert(w.to_string()) {
+                out.push(item(w, String::new(), 14, '2', None));
+            }
+        }
+        let active = self.active;
+        for (i, d) in self.docs.iter().enumerate().filter(|(_, d)| d.doc.lang == lang) {
+            let text = d.doc.rope().to_string();
+            // Char positions: `words` counts chars too.
+            for (at, w) in myde_core::hippie::words(&text) {
+                let typed = i == active && at == word_start;
+                let plain = w.chars().count() >= 3 && !w.starts_with(|c: char| c.is_ascii_digit());
+                if !typed && plain && seen.insert(w.to_string()) {
+                    out.push(item(w, String::new(), 1, '3', None));
+                }
+            }
+        }
+        out
+    }
+}
+
+impl App {
+    /// Parameter info without a server: the declaration of the call around the caret from the
+    /// library table or the project's scanner, the argument being typed marked.
+    pub(crate) fn offline_signature(&mut self) -> Option<myde_core::textpos::Signature> {
+        let dv = self.active_doc()?;
+        if dv.doc.lang != Lang::C {
+            return None;
+        }
+        let rope = dv.doc.rope();
+        let head = dv.doc.sels().primary().head;
+        // A call rarely spans more than a few lines; `;`, `{` and `}` end the search anyway.
+        let from = rope.line_to_char(rope.char_to_line(head).saturating_sub(10));
+        let (name, arg) = myde_core::libc::open_call(&rope.slice(from..head).to_string())?;
+        let label = match self
+            .c_symbols()
+            .into_iter()
+            .find(|(_, s)| s.name == name && matches!(s.kind, SymKind::Function | SymKind::Prototype))
+        {
+            Some((p, s)) => declaration_at(&p, s.line, &self.docs)?,
+            None => myde_core::libc::lookup(&name)?.1.to_string(),
+        };
+        let params = myde_core::libc::parameter_ranges(&label);
+        // Past the last parameter only a `...` takes more.
+        let active = params.get(arg).or_else(|| params.last().filter(|_| label.contains("...")));
+        Some(myde_core::textpos::Signature { active: active.copied(), label })
+    }
+}
+
+/// `int f(int a, char *b)` from the declaration starting on `line` of `path` (open text first),
+/// joined when it spans lines.
+fn declaration_at(path: &std::path::Path, line: usize, docs: &[crate::docview::DocView]) -> Option<String> {
+    let text = match docs.iter().find(|d| d.doc.path == path) {
+        Some(d) => d.doc.rope().to_string(),
+        None => std::fs::read_to_string(path).ok()?,
+    };
+    let mut decl = String::new();
+    let mut depth = 0i32;
+    for l in text.lines().skip(line).take(8) {
+        for c in l.chars() {
+            decl.push(c);
+            match c {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(decl.split_whitespace().collect::<Vec<_>>().join(" "));
+                    }
+                }
+                _ => {}
+            }
+        }
+        decl.push(' ');
+    }
+    None
+}
+
+#[derive(Debug, PartialEq)]
+struct GccDiag {
+    /// 0-based line, 0-based byte column.
+    line: usize,
+    col: usize,
+    severity: u8,
+    message: String,
+}
+
+/// Errors and warnings gcc reports for its standard input (`<stdin>:3:5: error: …`); notes and
+/// problems inside included files are left out.
+fn parse_gcc(out: &str) -> Vec<GccDiag> {
+    out.lines()
+        .filter_map(|l| {
+            let mut parts = l.strip_prefix("<stdin>:")?.splitn(3, ':');
+            let line: usize = parts.next()?.parse().ok()?;
+            let col: usize = parts.next()?.parse().ok()?;
+            let rest = parts.next()?.trim_start();
+            let (severity, message) = [("error: ", 1), ("fatal error: ", 1), ("warning: ", 2)]
+                .iter()
+                .find_map(|(p, s)| rest.strip_prefix(p).map(|m| (*s, m)))?;
+            // Headers are checked as main files (`-x c-header` does not read stdin).
+            if message.contains("pragma once") && message.contains("in main file") {
+                return None;
+            }
+            Some(GccDiag { line: line.checked_sub(1)?, col: col.saturating_sub(1), severity, message: message.into() })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gcc_output_becomes_diagnostics() {
+        let out = "<stdin>: In function 'main':\n\
+            <stdin>:9:9: error: 'x' undeclared (first use in this function)\n\
+            <stdin>:9:9: note: each undeclared identifier is reported only once\n\
+            <stdin>:4:12: warning: unused variable 'y' [-Wunused-variable]\n\
+            In file included from <stdin>:2:\n\
+            ./helfer.h:1:1: error: unknown type name 'intt'\n\
+            <stdin>:1:10: fatal error: nix.h: No such file or directory\n\
+            <stdin>:1:9: warning: #pragma once in main file\n";
+        let g = parse_gcc(out);
+        assert_eq!(
+            g,
+            [
+                GccDiag { line: 8, col: 8, severity: 1, message: "'x' undeclared (first use in this function)".into() },
+                GccDiag { line: 3, col: 11, severity: 2, message: "unused variable 'y' [-Wunused-variable]".into() },
+                GccDiag { line: 0, col: 9, severity: 1, message: "nix.h: No such file or directory".into() },
+            ]
+        );
+    }
+
+    #[test]
+    fn include_names() {
+        assert_eq!(included("#include \"a/b.h\"\n"), Some("a/b.h"));
+        assert_eq!(included("  #  include \"x.h\" // c"), Some("x.h"));
+        assert_eq!(included("#include <stdio.h>"), None);
+        assert_eq!(included("int x;"), None);
+    }
+}

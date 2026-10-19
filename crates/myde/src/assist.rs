@@ -102,19 +102,19 @@ impl App {
                             "position": pos_json(to_lsp_in(dv.doc.rope(), head, enc))});
         self.lsp.sync(&self.docs);
         if self.lsp.request("textDocument/definition", params, Pending::Definition { from }).is_none() {
-            self.set_status("clangd nicht bereit");
+            self.goto_declaration_offline();
         }
     }
 
     pub(crate) fn on_definition(&mut self, result: Value, from: (PathBuf, usize)) {
-        let Some((path, range)) = parse_locations(&result).into_iter().next() else {
-            self.set_status("Keine Deklaration gefunden");
-            return;
-        };
         let here = self.active_doc().map(|d| (d.doc.path.clone(), d.doc.sels().primary().head));
         if here.as_ref() != Some(&from) {
             return; // the user moved on meanwhile
         }
+        // clangd knows nothing (e.g. a file outside the build): the own scanner may.
+        let Some((path, range)) = parse_locations(&result).into_iter().next() else {
+            return self.goto_declaration_offline();
+        };
         self.open(&path);
         let Some(i) = self.docs.iter().position(|d| d.doc.path == path) else { return };
         let pos = from_lsp_in(self.docs[i].doc.rope(), range.0, self.lsp.enc_of(&path));

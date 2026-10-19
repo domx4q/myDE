@@ -209,6 +209,7 @@ impl App {
             selected: 0,
             waiting: None,
             incomplete: false,
+            serverless: false,
         });
         self.refilter_completion();
         if self.completion.is_none() {
