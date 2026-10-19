@@ -129,12 +129,13 @@ impl App {
         };
         #[cfg(not(feature = "lsp"))]
         let waiting: Option<u64> = None;
-        let mut templates = templates;
         #[cfg(feature = "lsp")]
-        if waiting.is_none() && trigger.is_none() {
+        let templates = if waiting.is_none() && trigger.is_none() {
             let more = self.offline_completion(word_start, &templates);
-            templates.extend(more);
-        }
+            templates.into_iter().chain(more).collect()
+        } else {
+            templates
+        };
         if waiting.is_none() && templates.is_empty() {
             if explicit {
                 self.set_status("clangd nicht bereit – keine Vorschläge");
@@ -321,6 +322,9 @@ impl App {
         if let Some(id) = self.lsp.request("textDocument/signatureHelp", params, Pending::Signature) {
             let sig = self.signature.take().filter(|s| s.doc == doc && s.line == line).and_then(|s| s.sig);
             self.signature = Some(SignatureState { doc, line, sig, waiting: Some(id) });
+        } else {
+            let sig = self.offline_signature();
+            self.signature = sig.map(|sig| SignatureState { doc, line, sig: Some(sig), waiting: None });
         }
     }
 

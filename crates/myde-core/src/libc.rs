@@ -180,6 +180,65 @@ pub fn parameter_ranges(decl: &str) -> Vec<(usize, usize)> {
     out
 }
 
+/// The innermost call open at the end of `text` (C code before the caret): the function name and
+/// the index of the argument being typed. Strings, character constants and comments are skipped.
+pub fn open_call(text: &str) -> Option<(String, usize)> {
+    let chars: Vec<char> = text.chars().collect();
+    // (name before the parenthesis, commas so far); grouping parentheses have an empty name.
+    let mut stack: Vec<(String, usize)> = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let next = chars.get(i + 1).copied();
+        match c {
+            '/' if next == Some('/') => {
+                while i < chars.len() && chars[i] != '\n' {
+                    i += 1;
+                }
+            }
+            '/' if next == Some('*') => {
+                i += 2;
+                while i < chars.len() && !(chars[i] == '*' && chars.get(i + 1) == Some(&'/')) {
+                    i += 1;
+                }
+                i += 1;
+            }
+            '"' | '\'' => {
+                i += 1;
+                while i < chars.len() && chars[i] != c && chars[i] != '\n' {
+                    i += if chars[i] == '\\' { 2 } else { 1 };
+                }
+            }
+            '(' => {
+                let mut a = i;
+                while a > 0 && chars[a - 1] == ' ' {
+                    a -= 1;
+                }
+                let end = a;
+                while a > 0 && (chars[a - 1].is_alphanumeric() || chars[a - 1] == '_') {
+                    a -= 1;
+                }
+                stack.push((chars[a..end].iter().collect(), 0));
+            }
+            ')' => {
+                stack.pop();
+            }
+            ',' => {
+                if let Some(top) = stack.last_mut() {
+                    top.1 += 1;
+                }
+            }
+            ';' | '{' | '}' => stack.clear(),
+            _ => {}
+        }
+        i += 1;
+    }
+    stack.into_iter().rev().find(|(name, _)| !name.is_empty() && !CONTROL.contains(&name.as_str()))
+}
+
+/// Keywords followed by parentheses that are no calls.
+const CONTROL: &[&str] = &["if", "while", "for", "switch", "return", "sizeof", "_Alignof", "_Generic"];
+
 fn trimmed(chars: &[char], mut a: usize, mut b: usize) -> (usize, usize) {
     while a < b && chars[a].is_whitespace() {
         a += 1;
@@ -202,6 +261,16 @@ mod tests {
         }
         assert_eq!(lookup("fgets"), Some(("stdio.h", "char *fgets(char *s, int size, FILE *stream)")));
         assert_eq!(lookup("nix"), None);
+    }
+
+    #[test]
+    fn the_call_being_typed() {
+        assert_eq!(open_call("x = fgets(buf, "), Some(("fgets".into(), 1)));
+        assert_eq!(open_call("printf(\"a, (b\", f(1, 2), "), Some(("printf".into(), 2)));
+        assert_eq!(open_call("if (strcmp(a, "), Some(("strcmp".into(), 1)));
+        assert_eq!(open_call("if ("), None);
+        assert_eq!(open_call("f(1); g"), None);
+        assert_eq!(open_call("q (a /* , */, ',', "), Some(("q".into(), 2)));
     }
 
     #[test]
