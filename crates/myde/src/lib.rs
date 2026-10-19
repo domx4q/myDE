@@ -59,6 +59,8 @@ pub mod notes;
 #[cfg(not(feature = "notes"))]
 #[path = "notes_off.rs"]
 pub mod notes;
+#[cfg(feature = "lsp")]
+pub mod offline;
 pub mod overlay;
 pub mod places;
 pub mod problems;

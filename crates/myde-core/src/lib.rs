@@ -20,6 +20,7 @@ pub mod history;
 pub mod journal;
 pub mod lang;
 pub mod lexer;
+pub mod libc;
 pub mod lines;
 pub mod local_history;
 pub mod locations;

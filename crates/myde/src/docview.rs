@@ -82,8 +82,10 @@ pub struct DocView {
     pub conflict: bool,
     /// Journals of this session whose writing failed; removed once a new journal works.
     pub orphans: Vec<PathBuf>,
-    /// Diagnostics from the language server, sorted by `from`.
+    /// Diagnostics from the language server (or gcc without one), sorted by `from`.
     pub diags: Vec<Diag>,
+    /// Document version gcc checked last (or is checking) when no server serves this file.
+    pub syntax_version: Option<u64>,
     /// Active live-template field session.
     pub template: Option<Session>,
     /// In-place rename (Shift+F6); `template` links its places in this file while it runs.
@@ -141,6 +143,7 @@ impl DocView {
             conflict: false,
             orphans: Vec::new(),
             diags: Vec::new(),
+            syntax_version: None,
             template: None,
             rename: None,
             sem: Vec::new(),
