@@ -21,9 +21,14 @@ Diese Pakete vorher installieren lassen:
 | poppler-utils | Text aus PDFs in den Notizen (`pdftotext`) | nur PDFs, für die `scripts/release.sh` den Text vorbereitet hat |
 | xdg-utils | F4 öffnet PDFs und Bilder im Betrachter (`xdg-open`) | Originale nicht zu öffnen |
 
+Sind clangd oder clang-format nur mit Versionsnummer installiert (`clangd-19`,
+`/usr/lib/llvm-19/bin/clangd`), nimmt myDE die neueste davon.
+
 ## Probelauf (z. B. im Praktikum am Klausurrechner)
 
-1. Archiv entpacken (`myde.zip` oder `myde.tar.gz`).
+1. Archiv im Terminal entpacken: `tar -xzf myde.tar.gz` oder `unzip myde.zip`. Grafische Entpacker
+   und Browser verlieren mitunter das Ausführungsrecht („Keine Berechtigung“) – dann im Ordner
+   `myde`: `chmod +x myde myde-kitty install.sh`.
 2. Im Ordner `myde`: `./myde --check | tee check.txt`
 3. Jede Zeile zeigt ✓ (geht), ⚠ (geht eingeschränkt) oder ✗ (geht nicht) und was fehlt.
    `check.txt` mitnehmen oder fotografieren – besonders die Zeilen „Terminal“ und „Fenster (GUI)“

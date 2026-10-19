@@ -178,6 +178,37 @@ pub fn project_root(start: &Path) -> PathBuf {
     dir.ancestors().find(|a| MARKERS.iter().any(|m| a.join(m).exists())).map_or(dir.clone(), Path::to_path_buf)
 }
 
+/// The program to start for `name`: `name` itself when `$PATH` has it, else the newest versioned
+/// build Debian installs without the plain name (`clangd-19`, `/usr/lib/llvm-19/bin/clangd`).
+/// Unchanged when there is none, so starting it still fails with NotFound.
+pub fn program(name: &str) -> PathBuf {
+    let dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    versioned(name, &dirs, Path::new("/usr/lib")).unwrap_or_else(|| PathBuf::from(name))
+}
+
+fn versioned(name: &str, dirs: &[PathBuf], lib: &Path) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let is_exe = |p: &Path| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
+    if name.is_empty() || name.contains('/') || dirs.iter().any(|d| is_exe(&d.join(name))) {
+        return None;
+    }
+    // (version, path) of the directory entries whose name is `<prefix><number>`.
+    let numbered = |dir: &Path, prefix: &str| -> Vec<(u32, PathBuf)> {
+        let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+        entries
+            .flatten()
+            .filter_map(|e| {
+                let v = e.file_name().to_str()?.strip_prefix(prefix)?.parse().ok()?;
+                Some((v, e.path()))
+            })
+            .collect()
+    };
+    let prefix = format!("{name}-");
+    let on_path = dirs.iter().flat_map(|d| numbered(d, &prefix));
+    let llvm = numbered(lib, "llvm-").into_iter().map(|(v, d)| (v, d.join("bin").join(name)));
+    on_path.chain(llvm).filter(|(_, p)| is_exe(p)).max_by_key(|(v, _)| *v).map(|(_, p)| p)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -211,6 +242,29 @@ mod tests {
         let d = std::env::temp_dir().join(format!("myde-paths-{name}-{}-{nanos}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn versioned_program_when_the_plain_name_is_missing() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmp("versioned");
+        let (bin, lib) = (d.join("bin"), d.join("lib"));
+        let exe = |p: &Path| {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "").unwrap();
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        exe(&bin.join("clangd-9"));
+        exe(&bin.join("clang-format-14"));
+        exe(&lib.join("llvm-19/bin/clangd"));
+        std::fs::create_dir_all(lib.join("llvm-20/bin")).unwrap(); // clangd not installed there
+        let dirs = [bin.clone()];
+        assert_eq!(versioned("clangd", &dirs, &lib), Some(lib.join("llvm-19/bin/clangd")));
+        assert_eq!(versioned("clang-format", &dirs, &lib), Some(bin.join("clang-format-14")));
+        assert_eq!(versioned("clang", &dirs, &lib), None, "clang-format-14 is no clang");
+        exe(&bin.join("clangd"));
+        assert_eq!(versioned("clangd", &dirs, &lib), None, "the plain name wins");
+        assert_eq!(program("myde-gibt-es-nicht"), Path::new("myde-gibt-es-nicht"));
     }
 
     #[test]

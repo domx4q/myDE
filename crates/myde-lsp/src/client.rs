@@ -58,7 +58,7 @@ impl LspClient {
     pub fn spawn(cmd: &[String], cwd: &Path, sink: impl Fn(LspEvent) + Send + 'static) -> io::Result<Self> {
         let (prog, args) =
             cmd.split_first().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "leerer Befehl"))?;
-        let mut child = Command::new(prog)
+        let mut child = Command::new(myde_core::paths::program(prog))
             .args(args)
             .current_dir(cwd)
             .stdin(Stdio::piped())
