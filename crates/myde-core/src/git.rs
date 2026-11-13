@@ -58,14 +58,17 @@ pub fn parse_status(out: &[u8]) -> Status {
         let state = match (x, y) {
             (b'?', b'?') => FileState::Untracked,
             (b'U', _) | (_, b'U') | (b'A', b'A') | (b'D', b'D') => FileState::Conflict,
-            (b'R', _) => FileState::Renamed,
+            (b'R', _) | (_, b'R') => FileState::Renamed,
             (b'A', _) => FileState::Added,
             (b'D', _) | (_, b'D') => FileState::Deleted,
             (b'!', b'!') => continue,
             _ => FileState::Modified,
         };
-        let orig = matches!(x, b'R' | b'C').then(|| parts.next().map(|o| o.into_owned())).flatten();
-        st.entries.push(Entry { path: p[3..].to_string(), orig, state });
+        // Renames and copies in the index (X) or the work tree (Y) bring the old path as a field.
+        let renamed = matches!(x, b'R' | b'C') || matches!(y, b'R' | b'C');
+        let orig = renamed.then(|| parts.next().map(|o| o.into_owned())).flatten();
+        let Some(path) = p.get(3..) else { continue };
+        st.entries.push(Entry { path: path.to_string(), orig, state });
     }
     st
 }
@@ -292,6 +295,15 @@ mod tests {
         assert_eq!(parse_status(b"## HEAD (no branch)\0").branch, "HEAD");
         assert_eq!(parse_status(b"## main\0").branch, "main");
         assert!(parse_status(b"").entries.is_empty());
+    }
+
+    #[test]
+    fn worktree_renames_bring_their_old_path() {
+        // ` R`: renamed in the work tree (an intent-to-add file); the old path is no entry.
+        let st = parse_status(" R a/\u{e4}b.c\0a/\u{e4}.c\0 M x.c\0".as_bytes());
+        let got: Vec<(&str, Option<&str>)> = st.entries.iter().map(|e| (e.path.as_str(), e.orig.as_deref())).collect();
+        assert_eq!(got, vec![("a/\u{e4}b.c", Some("a/\u{e4}.c")), ("x.c", None)]);
+        assert_eq!(st.entries[0].state, FileState::Renamed);
     }
 
     const BLAME: &str = "\
