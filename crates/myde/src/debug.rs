@@ -217,6 +217,10 @@ pub fn gdb_argv(tty: &Path) -> Vec<String> {
         // Offline: never ask a server for debug info.
         "-iex",
         "set debuginfod enabled off",
+        // DAP speaks UTF-8 JSON; under LANG=C gdb's host charset would be ASCII and `launch`
+        // fail on arguments like `Wörter`. The program's locale and environment stay as they are.
+        "-iex",
+        "set host-charset UTF-8",
         "-i",
         "dap",
     ]
@@ -1141,6 +1145,32 @@ mod tests {
         assert_eq!(tbreak_command(Path::new("/p/ü b.c"), 7).as_deref(), Some("tbreak /p/ü b.c:7"));
         assert_eq!(tbreak_command(Path::new("/p/a\nshell touch x\n.c"), 7), None);
         assert_eq!(tbreak_command(Path::new("/p/a\rb.c"), 7), None);
+    }
+
+    #[test]
+    fn non_ascii_arguments_reach_gdb_under_the_c_locale() {
+        // DAP's `launch` sets them through Python (`Inferior.arguments`, gdb ≥ 15), which encodes
+        // with gdb's host charset: ASCII under LANG=C unless the start options set UTF-8.
+        if gdb_check().is_ok_and(|v| v < 15) || gdb_check().is_err() {
+            return;
+        }
+        let argv = gdb_argv(Path::new("/dev/null"));
+        let out = std::process::Command::new("gdb")
+            .args(&argv[1..argv.len() - 2])
+            .args([
+                "-batch",
+                "-ex",
+                "python gdb.selected_inferior().arguments = 'zwei W\u{f6}rter'",
+                "-ex",
+                "show args",
+            ])
+            .env("LC_ALL", "C")
+            .env("LANG", "C")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+        assert!(text.contains("\"zwei Wörter\""), "{text}");
     }
 
     #[test]
