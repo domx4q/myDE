@@ -41,7 +41,7 @@ impl App {
         None
     }
 
-    pub(crate) fn vim_highlights(&mut self, _i: usize) -> Vec<(usize, usize)> {
-        Vec::new()
+    pub(crate) fn vim_highlights(&mut self, _i: usize) -> std::rc::Rc<Vec<(usize, usize)>> {
+        std::rc::Rc::default()
     }
 }
