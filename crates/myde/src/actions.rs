@@ -479,12 +479,17 @@ fn copy(app: &mut App) -> bool {
 }
 
 fn cut(app: &mut App) -> bool {
-    let st = app.settings.clone();
-    let Some(dv) = app.active_doc() else { return false };
-    let (e, text, whole) = lines::cut(&dv.doc, &st);
-    app.clipboard.set(text, whole);
-    let mut e = Some(e);
-    edit_op(app, |_, _| e.take())
+    // Computed in the closure: `edit_op` asks again when a template session ends first.
+    let mut clip = None;
+    let done = edit_op(app, |d, st| {
+        let (e, text, whole) = lines::cut(d, st);
+        clip = Some((text, whole));
+        Some(e)
+    });
+    if let Some((text, whole)) = clip {
+        app.clipboard.set(text, whole);
+    }
+    done
 }
 
 fn paste(app: &mut App) -> bool {
