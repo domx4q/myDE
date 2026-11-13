@@ -2519,6 +2519,10 @@ fn goto_file_with_path_query_and_line() {
     key(&mut a, KeyCode::Enter, M::NONE);
     assert_eq!(a.active_doc().unwrap().doc.path, d.join("main.c"));
     assert_eq!(sel(&a), (31, 31), "start of line 3");
+    ctrl_shift(&mut a, 'n');
+    typ(&mut a, "main.c:4294967297");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(sel(&a).0 > 31, "a huge line number means the end, not line 1: {:?}", sel(&a));
 }
 
 #[test]
