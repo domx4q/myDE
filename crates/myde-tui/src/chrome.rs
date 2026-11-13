@@ -24,8 +24,10 @@ pub fn render_tabs(
     let base = Style::default().bg(theme.tab_bg).fg(theme.tab_fg);
     buf.set_style(area, base);
     let label = |t: &TabInfo| format!(" {}{} ", if t.dirty { "*" } else { "" }, t.title);
+    // Widths in cells: a CJK char takes two.
+    let cells = |s: &str| unicode_width::UnicodeWidthStr::width(s);
     // Many tabs: start late enough that the active one is fully visible.
-    let width = |t: &TabInfo| label(t).chars().count() + 1;
+    let width = |t: &TabInfo| cells(&label(t)) + 1;
     let mut first = 0;
     while first < active
         && active < tabs.len()
@@ -37,7 +39,7 @@ pub fn render_tabs(
     let mut hits = Vec::new();
     for (i, t) in tabs.iter().enumerate().skip(first) {
         let label = label(t);
-        let w = (label.chars().count() as u16).min(area.right().saturating_sub(x));
+        let w = (cells(&label) as u16).min(area.right().saturating_sub(x));
         if w == 0 {
             break;
         }
@@ -136,6 +138,19 @@ mod tests {
         assert!(buffer_lines(&buf)[0].contains("*datei_9.c"));
         let hits = render_tabs(&mut buf, area, &tabs, 0, &Theme::darcula());
         assert_eq!(hits[0].2, 0);
+    }
+
+    #[test]
+    fn wide_tab_names_count_cells() {
+        let area = Rect::new(0, 0, 30, 1);
+        let mut buf = Buffer::empty(area);
+        let tabs = [
+            TabInfo { title: "日本.c".into(), dirty: false, color: None },
+            TabInfo { title: "b.c".into(), dirty: false, color: None },
+        ];
+        let hits = render_tabs(&mut buf, area, &tabs, 0, &Theme::darcula());
+        assert!(buffer_lines(&buf)[0].starts_with(" 日 本 .c │ b.c "), "{:?}", buffer_lines(&buf)[0]);
+        assert_eq!(hits, vec![(0, 8, 0), (9, 14, 1)]);
     }
 
     #[test]
