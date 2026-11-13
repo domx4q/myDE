@@ -56,11 +56,9 @@ fn disk_text(path: &Path) -> Option<String> {
     file_text(path, 2 * 1024 * 1024)
 }
 
-/// Line and column of char `pos` in `text`.
+/// Line and column of char `pos` in `text` (beyond the end: the end).
 fn line_col(text: &str, pos: usize) -> (usize, usize) {
-    let before: String = text.chars().take(pos).collect();
-    let line = before.matches('\n').count();
-    (line, before.rsplit('\n').next().map_or(0, |l| l.chars().count()))
+    text.chars().take(pos).fold((0, 0), |(line, col), c| if c == '\n' { (line + 1, 0) } else { (line, col + 1) })
 }
 
 /// Char position of `line`, `col` in `text`; beyond the end: the end.
@@ -250,15 +248,25 @@ impl App {
     pub(crate) fn save_places(&mut self) {
         let mut out = String::new();
         // Each file is read (or copied from its tab) once.
+        // Runs after every save: open files are asked through their rope, not copied.
         let mut texts: std::collections::HashMap<&Path, Option<String>> = Default::default();
         for p in &self.places.list {
-            let text = texts.entry(&p.path).or_insert_with(|| match self.docs.iter().find(|d| d.doc.path == p.path) {
-                Some(d) => Some(d.doc.rope().to_string()),
-                None => disk_text(&p.path),
-            });
             let path = p.path.to_string_lossy();
-            let Some(t) = text.as_deref().filter(|_| !path.contains('\n')) else { continue };
-            let (line, col) = line_col(t, p.pos);
+            if path.contains('\n') {
+                continue;
+            }
+            let at = match self.docs.iter().find(|d| d.doc.path == p.path) {
+                Some(d) => {
+                    let r = d.doc.rope();
+                    let pos = p.pos.min(r.len_chars());
+                    let line = r.char_to_line(pos);
+                    Some((line, pos - r.line_to_char(line)))
+                }
+                None => {
+                    texts.entry(&p.path).or_insert_with(|| disk_text(&p.path)).as_deref().map(|t| line_col(t, p.pos))
+                }
+            };
+            let Some((line, col)) = at else { continue };
             out.push_str(&format!("{}\t{line}\t{col}\t{path}\n", if p.edit { 'e' } else { 'j' }));
         }
         if out != self.places.written && crate::goto::save_private_atomic(&self.places.file, &out).is_ok() {
