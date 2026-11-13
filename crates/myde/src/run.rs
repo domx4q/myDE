@@ -648,9 +648,16 @@ impl App {
         self.run.console.print(&format!("\x1b[90m$ {shown}\x1b[0m\n"));
         self.run.program_from = self.run.console.cursor_row();
         let input = (!config.input.is_empty()).then(|| cwd.join(&config.input));
-        if input.as_ref().is_some_and(|p| !p.is_file()) {
+        // `spawn` reports a missing folder as `NotFound`, like a missing program.
+        let missing = if !cwd.is_dir() {
+            Some(format!("Arbeitsordner {} gibt es nicht", cwd.strip_prefix(&self.root).unwrap_or(&cwd).display()))
+        } else if input.as_ref().is_some_and(|p| !p.is_file()) {
+            Some(format!("Eingabedatei {} gibt es nicht", config.input))
+        } else {
+            None
+        };
+        if let Some(msg) = missing {
             self.run.phase = Phase::Idle;
-            let msg = format!("Eingabedatei {} gibt es nicht", config.input);
             self.run.console.print(&format!("\x1b[31m{}\x1b[0m\n", printable(&msg)));
             return self.set_error(msg);
         }
