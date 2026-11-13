@@ -376,6 +376,20 @@ fn tree_and_tabs_take_git_colors() {
     let (x, y) = find("a.c", 0, 0);
     assert_eq!(y, 0, "the tab: {l:#?}");
     assert_eq!(b[(x, y)].fg, t.vcs_modified, "{l:#?}");
+    // Rows scrolled into view far down the list have their colors too.
+    for i in 0..30 {
+        fs::write(r.join(format!("z{i:02}.c")), "").unwrap();
+    }
+    a.tree.tree.refresh();
+    typing(&mut a, "y");
+    a.save_all();
+    wait(&mut a, "status of the new files", |a| a.git.files.contains_key(&r.join("z29.c")));
+    a.tree.selected = a.tree.tree.rows.len() - 1;
+    let b = draw(&mut a, 80, 12);
+    let l = lines(&b);
+    let y = l.iter().position(|row| row.contains("z29.c")).unwrap_or_else(|| panic!("{l:#?}"));
+    let x = l[y].chars().position(|c| c == 'z').unwrap() as u16;
+    assert_eq!(b[(x, y as u16)].fg, t.vcs_untracked, "{l:#?}");
 }
 
 #[test]
