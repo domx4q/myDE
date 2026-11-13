@@ -30,13 +30,9 @@ pub fn candidates(text: &str, at: usize, prefix: &str, others: &[&str]) -> Vec<S
     let before = ws.iter().rev().filter(|w| w.0 < at).map(|w| w.1);
     let after = ws.iter().filter(|w| w.0 > at).map(|w| w.1);
     let rest = others.iter().flat_map(|t| words(t).into_iter().map(|w| w.1));
-    let mut out: Vec<String> = Vec::new();
-    for w in before.chain(after).chain(rest).filter(|w| fits(w)) {
-        if !out.iter().any(|o| o == w) {
-            out.push(w.to_string());
-        }
-    }
-    out
+    // A set for "each once": comparing with every earlier hit is quadratic in big files.
+    let mut seen = std::collections::HashSet::new();
+    before.chain(after).chain(rest).filter(|w| fits(w) && seen.insert(*w)).map(str::to_string).collect()
 }
 
 #[cfg(test)]
