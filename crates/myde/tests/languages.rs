@@ -170,6 +170,9 @@ fn own_templates_per_language() {
 #[cfg(feature = "run")]
 #[test]
 fn make_runs_from_the_makefile_tab_too() {
+    if !has("make") {
+        return eprintln!("make fehlt – übersprungen");
+    }
     let d = tmp("make-tab");
     let mut a = app(&d, "Makefile", "all:\n\t@echo gebaut-mit-make\n");
     key(&mut a, KeyCode::F(9), M::CONTROL);
@@ -186,6 +189,9 @@ fn make_runs_from_the_makefile_tab_too() {
 #[cfg(feature = "run")]
 #[test]
 fn a_program_that_cannot_start_is_not_an_apt_package() {
+    if !has("make") {
+        return eprintln!("make fehlt – übersprungen");
+    }
     let Ok(mut elf) = fs::read("/bin/true") else { return };
     let old = b"/lib64/ld-linux-x86-64.so.2";
     let Some(at) = elf.windows(old.len()).position(|w| w == old) else { return };

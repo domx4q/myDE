@@ -8,6 +8,7 @@ use myde_core::symbols::{SymKind, first_ident};
 use myde_core::text::word_at;
 use myde_core::textpos::{CompletionItem, Enc, from_lsp_in};
 use std::io::Write;
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -125,6 +126,8 @@ impl App {
                 .current_dir(&dir)
                 .env("LC_MESSAGES", "C")
                 .env_remove("LC_ALL")
+                // Own process group: cc1 and the like die with gcc and release the pipe.
+                .process_group(0)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::null())
                 .stderr(Stdio::piped())
@@ -141,6 +144,8 @@ impl App {
             });
             // `#include "/dev/tty"` and the like must not stop all later checks.
             crate::clipboard::wait_with_timeout(&mut child, GCC_LIMIT);
+            // SAFETY: plain kill(2) on the group this call created; its leader is reaped already.
+            unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
             if let Ok(out) = reader.join() {
                 let _ = tx.send(out);
             }

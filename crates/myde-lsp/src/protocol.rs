@@ -60,8 +60,9 @@ fn parse_pos(v: &Value) -> Option<LspPos> {
     Some((lsp_u32(v.get("line")?)?, lsp_u32(v.get("character")?)?))
 }
 
+/// A range; a backward one (end before start) gives none: callers slice the text with it.
 pub fn parse_range(v: &Value) -> Option<LspRange> {
-    Some((parse_pos(v.get("start")?)?, parse_pos(v.get("end")?)?))
+    Some((parse_pos(v.get("start")?)?, parse_pos(v.get("end")?)?)).filter(|(a, b)| a <= b)
 }
 
 pub fn initialize_params(root: &Path) -> Value {
@@ -603,12 +604,20 @@ mod tests {
     #[test]
     fn positions_beyond_32_bits_saturate() {
         let big = (1u64 << 32) + 1;
-        let r = json!({"start": {"line": big, "character": 0}, "end": {"line": 0, "character": big}});
-        assert_eq!(parse_range(&r), Some(((u32::MAX, 0), (0, u32::MAX))), "not line 1 and column 1");
+        let r = json!({"start": {"line": 0, "character": big}, "end": {"line": big, "character": 0}});
+        assert_eq!(parse_range(&r), Some(((0, u32::MAX), (u32::MAX, 0))), "not column 1 and line 1");
         assert_eq!(
             parse_range(&json!({"start": {"line": -1, "character": 0}, "end": {"line": 0, "character": 0}})),
             None
         );
+    }
+
+    #[test]
+    fn backward_ranges_are_refused() {
+        let r = |a: (u32, u32), b: (u32, u32)| json!({"start": {"line": a.0, "character": a.1}, "end": {"line": b.0, "character": b.1}});
+        assert_eq!(parse_range(&r((0, 5), (0, 2))), None, "callers slice the text with it");
+        assert_eq!(parse_range(&r((1, 0), (0, 9))), None);
+        assert_eq!(parse_range(&r((0, 2), (0, 2))), Some(((0, 2), (0, 2))));
     }
 
     #[test]
