@@ -274,6 +274,8 @@ impl Proc {
 
     fn terminal(spec: &Spec, rows: u16, cols: u16, wake: Option<Waker>, keeper: bool) -> io::Result<Proc> {
         let (master, slave, _) = open_pty(rows, cols)?;
+        // Before the spawn: a failure after it would drop the `Child` unkilled and unreaped.
+        let (out, inp) = (master.try_clone()?, master.try_clone()?);
         let child = {
             let mut cmd = command(spec)?;
             let stdin = match spec.stdin {
@@ -295,9 +297,9 @@ impl Proc {
             // `cmd` and its copies of the slave side drop here: reading the master ends with
             // EIO once the program and its children closed the terminal.
         };
-        let rx = reader(master.try_clone()?, wake);
+        let rx = reader(out, wake);
         let backlog = Arc::default();
-        let input = Some(writer(master.try_clone()?, Arc::clone(&backlog)));
+        let input = Some(writer(inp, Arc::clone(&backlog)));
         Ok(Proc {
             child: Some(child),
             _slave: None,
