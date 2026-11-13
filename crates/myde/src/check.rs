@@ -242,10 +242,14 @@ fn clang_format(cfg: &Config, dir: &Path) -> Item {
     let style = format::style_arg(&file, &cfg.format.style, &cfg.settings());
     match format::run(&cfg.format.command, &style, &file, "int  x;\n", None) {
         Ok(repls) => {
-            let mut text = "int  x;\n".to_string();
-            for r in repls.iter().rev() {
-                text.replace_range(r.offset..r.offset + r.len, &r.text);
-            }
+            // Applied as the editor does: an answer that does not fit the text is no panic.
+            let rope = myde_core::Rope::from_str("int  x;\n");
+            let Some(changes) = format::replacement_changes(&rope, repls) else {
+                return Item::warn("clang-format", "Antwort passt nicht zum Text", effect);
+            };
+            let mut out = rope.clone();
+            myde_core::Transaction::new(&rope, changes).apply(&mut out);
+            let text = out.to_string();
             if text == "int x;\n" {
                 let exe = cfg.format.command.first().map_or("clang-format", String::as_str);
                 version("clang-format", exe, effect, dir)
@@ -831,6 +835,16 @@ mod tests {
         let items = server_items(&cfg, &d);
         let py = items.iter().find(|i| i.name == "myde-no-such-server").expect("own command");
         assert_eq!(py.level, Level::Warn);
+    }
+
+    #[cfg(feature = "format")]
+    #[test]
+    fn formatter_answer_outside_the_text_is_a_warning() {
+        let d = tmp("format-bad");
+        let xml = "<replacements><replacement offset='99' length='3'>x</replacement></replacements>";
+        let cfg: Config =
+            toml::from_str(&format!("[format]\ncommand = [\"sh\", \"-c\", \"echo \\\"{xml}\\\"\"]\n")).unwrap();
+        assert_eq!(clang_format(&cfg, &d).level, Level::Warn);
     }
 
     #[test]

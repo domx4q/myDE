@@ -283,3 +283,25 @@ fn a_missing_clangd_is_replaced_too() {
     type_text(&mut a, "x");
     wait(&mut a, "diagnostics", |a| diags(a).iter().any(|d| d.1 == 1));
 }
+
+/// A compiler whose helper hangs (cc1 on `#include "/dev/tty"`) is killed with all its helpers:
+/// the next check does not wait for them.
+#[test]
+fn a_hanging_compiler_helper_does_not_stop_later_checks() {
+    let (d, _) = project("hang");
+    // `sh` stays the parent of `sleep`, which holds the error pipe open like cc1 would.
+    fs::write(
+        d.join("config/config.toml"),
+        "[lsp]\ncommand = []\n[build]\ncc = \"sh\"\ncflags = [\"-c\", \"sleep 40; true\"]\n",
+    )
+    .unwrap();
+    let mut a = App::new(Options {
+        files: vec![d.join("main.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    wait(&mut a, "check started", |a| !a.syntax_job_idle());
+    // Killed after 10 s; the old code waited for `sleep` (40 s).
+    wait(&mut a, "check given up", |a| a.syntax_job_idle());
+}

@@ -72,8 +72,9 @@ fi
 case ":$PATH:" in
 *":$bin:"*) ;;
 *)
-    case ${SHELL##*/} in
-    fish) echo "Hinweis: $bin ist nicht im PATH. Einmal ausführen: fish_add_path ~/.local/bin" ;;
+    # dash does not set SHELL itself; unset under `set -u` it would end the script with an error.
+    case ${SHELL:-} in
+    */fish | fish) echo "Hinweis: $bin ist nicht im PATH. Einmal ausführen: fish_add_path ~/.local/bin" ;;
     *) echo "Hinweis: $bin ist nicht im PATH. In ~/.profile ergänzen: export PATH=\"\$HOME/.local/bin:\$PATH\"" ;;
     esac
     ;;

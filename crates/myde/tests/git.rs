@@ -14,6 +14,15 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+/// git is a separate package: without it these tests are skipped.
+fn has_git() -> bool {
+    let ok = Command::new("git").arg("--version").output().is_ok_and(|o| o.status.success());
+    if !ok {
+        eprintln!("git fehlt – Test übersprungen");
+    }
+    ok
+}
+
 fn tmp(name: &str) -> PathBuf {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
     let d = std::env::temp_dir().join(format!("myde-git-{name}-{}-{nanos}", std::process::id()));
@@ -103,6 +112,9 @@ const SRC: &str = "int a;\nint b;\nint c;\nint d;\n";
 
 #[test]
 fn change_signs_follow_edits_and_rollback_restores_head() {
+    if !has_git() {
+        return;
+    }
     let d = tmp("signs");
     let r = repo(&d, &[("a.c", SRC)]);
     let mut a = app(&r.join("a.c"), &d);
@@ -155,6 +167,9 @@ fn caret_line(a: &App) -> usize {
 
 #[test]
 fn removed_lines_are_marked_and_rolled_back() {
+    if !has_git() {
+        return;
+    }
     let d = tmp("removed");
     let r = repo(&d, &[("a.c", SRC)]);
     let mut a = app(&r.join("a.c"), &d);
@@ -179,6 +194,9 @@ fn commit_files(a: &App) -> Vec<(String, bool)> {
 
 #[test]
 fn commit_takes_only_the_ticked_files() {
+    if !has_git() {
+        return;
+    }
     let d = tmp("commit");
     let r = repo(&d, &[("a.c", SRC), ("b.c", SRC)]);
     fs::write(r.join("b.c"), "int changed;\n").unwrap();
@@ -222,6 +240,9 @@ fn commit_takes_only_the_ticked_files() {
 
 #[test]
 fn amend_starts_with_the_last_message_and_replaces_the_commit() {
+    if !has_git() {
+        return;
+    }
     let d = tmp("amend");
     let r = repo(&d, &[("a.c", SRC)]);
     let mut a = app(&r.join("a.c"), &d);
@@ -241,6 +262,9 @@ fn amend_starts_with_the_last_message_and_replaces_the_commit() {
 
 #[test]
 fn esc_keeps_the_message_for_the_next_time() {
+    if !has_git() {
+        return;
+    }
     let d = tmp("keep");
     let r = repo(&d, &[("a.c", SRC)]);
     let mut a = app(&r.join("a.c"), &d);
@@ -257,6 +281,9 @@ fn esc_keeps_the_message_for_the_next_time() {
 
 #[test]
 fn push_sets_the_upstream_and_reports() {
+    if !has_git() {
+        return;
+    }
     let d = tmp("push");
     let r = repo(&d, &[("a.c", SRC)]);
     let bare = d.join("remote.git");
@@ -280,6 +307,9 @@ fn push_sets_the_upstream_and_reports() {
 
 #[test]
 fn push_without_a_remote_says_why() {
+    if !has_git() {
+        return;
+    }
     let d = tmp("noremote");
     let r = repo(&d, &[("a.c", SRC)]);
     let mut a = app(&r.join("a.c"), &d);
@@ -291,6 +321,9 @@ fn push_without_a_remote_says_why() {
 
 #[test]
 fn annotate_shows_date_and_author_and_a_click_shows_the_commit() {
+    if !has_git() {
+        return;
+    }
     let d = tmp("annotate");
     let r = repo(&d, &[("a.c", SRC)]);
     let mut a = app(&r.join("a.c"), &d);
@@ -324,6 +357,9 @@ fn annotate_shows_date_and_author_and_a_click_shows_the_commit() {
 
 #[test]
 fn full_diff_of_the_file_and_from_the_commit_dialog() {
+    if !has_git() {
+        return;
+    }
     let d = tmp("diff");
     let r = repo(&d, &[("a.c", SRC)]);
     let mut a = app(&r.join("a.c"), &d);
@@ -344,6 +380,9 @@ fn full_diff_of_the_file_and_from_the_commit_dialog() {
 
 #[test]
 fn tree_and_tabs_take_git_colors() {
+    if !has_git() {
+        return;
+    }
     let d = tmp("colors");
     let r = repo(&d, &[("a.c", SRC)]);
     fs::create_dir_all(r.join("src")).unwrap();
@@ -380,6 +419,9 @@ fn tree_and_tabs_take_git_colors() {
 
 #[test]
 fn outside_a_repository_git_actions_say_so() {
+    if !has_git() {
+        return;
+    }
     let d = tmp("none");
     fs::write(d.join("repo/a.c"), SRC).unwrap();
     let mut a = app(&d.join("repo/a.c"), &d);
@@ -392,6 +434,9 @@ fn outside_a_repository_git_actions_say_so() {
 
 #[test]
 fn a_repository_whose_settings_start_programs_gets_no_git() {
+    if !has_git() {
+        return;
+    }
     let d = tmp("unsafe");
     let r = repo(&d, &[("a.c", SRC)]);
     let marker = d.join("ran");
@@ -415,6 +460,9 @@ fn a_repository_whose_settings_start_programs_gets_no_git() {
 
 #[test]
 fn a_repository_working_outside_the_project_gets_no_git() {
+    if !has_git() {
+        return;
+    }
     // The project's own .git names the folder above as its working tree: status would list
     // (and commit take) files beside the project.
     let d = tmp("worktree");
@@ -439,6 +487,9 @@ fn a_repository_working_outside_the_project_gets_no_git() {
 
 #[test]
 fn a_huge_head_version_is_not_read_into_memory() {
+    if !has_git() {
+        return;
+    }
     // 64 MB of zeros are 64 KB in the repository; the file itself is small again.
     let d = tmp("huge");
     let r = repo(&d, &[("a.c", SRC)]);
@@ -461,6 +512,9 @@ fn a_huge_head_version_is_not_read_into_memory() {
 
 #[test]
 fn opening_a_file_of_a_partial_clone_fetches_nothing() {
+    if !has_git() {
+        return;
+    }
     let d = tmp("partial");
     let src = repo(&d, &[("a.c", SRC)]);
     git(&src, &["config", "uploadpack.allowFilter", "true"]);
@@ -490,6 +544,9 @@ fn opening_a_file_of_a_partial_clone_fetches_nothing() {
 
 #[test]
 fn file_names_are_not_patterns() {
+    if !has_git() {
+        return;
+    }
     let d = tmp("literal");
     let r = repo(&d, &[("a.c", SRC), ("b.c", SRC)]);
     fs::write(r.join("a.c"), "int a2;\n").unwrap();
@@ -524,6 +581,9 @@ fn hook(r: &Path, name: &str, body: &str) {
 
 #[test]
 fn a_hook_that_leaves_a_process_behind_does_not_hold_the_commit() {
+    if !has_git() {
+        return;
+    }
     let d = tmp("bghook");
     let r = repo(&d, &[("a.c", SRC)]);
     hook(&r, "post-commit", "sleep 6 &");
@@ -537,6 +597,9 @@ fn a_hook_that_leaves_a_process_behind_does_not_hold_the_commit() {
 
 #[test]
 fn a_command_over_its_limit_leaves_no_index_lock() {
+    if !has_git() {
+        return;
+    }
     let d = tmp("lock");
     let r = repo(&d, &[("a.c", SRC)]);
     hook(&r, "pre-commit", "sleep 30");
@@ -549,6 +612,9 @@ fn a_command_over_its_limit_leaves_no_index_lock() {
 
 #[test]
 fn hooks_see_glob_pathspecs_as_globs() {
+    if !has_git() {
+        return;
+    }
     let d = tmp("hookglob");
     let r = repo(&d, &[("a.c", SRC)]);
     let seen = d.join("seen");
@@ -561,6 +627,9 @@ fn hooks_see_glob_pathspecs_as_globs() {
 
 #[test]
 fn settings_are_checked_again_after_a_checkout() {
+    if !has_git() {
+        return;
+    }
     let d = tmp("recheck");
     let r = repo(&d, &[("a.c", SRC)]);
     let mut a = app(&r.join("a.c"), &d);
@@ -583,6 +652,9 @@ fn settings_are_checked_again_after_a_checkout() {
 
 #[test]
 fn amend_without_files_keeps_staged_changes_out_and_keeps_the_body() {
+    if !has_git() {
+        return;
+    }
     let d = tmp("amendonly");
     let r = repo(&d, &[("a.c", SRC), ("b.c", SRC)]);
     git(&r, &["commit", "-q", "--amend", "-m", "Titel\n\nWichtiger Absatz."]);
@@ -605,6 +677,9 @@ fn amend_without_files_keeps_staged_changes_out_and_keeps_the_body() {
 
 #[test]
 fn ctrl_k_stops_when_a_file_cannot_be_saved() {
+    if !has_git() {
+        return;
+    }
     let d = tmp("nosave");
     let r = repo(&d, &[("a.c", SRC)]);
     let mut a = app(&r.join("a.c"), &d);
@@ -619,6 +694,9 @@ fn ctrl_k_stops_when_a_file_cannot_be_saved() {
 
 #[test]
 fn the_preview_does_not_follow_links_into_devices() {
+    if !has_git() {
+        return;
+    }
     let d = tmp("link");
     let r = repo(&d, &[("a.c", SRC)]);
     std::os::unix::fs::symlink("/dev/zero", r.join("zero")).unwrap();
@@ -632,6 +710,9 @@ fn the_preview_does_not_follow_links_into_devices() {
 
 #[test]
 fn a_failed_commit_keeps_the_message() {
+    if !has_git() {
+        return;
+    }
     let d = tmp("failmsg");
     let r = repo(&d, &[("a.c", SRC)]);
     hook(&r, "pre-commit", "exit 1");
@@ -649,6 +730,9 @@ fn a_failed_commit_keeps_the_message() {
 
 #[test]
 fn a_resolved_merge_is_committed_as_a_merge_commit() {
+    if !has_git() {
+        return;
+    }
     let d = tmp("merge");
     let r = repo(&d, &[("a.c", SRC), ("b.c", SRC)]);
     git(&r, &["checkout", "-q", "-b", "other"]);

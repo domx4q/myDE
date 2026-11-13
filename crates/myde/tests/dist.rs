@@ -57,6 +57,16 @@ fn launch(root: &Path) -> std::process::Output {
     )
 }
 
+/// `root/bin` with links to the few tools the launcher needs: nothing installed on this computer
+/// (a real kitty or myde in /usr/bin) is in reach.
+fn bare_path(root: &Path) -> PathBuf {
+    for tool in ["dirname", "readlink"] {
+        let real = ["/usr/bin", "/bin"].iter().map(|d| Path::new(d).join(tool)).find(|p| p.exists()).unwrap();
+        std::os::unix::fs::symlink(real, root.join("bin").join(tool)).unwrap();
+    }
+    root.join("bin")
+}
+
 #[test]
 fn launcher_without_a_graphical_session_runs_in_this_terminal() {
     let root = checkout("console");
@@ -89,7 +99,10 @@ fn launcher_finds_the_binary_built_in_the_checkout() {
 #[test]
 fn launcher_explains_a_missing_binary_instead_of_opening_an_empty_window() {
     let root = checkout("missing");
-    let out = launch(&root);
+    // An installed myde in /usr/bin would be found by `command -v`.
+    let out = output(
+        Command::new(root.join("dist/myde-kitty")).arg("test.c").env("DISPLAY", ":99").env("PATH", bare_path(&root)),
+    );
     assert!(!out.status.success());
     assert!(out.stdout.is_empty(), "kitty must not start");
     assert!(String::from_utf8_lossy(&out.stderr).contains("cargo build"));
@@ -100,13 +113,12 @@ fn launcher_falls_back_to_the_current_terminal_without_kitty() {
     let root = checkout("nokitty");
     // Only the tools the launcher needs: the real kitty in /usr/bin must stay out of reach.
     fs::remove_file(root.join("bin/kitty")).unwrap();
-    for tool in ["dirname", "readlink"] {
-        let real = ["/usr/bin", "/bin"].iter().map(|d| Path::new(d).join(tool)).find(|p| p.exists()).unwrap();
-        std::os::unix::fs::symlink(real, root.join("bin").join(tool)).unwrap();
-    }
     let exe = root.join("dist/myde");
     script(&exe, "#!/bin/sh\necho \"myde-direkt $*\"\n");
-    let out = output(Command::new(root.join("dist/myde-kitty")).arg("test.c").env("PATH", root.join("bin")));
+    // A graphical session, as in `launch`: without one the launcher never looks for kitty.
+    let out = output(
+        Command::new(root.join("dist/myde-kitty")).arg("test.c").env("DISPLAY", ":99").env("PATH", bare_path(&root)),
+    );
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(String::from_utf8_lossy(&out.stdout), "myde-direkt test.c\n");
     assert!(String::from_utf8_lossy(&out.stderr).contains("kitty nicht gefunden"));
@@ -186,10 +198,18 @@ fn release(name: &str, bin_size: usize) -> (PathBuf, std::process::Output) {
     (root.join("out"), out)
 }
 
+/// zip and unzip are separate Debian packages; release.sh needs zip, the checks unzip.
+fn has_zip() -> bool {
+    let ok = ["zip", "unzip"].iter().all(|t| Command::new(t).arg("-v").output().is_ok());
+    if !ok {
+        eprintln!("zip/unzip fehlt – Test übersprungen");
+    }
+    ok
+}
+
 #[test]
 fn release_packs_everything_with_execute_bits() {
-    if Command::new("zip").arg("-v").output().is_err() {
-        eprintln!("zip fehlt – Test übersprungen");
+    if !has_zip() {
         return;
     }
     let (out_dir, out) = release("pkg", 1000);
@@ -235,7 +255,7 @@ fn release_packs_everything_with_execute_bits() {
 
 #[test]
 fn release_ignores_a_group_writable_umask() {
-    if Command::new("zip").arg("-v").output().is_err() {
+    if !has_zip() {
         return;
     }
     let root = checkout("umask");
@@ -264,6 +284,9 @@ fn release_ignores_a_group_writable_umask() {
 
 #[test]
 fn release_refuses_more_than_ten_megabytes() {
+    if !has_zip() {
+        return;
+    }
     let (out_dir, out) = release("big", 10_000_001);
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("zu groß"));
@@ -272,8 +295,7 @@ fn release_refuses_more_than_ten_megabytes() {
 
 #[test]
 fn release_copies_notes() {
-    if Command::new("zip").arg("-v").output().is_err() {
-        eprintln!("zip fehlt – Test übersprungen");
+    if !has_zip() {
         return;
     }
     let root = checkout("notes");
@@ -297,6 +319,9 @@ fn release_copies_notes() {
 
 #[test]
 fn release_embed_notes_builds_itself() {
+    if !has_zip() {
+        return;
+    }
     let root = checkout("embed");
     let bin = root.join("fake-myde");
     script(&bin, "#!/bin/sh\n");
@@ -317,8 +342,7 @@ fn release_embed_notes_builds_itself() {
 
 #[test]
 fn release_prepares_pdf_text() {
-    if Command::new("zip").arg("-v").output().is_err() {
-        eprintln!("zip fehlt – Test übersprungen");
+    if !has_zip() {
         return;
     }
     let root = checkout("pdftext");
@@ -392,7 +416,7 @@ fn install_copies_notes_with_odd_names() {
 
 #[test]
 fn release_never_ships_stale_pdf_text() {
-    if Command::new("zip").arg("-v").output().is_err() {
+    if !has_zip() {
         return;
     }
     let root = checkout("stale-text");
@@ -411,4 +435,26 @@ fn release_never_ships_stale_pdf_text() {
     );
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(!root.join("out/myde/notes/.text/f.pdf.txt").exists(), "old text from the user's folder must not ship");
+}
+
+/// Crate metadata and license texts are UTF-8 whatever the locale (an old ISO-8859 one, or C
+/// without Python's coercion).
+#[test]
+fn third_party_list_does_not_depend_on_the_locale() {
+    if Command::new("python3").arg("--version").output().is_err() {
+        eprintln!("python3 fehlt – Test übersprungen");
+        return;
+    }
+    let root = checkout("licenses");
+    let txt = root.join("THIRD-PARTY.txt");
+    let out = output(
+        Command::new("python3")
+            .arg(format!("{REPO}/scripts/third-party.py"))
+            .arg(&txt)
+            .env("LC_ALL", "C")
+            .env("PYTHONCOERCECLOCALE", "0")
+            .env("PYTHONUTF8", "0"),
+    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(fs::read_to_string(&txt).unwrap().contains(" – "), "the dash after each crate is kept");
 }
