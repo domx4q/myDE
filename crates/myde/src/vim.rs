@@ -11,6 +11,7 @@ use myde_tui::field::{FieldKey, TextField};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 /// Text one command may insert (`1000p` of a large clipboard must not fill the memory).
 const MAX_TEXT: usize = 10 << 20;
@@ -37,7 +38,10 @@ pub struct CmdLine {
 }
 
 /// Search matches of one document version: path, version, pattern, matches.
-type HlCache = (PathBuf, u64, String, Vec<(usize, usize)>);
+type HlCache = (PathBuf, u64, String, Rc<Vec<(usize, usize)>>);
+
+/// Documents whose matches are kept: the code pane and the notes pane each draw one per frame.
+const HL_DOCS: usize = 4;
 
 #[derive(Clone)]
 struct LastChange {
@@ -58,7 +62,7 @@ pub struct VimState {
     search: Option<(String, bool)>,
     /// Search matches are shown until `:noh`.
     highlight: bool,
-    hl_cache: Option<HlCache>,
+    hl_cache: Vec<HlCache>,
     marks: HashMap<(PathBuf, char), usize>,
     last_change: Option<LastChange>,
     /// The change whose insert session is running (recorded for `.` on Esc).
@@ -1927,23 +1931,28 @@ impl App {
     }
 
     /// Search matches shown until `:noh` (cached per document version).
-    pub(crate) fn vim_highlights(&mut self, i: usize) -> Vec<(usize, usize)> {
+    /// Matches of the last search in document `i`, scanned once per version (drawn every frame).
+    pub(crate) fn vim_highlights(&mut self, i: usize) -> Rc<Vec<(usize, usize)>> {
         if !self.vim.on || !self.vim.highlight {
-            return Vec::new();
+            return Rc::default();
         }
-        let (Some(dv), Some((pat, _))) = (self.docs.get(i), &self.vim.search) else { return Vec::new() };
-        let key = (dv.doc.path.clone(), dv.doc.version(), pat.clone());
-        if let Some(c) = &self.vim.hl_cache
-            && (&c.0, c.1, &c.2) == (&key.0, key.1, &key.2)
-        {
+        let (Some(dv), Some((pat, _))) = (self.docs.get(i), &self.vim.search) else { return Rc::default() };
+        let (path, version) = (&dv.doc.path, dv.doc.version());
+        if let Some(c) = self.vim.hl_cache.iter().find(|c| (&c.0, c.1, &c.2) == (path, version, pat)) {
             return c.3.clone();
         }
         let q = Query { text: pat.clone(), case_sensitive: true, whole_words: false, regex: true };
-        let found = match q.compile() {
+        let found = Rc::new(match q.compile() {
             Ok(Some(re)) => find_all(dv.doc.rope(), &re),
             _ => Vec::new(),
-        };
-        self.vim.hl_cache = Some((key.0, key.1, key.2, found.clone()));
+        });
+        let entry = (path.clone(), version, pat.clone(), found.clone());
+        let cache = &mut self.vim.hl_cache;
+        cache.retain(|c| c.0 != entry.0);
+        if cache.len() >= HL_DOCS {
+            cache.remove(0);
+        }
+        cache.push(entry);
         found
     }
 }
