@@ -165,6 +165,18 @@ pub fn mouse_button(
     Some(MouseEvent { kind, column: col, row, modifiers: modifiers(mods) })
 }
 
+/// The button a drag reports after `button` went `state`: only the left, right and middle button
+/// drag, and releasing one button does not end the drag of another.
+pub fn held_after(held: Option<MouseButton>, button: MouseButton, state: ElementState) -> Option<MouseButton> {
+    match state {
+        ElementState::Pressed if matches!(button, MouseButton::Left | MouseButton::Right | MouseButton::Middle) => {
+            Some(button)
+        }
+        ElementState::Released if held == Some(button) => None,
+        _ => held,
+    }
+}
+
 /// Pointer movement: a drag while a button is held, else a move.
 pub fn mouse_move(held: Option<MouseButton>, col: u16, row: u16, mods: ModifiersState) -> MouseEvent {
     let kind = match held {
@@ -198,6 +210,15 @@ pub fn wheel_lines(acc: &mut f64, delta: f64) -> i32 {
 mod tests {
     use super::*;
     use winit::keyboard::SmolStr;
+
+    #[test]
+    fn only_drag_buttons_are_held() {
+        let (p, r) = (ElementState::Pressed, ElementState::Released);
+        assert_eq!(held_after(None, MouseButton::Back, p), None, "the side button does not drag");
+        assert_eq!(held_after(None, MouseButton::Left, p), Some(MouseButton::Left));
+        assert_eq!(held_after(Some(MouseButton::Left), MouseButton::Right, r), Some(MouseButton::Left));
+        assert_eq!(held_after(Some(MouseButton::Left), MouseButton::Left, r), None);
+    }
 
     #[test]
     fn small_wheel_deltas_add_up() {

@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalPosition;
-use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::ModifiersState;
 use winit::window::{Window, WindowId};
@@ -222,7 +222,11 @@ impl ApplicationHandler<()> for Gui {
                 self.app.force_quit();
                 el.exit();
             }
-            WindowEvent::Focused(false) => self.send(Event::FocusLost),
+            WindowEvent::Focused(false) => {
+                // A button released in another window sends no release here.
+                self.held = None;
+                self.send(Event::FocusLost);
+            }
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
                 let text = event.text.as_deref();
@@ -240,7 +244,7 @@ impl ApplicationHandler<()> for Gui {
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                self.held = (state == ElementState::Pressed).then_some(button);
+                self.held = keys::held_after(self.held, button, state);
                 let (c, r) = self.pointer;
                 if let Some(m) = keys::mouse_button(button, state, c, r, self.mods) {
                     self.send(Event::Mouse(m));
