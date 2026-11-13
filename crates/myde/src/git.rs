@@ -17,6 +17,7 @@ use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -299,13 +300,30 @@ pub struct Annotations {
     commits: Vec<Option<String>>,
     /// For a document version: the annotated line shown on each line.
     map: Option<(u64, Vec<Option<usize>>)>,
+    /// For a document version: the label of each line and the column's width. Drawn every
+    /// frame: shared instead of copied, measured once.
+    shown: Option<(u64, Arc<[String]>, u16)>,
 }
 
 impl Annotations {
     fn new(text: String, b: &Blame) -> Self {
         let labels = b.lines.iter().map(|l| l.map(|i| b.commits[i].label()).unwrap_or_default()).collect();
         let commits = b.lines.iter().map(|l| l.map(|i| b.commits[i].sha.clone())).collect();
-        Annotations { text, labels, commits, map: None }
+        Annotations { text, labels, commits, map: None, shown: None }
+    }
+
+    /// The label of each line of `doc` and the width of the annotation column.
+    fn shown(&mut self, doc: &Document) -> (Arc<[String]>, u16) {
+        if self.shown.as_ref().is_none_or(|s| s.0 != doc.version()) {
+            self.mapped(doc);
+            let map = &self.map.as_ref().expect("set by mapped").1;
+            let labels: Arc<[String]> =
+                map.iter().map(|m| m.map(|k| self.labels[k].clone()).unwrap_or_default()).collect();
+            let width = myde_tui::editor::blame_width(&labels);
+            self.shown = Some((doc.version(), labels, width));
+        }
+        let (_, labels, width) = self.shown.as_ref().expect("set above");
+        (Arc::clone(labels), *width)
     }
 
     /// Lines move with edits: equal lines keep their annotation, new lines have none.
@@ -546,15 +564,12 @@ impl App {
     }
 
     /// Gutter signs and annotations of tab `i`.
-    pub(crate) fn git_deco(&mut self, i: usize) -> (Vec<(usize, Mark)>, Vec<String>) {
-        let Some(dv) = self.docs.get_mut(i) else { return Default::default() };
+    pub(crate) fn git_deco(&mut self, i: usize) -> (Vec<(usize, Mark)>, Arc<[String]>) {
+        let Some(dv) = self.docs.get_mut(i) else { return (Vec::new(), Arc::from([])) };
         let signs = diff::gutter_marks(dv.git.hunks(&dv.doc));
         let labels = match &mut dv.git.blame {
-            Some(a) => {
-                let map = a.mapped(&dv.doc).to_vec();
-                map.iter().map(|m| m.map(|k| a.labels[k].clone()).unwrap_or_default()).collect()
-            }
-            None => Vec::new(),
+            Some(a) => a.shown(&dv.doc).0,
+            None => Arc::from([]),
         };
         (signs, labels)
     }
@@ -702,8 +717,8 @@ impl App {
 
     /// Width of the active tab's annotation column (clicks left of the line numbers).
     pub(crate) fn annotation_width(&mut self) -> u16 {
-        let i = self.active;
-        myde_tui::editor::blame_width(&self.git_deco(i).1)
+        let Some(dv) = self.docs.get_mut(self.active) else { return 0 };
+        dv.git.blame.as_mut().map_or(0, |a| a.shown(&dv.doc).1)
     }
 
     // ---- commit ----
@@ -1079,6 +1094,30 @@ mod tests {
         assert!(old.unwrap_err().contains("nicht lesbar"));
         assert!(trusted(&out(true, b"local\0core.bare\nfalse\0", "")).is_ok());
         assert!(trusted(&out(true, b"local\0core.fsmonitor\n./x\0", "")).unwrap_err().contains("core.fsmonitor"));
+    }
+
+    #[test]
+    fn annotation_labels_are_built_once_per_document_version() {
+        let commit =
+            |sha: &str, author: &str| parse::Commit { sha: sha.into(), author: author.into(), ..Default::default() };
+        let b = Blame {
+            commits: vec![commit("a", "Ann"), commit("b", "Bernhard Langname")],
+            lines: vec![Some(0), Some(1)],
+        };
+        let mut doc = Document::new(PathBuf::from("/x.c"), "eins\nzwei\n");
+        let mut a = Annotations::new(doc.rope().to_string(), &b);
+        let (first, width) = a.shown(&doc);
+        assert_eq!(&first[..2], [b.commits[0].label(), b.commits[1].label()]);
+        assert_eq!(width, myde_tui::editor::blame_width(&first));
+        assert!(Arc::ptr_eq(&first, &a.shown(&doc).0), "the same version shares its labels");
+        // A new first line has no annotation; the others move down with their labels.
+        let edit = Edit::new(
+            Transaction::new(doc.rope(), vec![Change { from: 0, to: 0, text: "neu\n".into() }]),
+            Selections::caret(0),
+        );
+        doc.apply(edit).unwrap();
+        let (moved, _) = a.shown(&doc);
+        assert_eq!(&moved[..3], [String::new(), first[0].clone(), first[1].clone()]);
     }
 
     #[test]

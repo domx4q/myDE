@@ -498,3 +498,31 @@ fn debugger_names_a_missing_working_folder_instead_of_blaming_gdb() {
     assert_eq!(a.status(), Some("Arbeitsordner weg gibt es nicht"));
     assert!(!a.debug_active());
 }
+
+#[test]
+fn run_to_cursor_in_a_file_with_a_line_break_in_its_name_starts_no_gdb_command() {
+    // A downloaded project can name a file `a<LF>shell …<LF>.c`; the breakpoint command goes
+    // to gdb's command line, which runs every line of it.
+    if myde::debug::gdb_check().is_err() {
+        return;
+    }
+    let d = tmp("tbreak");
+    let mut a = app(&d, "main.c", PROG);
+    for _ in 0..2 {
+        key(&mut a, KeyCode::Down, M::NONE);
+    }
+    key(&mut a, KeyCode::F(8), M::CONTROL);
+    key(&mut a, KeyCode::F(9), M::SHIFT);
+    until(&mut a, "stop", |a| a.debug.phase == myde::debug::Phase::Stopped);
+    let marker = d.join("pwned");
+    let hostile = d.join("a\nshell touch pwned\n.c");
+    fs::write(&hostile, "int helfer(void) { return 1; }\n").unwrap();
+    a.open(&hostile);
+    a.run_to_cursor();
+    until(&mut a, "answer", |a| a.status().is_some_and(|s| s.contains("Steuerzeichen")) || marker.exists());
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    a.tick(std::time::Instant::now());
+    assert!(!marker.exists(), "gdb ran a command from the file name");
+    key(&mut a, KeyCode::F(2), M::CONTROL);
+    until(&mut a, "end", |a| !a.debug_active());
+}
