@@ -169,7 +169,8 @@ pub fn replace_one(doc: &Document, range: (usize, usize), re: &Regex, replacemen
 pub fn replace_all(doc: &Document, re: &Regex, replacement: &str, regex: bool) -> Option<Edit> {
     let rope = doc.rope();
     let text = rope.to_string();
-    let replacement = &template(replacement);
+    // Plain text goes in as typed: only a regex replacement is a template.
+    let replacement = &if regex { template(replacement) } else { replacement.to_string() };
     let changes: Vec<Change> = re
         .captures_iter(&text)
         .filter_map(|caps| {
@@ -269,6 +270,8 @@ mod tests {
         assert_eq!(run("foo fooo|", |d| replace_all(d, &re, "$1", true)), "oo ooo|");
         let re = q("$").compile().unwrap().unwrap();
         assert_eq!(run("a$b|", |d| replace_all(d, &re, "$1", false)), "a$1b|");
+        // Without regex the text goes in as typed, like `replace_one`.
+        assert_eq!(run("a$b|", |d| replace_all(d, &re, "$1y", false)), "a$1yb|");
     }
 
     #[test]
