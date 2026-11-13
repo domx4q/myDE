@@ -51,9 +51,13 @@ impl LocalHistory {
         }
         // Temp file + rename: a crash or full disk never leaves a cut-off snapshot behind.
         let tmp = dir.join(format!("{ts}.zst.tmp"));
-        write_private(&tmp, &compress_to_vec(content.as_bytes(), CompressionLevel::Fastest))?;
         let written = dir.join(format!("{ts}.zst"));
-        fs::rename(&tmp, &written)?;
+        let data = compress_to_vec(content.as_bytes(), CompressionLevel::Fastest);
+        if let Err(e) = write_private(&tmp, &data).and_then(|()| fs::rename(&tmp, &written)) {
+            // `list` and `prune` never see temp files: a failed one would stay forever.
+            let _ = fs::remove_file(&tmp);
+            return Err(e);
+        }
         self.prune(doc, &written)?;
         Ok(true)
     }
