@@ -117,6 +117,7 @@ fn operators_with_motions_objects_and_lines() {
     assert_eq!(run("a\n|b", "dd"), "|a");
     assert_eq!(run("x = f(|1, 2);", "di("), "x = f(|);");
     assert_eq!(run("x = f(|1, 2);", "da("), "x = f|;");
+    assert_eq!(run("int main() { f|oo();\n}", "di{"), "int main() |{\n}", "the line of the brace stays");
     assert_eq!(run("say \"he|llo\" now", "di\""), "say \"|\" now");
     assert_eq!(run("one tw|o three", "daw"), "one |three");
     assert_eq!(run("|abc", "x"), "|bc");
