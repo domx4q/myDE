@@ -303,11 +303,20 @@ pub fn scan_lang(lang: Lang, text: &str) -> Vec<Symbol> {
             out.push(sym(&toks[0], SymKind::Function));
             continue;
         }
-        let Some(k) = toks.iter().position(|t| lang.definitions.contains(&t.text.as_str()) && t.tok != Tok::Punct)
+        let Some(mut k) = toks.iter().position(|t| lang.definitions.contains(&t.text.as_str()) && t.tok != Tok::Punct)
         else {
             continue;
         };
         let mut j = k + 1;
+        // `pub const fn f`, `static mut X`, `enum class E`: the last definition word decides.
+        while let Some(t) = toks.get(j) {
+            if lang.definitions.contains(&t.text.as_str()) {
+                k = j;
+            } else if !["mut", "unsafe", "async"].contains(&t.text.as_str()) {
+                break;
+            }
+            j += 1;
+        }
         // Go method receiver: `func (r *T) Name(`.
         if toks.get(j).is_some_and(|t| t.text == "(") {
             let mut depth = 0usize;
@@ -488,6 +497,26 @@ int main(void) {
                 ("m".into(), SymKind::Macro, 7),
             ]
         );
+    }
+
+    #[cfg(feature = "lang-rust")]
+    #[test]
+    fn rust_definitions_after_qualifiers() {
+        let s = names_in("rust", "pub const fn new() {}\nstatic mut COUNT: u32 = 0;\nconst unsafe fn raw() {}");
+        assert_eq!(
+            s,
+            vec![
+                ("new".into(), SymKind::Function, 0),
+                ("COUNT".into(), SymKind::Global, 1),
+                ("raw".into(), SymKind::Function, 2),
+            ]
+        );
+    }
+
+    #[cfg(feature = "lang-cpp")]
+    #[test]
+    fn cpp_scoped_enums() {
+        assert_eq!(names_in("cpp", "enum class Color { Red };"), vec![("Color".into(), SymKind::Type, 0)]);
     }
 
     #[cfg(feature = "lang-python")]
