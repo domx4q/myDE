@@ -297,6 +297,18 @@ fn find_and_replace_keys() {
 }
 
 #[test]
+fn replace_all_in_a_read_only_file_reports_no_success() {
+    let (_, mut a) = file("rall-ro", "aa\0");
+    ctrl(&mut a, 'r');
+    typ(&mut a, "a");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    typ(&mut a, "b");
+    key(&mut a, KeyCode::Char('a'), M::ALT);
+    assert_eq!(text(&a), "aa\0");
+    assert!(a.status().unwrap_or("").contains("Schreibgeschützt"), "{:?}", a.status());
+}
+
+#[test]
 fn goto_line_dialog() {
     let (_, mut a) = file("goto", "a\nbb\nccc");
     ctrl(&mut a, 'g');

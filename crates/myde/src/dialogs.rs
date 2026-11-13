@@ -175,10 +175,19 @@ impl App {
         let Ok(Some(re)) = fs.opts.compile() else { return };
         let repl = fs.replace.as_ref().map(|r| r.text.clone()).unwrap_or_default();
         let regex = fs.opts.regex;
-        let n = fs.matches.len();
-        actions::edit_op(self, |d, _| search::replace_all(d, &re, &repl, regex));
+        // Counted from the edit: the match list is capped, and a read-only file changes nothing.
+        let before = self.active_doc().map(|d| d.doc.version());
+        let mut n = 0;
+        actions::edit_op(self, |d, _| {
+            let e = search::replace_all(d, &re, &repl, regex)?;
+            n = e.tx.changes().len();
+            Some(e)
+        });
+        let changed = self.active_doc().map(|d| d.doc.version()) != before;
         self.refresh_find(false);
-        self.set_status(format!("{n} Treffer ersetzt"));
+        if changed {
+            self.set_status(format!("{n} Treffer ersetzt"));
+        }
     }
 
     pub(crate) fn find_key(&mut self, k: &KeyEvent) -> bool {
