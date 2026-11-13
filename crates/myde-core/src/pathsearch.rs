@@ -30,17 +30,27 @@ pub fn is_binary(data: &[u8]) -> bool {
 
 pub fn search_text(path: &Path, text: &str, re: &Regex, limit: usize) -> Vec<Hit> {
     let mut out = Vec::new();
-    let (mut line, mut line_start, mut scanned) = (0usize, 0usize, 0usize);
+    // Line, its bounds and the column carry over between hits: rescanning a long line (minified
+    // code) for each of its hits would be quadratic.
+    let (mut line, mut line_start, mut line_end, mut scanned, mut col) = (0usize, 0usize, None, 0usize, 0usize);
     for m in re.find_iter(text).filter(|m| !m.is_empty()) {
         if out.len() >= limit {
             break;
         }
-        line += text[scanned..m.start()].matches('\n').count();
+        let gap = &text[scanned..m.start()];
+        match gap.rfind('\n') {
+            Some(i) => {
+                line += gap.matches('\n').count();
+                line_start = scanned + i + 1;
+                line_end = None;
+                col = text[line_start..m.start()].chars().count();
+            }
+            None => col += gap.chars().count(),
+        }
         scanned = m.start();
-        line_start = text[..m.start()].rfind('\n').map_or(0, |i| i + 1).max(line_start);
-        let line_end = text[m.start()..].find('\n').map_or(text.len(), |i| m.start() + i);
+        let line_end =
+            *line_end.get_or_insert_with(|| text[m.start()..].find('\n').map_or(text.len(), |i| m.start() + i));
         let full = text[line_start..line_end].trim_end_matches('\r');
-        let col = text[line_start..m.start()].chars().count();
         let len = text[m.start()..m.end().min(line_end)].chars().count();
         out.push(Hit {
             path: path.to_path_buf(),
