@@ -31,6 +31,32 @@ pub(crate) fn focus(theme: &Theme, focused: bool) -> Color {
     if focused { theme.accent } else { theme.dialog_border }
 }
 
+/// Draws `text` from (`x`, `y`) into at most `w` cells, each char in `style(char index)`; returns
+/// the cells used. Widths count cells (CJK = 2); a tab is one blank, marks without width are left out.
+pub(crate) fn put_chars(
+    buf: &mut Buffer,
+    (x, y): (u16, u16),
+    w: u16,
+    text: &str,
+    style: impl Fn(usize) -> Style,
+) -> u16 {
+    use unicode_width::UnicodeWidthChar;
+    let mut used = 0;
+    for (i, c) in text.chars().enumerate() {
+        let c = if c == '\t' { ' ' } else { c };
+        let cw = c.width().unwrap_or(0) as u16;
+        if cw == 0 {
+            continue;
+        }
+        if used + cw > w {
+            break;
+        }
+        buf.set_stringn(x + used, y, c.encode_utf8(&mut [0; 4]), cw as usize, style(i));
+        used += cw;
+    }
+    used
+}
+
 /// Draws `label` + field text; returns the cursor x position.
 pub(crate) fn field(
     buf: &mut Buffer,

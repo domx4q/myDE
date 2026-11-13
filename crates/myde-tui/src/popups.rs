@@ -1,6 +1,6 @@
 //! Popups next to the caret: completion list, parameter info, documentation.
 
-use crate::overlays::{centered, draw_box};
+use crate::overlays::{centered, draw_box, put_chars};
 use crate::shapes::{self, Shape};
 use crate::theme::Theme;
 use ratatui::buffer::Buffer;
@@ -91,7 +91,7 @@ pub fn render_signature(
     active: Option<(usize, usize)>,
     theme: &Theme,
 ) {
-    let width = (label.chars().count() as u16 + 2).min(bounds.width);
+    let width = (unicode_width::UnicodeWidthStr::width(label) as u16 + 2).min(bounds.width);
     if width < 3 {
         return;
     }
@@ -101,11 +101,10 @@ pub fn render_signature(
     let area = Rect::new(x0, y, width, 1);
     shapes::record(Shape::Popup { area, bg: theme.dialog_bg, border: theme.dialog_border });
     buf.set_stringn(x0, y, " ".repeat(width as usize), width as usize, base);
-    for (i, c) in label.chars().enumerate().take(width as usize - 2) {
+    put_chars(buf, (x0 + 1, y), width - 2, label, |i| {
         let hot = active.is_some_and(|(a, b)| i >= a && i < b);
-        let style = if hot { base.fg(theme.keyword).add_modifier(Modifier::BOLD) } else { base };
-        buf.set_stringn(x0 + 1 + i as u16, y, c.to_string(), 1, style);
-    }
+        if hot { base.fg(theme.keyword).add_modifier(Modifier::BOLD) } else { base }
+    });
 }
 
 pub fn render_doc(buf: &mut Buffer, area: Rect, title: &str, lines: &[String], scroll: usize, theme: &Theme) {
@@ -214,6 +213,10 @@ mod tests {
         let x = buffer_lines(&buf)[1].find("int b").unwrap() as u16;
         assert!(buf[(x, 1)].modifier.contains(Modifier::BOLD));
         assert!(!buf[(x - 3, 1)].modifier.contains(Modifier::BOLD));
+        // Wide chars take two cells and are drawn, the box is as wide as they are.
+        let mut buf = Buffer::empty(area);
+        render_signature(&mut buf, area, (4, 2), "f(名前 a)", Some((2, 6)), &Theme::darcula());
+        assert!(buffer_lines(&buf)[1].contains(" f(名 前  a) "), "{:?}", buffer_lines(&buf)[1]);
     }
 
     #[test]
