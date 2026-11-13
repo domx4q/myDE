@@ -38,6 +38,8 @@ enum Finish {
 pub fn complete_statement(doc: &Document, st: &Settings) -> Edit {
     let rope = doc.rope();
     let list = brackets::scan(rope, doc.lang);
+    // Once for all carets: per caret line from the top would be quadratic (column selection).
+    let states = crate::lexer::line_states(doc.lang, rope);
     // One change per line, even with several carets on it.
     let line_of = |s: &crate::Selection| rope.char_to_line(s.head);
     let mut lines: Vec<usize> = doc.sels().ranges().iter().map(line_of).collect();
@@ -46,7 +48,7 @@ pub fn complete_statement(doc: &Document, st: &Settings) -> Edit {
     let primary = line_of(&doc.sels().primary());
     let (mut changes, mut carets, mut delta) = (Vec::new(), Vec::new(), 0isize);
     for &line in &lines {
-        let (c, off) = finish_line(rope, doc.lang, st, &list, line);
+        let (c, off) = finish_line(rope, doc.lang, st, &list, states[line], line);
         carets.push(Selection::caret((c.from as isize + delta + off) as usize));
         delta += c.text.chars().count() as isize - (c.to - c.from) as isize;
         changes.push(c);
@@ -56,10 +58,17 @@ pub fn complete_statement(doc: &Document, st: &Settings) -> Edit {
 }
 
 /// The change that finishes `line` and the caret's offset in its new text.
-fn finish_line(rope: &Rope, lang: Lang, st: &Settings, list: &[(usize, char)], line: usize) -> (Change, isize) {
+/// `state` is the lexer state where the line starts.
+fn finish_line(
+    rope: &Rope,
+    lang: Lang,
+    st: &Settings,
+    list: &[(usize, char)],
+    state: LexState,
+    line: usize,
+) -> (Change, isize) {
     let (ls, le) = (line_start(rope, line), line_end(rope, line));
     let chars: Vec<char> = line_string(rope, line).chars().collect();
-    let state = state_at(rope, lang, line);
     let (spans, next) = lex_line(lang, &chars.iter().collect::<String>(), state);
     // A macro's continuation line, or a line whose string or comment goes on: no `;` or block.
     let carried = state == LexState::Preproc || matches!(next, LexState::Str(_) | LexState::LineComment);
@@ -91,7 +100,7 @@ fn finish_line(rope: &Rope, lang: Lang, st: &Settings, list: &[(usize, char)], l
         python(code.trim())
     } else if c_like(lang) {
         let brace = ls + code.chars().count().saturating_sub(1);
-        let depth = depth_at(rope, lang, line);
+        let depth = depth_at(list, ls);
         c_finish(lang, code.trim(), depth, || brackets::matching(list, brace).is_some())
     } else {
         Finish::Nothing
@@ -197,21 +206,9 @@ fn python(code: &str) -> Finish {
     if PY_WORDS.contains(&w1) { Finish::Colon } else { Finish::Nothing }
 }
 
-/// The lexer state where `line` starts (inside a block comment, a string …).
-fn state_at(rope: &Rope, lang: Lang, line: usize) -> LexState {
-    let mut state = LexState::Normal;
-    for l in 0..line {
-        state = lex_line(lang, &line_string(rope, l), state).1;
-    }
-    state
-}
-
-/// Open `{` before `line` (0: top level).
-fn depth_at(rope: &Rope, lang: Lang, line: usize) -> i32 {
-    if line == 0 {
-        return 0;
-    }
-    brackets::scan_lines(rope, lang, 0, line - 1, LexState::Normal)
+/// Open `{` before `pos` (0: top level); `list` is the bracket list of the text.
+fn depth_at(list: &[(usize, char)], pos: usize) -> i32 {
+    list[..list.partition_point(|b| b.0 < pos)]
         .iter()
         .map(|b| match b.1 {
             '{' => 1,
