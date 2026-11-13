@@ -31,6 +31,32 @@ pub(crate) fn focus(theme: &Theme, focused: bool) -> Color {
     if focused { theme.accent } else { theme.dialog_border }
 }
 
+/// Draws `text` from (`x`, `y`) into at most `w` cells, each char in `style(char index)`; returns
+/// the cells used. Widths count cells (CJK = 2); a tab is one blank, marks without width are left out.
+pub(crate) fn put_chars(
+    buf: &mut Buffer,
+    (x, y): (u16, u16),
+    w: u16,
+    text: &str,
+    style: impl Fn(usize) -> Style,
+) -> u16 {
+    use unicode_width::UnicodeWidthChar;
+    let mut used = 0;
+    for (i, c) in text.chars().enumerate() {
+        let c = if c == '\t' { ' ' } else { c };
+        let cw = c.width().unwrap_or(0) as u16;
+        if cw == 0 {
+            continue;
+        }
+        if used + cw > w {
+            break;
+        }
+        buf.set_stringn(x + used, y, c.encode_utf8(&mut [0; 4]), cw as usize, style(i));
+        used += cw;
+    }
+    used
+}
+
 /// Draws `label` + field text; returns the cursor x position.
 pub(crate) fn field(
     buf: &mut Buffer,
@@ -49,10 +75,12 @@ pub(crate) fn field(
     let room = w.saturating_sub(lw) as usize;
     let (shown, skip, at) = f.view(room);
     buf.set_stringn(x + lw, y, &shown, room, bold);
-    if f.selected && f.sel_from >= skip {
-        let before: String = f.text.chars().skip(skip).take(f.sel_from - skip).collect();
+    if f.selected {
+        // A selection that starts left of the scrolled text is shown from the field's start.
+        let from = f.sel_from.max(skip);
+        let before: String = f.text.chars().skip(skip).take(from - skip).collect();
         let sx = unicode_width::UnicodeWidthStr::width(before.as_str());
-        let sel: String = f.text.chars().skip(f.sel_from).take(f.cursor.saturating_sub(f.sel_from)).collect();
+        let sel: String = f.text.chars().skip(from).take(f.cursor.saturating_sub(from)).collect();
         if sx < room {
             buf.set_stringn(x + lw + sx as u16, y, &sel, room - sx, bold.add_modifier(Modifier::REVERSED));
         }
@@ -253,6 +281,16 @@ mod tests {
     use super::*;
     use crate::buffer_lines;
     use myde_core::diff::diff_lines;
+
+    #[test]
+    fn a_scrolled_selected_field_still_shows_its_selection() {
+        let area = Rect::new(0, 0, 24, 5);
+        let mut buf = Buffer::empty(area);
+        let f = TextField::selected(&"x".repeat(60));
+        render_prompt(&mut buf, area, "T", " Name: ", &f, &Theme::darcula());
+        let row: Vec<bool> = (0..24).map(|x| buf[(x, 2)].modifier.contains(Modifier::REVERSED)).collect();
+        assert!(row.iter().filter(|&&r| r).count() > 10, "typing replaces the text: it looks selected {row:?}");
+    }
 
     #[test]
     fn find_bar_content_and_cursor() {

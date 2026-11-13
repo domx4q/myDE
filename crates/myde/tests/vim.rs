@@ -521,6 +521,30 @@ fn review_smaller_findings() {
     assert_eq!(text_of("|abc\n\nabc\n", "<C-v>jjI//<Esc>"), "//abc\n//\n//abc\n");
     assert_eq!(run("|x", "Rabc<BS><BS><Esc>"), "|a", "backspace in Replace restores");
     assert_eq!(run("|xyz", "Rab<BS><BS><Esc>"), "|xyz");
+    // After a key that moved the caret the saved chars belong elsewhere: Backspace only moves.
+    assert_eq!(text_of("|abc", "Rx<CR><BS><Esc>"), "x\nbc");
+    assert_eq!(text_of("|abc", "Rxy<Left><BS><Esc>"), "xyc");
+    // More matches than the highlight list holds: `n` still finds the next one, not the first.
+    let (mut a, _) = vim_app("search-many", &format!("{}|x;\n{}", "x;\n".repeat(10_003), "x;\n".repeat(5)));
+    keys(&mut a, "/x<CR>");
+    let d = &a.docs[a.active].doc;
+    assert_eq!(d.rope().char_to_line(d.sels().primary().head), 10_004);
+    keys(&mut a, "NN");
+    let d = &a.docs[a.active].doc;
+    assert_eq!(d.rope().char_to_line(d.sels().primary().head), 10_002);
+    // A read-only file: `dd` keeps the clipboard, `:s` reports the refusal, not a success.
+    let (mut a, _) = vim_app("ro-regs", "|ab\ncd\n");
+    keys(&mut a, "yy");
+    a.docs[a.active].doc.read_only = Some("gesperrt".into());
+    keys(&mut a, "jddcc<Esc>");
+    assert_eq!(text(&a), "ab\ncd\n");
+    assert_eq!(a.clipboard.get().0, "ab\n", "nothing was deleted");
+    keys(&mut a, ":s/c/x/<CR>");
+    assert!(!a.status().unwrap_or("").contains("Ersetzung"), "{:?}", a.status());
+    let (mut a, _) = vim_app("put-crlf", "|x");
+    a.clipboard.set("a\r\nb\r\n".into(), false);
+    keys(&mut a, "p");
+    assert_eq!(text(&a), "x\na\nb", "a CRLF clipboard puts plain lines, as the IDE paste does");
     let (mut a, _) = vim_app("cut", "|abc");
     keys(&mut a, "vl<C-x>");
     assert_eq!(text(&a), "c", "Ctrl+X cuts a Visual selection");

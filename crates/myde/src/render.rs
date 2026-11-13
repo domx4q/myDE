@@ -282,18 +282,23 @@ impl App {
                     .active_doc()
                     .and_then(|d| d.doc.path.strip_prefix(&self.root).ok().map(Path::to_path_buf))
                     .and_then(|r| self.tree.tree.index_of(&r));
+                // Only rows that can be on screen this frame get their Git color (a path join and a
+                // lookup each): `render_tree` starts at the selection or the previous first row.
+                let sel = self.tree.selected.min(self.tree.tree.rows.len().saturating_sub(1));
+                let shown = sel.min(self.tree.first)..sel.max(self.tree.first) + usize::from(tree_area.height) + 1;
                 let rows: Vec<TreeRow> = self
                     .tree
                     .tree
                     .rows
                     .iter()
-                    .map(|e| TreeRow {
+                    .enumerate()
+                    .map(|(i, e)| TreeRow {
                         depth: e.depth,
                         name: &e.name,
                         dir: e.dir,
                         expanded: e.expanded,
                         dimmed: e.dimmed,
-                        color: self.git_color(&self.root.join(&e.rel), e.dir),
+                        color: shown.contains(&i).then(|| self.git_color(&self.root.join(&e.rel), e.dir)).flatten(),
                     })
                     .collect();
                 let v = TreeView {
@@ -756,7 +761,7 @@ impl App {
                             let indent = h.text.chars().take_while(|c| c.is_whitespace()).count();
                             PathRow {
                                 text: &h.text[h.text.char_indices().nth(indent).map_or(h.text.len(), |x| x.0)..],
-                                hl: (h.col.saturating_sub(indent), h.col.saturating_sub(indent) + h.len),
+                                hl: (h.col.saturating_sub(indent), (h.col + h.len).saturating_sub(indent)),
                                 place: p,
                             }
                         })

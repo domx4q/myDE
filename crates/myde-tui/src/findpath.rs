@@ -1,7 +1,7 @@
 //! Find/Replace in Path popup: fields with option flags, hit list, preview with context.
 
 use crate::field::TextField;
-use crate::overlays::{centered, draw_box, focus};
+use crate::overlays::{centered, draw_box, focus, put_chars};
 use crate::shapes::{self, Shape};
 use crate::theme::Theme;
 use myde_core::lexer::Span;
@@ -58,20 +58,9 @@ pub struct FindPathHits {
 
 const PREVIEW: u16 = 7;
 
-/// Writes `text` (at most `w` chars) with the char range `hl` in style `hs`.
-fn line_with_hl(
-    buf: &mut Buffer,
-    (x, y): (u16, u16),
-    w: u16,
-    text: &str,
-    hl: Option<(usize, usize)>,
-    s: Style,
-    hs: Style,
-) {
-    for (i, c) in text.chars().enumerate().take(w as usize) {
-        let st = if hl.is_some_and(|(a, b)| i >= a && i < b) { hs } else { s };
-        buf.set_stringn(x + i as u16, y, c.to_string(), 1, st);
-    }
+/// Writes `text` (at most `w` cells) with the char range `hl` in style `hs`.
+fn line_with_hl(buf: &mut Buffer, at: (u16, u16), w: u16, text: &str, hl: Option<(usize, usize)>, s: Style, hs: Style) {
+    put_chars(buf, at, w, text, |i| if hl.is_some_and(|(a, b)| i >= a && i < b) { hs } else { s });
 }
 
 pub fn render_find_path(buf: &mut Buffer, area: Rect, v: &FindPathView, theme: &Theme) -> FindPathHits {
@@ -195,7 +184,7 @@ pub fn render_find_path(buf: &mut Buffer, area: Rect, v: &FindPathView, theme: &
             buf.set_stringn(inner.x, ly, &num, 6, s.fg(theme.gutter_fg));
             let tx = inner.x + 6;
             let tw = inner.width.saturating_sub(7);
-            for (i, c) in l.text.chars().enumerate().take(tw as usize) {
+            put_chars(buf, (tx, ly), tw, l.text, |i| {
                 let tok = l.spans.iter().find(|sp| i >= sp.start && i < sp.end).map(|sp| theme.tok(sp.tok));
                 let mut st = s;
                 if let Some(color) = tok {
@@ -204,8 +193,8 @@ pub fn render_find_path(buf: &mut Buffer, area: Rect, v: &FindPathView, theme: &
                 if l.hl.is_some_and(|(a, b)| i >= a && i < b) {
                     st = st.bg(theme.search_match);
                 }
-                buf.set_stringn(tx + i as u16, ly, c.to_string(), 1, st);
-            }
+                st
+            });
         }
     }
     buf.set_stringn(inner.x, footer_y, v.footer, inner.width as usize, dim);
@@ -268,5 +257,39 @@ mod tests {
         for (w, h) in [(0, 0), (10, 4), (30, 8)] {
             render_find_path(&mut Buffer::empty(Rect::new(0, 0, w, h)), Rect::new(0, 0, w, h), &v, &Theme::darcula());
         }
+    }
+
+    #[test]
+    fn wide_chars_in_rows_and_preview_are_drawn() {
+        let area = Rect::new(0, 0, 80, 24);
+        let mut buf = Buffer::empty(area);
+        let q = TextField::new("名前");
+        let rows = [PathRow { text: "x = 名前; // 👍", hl: (4, 6), place: "a.c:1" }];
+        let preview =
+            [PreviewLine { number: 1, text: "\tx = 名前;", spans: vec![], hl: Some((5, 7)), kind: PreviewKind::Hit }];
+        let v = FindPathView {
+            replace_mode: false,
+            scope: "In: /",
+            query: &q,
+            replace: None,
+            focus_replace: false,
+            case_sensitive: false,
+            whole_words: false,
+            regex: false,
+            error: None,
+            rows: &rows,
+            selected: 0,
+            first: 0,
+            preview: &preview,
+            footer: "",
+        };
+        render_find_path(&mut buf, area, &v, &Theme::darcula());
+        let lines = buffer_lines(&buf);
+        let row = lines.iter().position(|l| l.contains("a.c:1")).unwrap();
+        assert!(lines[row].contains("x = 名 前 ; // 👍 "), "{:?}", lines[row]);
+        let x = lines[row].chars().position(|c| c == '名').unwrap() as u16;
+        assert_eq!(buf[(x, row as u16)].bg, Theme::darcula().search_match);
+        let p = lines.iter().position(|l| l.contains("    1 ")).unwrap();
+        assert!(lines[p].contains(" x = 名 前 ;"), "{:?}", lines[p]);
     }
 }

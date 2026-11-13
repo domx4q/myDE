@@ -211,7 +211,9 @@ impl App {
             None => files
                 .entry(path.to_path_buf())
                 .or_insert_with(|| {
-                    std::fs::read_to_string(path).unwrap_or_default().lines().map(str::to_string).collect()
+                    // Latin-1 files too, as the editor opens them; never more than an editor would load.
+                    let text = crate::places::file_text(path, myde_core::fileio::MAX_EDITABLE).unwrap_or_default();
+                    text.lines().map(str::to_string).collect()
                 })
                 .get(line as usize)
                 .cloned()
@@ -563,12 +565,13 @@ impl App {
     }
 
     /// Applies the action's edit, then runs its command on the server (whose edits come back as applyEdit).
-    pub fn run_code_action(&mut self, path: &Path, a: CodeAction) {
+    /// Returns false when the edit was refused (the error is shown).
+    pub fn run_code_action(&mut self, path: &Path, a: CodeAction) -> bool {
         self.rename_after_edit = false;
         if !a.edit.is_empty() {
             if let Err(e) = self.apply_server_edit(&a.edit) {
                 self.set_error(e);
-                return;
+                return false;
             }
             self.set_status(a.title.clone());
         }
@@ -577,8 +580,10 @@ impl App {
             self.lsp.sync(&self.docs);
             if self.lsp.request_for(path, "workspace/executeCommand", cmd, Pending::Command).is_none() {
                 self.set_status("clangd nicht bereit");
+                return false;
             }
         }
+        true
     }
 }
 
@@ -706,7 +711,9 @@ impl App {
             return self.set_status("clangd bietet hier keine Korrektur an");
         };
         let a = actions.into_iter().nth(i).expect("index from position");
-        self.run_code_action(&doc, a);
+        if !self.run_code_action(&doc, a) {
+            return;
+        }
         let what = if count == 1 {
             "1 unbenutztes Include entfernt".into()
         } else {

@@ -11,6 +11,7 @@ use myde_tui::field::{FieldKey, TextField};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 /// Text one command may insert (`1000p` of a large clipboard must not fill the memory).
 const MAX_TEXT: usize = 10 << 20;
@@ -37,7 +38,10 @@ pub struct CmdLine {
 }
 
 /// Search matches of one document version: path, version, pattern, matches.
-type HlCache = (PathBuf, u64, String, Vec<(usize, usize)>);
+type HlCache = (PathBuf, u64, String, Rc<Vec<(usize, usize)>>);
+
+/// Documents whose matches are kept: the code pane and the notes pane each draw one per frame.
+const HL_DOCS: usize = 4;
 
 #[derive(Clone)]
 struct LastChange {
@@ -58,7 +62,7 @@ pub struct VimState {
     search: Option<(String, bool)>,
     /// Search matches are shown until `:noh`.
     highlight: bool,
-    hl_cache: Option<HlCache>,
+    hl_cache: Vec<HlCache>,
     marks: HashMap<(PathBuf, char), usize>,
     last_change: Option<LastChange>,
     /// The change whose insert session is running (recorded for `.` on Esc).
@@ -68,8 +72,9 @@ pub struct VimState {
     /// Extra repetitions of the insert session on Esc (`3ix<Esc>`); `o`/`O` start each on a new line.
     insert_repeat: usize,
     insert_newline: bool,
-    /// Replace mode: the chars each typed key replaced (`None`: it was appended), for Backspace.
-    replaced: Vec<Vec<Option<char>>>,
+    /// Replace mode: the chars each typed key replaced (`None`: it was appended), for Backspace,
+    /// with the carets right after it (a key that moved them makes the chars belong elsewhere).
+    replaced: Vec<(Vec<usize>, Vec<Option<char>>)>,
     /// Visual block `I`/`A`: Esc keeps only the top caret.
     block_insert: bool,
     recording: Option<(char, Vec<KeyEvent>)>,
@@ -301,15 +306,18 @@ impl App {
                 changes.push(Change { from: p, to: if o.is_some() { p + 1 } else { p }, text: c.to_string() });
                 old.push(o);
             }
-            if self.vim_edit(changes, &heads, Assoc::After) {
-                self.vim.replaced.push(old);
+            if self.vim_edit(changes, &heads, Assoc::After)
+                && let Some(dv) = self.active_doc()
+            {
+                let after = dv.doc.sels().ranges().iter().map(|s| s.head).collect();
+                self.vim.replaced.push((after, old));
             }
             return true;
         }
         if k.code == KeyCode::Backspace && k.modifiers.is_empty() {
             // Backspace brings back what the typed char replaced.
             match self.vim.replaced.pop() {
-                Some(old) if old.len() == heads.len() && heads.iter().all(|&p| p > 0) => {
+                Some((at, old)) if at == heads && heads.iter().all(|&p| p > 0) => {
                     let changes = heads
                         .iter()
                         .zip(&old)
@@ -319,6 +327,7 @@ impl App {
                     self.vim_edit(changes, &carets, Assoc::Before);
                 }
                 _ => {
+                    self.vim.replaced.clear();
                     actions::dispatch(self, "EditorLeft");
                 }
             }
@@ -641,7 +650,11 @@ impl App {
                 return None;
             }
         };
-        let matches = find_all(&rope, &re);
+        // Every match start, not `find_all`'s list for highlighting: that one stops at 10 000, and
+        // `n` past its end would wrap to the first match.
+        let text = rope.to_string();
+        let matches: Vec<usize> =
+            re.find_iter(&text).filter(|m| !m.is_empty()).map(|m| rope.byte_to_char(m.start())).collect();
         if matches.is_empty() {
             self.set_error(format!("Muster nicht gefunden: {pat}"));
             return None;
@@ -650,17 +663,17 @@ impl App {
         let mut wrapped = false;
         for _ in 0..n {
             let next = if forward {
-                matches.iter().find(|m| m.0 > p).or_else(|| {
+                matches.get(matches.partition_point(|&m| m <= p)).or_else(|| {
                     wrapped = true;
                     matches.first()
                 })
             } else {
-                matches.iter().rev().find(|m| m.0 < p).or_else(|| {
+                matches.partition_point(|&m| m < p).checked_sub(1).map(|i| &matches[i]).or_else(|| {
                     wrapped = true;
                     matches.last()
                 })
             };
-            p = next?.0;
+            p = *next?;
         }
         if wrapped {
             self.set_status(if forward {
@@ -923,11 +936,14 @@ impl App {
                 true
             }
             Op::Delete => {
-                self.set_reg(reg, text, linewise, false);
                 let changes: Vec<Change> =
                     spans.iter().map(|&(a, b)| Change { from: a, to: b, text: String::new() }).collect();
                 let carets: Vec<usize> = spans.iter().map(|s| s.0).collect();
                 let done = self.vim_edit(changes, &carets, Assoc::Before);
+                // A refused edit (read-only file) deleted nothing: the register keeps its text.
+                if done {
+                    self.set_reg(reg, text, linewise, false);
+                }
                 if done && linewise {
                     let n = line_ranges.iter().map(|r| r.1 - r.0 + 1).sum::<usize>();
                     if n > 2 {
@@ -938,8 +954,7 @@ impl App {
                 done
             }
             Op::Change => {
-                self.set_reg(reg, text, linewise, false);
-                if linewise {
+                let done = if linewise {
                     let mut changes = Vec::new();
                     let mut carets = Vec::new();
                     for &(l1, l2) in &line_ranges {
@@ -948,7 +963,7 @@ impl App {
                         changes.push(Change { from: s, to: line_end(&rope, l2), text: ind.clone() });
                         carets.push(s);
                     }
-                    self.vim_edit(changes, &carets, Assoc::Before);
+                    let done = self.vim_edit(changes, &carets, Assoc::Before);
                     if let Some(dv) = self.active_doc() {
                         let r = dv.doc.rope();
                         let sels: Vec<Selection> = dv
@@ -960,15 +975,20 @@ impl App {
                             .collect();
                         self.set_carets(sels, 0);
                     }
+                    done
                 } else {
                     let changes: Vec<Change> =
                         spans.iter().map(|&(a, b)| Change { from: a, to: b, text: String::new() }).collect();
                     let carets: Vec<usize> = spans.iter().map(|s| s.0).collect();
                     if changes.iter().all(|c| c.from == c.to) {
                         self.set_carets(carets.iter().map(|&p| Selection::caret(p)).collect(), 0);
+                        true
                     } else {
-                        self.vim_edit(changes, &carets, Assoc::Before);
+                        self.vim_edit(changes, &carets, Assoc::Before)
                     }
+                };
+                if done {
+                    self.set_reg(reg, text, linewise, false);
                 }
                 self.begin_insert(1, false);
                 true
@@ -1090,7 +1110,9 @@ impl App {
             Some('_') => None,
             Some(c) if c.is_ascii_alphabetic() || c == '0' => self.vim.regs.get(&c.to_ascii_lowercase()).cloned(),
             _ => {
+                // Text from other programs may have CRLF breaks; the IDE paste drops the CR too.
                 let (t, lw) = self.clipboard.get();
+                let t = t.replace("\r\n", "\n");
                 let lw = lw || t.ends_with('\n');
                 Some((t, lw))
             }
@@ -1847,16 +1869,19 @@ impl App {
         let lines = changes.len();
         let caret = line_start(&rope, hit_line);
         self.vim_begin_group();
-        self.vim_edit(changes, &[caret], Assoc::Before);
+        let done = self.vim_edit(changes, &[caret], Assoc::Before);
         self.vim_end_group();
-        if let Some(r) = self.rope() {
+        if done && let Some(r) = self.rope() {
             self.set_caret(first_non_ws(&r, hit_line.min(v::last_text_line(&r))));
         }
         self.vim.mode = Mode::Normal;
         self.vim_settle();
-        let (e, z) =
-            (if count == 1 { "Ersetzung" } else { "Ersetzungen" }, if lines == 1 { "Zeile" } else { "Zeilen" });
-        self.set_status(format!("{count} {e} in {lines} {z}"));
+        // A refused edit (read-only file) keeps its error in the status bar.
+        if done {
+            let (e, z) =
+                (if count == 1 { "Ersetzung" } else { "Ersetzungen" }, if lines == 1 { "Zeile" } else { "Zeilen" });
+            self.set_status(format!("{count} {e} in {lines} {z}"));
+        }
     }
 
     // ---- display ----
@@ -1906,23 +1931,28 @@ impl App {
     }
 
     /// Search matches shown until `:noh` (cached per document version).
-    pub(crate) fn vim_highlights(&mut self, i: usize) -> Vec<(usize, usize)> {
+    /// Matches of the last search in document `i`, scanned once per version (drawn every frame).
+    pub(crate) fn vim_highlights(&mut self, i: usize) -> Rc<Vec<(usize, usize)>> {
         if !self.vim.on || !self.vim.highlight {
-            return Vec::new();
+            return Rc::default();
         }
-        let (Some(dv), Some((pat, _))) = (self.docs.get(i), &self.vim.search) else { return Vec::new() };
-        let key = (dv.doc.path.clone(), dv.doc.version(), pat.clone());
-        if let Some(c) = &self.vim.hl_cache
-            && (&c.0, c.1, &c.2) == (&key.0, key.1, &key.2)
-        {
+        let (Some(dv), Some((pat, _))) = (self.docs.get(i), &self.vim.search) else { return Rc::default() };
+        let (path, version) = (&dv.doc.path, dv.doc.version());
+        if let Some(c) = self.vim.hl_cache.iter().find(|c| (&c.0, c.1, &c.2) == (path, version, pat)) {
             return c.3.clone();
         }
         let q = Query { text: pat.clone(), case_sensitive: true, whole_words: false, regex: true };
-        let found = match q.compile() {
+        let found = Rc::new(match q.compile() {
             Ok(Some(re)) => find_all(dv.doc.rope(), &re),
             _ => Vec::new(),
-        };
-        self.vim.hl_cache = Some((key.0, key.1, key.2, found.clone()));
+        });
+        let entry = (path.clone(), version, pat.clone(), found.clone());
+        let cache = &mut self.vim.hl_cache;
+        cache.retain(|c| c.0 != entry.0);
+        if cache.len() >= HL_DOCS {
+            cache.remove(0);
+        }
+        cache.push(entry);
         found
     }
 }

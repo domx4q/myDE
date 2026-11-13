@@ -406,6 +406,19 @@ fn optimize_imports_removes_all_unused_includes_in_one_step() {
 }
 
 #[test]
+fn optimize_imports_in_a_read_only_file_reports_the_refusal() {
+    let remove_all = json!({"title": "remove all unused includes", "kind": "quickfix", "edit": {"changes": {"$URI": [
+        {"range": {"start": {"line": 1, "character": 0}, "end": {"line": 2, "character": 0}}, "newText": ""}]}}});
+    let (rec, mut a) = imports_app("imports-ro", json!([unused(1, "stdlib.h")]), json!([remove_all]));
+    a.docs[0].doc.read_only = Some("gesperrt".into());
+    key(&mut a, KeyCode::Char('o'), M::CONTROL | M::ALT);
+    assert!(pump(&mut a, |_| recorded(&rec).contains("textDocument/codeAction")));
+    pump(&mut a, |a| status(a).contains("entfernt") || status(a).contains("gesperrt"));
+    assert_eq!(text(&a), INCLUDES_C);
+    assert!(!status(&a).contains("entfernt"), "{}", status(&a));
+}
+
+#[test]
 fn optimize_imports_without_unused_includes_says_so() {
     let other = json!({"range": range(3, 0, 3), "severity": 2, "code": "-Wunused", "message": "unused"});
     let (rec, mut a) = imports_app("imports-none", json!([other]), json!([]));

@@ -297,6 +297,18 @@ fn find_and_replace_keys() {
 }
 
 #[test]
+fn replace_all_in_a_read_only_file_reports_no_success() {
+    let (_, mut a) = file("rall-ro", "aa\0");
+    ctrl(&mut a, 'r');
+    typ(&mut a, "a");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    typ(&mut a, "b");
+    key(&mut a, KeyCode::Char('a'), M::ALT);
+    assert_eq!(text(&a), "aa\0");
+    assert!(a.status().unwrap_or("").contains("Schreibgeschützt"), "{:?}", a.status());
+}
+
+#[test]
 fn goto_line_dialog() {
     let (_, mut a) = file("goto", "a\nbb\nccc");
     ctrl(&mut a, 'g');
@@ -1390,6 +1402,18 @@ fn tab_expands_template_with_linked_fields() {
 }
 
 #[test]
+fn cutting_the_line_from_a_template_field_removes_it() {
+    let (_, mut a) = file("tpl-cut", "");
+    typ(&mut a, "fori");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    key(&mut a, KeyCode::Right, M::NONE);
+    assert!(a.docs[0].template.is_some(), "the caret is still in the field");
+    ctrl(&mut a, 'x');
+    assert_eq!(text(&a), "    \n}");
+    assert_eq!(a.clipboard.get(), ("for (int i = 0; i < n; i++) {\n".to_string(), true));
+}
+
+#[test]
 fn shift_tab_goes_back_to_the_previous_field() {
     let (_, mut a) = file("tpl-back", "");
     typ(&mut a, "pf");
@@ -1839,6 +1863,15 @@ fn find_usages_lists_places_and_enter_jumps() {
     key(&mut a, KeyCode::Left, M::CONTROL | M::ALT);
     assert_eq!(a.active_doc().unwrap().doc.path, d.join("a.c"), "Back returns to the start");
     assert_eq!(sel(&a), (5, 5));
+}
+
+#[test]
+fn usages_in_a_closed_latin1_file_show_their_code() {
+    let (d, _, mut a) = usages_app("usages-latin1");
+    fs::write(d.join("b.c"), b"int g(void) { return total; } /* Gr\xf6\xdfe */\n").unwrap();
+    key(&mut a, KeyCode::F(7), M::ALT);
+    assert!(pump(&mut a, |a| matches!(a.overlay, Overlay::Pick(_))));
+    assert_eq!(pick_rows(&a)[2], "b.c:1  int g(void) { return total; } /* Größe */");
 }
 
 #[test]
@@ -2495,6 +2528,10 @@ fn goto_file_with_path_query_and_line() {
     key(&mut a, KeyCode::Enter, M::NONE);
     assert_eq!(a.active_doc().unwrap().doc.path, d.join("main.c"));
     assert_eq!(sel(&a), (31, 31), "start of line 3");
+    ctrl_shift(&mut a, 'n');
+    typ(&mut a, "main.c:4294967297");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(sel(&a).0 > 31, "a huge line number means the end, not line 1: {:?}", sel(&a));
 }
 
 #[test]
@@ -2984,6 +3021,27 @@ fn select_tree(a: &mut App, rel: &str) {
 }
 
 #[test]
+fn tree_keys_survive_rows_removed_on_disk() {
+    let (d, mut a) = project("tree-shrink");
+    for i in 0..10 {
+        fs::write(d.join(format!("src/f{i}.c")), "").unwrap();
+    }
+    fs::create_dir_all(d.join("zz")).unwrap();
+    alt(&mut a, '1');
+    select_tree(&mut a, "src/f0.c");
+    a.tree.tree.refresh();
+    a.tree.selected = a.tree.tree.index_of(Path::new("zz")).unwrap();
+    fs::remove_dir_all(d.join("src")).unwrap();
+    // Opening `zz` reads the folders again: the list is shorter than the selected index.
+    key(&mut a, KeyCode::Enter, M::NONE);
+    for k in [KeyCode::Right, KeyCode::Left, KeyCode::Enter] {
+        key(&mut a, k, M::NONE);
+    }
+    let mut term = Terminal::new(TestBackend::new(40, 10)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+}
+
+#[test]
 fn alt1_opens_focuses_and_closes_the_tree() {
     let (_, mut a) = project("tree-alt1");
     assert!(!a.tree.open, "started with a file: closed");
@@ -3431,6 +3489,56 @@ fn replace_in_path_one_hit_then_undo() {
     a.active = i;
     ctrl(&mut a, 'z');
     assert_eq!(text(&a), "count:\n");
+}
+
+#[test]
+fn a_hit_starting_in_the_indent_highlights_only_the_match() {
+    let (d, mut a) = project("fip-indent");
+    fs::write(d.join("src/r.c"), "    return xyz;\n").unwrap();
+    ctrl_shift(&mut a, 'f');
+    typ(&mut a, "  return");
+    wait_find(&mut a);
+    let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    let buf = term.backend().buffer();
+    let lines = myde_tui::buffer_lines(buf);
+    let y = lines.iter().position(|l| l.contains("return xyz;")).unwrap();
+    let x = lines[y][..lines[y].find("return xyz;").unwrap()].chars().count() as u16;
+    assert_eq!(buf[(x, y as u16)].bg, a.theme.search_match);
+    assert_ne!(buf[(x + 7, y as u16)].bg, a.theme.search_match, "`xyz` is not part of the match");
+}
+
+#[test]
+fn replacing_the_last_hit_keeps_a_selection_inside_the_new_list() {
+    let (_, mut a) = two_files("rip-last");
+    ctrl_shift(&mut a, 'r');
+    typ(&mut a, "count");
+    wait_find(&mut a);
+    let n = find_hits(&a).len();
+    if let Overlay::FindPath(st) = &mut a.overlay {
+        st.selected = n - 1;
+    }
+    key(&mut a, KeyCode::Tab, M::NONE);
+    typ(&mut a, "total");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    wait_find(&mut a);
+    let Overlay::FindPath(st) = &a.overlay else { panic!() };
+    assert_eq!(st.hits.len(), n - 1);
+    assert!(st.selected < st.hits.len(), "Enter and the preview use the selected hit");
+}
+
+#[test]
+fn replace_in_path_during_an_inplace_rename_finishes_it() {
+    let (d, _, mut a) = inplace_app("inplace-rip");
+    typ(&mut a, "sum");
+    ctrl_shift(&mut a, 'r');
+    typ(&mut a, "f(void)");
+    wait_find(&mut a);
+    key(&mut a, KeyCode::Tab, M::NONE);
+    typ(&mut a, "h(void)");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(doc_text(&a, &d.join("a.c")).as_deref(), Some("int sum = 1;\nint h(void) { return sum; }\n"));
+    assert_eq!(doc_text(&a, &d.join("b.c")).as_deref(), Some("int g(void) { return sum; }\n"), "the rename went on");
 }
 
 #[test]
