@@ -756,7 +756,7 @@ impl App {
                             let indent = h.text.chars().take_while(|c| c.is_whitespace()).count();
                             PathRow {
                                 text: &h.text[h.text.char_indices().nth(indent).map_or(h.text.len(), |x| x.0)..],
-                                hl: (h.col.saturating_sub(indent), h.col.saturating_sub(indent) + h.len),
+                                hl: (h.col.saturating_sub(indent), (h.col + h.len).saturating_sub(indent)),
                                 place: p,
                             }
                         })

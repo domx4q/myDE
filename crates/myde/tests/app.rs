@@ -3479,6 +3479,23 @@ fn replace_in_path_one_hit_then_undo() {
 }
 
 #[test]
+fn a_hit_starting_in_the_indent_highlights_only_the_match() {
+    let (d, mut a) = project("fip-indent");
+    fs::write(d.join("src/r.c"), "    return xyz;\n").unwrap();
+    ctrl_shift(&mut a, 'f');
+    typ(&mut a, "  return");
+    wait_find(&mut a);
+    let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    let buf = term.backend().buffer();
+    let lines = myde_tui::buffer_lines(buf);
+    let y = lines.iter().position(|l| l.contains("return xyz;")).unwrap();
+    let x = lines[y][..lines[y].find("return xyz;").unwrap()].chars().count() as u16;
+    assert_eq!(buf[(x, y as u16)].bg, a.theme.search_match);
+    assert_ne!(buf[(x + 7, y as u16)].bg, a.theme.search_match, "`xyz` is not part of the match");
+}
+
+#[test]
 fn replacing_the_last_hit_keeps_a_selection_inside_the_new_list() {
     let (_, mut a) = two_files("rip-last");
     ctrl_shift(&mut a, 'r');
