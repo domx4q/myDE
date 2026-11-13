@@ -1,16 +1,23 @@
 //! Change Signature (Spec 13.4): the parts of a parameter or argument list, parameter names, and
 //! whether a place of a function name declares it or calls it.
 
+use crate::decl::Structure;
 use crate::lexer::Lang;
 use ropey::Rope;
 
 /// The comma-separated parts between `open` and `close` (the parentheses), trimmed; commas in
 /// brackets, strings and comments do not split.
 pub fn parts(rope: &Rope, lang: Lang, open: usize, close: usize) -> Vec<(usize, usize)> {
-    let (list, _, _) = crate::decl::structure(rope, lang);
+    parts_in(rope, &crate::decl::structure(rope, lang), open, close)
+}
+
+/// Like `parts` with the `structure` of `rope` (once for all places of a function).
+pub fn parts_in(rope: &Rope, s: &Structure, open: usize, close: usize) -> Vec<(usize, usize)> {
+    let list = &s.0;
     let mut cuts = vec![open + 1];
     let mut depth = 0usize;
-    for &(p, c) in list.iter().filter(|t| open < t.0 && t.0 < close) {
+    let first = list.partition_point(|t| t.0 <= open);
+    for &(p, c) in &list[first..list.partition_point(|t| t.0 < close).max(first)] {
         match c {
             '(' | '[' | '{' => depth += 1,
             ')' | ']' | '}' => depth = depth.saturating_sub(1),
@@ -104,6 +111,11 @@ pub fn param_name(decl: &str) -> Option<String> {
 
 /// The parentheses after the name starting at `name_pos` (`None` when no `(` follows).
 pub fn call_parens(rope: &Rope, lang: Lang, name_pos: usize) -> Option<(usize, usize)> {
+    call_parens_in(rope, &crate::decl::structure(rope, lang), name_pos)
+}
+
+/// Like `call_parens` with the `structure` of `rope`.
+pub fn call_parens_in(rope: &Rope, s: &Structure, name_pos: usize) -> Option<(usize, usize)> {
     let mut p = name_pos;
     while p < rope.len_chars() && crate::text::is_word_char(rope.char(p)) {
         p += 1;
@@ -111,8 +123,10 @@ pub fn call_parens(rope: &Rope, lang: Lang, name_pos: usize) -> Option<(usize, u
     while p < rope.len_chars() && rope.char(p).is_whitespace() {
         p += 1;
     }
-    let (list, _, _) = crate::decl::structure(rope, lang);
-    let i = list.iter().position(|t| t.0 == p && t.1 == '(')?;
+    let list = &s.0;
+    // Sorted by position, one entry per position.
+    let i = list.partition_point(|t| t.0 < p);
+    list.get(i).filter(|t| t.0 == p && t.1 == '(')?;
     let mut depth = 0usize;
     for &(q, c) in &list[i..] {
         match c {
@@ -131,18 +145,22 @@ pub fn call_parens(rope: &Rope, lang: Lang, name_pos: usize) -> Option<(usize, u
 
 /// The name at `name_pos` is declared there: `(…)` follows, then `;` or `{`, outside functions.
 pub fn is_declaration(rope: &Rope, lang: Lang, name_pos: usize) -> bool {
-    let Some((_, close)) = call_parens(rope, lang, name_pos) else { return false };
-    let (list, _, _) = crate::decl::structure(rope, lang);
-    let depth: i32 = list
+    is_declaration_in(rope, &crate::decl::structure(rope, lang), name_pos)
+}
+
+/// Like `is_declaration` with the `structure` of `rope`.
+pub fn is_declaration_in(rope: &Rope, s: &Structure, name_pos: usize) -> bool {
+    let Some((_, close)) = call_parens_in(rope, s, name_pos) else { return false };
+    let list = &s.0;
+    let depth: i32 = list[..list.partition_point(|t| t.0 < name_pos)]
         .iter()
-        .filter(|t| t.0 < name_pos)
         .map(|t| match t.1 {
             '{' => 1,
             '}' => -1,
             _ => 0,
         })
         .sum();
-    let next = list.iter().find(|t| t.0 > close).map(|t| t.1);
+    let next = list.get(list.partition_point(|t| t.0 <= close)).map(|t| t.1);
     let (a, _) = trim(rope, close + 1, rope.len_chars());
     // Inside a function only a prototype: a type word stands before the name (not `return`).
     let (word, _) = {

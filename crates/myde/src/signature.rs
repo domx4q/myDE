@@ -6,7 +6,7 @@ use crate::lsp::Pending;
 use crate::overlay::Overlay;
 use myde_core::decl::word_hits;
 use myde_core::lexer::Lang;
-use myde_core::signature::{call_parens, is_declaration, param_name, parts, side_effect};
+use myde_core::signature::{call_parens_in, is_declaration_in, param_name, parts_in, side_effect};
 use myde_core::text::word_at;
 use myde_core::textpos::{from_lsp_in, to_lsp_in};
 use myde_core::{Rope, project};
@@ -203,24 +203,26 @@ impl App {
             list.dedup();
             let rope = texts[&path].0.clone();
             let lang = Lang::from_path(&path);
+            // Lexed once per file: per place it would be quadratic (a function called 300 times).
+            let structure = myde_core::decl::structure(&rope, lang);
             for pos in list {
                 if word_at(&rope, pos) != (pos, pos + n) || rope.slice(pos..pos + n) != name.as_str() {
                     let file = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
                     return self.set_error(format!("{file} wurde geändert – nichts gemacht, bitte nochmals"));
                 }
-                let place = match call_parens(&rope, lang, pos) {
+                let place = match call_parens_in(&rope, &structure, pos) {
                     None => Err(format!(
                         "„{name}“ steht ohne Aufruf da (Funktionszeiger, Makro oder gleichnamige Variable) – Signatur bitte von Hand"
                     )),
                     Some((open, close)) => {
-                        let declaration = is_declaration(&rope, lang, pos);
+                        let declaration = is_declaration_in(&rope, &structure, pos);
                         if declaration && let Some((a, b)) = definition_body(&rope, lang, close) {
                             let line_start = rope.line_to_char(rope.char_to_line(pos));
                             let is_static =
                                 rope.slice(line_start..pos).to_string().split_whitespace().any(|w| w == "static");
                             definitions.push((path.clone(), a, b, is_static));
                         }
-                        Ok(Place { open, close, declaration, parts: parts(&rope, lang, open, close) })
+                        Ok(Place { open, close, declaration, parts: parts_in(&rope, &structure, open, close) })
                     }
                 };
                 found.push((path.clone(), pos, place));
