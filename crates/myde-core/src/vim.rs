@@ -994,7 +994,9 @@ fn pair_object(
     let lead = line_start(rope, lc);
     if lc > rope.char_to_line(o) && lead >= start && rope.slice(lead..c).chars().all(blank) {
         if lead > start {
-            return Some((start, lead - 1, true));
+            // Whole lines only when the opening bracket ends its line, else its line goes too.
+            let whole = start == line_start(rope, rope.char_to_line(start));
+            return Some((start, lead - 1, whole));
         }
         return Some((o + 1, o + 1, false));
     }
@@ -1390,6 +1392,17 @@ mod tests {
         assert_eq!(obj("a\n|b\n\nc", Object::Para, false).as_deref(), Some("a\nb"));
         assert_eq!(obj("a\n|b\n\nc", Object::Para, true).as_deref(), Some("a\nb\n"));
         assert_eq!(obj("|\n", Object::Word(false), false), None);
+    }
+
+    #[test]
+    fn inner_block_is_whole_lines_only_when_the_open_bracket_ends_its_line() {
+        // Whole lines would take the line of `{` with it (`int main() {` gone after `di{`).
+        let range = |text: &str| {
+            let (r, pos) = at(text);
+            object_range(&r, pos, Object::Pair('{'), false, &brackets::scan(&r, crate::Lang::C))
+        };
+        assert_eq!(range("int main() { f|oo();\n}"), Some((12, 19, false)));
+        assert_eq!(range("if {\n    |a;\n}"), Some((5, 11, true)));
     }
 
     #[test]
