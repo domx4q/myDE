@@ -4,23 +4,24 @@
 use crate::app::App;
 use crate::overlay::{Overlay, PickKind, PickState};
 
-/// (action, name, key, works on a selection).
-const ENTRIES: &[(&str, &str, &str, bool)] = &[
-    ("RenameElement", "Umbenennen", "Shift+F6", false),
-    ("IntroduceVariable", "Variable extrahieren", "Ctrl+Alt+V", true),
-    ("ExtractMethod", "Funktion extrahieren", "Ctrl+Alt+M", true),
-    ("SurroundWith", "Umgeben mit", "Ctrl+Alt+T", true),
-    ("Unwrap", "Auspacken", "Ctrl+Shift+Entf", false),
-    ("IntroduceConstant", "Konstante einführen", "Ctrl+Alt+C", true),
-    ("ChangeSignature", "Signatur ändern", "Ctrl+F6", false),
-    ("SafeDelete", "Sicher löschen", "Alt+Entf", false),
-    ("Inline", "Variable einbetten", "Ctrl+Alt+N", false),
-    ("CallHierarchy", "Aufrufhierarchie", "Ctrl+Alt+H", false),
-    ("ExpressionTypeInfo", "Typ anzeigen", "Ctrl+Shift+P", false),
-    ("HighlightUsagesInFile", "Verwendungen markieren", "Ctrl+Shift+F7", false),
-    ("FindUsages", "Verwendungen suchen", "Alt+F7", false),
-    ("OptimizeImports", "Includes aufräumen", "Ctrl+Alt+O", false),
-    ("ShowIntentionActions", "Schnellkorrektur", "Alt+Enter", false),
+/// (action, name, works on a selection). The key comes from the keymap, as `vcs_menu` does it:
+/// the user's own `keymap.xml` may have moved it.
+const ENTRIES: &[(&str, &str, bool)] = &[
+    ("RenameElement", "Umbenennen", false),
+    ("IntroduceVariable", "Variable extrahieren", true),
+    ("ExtractMethod", "Funktion extrahieren", true),
+    ("SurroundWith", "Umgeben mit", true),
+    ("Unwrap", "Auspacken", false),
+    ("IntroduceConstant", "Konstante einführen", true),
+    ("ChangeSignature", "Signatur ändern", false),
+    ("SafeDelete", "Sicher löschen", false),
+    ("Inline", "Variable einbetten", false),
+    ("CallHierarchy", "Aufrufhierarchie", false),
+    ("ExpressionTypeInfo", "Typ anzeigen", false),
+    ("HighlightUsagesInFile", "Verwendungen markieren", false),
+    ("FindUsages", "Verwendungen suchen", false),
+    ("OptimizeImports", "Includes aufräumen", false),
+    ("ShowIntentionActions", "Schnellkorrektur", false),
 ];
 
 impl App {
@@ -28,17 +29,23 @@ impl App {
     pub fn refactor_menu(&mut self) -> bool {
         let Some(dv) = self.active_doc() else { return false };
         let selection = !dv.doc.sels().primary().is_empty();
-        let mut list: Vec<&(&str, &str, &str, bool)> =
+        let mut list: Vec<&(&str, &str, bool)> =
             ENTRIES.iter().filter(|e| crate::actions::IMPLEMENTED.contains(&e.0) && self.action_on(e.0)).collect();
         if list.is_empty() {
             self.set_status("Keine Refactorings verfügbar");
             return true;
         }
         if selection {
-            list.sort_by_key(|e| !e.3);
+            list.sort_by_key(|e| !e.2);
         }
         let width = list.iter().map(|e| e.1.chars().count()).max().unwrap_or(0) + 3;
-        let rows = list.iter().map(|e| format!("{:<width$}{}", e.1, e.2)).collect();
+        let rows = list
+            .iter()
+            .map(|e| match self.keymap.label(e.0) {
+                Some(k) => format!("{:<width$}{k}", e.1),
+                None => e.1.to_string(),
+            })
+            .collect();
         let ids = list.iter().map(|e| e.0).collect();
         self.overlay =
             Overlay::Pick(PickState { title: "Refactoring".into(), rows, selected: 0, kind: PickKind::Menu(ids) });
