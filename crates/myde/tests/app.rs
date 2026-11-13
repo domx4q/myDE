@@ -3008,6 +3008,27 @@ fn select_tree(a: &mut App, rel: &str) {
 }
 
 #[test]
+fn tree_keys_survive_rows_removed_on_disk() {
+    let (d, mut a) = project("tree-shrink");
+    for i in 0..10 {
+        fs::write(d.join(format!("src/f{i}.c")), "").unwrap();
+    }
+    fs::create_dir_all(d.join("zz")).unwrap();
+    alt(&mut a, '1');
+    select_tree(&mut a, "src/f0.c");
+    a.tree.tree.refresh();
+    a.tree.selected = a.tree.tree.index_of(Path::new("zz")).unwrap();
+    fs::remove_dir_all(d.join("src")).unwrap();
+    // Opening `zz` reads the folders again: the list is shorter than the selected index.
+    key(&mut a, KeyCode::Enter, M::NONE);
+    for k in [KeyCode::Right, KeyCode::Left, KeyCode::Enter] {
+        key(&mut a, k, M::NONE);
+    }
+    let mut term = Terminal::new(TestBackend::new(40, 10)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+}
+
+#[test]
 fn alt1_opens_focuses_and_closes_the_tree() {
     let (_, mut a) = project("tree-alt1");
     assert!(!a.tree.open, "started with a file: closed");
