@@ -8,7 +8,7 @@ use crate::app::App;
 use crate::lsp::Pending;
 use crate::overlay::Overlay;
 use myde_core::Lang;
-use myde_core::decl::{DeclError, InitError, decl_extent, fills_slot, function_body, initializer, needs_parens};
+use myde_core::decl::{DeclError, InitError, decl_extent, fills_slot_in, function_body, initializer, needs_parens};
 use myde_core::text::word_at;
 use myde_core::textpos::{Enc, from_lsp_in, to_lsp_in};
 use myde_core::{Change, Edit, Rope, Selections, Transaction};
@@ -484,6 +484,8 @@ fn check(rope: &Rope, lang: Lang, root: &Node, p: &Plan) -> Result<(Vec<Change>,
         (format!("({t}){operand}"), Shape::Cast, Some(t))
     };
     let mut changes: Vec<Change> = Vec::new();
+    // Lexed once: per use it would be quadratic in long files.
+    let structure = myde_core::decl::structure(rope, lang);
     for &(f, t) in &p.reads {
         let mut wrap = false;
         for &u in uses.iter().filter(|&&u| (ast[u].n.from, ast[u].n.to) == (f, t)) {
@@ -498,7 +500,7 @@ fn check(rope: &Rope, lang: Lang, root: &Node, p: &Plan) -> Result<(Vec<Change>,
             let parent = ups.iter().copied().find(|&a| ast[a].n.kind != "ImplicitCast");
             let inside = |k: Option<&usize>| k.is_some_and(|&k| ast[k].n.from <= f && t <= ast[k].n.to);
             let slot = !mac
-                && fills_slot(rope, lang, f, t)
+                && fills_slot_in(rope, lang, &structure, f, t)
                 && parent.is_some_and(|a| match ast[a].n.kind.as_str() {
                     // An argument, not the called function; the index, not the array.
                     "Call" => !inside(kids(&ast, a).first()),

@@ -36,9 +36,13 @@ fn preprocessor_lines(rope: &Rope) -> Vec<bool> {
     out
 }
 
+/// What `structure` finds: punctuation by position, the lexer state at each line start and the
+/// preprocessor lines. Computed once, it serves many queries on the same text (the `*_in` variants).
+pub type Structure = (Vec<(usize, char)>, Vec<LexState>, Vec<bool>);
+
 /// `; , ( ) [ ] { }` and a lone `=` outside comments, strings and preprocessor lines, by
 /// position; the lexer state at the start of every line; the preprocessor lines.
-pub(crate) fn structure(rope: &Rope, lang: Lang) -> (Vec<(usize, char)>, Vec<LexState>, Vec<bool>) {
+pub fn structure(rope: &Rope, lang: Lang) -> Structure {
     let pp = preprocessor_lines(rope);
     let mut out = Vec::new();
     let mut states = Vec::with_capacity(rope.len_lines());
@@ -419,12 +423,17 @@ pub fn function_body(rope: &Rope, lang: Lang, pos: usize) -> Option<usize> {
 /// statement or an element of `{…}`. Any expression but a comma expression goes in there
 /// without parentheses – as long as no macro stands around it, which only the syntax tree tells.
 pub fn fills_slot(rope: &Rope, lang: Lang, from: usize, to: usize) -> bool {
-    let (_, states, pp) = structure(rope, lang);
-    let after = first_code(rope, lang, &states, &pp, to, rope.len_chars());
+    fills_slot_in(rope, lang, &structure(rope, lang), from, to)
+}
+
+/// Like `fills_slot` with the `structure` of `rope` (once for all places of a name).
+pub fn fills_slot_in(rope: &Rope, lang: Lang, s: &Structure, from: usize, to: usize) -> bool {
+    let (_, states, pp) = s;
+    let after = first_code(rope, lang, states, pp, to, rope.len_chars());
     if after >= rope.len_chars() || !")],;}".contains(rope.char(after)) {
         return false;
     }
-    let Some(p) = last_code(rope, lang, &states, &pp, from) else { return false };
+    let Some(p) = last_code(rope, lang, states, pp, from) else { return false };
     match rope.char(p) {
         '(' | '[' | ',' | '{' | ';' | '}' => true,
         // `=` and `+=` …, not `==`, `<=`, `>=`, `!=` (nor `<<=`, `>>=` – that is only careful).
