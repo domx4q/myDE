@@ -507,8 +507,10 @@ pub fn build(
     let call = format!("{indent}{assign}{name}({});\n", args.join(", "));
     // Where the name stands afterwards: in the definition (before the region) and in the call.
     let n = name.chars().count();
-    let in_fn = r.fn_start + function.find(name).map_or(0, |b| function[..b].chars().count());
-    let in_call = r.from + function.chars().count() + call[..call.find(name).unwrap_or(0)].chars().count();
+    // From the known prefixes: a search would also hit `static`, the type or the assigned variable.
+    let in_head = head[..head.rfind(name).unwrap_or(0)].chars().count();
+    let in_fn = r.fn_start + "static ".len() + in_head;
+    let in_call = r.from + function.chars().count() + indent.chars().count() + assign.chars().count();
     let places = vec![(in_fn, in_fn + n), (in_call, in_call + n)];
     let changes = vec![
         Change { from: r.fn_start, to: r.fn_start, text: function },
@@ -593,6 +595,23 @@ mod tests {
             "#include <stdio.h>\n\nstatic int teil(int n, int s) {\n    for (int i = 0; i < n; i++) {\n        s += i;\n        if (s > 100)\n            break;\n    }\n    return s;\n}\n\n// Sum.\nint sum(int n) {\n    int s = 0;\n    s = teil(n, s);\n    printf(\"%d\\n\", s);\n    return s;\n}\n"
         );
         assert_eq!(names, ["teil", "teil"]);
+    }
+
+    #[test]
+    fn name_places_are_the_function_name_not_an_earlier_match() {
+        // `s` also stands in `static` and is the variable the call assigns.
+        let rope = Rope::from_str(P);
+        let r = region(&rope, Lang::C, 5, 9).unwrap();
+        let vars = [var("n", "int", Pass::Value), var("s", "int", Pass::Return)];
+        let (changes, places) = build(&rope, Lang::C, &r, &vars, "s", "    ");
+        let mut out = rope.clone();
+        for c in changes.iter().rev() {
+            out.remove(c.from..c.to);
+            out.insert(c.from, &c.text);
+        }
+        for (a, b) in places {
+            assert_eq!(out.slice(a..b + 1).to_string(), "s(");
+        }
     }
 
     #[test]
