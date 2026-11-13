@@ -217,11 +217,12 @@ pub fn region(rope: &Rope, lang: Lang, first: usize, last: usize) -> Result<Regi
         i > 0 && list[i - 1].1 == ')'
     };
     let body = braces.iter().copied().find(|&(o, c)| {
-        !nested(o)
-            && o < from
+        // Cheap checks first: `nested` and `head` scan all brackets.
+        o < from
             && to <= c + 1
             && rope.char_to_line(o) < first
             && last < rope.char_to_line(c)
+            && !nested(o)
             && after_paren(o)
             && {
                 let h = head(rope, &list, &pairs, &code, o).0;
@@ -319,8 +320,11 @@ pub fn region(rope: &Rope, lang: Lang, first: usize, last: usize) -> Result<Regi
         let word = text_of(t);
         let in_selected_block = |kinds: &[&str]| {
             braces.iter().any(|&(o, c)| {
-                let h = head(rope, &list, &pairs, &code, o).0;
-                from <= o && c < to && o < t.0 && t.0 < c && kinds.contains(&h.as_str())
+                from <= o
+                    && c < to
+                    && o < t.0
+                    && t.0 < c
+                    && kinds.contains(&head(rope, &list, &pairs, &code, o).0.as_str())
             })
         };
         match word.as_str() {
