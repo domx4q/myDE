@@ -106,11 +106,37 @@ pub fn move_to(from: &Path, to: &Path) -> io::Result<()> {
     check_target(from, to)?;
     match std::fs::rename(from, to) {
         Err(e) if e.raw_os_error() == Some(EXDEV) => {
+            // Copy then delete: a source that cannot go completely would stay half deleted next to
+            // a full copy (in the trash: one no undo step knows). Check before copying.
+            if !removable(from, true) {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    format!("{} kann nicht vollständig entfernt werden (schreibgeschützt)", from.display()),
+                ));
+            }
             copy_rec(from, to)?;
             if from.symlink_metadata()?.is_dir() { std::fs::remove_dir_all(from) } else { std::fs::remove_file(from) }
         }
         r => r,
     }
+}
+
+/// Whether `path` and everything below it can be deleted: every folder that loses an entry
+/// must be writable (and readable, to find the entries).
+fn removable(path: &Path, top: bool) -> bool {
+    let may = |p: &Path, mode| {
+        std::ffi::CString::new(p.as_os_str().as_encoded_bytes())
+            .is_ok_and(|c| unsafe { libc::access(c.as_ptr(), mode) } == 0)
+    };
+    if top
+        && !may(path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")), libc::W_OK | libc::X_OK)
+    {
+        return false;
+    }
+    let Ok(m) = path.symlink_metadata() else { return false };
+    !m.is_dir()
+        || (may(path, libc::R_OK | libc::W_OK | libc::X_OK)
+            && std::fs::read_dir(path).is_ok_and(|rd| rd.flatten().all(|e| removable(&e.path(), false))))
 }
 
 /// Bytes below `path` (symlinks not followed).
@@ -361,5 +387,35 @@ mod tests {
         let e = copy(&d.join("src"), &d.join("bak")).unwrap_err();
         assert!(e.to_string().contains("Pipe"), "{e}");
         assert!(copy(&d.join("src/pipe"), &d.join("p2")).is_err());
+    }
+
+    #[test]
+    fn a_move_across_file_systems_that_cannot_remove_the_source_leaves_it_whole() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let d = tmp("exdev");
+        let shm = Path::new("/dev/shm");
+        if unsafe { libc::geteuid() } == 0
+            || !shm.is_dir()
+            || shm.metadata().unwrap().dev() == d.metadata().unwrap().dev()
+        {
+            return; // needs a second file system and no root rights
+        }
+        let src = d.join("proj");
+        fs::create_dir_all(src.join("ro")).unwrap();
+        fs::write(src.join("a.c"), "a").unwrap();
+        fs::write(src.join("ro/b.c"), "b").unwrap();
+        fs::set_permissions(src.join("ro"), fs::Permissions::from_mode(0o555)).unwrap();
+        let to = shm.join(format!("myde-exdev-{}-{}", std::process::id(), d.file_name().unwrap().to_string_lossy()));
+        for k in 0..20 {
+            fs::write(src.join(format!("f{k}.c")), "x").unwrap();
+        }
+        let r = move_to(&src, &to);
+        let copied = to.exists();
+        fs::set_permissions(src.join("ro"), fs::Permissions::from_mode(0o755)).unwrap();
+        let _ = fs::remove_dir_all(&to);
+        assert!(r.is_err(), "ro/b.c cannot be removed");
+        assert!(!copied, "no second copy outside the undo history");
+        let left = fs::read_dir(&src).unwrap().count();
+        assert_eq!(left, 22, "the source stays whole when it cannot go completely");
     }
 }
