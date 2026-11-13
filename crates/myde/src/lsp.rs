@@ -217,10 +217,17 @@ impl Server {
             self.restarts = 0;
         }
         self.ready_since = None;
-        self.client = None;
+        self.stop();
         self.pending.clear();
         self.synced.clear();
         self.state = LspState::Off;
+    }
+
+    /// Drops the server process. Its last events (the `Exited` of the kill) belong to an old
+    /// generation then: they must not count as a crash of the next process.
+    fn stop(&mut self) {
+        self.client = None;
+        self.generation += 1;
     }
 
     fn ensure_started(&mut self, docs: &[DocView]) {
@@ -254,7 +261,7 @@ impl Server {
     }
 
     fn schedule_restart(&mut self, now: Instant) {
-        self.client = None;
+        self.stop();
         self.pending.clear();
         self.synced.clear();
         self.forgive(now);
@@ -641,5 +648,28 @@ mod tests {
         s.tick(later);
         assert_eq!(s.state, LspState::Ready);
         assert_eq!(s.pending.keys().copied().collect::<Vec<_>>(), vec![2]);
+    }
+
+    #[test]
+    fn the_end_of_a_dropped_process_is_no_crash() {
+        let mut s = Server::new(vec!["cat".into()], vec!["c"], PathBuf::from("/"), Arc::new(OnceLock::new()));
+        for _ in 0..MAX_CRASHES {
+            s.start();
+            let generation = s.generation;
+            // Asked for (compile_flags.txt appeared): the old process is killed.
+            s.restart();
+            loop {
+                let (g, ev) = s.rx.recv_timeout(Duration::from_secs(5)).expect("Exited");
+                if ev == LspEvent::Exited {
+                    assert_eq!(g, generation);
+                    s.tx.send((g, ev)).unwrap();
+                    break;
+                }
+            }
+            while let Some(ev) = s.poll() {
+                s.handle(ev, &[]);
+            }
+            assert_eq!((s.state, s.restarts), (LspState::Off, 0), "started at once, not counted as a crash");
+        }
     }
 }
