@@ -520,6 +520,13 @@ fn review_smaller_findings() {
     assert_eq!(text_of("|abc\n\nabc\n", "<C-v>jjI//<Esc>"), "//abc\n//\n//abc\n");
     assert_eq!(run("|x", "Rabc<BS><BS><Esc>"), "|a", "backspace in Replace restores");
     assert_eq!(run("|xyz", "Rab<BS><BS><Esc>"), "|xyz");
+    // After a key that moved the caret the saved chars belong elsewhere: Backspace only moves.
+    assert_eq!(text_of("|abc", "Rx<CR><BS><Esc>"), "x\nbc");
+    assert_eq!(text_of("|abc", "Rxy<Left><BS><Esc>"), "xyc");
+    let (mut a, _) = vim_app("put-crlf", "|x");
+    a.clipboard.set("a\r\nb\r\n".into(), false);
+    keys(&mut a, "p");
+    assert_eq!(text(&a), "x\na\nb", "a CRLF clipboard puts plain lines, as the IDE paste does");
     let (mut a, _) = vim_app("cut", "|abc");
     keys(&mut a, "vl<C-x>");
     assert_eq!(text(&a), "c", "Ctrl+X cuts a Visual selection");

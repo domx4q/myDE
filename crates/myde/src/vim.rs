@@ -68,8 +68,9 @@ pub struct VimState {
     /// Extra repetitions of the insert session on Esc (`3ix<Esc>`); `o`/`O` start each on a new line.
     insert_repeat: usize,
     insert_newline: bool,
-    /// Replace mode: the chars each typed key replaced (`None`: it was appended), for Backspace.
-    replaced: Vec<Vec<Option<char>>>,
+    /// Replace mode: the chars each typed key replaced (`None`: it was appended), for Backspace,
+    /// with the carets right after it (a key that moved them makes the chars belong elsewhere).
+    replaced: Vec<(Vec<usize>, Vec<Option<char>>)>,
     /// Visual block `I`/`A`: Esc keeps only the top caret.
     block_insert: bool,
     recording: Option<(char, Vec<KeyEvent>)>,
@@ -301,15 +302,18 @@ impl App {
                 changes.push(Change { from: p, to: if o.is_some() { p + 1 } else { p }, text: c.to_string() });
                 old.push(o);
             }
-            if self.vim_edit(changes, &heads, Assoc::After) {
-                self.vim.replaced.push(old);
+            if self.vim_edit(changes, &heads, Assoc::After)
+                && let Some(dv) = self.active_doc()
+            {
+                let after = dv.doc.sels().ranges().iter().map(|s| s.head).collect();
+                self.vim.replaced.push((after, old));
             }
             return true;
         }
         if k.code == KeyCode::Backspace && k.modifiers.is_empty() {
             // Backspace brings back what the typed char replaced.
             match self.vim.replaced.pop() {
-                Some(old) if old.len() == heads.len() && heads.iter().all(|&p| p > 0) => {
+                Some((at, old)) if at == heads && heads.iter().all(|&p| p > 0) => {
                     let changes = heads
                         .iter()
                         .zip(&old)
@@ -319,6 +323,7 @@ impl App {
                     self.vim_edit(changes, &carets, Assoc::Before);
                 }
                 _ => {
+                    self.vim.replaced.clear();
                     actions::dispatch(self, "EditorLeft");
                 }
             }
@@ -1090,7 +1095,9 @@ impl App {
             Some('_') => None,
             Some(c) if c.is_ascii_alphabetic() || c == '0' => self.vim.regs.get(&c.to_ascii_lowercase()).cloned(),
             _ => {
+                // Text from other programs may have CRLF breaks; the IDE paste drops the CR too.
                 let (t, lw) = self.clipboard.get();
+                let t = t.replace("\r\n", "\n");
                 let lw = lw || t.ends_with('\n');
                 Some((t, lw))
             }
