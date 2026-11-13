@@ -211,7 +211,9 @@ impl App {
             None => files
                 .entry(path.to_path_buf())
                 .or_insert_with(|| {
-                    std::fs::read_to_string(path).unwrap_or_default().lines().map(str::to_string).collect()
+                    // Latin-1 files too, as the editor opens them; never more than an editor would load.
+                    let text = crate::places::file_text(path, myde_core::fileio::MAX_EDITABLE).unwrap_or_default();
+                    text.lines().map(str::to_string).collect()
                 })
                 .get(line as usize)
                 .cloned()
