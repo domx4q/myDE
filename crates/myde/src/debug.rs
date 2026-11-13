@@ -348,6 +348,11 @@ impl App {
     pub(crate) fn launch_debug(&mut self, program: PathBuf) {
         let cwd = self.run.target.as_ref().map_or_else(|| self.root.clone(), |t| t.cwd.clone());
         let config = self.run.target.as_ref().and_then(|t| t.config.clone()).unwrap_or_default();
+        // Else gdb fails to start (`NotFound`) and the message blames gdb.
+        if !cwd.is_dir() {
+            let shown = cwd.strip_prefix(&self.root).unwrap_or(&cwd).display().to_string();
+            return self.set_error(format!("Arbeitsordner {shown} gibt es nicht"));
+        }
         if !config.input.is_empty() && !cwd.join(&config.input).is_file() {
             return self.set_error(format!("Eingabedatei {} gibt es nicht", config.input));
         }
