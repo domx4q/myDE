@@ -1866,6 +1866,15 @@ fn find_usages_lists_places_and_enter_jumps() {
 }
 
 #[test]
+fn usages_in_a_closed_latin1_file_show_their_code() {
+    let (d, _, mut a) = usages_app("usages-latin1");
+    fs::write(d.join("b.c"), b"int g(void) { return total; } /* Gr\xf6\xdfe */\n").unwrap();
+    key(&mut a, KeyCode::F(7), M::ALT);
+    assert!(pump(&mut a, |a| matches!(a.overlay, Overlay::Pick(_))));
+    assert_eq!(pick_rows(&a)[2], "b.c:1  int g(void) { return total; } /* Größe */");
+}
+
+#[test]
 fn show_usages_and_esc() {
     let (_, _, mut a) = usages_app("usages-esc");
     key(&mut a, KeyCode::Char('7'), M::CONTROL | M::ALT);
