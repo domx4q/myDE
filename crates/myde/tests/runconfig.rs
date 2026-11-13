@@ -483,3 +483,25 @@ fn go_run_keeps_its_module_folder() {
     let t = wait_end(&mut a);
     assert!(t.contains("args [-x]"), "{t}");
 }
+
+/// A configured working folder deleted since: said as such, never as a missing interpreter
+/// (`spawn` reports a missing folder as `NotFound` too).
+#[cfg(feature = "lang-shell")]
+#[test]
+fn a_missing_working_folder_is_not_reported_as_a_missing_tool() {
+    let (d, mut a) = project("nocwd", "[[config]]\nname = \"s\"\nfile = \"s.sh\"\ncwd = \"weg\"\n");
+    fs::write(d.join("s.sh"), "#!/bin/sh\necho lief\n").unwrap();
+    a.open(&d.join("s.sh"));
+    key(&mut a, KeyCode::F(10), M::SHIFT);
+    let end = Instant::now() + Duration::from_secs(30);
+    while !run_text(&mut a).contains("gibt es nicht") && !run_text(&mut a).contains("nicht gefunden") {
+        assert!(Instant::now() < end, "{}", run_text(&mut a));
+        std::thread::sleep(Duration::from_millis(10));
+        a.tick(Instant::now());
+        a.after_event();
+    }
+    let t = run_text(&mut a);
+    assert!(t.contains("Arbeitsordner weg gibt es nicht"), "{t}");
+    assert!(!t.contains("apt install") && !t.contains("lief"), "{t}");
+    assert_eq!(a.run.phase, Phase::Idle);
+}
