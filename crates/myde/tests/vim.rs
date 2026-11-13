@@ -531,6 +531,15 @@ fn review_smaller_findings() {
     keys(&mut a, "NN");
     let d = &a.docs[a.active].doc;
     assert_eq!(d.rope().char_to_line(d.sels().primary().head), 10_002);
+    // A read-only file: `dd` keeps the clipboard, `:s` reports the refusal, not a success.
+    let (mut a, _) = vim_app("ro-regs", "|ab\ncd\n");
+    keys(&mut a, "yy");
+    a.docs[a.active].doc.read_only = Some("gesperrt".into());
+    keys(&mut a, "jddcc<Esc>");
+    assert_eq!(text(&a), "ab\ncd\n");
+    assert_eq!(a.clipboard.get().0, "ab\n", "nothing was deleted");
+    keys(&mut a, ":s/c/x/<CR>");
+    assert!(!a.status().unwrap_or("").contains("Ersetzung"), "{:?}", a.status());
     let (mut a, _) = vim_app("put-crlf", "|x");
     a.clipboard.set("a\r\nb\r\n".into(), false);
     keys(&mut a, "p");
