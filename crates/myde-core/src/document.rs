@@ -271,7 +271,10 @@ fn map_mark(rope: &Rope, tx: &Transaction, old: usize) -> usize {
             let j = if new.get(k) == Some(&line) {
                 k
             } else {
-                new.iter().position(|l| *l == line).unwrap_or(k.min(new.len() - 1))
+                // An unchanged line follows the line diff: lines added above move it down
+                // instead of to the first equal line of the text (`}`, blank lines).
+                follow_diff(removed, &c.text, k)
+                    .unwrap_or_else(|| new.iter().position(|l| *l == line).unwrap_or(k.min(new.len() - 1)))
             };
             let offset: usize = new[..j].iter().map(|l| l.chars().count() + 1).sum();
             tx.map_pos(c.from, Assoc::Before) + offset
@@ -280,6 +283,21 @@ fn map_mark(rope: &Rope, tx: &Transaction, old: usize) -> usize {
     };
     let moved = moved.min(rope.len_chars());
     rope.line_to_char(rope.char_to_line(moved))
+}
+
+/// Line `k` of `old` in `new`; None when the diff changed it.
+fn follow_diff(old: &str, new: &str, k: usize) -> Option<usize> {
+    let mut shift = 0isize;
+    for h in crate::diff::hunks(old, new) {
+        if k < h.old.start {
+            break;
+        }
+        if k < h.old.end {
+            return None;
+        }
+        shift = h.new.end as isize - h.old.end as isize;
+    }
+    Some(k.saturating_add_signed(shift))
 }
 
 #[cfg(test)]
@@ -501,6 +519,18 @@ mod tests {
         assert_eq!(d.mark_lines(), vec![1, 3]);
         d.redo();
         assert_eq!(d.mark_lines(), vec![1, 3]);
+    }
+
+    #[test]
+    fn reloading_with_a_line_added_above_keeps_marks_on_repeated_lines() {
+        // A reload is one whole-text replacement: the mark on the second `}` must not jump to
+        // the first `}` of the file just because the line now has another number.
+        let mut d = doc("a\n}\nb\n}\nc\n|");
+        d.set_mark_lines(&[3]);
+        d.set_bookmark(3, Some('1'));
+        d.replace_all("x\na\n}\nb\n}\nc\n").unwrap();
+        assert_eq!(d.mark_lines(), vec![4]);
+        assert_eq!(d.bookmarks(), vec![(4, Some('1'))]);
     }
 
     #[test]
