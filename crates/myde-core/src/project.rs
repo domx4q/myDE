@@ -117,6 +117,19 @@ impl Ignore {
 
 /// Files below `root` as relative paths. Skips hidden directories, `build`, `cmake-build-*`,
 /// `target`, `node_modules`, ignored entries and symlinks; stops after `limit` files.
+/// The `.gitignore` of `dir`, when it is a regular file: a planted pipe would block the open,
+/// a link to `/dev/zero` would fill the memory. More than 1 MiB is cut.
+pub(crate) fn read_gitignore(dir: &Path) -> Option<String> {
+    use std::io::Read;
+    let path = dir.join(".gitignore");
+    if !std::fs::metadata(&path).ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path).ok()?.take(1 << 20).read_to_end(&mut bytes).ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 pub fn list_files(root: &Path, limit: usize) -> FileList {
     let mut out = FileList::default();
     let mut ignore = Ignore::default();
@@ -130,7 +143,7 @@ fn walk(root: &Path, rel: &Path, depth: usize, limit: usize, ignore: &mut Ignore
         return;
     }
     let dir = root.join(rel);
-    if let Ok(text) = std::fs::read_to_string(dir.join(".gitignore")) {
+    if let Some(text) = read_gitignore(&dir) {
         ignore.add(rel, &text);
     }
     let Ok(rd) = std::fs::read_dir(&dir) else { return };
@@ -265,5 +278,20 @@ mod tests {
         assert_eq!(l.files.len(), 3);
         assert!(l.truncated);
         assert!(list_files(&d.join("missing"), 10).files.is_empty());
+    }
+
+    #[test]
+    fn a_planted_gitignore_that_is_no_file_is_skipped() {
+        // A pipe would block the open forever, a link to /dev/zero would fill the memory.
+        let d = tmp("fifo");
+        touch(&d, "a.c");
+        let c = std::ffi::CString::new(d.join(".gitignore").into_os_string().into_encoded_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        touch(&d, "sub/b.c");
+        std::os::unix::fs::symlink("/dev/zero", d.join("sub/.gitignore")).unwrap();
+        assert_eq!(rels(&list_files(&d, MAX_FILES)), vec!["a.c", "sub/b.c"]);
+        let mut t = crate::tree::FileTree::new(d.clone());
+        t.set_expanded(Path::new("sub"), true);
+        assert!(t.rows.iter().any(|e| e.name == "b.c"));
     }
 }

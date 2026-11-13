@@ -49,7 +49,7 @@ impl FileTree {
 
     fn walk(&mut self, rel: &Path, depth: usize, dimmed: bool, ignore: &mut Ignore, out: &mut Vec<Entry>) {
         let dir = self.root.join(rel);
-        if let Ok(text) = std::fs::read_to_string(dir.join(".gitignore")) {
+        if let Some(text) = crate::project::read_gitignore(&dir) {
             ignore.add(rel, &text);
         }
         let Ok(rd) = std::fs::read_dir(&dir) else { return };
