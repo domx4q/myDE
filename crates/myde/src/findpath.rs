@@ -213,6 +213,10 @@ impl App {
                 st.hits = p.hits.clone();
                 st.more = p.more;
                 st.done = p.done;
+                if st.done {
+                    // Fewer hits than before (one was just replaced): Enter and the preview need a hit.
+                    st.selected = st.selected.min(st.hits.len().saturating_sub(1));
+                }
             }
         }
     }
@@ -376,6 +380,8 @@ impl App {
     /// Replaces the given hits file by file as normal edits (journal, autosave, Ctrl+Z per file).
     /// Returns (replaced, skipped, files).
     fn replace_hits(&mut self, hits: &[Hit]) -> (usize, usize, usize) {
+        // A rename still being typed goes on first: ending its session below would drop it.
+        self.finish_inplace_renames();
         let Overlay::FindPath(st) = &self.overlay else { return (0, 0, 0) };
         let Ok(Some(re)) = st.opts.compile() else { return (0, 0, 0) };
         let repl = st.replace.as_ref().map(|f| f.text.clone()).unwrap_or_default();
