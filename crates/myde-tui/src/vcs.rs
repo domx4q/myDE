@@ -118,9 +118,14 @@ pub fn side_by_side(area: Rect) -> bool {
     area.width.saturating_sub(2) >= SIDE_BY_SIDE
 }
 
+/// First diff line of a side-by-side row (every row has at least one side).
+fn row_start((a, b): (Option<usize>, Option<usize>)) -> usize {
+    a.min(b).or(a).or(b).unwrap_or(0)
+}
+
 /// First diff line of each side-by-side row.
 fn row_starts(diff: &[DiffLine]) -> Vec<usize> {
-    side_rows(diff).into_iter().filter_map(|(a, b)| a.min(b).or(a).or(b)).collect()
+    side_rows(diff).into_iter().map(row_start).collect()
 }
 
 /// `top` moved by `delta` side-by-side rows (from the row that contains it).
@@ -185,7 +190,7 @@ fn render_side(buf: &mut Buffer, inner: Rect, v: &DiffView, theme: &Theme) {
     let rows = (inner.height - 1) as usize;
     // From the row that contains `top`.
     let all = side_rows(v.diff);
-    let first = row_starts(v.diff).iter().rposition(|&s| s <= v.top).unwrap_or(0);
+    let first = all.iter().rposition(|&r| row_start(r) <= v.top).unwrap_or(0);
     for (row, &(a, b)) in all.iter().skip(first).take(rows).enumerate() {
         let y = inner.y + row as u16;
         for (side, i, nums) in [(0, a, &old), (1, b, &new)] {

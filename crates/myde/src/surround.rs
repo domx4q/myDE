@@ -154,11 +154,16 @@ impl App {
         let value = if lit.starts_with('-') { format!("({lit})") } else { lit };
         let line = format!("#define {CONSTANT} {value}\n");
         let n = CONSTANT.chars().count();
-        // New places: the define's name, then each replacement shifted by what came before it.
-        let mut places = vec![(at + 8, at + 8 + n)];
-        let mut shift = line.chars().count() as isize;
+        // New places: the define's name, then each replacement shifted by what came before it
+        // (the define line too, which may also land below a literal).
+        let mut places = vec![(0, 0)];
+        let (mut shift, mut define) = (0isize, None);
         let mut primary = 0;
         for &(f, t) in &ranges {
+            if define.is_none() && f >= at {
+                define = Some((at as isize + shift) as usize);
+                shift += line.chars().count() as isize;
+            }
             let start = (f as isize + shift) as usize;
             if f == caret_at {
                 primary = places.len();
@@ -166,6 +171,8 @@ impl App {
             places.push((start, start + n));
             shift += n as isize - (t - f) as isize;
         }
+        let d = define.unwrap_or((at as isize + shift) as usize) + 8;
+        places[0] = (d, d + n);
         let mut changes = vec![Change { from: at, to: at, text: line }];
         changes.extend(ranges.iter().map(|&(f, t)| Change { from: f, to: t, text: CONSTANT.into() }));
         let version = dv.doc.version();

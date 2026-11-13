@@ -310,6 +310,22 @@ fn places_survive_a_restart() {
 }
 
 #[test]
+fn saving_with_many_places_in_a_big_file_is_quick() {
+    let d = tmp("many-places");
+    fs::write(d.join("a.c"), lines(200_000)).unwrap();
+    let mut a = app(&d, &["a.c"]);
+    for k in 0..100 {
+        let r = a.docs[a.active].doc.rope().clone();
+        let at = r.line_to_char(199_000 - k * 10);
+        a.docs[a.active].doc.set_sels(myde_core::Selections::caret(at));
+        typ(&mut a, "x");
+    }
+    let t = std::time::Instant::now();
+    a.save_all();
+    assert!(t.elapsed().as_millis() < 1000, "every autosave writes the places: {:?}", t.elapsed());
+}
+
+#[test]
 fn places_of_vanished_files_are_dropped_and_lines_clamped() {
     let d = tmp("vanish");
     fs::write(d.join("a.c"), lines(30)).unwrap();

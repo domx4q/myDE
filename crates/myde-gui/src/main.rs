@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalPosition;
-use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::ModifiersState;
 use winit::window::{Window, WindowId};
@@ -99,10 +99,7 @@ impl Gui {
 
     fn resize(&mut self, w: u32, h: u32) {
         let (cols, rows) = self.painter.grid_size(w, h);
-        let g = self.term.backend_mut();
-        if (g.cols, g.rows) != (cols, rows) {
-            g.resize(cols, rows);
-        }
+        grid::resize_term(&mut self.term, cols, rows);
         if let Some(v) = &mut self.view
             && let (Some(nw), Some(nh)) = (NonZeroU32::new(w), NonZeroU32::new(h))
             && v.surface.resize(nw, nh).is_ok()
@@ -202,7 +199,9 @@ impl ApplicationHandler<()> for Gui {
     }
 
     fn user_event(&mut self, _el: &ActiveEventLoop, _wake: ()) {
-        self.tick();
+        // Background threads wake once per message (terminal output: once per read); the tick
+        // in `about_to_wait` handles all of them after the queue is empty, like the terminal loop.
+        self.next_tick = Instant::now();
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, ev: WindowEvent) {
@@ -223,7 +222,11 @@ impl ApplicationHandler<()> for Gui {
                 self.app.force_quit();
                 el.exit();
             }
-            WindowEvent::Focused(false) => self.send(Event::FocusLost),
+            WindowEvent::Focused(false) => {
+                // A button released in another window sends no release here.
+                self.held = None;
+                self.send(Event::FocusLost);
+            }
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
                 let text = event.text.as_deref();
@@ -241,7 +244,7 @@ impl ApplicationHandler<()> for Gui {
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                self.held = (state == ElementState::Pressed).then_some(button);
+                self.held = keys::held_after(self.held, button, state);
                 let (c, r) = self.pointer;
                 if let Some(m) = keys::mouse_button(button, state, c, r, self.mods) {
                     self.send(Event::Mouse(m));

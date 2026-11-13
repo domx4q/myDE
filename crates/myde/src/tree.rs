@@ -167,8 +167,10 @@ impl App {
             self.compare_two_files();
             return true;
         }
-        let sel = self.tree.selected;
+        // Opening a folder reads the disk again: the list may have shrunk below the selection.
         let last = self.tree.tree.rows.len().saturating_sub(1);
+        self.tree.selected = self.tree.selected.min(last);
+        let sel = self.tree.selected;
         if plain {
             match k.code {
                 KeyCode::Up => self.tree_move(sel.saturating_sub(1)),
