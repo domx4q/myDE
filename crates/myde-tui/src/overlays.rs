@@ -75,10 +75,12 @@ pub(crate) fn field(
     let room = w.saturating_sub(lw) as usize;
     let (shown, skip, at) = f.view(room);
     buf.set_stringn(x + lw, y, &shown, room, bold);
-    if f.selected && f.sel_from >= skip {
-        let before: String = f.text.chars().skip(skip).take(f.sel_from - skip).collect();
+    if f.selected {
+        // A selection that starts left of the scrolled text is shown from the field's start.
+        let from = f.sel_from.max(skip);
+        let before: String = f.text.chars().skip(skip).take(from - skip).collect();
         let sx = unicode_width::UnicodeWidthStr::width(before.as_str());
-        let sel: String = f.text.chars().skip(f.sel_from).take(f.cursor.saturating_sub(f.sel_from)).collect();
+        let sel: String = f.text.chars().skip(from).take(f.cursor.saturating_sub(from)).collect();
         if sx < room {
             buf.set_stringn(x + lw + sx as u16, y, &sel, room - sx, bold.add_modifier(Modifier::REVERSED));
         }
@@ -279,6 +281,16 @@ mod tests {
     use super::*;
     use crate::buffer_lines;
     use myde_core::diff::diff_lines;
+
+    #[test]
+    fn a_scrolled_selected_field_still_shows_its_selection() {
+        let area = Rect::new(0, 0, 24, 5);
+        let mut buf = Buffer::empty(area);
+        let f = TextField::selected(&"x".repeat(60));
+        render_prompt(&mut buf, area, "T", " Name: ", &f, &Theme::darcula());
+        let row: Vec<bool> = (0..24).map(|x| buf[(x, 2)].modifier.contains(Modifier::REVERSED)).collect();
+        assert!(row.iter().filter(|&&r| r).count() > 10, "typing replaces the text: it looks selected {row:?}");
+    }
 
     #[test]
     fn find_bar_content_and_cursor() {
