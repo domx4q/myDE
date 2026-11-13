@@ -932,11 +932,14 @@ impl App {
                 true
             }
             Op::Delete => {
-                self.set_reg(reg, text, linewise, false);
                 let changes: Vec<Change> =
                     spans.iter().map(|&(a, b)| Change { from: a, to: b, text: String::new() }).collect();
                 let carets: Vec<usize> = spans.iter().map(|s| s.0).collect();
                 let done = self.vim_edit(changes, &carets, Assoc::Before);
+                // A refused edit (read-only file) deleted nothing: the register keeps its text.
+                if done {
+                    self.set_reg(reg, text, linewise, false);
+                }
                 if done && linewise {
                     let n = line_ranges.iter().map(|r| r.1 - r.0 + 1).sum::<usize>();
                     if n > 2 {
@@ -947,8 +950,7 @@ impl App {
                 done
             }
             Op::Change => {
-                self.set_reg(reg, text, linewise, false);
-                if linewise {
+                let done = if linewise {
                     let mut changes = Vec::new();
                     let mut carets = Vec::new();
                     for &(l1, l2) in &line_ranges {
@@ -957,7 +959,7 @@ impl App {
                         changes.push(Change { from: s, to: line_end(&rope, l2), text: ind.clone() });
                         carets.push(s);
                     }
-                    self.vim_edit(changes, &carets, Assoc::Before);
+                    let done = self.vim_edit(changes, &carets, Assoc::Before);
                     if let Some(dv) = self.active_doc() {
                         let r = dv.doc.rope();
                         let sels: Vec<Selection> = dv
@@ -969,15 +971,20 @@ impl App {
                             .collect();
                         self.set_carets(sels, 0);
                     }
+                    done
                 } else {
                     let changes: Vec<Change> =
                         spans.iter().map(|&(a, b)| Change { from: a, to: b, text: String::new() }).collect();
                     let carets: Vec<usize> = spans.iter().map(|s| s.0).collect();
                     if changes.iter().all(|c| c.from == c.to) {
                         self.set_carets(carets.iter().map(|&p| Selection::caret(p)).collect(), 0);
+                        true
                     } else {
-                        self.vim_edit(changes, &carets, Assoc::Before);
+                        self.vim_edit(changes, &carets, Assoc::Before)
                     }
+                };
+                if done {
+                    self.set_reg(reg, text, linewise, false);
                 }
                 self.begin_insert(1, false);
                 true
@@ -1858,16 +1865,19 @@ impl App {
         let lines = changes.len();
         let caret = line_start(&rope, hit_line);
         self.vim_begin_group();
-        self.vim_edit(changes, &[caret], Assoc::Before);
+        let done = self.vim_edit(changes, &[caret], Assoc::Before);
         self.vim_end_group();
-        if let Some(r) = self.rope() {
+        if done && let Some(r) = self.rope() {
             self.set_caret(first_non_ws(&r, hit_line.min(v::last_text_line(&r))));
         }
         self.vim.mode = Mode::Normal;
         self.vim_settle();
-        let (e, z) =
-            (if count == 1 { "Ersetzung" } else { "Ersetzungen" }, if lines == 1 { "Zeile" } else { "Zeilen" });
-        self.set_status(format!("{count} {e} in {lines} {z}"));
+        // A refused edit (read-only file) keeps its error in the status bar.
+        if done {
+            let (e, z) =
+                (if count == 1 { "Ersetzung" } else { "Ersetzungen" }, if lines == 1 { "Zeile" } else { "Zeilen" });
+            self.set_status(format!("{count} {e} in {lines} {z}"));
+        }
     }
 
     // ---- display ----
