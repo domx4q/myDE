@@ -199,7 +199,9 @@ impl ApplicationHandler<()> for Gui {
     }
 
     fn user_event(&mut self, _el: &ActiveEventLoop, _wake: ()) {
-        self.tick();
+        // Background threads wake once per message (terminal output: once per read); the tick
+        // in `about_to_wait` handles all of them after the queue is empty, like the terminal loop.
+        self.next_tick = Instant::now();
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, ev: WindowEvent) {
