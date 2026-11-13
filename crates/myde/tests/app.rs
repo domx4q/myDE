@@ -1390,6 +1390,18 @@ fn tab_expands_template_with_linked_fields() {
 }
 
 #[test]
+fn cutting_the_line_from_a_template_field_removes_it() {
+    let (_, mut a) = file("tpl-cut", "");
+    typ(&mut a, "fori");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    key(&mut a, KeyCode::Right, M::NONE);
+    assert!(a.docs[0].template.is_some(), "the caret is still in the field");
+    ctrl(&mut a, 'x');
+    assert_eq!(text(&a), "    \n}");
+    assert_eq!(a.clipboard.get(), ("for (int i = 0; i < n; i++) {\n".to_string(), true));
+}
+
+#[test]
 fn shift_tab_goes_back_to_the_previous_field() {
     let (_, mut a) = file("tpl-back", "");
     typ(&mut a, "pf");
