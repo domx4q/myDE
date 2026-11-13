@@ -100,7 +100,10 @@ impl Selections {
                     || (s.from() <= last.to() && (s.is_empty() || last.is_empty()));
                 if overlap {
                     let (from, to) = (last.from(), last.to().max(s.to()));
-                    let backward = last.is_backward() && s.is_backward();
+                    // A caret has no direction: it must not turn a backward selection around.
+                    let backward = (last.is_backward() || last.is_empty())
+                        && (s.is_backward() || s.is_empty())
+                        && !(last.is_empty() && s.is_empty());
                     let goal = last.goal;
                     *last = if backward { Selection::new(to, from) } else { Selection::new(from, to) };
                     last.goal = goal;
