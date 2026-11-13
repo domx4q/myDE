@@ -1,7 +1,7 @@
 //! A ratatui backend that keeps the screen as a grid of cells for the window to paint.
 
 use ratatui::backend::{Backend, ClearType, WindowSize};
-use ratatui::buffer::Cell;
+use ratatui::buffer::{Cell, CellWidth};
 use ratatui::layout::{Position, Size};
 use std::convert::Infallible;
 
@@ -50,6 +50,16 @@ impl GridBackend {
     }
 }
 
+/// New grid size for `t`. The next draw paints every cell: ratatui redraws in full only when it
+/// sees a new size, and a size changed and changed back before that draw would leave the grid empty.
+pub fn resize_term(t: &mut ratatui::Terminal<GridBackend>, cols: u16, rows: u16) {
+    let g = t.backend_mut();
+    if (g.cols, g.rows) != (cols, rows) {
+        g.resize(cols, rows);
+        let _ = t.clear();
+    }
+}
+
 impl Backend for GridBackend {
     type Error = Infallible;
 
@@ -59,10 +69,22 @@ impl Backend for GridBackend {
     {
         for (x, y, c) in content {
             if x < self.cols && y < self.rows {
-                let cell = &mut self.cells[usize::from(y) * usize::from(self.cols) + usize::from(x)];
-                if cell != c {
-                    *cell = c.clone();
-                    self.dirty = true;
+                let i = usize::from(y) * usize::from(self.cols) + usize::from(x);
+                // A wide char covers the next columns: a terminal blanks them, and ratatui never
+                // sends them again, so they would keep what was there before.
+                let end = (i + usize::from(c.cell_width().max(1))).min(i - usize::from(x) + usize::from(self.cols));
+                for (k, cell) in self.cells[i..end].iter_mut().enumerate() {
+                    let want = if k == 0 {
+                        c.clone()
+                    } else {
+                        let mut blank = Cell::default();
+                        blank.set_style(c.style());
+                        blank
+                    };
+                    if *cell != want {
+                        *cell = want;
+                        self.dirty = true;
+                    }
                 }
             }
         }
@@ -157,6 +179,26 @@ mod tests {
         other.set_symbol("x");
         t.backend_mut().draw([(0u16, 0u16, &other)].into_iter()).unwrap();
         assert!(t.backend().dirty);
+    }
+
+    #[test]
+    fn a_wide_char_covers_the_old_cell_after_it() {
+        let mut t = Terminal::new(GridBackend::new(4, 1)).unwrap();
+        t.draw(|f| f.render_widget(Paragraph::new("ab"), f.area())).unwrap();
+        t.draw(|f| f.render_widget(Paragraph::new("日"), f.area())).unwrap();
+        let g = t.backend();
+        assert_eq!(g.cell(0, 0).unwrap().symbol(), "日");
+        assert_eq!(g.cell(1, 0).unwrap().symbol(), " ", "a terminal blanks the second column");
+    }
+
+    #[test]
+    fn a_size_changed_and_back_before_a_draw_still_shows_the_screen() {
+        let mut t = Terminal::new(GridBackend::new(4, 1)).unwrap();
+        t.draw(|f| f.render_widget(Paragraph::new("ab"), f.area())).unwrap();
+        resize_term(&mut t, 3, 1);
+        resize_term(&mut t, 4, 1);
+        t.draw(|f| f.render_widget(Paragraph::new("ab"), f.area())).unwrap();
+        assert_eq!(t.backend().cell(0, 0).unwrap().symbol(), "a");
     }
 
     #[test]
