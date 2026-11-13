@@ -99,10 +99,7 @@ impl Gui {
 
     fn resize(&mut self, w: u32, h: u32) {
         let (cols, rows) = self.painter.grid_size(w, h);
-        let g = self.term.backend_mut();
-        if (g.cols, g.rows) != (cols, rows) {
-            g.resize(cols, rows);
-        }
+        grid::resize_term(&mut self.term, cols, rows);
         if let Some(v) = &mut self.view
             && let (Some(nw), Some(nh)) = (NonZeroU32::new(w), NonZeroU32::new(h))
             && v.surface.resize(nw, nh).is_ok()
