@@ -3434,6 +3434,39 @@ fn replace_in_path_one_hit_then_undo() {
 }
 
 #[test]
+fn replacing_the_last_hit_keeps_a_selection_inside_the_new_list() {
+    let (_, mut a) = two_files("rip-last");
+    ctrl_shift(&mut a, 'r');
+    typ(&mut a, "count");
+    wait_find(&mut a);
+    let n = find_hits(&a).len();
+    if let Overlay::FindPath(st) = &mut a.overlay {
+        st.selected = n - 1;
+    }
+    key(&mut a, KeyCode::Tab, M::NONE);
+    typ(&mut a, "total");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    wait_find(&mut a);
+    let Overlay::FindPath(st) = &a.overlay else { panic!() };
+    assert_eq!(st.hits.len(), n - 1);
+    assert!(st.selected < st.hits.len(), "Enter and the preview use the selected hit");
+}
+
+#[test]
+fn replace_in_path_during_an_inplace_rename_finishes_it() {
+    let (d, _, mut a) = inplace_app("inplace-rip");
+    typ(&mut a, "sum");
+    ctrl_shift(&mut a, 'r');
+    typ(&mut a, "f(void)");
+    wait_find(&mut a);
+    key(&mut a, KeyCode::Tab, M::NONE);
+    typ(&mut a, "h(void)");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(doc_text(&a, &d.join("a.c")).as_deref(), Some("int sum = 1;\nint h(void) { return sum; }\n"));
+    assert_eq!(doc_text(&a, &d.join("b.c")).as_deref(), Some("int g(void) { return sum; }\n"), "the rename went on");
+}
+
+#[test]
 fn replace_all_asks_then_replaces_with_groups_and_skips_changed_places() {
     let (d, mut a) = two_files("rip-all");
     ctrl_shift(&mut a, 'r');
