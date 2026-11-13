@@ -523,6 +523,14 @@ fn review_smaller_findings() {
     // After a key that moved the caret the saved chars belong elsewhere: Backspace only moves.
     assert_eq!(text_of("|abc", "Rx<CR><BS><Esc>"), "x\nbc");
     assert_eq!(text_of("|abc", "Rxy<Left><BS><Esc>"), "xyc");
+    // More matches than the highlight list holds: `n` still finds the next one, not the first.
+    let (mut a, _) = vim_app("search-many", &format!("{}|x;\n{}", "x;\n".repeat(10_003), "x;\n".repeat(5)));
+    keys(&mut a, "/x<CR>");
+    let d = &a.docs[a.active].doc;
+    assert_eq!(d.rope().char_to_line(d.sels().primary().head), 10_004);
+    keys(&mut a, "NN");
+    let d = &a.docs[a.active].doc;
+    assert_eq!(d.rope().char_to_line(d.sels().primary().head), 10_002);
     let (mut a, _) = vim_app("put-crlf", "|x");
     a.clipboard.set("a\r\nb\r\n".into(), false);
     keys(&mut a, "p");

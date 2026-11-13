@@ -646,7 +646,11 @@ impl App {
                 return None;
             }
         };
-        let matches = find_all(&rope, &re);
+        // Every match start, not `find_all`'s list for highlighting: that one stops at 10 000, and
+        // `n` past its end would wrap to the first match.
+        let text = rope.to_string();
+        let matches: Vec<usize> =
+            re.find_iter(&text).filter(|m| !m.is_empty()).map(|m| rope.byte_to_char(m.start())).collect();
         if matches.is_empty() {
             self.set_error(format!("Muster nicht gefunden: {pat}"));
             return None;
@@ -655,17 +659,17 @@ impl App {
         let mut wrapped = false;
         for _ in 0..n {
             let next = if forward {
-                matches.iter().find(|m| m.0 > p).or_else(|| {
+                matches.get(matches.partition_point(|&m| m <= p)).or_else(|| {
                     wrapped = true;
                     matches.first()
                 })
             } else {
-                matches.iter().rev().find(|m| m.0 < p).or_else(|| {
+                matches.partition_point(|&m| m < p).checked_sub(1).map(|i| &matches[i]).or_else(|| {
                     wrapped = true;
                     matches.last()
                 })
             };
-            p = next?.0;
+            p = *next?;
         }
         if wrapped {
             self.set_status(if forward {
