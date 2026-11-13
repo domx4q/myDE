@@ -495,7 +495,8 @@ impl App {
         let lines = self.run.console.lines();
         let (errors, warnings) = locations::count(&lines);
         for h in self.undefined_hints(&lines) {
-            self.run.console.print(&format!("\x1b[33m{h}\x1b[0m\n"));
+            // Names a file of the project: no escape sequences from its name.
+            self.run.console.print(&format!("\x1b[33m{}\x1b[0m\n", printable(&h)));
         }
         let msg = if errors > 0 {
             format!("Bauen fehlgeschlagen: {}", problems_text(errors, warnings))
