@@ -493,7 +493,9 @@ impl App {
         if !path.is_file() {
             return self.set_error(format!("{} gibt es nicht mehr", path.display()));
         }
-        self.go_to_lsp_place(path.to_path_buf(), (line as u32, col as u32));
+        // A typed `file.c:99999999999` means the end, not the line it wraps around to.
+        let clip = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        self.go_to_lsp_place(path.to_path_buf(), (clip(line), clip(col)));
     }
 }
 
