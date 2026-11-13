@@ -224,6 +224,15 @@ pub fn gdb_argv(tty: &Path) -> Vec<String> {
     .to_vec()
 }
 
+/// The gdb command for a one-time breakpoint on `line` (1-based) of `path`. `None` for a path
+/// with control characters: a `repl` evaluate runs every line of its text (`gdb.execute`), so a
+/// file name with a line break (from a downloaded project) would start any gdb command, `shell`
+/// included.
+fn tbreak_command(path: &Path, line: usize) -> Option<String> {
+    let p = path.display().to_string();
+    (!p.chars().any(char::is_control)).then(|| format!("tbreak {p}:{line}"))
+}
+
 fn body_str(v: &Value, k: &str) -> String {
     v.get(k).and_then(Value::as_str).unwrap_or_default().to_string()
 }
@@ -766,15 +775,14 @@ impl App {
     pub fn run_to_cursor(&mut self) {
         let Some(dv) = self.active_doc() else { return };
         let line = dv.doc.rope().char_to_line(dv.doc.sels().primary().head) + 1;
-        let path = dv.doc.path.display().to_string();
+        let command = tbreak_command(&dv.doc.path, line);
         if self.debug.phase != Phase::Stopped {
             return self.debug_step("continue");
         }
-        self.debug_request(
-            "evaluate",
-            json!({"expression": format!("tbreak {path}:{line}"), "context": "repl"}),
-            Pending::Setup,
-        );
+        let Some(command) = command else {
+            return self.set_error("Dateiname mit Steuerzeichen – hier einen Haltepunkt setzen (Ctrl+F8), dann F9");
+        };
+        self.debug_request("evaluate", json!({"expression": command, "context": "repl"}), Pending::Setup);
         self.debug_step("continue");
     }
 
@@ -1126,6 +1134,13 @@ mod tests {
         assert_eq!(gdb_major("GNU gdb (Debian 13.1-3) 13.1"), Some(13));
         assert_eq!(gdb_major("GNU gdb (Ubuntu 15.0.50.20240403-0ubuntu1) 15.0.50.20240403-git"), Some(15));
         assert_eq!(gdb_major(""), None);
+    }
+
+    #[test]
+    fn run_to_cursor_never_sends_a_second_gdb_command() {
+        assert_eq!(tbreak_command(Path::new("/p/ü b.c"), 7).as_deref(), Some("tbreak /p/ü b.c:7"));
+        assert_eq!(tbreak_command(Path::new("/p/a\nshell touch x\n.c"), 7), None);
+        assert_eq!(tbreak_command(Path::new("/p/a\rb.c"), 7), None);
     }
 
     #[test]
