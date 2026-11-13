@@ -54,15 +54,14 @@ pub fn search_text(path: &Path, text: &str, re: &Regex, limit: usize) -> Vec<Hit
     out
 }
 
-/// The replacement text of hit `h`: with regex groups expanded at the match's real place in its
-/// line (so `\B`, `^` and look-around see their context). `None` when it no longer matches there.
-fn replacement(rope: &ropey::Rope, h: &Hit, re: &Regex, repl: &str, regex: bool) -> Option<String> {
+/// The replacement text of hit `h`, which starts at byte `start` of `full` (the whole text, as
+/// searched: `\B`, `^`, look-around and matches over several lines see their context). `None`
+/// when it no longer matches there.
+fn replacement(full: &str, start: usize, h: &Hit, re: &Regex, repl: &str, regex: bool) -> Option<String> {
     if !regex {
         return Some(repl.to_string());
     }
-    let line = rope.line(h.line).to_string();
-    let start = line.char_indices().nth(h.col).map_or(line.len(), |(b, _)| b);
-    let caps = re.captures_at(&line, start)?;
+    let caps = re.captures_at(full, start)?;
     let m = caps.get(0)?;
     if m.start() != start || m.as_str() != h.matched {
         return None;
@@ -75,6 +74,7 @@ fn replacement(rope: &ropey::Rope, h: &Hit, re: &Regex, repl: &str, regex: bool)
 /// One edit replacing every hit whose text is still there; returns it and the number skipped.
 pub fn replacement_edit(doc: &Document, hits: &[Hit], re: &Regex, repl: &str, regex: bool) -> (Option<Edit>, usize) {
     let rope = doc.rope();
+    let full = if regex { rope.to_string() } else { String::new() };
     let mut changes = Vec::new();
     let mut skipped = 0;
     for h in hits {
@@ -89,7 +89,8 @@ pub fn replacement_edit(doc: &Document, hits: &[Hit], re: &Regex, repl: &str, re
         }
         let from = rope.line_to_char(h.line) + h.col;
         let to = from + h.matched.chars().count();
-        let Some(text) = replacement(rope, h, re, repl, regex) else {
+        let start = if regex { rope.char_to_byte(from) } else { 0 };
+        let Some(text) = replacement(&full, start, h, re, repl, regex) else {
             skipped += 1;
             continue;
         };
@@ -177,5 +178,17 @@ mod tests {
         let mut doc = doc;
         doc.apply(e.unwrap()).unwrap();
         assert_eq!((doc.rope().to_string().as_str(), skipped), ("xbar\n", 0));
+    }
+
+    #[test]
+    fn regex_hits_over_several_lines_are_replaced() {
+        let r = Query { text: r"(\w+)\n(\w+)".into(), regex: true, ..Default::default() }.compile().unwrap().unwrap();
+        let text = "foo\nbar\n";
+        let hits = search_text(Path::new("/p/a.c"), text, &r, 10);
+        let mut doc = Document::new(PathBuf::from("/p/a.c"), text);
+        let (e, skipped) = replacement_edit(&doc, &hits, &r, "$2 $1", true);
+        assert_eq!(skipped, 0);
+        doc.apply(e.unwrap()).unwrap();
+        assert_eq!(doc.rope().to_string(), "bar foo\n");
     }
 }
