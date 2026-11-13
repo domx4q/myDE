@@ -144,6 +144,9 @@ mod tests {
         assert_eq!(run_sels("a«bc»d", |d| right(d, false)), "abc|d");
         assert_eq!(run_sels("a|bc", |d| right(d, true)), "a«b»c");
         assert_eq!(run_sels("|a", |d| left(d, false)), "|a");
+        // A caret merging into a selection keeps its direction: the head stays where it moved.
+        assert_eq!(run_sels("|a|b", |d| left(d, true)), "»a«b");
+        assert_eq!(run_sels("a|b|", |d| right(d, true)), "a«b»");
     }
 
     #[test]
