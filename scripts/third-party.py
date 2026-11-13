@@ -26,7 +26,7 @@ tree = subprocess.run(
     cargo[:1] + ["tree", *cargo[1:], *manifest, "-p", args.package, "--no-default-features",
                  "--features", args.features, "--target", args.target, "-e", "normal",
                  "--prefix", "none", "-f", "{p}"],
-    check=True, capture_output=True, text=True).stdout
+    check=True, capture_output=True, encoding="utf-8").stdout
 linked = set()
 for line in tree.splitlines():
     m = re.match(r"(\S+) v(\S+)( \(proc-macro\))?", line)
@@ -35,7 +35,7 @@ for line in tree.splitlines():
 meta = json.loads(subprocess.run(
     cargo[:1] + ["metadata", *cargo[1:], *manifest, "--format-version", "1",
                  "--filter-platform", args.target],
-    check=True, capture_output=True, text=True).stdout)
+    check=True, capture_output=True, encoding="utf-8").stdout)
 own = set(meta["workspace_members"])
 
 LICENSE_FILE = re.compile(r"^(licen[cs]e|copying|copyright|notice|unlicense)", re.I)
@@ -53,18 +53,19 @@ for pkg in sorted(meta["packages"], key=lambda p: (p["name"], p["version"])):
         raise SystemExit(f"keine Lizenzdatei in {root}")
     count += 1
     for f in files:
-        groups.setdefault(f.read_text(errors="replace").strip(), []).append(head)
+        groups.setdefault(f.read_text(encoding="utf-8", errors="replace").strip(), []).append(head)
 
-with open(args.out, "w") as out:
+# UTF-8 whatever the locale: cargo, the license files and the output all are.
+with open(args.out, "w", encoding="utf-8") as out:
     out.write(f"Third-party software in {args.package} (features: {args.features}, "
               f"target: {args.target})\n\n")
     extra = sorted((repo / "dist" / "licenses").glob("*.txt"))
     if "musl" not in args.target:  # glibc is linked dynamically, from the system
         extra = [f for f in extra if f.name != "musl.txt"]
     out.write(f"{count} crates from crates.io, then: "
-              + ", ".join(f.read_text().split(" (")[0] for f in extra) + ".\n")
+              + ", ".join(f.read_text(encoding="utf-8").split(" (")[0] for f in extra) + ".\n")
     for text, crates in groups.items():
         out.write("\n" + "=" * 78 + "\n" + "\n".join(dict.fromkeys(crates)) + "\n" + "-" * 78 + "\n")
         out.write(text + "\n")
     for f in extra:
-        out.write("\n" + "=" * 78 + "\n" + f.read_text().strip() + "\n")
+        out.write("\n" + "=" * 78 + "\n" + f.read_text(encoding="utf-8").strip() + "\n")

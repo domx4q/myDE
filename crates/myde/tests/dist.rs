@@ -436,3 +436,25 @@ fn release_never_ships_stale_pdf_text() {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(!root.join("out/myde/notes/.text/f.pdf.txt").exists(), "old text from the user's folder must not ship");
 }
+
+/// Crate metadata and license texts are UTF-8 whatever the locale (an old ISO-8859 one, or C
+/// without Python's coercion).
+#[test]
+fn third_party_list_does_not_depend_on_the_locale() {
+    if Command::new("python3").arg("--version").output().is_err() {
+        eprintln!("python3 fehlt – Test übersprungen");
+        return;
+    }
+    let root = checkout("licenses");
+    let txt = root.join("THIRD-PARTY.txt");
+    let out = output(
+        Command::new("python3")
+            .arg(format!("{REPO}/scripts/third-party.py"))
+            .arg(&txt)
+            .env("LC_ALL", "C")
+            .env("PYTHONCOERCECLOCALE", "0")
+            .env("PYTHONUTF8", "0"),
+    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(fs::read_to_string(&txt).unwrap().contains(" – "), "the dash after each crate is kept");
+}
