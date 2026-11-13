@@ -660,6 +660,30 @@ fn refactor_menu_lists_what_fits_and_runs_the_choice() {
     assert!(pump(&mut a, |_| recorded(&rec).contains("textDocument/hover")));
 }
 
+/// The menu shows the keys as the keymap has them, also the user's own `keymap.xml`.
+#[test]
+fn refactor_menu_shows_the_keys_of_the_own_keymap() {
+    let (d, _, _) = lsp_app("menu-keys", EXPR_C, json!({}));
+    fs::write(
+        d.join("config/keymap.xml"),
+        r#"<keymap name="k" parent="$default"><action id="ChangeSignature"><keyboard-shortcut first-keystroke="control alt F6"/></action><action id="SafeDelete"/></keymap>"#,
+    )
+    .unwrap();
+    let mut a = App::new(Options {
+        files: vec![d.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    assert!(pump(&mut a, |a| a.lsp.is_ready()));
+    key(&mut a, KeyCode::Char('t'), M::CONTROL | M::ALT | M::SHIFT);
+    let rows = pick(&a).1;
+    let row = |name: &str| rows.iter().find(|r| r.starts_with(name)).cloned().unwrap_or_default();
+    assert!(row("Signatur ändern").ends_with("Ctrl+Alt+F6"), "{rows:?}");
+    assert_eq!(row("Sicher löschen").trim_end(), "Sicher löschen", "no key left: {rows:?}");
+    assert!(row("Umbenennen").ends_with("Shift+F6"), "{rows:?}");
+}
+
 // ---- Review findings ----
 
 #[test]
