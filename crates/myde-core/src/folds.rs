@@ -120,14 +120,15 @@ pub fn regions(rope: &Rope, lang: Lang, brackets: &[(usize, char)]) -> Vec<Fold>
             let text = line_string(rope, line);
             let ls = line_start(rope, line);
             let (spans, next) = lex_line(lang, &text, state);
-            if state != LexState::BlockComment && next == LexState::BlockComment {
-                comment = spans.iter().rfind(|s| s.tok == Tok::Comment).map(|s| ls + s.start);
-            }
-            if state == LexState::BlockComment
-                && next != LexState::BlockComment
-                && let (Some(o), Some(i)) = (comment.take(), text.find("*/"))
+            // The open comment ends at the first `*/`, even when another one opens after it.
+            let end = if state == LexState::BlockComment { text.find("*/") } else { None };
+            if let Some(i) = end
+                && let Some(o) = comment.take()
             {
                 out.push(Fold { open: o, close: ls + text[..i].chars().count() + 1, kind: FoldKind::Comment });
+            }
+            if next == LexState::BlockComment && (state != LexState::BlockComment || end.is_some()) {
+                comment = spans.iter().rfind(|s| s.tok == Tok::Comment).map(|s| ls + s.start);
             }
             state = next;
             if text.trim_start().starts_with("#include") {
@@ -251,6 +252,13 @@ mod tests {
         tx.apply(&mut r);
         map(&mut f, &[tx.changes().to_vec()]);
         assert_eq!(hidden_range(&r, &f[0]), Some((2, 2)));
+    }
+
+    #[test]
+    fn a_comment_opened_where_another_ends_is_a_fold_of_its_own() {
+        // One fold from the first `/*` to the last `*/` would hide `int z;`.
+        let (r, f) = regions_of("/* x\n y */ int z; /* w\n v */\n");
+        assert_eq!(ranges(&r, &f), vec![(2, 2, "…*/".into())]);
     }
 
     #[test]
