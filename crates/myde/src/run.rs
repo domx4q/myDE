@@ -139,6 +139,19 @@ fn printable(s: &str) -> String {
     s.chars().map(|c| if c.is_control() { '?' } else { c }).collect()
 }
 
+/// Screen column of each char of visible row `row` as `Screen::rows` writes it (blanks between
+/// contents count, wide continuations not): a place's char offsets as columns, also behind wide
+/// or combining characters.
+fn char_cols(console: &Console, row: u16) -> Vec<u16> {
+    let mut out = Vec::new();
+    let mut col = 0;
+    while let Some(cell) = console.screen().cell(row, col) {
+        out.extend(std::iter::repeat_n(col, cell.contents().chars().count().max(1)));
+        col += if cell.is_wide() { 2 } else { 1 };
+    }
+    out
+}
+
 /// The file a place names: absolute, or relative to the project or the program's folder.
 fn resolve(path: &str, root: &Path, cwd: &Path) -> Option<PathBuf> {
     let p = Path::new(path);
@@ -865,10 +878,12 @@ impl App {
                     Severity::Warning => self.theme.warning,
                     _ => self.theme.fg,
                 };
+                let at = char_cols(&self.run.console, r as u16);
+                let col = |i: usize| at.get(i).copied().unwrap_or(cols);
                 Some(Mark {
                     row: r as u16,
-                    from: loc.start as u16,
-                    to: loc.end as u16,
+                    from: col(loc.start),
+                    to: col(loc.end),
                     color,
                     selected: self.run.selected == Some(top + r),
                 })
@@ -907,5 +922,21 @@ mod tests {
         assert_eq!(printable("a\x1b[31mb\nc"), "a?[31mb?c");
         assert_eq!(problems_text(2, 1), "2 Fehler, 1 Warnung");
         assert_eq!(problems_text(1, 0), "1 Fehler");
+    }
+
+    #[test]
+    fn place_offsets_become_screen_columns() {
+        let mut c = Console::new(3, 20);
+        // Wide, combining (U+0308), a gap.
+        c.print("你  x.c:1\na\u{308}b x.c:2");
+        let rows: Vec<String> = c.screen().rows(0, 20).collect();
+        assert_eq!(rows[..2], ["你  x.c:1", "a\u{308}b x.c:2"]);
+        assert_eq!(&char_cols(&c, 0)[..9], [0, 2, 3, 4, 5, 6, 7, 8, 9]);
+        assert_eq!(&char_cols(&c, 1)[..9], [0, 0, 1, 2, 3, 4, 5, 6, 7]);
+        for (r, want) in [(0, (4, 9)), (1, (3, 8))] {
+            let loc = locations::find(&rows[r]).unwrap();
+            let at = char_cols(&c, r as u16);
+            assert_eq!((at[loc.start], at[loc.end]), want, "row {r}: the place's screen columns");
+        }
     }
 }
