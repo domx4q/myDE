@@ -96,7 +96,16 @@ pub fn define_at(rope: &Rope) -> usize {
         kinds.push(is_directive.then(|| if continued { "" } else { directive(t) }));
         continued = is_directive && t.ends_with('\\');
         if in_comment || (t.starts_with("/*") && !is_directive) {
-            in_comment = !t.contains("*/");
+            // What follows the comment's end on this line (`/* x */ int a;`) may be code.
+            let body = if in_comment { t } else { &t[2..] };
+            match body.rfind("*/").map(|e| body[e + 2..].trim()) {
+                Some(rest) if rest.starts_with("/*") => in_comment = !rest[2..].contains("*/"),
+                Some(rest) => {
+                    in_comment = false;
+                    code[line] = !(rest.is_empty() || rest.starts_with("//"));
+                }
+                None => in_comment = true,
+            }
         } else if !(is_directive || t.is_empty() || t.starts_with("//")) {
             code[line] = true;
         }
@@ -181,6 +190,11 @@ mod tests {
         let guard = "#ifndef A_H\n#define A_H\n\nint f(void);\n#endif\n";
         assert_eq!(define_at(&Rope::from_str(guard)), "#ifndef A_H\n#define A_H\n".len());
         assert_eq!(define_at(&Rope::from_str("/* c\n */\nint x;\n")), 0);
+        // Code after a comment on the same line is code: the define must stay above it.
+        assert_eq!(define_at(&Rope::from_str("/* cfg */ int limit = 10;\n#include <stdlib.h>\n")), 0);
+        assert_eq!(define_at(&Rope::from_str("/* a\n */ int x = 10;\n#include <stdlib.h>\n")), 0);
+        let two = "/* a */ /* b\n */\n#include <stdlib.h>\nint x;\n";
+        assert_eq!(define_at(&Rope::from_str(two)), at(two, "int x"), "a second comment is no code");
     }
 
     #[test]
