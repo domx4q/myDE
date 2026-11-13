@@ -179,6 +179,19 @@ fn introduce_constant_only_this_and_refusal() {
     assert!(status(&a).contains("Zahl"), "{}", status(&a));
 }
 
+#[test]
+fn introduce_constant_names_the_right_places_when_the_define_lands_below_the_literal() {
+    // The line with the literal starts with a comment: the define goes below it.
+    let src = "#include <stdio.h>\n/* Grenze */ int max = 10;\n#define LIMIT 5\nint main(void){return 0;}\n";
+    let mut a = app("const-below", "main.c", src);
+    caret(&mut a, 1, 23);
+    key(&mut a, KeyCode::Char('c'), M::CONTROL | M::ALT);
+    typ(&mut a, "MAX");
+    let t = text(&a);
+    assert!(t.contains("#define MAX 10\n"), "{t:?}");
+    assert_eq!(t.replace("#define MAX 10\n", ""), src.replace("= 10;", "= MAX;"), "nothing else typed over");
+}
+
 // ---- Review findings ----
 
 #[test]
