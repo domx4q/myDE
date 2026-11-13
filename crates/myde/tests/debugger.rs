@@ -484,3 +484,17 @@ fn debugger_refuses_a_missing_input_file() {
     until(&mut a, "message", |a| a.status().is_some_and(|s| s.contains("Eingabedatei")));
     assert!(!a.debug_active());
 }
+
+#[test]
+fn debugger_names_a_missing_working_folder_instead_of_blaming_gdb() {
+    if myde::debug::gdb_check().is_err() {
+        return;
+    }
+    let (d, mut a) = debug_cfg("nocwd", "[]", "");
+    let toml = fs::read_to_string(d.join(".myde/run.toml")).unwrap();
+    fs::write(d.join(".myde/run.toml"), format!("{toml}cwd = \"weg\"\n")).unwrap();
+    key(&mut a, KeyCode::F(9), M::SHIFT);
+    until(&mut a, "message", |a| a.status().is_some_and(|s| s.contains("gibt es nicht") || s.contains("gdb")));
+    assert_eq!(a.status(), Some("Arbeitsordner weg gibt es nicht"));
+    assert!(!a.debug_active());
+}
