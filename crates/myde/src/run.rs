@@ -96,7 +96,7 @@ pub struct RunState {
     pub flags_asked: bool,
     /// The build is for the debugger (Shift+F9): the program starts under gdb.
     pub debug_after: bool,
-    /// Chosen run configuration per main file (relative path → name), this session.
+    /// Chosen run configuration per main file (`choice_key` → name), this session.
     pub config_choice: HashMap<String, String>,
     /// Target waiting for the compile_flags.txt answer.
     pending_target: Option<Target>,
@@ -153,6 +153,11 @@ fn char_cols(console: &Console, row: u16) -> Vec<u16> {
 }
 
 /// The file a place names: absolute, or relative to the project or the program's folder.
+/// Key of `path` in `config_choice`: the whole path (two subprojects may both have a main.c).
+pub(crate) fn choice_key(path: &Path) -> String {
+    path.display().to_string()
+}
+
 fn resolve(path: &str, root: &Path, cwd: &Path) -> Option<PathBuf> {
     let p = Path::new(path);
     if p.is_absolute() {
@@ -222,7 +227,12 @@ impl App {
     pub(crate) fn start_or_ask(&mut self, target: Target, run: bool) {
         let c_file = self.lang_of(&target.file) == Lang::C;
         let scratch = self.is_scratch(&target.file);
-        if target.kind == Kind::Auto && c_file && !scratch && !self.run.flags_asked && !self.has_compile_db() {
+        if target.kind == Kind::Auto
+            && c_file
+            && !scratch
+            && !self.run.flags_asked
+            && !self.has_compile_db(&target.file)
+        {
             self.run.flags_asked = true;
             self.run.pending_target = Some(target);
             self.overlay = Overlay::Confirm(ConfirmState {
@@ -245,24 +255,30 @@ impl App {
     /// Target for `path` with its chosen (else first) run configuration.
     pub(crate) fn plan_configured(&mut self, path: &Path) -> Option<Target> {
         let t = self.plan_for(path)?;
-        let rel = path.strip_prefix(&self.root).unwrap_or(path).display().to_string();
-        let mut config = self.config_of(&rel);
+        let mut config = self.config_of(path);
         // make/CMake build the project from any file: without a configuration of its own, the
         // last start's configuration stays (as in an automatic build from a helper file).
-        let last = self.run.target.as_ref().filter(|l| l.kind == t.kind);
-        if config.is_none() && matches!(t.kind, Kind::Make | Kind::CMake) && !self.run.config_choice.contains_key(&rel)
+        let last = self
+            .run
+            .target
+            .as_ref()
+            .filter(|l| l.kind == t.kind && self.config_root(&l.file) == self.config_root(path));
+        if config.is_none()
+            && matches!(t.kind, Kind::Make | Kind::CMake)
+            && !self.run.config_choice.contains_key(&choice_key(path))
         {
             let name = last.and_then(|l| l.config.as_ref()).map(|c| c.name.clone());
-            config = name.and_then(|n| self.run_configs().into_iter().find(|c| c.name == n));
+            config = name.and_then(|n| self.run_configs(path).into_iter().find(|c| c.name == n));
         }
         Some(self.with_config(t, config))
     }
 
-    /// The chosen (else first) configuration of the file `rel`; `None` when chosen to run without.
-    fn config_of(&mut self, rel: &str) -> Option<RunConfig> {
-        let mut list: Vec<RunConfig> = self.run_configs().into_iter().filter(|c| c.file == rel).collect();
+    /// The chosen (else first) configuration of `path`; `None` when chosen to run without.
+    fn config_of(&mut self, path: &Path) -> Option<RunConfig> {
+        let rel = path.strip_prefix(self.config_root(path)).unwrap_or(path).display().to_string();
+        let mut list: Vec<RunConfig> = self.run_configs(path).into_iter().filter(|c| c.file == rel).collect();
         // "": chosen to run without a configuration.
-        match self.run.config_choice.get(rel).map(String::as_str) {
+        match self.run.config_choice.get(&choice_key(path)).map(String::as_str) {
             Some("") => None,
             Some(n) => {
                 let at = list.iter().position(|c| c.name == n);
@@ -279,17 +295,26 @@ impl App {
         let (file, name) = (last.file.clone(), last.config.as_ref().map(|c| c.name.clone()));
         let t = self.plan_for(&file)?;
         // Renamed since: the file's chosen configuration.
-        let rel = file.strip_prefix(&self.root).unwrap_or(&file).display().to_string();
-        let config = match name.and_then(|n| self.run_configs().into_iter().find(|c| c.name == n)) {
+        let config = match name.and_then(|n| self.run_configs(&file).into_iter().find(|c| c.name == n)) {
             Some(c) => Some(c),
-            None => self.config_of(&rel),
+            None => self.config_of(&file),
         };
         Some(self.with_config(t, config))
     }
 
-    /// The project's run configurations; a broken file is reported.
-    pub(crate) fn run_configs(&mut self) -> Vec<RunConfig> {
-        let (list, err) = runconfig::load(&self.root);
+    /// Folder whose `.myde/run.toml` holds the run configurations of `path`: its subproject.
+    pub(crate) fn config_root(&self, path: &Path) -> PathBuf {
+        build::subproject(path, &self.root)
+    }
+
+    /// The run configurations of `path`'s subproject; a broken file is reported.
+    pub(crate) fn run_configs(&mut self, path: &Path) -> Vec<RunConfig> {
+        self.run_configs_in(&self.config_root(path))
+    }
+
+    /// The run configurations in `root/.myde/run.toml`; a broken file is reported.
+    pub(crate) fn run_configs_in(&mut self, root: &Path) -> Vec<RunConfig> {
+        let (list, err) = runconfig::load(root);
         if let Some(e) = err {
             self.set_error(e);
         }
@@ -303,7 +328,7 @@ impl App {
             .as_ref()
             .is_some_and(|c| c.first().is_some_and(|p| p == "cargo") || c.get(2).is_some_and(|a| a == "."));
         if let Some(c) = config.as_ref().filter(|_| !module) {
-            t.cwd = c.cwd_in(&self.root, &t.cwd);
+            t.cwd = c.cwd_in(&self.config_root(&t.file), &t.cwd);
         }
         t.config = config;
         t
@@ -537,24 +562,31 @@ impl App {
         }
     }
 
-    fn has_compile_db(&self) -> bool {
+    fn has_compile_db(&self, file: &Path) -> bool {
+        let root = self.build_root(file);
         ["compile_commands.json", "compile_flags.txt", "build/compile_commands.json"]
             .iter()
-            .any(|f| self.root.join(f).is_file())
+            .any(|f| root.join(f).is_file())
     }
 
     /// Answer to the compile_flags.txt question; the build runs either way.
     pub(crate) fn compile_flags_answer(&mut self, create: bool, run: bool) {
         if create {
+            // Beside the file: its folder becomes a subproject of its own (with its build/).
+            let dir = self.run.pending_target.as_ref().and_then(|t| t.file.parent()).unwrap_or(&self.root);
             // Only a new file: never through a (planted) link, never over one made meanwhile.
             let made = std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
-                .open(self.root.join("compile_flags.txt"))
+                .open(dir.join("compile_flags.txt"))
                 .and_then(|mut f| std::io::Write::write_all(&mut f, b"-Wall\n-Wextra\n-I.\n"));
             match made {
                 Ok(()) => self.lsp.restart(),
                 Err(e) => return self.set_error(format!("compile_flags.txt: {e}")),
+            }
+            // Planned for the old subproject: build/ and the run configuration move along.
+            if let Some(t) = self.run.pending_target.take() {
+                self.run.pending_target = self.plan_configured(&t.file).or(Some(t));
             }
         }
         match self.run.pending_target.take() {
@@ -565,7 +597,8 @@ impl App {
 
     /// The program to start after a make/CMake build, or `None` (question asked or none found).
     fn find_program(&mut self, t: &Target) -> Option<PathBuf> {
-        let dir = if t.kind == Kind::CMake { self.root.join("build") } else { self.root.clone() };
+        let root = self.build_root(&t.file);
+        let dir = if t.kind == Kind::CMake { root.join("build") } else { root };
         match build::choose(build::programs(&dir, 3), t.stem.as_deref()) {
             Choice::One(p) => Some(p),
             Choice::Ask(list) => {
@@ -605,11 +638,12 @@ impl App {
         if names.is_empty() {
             return Vec::new();
         }
-        let list = myde_core::project::list_files(&self.root, MAX_FILES);
+        let root = self.build_root(&t.file);
+        let list = myde_core::project::list_files(&root, MAX_FILES);
         let files: Vec<PathBuf> = list
             .files
             .iter()
-            .map(|r| self.root.join(r))
+            .map(|r| root.join(r))
             .filter(|p| p.extension().is_some_and(|e| e == "c") && !t.sources.contains(p))
             .collect();
         let docs = &self.docs;
