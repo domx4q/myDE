@@ -231,6 +231,7 @@ mod tests {
 
 use crate::app::App;
 use crate::overlay::{ConfirmKind, ConfirmState, Overlay, PickKind, PickState};
+use crate::run::choice_key;
 use myde_core::shellwords;
 use myde_tui::field::TextField;
 use myde_tui::input;
@@ -279,17 +280,28 @@ impl Form {
 }
 
 impl App {
-    /// The active file relative to the project.
+    /// The active file, if any.
+    fn active_path(&self) -> Option<PathBuf> {
+        self.active_doc().map(|d| d.doc.path.clone())
+    }
+
+    /// The folder Alt+Shift+F10 works in: the subproject of the active file, else the project.
+    fn configs_root(&self) -> PathBuf {
+        self.active_path().map_or_else(|| self.root.clone(), |p| self.config_root(&p))
+    }
+
+    /// The active file relative to its subproject.
     fn active_rel(&self) -> Option<String> {
-        let p = &self.active_doc()?.doc.path;
-        p.strip_prefix(&self.root).ok().map(|r| r.display().to_string())
+        let p = self.active_path()?;
+        p.strip_prefix(self.configs_root()).ok().map(|r| r.display().to_string())
     }
 
     /// `ChooseRunConfiguration` (Alt+Shift+F10).
     pub fn choose_run_configuration(&mut self) {
-        let list = self.run_configs();
+        let root = self.configs_root();
+        let list = self.run_configs_in(&root);
         let rel = self.active_rel();
-        let chosen = rel.as_ref().and_then(|r| self.run.config_choice.get(r).cloned());
+        let chosen = self.active_path().and_then(|p| self.run.config_choice.get(&choice_key(&p)).cloned());
         let mut entries = Vec::new();
         let mut rows = Vec::new();
         for c in list {
@@ -334,8 +346,8 @@ impl App {
     pub(crate) fn run_entry_chosen(&mut self, e: Entry) {
         match e {
             Entry::Config(c) => {
-                self.run.config_choice.insert(c.file.clone(), c.name.clone());
-                let path = self.root.join(&c.file);
+                let path = self.configs_root().join(&c.file);
+                self.run.config_choice.insert(choice_key(&path), c.name.clone());
                 if !path.is_file() {
                     return self.set_error(format!("Datei {} gibt es nicht", c.file));
                 }
@@ -350,8 +362,7 @@ impl App {
                 self.run_planned("Keine main()-Funktion in dieser Datei".into(), |app| {
                     let path = app.active_doc()?.doc.path.clone();
                     let t = app.plan_for(&path).or_else(|| app.replan_last())?;
-                    let rel = t.file.strip_prefix(&app.root).unwrap_or(&t.file).display().to_string();
-                    app.run.config_choice.insert(rel, String::new());
+                    app.run.config_choice.insert(choice_key(&t.file), String::new());
                     Some(app.with_config(t, None))
                 });
             }
@@ -382,7 +393,7 @@ impl App {
 
     /// The configurations for changing them; `None` (with a message) while the file is broken.
     fn run_configs_for_write(&mut self) -> Option<Vec<RunConfig>> {
-        let (list, err) = load(&self.root);
+        let (list, err) = load(&self.configs_root());
         match err {
             Some(e) => {
                 self.set_error(format!("{e} – erst reparieren"));
@@ -395,7 +406,7 @@ impl App {
     pub(crate) fn delete_run_config(&mut self, name: &str) {
         let Some(mut list) = self.run_configs_for_write() else { return };
         list.retain(|c| c.name != name);
-        match save(&self.root, &list) {
+        match save(&self.configs_root(), &list) {
             Ok(()) => self.set_status(format!("Run-Konfiguration „{name}“ gelöscht")),
             Err(e) => self.set_error(format!(".myde/run.toml: {e}")),
         }
@@ -426,7 +437,8 @@ impl App {
             Ok(c) => c,
             Err(e) => return self.set_status(e),
         };
-        match normalize(&self.root, &c.file) {
+        let root = self.configs_root();
+        match normalize(&root, &c.file) {
             Ok(file) => c.file = file,
             Err(e) => return self.set_status(e),
         }
@@ -434,17 +446,17 @@ impl App {
         let at = editing.as_ref().and_then(|n| list.iter().position(|o| &o.name == n));
         let others: Vec<RunConfig> =
             list.iter().enumerate().filter(|(i, _)| Some(*i) != at).map(|(_, o)| o.clone()).collect();
-        if let Err(e) = check(&c, &self.root, &others) {
+        if let Err(e) = check(&c, &root, &others) {
             return self.set_status(e);
         }
         match at {
             Some(i) => list[i] = c.clone(),
             None => list.push(c.clone()),
         }
-        if let Err(e) = save(&self.root, &list) {
+        if let Err(e) = save(&root, &list) {
             return self.set_error(format!(".myde/run.toml: {e}"));
         }
-        self.run.config_choice.insert(c.file.clone(), c.name.clone());
+        self.run.config_choice.insert(choice_key(&root.join(&c.file)), c.name.clone());
         self.overlay = Overlay::None;
         self.set_status(format!("Run-Konfiguration „{}“ gespeichert", c.name));
     }

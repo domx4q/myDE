@@ -57,6 +57,43 @@ pub fn detect(root: &Path) -> Kind {
     }
 }
 
+/// Files that make a folder its own subproject (besides a `.myde/` folder).
+const SUBPROJECT_MARKERS: [&str; 6] =
+    ["Makefile", "makefile", "GNUmakefile", "CMakeLists.txt", "compile_flags.txt", "compile_commands.json"];
+
+/// The subproject `file` belongs to: the nearest folder above it, up to `root`, with a build
+/// file, `compile_flags.txt`, `compile_commands.json` or `.myde/`; else `root`. Its make/CMake
+/// runs there, and `build/` and `.myde/run.toml` live there.
+pub fn subproject(file: &Path, root: &Path) -> PathBuf {
+    let marked = |d: &Path| SUBPROJECT_MARKERS.iter().any(|m| d.join(m).is_file()) || d.join(".myde").is_dir();
+    file.ancestors()
+        .skip(1)
+        .take_while(|d| d.starts_with(root))
+        .find(|d| marked(d))
+        .map_or_else(|| root.to_path_buf(), Path::to_path_buf)
+}
+
+/// The flags of a `compile_flags.txt` in `dir` that only steer headers, macros, language and
+/// warnings (`-I`, `-isystem`, `-iquote`, `-D`, `-U`, `-std=`, `-W…`, `-pthread`); relative
+/// include folders become absolute. Anything else is dropped: the file comes with a foreign
+/// project, and `-wrapper` or `-fplugin=` would run its programs on opening a file.
+pub fn safe_compile_flags(text: &str, dir: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    for l in text.lines().map(str::trim) {
+        if let Some((opt, p)) = ["-isystem", "-iquote", "-I"].iter().find_map(|o| Some((*o, l.strip_prefix(o)?)))
+            && !p.is_empty()
+        {
+            out.push(format!("{opt}{}", dir.join(p).display()));
+        } else if ["-D", "-U", "-std="].iter().any(|o| l.starts_with(o) && l.len() > o.len())
+            || l == "-pthread"
+            || (l.starts_with("-W") && !l.contains(',') && l.len() > 2)
+        {
+            out.push(l.to_string());
+        }
+    }
+    out
+}
+
 /// True if `text` defines `main` at top level (comments and prototypes do not count).
 pub fn has_main(text: &str) -> bool {
     scan(text).iter().any(|s| s.name == "main" && s.kind == SymKind::Function)
@@ -475,6 +512,44 @@ mod tests {
         assert!(missing_tool("node").contains("apt install nodejs"));
         assert!(missing_tool("java").contains("apt install default-jdk"));
         assert!(missing_tool("cargo").contains("apt install cargo"));
+    }
+
+    #[test]
+    fn safe_compile_flags_keep_headers_and_macros_only() {
+        let text = "-Wall\n-I.\n-Iinclude\n-I/usr/include/gtk-4.0\n-isystem/opt/x\n-DDEBUG=1\n-std=c11\n\
+                    -pthread\n-wrapper\nevil\n-fplugin=./x.so\n-Wp,-x\n-Wl,-rpath\n-I\n-D\n-o\n/tmp/x\n";
+        assert_eq!(
+            safe_compile_flags(text, Path::new("/p/gtk")),
+            [
+                "-Wall",
+                "-I/p/gtk/.",
+                "-I/p/gtk/include",
+                "-I/usr/include/gtk-4.0",
+                "-isystem/opt/x",
+                "-DDEBUG=1",
+                "-std=c11",
+                "-pthread"
+            ]
+        );
+    }
+
+    #[test]
+    fn subproject_is_the_nearest_marked_folder_inside_root() {
+        let d = tmp("subproject");
+        fs::create_dir_all(d.join("gtk/src")).unwrap();
+        fs::create_dir_all(d.join("plain/deep")).unwrap();
+        fs::create_dir_all(d.join("conf/.myde")).unwrap();
+        fs::write(d.join("gtk/Makefile"), "").unwrap();
+        assert_eq!(subproject(&d.join("gtk/src/main.c"), &d), d.join("gtk"));
+        assert_eq!(subproject(&d.join("gtk/main.c"), &d), d.join("gtk"));
+        assert_eq!(subproject(&d.join("plain/deep/main.c"), &d), d, "no marker: the root");
+        assert_eq!(subproject(&d.join("conf/main.c"), &d), d.join("conf"), ".myde/ marks one");
+        fs::write(d.join("plain/compile_flags.txt"), "").unwrap();
+        assert_eq!(subproject(&d.join("plain/deep/main.c"), &d), d.join("plain"));
+        // Never above the root, even when a folder there has a Makefile.
+        fs::write(d.join("Makefile"), "").unwrap();
+        assert_eq!(subproject(&d.join("conf/main.c"), &d.join("conf")), d.join("conf"));
+        assert_eq!(subproject(Path::new("/elsewhere/x.c"), &d), d, "outside: the root");
     }
 
     #[test]
