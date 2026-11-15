@@ -305,3 +305,29 @@ fn a_hanging_compiler_helper_does_not_stop_later_checks() {
     // Killed after 10 s; the old code waited for `sleep` (40 s).
     wait(&mut a, "check given up", |a| a.syntax_job_idle());
 }
+
+/// The subproject's compile_flags.txt steers the check like clangd (GTK's include folders);
+/// flags that would run programs are dropped.
+#[test]
+fn gcc_check_uses_the_subprojects_compile_flags() {
+    if !has_gcc() {
+        return;
+    }
+    let d = tmp("flags");
+    fs::create_dir_all(d.join(".git")).unwrap();
+    fs::create_dir_all(d.join("gtk/inc")).unwrap();
+    fs::write(d.join("gtk/inc/fenster.h"), "int fenster(void);\n").unwrap();
+    fs::write(d.join("gtk/compile_flags.txt"), "-Iinc\n-DMIT_FENSTER\n-wrapper\n/bin/false\n").unwrap();
+    let main = "#include <fenster.h>\n#ifndef MIT_FENSTER\n#error ohne -D\n#endif\nint main(void)\n{\n    return fenster() + fehlt;\n}\n";
+    fs::write(d.join("gtk/main.c"), main).unwrap();
+    let mut a = App::new(Options {
+        files: vec![d.clone()],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    a.open(&d.join("gtk/main.c"));
+    wait(&mut a, "diagnostics", |a| diags(a).iter().any(|d| d.1 == 1));
+    let ds = diags(&a);
+    assert!(ds.iter().all(|d| d.0 == 6), "only `fehlt` is unknown: {ds:?}");
+}
