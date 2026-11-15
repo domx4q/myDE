@@ -222,8 +222,8 @@ mod servers {
 
     /// `examples/fake_lsp` with `script`, recording into `<dir>/<name>.txt`; returns the command.
     pub fn fake(d: &Path, name: &str, script: &Value) -> (String, PathBuf) {
-        let exe = std::env::current_exe().unwrap();
-        let bin = exe.parent().unwrap().parent().unwrap().join("examples/fake_lsp");
+        // Beside the built myde, not beside the test: with `build.build-dir` the tests run elsewhere.
+        let bin = std::path::Path::new(env!("CARGO_BIN_EXE_myde")).with_file_name("examples/fake_lsp");
         let record = d.join(format!("{name}.txt"));
         let mut script = script.clone();
         script["record"] = json!(record.display().to_string());
