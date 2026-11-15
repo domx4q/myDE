@@ -341,8 +341,23 @@ Mehrere Server laufen gleichzeitig; die Statuszeile zeigt den der aktiven Datei.
 `Ctrl+Alt+L` formatiert C/C++ mit clang-format, sonst mit rustfmt, black, gofmt, prettier (ohne
 Projekt-Konfiguration) oder shfmt – ersetzbar mit `[format.<sprache>] command = [...]`.
 
+**Unterprojekte:** Liegen in einem Repository mehrere Projekte in Unterordnern, gehört jede Datei
+zum nächsten Ordner über ihr mit `Makefile`, `CMakeLists.txt`, `compile_flags.txt`,
+`compile_commands.json` oder `.myde/` (sonst zum Projekt selbst). Dort ruft `Shift+F10` `make` bzw.
+CMake auf, dort landen `build/` und `.myde/run.toml`. Die Frage „compile_flags.txt anlegen?“ legt die
+Datei neben die gestartete Datei – der Ordner wird damit zum eigenen Unterprojekt. Ohne clangd liest
+die Fehleranzeige (`gcc -fsyntax-only`) dessen `compile_flags.txt` mit (nur `-I`, `-isystem`,
+`-iquote`, `-D`, `-U`, `-std=`, `-W…`, `-pthread`).
+
+**Bibliotheken wie GTK** brauchen Flags von `pkg-config`, die der automatische Bau nicht kennt: ein
+Makefile im Projektordner verwenden. Vorlage: [`docs/beispiele/gtk/`](docs/beispiele/gtk/) (Makefile
+und `main.c`, apt: `make gcc pkg-config libgtk-4-dev`). Das Makefile schreibt auch
+`compile_flags.txt`, damit clangd und die Fehleranzeige `<gtk/gtk.h>` finden. Nach `make` startet
+myDE das Programm, das wie die geöffnete Datei heißt (`main.c` → `main`), sonst das neueste.
+
 **Run-Konfigurationen** (`Alt+Shift+F10`): Argumente, Eingabedatei für stdin (`< eingabe.txt`),
-Umgebung (`NAME=wert`) und Arbeitsordner je Hauptdatei, gespeichert in `.myde/run.toml` im Projekt.
+Umgebung (`NAME=wert`) und Arbeitsordner je Hauptdatei, gespeichert in `.myde/run.toml` im
+(Unter-)Projekt der aktiven Datei.
 In der Liste startet `Enter` und merkt die Wahl für `Shift+F10`, `F4` bearbeitet, `Entf` löscht.
 Argumente schreibt man wie in der Shell (`10 "zwei Wörter"`). `Shift+F9` (Debugger) nutzt sie auch.
 

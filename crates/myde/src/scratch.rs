@@ -41,10 +41,10 @@ impl App {
         path.starts_with(self.scratch_dir())
     }
 
-    /// Where a build of `path` puts `build/` and runs: the scratch folder or the project.
+    /// Where a build of `path` puts `build/` and runs: the scratch folder or its subproject.
     #[cfg(feature = "run")]
     pub(crate) fn build_root(&self, path: &std::path::Path) -> PathBuf {
-        if self.is_scratch(path) { self.scratch_dir() } else { self.root.clone() }
+        if self.is_scratch(path) { self.scratch_dir() } else { myde_core::build::subproject(path, &self.root) }
     }
 
     /// `NewScratchFile` (Ctrl+Alt+Shift+Insert): asks for the language.
