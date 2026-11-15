@@ -21,8 +21,8 @@ fn tmp(name: &str) -> PathBuf {
 
 /// Uses `examples/fake_lsp` with `script` (`$URI` = the URI of `a.c`); returns the record file.
 fn fake_lsp(d: &Path, script: &Value) -> PathBuf {
-    let exe = std::env::current_exe().unwrap();
-    let bin = exe.parent().unwrap().parent().unwrap().join("examples/fake_lsp");
+    // Beside the built myde, not beside the test: with `build.build-dir` the tests run elsewhere.
+    let bin = std::path::Path::new(env!("CARGO_BIN_EXE_myde")).with_file_name("examples/fake_lsp");
     let record = d.join("record.txt");
     let uri = path_to_uri(&d.join("a.c"));
     let mut script: Value = serde_json::from_str(&script.to_string().replace("$URI", &uri)).unwrap();

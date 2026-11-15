@@ -20,8 +20,8 @@ fn no_lsp(d: &Path) {
 
 /// Uses `examples/fake_lsp` with `script`; returns the record file path.
 fn fake_lsp(d: &Path, script: &Value) -> PathBuf {
-    let exe = std::env::current_exe().unwrap();
-    let bin = exe.parent().unwrap().parent().unwrap().join("examples/fake_lsp");
+    // Beside the built myde, not beside the test: with `build.build-dir` the tests run elsewhere.
+    let bin = std::path::Path::new(env!("CARGO_BIN_EXE_myde")).with_file_name("examples/fake_lsp");
     let record = d.join("record.txt");
     let mut script = script.clone();
     script["record"] = json!(record.display().to_string());
