@@ -3,6 +3,7 @@
 use crate::overlays::{centered, draw_box, put_chars};
 use crate::shapes::{self, Shape};
 use crate::theme::Theme;
+use myde_core::textsel::TextSel;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -107,19 +108,59 @@ pub fn render_signature(
     });
 }
 
-pub fn render_doc(buf: &mut Buffer, area: Rect, title: &str, lines: &[String], scroll: usize, theme: &Theme) {
+/// Screen width of a doc line's character (tabs show as 4 spaces).
+fn doc_width(c: char) -> usize {
+    if c == '\t' { 4 } else { unicode_width::UnicodeWidthChar::width(c).unwrap_or(0) }
+}
+
+/// Character column of a doc line under screen column `x` (mouse); past the end: the line length.
+pub fn doc_col_at(line: &str, x: usize) -> usize {
+    let mut at = 0;
+    for (i, c) in line.chars().enumerate() {
+        at += doc_width(c);
+        if x < at {
+            return i;
+        }
+    }
+    line.chars().count()
+}
+
+/// Documentation box with a marked part (`sel`). Returns the text area (mouse hits); row 0 shows
+/// line `scroll`.
+pub fn render_doc(
+    buf: &mut Buffer,
+    area: Rect,
+    title: &str,
+    lines: &[String],
+    scroll: usize,
+    sel: Option<&TextSel>,
+    theme: &Theme,
+) -> Rect {
     let r = centered(area, area.width * 8 / 10, area.height * 7 / 10);
     let inner = draw_box(buf, r, title, theme);
     if inner.height < 2 || inner.width < 4 {
-        return;
+        return Rect::default();
     }
     let style = Style::default().bg(theme.dialog_bg).fg(theme.fg);
-    let body = (inner.height - 1) as usize;
-    for (row, l) in lines.iter().skip(scroll).take(body).enumerate() {
-        buf.set_stringn(inner.x + 1, inner.y + row as u16, l.replace('\t', "    "), inner.width as usize - 1, style);
+    let text = Rect::new(inner.x + 1, inner.y, inner.width - 1, inner.height - 1);
+    for (row, (i, l)) in lines.iter().enumerate().skip(scroll).take(text.height as usize).enumerate() {
+        let y = text.y + row as u16;
+        buf.set_stringn(text.x, y, l.replace('\t', "    "), text.width as usize, style);
+        if let Some((from, to)) = sel.and_then(|s| s.cols_in(lines, i)) {
+            let x_of = |n: usize| l.chars().take(n).map(doc_width).sum::<usize>();
+            // Selected through the line end: one more cell shows the line break.
+            let (x0, x1) = (x_of(from), if to == usize::MAX { x_of(usize::MAX) + 1 } else { x_of(to) });
+            let x1 = x1.min(text.width as usize);
+            if x0 < x1 {
+                buf.set_style(Rect::new(text.x + x0 as u16, y, (x1 - x0) as u16, 1), style.bg(theme.selection));
+            }
+        }
     }
-    let footer = format!(" ↑↓ blättern · Esc schließen  ({}/{})", (scroll + 1).min(lines.len()), lines.len());
+    let marked = sel.is_some_and(|s| !s.is_empty(lines));
+    let copy = if marked { "Ctrl+C kopiert Markierung" } else { "Ctrl+C kopieren" };
+    let footer = format!(" ↑↓ blättern · Esc schließen · {copy}  ({}/{})", (scroll + 1).min(lines.len()), lines.len());
     buf.set_stringn(inner.x, inner.bottom() - 1, footer, inner.width as usize, style.fg(theme.gutter_fg));
+    text
 }
 
 /// Centered choice list (usages, code actions); the selected row is highlighted, `help` is the last line.
@@ -224,12 +265,28 @@ mod tests {
         let area = Rect::new(0, 0, 50, 20);
         let mut buf = Buffer::empty(area);
         let lines: Vec<String> = (0..40).map(|i| format!("Zeile {i}")).collect();
-        render_doc(&mut buf, area, "printf", &lines, 10, &Theme::darcula());
+        render_doc(&mut buf, area, "printf", &lines, 10, None, &Theme::darcula());
         let text = buffer_lines(&buf).join("\n");
         assert!(text.contains("printf"));
         assert!(text.contains("Zeile 10"));
         assert!(!text.contains("Zeile 9\n") && !text.contains("Zeile 9 "));
         assert!(text.contains("Esc schließen"));
+    }
+
+    #[test]
+    fn doc_selection_is_highlighted_and_mouse_columns_count_tabs() {
+        let area = Rect::new(0, 0, 100, 20);
+        let mut buf = Buffer::empty(area);
+        let lines: Vec<String> = vec!["error: boom".into(), "next".into()];
+        let t = Theme::darcula();
+        let sel = TextSel { anchor: (0, 7), head: (0, 11) };
+        let text = render_doc(&mut buf, area, "Fehler", &lines, 0, Some(&sel), &t);
+        let bg = |x: u16| buf[(text.x + x, text.y)].bg;
+        assert_eq!((bg(6), bg(7), bg(10), bg(11)), (t.dialog_bg, t.selection, t.selection, t.dialog_bg));
+        assert!(buffer_lines(&buf).join("\n").contains("Ctrl+C kopiert Markierung"));
+        assert_eq!(doc_col_at("\tab", 3), 0);
+        assert_eq!(doc_col_at("\tab", 4), 1);
+        assert_eq!(doc_col_at("ab", 9), 2);
     }
 
     #[test]

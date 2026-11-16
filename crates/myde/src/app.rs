@@ -36,6 +36,8 @@ pub(crate) struct Layout {
     pub goto_rows: Option<(Rect, usize)>,
     /// Hit rows of Find in Path and the index shown in its first row.
     pub find_rows: Option<(Rect, usize)>,
+    /// Text area of the documentation popup (Ctrl+Q, Ctrl+F1); row 0 shows its `scroll` line.
+    pub doc_text: Option<Rect>,
     /// Problems panel (mouse wheel under the pointer).
     pub problems: Rect,
     /// Project tree panel.
@@ -67,6 +69,8 @@ pub(crate) struct Mouse {
     pub last_click: Option<(Instant, u16, u16)>,
     pub clicks: u8,
     pub drag_anchor: Option<usize>,
+    /// A press in the doc popup marks text while it is dragged.
+    pub doc_drag: bool,
     /// The notes panel's border is being dragged (Spec 7.7).
     pub resizing: bool,
     /// Last click on a Find in Path row (double click opens it).
@@ -523,6 +527,16 @@ impl App {
 
     pub fn set_error(&mut self, msg: impl Into<String>) {
         self.status = Some((msg.into().replace('\n', " "), true));
+    }
+
+    /// Puts `text` (a message, documentation, console output) on the clipboard; the status names `what`.
+    pub(crate) fn copy_text(&mut self, text: String, what: &str) {
+        if text.trim().is_empty() {
+            self.set_status("Nichts zu kopieren");
+            return;
+        }
+        self.clipboard.set(text, false);
+        self.set_status(format!("{what} kopiert"));
     }
 
     pub fn status(&self) -> Option<&str> {

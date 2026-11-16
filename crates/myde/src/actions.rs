@@ -142,6 +142,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "Switcher",
     "GotoNextError",
     "GotoPreviousError",
+    "ShowErrorDescription",
     "CodeCompletion",
     "SmartTypeCompletion",
     "ParameterInfo",
@@ -561,6 +562,7 @@ pub fn at_caret(id: &str) -> bool {
                 | "SmartTypeCompletion"
                 | "ParameterInfo"
                 | "QuickJavaDoc"
+                | "ShowErrorDescription"
                 | "ExpressionTypeInfo"
                 | "HighlightUsagesInFile"
                 | "InsertLiveTemplate"
@@ -860,6 +862,10 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         }
         "GotoNextError" | "GotoPreviousError" => {
             app.goto_error(id == "GotoNextError");
+            true
+        }
+        "ShowErrorDescription" => {
+            app.show_error_description();
             true
         }
         "Switcher" => {

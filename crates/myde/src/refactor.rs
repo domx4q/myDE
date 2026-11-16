@@ -673,9 +673,7 @@ impl App {
             return;
         }
         match myde_lsp::protocol::parse_hover(&result).as_deref().and_then(hover_type) {
-            Some(t) => {
-                self.overlay = Overlay::Doc(crate::overlay::DocState { title: "Typ".into(), lines: vec![t], scroll: 0 })
-            }
+            Some(t) => self.overlay = Overlay::Doc(crate::overlay::DocState::new("Typ", vec![t])),
             None => self.set_status("Kein Typ an dieser Stelle"),
         }
     }
