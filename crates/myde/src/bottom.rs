@@ -53,7 +53,7 @@ impl App {
     }
 
     /// A click into the bottom slot's console (`y`: screen row).
-    pub(crate) fn console_click(&mut self, y: u16) {
+    pub(crate) fn console_click(&mut self, x: u16, y: u16, clicks: u8) {
         if self.term.open {
             self.tree.focused = false;
             self.notes.focused = false;
@@ -68,8 +68,8 @@ impl App {
         }
         #[cfg(feature = "run")]
         if self.run.open {
-            self.run_click(y);
+            self.run_press(x, y, clicks);
         }
-        let _ = y;
+        let _ = (x, y, clicks);
     }
 }

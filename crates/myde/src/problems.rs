@@ -81,6 +81,22 @@ impl App {
         self.set_status(msg);
     }
 
+    /// Ctrl+C in the panel: the problem as `file:line:col: Fehler: message`, like a compiler prints it.
+    fn copy_problem(&mut self, idx: usize) {
+        let Some((from, severity, msg)) = self.problem_list().into_iter().nth(idx) else {
+            self.set_status("Nichts zu kopieren");
+            return;
+        };
+        let Some(dv) = self.active_doc() else { return };
+        let rope = dv.doc.rope();
+        let from = from.min(rope.len_chars());
+        let line = rope.char_to_line(from);
+        let col = from - rope.line_to_char(line);
+        let file = self.rel_text(&dv.doc.path);
+        let text = format!("{file}:{}:{}: {}: {msg}", line + 1, col + 1, severity_name(severity));
+        self.copy_text(text, "Problem");
+    }
+
     /// Keys while the panel has the focus. Global shortcuts fall through; edits are swallowed.
     pub(crate) fn problems_key(&mut self, k: &KeyEvent) -> bool {
         if !self.problems.as_ref().is_some_and(|p| p.focused) {
@@ -104,6 +120,7 @@ impl App {
                 self.jump_to_problem(idx);
             }
             _ => {
+                let idx = p.selected.min(last);
                 let ids: Vec<String> = input::candidates(k)
                     .into_iter()
                     .flat_map(|ks| match self.keymap.lookup(None, ks) {
@@ -111,6 +128,10 @@ impl App {
                         _ => Vec::new(),
                     })
                     .collect();
+                if ids.iter().any(|id| id == "$Copy") {
+                    self.copy_problem(idx);
+                    return true;
+                }
                 return ids.iter().any(|id| actions::at_caret(id))
                     || (ids.is_empty() && input::typed_char(k).is_some());
             }
@@ -120,5 +141,15 @@ impl App {
 
     pub fn problems_focused(&self) -> bool {
         self.problems.as_ref().is_some_and(|p| p.focused)
+    }
+}
+
+/// LSP severity (1 error … 4 hint) as a word.
+pub(crate) fn severity_name(severity: u8) -> &'static str {
+    match severity {
+        1 => "Fehler",
+        2 => "Warnung",
+        3 => "Info",
+        _ => "Hinweis",
     }
 }

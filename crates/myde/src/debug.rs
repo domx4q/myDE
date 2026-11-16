@@ -1020,6 +1020,7 @@ impl App {
                 &title,
                 self.debug.console.screen(),
                 &[],
+                None,
                 self.debug.focused,
                 &self.theme,
             );

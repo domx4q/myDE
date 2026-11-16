@@ -43,6 +43,14 @@ pub struct DocState {
     pub title: String,
     pub lines: Vec<String>,
     pub scroll: usize,
+    /// Text marked with the mouse or Shift+arrows (Ctrl+C copies it instead of everything).
+    pub sel: Option<myde_core::textsel::TextSel>,
+}
+
+impl DocState {
+    pub fn new(title: impl Into<String>, lines: Vec<String>) -> Self {
+        Self { title: title.into(), lines, scroll: 0, sel: None }
+    }
 }
 
 pub enum Overlay {

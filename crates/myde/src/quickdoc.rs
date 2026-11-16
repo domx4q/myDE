@@ -105,7 +105,7 @@ impl App {
             self.set_status("Keine Dokumentation gefunden");
             return;
         }
-        self.overlay = Overlay::Doc(DocState { title: word.to_string(), lines, scroll: 0 });
+        self.overlay = Overlay::Doc(DocState::new(word, lines));
     }
 }
 

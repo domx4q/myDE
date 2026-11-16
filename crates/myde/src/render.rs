@@ -130,6 +130,7 @@ impl App {
         self.update_find_preview();
         let mut cursor = None;
         let mut goto_rows = None;
+        let mut doc_text = None;
         #[cfg_attr(not(feature = "find-in-path"), allow(unused_mut))]
         let mut find_rows = None;
         {
@@ -445,6 +446,7 @@ impl App {
                     " Terminal   (Alt+F12 verstecken · Esc geht an die Shell)",
                     c.screen(),
                     &[],
+                    None,
                     self.term.focused,
                     &self.theme,
                 );
@@ -457,12 +459,14 @@ impl App {
                 self.run.console.resize(panel_h - 1, panel.width);
                 let marks = self.run_marks();
                 let title = self.run_title();
+                let top = self.run.console.top_row();
                 let at = myde_tui::console::render_console(
                     buf,
                     panel,
                     &title,
                     self.run.console.screen(),
                     &marks,
+                    self.run.sel.as_ref().map(|s| (s, top)),
                     self.run.focused,
                     &self.theme,
                 );
@@ -614,7 +618,8 @@ impl App {
                     cursor = None;
                 }
                 Overlay::Doc(d) => {
-                    popups::render_doc(buf, area, &d.title, &d.lines, d.scroll, &self.theme);
+                    doc_text =
+                        Some(popups::render_doc(buf, area, &d.title, &d.lines, d.scroll, d.sel.as_ref(), &self.theme));
                     cursor = None;
                 }
                 // Without lsp and run no choice list exists (`PickKind` has no variant).
@@ -842,6 +847,7 @@ impl App {
             }
         }
         self.layout.goto_rows = goto_rows;
+        self.layout.doc_text = doc_text;
         self.layout.find_rows = find_rows;
         #[cfg(feature = "find-in-path")]
         if let (Overlay::FindPath(st), Some((_, first))) = (&mut self.overlay, find_rows) {
