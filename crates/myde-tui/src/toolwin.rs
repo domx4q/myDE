@@ -33,7 +33,7 @@ pub fn render_problems(
     let errors = rows.iter().filter(|r| r.severity == 1).count();
     let warnings = rows.iter().filter(|r| r.severity == 2).count();
     let head = format!(
-        " Problems: {file} – {errors} Fehler, {warnings} {}   (Alt+6 · Shift+Esc schließen)",
+        " Problems: {file} – {errors} Fehler, {warnings} {}   (Ctrl+C kopieren · Alt+6 · Shift+Esc schließen)",
         if warnings == 1 { "Warnung" } else { "Warnungen" }
     );
     let hs = if focused { style.bg(theme.tab_active_bg).add_modifier(Modifier::BOLD) } else { style.bg(theme.tab_bg) };

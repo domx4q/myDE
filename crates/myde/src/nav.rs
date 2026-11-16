@@ -35,6 +35,48 @@ impl App {
         self.set_status(d.1);
     }
 
+    /// `ShowErrorDescription` (Ctrl+F1): the full messages at the caret (else on its line, else the
+    /// error in the status bar) in a popup that scrolls and copies (Ctrl+C).
+    pub fn show_error_description(&mut self) {
+        let mut lines: Vec<String> = Vec::new();
+        if let Some(dv) = self.active_doc() {
+            let rope = dv.doc.rope();
+            let len = rope.len_chars();
+            let head = dv.doc.sels().primary().head;
+            let line = rope.char_to_line(head.min(len));
+            let mut here: Vec<&Diag> =
+                dv.diags.iter().filter(|d| d.from <= head && head <= d.to.max(d.from + 1)).collect();
+            if here.is_empty() {
+                here = dv.diags.iter().filter(|d| rope.char_to_line(d.from.min(len)) == line).collect();
+            }
+            here.sort_by_key(|d| (d.severity, d.from));
+            for d in here {
+                let from = d.from.min(len);
+                let l = rope.char_to_line(from);
+                if !lines.is_empty() {
+                    lines.push(String::new());
+                }
+                lines.push(format!(
+                    "{} · Zeile {}, Spalte {}",
+                    crate::problems::severity_name(d.severity),
+                    l + 1,
+                    from - rope.line_to_char(l) + 1
+                ));
+                lines.extend(d.message.lines().map(str::to_string));
+            }
+        }
+        if lines.is_empty()
+            && let Some((msg, true)) = &self.status
+        {
+            lines.push(msg.clone());
+        }
+        if lines.is_empty() {
+            self.set_status("Kein Fehler am Caret");
+            return;
+        }
+        self.overlay = Overlay::Doc(crate::overlay::DocState::new("Fehlerbeschreibung", lines));
+    }
+
     pub(crate) fn jump(&mut self, i: usize, pos: usize) {
         self.activate(i);
         let dv = &mut self.docs[i];

@@ -2287,6 +2287,122 @@ fn problems_window_lists_diagnostics_and_jumps() {
     assert!(a.problems.is_none(), "Shift+Esc closes");
 }
 
+#[test]
+fn error_messages_and_quick_doc_copy_with_ctrl_c() {
+    let d = tmp("copy-errors");
+    fs::write(d.join("a.c"), "int x;\nint y;\n").unwrap();
+    let diags = json!({"diagnostics": [
+        {"range": lsp_range(1, 4, 5), "severity": 2, "message": "unused variable 'y'"},
+        {"range": lsp_range(0, 4, 5), "severity": 1, "message": "use of undeclared identifier 'x'\nnote: second line"}]});
+    let (_, mut a) = lsp_app_at(&d, diags);
+    assert!(pump(&mut a, |a| a.docs[0].diags.len() == 2));
+
+    // Problems panel: the selected entry, compiler style.
+    a.docs[0].doc.set_sels(Selections::caret(0));
+    key(&mut a, KeyCode::Char('6'), M::ALT);
+    key(&mut a, KeyCode::Down, M::NONE);
+    ctrl(&mut a, 'c');
+    assert_eq!(a.clipboard.get().0, "a.c:2:5: Warnung: unused variable 'y'");
+    assert!(a.problems.as_ref().is_some_and(|p| p.focused), "the panel keeps the focus");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert_eq!(text(&a), "int x;\nint y;\n");
+
+    // Ctrl+F1: the full message at the caret in a popup; Ctrl+C copies it, the popup stays.
+    a.docs[0].doc.set_sels(Selections::caret(4));
+    key(&mut a, KeyCode::F(1), M::CONTROL);
+    let Overlay::Doc(dc) = &a.overlay else { panic!("error description expected") };
+    assert_eq!(dc.lines, ["Fehler · Zeile 1, Spalte 5", "use of undeclared identifier 'x'", "note: second line"]);
+    ctrl(&mut a, 'c');
+    assert_eq!(a.clipboard.get().0, "Fehler · Zeile 1, Spalte 5\nuse of undeclared identifier 'x'\nnote: second line");
+    assert!(matches!(a.overlay, Overlay::Doc(_)), "still open after copying");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(matches!(a.overlay, Overlay::None));
+    assert_eq!(text(&a), "int x;\nint y;\n", "nothing was edited");
+
+    // A line without errors: a hint instead of a popup.
+    a.docs[0].doc.set_sels(Selections::caret(14));
+    a.set_status("ok");
+    key(&mut a, KeyCode::F(1), M::CONTROL);
+    assert!(matches!(a.overlay, Overlay::None));
+    assert_eq!(a.status(), Some("Kein Fehler am Caret"));
+
+    // Quick-Doc and messages copy the same way.
+    a.overlay = Overlay::Doc(myde::overlay::DocState::new(
+        "printf",
+        vec!["int printf(const char *format, ...);".into(), "writes output".into()],
+    ));
+    ctrl(&mut a, 'c');
+    assert_eq!(a.clipboard.get().0, "int printf(const char *format, ...);\nwrites output");
+    assert!(matches!(a.overlay, Overlay::Doc(_)));
+    a.overlay = Overlay::Message("x = 42".into());
+    ctrl(&mut a, 'c');
+    assert_eq!(a.clipboard.get().0, "x = 42");
+    assert!(matches!(a.overlay, Overlay::Message(_)), "the message stays open");
+}
+
+fn mouse_at(a: &mut App, kind: MouseEventKind, column: u16, row: u16) {
+    a.handle_event(Event::Mouse(MouseEvent { kind, column, row, modifiers: M::NONE }));
+    a.after_event();
+}
+
+/// Screen position (column, row) of `needle` after drawing the frame.
+fn find_on_screen(a: &mut App, needle: &str) -> (u16, u16) {
+    let mut t = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    t.draw(|f| a.render(f)).unwrap();
+    let rows = myde_tui::buffer_lines(t.backend().buffer());
+    let (y, line) = rows.iter().enumerate().find(|(_, r)| r.contains(needle)).unwrap_or_else(|| panic!("{rows:#?}"));
+    let x = line[..line.find(needle).unwrap()].chars().count();
+    (x as u16, y as u16)
+}
+
+#[test]
+fn doc_popup_marks_text_with_keys_and_mouse() {
+    let (_, mut a) = file("doc-mark", "x\n");
+    let lines = vec!["error: use of undeclared identifier 'foo'".to_string(), "note: here".to_string()];
+    a.overlay = Overlay::Doc(myde::overlay::DocState::new("Fehlerbeschreibung", lines));
+
+    // Shift+→ marks from the first visible line, Ctrl+C copies only that.
+    for _ in 0..5 {
+        key(&mut a, KeyCode::Right, M::SHIFT);
+    }
+    ctrl(&mut a, 'c');
+    assert_eq!(a.clipboard.get().0, "error");
+    key(&mut a, KeyCode::Down, M::SHIFT);
+    ctrl(&mut a, 'c');
+    assert_eq!(a.clipboard.get().0, "error: use of undeclared identifier 'foo'\nnote:");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(matches!(&a.overlay, Overlay::Doc(d) if d.sel.is_none()), "first Esc drops the mark");
+    ctrl(&mut a, 'c');
+    assert!(a.clipboard.get().0.ends_with("note: here"), "without a mark: everything");
+
+    // Mouse: drag over "use of", double click on "foo".
+    let (x, y) = find_on_screen(&mut a, "use of");
+    mouse_at(&mut a, MouseEventKind::Down(MouseButton::Left), x, y);
+    mouse_at(&mut a, MouseEventKind::Drag(MouseButton::Left), x + 6, y);
+    mouse_at(&mut a, MouseEventKind::Up(MouseButton::Left), x + 6, y);
+    ctrl(&mut a, 'c');
+    assert_eq!(a.clipboard.get().0, "use of");
+    let (fx, fy) = find_on_screen(&mut a, "foo");
+    std::thread::sleep(std::time::Duration::from_millis(450)); // no triple click with the press above
+    mouse_at(&mut a, MouseEventKind::Down(MouseButton::Left), fx + 1, fy);
+    mouse_at(&mut a, MouseEventKind::Up(MouseButton::Left), fx + 1, fy);
+    mouse_at(&mut a, MouseEventKind::Down(MouseButton::Left), fx + 1, fy);
+    mouse_at(&mut a, MouseEventKind::Up(MouseButton::Left), fx + 1, fy);
+    ctrl(&mut a, 'c');
+    assert_eq!(a.clipboard.get().0, "foo");
+    let (sx, sy) = find_on_screen(&mut a, "Ctrl+C kopiert Markierung");
+    assert!(sx > 0 && sy > 0);
+
+    // Ctrl+A marks everything; Esc twice closes.
+    ctrl(&mut a, 'a');
+    ctrl(&mut a, 'c');
+    assert_eq!(a.clipboard.get().0, "error: use of undeclared identifier 'foo'\nnote: here");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(matches!(a.overlay, Overlay::None));
+    assert_eq!(text(&a), "x\n", "nothing typed into the file");
+}
+
 fn sem_legend_caps() -> Value {
     json!({"positionEncoding": "utf-32", "semanticTokensProvider": {"full": true, "legend": {
         "tokenTypes": ["variable", "function", "macro"], "tokenModifiers": ["declaration", "globalScope"]}}})
@@ -2949,11 +3065,7 @@ fn wheel_in_pick_and_completion_lists() {
 #[test]
 fn wheel_scrolls_quick_doc_and_is_swallowed_by_dialogs() {
     let (_, mut a) = file("wheel-doc", &"x\n".repeat(100));
-    a.overlay = Overlay::Doc(myde::overlay::DocState {
-        title: "doc".into(),
-        lines: (0..50).map(|i| i.to_string()).collect(),
-        scroll: 0,
-    });
+    a.overlay = Overlay::Doc(myde::overlay::DocState::new("doc", (0..50).map(|i| i.to_string()).collect()));
     wheel(&mut a, true, 5, 2);
     assert!(matches!(&a.overlay, Overlay::Doc(d) if d.scroll == 3));
     a.overlay = Overlay::Message("x".into());
@@ -3894,8 +4006,39 @@ fn build_errors_are_counted_selected_and_open_on_enter() {
     assert!(a.run.open && a.run.focused, "errors take the focus");
     let row = a.run.selected.expect("first error selected");
     assert!(a.run.console.lines()[row].contains("main.c:3:"), "{text}");
+    ctrl(&mut a, 'c');
+    let copied = a.clipboard.get().0;
+    assert!(copied.contains("main.c:3:") && copied.contains("Bauen fehlgeschlagen"), "{copied}");
+    assert!(a.run.focused, "copying keeps the focus");
+
+    // Shift+↓ marks whole rows from the selected error on; Ctrl+C copies just those.
+    key(&mut a, KeyCode::Down, M::SHIFT);
+    ctrl(&mut a, 'c');
+    let lines = a.run.console.lines();
+    let want = format!("{}\n{}", lines[row].trim_end(), lines[row + 1].trim_end());
+    assert_eq!(a.clipboard.get().0, want);
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(a.run.sel.is_none() && a.run.focused, "first Esc drops the mark");
+
+    // Mouse: dragging over the error marks part of it and opens nothing.
+    let (x, y) = find_on_screen(&mut a, "main.c:3:");
+    mouse_at(&mut a, MouseEventKind::Down(MouseButton::Left), x, y);
+    mouse_at(&mut a, MouseEventKind::Drag(MouseButton::Left), x + 6, y);
+    mouse_at(&mut a, MouseEventKind::Up(MouseButton::Left), x + 6, y);
+    assert!(a.run.focused, "a drag opens no place");
+    ctrl(&mut a, 'c');
+    assert_eq!(a.clipboard.get().0, "main.c");
+
     key(&mut a, KeyCode::Enter, M::NONE);
     assert!(!a.run.focused);
+    assert_eq!(caret_line(&a), 2);
+
+    // A plain click on the error opens it on release.
+    a.docs[0].doc.set_sels(Selections::caret(0));
+    std::thread::sleep(std::time::Duration::from_millis(450));
+    mouse_at(&mut a, MouseEventKind::Down(MouseButton::Left), x + 2, y);
+    assert_eq!(caret_line(&a), 0, "not yet on press");
+    mouse_at(&mut a, MouseEventKind::Up(MouseButton::Left), x + 2, y);
     assert_eq!(caret_line(&a), 2);
 }
 

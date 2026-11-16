@@ -42,6 +42,7 @@ pub mod template;
 pub mod testutil;
 pub mod text;
 pub mod textpos;
+pub mod textsel;
 pub mod todo;
 pub mod transaction;
 pub mod tree;

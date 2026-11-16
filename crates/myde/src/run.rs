@@ -12,6 +12,7 @@ use myde_core::locations::{self, Loc, Severity};
 use myde_core::shellwords;
 use myde_core::symbols::SymKind;
 use myde_core::textpos::Enc;
+use myde_core::textsel::{self, TextSel};
 use myde_term::console::Console;
 use myde_term::proc::{Proc, Spec};
 use myde_tui::console::Mark;
@@ -100,6 +101,11 @@ pub struct RunState {
     pub config_choice: HashMap<String, String>,
     /// Target waiting for the compile_flags.txt answer.
     pending_target: Option<Target>,
+    /// Marked text (absolute rows, screen columns): mouse drag or Shift+↑/↓; Ctrl+C copies it.
+    pub sel: Option<TextSel>,
+    /// Mouse press in the console (absolute row, column) and whether it was dragged since.
+    press: Option<(usize, usize)>,
+    dragged: bool,
 }
 
 impl Default for RunState {
@@ -120,6 +126,9 @@ impl Default for RunState {
             debug_after: false,
             config_choice: HashMap::new(),
             pending_target: None,
+            sel: None,
+            press: None,
+            dragged: false,
         }
     }
 }
@@ -454,6 +463,8 @@ impl App {
         let (rows, cols) = self.console_size();
         // A fresh screen; the old one and its process (killed on drop) go away.
         self.run.console = Console::new(rows, cols);
+        self.run.sel = None;
+        self.run.press = None;
         self.run.phase = Phase::Building;
         self.run.pending = target.steps.iter().cloned().collect();
         self.run.run_after = run;
@@ -835,7 +846,10 @@ impl App {
             return false;
         }
         if k.code == KeyCode::Esc && k.modifiers.is_empty() {
-            self.run.focused = false;
+            // First Esc drops a mark, the next one leaves the window.
+            if self.run.sel.take().is_none() {
+                self.run.focused = false;
+            }
             return true;
         }
         let ids = self.key_actions(k);
@@ -853,7 +867,7 @@ impl App {
                     let text = self.clipboard.get().0;
                     self.run.console.paste(&text);
                 }
-                KeyCode::Char('c' | 'C') if ctrl_shift => {}
+                KeyCode::Char('c' | 'C') if ctrl_shift => self.copy_run_output(),
                 _ => {
                     let app_cursor = self.run.console.screen().application_cursor();
                     self.run.console.write(&termkeys::encode(k, app_cursor));
@@ -862,8 +876,17 @@ impl App {
             return true;
         }
         let plain = k.modifiers.is_empty();
+        let shift = k.modifiers == KeyModifiers::SHIFT;
         let page = self.run.console.size().0 as isize;
         match k.code {
+            KeyCode::Up if shift => self.run_mark_rows(-1),
+            KeyCode::Down if shift => self.run_mark_rows(1),
+            KeyCode::PageUp if shift => self.run_mark_rows(-page),
+            KeyCode::PageDown if shift => self.run_mark_rows(page),
+            _ if ids.iter().any(|id| id == "$SelectAll") => {
+                let lines = self.run.console.lines();
+                self.run.sel = Some(TextSel::all(&lines));
+            }
             KeyCode::Up if plain => self.select_place(false, false),
             KeyCode::Down if plain => self.select_place(true, false),
             KeyCode::PageUp => self.run.console.scroll(page),
@@ -873,6 +896,7 @@ impl App {
                     self.open_place(r);
                 }
             }
+            _ if ids.iter().any(|id| id == "$Copy") => self.copy_run_output(),
             _ => {
                 return ids.iter().any(|id| actions::at_caret(id))
                     || (ids.is_empty() && input::typed_char(k).is_some());
@@ -881,20 +905,86 @@ impl App {
         true
     }
 
-    /// Clicked console row `y` (screen): focus, and a place opens.
-    pub(crate) fn run_click(&mut self, y: u16) {
+    /// Ctrl+C in the Run window (Ctrl+Shift+C while a program runs): the marked text, else the
+    /// whole output.
+    fn copy_run_output(&mut self) {
+        let lines = self.run.console.lines();
+        if let Some(s) = self.run.sel.filter(|s| !s.is_empty(&lines)) {
+            // Screen rows are padded with blanks: they are no part of the text.
+            let text: Vec<String> = s.text(&lines).split('\n').map(|l| l.trim_end().to_string()).collect();
+            return self.copy_text(text.join("\n"), "Markierung");
+        }
+        let text = self.run.console.text();
+        let n = text.lines().count();
+        self.copy_text(text, &format!("Ausgabe ({n} {})", if n == 1 { "Zeile" } else { "Zeilen" }));
+    }
+
+    /// Absolute console row and column under screen cell (x, y); above or below the text: its
+    /// first or last visible row.
+    fn run_cell(&mut self, x: u16, y: u16) -> (usize, usize) {
+        let area = self.layout.console;
+        let body = area.height.saturating_sub(1).max(1);
+        let r = y.saturating_sub(area.y + 1).min(body - 1);
+        (self.run.console.top_row() + usize::from(r), usize::from(x.saturating_sub(area.x)))
+    }
+
+    /// Mouse press in the console: focus, start of a mark. A double click marks the word, a
+    /// triple click the row. A place opens on release, unless the mouse was dragged.
+    pub(crate) fn run_press(&mut self, x: u16, y: u16, clicks: u8) {
         self.tree.focused = false;
         self.notes.focused = false;
         self.run.focused = true;
-        let area = self.layout.console;
-        if y <= area.y {
+        let (row, col) = self.run_cell(x, y);
+        let header = y <= self.layout.console.y;
+        self.run.sel = None;
+        self.run.dragged = false;
+        self.run.press = (!header).then_some((row, col));
+        if header || clicks < 2 {
             return;
         }
-        let row = self.run.console.top_row() + usize::from(y - area.y - 1);
+        let line = self.run.console.lines().get(row).cloned().unwrap_or_default();
+        let (a, b) = if clicks == 2 { textsel::word_at(&line, col) } else { (0, line.trim_end().chars().count()) };
+        self.run.sel = Some(TextSel { anchor: (row, a), head: (row, b) });
+        self.run.dragged = true;
+    }
+
+    /// Mouse drag after a press in the console: marks; beyond the top or bottom it scrolls.
+    pub(crate) fn run_drag(&mut self, x: u16, y: u16) -> bool {
+        let Some(start) = self.run.press else { return false };
+        let area = self.layout.console;
+        if y <= area.y {
+            self.run.console.scroll(1);
+        } else if y >= area.bottom() {
+            self.run.console.scroll(-1);
+        }
+        let head = self.run_cell(x, y);
+        let s = self.run.sel.get_or_insert(TextSel::caret(start));
+        s.head = head;
+        self.run.dragged |= head != start;
+        true
+    }
+
+    /// Mouse release: a plain click on a place opens it.
+    pub(crate) fn run_release(&mut self) {
+        let Some((row, _)) = self.run.press.take() else { return };
+        if std::mem::take(&mut self.run.dragged) {
+            return;
+        }
+        self.run.sel = None;
         if self.places().iter().any(|p| p.0 == row) {
             self.run.selected = Some(row);
             self.open_place(row);
         }
+    }
+
+    /// Shift+↑/↓/PgUp/PgDn: whole rows marked from the selected place (else the last row) on.
+    fn run_mark_rows(&mut self, delta: isize) {
+        let lines = self.run.console.lines();
+        let start = self.run.selected.unwrap_or_else(|| lines.iter().rposition(|l| !l.trim().is_empty()).unwrap_or(0));
+        let s = self.run.sel.get_or_insert(TextSel::caret((start, 0)));
+        s.step_whole_lines(&lines, delta);
+        let head = s.head.0;
+        self.run.console.show_row(head);
     }
 
     /// Underlines for the visible rows.
@@ -944,7 +1034,8 @@ impl App {
             Phase::Running => " – läuft",
             Phase::Idle => "",
         };
-        format!(" Run: {name}{state}   (Alt+4 · Ctrl+F2 stoppt · Shift+Esc schließen)")
+        let copy = if self.run.phase == Phase::Running { "Ctrl+Shift+C" } else { "Ctrl+C" };
+        format!(" Run: {name}{state}   (Alt+4 · {copy} kopiert · Ctrl+F2 stoppt · Shift+Esc schließen)")
     }
 }
 

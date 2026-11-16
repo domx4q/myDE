@@ -5,6 +5,7 @@ use crate::app::App;
 use crate::goto::GotoTab;
 use crate::overlay::Overlay;
 use myde_core::text::{last_line, line_start, word_at};
+use myde_core::textsel::TextSel;
 use myde_core::{Selection, Selections, edit};
 use myde_keymap::Lookup;
 use myde_tui::input;
@@ -244,7 +245,12 @@ impl App {
                 }
                 true
             }
-            Overlay::Message(_) => {
+            Overlay::Message(ref m) => {
+                if self.key_actions(k).iter().any(|id| id == "$Copy") {
+                    let text = m.clone();
+                    self.copy_text(text, "Meldung");
+                    return true;
+                }
                 self.overlay = Overlay::None;
                 if matches!(k.code, KeyCode::Esc | KeyCode::Enter) {
                     self.quit_armed = false;
@@ -256,9 +262,62 @@ impl App {
     }
 
     fn doc_key(&mut self, k: &KeyEvent) -> bool {
+        let ids = self.key_actions(k);
+        // Ctrl+C copies the marked part (else everything) and leaves the popup open.
+        if ids.iter().any(|id| id == "$Copy")
+            && let Overlay::Doc(d) = &self.overlay
+        {
+            let (text, what) = match d.sel.filter(|s| !s.is_empty(&d.lines)) {
+                Some(s) => (s.text(&d.lines), "Markierung".to_string()),
+                None => (d.lines.join("\n"), format!("„{}“", d.title)),
+            };
+            self.copy_text(text, &what);
+            return true;
+        }
+        let rows = self.layout.doc_text.map_or(15, |r| usize::from(r.height).max(1));
         let Overlay::Doc(d) = &mut self.overlay else { return false };
         let max = d.lines.len().saturating_sub(1);
+        if ids.iter().any(|id| id == "$SelectAll") {
+            d.sel = Some(TextSel::all(&d.lines));
+            return true;
+        }
+        // Shift+arrows mark from the first visible line on (or extend the marked part).
+        let marks = matches!(
+            k.code,
+            KeyCode::Left
+                | KeyCode::Right
+                | KeyCode::Up
+                | KeyCode::Down
+                | KeyCode::PageUp
+                | KeyCode::PageDown
+                | KeyCode::Home
+                | KeyCode::End
+        );
+        if k.modifiers.contains(KeyModifiers::SHIFT) && marks {
+            let start = (d.scroll.min(max), 0);
+            let s = d.sel.get_or_insert(TextSel::caret(start));
+            let line_len = |l: usize| d.lines.get(l).map_or(0, |t| t.chars().count());
+            match k.code {
+                KeyCode::Left => s.step_char(&d.lines, false),
+                KeyCode::Right => s.step_char(&d.lines, true),
+                KeyCode::Up => s.step_line(&d.lines, -1),
+                KeyCode::Down => s.step_line(&d.lines, 1),
+                KeyCode::PageUp => s.step_line(&d.lines, -15),
+                KeyCode::PageDown => s.step_line(&d.lines, 15),
+                KeyCode::Home => s.head.1 = 0,
+                KeyCode::End => s.head.1 = line_len(s.head.0),
+                _ => return true,
+            }
+            let head = s.head.0;
+            if head < d.scroll {
+                d.scroll = head;
+            } else if head >= d.scroll + rows {
+                d.scroll = head + 1 - rows;
+            }
+            return true;
+        }
         match k.code {
+            KeyCode::Esc if d.sel.is_some() => d.sel = None,
             KeyCode::Up => d.scroll = d.scroll.saturating_sub(1),
             KeyCode::Down => d.scroll = (d.scroll + 1).min(max),
             KeyCode::PageUp => d.scroll = d.scroll.saturating_sub(15),
@@ -273,6 +332,57 @@ impl App {
             }
         }
         true
+    }
+
+    /// Number of clicks at (x, y) in a row: 1, 2 (word), 3.
+    fn count_clicks(&mut self, x: u16, y: u16) -> u8 {
+        let now = Instant::now();
+        self.mouse.clicks = match self.mouse.last_click {
+            Some((t, lx, ly)) if now.duration_since(t) < Duration::from_millis(400) && (lx, ly) == (x, y) => {
+                self.mouse.clicks % 3 + 1
+            }
+            _ => 1,
+        };
+        self.mouse.last_click = Some((now, x, y));
+        self.mouse.clicks
+    }
+
+    /// Mouse in the doc popup: press and drag mark text, a double click a word, the wheel scrolls
+    /// (handled before). Clicks outside are ignored like in every dialog.
+    fn doc_mouse(&mut self, kind: MouseEventKind, x: u16, y: u16) {
+        let Some(text) = self.layout.doc_text else { return };
+        let pressed = matches!(kind, MouseEventKind::Down(MouseButton::Left));
+        let dragged = matches!(kind, MouseEventKind::Drag(MouseButton::Left)) && self.mouse.doc_drag;
+        if !(pressed && text.contains(Position::new(x, y))) && !dragged {
+            return;
+        }
+        let clicks = if pressed { self.count_clicks(x, y) } else { 1 };
+        let Overlay::Doc(d) = &mut self.overlay else { return };
+        if d.lines.is_empty() {
+            return;
+        }
+        // Dragging above or below the text scrolls.
+        if dragged && y < text.y {
+            d.scroll = d.scroll.saturating_sub(1);
+        } else if dragged && y >= text.bottom() {
+            d.scroll = (d.scroll + 1).min(d.lines.len() - 1);
+        }
+        let row = y.clamp(text.y, text.bottom().saturating_sub(1)) - text.y;
+        let line = (d.scroll + usize::from(row)).min(d.lines.len() - 1);
+        let col = myde_tui::popups::doc_col_at(&d.lines[line], usize::from(x.saturating_sub(text.x)));
+        if pressed {
+            self.mouse.doc_drag = true;
+            d.sel = Some(match clicks {
+                2 => {
+                    let (a, b) = myde_core::textsel::word_at(&d.lines[line], col);
+                    TextSel { anchor: (line, a), head: (line, b) }
+                }
+                3 => TextSel { anchor: (line, 0), head: (line, d.lines[line].chars().count()) },
+                _ => TextSel::caret((line, col)),
+            });
+        } else if let Some(s) = &mut d.sel {
+            s.head = (line, col);
+        }
     }
 
     fn handle_mouse(&mut self, m: MouseEvent) {
@@ -295,6 +405,18 @@ impl App {
         if let MouseEventKind::Up(_) = m.kind {
             self.mouse.drag_anchor = None;
             self.reading_release();
+            self.mouse.doc_drag = false;
+            #[cfg(feature = "run")]
+            self.run_release();
+            return;
+        }
+        if matches!(self.overlay, Overlay::Doc(_)) {
+            return self.doc_mouse(m.kind, x, y);
+        }
+        #[cfg(feature = "run")]
+        if let MouseEventKind::Drag(MouseButton::Left) = m.kind
+            && self.run_drag(x, y)
+        {
             return;
         }
         if let MouseEventKind::Down(MouseButton::Left) = m.kind
@@ -345,7 +467,8 @@ impl App {
         }
         if !modal && self.layout.console.contains(Position::new(x, y)) {
             if let MouseEventKind::Down(MouseButton::Left) = m.kind {
-                self.console_click(y);
+                let clicks = self.count_clicks(x, y);
+                self.console_click(x, y, clicks);
             }
             return;
         }
