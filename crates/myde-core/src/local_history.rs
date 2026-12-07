@@ -8,6 +8,9 @@ use std::io::{self, Read};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
+/// Largest snapshot read back: an editable file (CRLF can double it) with room to spare.
+const MAX_SNAPSHOT: u64 = 4 * crate::fileio::MAX_EDITABLE;
+
 pub struct LocalHistory {
     root: PathBuf,
     max_per_file: usize,
@@ -76,9 +79,14 @@ impl LocalHistory {
 
     pub fn load(&self, doc: &Path, ts: u64) -> io::Result<String> {
         let data = fs::read(self.file_dir(doc).join(format!("{ts}.zst")))?;
-        let mut dec = StreamingDecoder::new(&data[..]).map_err(io_err)?;
+        let dec = StreamingDecoder::new(&data[..]).map_err(io_err)?;
         let mut out = Vec::new();
-        dec.read_to_end(&mut out)?;
+        // A few bytes of zstd can claim gigabytes (ruzstd 0.8 checks nothing): snapshots are
+        // editable files, so anything far beyond that size is a broken or planted entry.
+        dec.take(MAX_SNAPSHOT + 1).read_to_end(&mut out)?;
+        if out.len() as u64 > MAX_SNAPSHOT {
+            return Err(io_err("Eintrag zu groß"));
+        }
         String::from_utf8(out).map_err(io_err)
     }
 
@@ -146,6 +154,26 @@ mod tests {
         fs::write(r.join(crate::paths::hash_path(p)).join("2.zst"), [0x28, 0xb5]).unwrap();
         assert!(h.snapshot(p, "v2", 3).unwrap());
         assert_eq!(h.load(p, 3).unwrap(), "v2");
+    }
+
+    #[test]
+    fn decompression_bomb_is_refused() {
+        let r = root("bomb");
+        let h = LocalHistory::new(r.clone(), 50, 1 << 20);
+        let p = Path::new("/x/a.c");
+        h.snapshot(p, "v1", 1).unwrap();
+        // A zstd frame of RLE blocks: 2 bytes per 128 KiB, just past the limit in ~1 KB.
+        let mut bomb = vec![0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x38];
+        let blocks = MAX_SNAPSHOT / (128 << 10) + 1;
+        for i in 0..blocks {
+            // Block header: size << 3, type RLE (1) << 1, last-block bit.
+            let head = ((128u32 << 10) << 3) | (1 << 1) | u32::from(i + 1 == blocks);
+            bomb.extend_from_slice(&head.to_le_bytes()[..3]);
+            bomb.push(b'x');
+        }
+        fs::write(r.join(crate::paths::hash_path(p)).join("2.zst"), bomb).unwrap();
+        assert_eq!(h.load(p, 2).unwrap_err().to_string(), "Eintrag zu groß");
+        assert_eq!(h.load(p, 1).unwrap(), "v1");
     }
 
     #[test]

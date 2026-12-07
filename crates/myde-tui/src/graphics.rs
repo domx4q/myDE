@@ -12,7 +12,7 @@ fn base64(data: &[u8]) -> String {
             (u32::from(c[0]) << 16) | (u32::from(*c.get(1).unwrap_or(&0)) << 8) | u32::from(*c.get(2).unwrap_or(&0));
         for k in 0..4 {
             if k <= c.len() {
-                out.push(T[(n >> (18 - 6 * k) & 63) as usize] as char);
+                out.push(T[((n >> (18 - 6 * k)) & 63) as usize] as char);
             } else {
                 out.push('=');
             }

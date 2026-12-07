@@ -70,7 +70,11 @@ cp "$repo/dist/kitty/myde.conf" "$stage/kitty.conf"
 cp "$repo/dist/config.toml" "$stage/config/config.toml"
 if [ "$gui" = 1 ]; then
     echo "Baue myde-gui …"
-    if cargo build --release --locked --manifest-path "$repo/Cargo.toml" -p myde-gui; then
+    # The same functions as myde: myde-gui passes them on as myde/<feature>.
+    gui_features=
+    for f in $features; do gui_features="$gui_features myde/$f"; done
+    if cargo build --release --locked --manifest-path "$repo/Cargo.toml" -p myde-gui \
+        --no-default-features --features "$gui_features"; then
         cp "$target/release/myde-gui" "$stage/myde-gui"
     else
         echo "Hinweis: myde-gui ließ sich nicht bauen (Meldungen oben) – installiere ohne Fenster-Version." >&2
