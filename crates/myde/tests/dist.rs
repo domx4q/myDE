@@ -183,6 +183,10 @@ fn install_never_overwrites_settings() {
 const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
 fn release(name: &str, bin_size: usize) -> (PathBuf, std::process::Output) {
+    release_limit(name, bin_size, None)
+}
+
+fn release_limit(name: &str, bin_size: usize, limit: Option<&str>) -> (PathBuf, std::process::Output) {
     let root = checkout(name);
     let bin = root.join("fake-myde");
     fs::write(&bin, vec![b'x'; bin_size]).unwrap();
@@ -193,7 +197,8 @@ fn release(name: &str, bin_size: usize) -> (PathBuf, std::process::Output) {
         Command::new(format!("{REPO}/scripts/release.sh"))
             .env("MYDE_BIN", &bin)
             .env("MYDE_PKG_OUT", root.join("out"))
-            .env("XDG_CONFIG_HOME", root.join("xdg")),
+            .env("XDG_CONFIG_HOME", root.join("xdg"))
+            .envs(limit.map(|l| ("MYDE_PKG_LIMIT", l))),
     );
     (root.join("out"), out)
 }
@@ -283,11 +288,12 @@ fn release_ignores_a_group_writable_umask() {
 }
 
 #[test]
-fn release_refuses_more_than_ten_megabytes() {
+fn release_refuses_more_than_the_limit() {
     if !has_zip() {
         return;
     }
-    let (out_dir, out) = release("big", 10_000_001);
+    // The default (50 MB) works the same; a small limit keeps the test fast.
+    let (out_dir, out) = release_limit("big", 1_000_001, Some("1000000"));
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("zu groß"));
     assert!(!out_dir.join("myde.zip").exists());

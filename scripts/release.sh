@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds the release archive (Spec 7.4, 7.5): myde.zip and myde.tar.gz with the same content.
 # Notes from <settings>/notes go into myde/notes/, or with --embed-notes into the program.
-# MYDE_BIN: use this binary instead of building; MYDE_PKG_OUT: output folder.
+# MYDE_BIN: use this binary instead of building; MYDE_PKG_OUT: output folder;
+# MYDE_PKG_LIMIT: largest unpacked size in bytes (default 50 MB).
 # MYDE_FEATURES: functions built in (Spec 11.1), default all (the preset "alltag");
 # e.g. MYDE_FEATURES=klausur or MYDE_FEATURES="lsp run notes". "myde --features" shows the result.
 set -euo pipefail
@@ -113,7 +114,9 @@ if [ ! -f "$pkg/config/config.toml" ]; then
     install -m 644 "$repo/dist/config.toml" "$pkg/config/config.toml"
 fi
 size=$(find "$pkg" -type f -printf '%s\n' | awk '{ s += $1 } END { print s + 0 }')
-limit=10000000
+# A guard against accidents (a huge notes folder, a debug build), no longer the exam carry budget:
+# the programs are installed for everyone. MYDE_PKG_LIMIT: other limit in bytes.
+limit=${MYDE_PKG_LIMIT:-50000000}
 echo "entpackt: $size Bytes (Grenze $limit)"
 if [ "$size" -gt "$limit" ]; then
     echo "FEHLER: Archiv entpackt zu groß" >&2
