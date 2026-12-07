@@ -33,6 +33,7 @@ command -v python3 >/dev/null 2>&1 || {
 if [ -z "$bin" ] && ! command -v rustup >/dev/null 2>&1; then
     echo "FEHLER: rustup fehlt – das Archiv wird mit einer festen Rust-Version gebaut (scripts/repro.sh)" >&2
     echo "  (nur für den eigenen Rechner reicht ./install.sh im Hauptordner)" >&2
+    echo "  (für alle Benutzer mit dem Rust des Systems, z. B. Debian 13: scripts/system-build.sh)" >&2
     exit 1
 fi
 if [ "$embed" = 1 ] && [ -n "$bin" ]; then

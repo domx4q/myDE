@@ -257,7 +257,7 @@ Aus dem Quellcode (Alltags-Ausgabe mit Git, Vim-Modus, allen Sprachen und `myde-
     git clone ssh://git@git.cloudster.online:2424/domx4q/myDE.git && cd myDE
     ./install.sh             # baut und installiert; ./install.sh --no-gui ohne Fenster-Version
 
-Braucht Rust ab 1.85 (Debian 13 reicht) und einen C-Compiler, kein sudo. Ist das Rust-Paket der
+Braucht Rust ab 1.85 (Debian 13 reicht, siehe auch [Klausur-PCs mit Debian-Rust](#klausur-pcs-mit-debian-rust)) und einen C-Compiler, kein sudo. Ist das Rust-Paket der
 Distribution älter (Ubuntu 24.04: 1.75), Rust per rustup holen:
 `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`; C-Compiler:
 `sudo apt install build-essential`. `install.sh` prüft beides vorher und sagt, was fehlt.
@@ -287,13 +287,36 @@ derselben Version baut, bekommt dieselbe Datei und dieselbe SHA-256-Prüfsumme �
 x86-64-Linux, unabhängig von Ordner, Benutzer und System. So lässt sich prüfen, dass `myde` genau aus
 diesem Quellcode stammt.
 
-    scripts/repro.sh --docker   # nur Docker nötig (Image rust:1.98.0-bookworm), ~3 Minuten
-    scripts/repro.sh            # mit rustup; installiert Rust 1.98.0, falls es fehlt
+    scripts/repro.sh --docker   # nur Docker nötig (Image rust:1.85.1-bookworm), ~3 Minuten
+    scripts/repro.sh            # mit rustup; installiert Rust 1.85.1, falls es fehlt
 
 Beide geben die Prüfsumme aus; sie muss mit `PRUEFSUMME.txt` übereinstimmen. Gleich wird sie nur bei
 gleicher Version, gleichen Funktionen (`MYDE_FEATURES`, Vorgabe `klausur`) und ohne eingebettete
 Notizen (bzw. mit denselben Notizen über `MYDE_EMBED_NOTES`). `scripts/release.sh` baut das
-Archiv-Programm genauso.
+Archiv-Programm genauso. Rust 1.85.1 ist dieselbe Version wie im Debian-13-Paket.
+
+## Klausur-PCs mit Debian-Rust
+
+Wo nur das Rust der Distribution erlaubt ist (Debian 13: `rustc` 1.85.1 aus apt, kein rustup), baut
+`scripts/system-build.sh` die Programme auf dem Rechner selbst – Klausur-Ausgabe, `myde` und
+`myde-gui` mit denselben Funktionen:
+
+    sudo apt install rustc cargo build-essential git python3   # falls nicht schon da
+    scripts/system-build.sh            # target/system-pkg/myde/ und myde-system.tar.gz
+    scripts/system-build.sh --no-gui   # nur myde
+    sudo target/system-pkg/myde/install-system.sh   # nach /usr/local (anderes Ziel als Argument)
+
+Bauen braucht einmal Internet (crates.io), die fertigen Programme nicht mehr. Den Ordner
+`target/system-pkg/myde/` (oder das tar.gz) auf die anderen Rechner kopieren und dort
+`sudo ./install-system.sh` ausführen: `myde`, `myde-gui`, `myde-kitty` landen in `/usr/local/bin`, die
+kitty-Einstellung in `/usr/local/share/myde`, Lizenzen, Prüfsummen und Quellcode in
+`/usr/local/share/doc/myde`, dazu ein Startmenü-Eintrag. Einstellungen und Notizen bleiben je Benutzer
+in `~/.config/myde`; Notizen für alle mit `MYDE_EMBED_NOTES=/pfad/notizen scripts/system-build.sh`
+ins Programm einbauen. Andere Funktionen: `MYDE_FEATURES` (Vorgabe `klausur`).
+
+Die Programme sind an das glibc des Bau-Rechners gebunden, laufen also auf Rechnern mit demselben
+oder neuerem System (Debian 13). `PRUEFSUMME.txt` nennt Rust-Version und SHA-256: Derselbe Stand mit
+demselben Rust-Paket gebaut ergibt auf jedem Debian 13 dieselben Dateien.
 
 ## Lizenzen
 
@@ -389,7 +412,8 @@ Eigene Vorlagen je Sprache in `templates.toml` mit `lang`, z. B. `lang = "rust"`
 `myde-gui [DATEI…]` zeigt dieselbe Oberfläche in einem eigenen Fenster (X11 oder Wayland) – mit
 allen Tasten ohne kitty: `Ctrl+Shift+…`, Doppel-Shift, AltGr-Zeichen. Bauen:
 
-    cargo build --release -p myde-gui     # target/release/myde-gui (glibc, nicht für die Klausur)
+    cargo build --release -p myde-gui     # target/release/myde-gui (glibc), Alltags-Funktionen
+    cargo build --release -p myde-gui --no-default-features --features myde/klausur   # Klausur-Funktionen
 
 Schrift: `fc-match monospace`, sonst DejaVu/Noto/Liberation Mono; eigene mit
 `MYDE_GUI_FONT=/pfad/schrift.ttf`, Größe `MYDE_GUI_SIZE=18` (Pixel bei 100 % Bildschirm-Skalierung; HiDPI vergrößert passend). Fenster schließen = Beenden wie

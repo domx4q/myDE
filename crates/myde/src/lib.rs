@@ -117,3 +117,10 @@ pub mod vim;
 #[cfg(not(feature = "vim"))]
 #[path = "vim_off.rs"]
 pub mod vim;
+
+/// Removes the temporary picture files of the notes; nothing to do without the media feature.
+/// For front ends like myde-gui, which cannot see this crate's features.
+pub fn cleanup_media() {
+    #[cfg(feature = "media")]
+    media::cleanup();
+}

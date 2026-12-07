@@ -592,7 +592,7 @@ impl Lsp {
     pub fn handle(&mut self, ev: LspEvent, docs: &[DocView]) -> Option<(u64, Pending, Result<Value, String>)> {
         let i = self.current;
         let (id, p, r) = self.servers.get_mut(i)?.handle(ev, docs)?;
-        Some(((i as u64) << ID_SHIFT | id, p, r))
+        Some((((i as u64) << ID_SHIFT) | id, p, r))
     }
 
     /// Sends a request to the server of the document in `params`; none when that file has no
@@ -600,7 +600,7 @@ impl Lsp {
     pub fn request(&mut self, method: &str, params: Value, kind: Pending) -> Option<u64> {
         let i = if params["textDocument"]["uri"].is_string() { self.server_of_params(&params)? } else { self.current };
         let id = self.servers.get_mut(i)?.request(method, params, kind)?;
-        Some((i as u64) << ID_SHIFT | id)
+        Some(((i as u64) << ID_SHIFT) | id)
     }
 
     /// Sends a request whose params name no document (`workspace/executeCommand`) to the server
@@ -608,7 +608,7 @@ impl Lsp {
     pub fn request_for(&mut self, path: &Path, method: &str, params: Value, kind: Pending) -> Option<u64> {
         let i = self.server_of(path)?;
         let id = self.servers.get_mut(i)?.request(method, params, kind)?;
-        Some((i as u64) << ID_SHIFT | id)
+        Some(((i as u64) << ID_SHIFT) | id)
     }
 
     pub fn notify(&self, method: &str, params: Value) {

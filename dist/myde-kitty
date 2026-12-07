@@ -4,7 +4,9 @@
 # Without kitty, myDE runs in the current terminal (some keys are missing there).
 here=$(dirname "$(readlink -f "$0")")
 conf=
-for c in "$here/kitty.conf" "$here/kitty/myde.conf" "${XDG_CONFIG_HOME:-$HOME/.config}/myde/kitty.conf"; do
+# Last: installed for all users (install-system.sh: PREFIX/bin and PREFIX/share/myde).
+for c in "$here/kitty.conf" "$here/kitty/myde.conf" "${XDG_CONFIG_HOME:-$HOME/.config}/myde/kitty.conf" \
+    "$here/../share/myde/kitty.conf"; do
     if [ -f "$c" ]; then
         conf=$c
         break

@@ -8,7 +8,7 @@
 # MYDE_FEATURES: functions built in (default: klausur); MYDE_EMBED_NOTES: notes folder to embed.
 # Same file needs: same source, same Rust version (below), same features and notes.
 set -eu
-rust=1.98.0
+rust=1.85.1
 target=x86_64-unknown-linux-musl
 repo=$(cd "$(dirname "$0")/.." && pwd)
 features=${MYDE_FEATURES:-klausur}

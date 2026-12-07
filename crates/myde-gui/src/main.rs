@@ -376,7 +376,7 @@ fn main() -> ExitCode {
     if !gui.app.should_exit() {
         gui.app.force_quit();
     }
-    myde::media::cleanup();
+    myde::cleanup_media();
     if let Some(e) = gui.error {
         eprintln!("myde-gui: {e}");
         return ExitCode::FAILURE;

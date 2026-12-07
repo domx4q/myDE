@@ -12,8 +12,12 @@ authors.workspace = true
 name = "myde-gui"
 path = "src/main.rs"
 
+[features]
+default = ["myde/alltag"]
+
 [dependencies]
-myde = { path = "../myde" }
+# Functions as in myde (Spec 11.1): --no-default-features --features "myde/klausur" etc.
+myde = { path = "../myde", default-features = false }
 myde-core.workspace = true
 myde-tui.workspace = true
 ratatui.workspace = true
