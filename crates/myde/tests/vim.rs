@@ -47,26 +47,27 @@ fn keys(a: &mut App, s: &str) {
     let mut rest = s;
     while let Some(c) = rest.chars().next() {
         let special = ["Esc", "CR", "BS", "Tab", "Down", "Up", "Left", "Right"];
-        if c == '<'
-            && let Some(end) = rest.find('>')
-            && (special.contains(&&rest[1..end]) || rest[1..end].starts_with("C-"))
-        {
-            let name = &rest[1..end];
-            let (code, mods) = match name {
-                "Esc" => (KeyCode::Esc, M::NONE),
-                "CR" => (KeyCode::Enter, M::NONE),
-                "BS" => (KeyCode::Backspace, M::NONE),
-                "Tab" => (KeyCode::Tab, M::NONE),
-                "Down" => (KeyCode::Down, M::NONE),
-                "Up" => (KeyCode::Up, M::NONE),
-                "Left" => (KeyCode::Left, M::NONE),
-                "Right" => (KeyCode::Right, M::NONE),
-                n if n.starts_with("C-") => (KeyCode::Char(n.chars().nth(2).unwrap()), M::CONTROL),
-                n => panic!("unknown key {n}"),
-            };
-            key(a, code, mods);
-            rest = &rest[end + 1..];
-            continue;
+        if c == '<' {
+            if let Some(end) = rest.find('>') {
+                if special.contains(&&rest[1..end]) || rest[1..end].starts_with("C-") {
+                    let name = &rest[1..end];
+                    let (code, mods) = match name {
+                        "Esc" => (KeyCode::Esc, M::NONE),
+                        "CR" => (KeyCode::Enter, M::NONE),
+                        "BS" => (KeyCode::Backspace, M::NONE),
+                        "Tab" => (KeyCode::Tab, M::NONE),
+                        "Down" => (KeyCode::Down, M::NONE),
+                        "Up" => (KeyCode::Up, M::NONE),
+                        "Left" => (KeyCode::Left, M::NONE),
+                        "Right" => (KeyCode::Right, M::NONE),
+                        n if n.starts_with("C-") => (KeyCode::Char(n.chars().nth(2).unwrap()), M::CONTROL),
+                        n => panic!("unknown key {n}"),
+                    };
+                    key(a, code, mods);
+                    rest = &rest[end + 1..];
+                    continue;
+                }
+            }
         }
         key(a, KeyCode::Char(c), M::NONE);
         rest = &rest[c.len_utf8()..];

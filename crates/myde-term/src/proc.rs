@@ -112,6 +112,15 @@ fn set_size(master: &File, rows: u16, cols: u16) {
     }
 }
 
+/// `io::pipe` (Rust 1.87): both ends close on exec.
+fn pipe() -> io::Result<(File, File)> {
+    let mut fds = [0; 2];
+    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(unsafe { (File::from_raw_fd(fds[0]), File::from_raw_fd(fds[1])) })
+}
+
 fn reader(mut src: impl Read + Send + 'static, wake: Option<Waker>) -> Receiver<Vec<u8>> {
     let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(IN_FLIGHT);
     std::thread::spawn(move || {
@@ -155,12 +164,12 @@ fn writer(mut dst: File, backlog: Arc<AtomicUsize>) -> Sender<Vec<u8>> {
 }
 
 fn signal_group(pid: u32, sig: i32) {
-    if let Ok(pid) = i32::try_from(pid)
-        && pid > 1
-    {
-        // SAFETY: kill has no memory effects; a negative pid addresses the process group.
-        unsafe {
-            libc::kill(-pid, sig);
+    if let Ok(pid) = i32::try_from(pid) {
+        if pid > 1 {
+            // SAFETY: kill has no memory effects; a negative pid addresses the process group.
+            unsafe {
+                libc::kill(-pid, sig);
+            }
         }
     }
 }
@@ -315,7 +324,7 @@ impl Proc {
 
     /// Starts `spec` in its own process group with stdout and stderr on one pipe and no stdin.
     pub fn pipe(spec: &Spec, wake: Option<Waker>) -> io::Result<Proc> {
-        let (r, w) = io::pipe()?;
+        let (r, w) = pipe()?;
         let child = {
             let mut cmd = command(spec)?;
             cmd.stdin(Stdio::null()).stdout(w.try_clone()?).stderr(w).process_group(0);
@@ -412,10 +421,10 @@ impl Proc {
             signal_group(self.id(), libc::SIGKILL);
             self.stop_at = None;
         }
-        if self.status.is_none()
-            && let Some(Ok(Some(s))) = self.child.as_mut().map(Child::try_wait)
-        {
-            self.status = Some((s, now));
+        if self.status.is_none() {
+            if let Some(Ok(Some(s))) = self.child.as_mut().map(Child::try_wait) {
+                self.status = Some((s, now));
+            }
         }
         let (s, at) = self.status?;
         (self.eof || now.saturating_duration_since(at) >= LINGER).then_some(s)

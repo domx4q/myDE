@@ -7,6 +7,7 @@ use ropey::Rope;
 use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -67,7 +68,7 @@ impl Journal {
         // postponed) is never truncated. The lock marks it as in use for other instances.
         let path = new_journal_path(dir, doc_path);
         let file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path)?;
-        file.try_lock().map_err(|e| io::Error::other(e.to_string()))?;
+        try_lock(&file)?;
         let mut j = Self { file, path, unsynced: false };
         let mut p = vec![KIND_BASE];
         // Raw bytes: a lossy path would restore into a different file.
@@ -203,7 +204,16 @@ pub fn read(path: &Path) -> io::Result<Option<Recovered>> {
 
 /// A journal locked by a running myDE instance is not a crash leftover.
 fn in_use(path: &Path) -> bool {
-    File::open(path).is_ok_and(|f| f.try_lock().is_err())
+    File::open(path).is_ok_and(|f| try_lock(&f).is_err())
+}
+
+/// Exclusive, non-blocking flock, as `File::try_lock` (Rust 1.89) takes it.
+fn try_lock(file: &File) -> io::Result<()> {
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
 }
 
 pub fn scan(dir: &Path) -> Vec<Recovered> {

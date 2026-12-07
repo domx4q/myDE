@@ -354,10 +354,10 @@ impl App {
                     let (i, input) = (*i, field.text.clone());
                     match list[i].value(&self.saved_config).parse(&input, list[i].range) {
                         Ok(v) => {
-                            if self.write_setting(&list[i], Some(v))
-                                && let Overlay::Settings(st) = &mut self.overlay
-                            {
-                                st.editing = None;
+                            if self.write_setting(&list[i], Some(v)) {
+                                if let Overlay::Settings(st) = &mut self.overlay {
+                                    st.editing = None;
+                                }
                             }
                         }
                         Err(e) => self.set_status(e),
@@ -398,10 +398,10 @@ impl App {
                 None => {}
             },
             _ => {
-                if let Some(fk) = input::field_key(k)
-                    && st.filter.apply(fk)
-                {
-                    st.selected = 0;
+                if let Some(fk) = input::field_key(k) {
+                    if st.filter.apply(fk) {
+                        st.selected = 0;
+                    }
                 }
             }
         }

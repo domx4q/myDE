@@ -216,11 +216,13 @@ impl App {
                     )),
                     Some((open, close)) => {
                         let declaration = is_declaration_in(&rope, &structure, pos);
-                        if declaration && let Some((a, b)) = definition_body(&rope, lang, close) {
-                            let line_start = rope.line_to_char(rope.char_to_line(pos));
-                            let is_static =
-                                rope.slice(line_start..pos).to_string().split_whitespace().any(|w| w == "static");
-                            definitions.push((path.clone(), a, b, is_static));
+                        if declaration {
+                            if let Some((a, b)) = definition_body(&rope, lang, close) {
+                                let line_start = rope.line_to_char(rope.char_to_line(pos));
+                                let is_static =
+                                    rope.slice(line_start..pos).to_string().split_whitespace().any(|w| w == "static");
+                                definitions.push((path.clone(), a, b, is_static));
+                            }
                         }
                         Ok(Place { open, close, declaration, parts: parts_in(&rope, &structure, open, close) })
                     }
@@ -352,10 +354,10 @@ impl App {
         }
         let names: Vec<Option<String>> = decls.iter().map(|d| param_name(d)).collect();
         for (i, n) in names.iter().enumerate() {
-            if let Some(n) = n
-                && names[..i].contains(&Some(n.clone()))
-            {
-                return self.set_status(format!("Parameter „{n}“ steht zweimal in der Liste"));
+            if let Some(n) = n {
+                if names[..i].contains(&Some(n.clone())) {
+                    return self.set_status(format!("Parameter „{n}“ steht zweimal in der Liste"));
+                }
             }
         }
         // Removed parameters must be unused in the body; renamed and new ones must not meet a
@@ -375,25 +377,25 @@ impl App {
                 }
                 None => {}
                 Some(j) => {
-                    if let Some(new_name) = names[j].clone()
-                        && new_name != old_name
-                    {
-                        if used(&new_name) {
-                            return self
-                                .set_status(format!("„{new_name}“ gibt es im Rumpf schon – anderen Namen wählen"));
+                    if let Some(new_name) = names[j].clone() {
+                        if new_name != old_name {
+                            if used(&new_name) {
+                                return self
+                                    .set_status(format!("„{new_name}“ gibt es im Rumpf schon – anderen Namen wählen"));
+                            }
+                            renames.push((old_name, new_name));
                         }
-                        renames.push((old_name, new_name));
                     }
                 }
             }
         }
         for (r, n) in st.rows.iter().zip(&names) {
-            if let (None, Some(n)) = (r.origin, n)
-                && used(n)
-            {
-                return self.set_status(format!(
-                    "„{n}“ gibt es im Rumpf schon – anderen Namen für den neuen Parameter wählen"
-                ));
+            if let (None, Some(n)) = (r.origin, n) {
+                if used(n) {
+                    return self.set_status(format!(
+                        "„{n}“ gibt es im Rumpf schon – anderen Namen für den neuen Parameter wählen"
+                    ));
+                }
             }
         }
         // Every file must still hold the text the places were found in.
@@ -426,21 +428,25 @@ impl App {
                 }
                 eds.push(Ed { from: p.open + 1, to: p.close, kind: EdKind::Call(p.parts.clone()) });
             }
-            if let Some((bp, a, b)) = &st.body
-                && bp == path
-            {
-                let text = f.rope.slice(*a..*b).to_string();
-                let body_rope = Rope::from_str(&text);
-                for (old, new) in &renames {
-                    for (line, col) in word_hits(&text, Lang::from_path(path), old) {
-                        let start = *a + body_rope.line_to_char(line) + col;
-                        // `p.a`, `p->a`: a member, not the parameter.
-                        let before = f.rope.slice(*a..start).to_string();
-                        let before = before.trim_end();
-                        if before.ends_with('.') || before.ends_with("->") {
-                            continue;
+            if let Some((bp, a, b)) = &st.body {
+                if bp == path {
+                    let text = f.rope.slice(*a..*b).to_string();
+                    let body_rope = Rope::from_str(&text);
+                    for (old, new) in &renames {
+                        for (line, col) in word_hits(&text, Lang::from_path(path), old) {
+                            let start = *a + body_rope.line_to_char(line) + col;
+                            // `p.a`, `p->a`: a member, not the parameter.
+                            let before = f.rope.slice(*a..start).to_string();
+                            let before = before.trim_end();
+                            if before.ends_with('.') || before.ends_with("->") {
+                                continue;
+                            }
+                            eds.push(Ed {
+                                from: start,
+                                to: start + old.chars().count(),
+                                kind: EdKind::Text(new.clone()),
+                            });
                         }
-                        eds.push(Ed { from: start, to: start + old.chars().count(), kind: EdKind::Text(new.clone()) });
                     }
                 }
             }

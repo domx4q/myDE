@@ -475,9 +475,11 @@ impl App {
         let auto = target.program.as_ref().is_some_and(|p| p.starts_with(&out));
         self.run.target = Some(target);
         self.show_run(run);
-        if auto && let Err(e) = std::fs::create_dir_all(&out) {
-            self.run.console.print(&format!("\x1b[31mbuild/: {e}\x1b[0m\n"));
-            return self.build_failed(None);
+        if auto {
+            if let Err(e) = std::fs::create_dir_all(&out) {
+                self.run.console.print(&format!("\x1b[31mbuild/: {e}\x1b[0m\n"));
+                return self.build_failed(None);
+            }
         }
         self.next_step();
     }

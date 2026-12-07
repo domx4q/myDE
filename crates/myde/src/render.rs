@@ -378,10 +378,10 @@ impl App {
                     .collect();
                 popups::render_lookup(buf, body, pos, &rows, c.selected, &self.theme);
             }
-            if let (Some(s), Some(pos)) = (&self.signature, cursor)
-                && let Some(sig) = &s.sig
-            {
-                popups::render_signature(buf, body, pos, &sig.label, sig.active, &self.theme);
+            if let (Some(s), Some(pos)) = (&self.signature, cursor) {
+                if let Some(sig) = &s.sig {
+                    popups::render_signature(buf, body, pos, &sig.label, sig.active, &self.theme);
+                }
             }
             if let (Overlay::Find(fs), true) = (&self.overlay, find_h > 0) {
                 let fb = FindBar {
@@ -403,55 +403,53 @@ impl App {
                 }
             }
 
-            if let Some(p) = &self.problems
-                && panel_h > 0
-            {
-                let list = self.problem_list();
-                let rope = self.active_doc().map(|d| d.doc.rope());
-                let rows: Vec<ProblemRow> = list
-                    .iter()
-                    .map(|(from, sev, msg)| {
-                        let (line, col) = rope.map_or((0, 0), |r| {
-                            let f = (*from).min(r.len_chars());
-                            let l = r.char_to_line(f);
-                            (l, f - r.line_to_char(l))
-                        });
-                        ProblemRow { severity: *sev, line: line + 1, col: col + 1, message: msg }
-                    })
-                    .collect();
-                let file = self.active_doc().map(|d| d.title()).unwrap_or_default();
-                toolwin::render_problems(
-                    buf,
-                    panel,
-                    &file,
-                    &rows,
-                    p.selected.min(rows.len().saturating_sub(1)),
-                    p.focused,
-                    &self.theme,
-                );
-                if p.focused {
-                    cursor = None;
+            if let Some(p) = &self.problems {
+                if panel_h > 0 {
+                    let list = self.problem_list();
+                    let rope = self.active_doc().map(|d| d.doc.rope());
+                    let rows: Vec<ProblemRow> = list
+                        .iter()
+                        .map(|(from, sev, msg)| {
+                            let (line, col) = rope.map_or((0, 0), |r| {
+                                let f = (*from).min(r.len_chars());
+                                let l = r.char_to_line(f);
+                                (l, f - r.line_to_char(l))
+                            });
+                            ProblemRow { severity: *sev, line: line + 1, col: col + 1, message: msg }
+                        })
+                        .collect();
+                    let file = self.active_doc().map(|d| d.title()).unwrap_or_default();
+                    toolwin::render_problems(
+                        buf,
+                        panel,
+                        &file,
+                        &rows,
+                        p.selected.min(rows.len().saturating_sub(1)),
+                        p.focused,
+                        &self.theme,
+                    );
+                    if p.focused {
+                        cursor = None;
+                    }
                 }
             }
             #[cfg(feature = "terminal")]
-            if self.term.open
-                && panel_h > 0
-                && self.problems.is_none()
-                && let Some(c) = &mut self.term.console
-            {
-                c.resize(panel_h - 1, panel.width);
-                let at = myde_tui::console::render_console(
-                    buf,
-                    panel,
-                    " Terminal   (Alt+F12 verstecken · Esc geht an die Shell)",
-                    c.screen(),
-                    &[],
-                    None,
-                    self.term.focused,
-                    &self.theme,
-                );
-                if self.term.focused {
-                    cursor = at;
+            if self.term.open && panel_h > 0 && self.problems.is_none() {
+                if let Some(c) = &mut self.term.console {
+                    c.resize(panel_h - 1, panel.width);
+                    let at = myde_tui::console::render_console(
+                        buf,
+                        panel,
+                        " Terminal   (Alt+F12 verstecken · Esc geht an die Shell)",
+                        c.screen(),
+                        &[],
+                        None,
+                        self.term.focused,
+                        &self.theme,
+                    );
+                    if self.term.focused {
+                        cursor = at;
+                    }
                 }
             }
             #[cfg(feature = "run")]
@@ -500,19 +498,25 @@ impl App {
                 mode: vim_mode.as_deref(),
             };
             chrome::render_status(buf, status, &info, &self.theme);
-            if let Some((line, at)) = self.vim_cmdline()
-                && status.width > 2
-            {
-                // Vim command line over the status bar; a long line shows its end. Cells, not
-                // chars, place the cursor (`/日本` is five cells wide).
-                let room = (status.width - 2) as usize;
-                let field = myde_tui::field::TextField { cursor: at, ..myde_tui::field::TextField::new(&line) };
-                let (shown, _, x) = field.view(room);
-                let style = ratatui::style::Style::default().bg(self.theme.status_bg).fg(self.theme.status_fg);
-                buf.set_stringn(status.x, status.y, " ".repeat(status.width as usize), status.width as usize, style);
-                buf.set_stringn(status.x + 1, status.y, &shown, room, style);
-                if editor_focused {
-                    cursor = Some((status.x + 1 + x as u16, status.y));
+            if let Some((line, at)) = self.vim_cmdline() {
+                if status.width > 2 {
+                    // Vim command line over the status bar; a long line shows its end. Cells, not
+                    // chars, place the cursor (`/日本` is five cells wide).
+                    let room = (status.width - 2) as usize;
+                    let field = myde_tui::field::TextField { cursor: at, ..myde_tui::field::TextField::new(&line) };
+                    let (shown, _, x) = field.view(room);
+                    let style = ratatui::style::Style::default().bg(self.theme.status_bg).fg(self.theme.status_fg);
+                    buf.set_stringn(
+                        status.x,
+                        status.y,
+                        " ".repeat(status.width as usize),
+                        status.width as usize,
+                        style,
+                    );
+                    buf.set_stringn(status.x + 1, status.y, &shown, room, style);
+                    if editor_focused {
+                        cursor = Some((status.x + 1 + x as u16, status.y));
+                    }
                 }
             }
 

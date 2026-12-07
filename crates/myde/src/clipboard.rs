@@ -58,12 +58,12 @@ impl Clipboard {
 
     /// Text and whether it was copied as whole lines (JetBrains line paste).
     pub fn get(&self) -> (String, bool) {
-        if self.system
-            && let Some(t) = system_get()
-            && !t.is_empty()
-            && t != self.text
-        {
-            return (t, false);
+        if self.system {
+            if let Some(t) = system_get() {
+                if !t.is_empty() && t != self.text {
+                    return (t, false);
+                }
+            }
         }
         (self.text.clone(), self.whole_line)
     }

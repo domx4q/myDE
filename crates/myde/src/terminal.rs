@@ -91,12 +91,12 @@ impl App {
 
     /// Feeds terminal output to its screen; `exit` in the shell closes the terminal.
     pub(crate) fn poll_terminal(&mut self, now: Instant) {
-        if let Some(c) = &mut self.term.console
-            && c.poll(now).is_some()
-        {
-            self.term.console = None;
-            self.term.open = false;
-            self.term.focused = false;
+        if let Some(c) = &mut self.term.console {
+            if c.poll(now).is_some() {
+                self.term.console = None;
+                self.term.open = false;
+                self.term.focused = false;
+            }
         }
     }
 }

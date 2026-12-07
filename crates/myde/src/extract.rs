@@ -139,21 +139,22 @@ impl App {
                 let found = parse_locations(&v).into_iter().next();
                 let decl = found.filter(|(p, _)| *p == st.doc).map(|(_, r)| from_lsp_in(rope, r.0, enc));
                 // A macro of this file may use the function's variables unseen.
-                if let Some(d) = decl
-                    && myde_core::text::line_string(rope, rope.char_to_line(d)).trim_start().starts_with('#')
-                {
-                    let body = myde_core::text::line_string(rope, rope.char_to_line(d));
-                    let function = rope.slice(r.fn_start..r.from).to_string();
-                    let words = |t: &str| {
-                        t.split(|c: char| !myde_core::text::is_word_char(c))
-                            .filter(|w| !w.is_empty())
-                            .map(String::from)
-                            .collect::<Vec<_>>()
-                    };
-                    let known = words(&function);
-                    if words(&body).iter().any(|w| *w != name && w != "define" && known.contains(w)) {
-                        return self
-                            .set_status(format!("Makro „{name}“ benutzt Variablen der Funktion – nicht extrahierbar"));
+                if let Some(d) = decl {
+                    if myde_core::text::line_string(rope, rope.char_to_line(d)).trim_start().starts_with('#') {
+                        let body = myde_core::text::line_string(rope, rope.char_to_line(d));
+                        let function = rope.slice(r.fn_start..r.from).to_string();
+                        let words = |t: &str| {
+                            t.split(|c: char| !myde_core::text::is_word_char(c))
+                                .filter(|w| !w.is_empty())
+                                .map(String::from)
+                                .collect::<Vec<_>>()
+                        };
+                        let known = words(&function);
+                        if words(&body).iter().any(|w| *w != name && w != "define" && known.contains(w)) {
+                            return self.set_status(format!(
+                                "Makro „{name}“ benutzt Variablen der Funktion – nicht extrahierbar"
+                            ));
+                        }
                     }
                 }
                 match decl {

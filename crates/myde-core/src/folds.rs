@@ -122,10 +122,10 @@ pub fn regions(rope: &Rope, lang: Lang, brackets: &[(usize, char)]) -> Vec<Fold>
             let (spans, next) = lex_line(lang, &text, state);
             // The open comment ends at the first `*/`, even when another one opens after it.
             let end = if state == LexState::BlockComment { text.find("*/") } else { None };
-            if let Some(i) = end
-                && let Some(o) = comment.take()
-            {
-                out.push(Fold { open: o, close: ls + text[..i].chars().count() + 1, kind: FoldKind::Comment });
+            if let Some(i) = end {
+                if let Some(o) = comment.take() {
+                    out.push(Fold { open: o, close: ls + text[..i].chars().count() + 1, kind: FoldKind::Comment });
+                }
             }
             if next == LexState::BlockComment && (state != LexState::BlockComment || end.is_some()) {
                 comment = spans.iter().rfind(|s| s.tok == Tok::Comment).map(|s| ls + s.start);
@@ -133,16 +133,16 @@ pub fn regions(rope: &Rope, lang: Lang, brackets: &[(usize, char)]) -> Vec<Fold>
             state = next;
             if text.trim_start().starts_with("#include") {
                 includes = Some((includes.map_or(ls, |g| g.0), ls));
-            } else if let Some((a, b)) = includes.take()
-                && b > a
-            {
-                out.push(Fold { open: a, close: b, kind: FoldKind::Includes });
+            } else if let Some((a, b)) = includes.take() {
+                if b > a {
+                    out.push(Fold { open: a, close: b, kind: FoldKind::Includes });
+                }
             }
         }
-        if let Some((a, b)) = includes
-            && b > a
-        {
-            out.push(Fold { open: a, close: b, kind: FoldKind::Includes });
+        if let Some((a, b)) = includes {
+            if b > a {
+                out.push(Fold { open: a, close: b, kind: FoldKind::Includes });
+            }
         }
     }
     out.retain(|f| hidden_range(rope, f).is_some());

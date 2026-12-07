@@ -94,12 +94,14 @@ impl App {
         let wants_man = hover.as_deref().is_none_or(|h| h.contains("provided by <"));
         let mut lines: Vec<String> =
             hover.as_deref().map(|h| h.lines().map(str::to_string).collect()).unwrap_or_default();
-        if wants_man && let Some(man) = man_page(word) {
-            if !lines.is_empty() {
-                lines.push(String::new());
+        if wants_man {
+            if let Some(man) = man_page(word) {
+                if !lines.is_empty() {
+                    lines.push(String::new());
+                }
+                lines.push(format!("── man 3 {word} ──"));
+                lines.extend(man);
             }
-            lines.push(format!("── man 3 {word} ──"));
-            lines.extend(man);
         }
         if lines.is_empty() {
             self.set_status("Keine Dokumentation gefunden");

@@ -65,11 +65,12 @@ pub fn options(rope: &Rope, lang: Lang, pos: usize, unit: &str) -> Vec<(String, 
                 // Keep only the branch: the whole `if` goes.
                 let if_open = pairs.iter().find(|&&(_, c, k)| k == '{' && c == then_close).map(|&(o, _, _)| o);
                 let if_head = if_open.and_then(|io| Block::read(rope, io, then_close, &paren_open));
-                if let Some(h) = if_head.filter(|h| h.head == Head::If)
-                    && let Some(text) = b.body(rope, &states, unit)
-                {
-                    let ch = Change { from: line_start(rope, h.head_line), to: next_line(rope, b.close_line), text };
-                    out.push(("else auspacken".into(), ch));
+                if let Some(h) = if_head.filter(|h| h.head == Head::If) {
+                    if let Some(text) = b.body(rope, &states, unit) {
+                        let ch =
+                            Change { from: line_start(rope, h.head_line), to: next_line(rope, b.close_line), text };
+                        out.push(("else auspacken".into(), ch));
+                    }
                 }
             }
         }

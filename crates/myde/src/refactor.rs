@@ -70,10 +70,10 @@ impl App {
                 }
             }
         }
-        if let Some(p) = back
-            && let Some(i) = self.docs.iter().position(|d| d.doc.path == p)
-        {
-            self.activate(i);
+        if let Some(p) = back {
+            if let Some(i) = self.docs.iter().position(|d| d.doc.path == p) {
+                self.activate(i);
+            }
         }
         if let Some(e) = error {
             return Err(e);

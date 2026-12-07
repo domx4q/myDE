@@ -1018,7 +1018,7 @@ fn quote_object(rope: &Rope, pos: usize, q: char, around: bool) -> Option<(usize
     let pair = if let Some(k) = quotes.iter().position(|&p| p == pos) {
         if k % 2 == 0 { (quotes.get(k)?, quotes.get(k + 1)?) } else { (quotes.get(k - 1)?, quotes.get(k)?) }
     } else {
-        let pairs: Vec<(&usize, &usize)> = quotes.as_chunks::<2>().0.iter().map(|w| (&w[0], &w[1])).collect();
+        let pairs: Vec<(&usize, &usize)> = quotes.chunks_exact(2).map(|w| (&w[0], &w[1])).collect();
         *pairs.iter().find(|(a, b)| **a < pos && pos < **b).or_else(|| pairs.iter().find(|(a, _)| **a > pos))?
     };
     let (a, b) = (*pair.0, *pair.1);

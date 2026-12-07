@@ -75,11 +75,10 @@ pub fn enclosing(list: &[(usize, char)], from: usize, to: usize, only: Option<ch
             depth += 1;
         } else if depth > 0 {
             depth -= 1;
-        } else if let Some(j) = partner(list, i)
-            && list[j].0 >= to
-            && only.is_none_or(|c| c == list[i].1)
-        {
-            return Some((list[i].0, list[j].0));
+        } else if let Some(j) = partner(list, i) {
+            if list[j].0 >= to && only.is_none_or(|c| c == list[i].1) {
+                return Some((list[i].0, list[j].0));
+            }
         }
     }
     None

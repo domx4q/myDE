@@ -81,11 +81,10 @@ pub fn render_console(
             if marked.is_some_and(|(from, to)| usize::from(c) >= from && usize::from(c) < to) {
                 s = s.bg(theme.selection).remove_modifier(Modifier::REVERSED);
             }
-            if let Some(m) = mark
-                && c >= m.from
-                && c < m.to
-            {
-                s = s.fg(m.color).add_modifier(Modifier::UNDERLINED);
+            if let Some(m) = mark {
+                if c >= m.from && c < m.to {
+                    s = s.fg(m.color).add_modifier(Modifier::UNDERLINED);
+                }
             }
             let sym = if cell.has_contents() { cell.contents() } else { " " };
             buf[(area.x + c, y)].set_symbol(sym).set_style(s);
