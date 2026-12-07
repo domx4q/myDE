@@ -65,10 +65,10 @@ impl App {
                 lines.extend(d.message.lines().map(str::to_string));
             }
         }
-        if lines.is_empty()
-            && let Some((msg, true)) = &self.status
-        {
-            lines.push(msg.clone());
+        if lines.is_empty() {
+            if let Some((msg, true)) = &self.status {
+                lines.push(msg.clone());
+            }
         }
         if lines.is_empty() {
             self.set_status("Kein Fehler am Caret");
@@ -163,9 +163,10 @@ impl App {
             KeyCode::Delete if matches!(p.kind, PickKind::Scratches(_)) => {
                 if let Overlay::Pick(PickState { kind: PickKind::Scratches(mut list), selected, .. }) =
                     std::mem::replace(&mut self.overlay, Overlay::None)
-                    && selected < list.len()
                 {
-                    self.delete_scratch(list.swap_remove(selected));
+                    if selected < list.len() {
+                        self.delete_scratch(list.swap_remove(selected));
+                    }
                 }
             }
             #[cfg(feature = "run")]
@@ -176,9 +177,10 @@ impl App {
                 let (edit, sel) = (k.code == KeyCode::F(4), p.selected);
                 if let Overlay::Pick(PickState { kind: PickKind::RunConfig(list), .. }) =
                     std::mem::replace(&mut self.overlay, Overlay::None)
-                    && let Some(e) = list.get(sel)
                 {
-                    if edit { self.run_entry_edit(e) } else { self.run_entry_delete(e) }
+                    if let Some(e) = list.get(sel) {
+                        if edit { self.run_entry_edit(e) } else { self.run_entry_delete(e) }
+                    }
                 }
             }
             KeyCode::Enter => {
@@ -234,10 +236,10 @@ impl App {
             PickKind::Calls(_, tree) => self.call_chosen(&tree, p.selected),
             #[cfg(feature = "lsp")]
             PickKind::Actions(path, versions, list) => {
-                if let Some(a) = list.get(p.selected).cloned()
-                    && self.action_still_fits(&path, &a, &versions)
-                {
-                    self.run_code_action(&path, a);
+                if let Some(a) = list.get(p.selected).cloned() {
+                    if self.action_still_fits(&path, &a, &versions) {
+                        self.run_code_action(&path, a);
+                    }
                 }
             }
             #[cfg(feature = "run")]

@@ -99,11 +99,11 @@ pub fn render_reading(buf: &mut Buffer, area: Rect, v: &ReadingView, theme: &The
                 if w == 0 {
                     // Combining marks and the like belong to the character before.
                     // At most a few per cell: thousands in a row would make every frame slow.
-                    if let Some(px) = last
-                        && buf[(px, y)].symbol().len() < MAX_CELL_BYTES
-                    {
-                        let sym = format!("{}{c}", buf[(px, y)].symbol());
-                        buf[(px, y)].set_symbol(&sym);
+                    if let Some(px) = last {
+                        if buf[(px, y)].symbol().len() < MAX_CELL_BYTES {
+                            let sym = format!("{}{c}", buf[(px, y)].symbol());
+                            buf[(px, y)].set_symbol(&sym);
+                        }
                     }
                     col += 1;
                     continue;

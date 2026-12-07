@@ -106,11 +106,10 @@ fn notes_search_finds_pdf_text() {
     let t0 = Instant::now();
     loop {
         a.tick(Instant::now() + Duration::from_secs(1));
-        if let Overlay::FindPath(st) = &a.overlay
-            && st.done
-            && st.due.is_none()
-        {
-            break;
+        if let Overlay::FindPath(st) = &a.overlay {
+            if st.done && st.due.is_none() {
+                break;
+            }
         }
         assert!(t0.elapsed() < Duration::from_secs(10));
         std::thread::sleep(Duration::from_millis(5));
@@ -138,15 +137,14 @@ fn notes_search(a: &mut App, query: &str) -> Vec<String> {
     let t0 = Instant::now();
     loop {
         a.tick(Instant::now() + Duration::from_secs(1));
-        if let Overlay::FindPath(st) = &a.overlay
-            && st.done
-            && st.due.is_none()
-        {
-            assert!(st.notes, "notes scope");
-            let mut names: Vec<String> =
-                st.hits.iter().map(|h| h.path.file_name().unwrap().to_string_lossy().into_owned()).collect();
-            names.dedup();
-            return names;
+        if let Overlay::FindPath(st) = &a.overlay {
+            if st.done && st.due.is_none() {
+                assert!(st.notes, "notes scope");
+                let mut names: Vec<String> =
+                    st.hits.iter().map(|h| h.path.file_name().unwrap().to_string_lossy().into_owned()).collect();
+                names.dedup();
+                return names;
+            }
         }
         assert!(t0.elapsed() < Duration::from_secs(10));
         std::thread::sleep(Duration::from_millis(5));
@@ -241,10 +239,10 @@ fn graphics_only_on_change_and_deleted_on_leave() {
 fn wait_file(p: &Path) -> String {
     let t0 = Instant::now();
     loop {
-        if let Ok(s) = fs::read_to_string(p)
-            && !s.is_empty()
-        {
-            return s;
+        if let Ok(s) = fs::read_to_string(p) {
+            if !s.is_empty() {
+                return s;
+            }
         }
         assert!(t0.elapsed() < Duration::from_secs(5), "{} not written", p.display());
         std::thread::sleep(Duration::from_millis(10));

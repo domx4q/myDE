@@ -31,15 +31,16 @@ pub fn uri_to_path(uri: &str) -> Option<PathBuf> {
     let mut out = Vec::with_capacity(rest.len());
     let mut i = 0;
     while i < rest.len() {
-        if rest[i] == b'%'
-            && let Some(v) = rest
+        if rest[i] == b'%' {
+            if let Some(v) = rest
                 .get(i + 1..i + 3)
                 .and_then(|h| std::str::from_utf8(h).ok())
                 .and_then(|h| u8::from_str_radix(h, 16).ok())
-        {
-            out.push(v);
-            i += 3;
-            continue;
+            {
+                out.push(v);
+                i += 3;
+                continue;
+            }
         }
         out.push(rest[i]);
         i += 1;
@@ -223,10 +224,12 @@ pub fn parse_text_edits(v: &Value) -> Vec<(LspRange, String)> {
 pub fn parse_workspace_edit(v: &Value) -> Vec<FileEdits> {
     let mut out: Vec<FileEdits> = Vec::new();
     let versioned = v.get("documentChanges").and_then(Value::as_array).is_some();
-    if !versioned && let Some(map) = v.get("changes").and_then(Value::as_object) {
-        for (uri, edits) in map {
-            if let Some(p) = uri_to_path(uri) {
-                out.push((p, parse_text_edits(edits)));
+    if !versioned {
+        if let Some(map) = v.get("changes").and_then(Value::as_object) {
+            for (uri, edits) in map {
+                if let Some(p) = uri_to_path(uri) {
+                    out.push((p, parse_text_edits(edits)));
+                }
             }
         }
     }
@@ -328,9 +331,7 @@ pub fn decode_semantic_tokens(v: &Value) -> Vec<SemToken> {
         .map(|a| a.iter().map(|x| lsp_u32(x).unwrap_or(0)).collect())
         .unwrap_or_default();
     let (mut line, mut start) = (0u32, 0u32);
-    data.as_chunks::<5>()
-        .0
-        .iter()
+    data.chunks_exact(5)
         .map(|c| {
             // Server numbers: a wrong delta must not overflow.
             if c[0] > 0 {

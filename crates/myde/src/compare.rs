@@ -117,11 +117,11 @@ impl App {
                     self.overlay = Overlay::Commit(c);
                     return true;
                 }
-                if k.code == KeyCode::Enter
-                    && let Some(path) = d.right.clone()
-                {
-                    let end = visible_end(&d.diff, d.top, rows, side);
-                    self.open_diff_line(&path, right_line(&d.diff, d.top, end));
+                if k.code == KeyCode::Enter {
+                    if let Some(path) = d.right.clone() {
+                        let end = visible_end(&d.diff, d.top, rows, side);
+                        self.open_diff_line(&path, right_line(&d.diff, d.top, end));
+                    }
                 }
             }
             _ => {}

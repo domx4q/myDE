@@ -58,10 +58,10 @@ fn tokens(text: &str, out: &mut Vec<Symbol>) -> Vec<T> {
         });
         if spans.first().is_some_and(|s| s.tok == Tok::Preproc) {
             let directive = words.next().map(|t| t.text.trim_start_matches('#').trim().to_string());
-            if directive.as_deref() == Some("define")
-                && let Some(name) = words.next().filter(is_name)
-            {
-                out.push(sym(&name, SymKind::Macro));
+            if directive.as_deref() == Some("define") {
+                if let Some(name) = words.next().filter(is_name) {
+                    out.push(sym(&name, SymKind::Macro));
+                }
             }
             continue;
         }
@@ -158,10 +158,10 @@ fn declaration(stmt: &[&T], out: &mut Vec<Symbol>) {
     let mut seg: Vec<&T> = Vec::new();
     let flush = |seg: &mut Vec<&T>, out: &mut Vec<Symbol>| {
         let cut = seg.iter().position(|t| t.text == "=" || t.text == "[").unwrap_or(seg.len());
-        if let Some(i) = seg[..cut].iter().rposition(|t| is_name(t))
-            && !(i > 0 && is_tag(seg[i - 1]))
-        {
-            out.push(sym(seg[i], SymKind::Global));
+        if let Some(i) = seg[..cut].iter().rposition(|t| is_name(t)) {
+            if !(i > 0 && is_tag(seg[i - 1])) {
+                out.push(sym(seg[i], SymKind::Global));
+            }
         }
         seg.clear();
     };
@@ -219,10 +219,10 @@ pub fn scan(text: &str) -> Vec<Symbol> {
             } else if stmt.last().is_some_and(|s| s.text == "=") {
                 stmt.push(t); // initializer list of a global
             } else {
-                if stmt.first().is_none_or(|f| f.text != "typedef")
-                    && let Some(name) = call_name(&stmt)
-                {
-                    out.push(sym(name, SymKind::Function));
+                if stmt.first().is_none_or(|f| f.text != "typedef") {
+                    if let Some(name) = call_name(&stmt) {
+                        out.push(sym(name, SymKind::Function));
+                    }
                 }
                 stmt.clear();
             }

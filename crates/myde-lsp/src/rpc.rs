@@ -40,10 +40,10 @@ pub fn read_message(r: &mut impl BufRead) -> io::Result<Option<Value>> {
             continue;
         }
         saw_header = true;
-        if let Some((k, v)) = l.split_once(':')
-            && k.trim().eq_ignore_ascii_case("content-length")
-        {
-            len = v.trim().parse().ok();
+        if let Some((k, v)) = l.split_once(':') {
+            if k.trim().eq_ignore_ascii_case("content-length") {
+                len = v.trim().parse().ok();
+            }
         }
     }
     let len = len.filter(|n| *n <= MAX_MESSAGE).ok_or_else(|| invalid("ungültige Content-Length"))?;
@@ -78,16 +78,17 @@ fn response_id(buf: &[u8]) -> Option<Value> {
                 let key = buf.get(start..i)?;
                 let rest = buf.get(i + 1..)?;
                 let colon = rest.iter().position(|c| !c.is_ascii_whitespace()).filter(|&p| rest[p] == b':');
-                if depth == 1
-                    && let Some(c) = colon
-                {
-                    if key == b"method" {
-                        return None;
-                    }
-                    if key == b"id" {
-                        let v = &rest[c + 1..];
-                        let end = v.iter().position(|c| matches!(c, b',' | b'}')).unwrap_or(v.len());
-                        id = serde_json::from_slice::<Value>(&v[..end]).ok().filter(|v| v.is_u64() || v.is_string());
+                if depth == 1 {
+                    if let Some(c) = colon {
+                        if key == b"method" {
+                            return None;
+                        }
+                        if key == b"id" {
+                            let v = &rest[c + 1..];
+                            let end = v.iter().position(|c| matches!(c, b',' | b'}')).unwrap_or(v.len());
+                            id =
+                                serde_json::from_slice::<Value>(&v[..end]).ok().filter(|v| v.is_u64() || v.is_string());
+                        }
                     }
                 }
             }

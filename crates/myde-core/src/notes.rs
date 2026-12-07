@@ -114,10 +114,10 @@ impl Notes {
     }
 
     pub fn read(&self, rel: &str) -> Option<Vec<u8>> {
-        if safe_rel(rel)
-            && let Ok(data) = std::fs::read(self.path(rel))
-        {
-            return Some(data);
+        if safe_rel(rel) {
+            if let Ok(data) = std::fs::read(self.path(rel)) {
+                return Some(data);
+            }
         }
         self.embedded().iter().find(|(r, _)| r == rel).map(|(_, d)| d.clone())
     }

@@ -257,14 +257,17 @@ pub fn decl_extent(rope: &Rope, lang: Lang, pos: usize) -> Result<Extent, DeclEr
     let top_level = !open.contains(&true);
     // K&R (`int f(c) int c; {…}`): its parameter declarations end right before the body, which
     // would stay behind.
-    if top_level
-        && let Some(k) = semi
-        && let Some(b) = list[k + 1..].iter().position(|t| matches!(t.1, '{' | '}')).map(|b| k + 1 + b)
-        && list[b].1 == '{'
-        && list[b - 1].1 == ';'
-        && first_code(rope, lang, &states, &pp, list[b - 1].0 + 1, list[b].0) == list[b].0
-    {
-        return Err(DeclError::Unknown);
+    if top_level {
+        if let Some(k) = semi {
+            if let Some(b) = list[k + 1..].iter().position(|t| matches!(t.1, '{' | '}')).map(|b| k + 1 + b) {
+                if list[b].1 == '{'
+                    && list[b - 1].1 == ';'
+                    && first_code(rope, lang, &states, &pp, list[b - 1].0 + 1, list[b].0) == list[b].0
+                {
+                    return Err(DeclError::Unknown);
+                }
+            }
+        }
     }
     let first = first_code(rope, lang, &states, &pp, start, pos);
     // Only type words may stand before the name: no label, `case`, `else` …
@@ -299,9 +302,7 @@ fn widen(rope: &Rope, lang: Lang, states: &[LexState], from: usize, to: usize, t
     let from = if rope.slice(ls..from).chars().all(char::is_whitespace) { ls } else { from };
     let mut top = rope.char_to_line(from);
     if from == line_start(rope, top) {
-        while let Some(above) = top.checked_sub(1)
-            && comment_only(rope, lang, states[above], above)
-        {
+        while let Some(above) = top.checked_sub(1).filter(|&a| comment_only(rope, lang, states[a], a)) {
             top = above;
         }
         // A comment that began after code on its line: only its lines after the code go.

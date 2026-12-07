@@ -1,11 +1,12 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.85"
 license = "GPL-3.0-or-later"
 authors = ["Dominik Fuchs"]
 
@@ -19,15 +20,20 @@ serde_json = "1"
 ropey = { version = "1.6", default-features = false, features = ["simd"] }
 unicode-width = "0.2"
 regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "unicode-case"] }
-ruzstd = "0.9"
+ruzstd = "=0.8.1" # 0.8.2 uses is_multiple_of (Rust 1.87)
 pulldown-cmark = { version = "0.13", default-features = false }
-ratatui = { version = "0.30", default-features = false, features = ["crossterm", "underline-color"] }
+ratatui = { version = "0.29", default-features = false, features = ["crossterm", "underline-color"] }
 serde = { version = "1", features = ["derive"] }
 toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
 signal-hook = "0.4"
 libc = "0.2"
 vt100 = "0.16"
 proptest = "1"
+
+# vt100 0.16 wants unicode-width >= 0.2.1, ratatui 0.29 pins =0.2.0; ratatui 0.30
+# would fix that but needs Rust 1.88. The copy only relaxes that requirement.
+[patch.crates-io]
+vt100 = { path = "vendor/vt100" }
 
 [profile.release]
 opt-level = "z"

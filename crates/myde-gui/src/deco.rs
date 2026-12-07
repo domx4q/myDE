@@ -93,10 +93,10 @@ impl Canvas<'_> {
         let b = self.bounds(r);
         for y in b.y0..b.y1 {
             for x in b.x0..b.x1 {
-                if let Some(i) = self.index(x, y)
-                    && self.buf[i] == from
-                {
-                    self.buf[i] = to;
+                if let Some(i) = self.index(x, y) {
+                    if self.buf[i] == from {
+                        self.buf[i] = to;
+                    }
                 }
             }
         }
@@ -139,11 +139,11 @@ impl Canvas<'_> {
                     continue;
                 }
                 let s = r.depth(radius, x, y);
-                if let Some(fallback) = outside
-                    && s < 0.5
-                {
-                    let beside = if x - r.x0 < r.x1 - x { self.get(r.x0 - 1, y) } else { self.get(r.x1, y) };
-                    self.blend(x, y, beside.unwrap_or(fallback), 0.5 - s);
+                if let Some(fallback) = outside {
+                    if s < 0.5 {
+                        let beside = if x - r.x0 < r.x1 - x { self.get(r.x0 - 1, y) } else { self.get(r.x1, y) };
+                        self.blend(x, y, beside.unwrap_or(fallback), 0.5 - s);
+                    }
                 }
                 if let Some(c) = border {
                     self.blend(x, y, c, (s + 0.5).min(1.5 - s));

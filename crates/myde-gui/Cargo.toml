@@ -2,6 +2,7 @@
 name = "myde-gui"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 
@@ -16,6 +17,7 @@ myde = { path = "../myde" }
 myde-core.workspace = true
 myde-tui.workspace = true
 ratatui.workspace = true
+unicode-width.workspace = true
 signal-hook.workspace = true
 winit = { version = "0.30", default-features = false, features = ["x11", "wayland", "wayland-dlopen", "rwh_06"] }
 softbuffer = { version = "0.4", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }

@@ -65,10 +65,10 @@ fn common_suffix(a: &[u8], b: &[u8]) -> usize {
 /// `str::lines` cost milliseconds per megabyte at opt-level "z".
 fn each_newline(s: &[u8], mut f: impl FnMut(usize)) {
     const LOW: u64 = u64::from_le_bytes([0x7f; 8]);
-    let (words, tail) = s.as_chunks::<8>();
-    let rest = s.len() - tail.len();
-    for (i, w) in words.iter().enumerate() {
-        let x = u64::from_le_bytes(*w) ^ u64::from_le_bytes([b'\n'; 8]);
+    let words = s.chunks_exact(8);
+    let rest = s.len() - words.remainder().len();
+    for (i, w) in words.enumerate() {
+        let x = u64::from_le_bytes(w.try_into().unwrap()) ^ u64::from_le_bytes([b'\n'; 8]);
         // High bit set in each byte that is zero, i.e. was '\n'.
         let mut hits = !(((x & LOW) + LOW) | x) & !LOW;
         while hits != 0 {

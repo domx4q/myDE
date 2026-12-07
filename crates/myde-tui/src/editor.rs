@@ -63,10 +63,10 @@ fn cell_bg(pos: usize, doc: &Document, deco: &Deco, theme: &Theme, line_bg: Colo
         return theme.brace;
     }
     let u = deco.usages.partition_point(|m| m.1 <= pos);
-    if let Some(&(a, _, write)) = deco.usages.get(u)
-        && a <= pos
-    {
-        return if write { theme.usage_write } else { theme.usage_read };
+    if let Some(&(a, _, write)) = deco.usages.get(u) {
+        if a <= pos {
+            return if write { theme.usage_write } else { theme.usage_read };
+        }
     }
     line_bg
 }
@@ -230,13 +230,13 @@ pub fn render_editor(
             let tok = spans.get(span_i).filter(|s| s.start <= i).map_or(Tok::Text, |s| s.tok);
             let fg = if tok == Tok::Comment && todo.get(span_i) == Some(&true) { theme.todo } else { theme.tok(tok) };
             let mut style = Style::default().fg(fg).bg(cell_bg(ls + i, doc, deco, theme, line_bg));
-            if let Some(k) = sem_at(ls + i)
-                && (k == Sem::Inactive || !matches!(tok, Tok::Comment | Tok::String))
-            {
-                let (color, italic) = theme.sem(k);
-                style = style.fg(color);
-                if italic {
-                    style = style.add_modifier(Modifier::ITALIC);
+            if let Some(k) = sem_at(ls + i) {
+                if k == Sem::Inactive || !matches!(tok, Tok::Comment | Tok::String) {
+                    let (color, italic) = theme.sem(k);
+                    style = style.fg(color);
+                    if italic {
+                        style = style.add_modifier(Modifier::ITALIC);
+                    }
                 }
             }
             if let Some(c) = diag_color(ls + i) {
@@ -264,23 +264,23 @@ pub fn render_editor(
             }
         }
         // A folded block: its placeholder after the header's text.
-        if last && let Some(text) = deco.fold_at.and_then(|f| f(line)) {
-            let style = Style::default().fg(theme.gutter_fg).bg(theme.dialog_bg);
-            for (c, ch) in (col + 1..).zip(text.chars()) {
-                if c >= base && c < base + text_w {
-                    buf.set_stringn(x0 + (c - base) as u16, y, ch.to_string(), 1, style);
+        if last {
+            if let Some(text) = deco.fold_at.and_then(|f| f(line)) {
+                let style = Style::default().fg(theme.gutter_fg).bg(theme.dialog_bg);
+                for (c, ch) in (col + 1..).zip(text.chars()) {
+                    if c >= base && c < base + text_w {
+                        buf.set_stringn(x0 + (c - base) as u16, y, ch.to_string(), 1, style);
+                    }
                 }
             }
         }
         // A diagnostic at the line end (e.g. a missing semicolon) marks the cell after the text.
-        if let Some(c) = diag_color(le)
-            && last
-            && col >= base
-            && col < base + text_w
-        {
-            let cell = &mut buf[(x0 + (col - base) as u16, y)];
-            cell.set_style(Style::default().add_modifier(Modifier::UNDERLINED).underline_color(c));
-            cell.set_symbol(" ");
+        if let Some(c) = diag_color(le) {
+            if last && col >= base && col < base + text_w {
+                let cell = &mut buf[(x0 + (col - base) as u16, y)];
+                cell.set_style(Style::default().add_modifier(Modifier::UNDERLINED).underline_color(c));
+                cell.set_symbol(" ");
+            }
         }
         // A selected line break is shown as one highlighted cell.
         if last

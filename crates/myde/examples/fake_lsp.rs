@@ -26,10 +26,10 @@ fn main() {
         let rec = script.get("record").and_then(Value::as_str);
         if method.is_empty() {
             // A response to one of our requests (e.g. workspace/applyEdit): record it, never answer it.
-            if let Some(rec) = rec
-                && let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(rec)
-            {
-                let _ = f.write_all(format!("response\t{}\n", msg["result"]).as_bytes());
+            if let Some(rec) = rec {
+                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(rec) {
+                    let _ = f.write_all(format!("response\t{}\n", msg["result"]).as_bytes());
+                }
             }
             continue;
         }

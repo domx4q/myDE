@@ -141,16 +141,15 @@ pub fn strip_snippet(s: &str) -> (String, usize) {
         n += 1;
         i += 1;
     }
-    if let (Some(open), Some(close)) = (out.find('('), out.rfind(')'))
-        && open < close
-        && out[open + 1..close].chars().all(|c| c == ',' || c.is_whitespace())
-    {
-        let open_chars = out[..open].chars().count();
-        let had_args =
-            caret.is_some_and(|c| c > open_chars && c <= open_chars + 1 + out[open + 1..close].chars().count());
-        out = format!("{}(){}", &out[..open], &out[close + 1..]);
-        let caret = if had_args { open_chars + 1 } else { out.chars().count() };
-        return (out, caret);
+    if let (Some(open), Some(close)) = (out.find('('), out.rfind(')')) {
+        if open < close && out[open + 1..close].chars().all(|c| c == ',' || c.is_whitespace()) {
+            let open_chars = out[..open].chars().count();
+            let had_args =
+                caret.is_some_and(|c| c > open_chars && c <= open_chars + 1 + out[open + 1..close].chars().count());
+            out = format!("{}(){}", &out[..open], &out[close + 1..]);
+            let caret = if had_args { open_chars + 1 } else { out.chars().count() };
+            return (out, caret);
+        }
     }
     let len = out.chars().count();
     (out, caret.unwrap_or(len))

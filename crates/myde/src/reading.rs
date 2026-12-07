@@ -57,25 +57,25 @@ impl Reading {
             self.anchor = self.anchor.map(|a| a.min(last));
             self.top = self.top.min(last);
         }
-        if let Some((t, nth)) = self.goto_text.take()
-            && !t.is_empty()
-        {
-            let texts = self.out.texts();
-            let mut seen = 0;
-            let mut first = None;
-            for (i, l) in texts.iter().enumerate() {
-                let n = l.matches(t.as_str()).count();
-                if n > 0 {
-                    first.get_or_insert(i);
+        if let Some((t, nth)) = self.goto_text.take() {
+            if !t.is_empty() {
+                let texts = self.out.texts();
+                let mut seen = 0;
+                let mut first = None;
+                for (i, l) in texts.iter().enumerate() {
+                    let n = l.matches(t.as_str()).count();
+                    if n > 0 {
+                        first.get_or_insert(i);
+                    }
+                    if seen + n > nth {
+                        first = Some(i);
+                        break;
+                    }
+                    seen += n;
                 }
-                if seen + n > nth {
-                    first = Some(i);
-                    break;
+                if let Some(line) = first {
+                    self.move_to(line, false);
                 }
-                seen += n;
-            }
-            if let Some(line) = first {
-                self.move_to(line, false);
             }
         }
     }
@@ -244,13 +244,13 @@ impl App {
     }
 
     pub(crate) fn reading_drag(&mut self, row: usize) {
-        if let Some(r) = self.reading_mut()
-            && let Some(p) = r.press
-        {
-            let line = (r.top + row).min(r.last());
-            r.anchor = (line != p).then_some(p);
-            r.cursor = line;
-            r.top = myde_tui::reading::visible_top(r.top, r.cursor, r.height);
+        if let Some(r) = self.reading_mut() {
+            if let Some(p) = r.press {
+                let line = (r.top + row).min(r.last());
+                r.anchor = (line != p).then_some(p);
+                r.cursor = line;
+                r.top = myde_tui::reading::visible_top(r.top, r.cursor, r.height);
+            }
         }
     }
 

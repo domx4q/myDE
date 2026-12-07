@@ -44,13 +44,13 @@ impl History {
         now: Instant,
     ) {
         self.redo.clear();
-        if self.join == Some(true)
-            && let Some(g) = self.undo.last_mut()
-        {
-            g.steps.push((tx, inverse));
-            g.after = after;
-            g.last = now;
-            return;
+        if self.join == Some(true) {
+            if let Some(g) = self.undo.last_mut() {
+                g.steps.push((tx, inverse));
+                g.after = after;
+                g.last = now;
+                return;
+            }
         }
         if self.join.is_some() {
             self.join = Some(true);

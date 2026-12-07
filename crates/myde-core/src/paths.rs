@@ -17,6 +17,8 @@ pub fn hash_path(p: &Path) -> String {
 }
 
 // Falls back to the passwd entry when $HOME is unset; never to a shared directory like /tmp.
+// Deprecated until Rust 1.86, which fixed the Windows behaviour behind that.
+#[allow(deprecated)]
 fn home() -> PathBuf {
     std::env::home_dir().unwrap_or_else(|| PathBuf::from("."))
 }

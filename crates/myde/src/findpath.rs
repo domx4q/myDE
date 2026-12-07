@@ -298,21 +298,21 @@ impl App {
         }
         let here = self.current_place();
         self.unfocus_tools();
-        if let Some(rel) = note
-            && !self.open_note(&rel)
-        {
-            return;
+        if let Some(rel) = note {
+            if !self.open_note(&rel) {
+                return;
+            }
         }
         self.open(&h.path);
         let i = self.active;
-        if let Some(dv) = self.docs.get_mut(i)
-            && let Some(r) = dv.reading.as_mut()
-        {
-            let rope = dv.doc.rope();
-            let line = h.line.min(rope.len_lines().saturating_sub(1));
-            let at = (rope.line_to_char(line) + h.col).min(rope.len_chars());
-            let before = rope.slice(..at).to_string().matches(h.matched.as_str()).count();
-            r.set_goto_text(h.matched.clone(), before);
+        if let Some(dv) = self.docs.get_mut(i) {
+            if let Some(r) = dv.reading.as_mut() {
+                let rope = dv.doc.rope();
+                let line = h.line.min(rope.len_lines().saturating_sub(1));
+                let at = (rope.line_to_char(line) + h.col).min(rope.len_chars());
+                let before = rope.slice(..at).to_string().matches(h.matched.as_str()).count();
+                r.set_goto_text(h.matched.clone(), before);
+            }
         }
         let Some(dv) = self.docs.get_mut(i).filter(|d| d.doc.path == h.path) else { return };
         let rope = dv.doc.rope();
@@ -321,11 +321,11 @@ impl App {
         let b = (a + h.len).min(rope.len_chars());
         dv.doc.set_sels(myde_core::Selections::single(myde_core::Selection::new(a, b)));
         dv.view.follow = true;
-        if let Some(here) = here
-            && here.0 != h.path
-        {
-            self.push_back(here);
-            self.forward.clear();
+        if let Some(here) = here {
+            if here.0 != h.path {
+                self.push_back(here);
+                self.forward.clear();
+            }
         }
     }
 

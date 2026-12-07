@@ -14,15 +14,15 @@ pub fn edit_op(app: &mut App, mut f: impl FnMut(&Document, &Settings) -> Option<
     let i = app.active;
     let Some(dv) = app.docs.get_mut(i) else { return false };
     let Some(mut e) = f(&dv.doc, &st) else { return true };
-    if let Some(s) = &dv.template
-        && !e.tx.changes().iter().all(|c| s.covers(c.from, c.to))
-    {
-        dv.template = None;
-        let p = dv.doc.sels().primary();
-        dv.doc.set_sels(Selections::single(p));
-        match f(&dv.doc, &st) {
-            Some(again) => e = again,
-            None => return true,
+    if let Some(s) = &dv.template {
+        if !e.tx.changes().iter().all(|c| s.covers(c.from, c.to)) {
+            dv.template = None;
+            let p = dv.doc.sels().primary();
+            dv.doc.set_sels(Selections::single(p));
+            match f(&dv.doc, &st) {
+                Some(again) => e = again,
+                None => return true,
+            }
         }
     }
     let changes = dv.template.as_ref().map(|_| e.tx.changes().to_vec());

@@ -415,10 +415,10 @@ impl App {
                 }
             }
             _ => {
-                if let Some(fk) = input::field_key(k)
-                    && st.field.apply(fk)
-                {
-                    st.refilter();
+                if let Some(fk) = input::field_key(k) {
+                    if st.field.apply(fk) {
+                        st.refilter();
+                    }
                 }
             }
         }
@@ -449,11 +449,11 @@ impl App {
             Target::Place(p, line, col) => self.goto_place(&p, line, col),
             Target::Note(rel) => {
                 let here = self.current_place();
-                if self.open_note(&rel)
-                    && let Some(here) = here
-                {
-                    self.push_back(here);
-                    self.forward.clear();
+                if self.open_note(&rel) {
+                    if let Some(here) = here {
+                        self.push_back(here);
+                        self.forward.clear();
+                    }
                 }
             }
             Target::Line(line) => {
@@ -480,12 +480,11 @@ impl App {
         let here = self.current_place();
         self.open(path);
         let arrived = self.active_doc().is_some_and(|d| d.doc.path == path);
-        if let Some(h) = here
-            && arrived
-            && h.0 != path
-        {
-            self.push_back(h);
-            self.forward.clear();
+        if let Some(h) = here {
+            if arrived && h.0 != path {
+                self.push_back(h);
+                self.forward.clear();
+            }
         }
     }
 
