@@ -40,8 +40,8 @@ cargo "+$msrv" clippy --locked --workspace --all-targets --target-dir target/msr
 cargo "+$msrv" clippy --locked -p myde-gui --no-default-features --features myde/klausur --target-dir target/msrv \
     -q -- -D warnings -A clippy::nonminimal_bool -A clippy::format_collect
 cargo "+$msrv" test --locked --workspace -q --target-dir target/msrv
-# The exam program: the preset release.sh builds.
-cargo build --release --target x86_64-unknown-linux-musl -p myde -q --no-default-features --features klausur
+# The archive program: what release.sh builds by default (all functions).
+cargo build --release --target x86_64-unknown-linux-musl -p myde -q
 bin=target/x86_64-unknown-linux-musl/release/myde
 size=$(stat -c %s "$bin")
 limit=$((5 * 1024 * 1024))

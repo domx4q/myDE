@@ -19,7 +19,8 @@ signal-hook.workspace = true
 libc.workspace = true
 
 # Every function that can be left out (Spec 11.1); `myde --features` lists them, the table in
-# src/features.rs must match. Presets: `klausur` (exam archive), `alltag` (everyday, default).
+# src/features.rs must match. Presets: `alltag` (everything, default of all builds),
+# `klausur` (C only, without Git and Vim).
 [features]
 default = ["alltag"]
 klausur = ["lsp", "format", "templates", "run", "terminal", "find-in-path", "notes", "media", "debugger"]
