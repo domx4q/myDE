@@ -3,7 +3,7 @@
 with its license files (identical texts printed once), then dist/licenses/*.txt for what cargo
 does not list (Rust std, musl for musl targets, keymaps).
 
-  scripts/third-party.py OUT [-p myde] [--features klausur] [--target x86_64-unknown-linux-musl]
+  scripts/third-party.py OUT [-p myde] [--features alltag] [--target x86_64-unknown-linux-musl]
 """
 import argparse
 import json
@@ -15,7 +15,7 @@ repo = pathlib.Path(__file__).resolve().parent.parent
 ap = argparse.ArgumentParser()
 ap.add_argument("out")
 ap.add_argument("-p", "--package", default="myde")
-ap.add_argument("--features", default="klausur")
+ap.add_argument("--features", default="alltag")
 ap.add_argument("--target", default="x86_64-unknown-linux-musl")
 args = ap.parse_args()
 

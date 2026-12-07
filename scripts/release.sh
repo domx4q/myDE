@@ -2,8 +2,8 @@
 # Builds the release archive (Spec 7.4, 7.5): myde.zip and myde.tar.gz with the same content.
 # Notes from <settings>/notes go into myde/notes/, or with --embed-notes into the program.
 # MYDE_BIN: use this binary instead of building; MYDE_PKG_OUT: output folder.
-# MYDE_FEATURES: functions built in (Spec 11.1), default the exam preset "klausur";
-# e.g. MYDE_FEATURES="lsp run notes". "myde --features" shows the result.
+# MYDE_FEATURES: functions built in (Spec 11.1), default all (the preset "alltag");
+# e.g. MYDE_FEATURES=klausur or MYDE_FEATURES="lsp run notes". "myde --features" shows the result.
 set -euo pipefail
 # Packed modes come from the umask: a group-writable config/ would be ignored on the exam PC.
 umask 022
@@ -65,7 +65,7 @@ done < <(find "$stage" -name '.*' -prune -o -type f -iname '*.pdf' -print0)
 if [ "$pdfs" -gt 0 ] && ! command -v pdftotext >/dev/null 2>&1; then
     echo "Hinweis: pdftotext fehlt – PDFs ohne vorbereiteten Text (apt: poppler-utils)"
 fi
-features=${MYDE_FEATURES:-klausur}
+features=${MYDE_FEATURES:-alltag}
 label=$features
 embed_dir=
 if [ "$embed" = 1 ]; then

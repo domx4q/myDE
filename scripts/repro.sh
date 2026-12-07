@@ -5,13 +5,13 @@
 #   scripts/repro.sh            with rustup (installs the pinned Rust version if needed)
 #   scripts/repro.sh --docker   in the official rust image, nothing installed on the machine
 # Prints the SHA-256 and the path of the built file (target/repro/…/myde).
-# MYDE_FEATURES: functions built in (default: klausur); MYDE_EMBED_NOTES: notes folder to embed.
+# MYDE_FEATURES: functions built in (default: alltag); MYDE_EMBED_NOTES: notes folder to embed.
 # Same file needs: same source, same Rust version (below), same features and notes.
 set -eu
 rust=1.85.1
 target=x86_64-unknown-linux-musl
 repo=$(cd "$(dirname "$0")/.." && pwd)
-features=${MYDE_FEATURES:-klausur}
+features=${MYDE_FEATURES:-alltag}
 
 case ${1:-} in
 --docker)

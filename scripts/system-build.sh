@@ -5,7 +5,8 @@
 # them into /usr/local for all users. Building needs crates.io once; the programs need nothing.
 #   scripts/system-build.sh            myde and myde-gui
 #   scripts/system-build.sh --no-gui   only myde
-# MYDE_FEATURES: functions built in (default: the exam preset "klausur"), the same for both.
+# MYDE_FEATURES: functions built in (default: all, the preset "alltag"), the same for both;
+# e.g. MYDE_FEATURES=klausur for C only without Git and Vim.
 # MYDE_EMBED_NOTES: notes folder compressed into the programs. MYDE_PKG_OUT: output folder.
 # Same source, same Rust package, same features and notes give the same files on any machine
 # (paths are mapped to fixed names), so one PC's build can be checked on another.
@@ -42,7 +43,7 @@ if [ -z "$have" ] || older "$have" "$need"; then
     fail "Rust $have ist zu alt, myDE braucht $need (Debian 13 bringt 1.85 mit)."
 fi
 
-features=${MYDE_FEATURES:-klausur}
+features=${MYDE_FEATURES:-alltag}
 label=$features
 if [ -n "${MYDE_EMBED_NOTES:-}" ]; then
     [ -d "$MYDE_EMBED_NOTES" ] || fail "kein Notizordner $MYDE_EMBED_NOTES"

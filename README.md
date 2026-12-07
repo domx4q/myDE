@@ -262,7 +262,7 @@ Distribution älter (Ubuntu 24.04: 1.75), Rust per rustup holen:
 `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`; C-Compiler:
 `sudo apt install build-essential`. `install.sh` prüft beides vorher und sagt, was fehlt.
 
-Aus dem Archiv (Klausur-Ausgabe, ohne Rust): im entpackten Ordner `myde` ebenfalls `./install.sh`.
+Aus dem Archiv (ohne Rust): im entpackten Ordner `myde` ebenfalls `./install.sh`.
 
 Beide legen die Programme nach `~/.local/bin`, Einstellungen und Notizen nach `~/.config/myde`
 (vorhandene werden nie überschrieben), `myde-gui` zusätzlich ins Startmenü. Erneut ausführen
@@ -291,15 +291,15 @@ diesem Quellcode stammt.
     scripts/repro.sh            # mit rustup; installiert Rust 1.85.1, falls es fehlt
 
 Beide geben die Prüfsumme aus; sie muss mit `PRUEFSUMME.txt` übereinstimmen. Gleich wird sie nur bei
-gleicher Version, gleichen Funktionen (`MYDE_FEATURES`, Vorgabe `klausur`) und ohne eingebettete
+gleicher Version, gleichen Funktionen (`MYDE_FEATURES`, Vorgabe `alltag`) und ohne eingebettete
 Notizen (bzw. mit denselben Notizen über `MYDE_EMBED_NOTES`). `scripts/release.sh` baut das
 Archiv-Programm genauso. Rust 1.85.1 ist dieselbe Version wie im Debian-13-Paket.
 
 ## Klausur-PCs mit Debian-Rust
 
 Wo nur das Rust der Distribution erlaubt ist (Debian 13: `rustc` 1.85.1 aus apt, kein rustup), baut
-`scripts/system-build.sh` die Programme auf dem Rechner selbst – Klausur-Ausgabe, `myde` und
-`myde-gui` mit denselben Funktionen:
+`scripts/system-build.sh` die Programme auf dem Rechner selbst – `myde` und `myde-gui` mit allen
+Funktionen:
 
     sudo apt install rustc cargo build-essential git python3   # falls nicht schon da
     scripts/system-build.sh            # target/system-pkg/myde/ und myde-system.tar.gz
@@ -312,7 +312,9 @@ Bauen braucht einmal Internet (crates.io), die fertigen Programme nicht mehr. De
 kitty-Einstellung in `/usr/local/share/myde`, Lizenzen, Prüfsummen und Quellcode in
 `/usr/local/share/doc/myde`, dazu ein Startmenü-Eintrag. Einstellungen und Notizen bleiben je Benutzer
 in `~/.config/myde`; Notizen für alle mit `MYDE_EMBED_NOTES=/pfad/notizen scripts/system-build.sh`
-ins Programm einbauen. Andere Funktionen: `MYDE_FEATURES` (Vorgabe `klausur`).
+ins Programm einbauen – dann hat sie jeder, der das Programm startet. Weniger Funktionen:
+`MYDE_FEATURES=klausur` (nur C, ohne Git und Vim) oder eine eigene Liste, siehe
+[Funktionen ein- und ausschalten](#funktionen-ein-und-ausschalten).
 
 Die Programme sind an das glibc des Bau-Rechners gebunden, laufen also auf Rechnern mit demselben
 oder neuerem System (Debian 13). `PRUEFSUMME.txt` nennt Rust-Version und SHA-256: Derselbe Stand mit
@@ -355,7 +357,7 @@ Herkunft des eigenen Codes: Abgleich mit der Open-Source-Datenbank SCANOSS, Prot
 
 Neben C kennt myDE C++, Rust, Python, Shell, Go, JavaScript/TypeScript und Java (Farben, `Ctrl+/`,
 Einrückung, `Ctrl+F12`, `Shift+F10`); Markdown, TOML, JSON, YAML, Makefile und CMake nur farbig.
-Die Klausur-Ausgabe enthält nur C.
+Die Voreinstellung `klausur` enthält nur C.
 
 Completion, Go-to, Usages, Rename und Fehleranzeige kommen vom Sprachserver der Sprache. clangd (C,
 C++) startet von selbst; alle anderen erst, wenn sie in `config/config.toml` stehen, weil sie Code des
@@ -486,7 +488,8 @@ Weglassen beim Bauen macht das Programm kleiner; was jede Funktion kostet, steht
     MYDE_FEATURES="lsp run terminal notes" scripts/release.sh
     cargo build --release --no-default-features --features "lsp run"
 
-Ohne Angabe baut `release.sh` die Voreinstellung `klausur` (alles außer eingebetteten Notizen, Git und
-anderen Sprachen als C); `MYDE_FEATURES=alltag` nimmt Git und alle Sprachen dazu (`lang-cpp`, `lang-rust`, …).
+Ohne Angabe bauen `install.sh`, `release.sh`, `repro.sh` und `system-build.sh` alle Funktionen
+(Voreinstellung `alltag`, nur eingebettete Notizen nicht); `MYDE_FEATURES=klausur` lässt Git, Vim und die
+Sprachen außer C weg (`lang-cpp`, `lang-rust`, …).
 Editor, Tabs, Suchen in der Datei, Projektbaum, Goto, Speichern, Journal und Local History sind immer
 dabei.
