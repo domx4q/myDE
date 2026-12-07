@@ -1,0 +1,39 @@
+myde --check auf einem CVH-PC (Debian 13), 2026-12-08, Alltags-Ausgabe
+✓ gcc               gcc (Debian 14.2.0-19) 14.2.0
+✓ Bau-Einstellungen Speicherprüfung aktiv
+✗ clangd            nicht gefunden
+  → nur einfache Completion, Fehler über gcc, Ctrl+B über eigene Suche; kein Umbenennen, keine Find Usages (apt: clangd)
+✓ rust-analyzer     aus – einschalten: config.toml [lsp.rust] command = ["rust-analyzer"…]
+✓ pylsp             aus – einschalten: config.toml [lsp.python] command = ["pylsp"…]
+✓ bash-language-server aus – einschalten: config.toml [lsp.shellscript] command = ["bash-language-server"…]
+✓ gopls             aus – einschalten: config.toml [lsp.go] command = ["gopls"…]
+✓ typescript-language-server aus – einschalten: config.toml [lsp.javascript] command = ["typescript-language-server"…]
+✓ jdtls             aus – einschalten: config.toml [lsp.java] command = ["jdtls"…]
+⚠ clang-format      clang-format nicht gefunden – sudo apt install clang-format
+  → kein Ctrl+Alt+L (apt: clang-format)
+✓ man-Seiten        /usr/share/man/man3/printf.3.gz
+✓ make              GNU Make 4.4.1
+✓ cmake             cmake version 3.31.6
+✓ g++               g++ (Debian 14.2.0-19) 14.2.0
+✓ cargo             cargo 1.85.1 (d73d2caf9 2024-12-31)
+✓ python3           Python 3.14.6
+✓ go                go version go1.24.4 linux/amd64
+⚠ node              nicht gefunden
+  → JavaScript/TypeScript lässt sich nicht ausführen (apt: nodejs)
+✓ java              openjdk 21.0.13.1 2026-11-17
+✓ gdb               GNU gdb (Debian 16.3-1) 16.3
+✓ git               git version 2.47.3
+⚠ kitty             nicht gefunden
+  → myDE läuft im vorhandenen Terminal; manche Tasten fehlen (apt: kitty)
+✓ pdftotext         pdftotext version 25.03.0
+✓ Betrachter        xdg-open 1.2.1
+⚠ Terminal          Konsole 25.04.2, TERM=xterm-256color
+  → Ctrl+Shift-Tasten und doppeltes Shift fehlen – myDE nimmt Alt+Shift (README „Terminal ohne kitty“)
+✓ Fenster (GUI)     glibc 2.41 · X11, Wayland · DejaVuSansMono.ttf
+✓ Zwischenablage    xsel
+✓ UTF-8             de_DE.UTF-8
+✓ Sicherungen       /home/<benutzer>/.local/state/myde
+✓ Einstellungen     /home/<benutzer>/.config/myde
+✓ Notizen           keine
+✓ Funktionen        nicht enthalten: embedded-notes (myde --features)
+1 Problem, 4 Warnungen.
