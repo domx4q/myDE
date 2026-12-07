@@ -49,10 +49,10 @@ pub fn parse_layer(src: &str) -> Result<Layer, String> {
             continue;
         }
         if let Some(name) = tag.strip_prefix('/') {
-            if name.trim() == "action"
-                && let Some(a) = current.take()
-            {
-                layer.actions.push(a);
+            if name.trim() == "action" {
+                if let Some(a) = current.take() {
+                    layer.actions.push(a);
+                }
             }
             continue;
         }

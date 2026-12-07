@@ -48,11 +48,10 @@ impl SymbolIndex {
             return None;
         }
         let mtime = meta.modified().ok();
-        if let Some((t, len, syms)) = self.cache.get(f)
-            && *t == mtime
-            && *len == meta.len()
-        {
-            return Some(syms.clone());
+        if let Some((t, len, syms)) = self.cache.get(f) {
+            if *t == mtime && *len == meta.len() {
+                return Some(syms.clone());
+            }
         }
         let text = String::from_utf8(std::fs::read(f).ok()?).ok()?;
         let syms = scan_lang(Lang::from_path(f), &text);

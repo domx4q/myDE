@@ -183,11 +183,10 @@ impl Builder {
             Tag::Paragraph => {
                 self.flush();
                 let n = self.stack.len();
-                if n >= 2
-                    && matches!(self.stack[n - 1], Frame::Item(_))
-                    && let Frame::List { tight, .. } = &mut self.stack[n - 2]
-                {
-                    *tight = false;
+                if n >= 2 && matches!(self.stack[n - 1], Frame::Item(_)) {
+                    if let Frame::List { tight, .. } = &mut self.stack[n - 2] {
+                        *tight = false;
+                    }
                 }
                 self.inl = Some((InlKind::Para, Vec::new()));
             }
@@ -279,10 +278,10 @@ impl Builder {
             }
             TagEnd::Item => {
                 self.flush();
-                if let Some(Frame::Item(blocks)) = self.stack.pop()
-                    && let Some(Frame::List { items, .. }) = self.stack.last_mut()
-                {
-                    items.push(blocks);
+                if let Some(Frame::Item(blocks)) = self.stack.pop() {
+                    if let Some(Frame::List { items, .. }) = self.stack.last_mut() {
+                        items.push(blocks);
+                    }
                 }
             }
             TagEnd::BlockQuote(_) => {

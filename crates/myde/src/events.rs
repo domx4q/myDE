@@ -35,14 +35,13 @@ fn inert(code: KeyCode) -> bool {
 /// typed letters get their case swapped; shortcuts (Ctrl/Alt) stay as they are.
 fn with_caps_lock(mut k: KeyEvent) -> KeyEvent {
     let typing = (k.modifiers & !KeyModifiers::SHIFT).is_empty();
-    if let KeyCode::Char(c) = k.code
-        && typing
-        && k.state.contains(KeyEventState::CAPS_LOCK)
-        && c.is_alphabetic()
-    {
-        let swapped: Vec<char> = if c.is_lowercase() { c.to_uppercase().collect() } else { c.to_lowercase().collect() };
-        if let [s] = swapped[..] {
-            k.code = KeyCode::Char(s);
+    if let KeyCode::Char(c) = k.code {
+        if typing && k.state.contains(KeyEventState::CAPS_LOCK) && c.is_alphabetic() {
+            let swapped: Vec<char> =
+                if c.is_lowercase() { c.to_uppercase().collect() } else { c.to_lowercase().collect() };
+            if let [s] = swapped[..] {
+                k.code = KeyCode::Char(s);
+            }
         }
     }
     k
@@ -264,15 +263,15 @@ impl App {
     fn doc_key(&mut self, k: &KeyEvent) -> bool {
         let ids = self.key_actions(k);
         // Ctrl+C copies the marked part (else everything) and leaves the popup open.
-        if ids.iter().any(|id| id == "$Copy")
-            && let Overlay::Doc(d) = &self.overlay
-        {
-            let (text, what) = match d.sel.filter(|s| !s.is_empty(&d.lines)) {
-                Some(s) => (s.text(&d.lines), "Markierung".to_string()),
-                None => (d.lines.join("\n"), format!("„{}“", d.title)),
-            };
-            self.copy_text(text, &what);
-            return true;
+        if ids.iter().any(|id| id == "$Copy") {
+            if let Overlay::Doc(d) = &self.overlay {
+                let (text, what) = match d.sel.filter(|s| !s.is_empty(&d.lines)) {
+                    Some(s) => (s.text(&d.lines), "Markierung".to_string()),
+                    None => (d.lines.join("\n"), format!("„{}“", d.title)),
+                };
+                self.copy_text(text, &what);
+                return true;
+            }
         }
         let rows = self.layout.doc_text.map_or(15, |r| usize::from(r.height).max(1));
         let Overlay::Doc(d) = &mut self.overlay else { return false };
@@ -414,40 +413,40 @@ impl App {
             return self.doc_mouse(m.kind, x, y);
         }
         #[cfg(feature = "run")]
-        if let MouseEventKind::Drag(MouseButton::Left) = m.kind
-            && self.run_drag(x, y)
-        {
-            return;
+        if let MouseEventKind::Drag(MouseButton::Left) = m.kind {
+            if self.run_drag(x, y) {
+                return;
+            }
         }
-        if let MouseEventKind::Down(MouseButton::Left) = m.kind
-            && matches!(self.overlay, Overlay::None | Overlay::Find(_))
-        {
-            self.focus_pane_at(x, y);
+        if let MouseEventKind::Down(MouseButton::Left) = m.kind {
+            if matches!(self.overlay, Overlay::None | Overlay::Find(_)) {
+                self.focus_pane_at(x, y);
+            }
         }
         let ed = self.layout.editor;
         let text_x = ed.x + self.layout.gutter;
         if matches!(self.overlay, Overlay::Goto(_)) {
             // The popup is modal: a click on a hit opens it, everything else is ignored.
-            if let (MouseEventKind::Down(MouseButton::Left), Some((rows, first))) = (m.kind, self.layout.goto_rows)
-                && rows.contains(Position::new(m.column, m.row))
-            {
-                self.goto_click(first + (m.row - rows.y) as usize);
+            if let (MouseEventKind::Down(MouseButton::Left), Some((rows, first))) = (m.kind, self.layout.goto_rows) {
+                if rows.contains(Position::new(m.column, m.row)) {
+                    self.goto_click(first + (m.row - rows.y) as usize);
+                }
             }
             return;
         }
         #[cfg(feature = "find-in-path")]
         if matches!(self.overlay, Overlay::FindPath(_)) {
-            if let (MouseEventKind::Down(MouseButton::Left), Some((rows, first))) = (m.kind, self.layout.find_rows)
-                && rows.contains(Position::new(x, y))
-            {
-                let i = first + (y - rows.y) as usize;
-                let now = Instant::now();
-                let double = self
-                    .mouse
-                    .last_find_click
-                    .is_some_and(|(t, j)| j == i && now.duration_since(t) <= Duration::from_millis(400));
-                self.mouse.last_find_click = Some((now, i));
-                self.find_path_click(i, double);
+            if let (MouseEventKind::Down(MouseButton::Left), Some((rows, first))) = (m.kind, self.layout.find_rows) {
+                if rows.contains(Position::new(x, y)) {
+                    let i = first + (y - rows.y) as usize;
+                    let now = Instant::now();
+                    let double = self
+                        .mouse
+                        .last_find_click
+                        .is_some_and(|(t, j)| j == i && now.duration_since(t) <= Duration::from_millis(400));
+                    self.mouse.last_find_click = Some((now, i));
+                    self.find_path_click(i, double);
+                }
             }
             return;
         }
@@ -615,21 +614,21 @@ impl App {
                 return;
             }
             _ => {
-                if let Some((sel, n)) = self.popup_list()
-                    && step(sel, n)
-                {
-                    self.overlay_key(&arrow);
+                if let Some((sel, n)) = self.popup_list() {
+                    if step(sel, n) {
+                        self.overlay_key(&arrow);
+                    }
                 }
                 return;
             }
         }
-        if let Some(c) = &self.completion
-            && !c.shown.is_empty()
-        {
-            if step(c.selected, c.shown.len()) {
-                actions::dispatch_popup(self, if down { "EditorDown" } else { "EditorUp" });
+        if let Some(c) = &self.completion {
+            if !c.shown.is_empty() {
+                if step(c.selected, c.shown.len()) {
+                    actions::dispatch_popup(self, if down { "EditorDown" } else { "EditorUp" });
+                }
+                return;
             }
-            return;
         }
         let pos = Position::new(x, y);
         if self.tree.open && self.layout.tree.contains(pos) {
@@ -655,10 +654,10 @@ impl App {
         }
         if self.layout.problems.contains(pos) {
             let n = self.problem_list().len();
-            if let Some(p) = &mut self.problems
-                && step(p.selected, n)
-            {
-                p.selected = if down { p.selected + 1 } else { p.selected - 1 };
+            if let Some(p) = &mut self.problems {
+                if step(p.selected, n) {
+                    p.selected = if down { p.selected + 1 } else { p.selected - 1 };
+                }
             }
             return;
         }

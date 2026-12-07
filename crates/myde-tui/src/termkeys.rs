@@ -142,10 +142,10 @@ mod tests {
                     let k = KeyEvent::new(code, m);
                     let _ = (crate::input::candidates(&k), crate::input::typed_char(&k), crate::input::field_key(&k));
                     let out = encode(&k, app);
-                    if let C::Char(c) = code
-                        && m.is_empty()
-                    {
-                        assert_eq!(out, c.to_string().into_bytes());
+                    if let C::Char(c) = code {
+                        if m.is_empty() {
+                            assert_eq!(out, c.to_string().into_bytes());
+                        }
                     }
                 }
             }

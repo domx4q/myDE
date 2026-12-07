@@ -257,8 +257,8 @@ Aus dem Quellcode (Alltags-Ausgabe mit Git, Vim-Modus, allen Sprachen und `myde-
     git clone ssh://git@git.cloudster.online:2424/domx4q/myDE.git && cd myDE
     ./install.sh             # baut und installiert; ./install.sh --no-gui ohne Fenster-Version
 
-Braucht Rust ab 1.89 und einen C-Compiler, kein sudo. Das Rust-Paket der Distribution ist oft zu alt
-(Debian 13: 1.85) – dann Rust per rustup holen:
+Braucht Rust ab 1.85 (Debian 13 reicht) und einen C-Compiler, kein sudo. Ist das Rust-Paket der
+Distribution älter (Ubuntu 24.04: 1.75), Rust per rustup holen:
 `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`; C-Compiler:
 `sudo apt install build-essential`. `install.sh` prüft beides vorher und sagt, was fehlt.
 

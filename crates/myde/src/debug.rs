@@ -137,12 +137,12 @@ struct Session {
 impl Drop for Session {
     fn drop(&mut self) {
         // gdb dies with its client; a program it was debugging must not run on unseen.
-        if self.exit_code.is_none()
-            && let Some(pid) = self.pid.filter(|p| *p > 1)
-        {
-            // SAFETY: kill has no memory effects.
-            unsafe {
-                libc::kill(pid, libc::SIGKILL);
+        if self.exit_code.is_none() {
+            if let Some(pid) = self.pid.filter(|p| *p > 1) {
+                // SAFETY: kill has no memory effects.
+                unsafe {
+                    libc::kill(pid, libc::SIGKILL);
+                }
             }
         }
     }
@@ -537,10 +537,10 @@ impl App {
     }
 
     fn debug_response(&mut self, what: Pending, command: &str, success: bool, message: &str, body: &Value) {
-        if let Pending::StackTrace(n) | Pending::Scopes(n) | Pending::Variables(n, ..) = what
-            && (n != self.stop_no() || self.debug.phase != Phase::Stopped)
-        {
-            return;
+        if let Pending::StackTrace(n) | Pending::Scopes(n) | Pending::Variables(n, ..) = what {
+            if n != self.stop_no() || self.debug.phase != Phase::Stopped {
+                return;
+            }
         }
         match what {
             Pending::Initialize if success => {

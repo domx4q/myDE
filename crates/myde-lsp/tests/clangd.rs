@@ -14,10 +14,10 @@ fn clangd_available() -> bool {
 fn wait(rx: &Receiver<LspEvent>, pred: impl Fn(&LspEvent) -> bool) -> LspEvent {
     let end = Instant::now() + Duration::from_secs(60);
     while Instant::now() < end {
-        if let Ok(e) = rx.recv_timeout(Duration::from_millis(200))
-            && pred(&e)
-        {
-            return e;
+        if let Ok(e) = rx.recv_timeout(Duration::from_millis(200)) {
+            if pred(&e) {
+                return e;
+            }
         }
     }
     panic!("clangd antwortet nicht");

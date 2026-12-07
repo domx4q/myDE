@@ -229,18 +229,15 @@ fn lex_code(lang: Lang, chars: &[char], mut spans: Vec<Span>, mut i: usize, stat
         let word_before = i > 0 && is_word_char(chars[i - 1]);
         if c.is_whitespace() {
             i += 1;
-        } else if let Some(lc) = lang.line_comment
-            && starts(chars, i, lc)
-            && (!r.comment_after_space || i == 0 || chars[i - 1].is_whitespace())
-        {
+        } else if lang.line_comment.is_some_and(|lc| {
+            starts(chars, i, lc) && (!r.comment_after_space || i == 0 || chars[i - 1].is_whitespace())
+        }) {
             push(&mut spans, i, n, Tok::Comment);
             if r.preproc && ends_with_backslash(chars) {
                 return (spans, LexState::LineComment);
             }
             i = n;
-        } else if let Some((open, close)) = lang.block_comment
-            && starts(chars, i, open)
-        {
+        } else if let Some((open, close)) = lang.block_comment.filter(|(open, _)| starts(chars, i, open)) {
             match find_str(chars, i + open.chars().count(), close) {
                 Some(e) => {
                     let end = e + close.chars().count();
@@ -461,9 +458,7 @@ fn lex_markdown(chars: &[char], state: LexState) -> (Vec<Span>, LexState) {
     }
     let mut text = i;
     while i < n {
-        if chars[i] == '`'
-            && let Some(e) = (i + 1..n).find(|&k| chars[k] == '`')
-        {
+        if let Some(e) = (chars[i] == '`').then(|| (i + 1..n).find(|&k| chars[k] == '`')).flatten() {
             push_text(&mut spans, chars, text, i);
             push(&mut spans, i, e + 1, Tok::String);
             i = e + 1;

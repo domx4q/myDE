@@ -473,15 +473,15 @@ impl App {
                 }));
             }
         }
-        if let Some(rx) = &self.git.bases_job
-            && let Ok((g, texts)) = rx.try_recv()
-        {
-            self.git.bases_job = None;
-            for (path, base) in texts {
-                for dv in self.docs.iter_mut().filter(|d| d.doc.path == path && d.git.generation != g) {
-                    dv.git.generation = g;
-                    dv.git.base = base.clone();
-                    dv.git.hunks = None;
+        if let Some(rx) = &self.git.bases_job {
+            if let Ok((g, texts)) = rx.try_recv() {
+                self.git.bases_job = None;
+                for (path, base) in texts {
+                    for dv in self.docs.iter_mut().filter(|d| d.doc.path == path && d.git.generation != g) {
+                        dv.git.generation = g;
+                        dv.git.base = base.clone();
+                        dv.git.hunks = None;
+                    }
                 }
             }
         }
@@ -498,37 +498,37 @@ impl App {
                 )
             }));
         }
-        if let Some(rx) = &self.git.status_job
-            && let Ok(r) = rx.try_recv()
-        {
-            self.git.status_job = None;
-            if let Ok(out) = r
-                && out.ok
-            {
-                self.apply_status(parse::parse_status(&out.stdout));
+        if let Some(rx) = &self.git.status_job {
+            if let Ok(r) = rx.try_recv() {
+                self.git.status_job = None;
+                if let Ok(out) = r {
+                    if out.ok {
+                        self.apply_status(parse::parse_status(&out.stdout));
+                    }
+                }
             }
         }
-        if let Some(t) = &self.git.task
-            && let Ok(r) = t.rx.try_recv()
-        {
-            let commit = t.commit;
-            self.git.task = None;
-            self.git.status_wanted = true;
-            self.git.generation += 1;
-            match r {
-                Ok(m) => {
-                    // "Commit …: …" also after a failed push in Ctrl+Alt+K: the commit is made.
-                    if commit {
-                        self.git.message.clear();
+        if let Some(t) = &self.git.task {
+            if let Ok(r) = t.rx.try_recv() {
+                let commit = t.commit;
+                self.git.task = None;
+                self.git.status_wanted = true;
+                self.git.generation += 1;
+                match r {
+                    Ok(m) => {
+                        // "Commit …: …" also after a failed push in Ctrl+Alt+K: the commit is made.
+                        if commit {
+                            self.git.message.clear();
+                        }
+                        self.set_status(m)
                     }
-                    self.set_status(m)
+                    // Commit made, push failed (Ctrl+Alt+K).
+                    Err(e) if commit && e.starts_with("Commit ") && !e.starts_with("Commit fehlgeschlagen") => {
+                        self.git.message.clear();
+                        self.set_error(e)
+                    }
+                    Err(e) => self.set_error(e),
                 }
-                // Commit made, push failed (Ctrl+Alt+K).
-                Err(e) if commit && e.starts_with("Commit ") && !e.starts_with("Commit fehlgeschlagen") => {
-                    self.git.message.clear();
-                    self.set_error(e)
-                }
-                Err(e) => self.set_error(e),
             }
         }
     }
@@ -817,13 +817,13 @@ impl App {
                 c.body.clear();
                 if c.amend && c.message.text.trim().is_empty() {
                     let root = self.git.repo.as_ref().map(|r| r.root.clone()).unwrap_or_default();
-                    if let Ok(out) = git(&root, &["log", "-1", "--format=%B"], None, QUICK)
-                        && out.ok
-                    {
-                        let full = text(&out.stdout);
-                        let (subject, body) = full.trim().split_once('\n').unwrap_or((full.trim(), ""));
-                        c.message = TextField::new(subject.trim());
-                        c.body = body.trim().to_string();
+                    if let Ok(out) = git(&root, &["log", "-1", "--format=%B"], None, QUICK) {
+                        if out.ok {
+                            let full = text(&out.stdout);
+                            let (subject, body) = full.trim().split_once('\n').unwrap_or((full.trim(), ""));
+                            c.message = TextField::new(subject.trim());
+                            c.body = body.trim().to_string();
+                        }
                     }
                 }
                 return true;

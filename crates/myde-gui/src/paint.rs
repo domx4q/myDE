@@ -214,12 +214,13 @@ impl Painter {
                     cv.fill(PxRect { y0: r.y1 - 2, ..r }, rgb(accent, DEFAULT_FG));
                 }
                 // A short separator instead of the full-height line character.
-                if sep
-                    && let Some(cell) = grid.cell(area.right(), area.y)
-                    && cell.symbol().chars().next().is_some_and(|c| ('\u{2500}'..='\u{257F}').contains(&c))
-                {
-                    let x = r.x1 + cw / 2;
-                    cv.fill(PxRect { x0: x, y0: r.y0 + ch / 4, x1: x + 1, y1: r.y1 - ch / 4 }, colors(cell).0);
+                if sep {
+                    if let Some(cell) = grid.cell(area.right(), area.y) {
+                        if cell.symbol().chars().next().is_some_and(|c| ('\u{2500}'..='\u{257F}').contains(&c)) {
+                            let x = r.x1 + cw / 2;
+                            cv.fill(PxRect { x0: x, y0: r.y0 + ch / 4, x1: x + 1, y1: r.y1 - ch / 4 }, colors(cell).0);
+                        }
+                    }
                 }
             }
             _ => {}

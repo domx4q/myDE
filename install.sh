@@ -27,8 +27,8 @@ fail() {
 }
 rustup_hint="Rust ohne sudo installieren: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh"
 
-# Rust: the version from Cargo.toml or newer. Distribution packages are often older
-# (Debian 13: 1.85, Ubuntu 24.04: 1.75) – rustup is the way out.
+# Rust: the version from Cargo.toml or newer. Distribution packages can be older
+# (Ubuntu 24.04: 1.75) – rustup is the way out.
 need=$(sed -n 's/^rust-version = "\([0-9]*\.[0-9]*\).*/\1/p' "$repo/Cargo.toml")
 if ! command -v cargo >/dev/null 2>&1 || ! command -v rustc >/dev/null 2>&1; then
     fail "Rust (cargo) nicht gefunden." "$rustup_hint" "danach ein neues Terminal öffnen (oder: . \"\$HOME/.cargo/env\")"

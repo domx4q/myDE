@@ -116,11 +116,10 @@ fn is_escape(k: &KeyEvent) -> bool {
 fn vim_key_of(k: &KeyEvent, visual: bool) -> Option<Key> {
     let m = k.modifiers;
     // AltGr symbols arrive as Ctrl+Alt in some terminals: `{` `@` `~` are Vim keys.
-    if let KeyCode::Char(c) = k.code
-        && m.contains(KeyModifiers::CONTROL | KeyModifiers::ALT)
-        && !c.is_ascii_alphanumeric()
-    {
-        return Some(Key::Char(c));
+    if let KeyCode::Char(c) = k.code {
+        if m.contains(KeyModifiers::CONTROL | KeyModifiers::ALT) && !c.is_ascii_alphanumeric() {
+            return Some(Key::Char(c));
+        }
     }
     if m.intersects(KeyModifiers::ALT | KeyModifiers::SUPER | KeyModifiers::HYPER | KeyModifiers::META) {
         return None;
@@ -257,10 +256,10 @@ impl App {
         if !self.vim.on || self.pending.is_some() || !self.vim_editing() {
             return false;
         }
-        if self.vim.depth == 0
-            && let Some((_, keys)) = &mut self.vim.recording
-        {
-            keys.push(*k);
+        if self.vim.depth == 0 {
+            if let Some((_, keys)) = &mut self.vim.recording {
+                keys.push(*k);
+            }
         }
         if self.vim.cmdline.is_some() {
             self.cmdline_key(k);
@@ -306,11 +305,11 @@ impl App {
                 changes.push(Change { from: p, to: if o.is_some() { p + 1 } else { p }, text: c.to_string() });
                 old.push(o);
             }
-            if self.vim_edit(changes, &heads, Assoc::After)
-                && let Some(dv) = self.active_doc()
-            {
-                let after = dv.doc.sels().ranges().iter().map(|s| s.head).collect();
-                self.vim.replaced.push((after, old));
+            if self.vim_edit(changes, &heads, Assoc::After) {
+                if let Some(dv) = self.active_doc() {
+                    let after = dv.doc.sels().ranges().iter().map(|s| s.head).collect();
+                    self.vim.replaced.push((after, old));
+                }
             }
             return true;
         }
@@ -369,10 +368,10 @@ impl App {
     }
 
     fn vim_end_group(&mut self) {
-        if let Some(p) = self.vim.group.take()
-            && let Some(dv) = self.docs.iter_mut().find(|d| d.doc.path == p)
-        {
-            dv.doc.end_group();
+        if let Some(p) = self.vim.group.take() {
+            if let Some(dv) = self.docs.iter_mut().find(|d| d.doc.path == p) {
+                dv.doc.end_group();
+            }
         }
     }
 
@@ -396,14 +395,13 @@ impl App {
             Kind::VisualOp(op, whole) => self.vim_visual_op(op, whole, &cmd),
         };
         let inserting = matches!(self.vim.mode, Mode::Insert | Mode::Replace);
-        if changes
-            && !repeat
-            && let Some(r) = record
-        {
-            if inserting {
-                self.vim.change = Some(r);
-            } else if self.active_doc().map(|d| d.doc.version()) != version {
-                self.vim.last_change = Some(LastChange { cmd: r, typed: Vec::new() });
+        if changes && !repeat {
+            if let Some(r) = record {
+                if inserting {
+                    self.vim.change = Some(r);
+                } else if self.active_doc().map(|d| d.doc.version()) != version {
+                    self.vim.last_change = Some(LastChange { cmd: r, typed: Vec::new() });
+                }
             }
         }
         if owner && !inserting {
@@ -498,11 +496,11 @@ impl App {
 
     fn set_carets(&mut self, carets: Vec<Selection>, primary: usize) {
         let i = self.active;
-        if let Some(dv) = self.docs.get_mut(i)
-            && !carets.is_empty()
-        {
-            dv.doc.set_sels(Selections::new(carets, primary));
-            dv.view.follow = true;
+        if let Some(dv) = self.docs.get_mut(i) {
+            if !carets.is_empty() {
+                dv.doc.set_sels(Selections::new(carets, primary));
+                dv.view.follow = true;
+            }
         }
     }
 
@@ -738,13 +736,15 @@ impl App {
             self.set_carets(out, primary);
             moved
         };
-        if let Some(t) = moved
-            && Self::jump_motion(m)
-            && let Some(dv) = self.active_doc()
-            && dv.doc.rope().char_to_line(t.min(dv.doc.rope().len_chars())) != old_line
-        {
-            self.push_back((path, old));
-            self.forward.clear();
+        if let Some(t) = moved {
+            if Self::jump_motion(m) {
+                if let Some(dv) = self.active_doc() {
+                    if dv.doc.rope().char_to_line(t.min(dv.doc.rope().len_chars())) != old_line {
+                        self.push_back((path, old));
+                        self.forward.clear();
+                    }
+                }
+            }
         }
     }
 
@@ -787,19 +787,24 @@ impl App {
                 (r.0 < r.1 || r.2 || op == Op::Change).then_some(r)
             }
             Target::Motion(m) => {
-                if op == Op::Change
-                    && let Motion::WordFwd(big) = m
-                    && !ch(&rope, pos).is_whitespace()
-                {
-                    // `cw` changes to the end of the word, like `ce`.
-                    let word_end = v::object_range(&rope, pos, Object::Word(big), false, &[]).map(|r| r.1);
-                    let end = if word_end == Some(pos + 1) {
-                        if n == 1 { pos } else { v::target(&rope, pos, Motion::WordEnd(big), Some(n - 1), true)? }
-                    } else {
-                        v::target(&rope, pos, Motion::WordEnd(big), count, true)?
-                    };
-                    // Past the last word of the text `e` stops on the final line break: it stays.
-                    return Some((pos, end + usize::from(ch(&rope, end) != '\n'), false));
+                if op == Op::Change {
+                    if let Motion::WordFwd(big) = m {
+                        if !ch(&rope, pos).is_whitespace() {
+                            // `cw` changes to the end of the word, like `ce`.
+                            let word_end = v::object_range(&rope, pos, Object::Word(big), false, &[]).map(|r| r.1);
+                            let end = if word_end == Some(pos + 1) {
+                                if n == 1 {
+                                    pos
+                                } else {
+                                    v::target(&rope, pos, Motion::WordEnd(big), Some(n - 1), true)?
+                                }
+                            } else {
+                                v::target(&rope, pos, Motion::WordEnd(big), count, true)?
+                            };
+                            // Past the last word of the text `e` stops on the final line break: it stays.
+                            return Some((pos, end + usize::from(ch(&rope, end) != '\n'), false));
+                        }
+                    }
                 }
                 let target = match m {
                     // After an operator `w` ends at the end of its line (`dw` on a line's last word).
@@ -858,14 +863,12 @@ impl App {
         let head = heads[primary];
         let line = self.rope().map_or(0, |r| r.char_to_line(head.min(r.len_chars())));
         let done = self.apply_op(op, ranges, cmd.reg);
-        if done
-            && t == Target::Lines
-            && matches!(op, Op::Lower | Op::Upper | Op::Toggle)
-            && let Some(r) = self.rope()
-        {
-            // `guu` `gUU` `g~~`: the caret goes back to the first non-blank, as in Vim (case
-            // changes add no lines, and the indent before it keeps its length).
-            self.set_caret(head.min(first_non_ws(&r, line.min(last_line(&r)))));
+        if done && t == Target::Lines && matches!(op, Op::Lower | Op::Upper | Op::Toggle) {
+            if let Some(r) = self.rope() {
+                // `guu` `gUU` `g~~`: the caret goes back to the first non-blank, as in Vim (case
+                // changes add no lines, and the indent before it keeps its length).
+                self.set_caret(head.min(first_non_ws(&r, line.min(last_line(&r)))));
+            }
         }
         done
     }
@@ -1048,8 +1051,10 @@ impl App {
                 let done = self.vim_edit(changes, &[first], Assoc::Before);
                 // Whole lines: the caret on their first line (the span of a last line starts on
                 // the line before). Case changes add no line breaks, the line numbers stay.
-                if linewise && let Some(r) = self.rope() {
-                    self.set_caret(line_start(&r, line_ranges[0].0.min(last_line(&r))));
+                if linewise {
+                    if let Some(r) = self.rope() {
+                        self.set_caret(line_start(&r, line_ranges[0].0.min(last_line(&r))));
+                    }
                 }
                 done
             }
@@ -1279,10 +1284,10 @@ impl App {
                 false
             }
             Act::Ide(id) => {
-                if !actions::dispatch(self, id)
-                    && let Some(msg) = self.action_off_message(id)
-                {
-                    self.set_status(msg);
+                if !actions::dispatch(self, id) {
+                    if let Some(msg) = self.action_off_message(id) {
+                        self.set_status(msg);
+                    }
                 }
                 false
             }
@@ -1685,12 +1690,11 @@ impl App {
         if op == Op::Change && kind == VKind::Block {
             self.vim.block_insert = true;
         }
-        if kind == VKind::Block
-            && self.vim.mode == Mode::Normal
-            && let Some(first) = self.active_doc().map(|d| d.doc.sels().ranges()[0])
-        {
-            // Only Change keeps a caret per line (typing goes to every line).
-            self.set_carets(vec![first], 0);
+        if kind == VKind::Block && self.vim.mode == Mode::Normal {
+            if let Some(first) = self.active_doc().map(|d| d.doc.sels().ranges()[0]) {
+                // Only Change keeps a caret per line (typing goes to every line).
+                self.set_carets(vec![first], 0);
+            }
         }
         match kind {
             _ if op == Op::Yank => None,
@@ -1871,8 +1875,10 @@ impl App {
         self.vim_begin_group();
         let done = self.vim_edit(changes, &[caret], Assoc::Before);
         self.vim_end_group();
-        if done && let Some(r) = self.rope() {
-            self.set_caret(first_non_ws(&r, hit_line.min(v::last_text_line(&r))));
+        if done {
+            if let Some(r) = self.rope() {
+                self.set_caret(first_non_ws(&r, hit_line.min(v::last_text_line(&r))));
+            }
         }
         self.vim.mode = Mode::Normal;
         self.vim_settle();

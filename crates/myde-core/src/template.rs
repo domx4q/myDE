@@ -72,10 +72,10 @@ pub fn parse(body: &str) -> Result<Parsed, String> {
     }
     let mut values: Vec<(&str, &str)> = Vec::new();
     for p in &pieces {
-        if let Piece::Field(n, Some(v)) = p
-            && !values.iter().any(|x| x.0 == n.as_str())
-        {
-            values.push((n.as_str(), v.as_str()));
+        if let Piece::Field(n, Some(v)) = p {
+            if !values.iter().any(|x| x.0 == n.as_str()) {
+                values.push((n.as_str(), v.as_str()));
+            }
         }
     }
     let mut out = Parsed { text: String::new(), fields: Vec::new(), end: None };

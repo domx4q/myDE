@@ -142,15 +142,17 @@ impl App {
         if edit {
             pl.step = None;
             // Typing on and on is one place: the newest edit follows the caret.
-            if let Some(last) = pl.list.iter_mut().rev().find(|p| p.edit)
-                && last.path == path
-                && let (Some(a), Some(b)) = (line, line_of_in(&self.docs, path, last.pos))
-                && a.abs_diff(b) <= SAME_PLACE
-            {
-                last.pos = pos;
-                last.seq = pl.seq;
-                pl.list.sort_by_key(|p| p.seq);
-                return;
+            if let Some(last) = pl.list.iter_mut().rev().find(|p| p.edit) {
+                if last.path == path {
+                    if let (Some(a), Some(b)) = (line, line_of_in(&self.docs, path, last.pos)) {
+                        if a.abs_diff(b) <= SAME_PLACE {
+                            last.pos = pos;
+                            last.seq = pl.seq;
+                            pl.list.sort_by_key(|p| p.seq);
+                            return;
+                        }
+                    }
+                }
             }
         }
         let docs = &self.docs;
@@ -171,8 +173,10 @@ impl App {
                 *pos = myde_core::map_through(log, *pos, Assoc::Before);
             }
         }
-        if active && let Some(head) = self.active_doc().map(|d| d.doc.sels().primary().head) {
-            self.record_place(path, head, true);
+        if active {
+            if let Some(head) = self.active_doc().map(|d| d.doc.sels().primary().head) {
+                self.record_place(path, head, true);
+            }
         }
     }
 
@@ -289,12 +293,10 @@ impl App {
         }
         let stamp = myde_core::fileio::stamp(path).ok();
         let mut cache = self.places.preview.borrow_mut();
-        if let Some((p, l, s, rows)) = cache.as_ref()
-            && p == path
-            && *l == line
-            && *s == stamp
-        {
-            return rows.clone();
+        if let Some((p, l, s, rows)) = cache.as_ref() {
+            if p == path && *l == line && *s == stamp {
+                return rows.clone();
+            }
         }
         let text = disk_text(path).unwrap_or_default();
         let rows: Vec<String> =
