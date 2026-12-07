@@ -392,12 +392,14 @@ fn check(rope: &Rope, lang: Lang, root: &Node, p: &Plan) -> Result<(Vec<Change>,
                     || private(n)
                     || address(i))
         });
-    if effect && let Some(&u) = uses.first() {
-        once(&ast, u, stmt, block, &names, &private).map_err(|()| {
+    if effect {
+        if let Some(&u) = uses.first() {
+            once(&ast, u, stmt, block, &names, &private).map_err(|()| {
             format!(
                 "Der Startwert von „{name}“ hat Nebenwirkungen, die nächste Anweisung bräuchte ihn zuerst und genau einmal – nicht einbettbar"
             )
         })?;
+        }
     }
     // From the declaration to the last use; a loop around a use repeats all of itself, a label
     // may be jumped to from anywhere.
@@ -434,14 +436,16 @@ fn check(rope: &Rope, lang: Lang, root: &Node, p: &Plan) -> Result<(Vec<Change>,
         let write = n.is("BinaryOperator", "=")
             || n.kind == "CompoundAssignOperator"
             || (n.kind == "UnaryOperator" && matches!(n.detail.as_str(), "++" | "--" | "&"));
-        if write && let Some(&t) = kids(&ast, i).first() {
-            if let Some(x) = refs(t..ast[t].end).into_iter().find(|x| names.contains(x)) {
-                return Err(format!("„{x}“ ändert sich vor einer Verwendung von „{name}“ – nicht einbettbar"));
-            }
-            // Through a pointer or into a global: it may be what the value reads.
-            let plain = ast[t].n.kind == "DeclRef" && private(ast[t].n);
-            if !pure && n.detail != "&" && !plain && !later(&[i]) {
-                return Err(changes_msg());
+        if write {
+            if let Some(&t) = kids(&ast, i).first() {
+                if let Some(x) = refs(t..ast[t].end).into_iter().find(|x| names.contains(x)) {
+                    return Err(format!("„{x}“ ändert sich vor einer Verwendung von „{name}“ – nicht einbettbar"));
+                }
+                // Through a pointer or into a global: it may be what the value reads.
+                let plain = ast[t].n.kind == "DeclRef" && private(ast[t].n);
+                if !pure && n.detail != "&" && !plain && !later(&[i]) {
+                    return Err(changes_msg());
+                }
             }
         }
         // A call (or assignment) the last use is part of runs after it.

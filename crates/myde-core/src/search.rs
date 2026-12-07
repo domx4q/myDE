@@ -71,9 +71,8 @@ fn plain_spans(text: &str, q: &Query, re: &Regex) -> Option<Vec<(usize, usize)>>
         (lower.as_str(), q.text.to_ascii_lowercase())
     };
     let (mut out, mut pos) = (Vec::new(), 0);
-    while out.len() < MAX_MATCHES
-        && let Some(i) = hay[pos..].find(&needle)
-    {
+    while out.len() < MAX_MATCHES {
+        let Some(i) = hay[pos..].find(&needle) else { break };
         let (a, b) = (pos + i, pos + i + needle.len());
         // Whole words: the regex decides on the match and the character after it.
         let end = b + text[b..].chars().next().map_or(0, char::len_utf8);
@@ -144,12 +143,12 @@ fn expand_at(rope: &Rope, range: (usize, usize), re: &Regex, replacement: &str, 
     if regex {
         let full = rope.to_string();
         let (a, b) = (rope.char_to_byte(range.0), rope.char_to_byte(range.1));
-        if let Some(caps) = re.captures_at(&full, a)
-            && caps.get(0).is_some_and(|m| (m.start(), m.end()) == (a, b))
-        {
-            let mut dst = String::new();
-            caps.expand(&template(replacement), &mut dst);
-            return dst;
+        if let Some(caps) = re.captures_at(&full, a) {
+            if caps.get(0).is_some_and(|m| (m.start(), m.end()) == (a, b)) {
+                let mut dst = String::new();
+                caps.expand(&template(replacement), &mut dst);
+                return dst;
+            }
         }
     }
     expand(re, &hay, replacement, regex)

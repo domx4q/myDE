@@ -445,11 +445,10 @@ fn wait_find(a: &mut App) {
     let t0 = Instant::now();
     loop {
         a.tick(Instant::now() + Duration::from_secs(1));
-        if let Overlay::FindPath(st) = &a.overlay
-            && st.done
-            && st.due.is_none()
-        {
-            return;
+        if let Overlay::FindPath(st) = &a.overlay {
+            if st.done && st.due.is_none() {
+                return;
+            }
         }
         assert!(t0.elapsed() < Duration::from_secs(10), "search did not finish");
         std::thread::sleep(Duration::from_millis(5));

@@ -1,9 +1,10 @@
 //! A ratatui backend that keeps the screen as a grid of cells for the window to paint.
 
 use ratatui::backend::{Backend, ClearType, WindowSize};
-use ratatui::buffer::{Cell, CellWidth};
+use ratatui::buffer::Cell;
 use ratatui::layout::{Position, Size};
-use std::convert::Infallible;
+use std::io;
+use unicode_width::UnicodeWidthStr;
 
 pub struct GridBackend {
     pub cols: u16,
@@ -61,9 +62,7 @@ pub fn resize_term(t: &mut ratatui::Terminal<GridBackend>, cols: u16, rows: u16)
 }
 
 impl Backend for GridBackend {
-    type Error = Infallible;
-
-    fn draw<'a, I>(&mut self, content: I) -> Result<(), Infallible>
+    fn draw<'a, I>(&mut self, content: I) -> io::Result<()>
     where
         I: Iterator<Item = (u16, u16, &'a Cell)>,
     {
@@ -72,7 +71,7 @@ impl Backend for GridBackend {
                 let i = usize::from(y) * usize::from(self.cols) + usize::from(x);
                 // A wide char covers the next columns: a terminal blanks them, and ratatui never
                 // sends them again, so they would keep what was there before.
-                let end = (i + usize::from(c.cell_width().max(1))).min(i - usize::from(x) + usize::from(self.cols));
+                let end = (i + c.symbol().width().max(1)).min(i - usize::from(x) + usize::from(self.cols));
                 for (k, cell) in self.cells[i..end].iter_mut().enumerate() {
                     let want = if k == 0 {
                         c.clone()
@@ -91,35 +90,35 @@ impl Backend for GridBackend {
         Ok(())
     }
 
-    fn hide_cursor(&mut self) -> Result<(), Infallible> {
+    fn hide_cursor(&mut self) -> io::Result<()> {
         self.dirty |= self.cursor_shown;
         self.cursor_shown = false;
         Ok(())
     }
 
-    fn show_cursor(&mut self) -> Result<(), Infallible> {
+    fn show_cursor(&mut self) -> io::Result<()> {
         self.dirty |= !self.cursor_shown;
         self.cursor_shown = true;
         Ok(())
     }
 
-    fn get_cursor_position(&mut self) -> Result<Position, Infallible> {
+    fn get_cursor_position(&mut self) -> io::Result<Position> {
         Ok(self.cursor)
     }
 
-    fn set_cursor_position<P: Into<Position>>(&mut self, position: P) -> Result<(), Infallible> {
+    fn set_cursor_position<P: Into<Position>>(&mut self, position: P) -> io::Result<()> {
         let p = position.into();
         self.dirty |= p != self.cursor;
         self.cursor = p;
         Ok(())
     }
 
-    fn clear(&mut self) -> Result<(), Infallible> {
+    fn clear(&mut self) -> io::Result<()> {
         self.clear_cells(0, self.cells.len());
         Ok(())
     }
 
-    fn clear_region(&mut self, clear_type: ClearType) -> Result<(), Infallible> {
+    fn clear_region(&mut self, clear_type: ClearType) -> io::Result<()> {
         let cols = usize::from(self.cols);
         let at = usize::from(self.cursor.y) * cols + usize::from(self.cursor.x);
         let line = usize::from(self.cursor.y) * cols;
@@ -133,15 +132,15 @@ impl Backend for GridBackend {
         Ok(())
     }
 
-    fn size(&self) -> Result<Size, Infallible> {
+    fn size(&self) -> io::Result<Size> {
         Ok(Size::new(self.cols, self.rows))
     }
 
-    fn window_size(&mut self) -> Result<WindowSize, Infallible> {
+    fn window_size(&mut self) -> io::Result<WindowSize> {
         Ok(WindowSize { columns_rows: Size::new(self.cols, self.rows), pixels: Size::new(0, 0) })
     }
 
-    fn flush(&mut self) -> Result<(), Infallible> {
+    fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
 }

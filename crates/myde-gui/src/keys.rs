@@ -39,14 +39,11 @@ pub fn key_events(
 ) -> Vec<KeyEvent> {
     let lone_modifier =
         matches!(key, Key::Named(NamedKey::Shift | NamedKey::Control | NamedKey::Alt | NamedKey::Super));
-    if state == ElementState::Pressed
-        && !lone_modifier
-        && !mods.control_key()
-        && !mods.alt_key()
-        && let Some(t) = text.filter(|t| !t.is_empty() && !t.chars().any(char::is_control))
-    {
-        let m = modifiers(mods) & KeyModifiers::SHIFT;
-        return t.chars().map(|c| event(KeyCode::Char(c), m, KeyEventKind::Press)).collect();
+    if state == ElementState::Pressed && !lone_modifier && !mods.control_key() && !mods.alt_key() {
+        if let Some(t) = text.filter(|t| !t.is_empty() && !t.chars().any(char::is_control)) {
+            let m = modifiers(mods) & KeyModifiers::SHIFT;
+            return t.chars().map(|c| event(KeyCode::Char(c), m, KeyEventKind::Press)).collect();
+        }
     }
     key_event(key, location, state, mods, text).into_iter().collect()
 }

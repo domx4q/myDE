@@ -80,8 +80,10 @@ pub fn subproject(file: &Path, root: &Path) -> PathBuf {
 pub fn safe_compile_flags(text: &str, dir: &Path) -> Vec<String> {
     let mut out = Vec::new();
     for l in text.lines().map(str::trim) {
-        if let Some((opt, p)) = ["-isystem", "-iquote", "-I"].iter().find_map(|o| Some((*o, l.strip_prefix(o)?)))
-            && !p.is_empty()
+        if let Some((opt, p)) = ["-isystem", "-iquote", "-I"]
+            .iter()
+            .find_map(|o| Some((*o, l.strip_prefix(o)?)))
+            .filter(|(_, p)| !p.is_empty())
         {
             out.push(format!("{opt}{}", dir.join(p).display()));
         } else if ["-D", "-U", "-std="].iter().any(|o| l.starts_with(o) && l.len() > o.len())
@@ -349,10 +351,10 @@ pub enum Choice {
 
 /// The program named like the current file, the only one, or a question.
 pub fn choose(mut cands: Vec<PathBuf>, stem: Option<&str>) -> Choice {
-    if let Some(stem) = stem
-        && let Some(p) = cands.iter().find(|p| p.file_name().and_then(|n| n.to_str()) == Some(stem))
-    {
-        return Choice::One(p.clone());
+    if let Some(stem) = stem {
+        if let Some(p) = cands.iter().find(|p| p.file_name().and_then(|n| n.to_str()) == Some(stem)) {
+            return Choice::One(p.clone());
+        }
     }
     match cands.len() {
         0 => Choice::Nothing,

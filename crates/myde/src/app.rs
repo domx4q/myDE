@@ -370,11 +370,11 @@ impl App {
         }
         // Notes open as notes (read-only), also from Recent Files; notes inside the project are
         // ordinary files when opened from the project tree (Spec 7.7).
-        if !path.starts_with(self.root.join("notes"))
-            && let Some(rel) = self.note_rel(path)
-        {
-            self.open_note(&rel);
-            return;
+        if !path.starts_with(self.root.join("notes")) {
+            if let Some(rel) = self.note_rel(path) {
+                self.open_note(&rel);
+                return;
+            }
         }
         match fileio::load(path) {
             Ok(l) => {
@@ -475,10 +475,10 @@ impl App {
         self.remember_breakpoints(&dv);
         self.remember_bookmarks(&dv);
         self.mru.retain(|p| *p != dv.doc.path);
-        if let Some(j) = dv.journal
-            && saved
-        {
-            let _ = j.discard();
+        if let Some(j) = dv.journal {
+            if saved {
+                let _ = j.discard();
+            }
         }
         self.overlay = Overlay::None;
         self.completion = None;
@@ -796,11 +796,12 @@ impl App {
             self.set_error(msg);
             return;
         }
-        if dv.doc.is_dirty()
-            && let Err(e) = self.history.snapshot(&dv.doc.path, &dv.doc.contents(), now_ms())
-            && !self.confirm_unbacked(i, &e, 'R')
-        {
-            return;
+        if dv.doc.is_dirty() {
+            if let Err(e) = self.history.snapshot(&dv.doc.path, &dv.doc.contents(), now_ms()) {
+                if !self.confirm_unbacked(i, &e, 'R') {
+                    return;
+                }
+            }
         }
         let Some(dv) = self.docs.get_mut(i) else { return };
         dv.conflict = false;
@@ -836,12 +837,14 @@ impl App {
     pub fn keep_mine(&mut self, i: usize) {
         if let Some(dv) = self.docs.get_mut(i) {
             // The external version goes to Local History before it is overwritten.
-            if let Ok(l) = fileio::load(&dv.doc.path)
-                && l.stamp.is_some()
-                && let Err(e) = self.history.snapshot(&dv.doc.path, &l.line_ending.apply(&l.text), now_ms())
-                && !self.confirm_unbacked(i, &e, 'K')
-            {
-                return;
+            if let Ok(l) = fileio::load(&dv.doc.path) {
+                if l.stamp.is_some() {
+                    if let Err(e) = self.history.snapshot(&dv.doc.path, &l.line_ending.apply(&l.text), now_ms()) {
+                        if !self.confirm_unbacked(i, &e, 'K') {
+                            return;
+                        }
+                    }
+                }
             }
             let Some(dv) = self.docs.get_mut(i) else { return };
             dv.conflict = false;
@@ -960,12 +963,11 @@ impl App {
         }
         // The disk version may be newer than the journal's base: keep it in Local History.
         let doc = &self.docs[i].doc;
-        if doc.read_only.is_none()
-            && doc.stamp.is_some()
-            && let Err(e) = self.history.snapshot(&doc.path, &doc.contents(), now_ms())
-        {
-            self.set_error(format!("Wiederherstellen abgebrochen, Local History: {e} – Journal bleibt erhalten"));
-            return;
+        if doc.read_only.is_none() && doc.stamp.is_some() {
+            if let Err(e) = self.history.snapshot(&doc.path, &doc.contents(), now_ms()) {
+                self.set_error(format!("Wiederherstellen abgebrochen, Local History: {e} – Journal bleibt erhalten"));
+                return;
+            }
         }
         self.docs[i].end_sessions();
         if let Err(r) = self.docs[i].doc.replace_all(&item.text) {

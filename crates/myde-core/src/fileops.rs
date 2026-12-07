@@ -63,10 +63,10 @@ fn check_target(from: &Path, to: &Path) -> io::Result<()> {
         // Also through symlinks: a folder copied into itself would copy its own output forever.
         // The last component of `from` stays unresolved, a link is moved or copied as a link.
         let real_from = from.parent().and_then(|d| std::fs::canonicalize(d).ok()).zip(from.file_name());
-        if let (Some((d, name)), Ok(real_to)) = (real_from, std::fs::canonicalize(p))
-            && real_to.starts_with(d.join(name))
-        {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Ziel liegt im Ordner selbst"));
+        if let (Some((d, name)), Ok(real_to)) = (real_from, std::fs::canonicalize(p)) {
+            if real_to.starts_with(d.join(name)) {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "Ziel liegt im Ordner selbst"));
+            }
         }
     }
     Ok(())

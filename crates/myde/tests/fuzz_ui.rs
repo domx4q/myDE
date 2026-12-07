@@ -190,7 +190,7 @@ fn fuzz(vim: bool, seed: u64) {
                 }
                 80..=84 => {
                     let p = match r.next() % 6 {
-                        0 => "x".repeat(if r.next().is_multiple_of(8) { 200_000 } else { 3000 }),
+                        0 => "x".repeat(if r.next() % 8 == 0 { 200_000 } else { 3000 }),
                         1 => "a\r\nb\rc\n".into(),
                         2 => "日本\t👍\u{301}\n".repeat(50),
                         3 => String::new(),
@@ -274,12 +274,10 @@ fn fuzz(vim: bool, seed: u64) {
             let after = a.active_doc().map(|d| (d.doc.path.clone(), d.doc.sels().primary().head, d.doc.version()));
             check_caret &= before != after;
             let editing = matches!(a.overlay, Overlay::None) && !a.tree.focused && size.0 >= 20 && size.1 >= 5;
-            if check_caret
-                && editing
-                && a.docs[a.active].reading.is_none()
-                && let Err(e) = caret_shown(&a)
-            {
-                panic!("text {n}, step {step}, size {size:?}: {e}");
+            if check_caret && editing && a.docs[a.active].reading.is_none() {
+                if let Err(e) = caret_shown(&a) {
+                    panic!("text {n}, step {step}, size {size:?}: {e}");
+                }
             }
         }
         let _ = fs::remove_dir_all(&d);

@@ -100,11 +100,12 @@ impl Gui {
     fn resize(&mut self, w: u32, h: u32) {
         let (cols, rows) = self.painter.grid_size(w, h);
         grid::resize_term(&mut self.term, cols, rows);
-        if let Some(v) = &mut self.view
-            && let (Some(nw), Some(nh)) = (NonZeroU32::new(w), NonZeroU32::new(h))
-            && v.surface.resize(nw, nh).is_ok()
-        {
-            v.size = (w, h);
+        if let Some(v) = &mut self.view {
+            if let (Some(nw), Some(nh)) = (NonZeroU32::new(w), NonZeroU32::new(h)) {
+                if v.surface.resize(nw, nh).is_ok() {
+                    v.size = (w, h);
+                }
+            }
         }
         self.redraw();
     }
@@ -351,10 +352,8 @@ fn main() -> ExitCode {
     ] {
         let _ = signal_hook::flag::register(sig, Arc::clone(&stop));
     }
-    let term = match Terminal::new(GridBackend::new(80, 24)) {
-        Ok(t) => t,
-        Err(never) => match never {},
-    };
+    // GridBackend never fails; ratatui 0.29 still types it as io::Result.
+    let term = Terminal::new(GridBackend::new(80, 24)).expect("GridBackend");
     let mut gui = Gui {
         app,
         term,

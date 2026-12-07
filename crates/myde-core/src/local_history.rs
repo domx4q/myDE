@@ -36,10 +36,10 @@ impl LocalHistory {
     pub fn snapshot(&self, doc: &Path, content: &str, now_ms: u64) -> io::Result<bool> {
         let last = self.list(doc)?.first().copied();
         // An unreadable newest entry (cut off by a crash) must not stop new snapshots.
-        if let Some(last) = last
-            && self.load(doc, last).is_ok_and(|s| s == content)
-        {
-            return Ok(false);
+        if let Some(last) = last {
+            if self.load(doc, last).is_ok_and(|s| s == content) {
+                return Ok(false);
+            }
         }
         let dir = self.file_dir(doc);
         create_private_dir(&dir)?;
