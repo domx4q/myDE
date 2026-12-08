@@ -164,6 +164,196 @@ if ($file$ == NULL) {
 }
 $END$"""
 
+[[template]]
+abbr = "fn"
+description = "Funktion"
+text = """
+$type:int$ $name$($params:void$) {
+\t$END$
+}"""
+
+[[template]]
+abbr = "en"
+description = "typedef enum"
+text = """
+typedef enum {
+\t$FIRST:A$,
+\t$END$
+} $Name$;"""
+
+[[template]]
+abbr = "node"
+description = "Listenknoten (verkettete Liste)"
+text = """
+typedef struct $Node:Node$ {
+\t$type:int$ $value:value$;
+\tstruct $Node$ *next;
+} $Node$;
+$END$"""
+
+[[template]]
+abbr = "forl"
+description = "durch verkettete Liste laufen"
+text = """
+for ($Node:Node$ *$p:p$ = $head:head$; $p$ != NULL; $p$ = $p$->next) {
+\t$END$
+}"""
+
+[[template]]
+abbr = "pa"
+description = "Array ausgeben"
+text = """
+for (int $i$ = 0; $i$ < $n$; $i$++) {
+\tprintf("%d ", $arr:a$[$i$]);
+}
+printf("\\n");$END$"""
+
+[[template]]
+abbr = "gc"
+description = "Zeichen lesen bis EOF"
+text = """
+int $c:c$;
+while (($c$ = getchar()) != EOF) {
+\t$END$
+}"""
+
+[[template]]
+abbr = "fgl"
+description = "Zeile mit fgets lesen, \\n entfernen"
+text = """
+char $buf:line$[$size:256$];
+if (fgets($buf$, sizeof $buf$, $stream:stdin$) != NULL) {
+\t$buf$[strcspn($buf$, "\\n")] = '\\0';
+\t$END$
+}"""
+
+[[template]]
+abbr = "swap"
+description = "zwei Werte tauschen"
+text = """
+$type:int$ $tmp:tmp$ = $a$;
+$a$ = $b$;
+$b$ = $tmp$;$END$"""
+
+[[template]]
+abbr = "cmp"
+description = "Vergleichsfunktion für qsort"
+text = """
+int $name:compare$(const void *a, const void *b) {
+\t$type:int$ x = *(const $type$ *)a;
+\t$type$ y = *(const $type$ *)b;
+\treturn (x > y) - (x < y);
+}$END$"""
+
+[[template]]
+abbr = "qs"
+description = "qsort-Aufruf"
+text = """qsort($arr:a$, $n$, sizeof $arr$[0], $cmp:compare$);$END$"""
+
+[[template]]
+abbr = "bset"
+description = "Bit n setzen"
+text = """$x:x$ |= 1u << $n:n$;$END$"""
+
+[[template]]
+abbr = "bclr"
+description = "Bit n löschen"
+text = """$x:x$ &= ~(1u << $n:n$);$END$"""
+
+[[template]]
+abbr = "btog"
+description = "Bit n umschalten"
+text = """$x:x$ ^= 1u << $n:n$;$END$"""
+
+[[template]]
+abbr = "btst"
+description = "Bit n abfragen (0 oder 1)"
+text = """(($x:x$ >> $n:n$) & 1u)$END$"""
+
+[[template]]
+abbr = "pbin"
+description = "Zahl binär ausgeben"
+text = """
+for (int $i$ = $bits:31$; $i$ >= 0; $i$--) {
+\tputchar((($x:x$ >> $i$) & 1u) ? '1' : '0');
+}
+putchar('\\n');$END$"""
+
+[[template]]
+abbr = "args"
+description = "Argumente prüfen"
+text = """
+if (argc != $n:2$) {
+\tfprintf(stderr, "Aufruf: %s $usage:datei$\\n", argv[0]);
+\treturn 1;
+}
+$END$"""
+
+[[template]]
+abbr = "fpf"
+description = "fprintf auf stderr"
+text = """fprintf(stderr, "$format:Fehler: %s\\n$", $value$);$END$"""
+
+# ---- C++ (lang = "cpp"; ohne eigene Vorlage gilt die von C, z. B. fori, if, while) ----
+
+[[template]]
+abbr = "main"
+lang = "cpp"
+description = "int main mit iostream"
+text = """
+#include <iostream>
+
+int main() {
+\t$END$
+\treturn 0;
+}"""
+
+[[template]]
+abbr = "cout"
+lang = "cpp"
+description = "std::cout << … << std::endl"
+text = """std::cout << $value$ << std::endl;$END$"""
+
+[[template]]
+abbr = "cin"
+lang = "cpp"
+description = "std::cin >> …"
+text = """std::cin >> $variable:x$;$END$"""
+
+[[template]]
+abbr = "fore"
+lang = "cpp"
+description = "for über alle Elemente"
+text = """
+for (const auto &$x:x$ : $items:v$) {
+\t$END$
+}"""
+
+[[template]]
+abbr = "vec"
+lang = "cpp"
+description = "std::vector"
+text = """std::vector<$type:int$> $name:v$$init:{}$;$END$"""
+
+[[template]]
+abbr = "cls"
+lang = "cpp"
+description = "Klasse mit Konstruktor"
+text = """
+class $Name$ {
+public:
+\t$Name$($params$) $END${}
+
+private:
+\t
+};"""
+
+[[template]]
+abbr = "uns"
+lang = "cpp"
+description = "using namespace std"
+text = """using namespace std;$END$"""
+
 # ---- Shell (lang = "shellscript"; $$ ist ein Dollarzeichen) ----
 
 [[template]]
@@ -341,3 +531,471 @@ text = """
 CREATE VIEW $NAME$ AS
 SELECT $COLS:*$
 FROM $TABLE$;$END$"""
+
+# ---- Python (lang = "python") ----
+
+[[template]]
+abbr = "main"
+lang = "python"
+description = "main-Funktion mit __name__-Abfrage"
+text = """
+def main():
+\t$END$
+
+
+if __name__ == "__main__":
+\tmain()"""
+
+[[template]]
+abbr = "def"
+lang = "python"
+description = "Funktion"
+text = """
+def $name$($params$):
+\t$END$"""
+
+[[template]]
+abbr = "cls"
+lang = "python"
+description = "Klasse mit __init__"
+text = """
+class $Name$:
+\tdef __init__(self$params$):
+\t\t$END$"""
+
+[[template]]
+abbr = "fori"
+lang = "python"
+description = "for i in range(n)"
+text = """
+for $i$ in range($n$):
+\t$END$"""
+
+[[template]]
+abbr = "for"
+lang = "python"
+description = "for x in …"
+text = """
+for $x:x$ in $items$:
+\t$END$"""
+
+[[template]]
+abbr = "ife"
+lang = "python"
+description = "if … else"
+text = """
+if $condition$:
+\t$END$
+else:
+\t"""
+
+[[template]]
+abbr = "try"
+lang = "python"
+description = "try … except"
+text = """
+try:
+\t$END$
+except $Error:Exception$ as e:
+\tprint(e)"""
+
+[[template]]
+abbr = "with"
+lang = "python"
+description = "Datei mit with öffnen"
+text = """
+with open("$path:datei.txt$", "$mode:r$", encoding="utf-8") as $f:f$:
+\t$END$"""
+
+[[template]]
+abbr = "inp"
+lang = "python"
+description = "Zahl einlesen"
+text = """$name:n$ = int(input("$prompt:Zahl: $"))$END$"""
+
+[[template]]
+abbr = "pf"
+lang = "python"
+description = "print mit f-String"
+text = """print(f"$text${$value$}")$END$"""
+
+[[template]]
+abbr = "lc"
+lang = "python"
+description = "List Comprehension"
+text = """[$expr:x$ for $x:x$ in $items$ if $condition:True$]$END$"""
+
+# ---- Java (lang = "java") ----
+
+[[template]]
+abbr = "main"
+lang = "java"
+description = "Klasse mit main"
+text = """
+public class $Name:Main$ {
+\tpublic static void main(String[] args) {
+\t\t$END$
+\t}
+}"""
+
+[[template]]
+abbr = "psvm"
+lang = "java"
+description = "public static void main"
+text = """
+public static void main(String[] args) {
+\t$END$
+}"""
+
+[[template]]
+abbr = "sout"
+lang = "java"
+description = "System.out.println"
+text = """System.out.println($value$);$END$"""
+
+[[template]]
+abbr = "souf"
+lang = "java"
+description = "System.out.printf"
+text = """System.out.printf("$format:%d%n$", $value$);$END$"""
+
+[[template]]
+abbr = "fori"
+lang = "java"
+description = "for-Schleife aufwärts"
+text = """
+for (int $i$ = 0; $i$ < $n$; $i$++) {
+\t$END$
+}"""
+
+[[template]]
+abbr = "fore"
+lang = "java"
+description = "for über alle Elemente"
+text = """
+for ($type:var$ $x:x$ : $items$) {
+\t$END$
+}"""
+
+[[template]]
+abbr = "if"
+lang = "java"
+description = "if"
+text = """
+if ($condition$) {
+\t$END$
+}"""
+
+[[template]]
+abbr = "try"
+lang = "java"
+description = "try … catch"
+text = """
+try {
+\t$END$
+} catch ($Exception:Exception$ e) {
+\te.printStackTrace();
+}"""
+
+[[template]]
+abbr = "sc"
+lang = "java"
+description = "Scanner für Eingaben"
+text = """java.util.Scanner $sc:sc$ = new java.util.Scanner(System.in);$END$"""
+
+[[template]]
+abbr = "cls"
+lang = "java"
+description = "Klasse mit Konstruktor"
+text = """
+public class $Name$ {
+\tpublic $Name$($params$) {
+\t\t$END$
+\t}
+}"""
+
+# ---- Go (lang = "go") ----
+
+[[template]]
+abbr = "main"
+lang = "go"
+description = "package main mit func main"
+text = """
+package main
+
+import "fmt"
+
+func main() {
+\t$END$
+\tfmt.Println()
+}"""
+
+[[template]]
+abbr = "fn"
+lang = "go"
+description = "Funktion"
+text = """
+func $name$($params$) $result:error$ {
+\t$END$
+}"""
+
+[[template]]
+abbr = "fori"
+lang = "go"
+description = "for i := 0; i < n; i++"
+text = """
+for $i$ := 0; $i$ < $n$; $i$++ {
+\t$END$
+}"""
+
+[[template]]
+abbr = "forr"
+lang = "go"
+description = "for … range"
+text = """
+for $i:_$, $x:x$ := range $items$ {
+\t$END$
+}"""
+
+[[template]]
+abbr = "err"
+lang = "go"
+description = "if err != nil"
+text = """
+if err != nil {
+\treturn $ret:err$
+}$END$"""
+
+[[template]]
+abbr = "pl"
+lang = "go"
+description = "fmt.Println"
+text = """fmt.Println($value$)$END$"""
+
+[[template]]
+abbr = "pf"
+lang = "go"
+description = "fmt.Printf"
+text = """fmt.Printf("$format:%v\\n$", $value$)$END$"""
+
+[[template]]
+abbr = "st"
+lang = "go"
+description = "type … struct"
+text = """
+type $Name$ struct {
+\t$END$
+}"""
+
+# ---- Rust (lang = "rust") ----
+
+[[template]]
+abbr = "main"
+lang = "rust"
+description = "fn main"
+text = """
+fn main() {
+\t$END$
+}"""
+
+[[template]]
+abbr = "fn"
+lang = "rust"
+description = "Funktion"
+text = """
+fn $name$($params$) -> $ret:i32$ {
+\t$END$
+}"""
+
+[[template]]
+abbr = "fori"
+lang = "rust"
+description = "for i in 0..n"
+text = """
+for $i$ in 0..$n$ {
+\t$END$
+}"""
+
+[[template]]
+abbr = "for"
+lang = "rust"
+description = "for x in …"
+text = """
+for $x:x$ in &$items$ {
+\t$END$
+}"""
+
+[[template]]
+abbr = "match"
+lang = "rust"
+description = "match"
+text = """
+match $value$ {
+\t$pattern:Some(x)$ => $END$,
+\t_ => {}
+}"""
+
+[[template]]
+abbr = "st"
+lang = "rust"
+description = "struct mit derive"
+text = """
+#[derive(Debug, Clone)]
+struct $Name$ {
+\t$END$
+}"""
+
+[[template]]
+abbr = "impl"
+lang = "rust"
+description = "impl mit new"
+text = """
+impl $Name$ {
+\tfn new($params$) -> Self {
+\t\t$END$
+\t}
+}"""
+
+[[template]]
+abbr = "test"
+lang = "rust"
+description = "Test-Modul"
+text = """
+#[cfg(test)]
+mod tests {
+\tuse super::*;
+
+\t#[test]
+\tfn $name:works$() {
+\t\t$END$
+\t}
+}"""
+
+[[template]]
+abbr = "pl"
+lang = "rust"
+description = "println!"
+text = """println!("{}", $value$);$END$"""
+
+# ---- JavaScript (lang = "javascript"; gilt auch für TypeScript) ----
+
+[[template]]
+abbr = "fn"
+lang = "javascript"
+description = "Funktion"
+text = """
+function $name$($params$) {
+\t$END$
+}"""
+
+[[template]]
+abbr = "af"
+lang = "javascript"
+description = "Pfeilfunktion"
+text = """const $name$ = ($params$) => {
+\t$END$
+};"""
+
+[[template]]
+abbr = "cl"
+lang = "javascript"
+description = "console.log"
+text = """console.log($value$);$END$"""
+
+[[template]]
+abbr = "fori"
+lang = "javascript"
+description = "for-Schleife aufwärts"
+text = """
+for (let $i$ = 0; $i$ < $n$; $i$++) {
+\t$END$
+}"""
+
+[[template]]
+abbr = "forof"
+lang = "javascript"
+description = "for … of"
+text = """
+for (const $x:x$ of $items$) {
+\t$END$
+}"""
+
+[[template]]
+abbr = "if"
+lang = "javascript"
+description = "if"
+text = """
+if ($condition$) {
+\t$END$
+}"""
+
+[[template]]
+abbr = "try"
+lang = "javascript"
+description = "try … catch"
+text = """
+try {
+\t$END$
+} catch (e) {
+\tconsole.error(e);
+}"""
+
+[[template]]
+abbr = "cls"
+lang = "javascript"
+description = "Klasse mit Konstruktor"
+text = """
+class $Name$ {
+\tconstructor($params$) {
+\t\t$END$
+\t}
+}"""
+
+# ---- Makefile (lang = "makefile"; Befehlszeilen mit Tab) ----
+
+[[template]]
+abbr = "make"
+lang = "makefile"
+description = "Makefile für ein C-Programm"
+text = """
+CC = gcc
+CFLAGS = -Wall -Wextra -g -std=$std:c11$
+
+$prog:main$: $objs:main.o$
+\t$$(CC) $$(CFLAGS) -o $$@ $$^
+
+%.o: %.c
+\t$$(CC) $$(CFLAGS) -c $$<
+
+clean:
+\trm -f $prog$ *.o
+
+.PHONY: clean$END$"""
+
+[[template]]
+abbr = "rule"
+lang = "makefile"
+description = "Regel mit Befehl"
+text = """
+$target$: $deps$
+\t$END$"""
+
+# ---- Markdown (lang = "markdown") ----
+
+[[template]]
+abbr = "code"
+lang = "markdown"
+description = "Codeblock"
+text = """
+```$lang:c$
+$END$
+```"""
+
+[[template]]
+abbr = "tbl"
+lang = "markdown"
+description = "Tabelle"
+text = """
+| $A:Spalte 1$ | $B:Spalte 2$ |
+|---|---|
+| $END$ |  |"""
