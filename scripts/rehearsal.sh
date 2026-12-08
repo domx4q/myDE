@@ -22,7 +22,8 @@ if grep -q '^✗' /tmp/check.txt; then echo "FEHLER: ✗ im ersten Lauf" >&2; ex
 grep -q 'nicht geprüft (kein Terminal)' /tmp/check.txt || { echo "FEHLER: Terminal-Punkt" >&2; exit 1; }
 grep -q '^✓ man-Seiten' /tmp/check.txt || { echo "FEHLER: man-Seiten fehlen" >&2; exit 1; }
 grep -q '^⚠ Fenster (GUI) *glibc [0-9]' /tmp/check.txt || { echo "FEHLER: Fenster-Punkt ohne glibc" >&2; exit 1; }
-apt-get remove -y -qq clangd >/dev/null
+# The clangd package only points at clangd-19, which myDE finds on its own: remove both.
+apt-get remove -y -qq clangd 'clangd-[0-9]*' >/dev/null
 check
 [ "$code" = 1 ] || { echo "FEHLER: ohne clangd endet --check mit $code" >&2; exit 1; }
 grep -q '^✗ clangd' /tmp/check.txt || { echo "FEHLER: keine ✗-Zeile für clangd" >&2; exit 1; }

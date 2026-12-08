@@ -421,9 +421,7 @@ impl Server {
             LspState::Ready => Some(name.to_string()),
             LspState::Restarting(_) => Some(format!("{name} startet neu…")),
             // Without clangd, gcc checks C files (Spec 15.2).
-            LspState::Missing if name == "clangd" => {
-                Some(format!("clangd fehlt, Fehler von gcc ({})", install_hint(name)))
-            }
+            LspState::Missing if name == "clangd" => Some("ohne clangd: Fehler von gcc".to_string()),
             LspState::Missing => Some(format!("{name} fehlt ({})", install_hint(name))),
             LspState::Crashed => Some(format!("{name} abgestürzt")),
         }

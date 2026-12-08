@@ -5,6 +5,7 @@ use crate::theme::Theme;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 pub struct TabInfo {
     pub title: String,
@@ -102,7 +103,22 @@ pub fn render_status(buf: &mut Buffer, area: Rect, info: &StatusInfo, theme: &Th
     let rw = right.chars().count() as u16;
     if let Some(m) = info.message {
         let style = if info.error { base.fg(theme.error) } else { base };
-        buf.set_stringn(area.x + 1, area.y, m, area.width.saturating_sub(rw + 2) as usize, style);
+        // Two cells before the right part; a cut message ends in "…" so it never runs into it.
+        let room = area.width.saturating_sub(rw + 3) as usize;
+        let shown: String = if UnicodeWidthStr::width(m) > room && room > 0 {
+            let mut s = String::new();
+            for c in m.chars() {
+                if UnicodeWidthStr::width(s.as_str()) + c.width().unwrap_or(0) + 1 > room {
+                    break;
+                }
+                s.push(c);
+            }
+            s.push('…');
+            s
+        } else {
+            m.to_string()
+        };
+        buf.set_stringn(area.x + 1, area.y, &shown, room, style);
     }
     if rw <= area.width {
         buf.set_string(area.right() - rw, area.y, &right, base);
@@ -172,6 +188,29 @@ mod tests {
         let line = &buffer_lines(&buf)[0];
         assert!(line.contains("Gespeichert"));
         assert!(line.contains("3:7  LF  UTF-8"));
+    }
+
+    /// A long message is cut with "…" and keeps a gap: it never runs into the right part.
+    #[test]
+    fn long_message_is_cut_before_the_right_part() {
+        let area = Rect::new(0, 0, 60, 1);
+        let mut buf = Buffer::empty(area);
+        let info = StatusInfo {
+            message: Some("Vorlage: Tab nächstes Feld · Shift+Tab zurück · Esc fertig"),
+            error: false,
+            position: Some((5, 21)),
+            line_ending: "LF",
+            encoding: "UTF-8",
+            read_only: false,
+            lsp: Some("ohne clangd: Fehler von gcc"),
+            branch: None,
+            mode: None,
+        };
+        render_status(&mut buf, area, &info, &Theme::darcula());
+        let line = &buffer_lines(&buf)[0];
+        let cut = line.find('…').expect("cut message ends in …");
+        let label = line.find("ohne clangd").unwrap();
+        assert!(label >= cut + '…'.len_utf8() + 2, "gap before the label: {line:?}");
     }
 
     #[test]
