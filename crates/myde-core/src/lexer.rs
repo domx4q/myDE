@@ -378,9 +378,11 @@ fn lex_code(lang: Lang, chars: &[char], mut spans: Vec<Span>, mut i: usize, stat
             while k < n && chars[k] == ' ' {
                 k += 1;
             }
-            let tok = if lang.keywords.contains(&word.as_str()) {
+            let upper = if r.case_insensitive { word.to_ascii_uppercase() } else { String::new() };
+            let key = if r.case_insensitive { upper.as_str() } else { word.as_str() };
+            let tok = if lang.keywords.contains(&key) {
                 Tok::Keyword
-            } else if lang.types.contains(&word.as_str()) {
+            } else if lang.types.contains(&key) {
                 Tok::Type
             } else if chars.get(k) == Some(&'(') {
                 Tok::Function

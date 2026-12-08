@@ -171,6 +171,10 @@ fn newline_change(rope: &Rope, st: &Settings, lang: Lang, from: usize, to: usize
     let prev = before.chars().rev().find(|c| !c.is_whitespace());
     let next = rope.get_char(to);
     let inner = format!("{indent}{}", st.indent_unit);
+    // After `target: deps` the recipe follows, and make wants it behind a tab.
+    if lang.syntax == crate::lang::Syntax::Make && make_rule_line(&before) {
+        return (Change { from, to, text: "\n\t".into() }, 2, 2);
+    }
     match prev {
         Some('{') if next == Some('}') => {
             let off = 1 + len_of(&inner);
@@ -192,6 +196,52 @@ fn newline_change(rope: &Rope, st: &Settings, lang: Lang, from: usize, to: usize
             let off = 1 + len_of(&indent);
             (Change { from, to, text: format!("\n{indent}") }, off, off)
         }
+    }
+}
+
+/// A Makefile rule head (`all: main.o`, `%.o: %.c`), not a recipe, comment or assignment
+/// (`CC := gcc`, `X ::= y`, `A = b:c`).
+pub fn make_rule_line(line: &str) -> bool {
+    if line.starts_with([' ', '\t', '#']) || line.trim().is_empty() {
+        return false;
+    }
+    let Some(i) = line.find(':') else { return false };
+    !line[..i].contains('=') && !line[i..].trim_start_matches(':').starts_with('=')
+}
+
+/// Recipe lines of a Makefile that start with spaces instead of a tab (1-based line numbers):
+/// make stops there with "missing separator".
+pub fn make_space_recipes(text: &str) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut in_rule = false;
+    for (n, line) in text.lines().enumerate() {
+        if make_rule_line(line) {
+            in_rule = true;
+        } else if line.starts_with(' ') && !line.trim().is_empty() && !line.trim_start().starts_with('#') {
+            if in_rule {
+                out.push(n + 1);
+            }
+        } else if !line.starts_with('\t') && !line.trim().is_empty() && !line.trim_start().starts_with('#') {
+            in_rule = false;
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod make_tests {
+    use super::*;
+
+    #[test]
+    fn rule_heads_and_space_recipes() {
+        for l in ["all: main.o", "%.o: %.c", "clean:", ".PHONY: all", "a b: c"] {
+            assert!(make_rule_line(l), "{l}");
+        }
+        for l in ["CC := gcc", "X ::= y", "A = b:c", "\tgcc x.c", "# a: b", "", "  x: y"] {
+            assert!(!make_rule_line(l), "{l}");
+        }
+        let mk = "CC = gcc\n  # Kommentar\nall: x\n    gcc x.c\n\tok\n\nX = 1\n    weiter\nclean:\n  rm x\n";
+        assert_eq!(make_space_recipes(mk), vec![4, 10]);
     }
 }
 

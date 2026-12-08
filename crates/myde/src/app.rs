@@ -519,6 +519,11 @@ impl App {
         self.docs.get(self.active)
     }
 
+    /// The editor settings for the active file: tabs in Makefiles and Go whatever `use_tabs` says.
+    pub fn doc_settings(&self) -> Settings {
+        self.active_doc().map_or_else(|| self.settings.clone(), |d| self.settings.for_lang(d.doc.lang))
+    }
+
     // ---- status ----
 
     pub fn set_status(&mut self, msg: impl Into<String>) {
@@ -561,6 +566,7 @@ impl App {
         }
         let content = dv.doc.contents();
         let path = dv.doc.path.clone();
+        let make = dv.doc.lang.syntax == myde_core::lang::Syntax::Make;
         // A char Latin-1 cannot hold (e.g. €): UTF-8 keeps every char, and says so. The document
         // switches only once that save worked, else a later save would convert silently.
         let encoded = dv.doc.encoding.encode(&content);
@@ -586,6 +592,18 @@ impl App {
                 if let Err(e) = self.history.snapshot(&path, &content, now_ms()) {
                     self.set_error(format!("Local History: {e}"));
                 }
+                // Spaces before a recipe (pasted, or from another editor): make would stop there.
+                let note = note.or_else(|| {
+                    let lines =
+                        make.then(|| myde_core::edit::make_space_recipes(&content)).filter(|l| !l.is_empty())?;
+                    let list: Vec<String> = lines.iter().take(5).map(usize::to_string).collect();
+                    Some(format!(
+                        "Makefile: Zeile {}{} beginnt mit Leerzeichen statt Tab – make bricht dort ab \
+                         (Tab am Zeilenanfang setzen)",
+                        list.join(", "),
+                        if lines.len() > 5 { " …" } else { "" }
+                    ))
+                });
                 if let Some(n) = note {
                     self.set_error(n);
                 }

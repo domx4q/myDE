@@ -17,7 +17,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace -q
 # Every feature can be left out (Spec 11.1): without any, and with each one alone.
 for f in "" lsp format templates run terminal find-in-path notes media debugger git vim \
-    lang-cpp lang-rust lang-python lang-shell lang-go lang-js lang-java lang-data; do
+    lang-cpp lang-rust lang-python lang-shell lang-go lang-js lang-java lang-data lang-sql; do
     cargo clippy -p myde --lib --bins --no-default-features --features "$f" -q -- -D warnings
 done
 cargo test -p myde -q --no-default-features --test features

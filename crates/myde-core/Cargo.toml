@@ -24,6 +24,7 @@ lang-go = []
 lang-js = []
 lang-java = []
 lang-data = []
+lang-sql = []
 
 [dev-dependencies]
 proptest.workspace = true

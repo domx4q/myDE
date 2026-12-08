@@ -146,7 +146,8 @@ impl App {
         let head = dv.doc.sels().primary().head;
         let start = start.min(head);
         let indent = indent_of(rope, rope.char_to_line(start));
-        let body = template::indent_body(&tpl.text, &indent, template::unit_at(&indent, &self.settings.indent_unit));
+        let body =
+            template::indent_body(&tpl.text, &indent, template::unit_at(&indent, &self.doc_settings().indent_unit));
         let Ok(parsed) = template::parse(&body) else { return false };
         let version = dv.doc.version();
         let caret = start + parsed.end.unwrap_or(parsed.text.chars().count());
@@ -242,14 +243,18 @@ mod tests {
     fn builtins_parse_and_match_the_spec_list() {
         let (t, err) = Templates::load(&dir("builtin", None));
         assert_eq!(err, None);
-        let abbrs: Vec<&str> = t.all().iter().map(|t| t.abbr.as_str()).collect();
+        let abbrs: Vec<&str> = t.all_in("c").map(|t| t.abbr.as_str()).collect();
         assert_eq!(abbrs, SPEC_LIST);
+        // Shell and SQL (exam topics) have their own sets.
+        for (lang, abbr) in [("shellscript", "sh"), ("shellscript", "case"), ("sql", "sel"), ("sql", "ct")] {
+            assert!(t.get_in(lang, abbr).is_some(), "{lang} {abbr}");
+        }
         for tpl in t.all() {
             assert!(template::parse(&tpl.text).is_ok(), "{}", tpl.abbr);
             assert!(!tpl.description.is_empty(), "{}", tpl.abbr);
         }
         assert_eq!(t.get("pf").unwrap().text, "printf(\"$format:%d\\n$\", $value$);$END$");
-        assert!(t.get("fori").unwrap().text.starts_with("for (int $i$"), "leading newline is trimmed");
+        assert!(t.get_in("c", "fori").unwrap().text.starts_with("for (int $i$"), "leading newline is trimmed");
     }
 
     #[test]
@@ -259,7 +264,7 @@ mod tests {
         assert_eq!(err, None);
         assert_eq!(t.get("main").unwrap().text, "int main() {}");
         assert_eq!(t.get("hallo").unwrap().description, "Gruß");
-        assert_eq!(t.all().len(), SPEC_LIST.len() + 1);
+        assert_eq!(t.all_in("c").count(), SPEC_LIST.len() + 1);
     }
 
     #[test]
@@ -270,7 +275,7 @@ mod tests {
         let err = err.expect("reported");
         assert!(err.starts_with("templates.toml: "), "{err}");
         assert!(t.get("kaputt").is_none() && t.get("zwei worte").is_none());
-        assert_eq!(t.all().len(), SPEC_LIST.len());
+        assert_eq!(t.all_in("c").count(), SPEC_LIST.len());
     }
 
     #[test]

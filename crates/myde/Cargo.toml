@@ -24,7 +24,7 @@ libc.workspace = true
 [features]
 default = ["alltag"]
 klausur = ["lsp", "format", "templates", "run", "terminal", "find-in-path", "notes", "media", "debugger"]
-alltag = ["klausur", "git", "vim", "lang-cpp", "lang-rust", "lang-python", "lang-shell", "lang-go", "lang-js", "lang-java", "lang-data"]
+alltag = ["klausur", "git", "vim", "lang-cpp", "lang-rust", "lang-python", "lang-shell", "lang-go", "lang-js", "lang-java", "lang-data", "lang-sql"]
 # Language server: completion, go-to, usages, rename, diagnostics.
 lsp = ["dep:myde-lsp"]
 # Ctrl+Alt+L with clang-format.
@@ -58,6 +58,8 @@ lang-js = ["myde-core/lang-js"]
 lang-java = ["myde-core/lang-java"]
 # Markdown, TOML, JSON, YAML, Makefile, CMake (highlighting only).
 lang-data = ["myde-core/lang-data"]
+# SQL: highlighting in any case, structure, Shift+F10 with sqlite3.
+lang-sql = ["myde-core/lang-sql"]
 # Notes from the folder in MYDE_EMBED_NOTES are compressed into the program (Spec 7.5).
 embedded-notes = ["notes", "dep:zstd"]
 

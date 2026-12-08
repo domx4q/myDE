@@ -10,7 +10,7 @@ use std::time::Instant;
 /// During a template session an edit that reaches outside the current field ends the session
 /// first and is then recomputed for the primary caret alone, so linked carets never eat code.
 pub fn edit_op(app: &mut App, mut f: impl FnMut(&Document, &Settings) -> Option<Edit>) -> bool {
-    let st = app.settings.clone();
+    let st = app.doc_settings();
     let i = app.active;
     let Some(dv) = app.docs.get_mut(i) else { return false };
     let Some(mut e) = f(&dv.doc, &st) else { return true };

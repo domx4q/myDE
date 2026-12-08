@@ -55,7 +55,7 @@ impl App {
 
     /// Wraps lines `first..=last` in menu entry `i`; its fields become a template session.
     pub(crate) fn apply_surround(&mut self, first: usize, last: usize, i: usize) {
-        let unit = self.settings.indent_unit.clone();
+        let unit = self.doc_settings().indent_unit;
         let Some(dv) = self.docs.get(self.active) else { return };
         if last >= dv.doc.rope().len_lines() {
             return;
@@ -95,7 +95,7 @@ impl App {
         }
         let Some(dv) = self.active_doc() else { return false };
         let head = dv.doc.sels().primary().head;
-        let opts = myde_core::unwrap::options(dv.doc.rope(), dv.doc.lang, head, &self.settings.indent_unit);
+        let opts = myde_core::unwrap::options(dv.doc.rope(), dv.doc.lang, head, &self.doc_settings().indent_unit);
         if opts.is_empty() {
             self.set_status("Hier gibt es nichts auszupacken");
             return true;

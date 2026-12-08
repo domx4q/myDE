@@ -31,6 +31,9 @@ pub struct Rules {
     pub comment_after_space: bool,
     /// `$name`, `${…}`, `$(…)`, `$@` … are variables (Shell, Makefile).
     pub dollar_vars: bool,
+    /// Keywords and types match in any case (SQL: `select` is `SELECT`); the lists hold them in
+    /// upper case.
+    pub case_insensitive: bool,
 }
 
 const C_RULES: Rules = Rules {
@@ -46,6 +49,7 @@ const C_RULES: Rules = Rules {
     bang_macros: false,
     comment_after_space: false,
     dollar_vars: false,
+    case_insensitive: false,
 };
 
 /// Lexers with their own reading; `Code` uses `Rules`.
@@ -405,9 +409,52 @@ static SHELL_DEF: LangDef = LangDef {
     line_comment: Some("#"),
     block_comment: None,
     keywords: &[
-        "if", "then", "else", "elif", "fi", "case", "esac", "for", "while", "until", "do", "done", "in", "function",
-        "select", "time", "return", "exit", "break", "continue", "local", "export", "readonly", "declare", "unset",
-        "shift", "source", "alias", "set", "echo", "printf", "read", "cd", "test",
+        "if",
+        "then",
+        "else",
+        "elif",
+        "fi",
+        "case",
+        "esac",
+        "for",
+        "while",
+        "until",
+        "do",
+        "done",
+        "in",
+        "function",
+        "select",
+        "time",
+        "return",
+        "exit",
+        "break",
+        "continue",
+        "local",
+        "export",
+        "readonly",
+        "declare",
+        "unset",
+        "shift",
+        "source",
+        "alias",
+        "set",
+        "echo",
+        "printf",
+        "read",
+        "cd",
+        "test",
+        "trap",
+        "eval",
+        "exec",
+        "getopts",
+        "let",
+        "wait",
+        "mapfile",
+        "readarray",
+        "typeset",
+        "true",
+        "false",
+        "coproc",
     ],
     types: &[],
     definitions: &["function"],
@@ -882,6 +929,183 @@ static CMAKE_DEF: LangDef = LangDef {
     formatter: &[],
 };
 
+#[cfg(feature = "lang-sql")]
+static SQL_DEF: LangDef = LangDef {
+    id: "sql",
+    name: "SQL",
+    feature: Some("lang-sql"),
+    extensions: &["sql"],
+    filenames: &[],
+    aliases: &["sqlite", "sqlite3", "postgresql", "postgres", "psql", "mysql", "mariadb", "plsql", "plpgsql"],
+    shebangs: &[],
+    line_comment: Some("--"),
+    block_comment: Some(("/*", "*/")),
+    keywords: &[
+        "SELECT",
+        "FROM",
+        "WHERE",
+        "INSERT",
+        "INTO",
+        "VALUES",
+        "UPDATE",
+        "SET",
+        "DELETE",
+        "CREATE",
+        "TABLE",
+        "VIEW",
+        "INDEX",
+        "DROP",
+        "ALTER",
+        "ADD",
+        "COLUMN",
+        "RENAME",
+        "TO",
+        "PRIMARY",
+        "KEY",
+        "FOREIGN",
+        "REFERENCES",
+        "CONSTRAINT",
+        "UNIQUE",
+        "NOT",
+        "NULL",
+        "DEFAULT",
+        "CHECK",
+        "AUTOINCREMENT",
+        "JOIN",
+        "INNER",
+        "LEFT",
+        "RIGHT",
+        "FULL",
+        "OUTER",
+        "CROSS",
+        "NATURAL",
+        "ON",
+        "USING",
+        "AS",
+        "AND",
+        "OR",
+        "IN",
+        "IS",
+        "LIKE",
+        "ILIKE",
+        "GLOB",
+        "BETWEEN",
+        "EXISTS",
+        "ALL",
+        "ANY",
+        "SOME",
+        "DISTINCT",
+        "GROUP",
+        "BY",
+        "ORDER",
+        "HAVING",
+        "LIMIT",
+        "OFFSET",
+        "FETCH",
+        "FIRST",
+        "NEXT",
+        "ROWS",
+        "ONLY",
+        "UNION",
+        "INTERSECT",
+        "EXCEPT",
+        "CASE",
+        "WHEN",
+        "THEN",
+        "ELSE",
+        "END",
+        "ASC",
+        "DESC",
+        "NULLS",
+        "LAST",
+        "WITH",
+        "RECURSIVE",
+        "BEGIN",
+        "COMMIT",
+        "ROLLBACK",
+        "SAVEPOINT",
+        "TRANSACTION",
+        "TRIGGER",
+        "FUNCTION",
+        "PROCEDURE",
+        "RETURNS",
+        "RETURN",
+        "DECLARE",
+        "IF",
+        "REPLACE",
+        "CASCADE",
+        "RESTRICT",
+        "GRANT",
+        "REVOKE",
+        "TRUE",
+        "FALSE",
+        "OVER",
+        "PARTITION",
+        "WINDOW",
+        "BEFORE",
+        "AFTER",
+        "INSTEAD",
+        "OF",
+        "FOR",
+        "EACH",
+        "ROW",
+        "EXECUTE",
+        "LANGUAGE",
+        "SCHEMA",
+        "DATABASE",
+        "USE",
+        "TEMPORARY",
+        "TEMP",
+        "EXPLAIN",
+        "ANALYZE",
+        "VACUUM",
+        "PRAGMA",
+        "CAST",
+        "COLLATE",
+        "ESCAPE",
+    ],
+    types: &[
+        "INTEGER",
+        "INT",
+        "SMALLINT",
+        "BIGINT",
+        "TINYINT",
+        "SERIAL",
+        "BIGSERIAL",
+        "REAL",
+        "FLOAT",
+        "DOUBLE",
+        "PRECISION",
+        "DECIMAL",
+        "NUMERIC",
+        "CHAR",
+        "CHARACTER",
+        "VARCHAR",
+        "VARYING",
+        "TEXT",
+        "CLOB",
+        "BLOB",
+        "BYTEA",
+        "BOOLEAN",
+        "BOOL",
+        "DATE",
+        "TIME",
+        "TIMESTAMP",
+        "DATETIME",
+        "INTERVAL",
+        "UUID",
+        "JSON",
+        "JSONB",
+    ],
+    definitions: &["TABLE", "VIEW", "FUNCTION", "PROCEDURE", "TRIGGER", "INDEX"],
+    syntax: Syntax::Code,
+    rules: Rules { preproc: false, case_insensitive: true, ..C_RULES },
+    indent_after_colon: false,
+    server: &["sqls"],
+    server_runs_code: true,
+    formatter: &["sqlformat", "--reindent", "--keywords", "upper", "-"],
+};
+
 /// Every language feature, built in or not (for `myde --features`): feature, names.
 pub const CATALOG: &[(&str, &str)] = &[
     ("lang-cpp", "C++"),
@@ -892,6 +1116,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("lang-js", "JavaScript, TypeScript"),
     ("lang-java", "Java"),
     ("lang-data", "Markdown, TOML, JSON, YAML, Makefile, CMake"),
+    ("lang-sql", "SQL"),
 ];
 
 /// The language feature is built into this program.
@@ -920,6 +1145,8 @@ pub fn all() -> Vec<Lang> {
     }
     #[cfg(feature = "lang-java")]
     v.push(Lang(&JAVA_DEF));
+    #[cfg(feature = "lang-sql")]
+    v.push(Lang(&SQL_DEF));
     #[cfg(feature = "lang-data")]
     v.extend([
         Lang(&MARKDOWN_DEF),
@@ -987,6 +1214,12 @@ impl Lang {
     pub fn is_code(&self) -> bool {
         self.0.syntax != Syntax::Plain
     }
+
+    /// Indents with tabs whatever `use_tabs` says: make only runs recipe lines that start with a
+    /// tab, gofmt writes tabs.
+    pub fn needs_tabs(&self) -> bool {
+        self.0.syntax == Syntax::Make || self.0.id == "go"
+    }
 }
 
 #[cfg(test)]
@@ -1041,6 +1274,31 @@ mod tests {
         assert_eq!(Lang::detect(Path::new("tool"), "#!/usr/bin/python3.12 -u").id, "python");
         assert_eq!(Lang::detect(Path::new("tool"), "hello"), Lang::PLAIN);
         assert_eq!(Lang::detect(Path::new("x.c"), "#!/usr/bin/env python3"), Lang::C, "the name wins");
+    }
+
+    #[cfg(feature = "lang-sql")]
+    #[test]
+    fn sql_words_in_any_case_and_its_tables() {
+        use crate::lexer::{LexState, Tok, lex_line};
+        let sql = Lang::from_path(Path::new("abfrage.sql"));
+        assert_eq!(sql.id, "sql");
+        let line = "select Name, count(*) from Kunde -- alle";
+        let (spans, _) = lex_line(sql, line, LexState::Normal);
+        let tok = |w: &str| {
+            let at = line.find(w).unwrap();
+            spans.iter().find(|s| s.start == at).map(|s| s.tok)
+        };
+        assert_eq!(tok("select"), Some(Tok::Keyword));
+        assert_eq!(tok("from"), Some(Tok::Keyword));
+        assert_eq!(tok("count"), Some(Tok::Function));
+        assert_eq!(tok("Kunde"), Some(Tok::Ident));
+        assert_eq!(tok("-- alle"), Some(Tok::Comment));
+        let (spans, _) = lex_line(sql, "id integer, x VarChar(20)", LexState::Normal);
+        assert!(spans.iter().filter(|s| s.tok == Tok::Type).count() == 2);
+        let text = "create table if not exists Kunde (id int);\nCREATE VIEW Gross AS SELECT 1;\n\
+                    create or replace function f() returns int as $$ select 1 $$;\n";
+        let names: Vec<String> = crate::symbols::scan_lang(sql, text).into_iter().map(|s| s.name).collect();
+        assert_eq!(names, ["Kunde", "Gross", "f"]);
     }
 
     #[cfg(feature = "lang-data")]

@@ -241,6 +241,27 @@ fn shell_of(first_line: &str) -> Option<&str> {
     ["sh", "bash", "zsh", "ksh", "dash"].contains(&prog).then_some(prog)
 }
 
+/// The SQLite database an SQL file runs against: `<name>.db` beside it, else the only database
+/// file in its folder (`.db`, `.sqlite`, `.sqlite3`), else a fresh one in memory (a script that
+/// creates its tables, fills and queries them).
+pub fn sql_database(file: &Path) -> PathBuf {
+    let own = file.with_extension("db");
+    if own.is_file() {
+        return own;
+    }
+    let is_db =
+        |p: &Path| p.extension().and_then(|e| e.to_str()).is_some_and(|e| ["db", "sqlite", "sqlite3"].contains(&e));
+    let found: Vec<PathBuf> = file
+        .parent()
+        .and_then(|d| std::fs::read_dir(d).ok())
+        .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_file() && is_db(p)).take(2).collect())
+        .unwrap_or_default();
+    match <[PathBuf; 1]>::try_from(found) {
+        Ok([one]) => one,
+        Err(_) => PathBuf::from(":memory:"),
+    }
+}
+
 /// How to run `file` of language `lang` (its id); `None` for C, C++ and languages without a run.
 pub fn language_plan(lang: &str, file: &Path, root: &Path, first_line: &str) -> Option<Plan> {
     let dir = file.parent().unwrap_or(root).to_path_buf();
@@ -257,6 +278,19 @@ pub fn language_plan(lang: &str, file: &Path, root: &Path, first_line: &str) -> 
         "javascript" | "typescript" => Some(script("node")),
         "java" => Some(script("java")),
         "shellscript" => Some(script(shell_of(first_line).unwrap_or("bash"))),
+        // sqlite3 runs the file against a database beside it; other systems via a Run configuration.
+        "sql" => Some(Plan {
+            steps: Vec::new(),
+            launch: Launch::Command(vec![
+                "sqlite3".into(),
+                "-bail".into(),
+                "-header".into(),
+                "-column".into(),
+                sql_database(file).display().to_string(),
+                format!(".read '{f}'"),
+            ]),
+            cwd: dir,
+        }),
         "go" => Some(match project_dir(file, root, "go.mod") {
             Some(_) => Plan { steps: Vec::new(), launch: Launch::Command(strings(&["go", "run", "."])), cwd: dir },
             None => Plan { steps: Vec::new(), launch: Launch::Command(vec!["go".into(), "run".into(), f]), cwd: dir },
@@ -433,6 +467,26 @@ mod tests {
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn sql_runs_with_sqlite3_against_the_database_beside_it() {
+        let d = tmp("sql");
+        let f = d.join("abfrage.sql");
+        let run = |f: &Path| match language_plan("sql", f, &d, "").unwrap().launch {
+            Launch::Command(c) => c,
+            other => panic!("{other:?}"),
+        };
+        let c = run(&f);
+        assert_eq!(c[0], "sqlite3");
+        assert_eq!(c[4], ":memory:", "no database: a fresh one");
+        assert_eq!(c[5], format!(".read '{}'", f.display()));
+        fs::write(d.join("uni.db"), "").unwrap();
+        assert_eq!(run(&f)[4], d.join("uni.db").display().to_string(), "the only database in the folder");
+        fs::write(d.join("zweite.sqlite"), "").unwrap();
+        assert_eq!(run(&f)[4], ":memory:", "two databases: none guessed");
+        fs::write(d.join("abfrage.db"), "").unwrap();
+        assert_eq!(run(&f)[4], d.join("abfrage.db").display().to_string(), "the one named like the file");
     }
 
     #[test]

@@ -71,7 +71,13 @@ pub fn render(items: &[Item], color: bool) -> String {
             out += &format!("  → {}\n", i.effect);
         }
     }
-    out + &summary(items) + "\n"
+    out += &summary(items);
+    out += "\n";
+    let pkgs = missing_packages(items);
+    if !pkgs.is_empty() {
+        out += &format!("Fehlende Pakete auf einmal: sudo apt install {}\n", pkgs.join(" "));
+    }
+    out
 }
 
 #[derive(Debug)]
@@ -610,13 +616,129 @@ fn server_items(cfg: &Config, dir: &Path) -> Vec<Item> {
                 items.push(version(name, &cmd[0], &format!("keine Sprachfunktionen für {}", lang.name), dir));
             }
             None if items.iter().any(|i| i.name == default) => {}
-            None => items.push(Item::ok(
-                default,
-                format!("aus – einschalten: config.toml [lsp.{}] command = [\"{default}\"…]", lang.id),
-            )),
+            None => {
+                let on = format!("config.toml [lsp.{}] command = [\"{default}\"…]", lang.id);
+                items.push(if installed(default) {
+                    Item::ok(default, format!("installiert, aus – einschalten: {on}"))
+                } else {
+                    optional_missing(default, &format!("keine Sprachfunktionen für {} (danach: {on})", lang.name))
+                });
+            }
         }
     }
     items
+}
+
+/// Debian packages of the tools myDE may call besides the C ones; `None`: not in Debian.
+pub fn apt_package(prog: &str) -> Option<&'static str> {
+    Some(match prog {
+        "clangd" => "clangd",
+        "rust-analyzer" => "rust-analyzer",
+        "pylsp" => "python3-pylsp",
+        "gopls" => "gopls",
+        "rustfmt" => "rustfmt",
+        "black" => "black",
+        "gofmt" => "golang-go",
+        "shfmt" => "shfmt",
+        "shellcheck" => "shellcheck",
+        "sqlformat" => "sqlformat",
+        "sqlite3" => "sqlite3",
+        _ => return None,
+    })
+}
+
+// Used by the server, formatter and shell checks, which can each be compiled out.
+#[cfg(any(feature = "lsp", feature = "format", feature = "lang-shell"))]
+/// `prog` can be started: in PATH, or as a versioned build like `clangd-19`.
+fn installed(prog: &str) -> bool {
+    paths::on_path(prog) || paths::program(prog).is_absolute()
+}
+
+// Used by the server, formatter and shell checks, which can each be compiled out.
+#[cfg(any(feature = "lsp", feature = "format", feature = "lang-shell"))]
+/// A missing optional tool: ⚠ with its apt package where Debian has one, else only named (✓) –
+/// a warning nobody on the exam PC can fix helps no one.
+fn optional_missing(prog: &'static str, effect: &str) -> Item {
+    match apt_package(prog) {
+        Some(pkg) => Item::warn(prog, "nicht installiert", format!("{effect} (apt: {pkg})")),
+        None => Item::ok(prog, "nicht installiert (optional, nicht in Debian)"),
+    }
+}
+
+/// The formatters of the built-in languages besides C (Ctrl+Alt+L, Spec 11.2), one line per
+/// program: `[format.<id>] command` or the table's.
+#[cfg(feature = "format")]
+fn formatter_items(cfg: &Config, dir: &Path) -> Vec<Item> {
+    let mut by_prog: Vec<(String, Vec<&'static str>)> = Vec::new();
+    for lang in myde_core::lang::all().into_iter().filter(|l| *l != myde_core::Lang::C) {
+        let cmd: Vec<String> = match cfg.format.languages.get(lang.id) {
+            Some(c) => c.command.clone(),
+            None => lang.formatter.iter().map(|a| a.to_string()).collect(),
+        };
+        let Some(prog) = cmd.first() else { continue };
+        match by_prog.iter_mut().find(|(p, _)| p == prog) {
+            Some((_, names)) => names.push(lang.name),
+            None => by_prog.push((prog.clone(), vec![lang.name])),
+        }
+    }
+    by_prog
+        .into_iter()
+        .map(|(prog, names)| {
+            let name: &'static str = Box::leak(prog.clone().into_boxed_str());
+            let effect = format!("kein Ctrl+Alt+L für {}", names.join(", "));
+            if installed(&prog) {
+                // gofmt has no --version; being there is enough.
+                if prog == "gofmt" { Item::ok(name, "installiert") } else { version(name, &prog, &effect, dir) }
+            } else {
+                optional_missing(name, &effect)
+            }
+        })
+        .collect()
+}
+
+/// Shell scripts (exam topic): the shell that runs them, shellcheck for the error display.
+#[cfg(feature = "lang-shell")]
+fn shell_items(cfg: &Config, dir: &Path) -> Vec<Item> {
+    let mut items = Vec::new();
+    if features::on(Feature::Run, cfg) {
+        items.push(version("bash", "bash", "Shell-Skripte lassen sich nicht ausführen (apt: bash)", dir));
+    }
+    items.push(if installed("shellcheck") {
+        version("shellcheck", "shellcheck", "Fehler in Shell-Skripten nur über bash -n", dir)
+    } else {
+        optional_missing("shellcheck", "Fehler in Shell-Skripten nur grob über bash -n, keine Hinweise")
+    });
+    items
+}
+
+/// SQL (exam topic): Shift+F10 runs a file with sqlite3.
+#[cfg(feature = "lang-sql")]
+fn sql_items(cfg: &Config, dir: &Path) -> Vec<Item> {
+    if !features::on(Feature::Run, cfg) {
+        return Vec::new();
+    }
+    vec![version("sqlite3", "sqlite3", "SQL-Dateien lassen sich nicht ausführen (Shift+F10) (apt: sqlite3)", dir)]
+}
+
+/// The Debian packages named in the warnings and problems, in order, once each.
+pub fn missing_packages(items: &[Item]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for i in items.iter().filter(|i| i.level != Level::Ok) {
+        for text in [&i.result, &i.effect] {
+            for part in text.split("apt: ").skip(1).chain(text.split("apt install ").skip(1)) {
+                let list = part.split([')', ';', '–', '\n']).next().unwrap_or("");
+                for pkg in list.split_whitespace() {
+                    let pkg = pkg.trim_matches(|c: char| c == ',' || c == '.');
+                    let valid = !pkg.is_empty()
+                        && pkg.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "+-.".contains(c));
+                    if valid && !out.iter().any(|p| p == pkg) {
+                        out.push(pkg.to_string());
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The tools of the switched-on features.
@@ -743,6 +865,7 @@ fn tool_items(cfg: &Config, dir: &Path) -> Vec<Item> {
     #[cfg(feature = "format")]
     if on(Feature::Format) {
         items.push(clang_format(cfg, dir));
+        items.extend(formatter_items(cfg, dir));
     }
     items.push(man_pages(dir));
     if on(Feature::Run) {
@@ -750,6 +873,10 @@ fn tool_items(cfg: &Config, dir: &Path) -> Vec<Item> {
         items.push(version("cmake", "cmake", "CMake-Projekte lassen sich nicht bauen (apt: cmake)", dir));
         items.extend(language_tools(cfg, dir));
     }
+    #[cfg(feature = "lang-shell")]
+    items.extend(shell_items(cfg, dir));
+    #[cfg(feature = "lang-sql")]
+    items.extend(sql_items(cfg, dir));
     #[cfg(feature = "debugger")]
     if on(Feature::Debugger) {
         items.push(gdb(dir));
@@ -778,7 +905,20 @@ pub fn run_all(cfg: &Config, config_dir: &Path, dir: &Path) -> Vec<Item> {
         items.push(notes(config_dir));
     }
     items.push(features_item(cfg));
+    recommend_gui(&mut items);
     items
+}
+
+/// Without kitty, in a terminal that swallows keys, while the window program would run: say so
+/// where the keys are missing (myde-gui has them all).
+pub fn recommend_gui(items: &mut [Item]) {
+    let gui_ok = items.iter().any(|i| i.name == "Fenster (GUI)" && i.level == Level::Ok);
+    if !gui_ok {
+        return;
+    }
+    for i in items.iter_mut().filter(|i| (i.name == "kitty" || i.name == "Terminal") && i.level != Level::Ok) {
+        i.effect += " – besser: myde-gui (eigenes Fenster, alle Tasten)";
+    }
 }
 
 pub fn main() -> ExitCode {
@@ -830,7 +970,7 @@ mod tests {
         let d = tmp("servers");
         let items = server_items(&Config::default(), &d);
         let py = items.iter().find(|i| i.name == "pylsp").expect("pylsp listed");
-        assert!(py.result.contains("[lsp.python]"), "how to switch it on: {}", py.result);
+        assert!(format!("{} {}", py.result, py.effect).contains("[lsp.python]"), "how to switch it on: {py:?}");
         let cfg: Config = toml::from_str("[lsp.python]\ncommand = [\"myde-no-such-server\"]\n").unwrap();
         let items = server_items(&cfg, &d);
         let py = items.iter().find(|i| i.name == "myde-no-such-server").expect("own command");
@@ -883,6 +1023,68 @@ mod tests {
     }
 
     #[test]
+    fn missing_packages_are_collected_into_one_apt_line() {
+        let items = [
+            Item::ok("gcc", "gcc 14"),
+            Item::fail("clangd", "nicht gefunden", "nur einfache Completion (apt: clangd)"),
+            Item::warn(
+                "clang-format",
+                "clang-format nicht gefunden – sudo apt install clang-format",
+                "x (apt: clang-format)",
+            ),
+            Item::warn("man-Seiten", "fehlen", "Ctrl+Q ohne man-Seiten (apt: man-db manpages-dev)"),
+            Item::warn("Terminal", "Konsole", "Tasten fehlen (README „Terminal ohne kitty“)"),
+            Item::ok("jdtls", "nicht installiert (optional, nicht in Debian)"),
+        ];
+        assert_eq!(missing_packages(&items), ["clangd", "clang-format", "man-db", "manpages-dev"]);
+        assert!(render(&items, false).ends_with("sudo apt install clangd clang-format man-db manpages-dev\n"));
+        assert!(!render(&items[..1], false).contains("apt install"), "nothing missing, no line");
+    }
+
+    #[test]
+    fn the_window_program_is_recommended_where_keys_are_missing() {
+        let mut items = [
+            Item::warn("kitty", "nicht gefunden", "manche Tasten fehlen (apt: kitty)"),
+            Item::warn("Terminal", "Konsole 25", "Ctrl+Shift-Tasten fehlen"),
+            Item::ok("Fenster (GUI)", "glibc 2.41 · X11"),
+        ];
+        recommend_gui(&mut items);
+        assert!(items[0].effect.contains("myde-gui") && items[1].effect.contains("myde-gui"));
+        let mut no_gui =
+            [Item::warn("kitty", "nicht gefunden", "x"), Item::warn("Fenster (GUI)", "keine Sitzung", "y")];
+        recommend_gui(&mut no_gui);
+        assert!(!no_gui[0].effect.contains("myde-gui"));
+    }
+
+    #[cfg(all(feature = "lang-shell", feature = "lang-sql", feature = "run"))]
+    #[test]
+    fn shell_and_sql_tools_are_checked() {
+        let d = tmp("sh-sql");
+        let names: Vec<&str> = tool_items(&Config::default(), &d).iter().map(|i| i.name).collect();
+        for want in ["bash", "shellcheck", "sqlite3"] {
+            assert!(names.contains(&want), "{want} in {names:?}");
+        }
+    }
+
+    #[cfg(feature = "format")]
+    #[test]
+    fn formatters_are_listed_once_per_program() {
+        let d = tmp("formatters");
+        let items = formatter_items(&Config::default(), &d);
+        let mut names: Vec<&str> = items.iter().map(|i| i.name).collect();
+        let n = names.len();
+        names.dedup();
+        assert_eq!(names.len(), n, "{names:?}");
+        assert!(!names.contains(&"clang-format"), "C has its own line");
+        let cfg: Config = toml::from_str("[format.shellscript]\ncommand = [\"myde-kein-formatierer\"]\n").unwrap();
+        if myde_core::lang::built("lang-shell") {
+            let items = formatter_items(&cfg, &d);
+            let own = items.iter().find(|i| i.name == "myde-kein-formatierer").expect("own command checked");
+            assert_eq!(own.level, Level::Ok, "not in Debian: named, no warning");
+        }
+    }
+
+    #[test]
     fn summary_counts_problems_and_warnings() {
         let ok = Item::ok("a", "x");
         let warn = Item::warn("b", "y", "z");
@@ -900,7 +1102,8 @@ mod tests {
         let plain = render(&items, false);
         assert_eq!(
             plain,
-            "✓ gcc               gcc 12\n✗ clangd            nicht gefunden\n  → keine Completion (apt: clangd)\n1 Problem.\n"
+            "✓ gcc               gcc 12\n✗ clangd            nicht gefunden\n  → keine Completion (apt: clangd)\n1 Problem.\n\
+             Fehlende Pakete auf einmal: sudo apt install clangd\n"
         );
         assert!(!plain.contains('\x1b'));
         assert!(render(&items, true).contains("\x1b[31m✗\x1b[0m"));
