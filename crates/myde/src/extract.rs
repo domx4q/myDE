@@ -277,7 +277,7 @@ impl App {
                 Var { name: o.name.clone(), ty: o.ty.clone(), pass }
             })
             .collect();
-        let unit = self.settings.indent_unit.clone();
+        let unit = self.doc_settings().indent_unit;
         let Some(dv) = self.active_doc() else { return };
         let (changes, places) = build(dv.doc.rope(), dv.doc.lang, &st.region, &vars, NAME, &unit);
         let version = dv.doc.version();

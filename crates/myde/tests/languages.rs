@@ -102,6 +102,33 @@ fn shell_script_runs_with_its_shebang() {
     assert!(out.contains("$ sh "), "{out}");
 }
 
+/// An SQL exercise in one file (tables, data, query) runs in a fresh in-memory database; with a
+/// database file beside it, against that.
+#[cfg(all(feature = "run", feature = "lang-sql"))]
+#[test]
+fn sql_runs_with_sqlite3() {
+    if !has("sqlite3") {
+        return eprintln!("sqlite3 fehlt – übersprungen");
+    }
+    let d = tmp("sql-run");
+    let script = "create table kunde (id integer primary key, name text);\n\
+                  insert into kunde (name) values ('Ada'), ('Linus');\n\
+                  select name from kunde order by name desc;\n";
+    let mut a = app(&d, "uebung.sql", script);
+    let out = run_output(&mut a, "Linus");
+    assert!(out.contains("sqlite3") && out.contains(":memory:"), "{out}");
+    assert!(out.find("Linus") < out.find("Ada"), "{out}");
+    // Against a database beside the file: the data stays between runs.
+    let mut b = app(&d, "abfrage.sql", "select count(*) as anzahl from t;\n");
+    std::process::Command::new("sqlite3")
+        .arg(d.join("abfrage.db"))
+        .arg("create table t(x); insert into t values (1), (2), (3);")
+        .status()
+        .unwrap();
+    let out = run_output(&mut b, "anzahl");
+    assert!(out.contains('3'), "{out}");
+}
+
 #[cfg(all(feature = "run", feature = "lang-rust"))]
 #[test]
 fn single_rust_file_is_compiled_with_rustc() {
@@ -163,6 +190,66 @@ fn own_templates_per_language() {
     }
     key(&mut b, KeyCode::Tab, M::NONE);
     assert_eq!(b.docs[b.active].doc.rope().to_string(), "fori    ");
+}
+
+/// make runs only recipe lines that start with a tab: Tab, Enter after a rule head, indenting and
+/// templates write tabs in a Makefile even with `use_tabs = false`.
+#[cfg(feature = "lang-data")]
+#[test]
+fn makefile_gets_tabs_not_spaces() {
+    let d = tmp("make-tabs");
+    let mut a = app(&d, "Makefile", "");
+    for c in "all: main.o".chars() {
+        key(&mut a, KeyCode::Char(c), M::NONE);
+    }
+    key(&mut a, KeyCode::Enter, M::NONE);
+    for c in "gcc -o all main.o".chars() {
+        key(&mut a, KeyCode::Char(c), M::NONE);
+    }
+    key(&mut a, KeyCode::Enter, M::NONE);
+    for c in "echo ok".chars() {
+        key(&mut a, KeyCode::Char(c), M::NONE);
+    }
+    let text = a.docs[a.active].doc.rope().to_string();
+    assert_eq!(text, "all: main.o\n\tgcc -o all main.o\n\techo ok");
+    // The Tab key writes a tab too; in a C file it stays spaces.
+    key(&mut a, KeyCode::Enter, M::NONE);
+    key(&mut a, KeyCode::Tab, M::NONE);
+    let text = a.docs[a.active].doc.rope().to_string();
+    assert!(text.ends_with("ok\n\t\t") && !text.contains("  "), "{text:?}");
+    let mut c = app(&d, "x.c", "");
+    key(&mut c, KeyCode::Tab, M::NONE);
+    assert_eq!(c.docs[c.active].doc.rope().to_string(), "    ");
+}
+
+/// Recipe lines with spaces (pasted or from another editor) are named when saving.
+#[cfg(feature = "lang-data")]
+#[test]
+fn saving_a_makefile_names_recipes_with_spaces() {
+    let d = tmp("make-spaces");
+    let mut a = app(&d, "Makefile", "CC := gcc\nall: x\n    $(CC) -o x x.c\n\nclean:\n\trm -f x\n");
+    key(&mut a, KeyCode::End, M::NONE);
+    key(&mut a, KeyCode::Char(' '), M::NONE);
+    key(&mut a, KeyCode::Char('s'), M::CONTROL);
+    let status = a.status().unwrap_or_default();
+    assert!(status.contains("Zeile 3 beginnt mit Leerzeichen statt Tab"), "{status}");
+}
+
+/// Shell scripts get their syntax errors as diagnostics without a language server (shellcheck,
+/// else `bash -n`), and the script itself never runs.
+#[cfg(feature = "lang-shell")]
+#[test]
+fn shell_syntax_errors_without_a_server() {
+    let d = tmp("sh-syntax");
+    let mut a = app(&d, "t.sh", "#!/bin/bash\ntouch ran.txt\nif true; then\n  echo x\n");
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while a.docs[a.active].diags.is_empty() {
+        assert!(std::time::Instant::now() < end, "no diagnostics: {:?}", a.status());
+        a.tick(std::time::Instant::now() + std::time::Duration::from_secs(1));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(a.docs[a.active].diags.iter().any(|g| g.severity == 1), "{:?}", a.docs[a.active].diags);
+    assert!(!d.join("ran.txt").exists(), "the check must not run the script");
 }
 
 // ---- review fixes ----

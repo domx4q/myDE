@@ -1,5 +1,6 @@
 //! C without a running clangd (Spec 15.2): Ctrl+B from the own scanner, errors from
-//! `gcc -fsyntax-only` on the unsaved text.
+//! `gcc -fsyntax-only` on the unsaved text. Shell scripts likewise get shellcheck's findings, or
+//! `bash -n`'s syntax errors where shellcheck is missing.
 
 use crate::app::App;
 use crate::docview::Diag;
@@ -99,7 +100,7 @@ impl App {
             }
         }
         let due = self.docs.iter().position(|dv| {
-            dv.doc.lang == Lang::C
+            (dv.doc.lang == Lang::C || dv.doc.lang.id == SHELL)
                 && dv.note.is_none()
                 && dv.syntax_version != Some(dv.doc.version())
                 && dv.last_edit.is_none_or(|t| now.saturating_duration_since(t) >= IDLE)
@@ -112,22 +113,7 @@ impl App {
         let path = dv.doc.path.clone();
         let text = dv.doc.rope().to_string();
         let dir = path.parent().map(PathBuf::from).unwrap_or_else(|| self.root.clone());
-        let mut argv = vec![self.config.build.cc.clone()];
-        argv.extend(self.config.build.cflags.iter().cloned());
-        // Like clangd: the subproject's compile_flags.txt (include folders of GTK and the like).
-        let project = myde_core::build::subproject(&path, &self.root);
-        // At most 64 KB: a planted link to /dev/zero must not eat the memory.
-        let mut flags = String::new();
-        if std::fs::File::open(project.join("compile_flags.txt"))
-            .and_then(|f| std::io::Read::read_to_string(&mut std::io::Read::take(f, 1 << 16), &mut flags))
-            .is_ok()
-        {
-            argv.extend(myde_core::build::safe_compile_flags(&flags, &project));
-        }
-        argv.extend(["-fsyntax-only", "-fno-diagnostics-color", "-fmax-errors=50", "-iquote"].map(String::from));
-        argv.push(dir.display().to_string());
-        let mut argv = myde_core::build::with_byte_columns(argv);
-        argv.extend(["-x", "c", "-"].map(String::from));
+        let argv = if dv.doc.lang.id == SHELL { shell_check_argv(&text) } else { self.gcc_check_argv(&path, &dir) };
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             // English like the build: the parser looks for `error:`/`warning:`.
@@ -162,6 +148,56 @@ impl App {
         });
         self.syntax_job = Some((path, version, rx));
     }
+}
+
+const SHELL: &str = "shellscript";
+
+/// Shell named in the `#!` line (`sh`, `bash`, `dash`, `ksh`), else bash.
+fn shell_dialect(text: &str) -> &'static str {
+    let first = text.lines().next().unwrap_or("");
+    let Some(rest) = first.strip_prefix("#!") else { return "bash" };
+    let mut words = rest.split_whitespace();
+    let mut prog = words.next().and_then(|p| p.rsplit('/').next()).unwrap_or("");
+    if prog == "env" {
+        prog = words.find(|w| !w.starts_with('-')).unwrap_or("");
+    }
+    ["sh", "bash", "dash", "ksh"].into_iter().find(|s| *s == prog).unwrap_or("bash")
+}
+
+/// shellcheck on stdin in gcc format (`-:3:5: error: … [SC1072]`), else the shell's own syntax
+/// check (`bash: line 3: syntax error …`). Never runs the script.
+fn shell_check_argv(text: &str) -> Vec<String> {
+    let dialect = shell_dialect(text);
+    if myde_core::paths::on_path("shellcheck") {
+        ["shellcheck", "--norc", "-f", "gcc", "-s", dialect, "-"].map(String::from).to_vec()
+    } else {
+        // dash has no `bash -n` wording but the same option.
+        let sh = if dialect == "sh" { "sh" } else { dialect };
+        vec![sh.to_string(), "-n".into()]
+    }
+}
+
+impl App {
+    /// `gcc -fsyntax-only` for the unsaved text of C file `path`.
+    fn gcc_check_argv(&self, path: &std::path::Path, dir: &std::path::Path) -> Vec<String> {
+        let mut argv = vec![self.config.build.cc.clone()];
+        argv.extend(self.config.build.cflags.iter().cloned());
+        // Like clangd: the subproject's compile_flags.txt (include folders of GTK and the like).
+        let project = myde_core::build::subproject(path, &self.root);
+        // At most 64 KB: a planted link to /dev/zero must not eat the memory.
+        let mut flags = String::new();
+        if std::fs::File::open(project.join("compile_flags.txt"))
+            .and_then(|f| std::io::Read::read_to_string(&mut std::io::Read::take(f, 1 << 16), &mut flags))
+            .is_ok()
+        {
+            argv.extend(myde_core::build::safe_compile_flags(&flags, &project));
+        }
+        argv.extend(["-fsyntax-only", "-fno-diagnostics-color", "-fmax-errors=50", "-iquote"].map(String::from));
+        argv.push(dir.display().to_string());
+        let mut argv = myde_core::build::with_byte_columns(argv);
+        argv.extend(["-x", "c", "-"].map(String::from));
+        argv
+    }
 
     fn apply_syntax(&mut self, path: &std::path::Path, version: u64, out: &str) {
         // A server may have come up meanwhile: its diagnostics win.
@@ -173,11 +209,27 @@ impl App {
             return; // stale: the next tick checks the current text
         }
         let rope = dv.doc.rope();
-        let mut diags: Vec<Diag> = parse_gcc(out)
+        let shell = dv.doc.lang.id == SHELL;
+        let found = if shell { parse_shell(out) } else { parse_gcc(out) };
+        let mut diags: Vec<Diag> = found
             .into_iter()
             .filter(|g| g.line < rope.len_lines())
             .map(|g| {
-                let from = from_lsp_in(rope, (g.line as u32, g.col as u32), Enc::Utf8);
+                let from = if shell {
+                    // shellcheck counts a tab as 8 columns.
+                    let ls = rope.line_to_char(g.line);
+                    let (mut col, mut k) = (0, 0);
+                    for c in rope.line(g.line).chars().take_while(|c| *c != '\n') {
+                        if col >= g.col {
+                            break;
+                        }
+                        col = if c == '\t' { col / 8 * 8 + 8 } else { col + 1 };
+                        k += 1;
+                    }
+                    ls + k
+                } else {
+                    from_lsp_in(rope, (g.line as u32, g.col as u32), Enc::Utf8)
+                };
                 let (a, b) = word_at(rope, from);
                 let to = if a == from && b > a { b } else { (from + 1).min(rope.len_chars()) };
                 Diag { from, to, severity: g.severity, message: g.message, lsp: myde_lsp::serde_json::Value::Null }
@@ -347,9 +399,58 @@ fn parse_gcc(out: &str) -> Vec<GccDiag> {
         .collect()
 }
 
+/// shellcheck in gcc format (`-:3:5: error: msg [SC1072]`, notes as hints) or a shell's `-n`
+/// check (`bash: line 3: syntax error near unexpected token `fi'`, also `sh: 3: …` from dash).
+fn parse_shell(out: &str) -> Vec<GccDiag> {
+    out.lines()
+        .filter_map(|l| {
+            if let Some(rest) = l.strip_prefix("-:") {
+                let mut parts = rest.splitn(3, ':');
+                let line: usize = parts.next()?.parse().ok()?;
+                let col: usize = parts.next()?.parse().ok()?;
+                let rest = parts.next()?.trim_start();
+                let (severity, message) = [("error: ", 1), ("warning: ", 2), ("note: ", 3)]
+                    .iter()
+                    .find_map(|(p, s)| rest.strip_prefix(p).map(|m| (*s, m)))?;
+                return Some(GccDiag {
+                    line: line.checked_sub(1)?,
+                    col: col.saturating_sub(1),
+                    severity,
+                    message: message.into(),
+                });
+            }
+            // bash: "bash: line 3: msg"; dash: "sh: 3: msg".
+            let rest = l.split_once(": ")?.1;
+            let rest = rest.strip_prefix("line ").unwrap_or(rest);
+            let (n, message) = rest.split_once(": ")?;
+            let line: usize = n.trim().parse().ok()?;
+            Some(GccDiag { line: line.checked_sub(1)?, col: 0, severity: 1, message: message.trim().into() })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shell_checks_become_diagnostics() {
+        let sc = "-:2:1: error: Did you forget the 'then' for this 'if'? [SC1049]\n\
+            -:1:6: warning: a is referenced but not assigned. [SC2154]\n\
+            -:1:6: note: Double quote to prevent globbing and word splitting. [SC2086]\n";
+        let g = parse_shell(sc);
+        assert_eq!(g.len(), 3);
+        assert_eq!((g[0].line, g[0].col, g[0].severity), (1, 0, 1));
+        assert_eq!((g[1].line, g[1].col, g[1].severity), (0, 5, 2));
+        assert_eq!(g[2].severity, 3);
+        let bash = parse_shell("bash: line 5: syntax error: unexpected end of file\n");
+        assert_eq!((bash[0].line, bash[0].message.as_str()), (4, "syntax error: unexpected end of file"));
+        let dash = parse_shell("sh: 3: Syntax error: \"fi\" unexpected\n");
+        assert_eq!(dash[0].line, 2);
+        assert_eq!(shell_dialect("#!/bin/sh\n"), "sh");
+        assert_eq!(shell_dialect("#!/usr/bin/env bash\n"), "bash");
+        assert_eq!(shell_dialect("echo\n"), "bash");
+    }
 
     #[test]
     fn gcc_output_becomes_diagnostics() {

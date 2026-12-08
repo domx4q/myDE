@@ -163,3 +163,181 @@ if ($file$ == NULL) {
 \treturn 1;
 }
 $END$"""
+
+# ---- Shell (lang = "shellscript"; $$ ist ein Dollarzeichen) ----
+
+[[template]]
+abbr = "sh"
+lang = "shellscript"
+description = "Bash-Skript mit strengem Modus"
+text = """
+#!/usr/bin/env bash
+set -euo pipefail
+
+$END$"""
+
+[[template]]
+abbr = "if"
+lang = "shellscript"
+description = "if [[ … ]]; then … fi"
+text = """
+if [[ $COND:-n "x"$ ]]; then
+\t$END$
+fi"""
+
+[[template]]
+abbr = "ife"
+lang = "shellscript"
+description = "if … else … fi"
+text = """
+if [[ $COND:-f datei$ ]]; then
+\t$END$
+else
+\t
+fi"""
+
+[[template]]
+abbr = "for"
+lang = "shellscript"
+description = "for x in …; do … done"
+text = """
+for $VAR:f$ in $LIST:*$; do
+\techo "$${$VAR$}"$END$
+done"""
+
+[[template]]
+abbr = "fori"
+lang = "shellscript"
+description = "for ((i = 0; i < n; i++))"
+text = """
+for (($i$ = 0; $i$ < $N:10$; $i$++)); do
+\t$END$
+done"""
+
+[[template]]
+abbr = "while"
+lang = "shellscript"
+description = "Datei zeilenweise lesen"
+text = """
+while IFS= read -r $LINE:line$; do
+\techo "$${$LINE$}"$END$
+done < "$FILE:datei.txt$""""
+
+[[template]]
+abbr = "case"
+lang = "shellscript"
+description = "case … esac"
+text = """
+case "$$$WORD:1$" in
+\t$PATTERN:start$)
+\t\t$END$
+\t\t;;
+\t*)
+\t\techo "unbekannt: $$1" >&2
+\t\texit 1
+\t\t;;
+esac"""
+
+[[template]]
+abbr = "fn"
+lang = "shellscript"
+description = "Funktion"
+text = """
+$NAME$() {
+\tlocal $ARG:arg$="$$1"
+\t$END$
+}"""
+
+[[template]]
+abbr = "args"
+lang = "shellscript"
+description = "Argumente prüfen"
+text = """
+if [[ $$# -lt $N:1$ ]]; then
+\techo "Aufruf: $$0 $USAGE:datei$" >&2
+\texit 1
+fi
+$END$"""
+
+# ---- SQL (lang = "sql") ----
+
+[[template]]
+abbr = "sel"
+lang = "sql"
+description = "SELECT … FROM … WHERE"
+text = """
+SELECT $COLS:*$
+FROM $TABLE$
+WHERE $COND$;$END$"""
+
+[[template]]
+abbr = "selj"
+lang = "sql"
+description = "SELECT mit JOIN"
+text = """
+SELECT $COLS:*$
+FROM $A$ a
+JOIN $B$ b ON b.$FK:id$ = a.$PK:id$
+WHERE $COND:1 = 1$;$END$"""
+
+[[template]]
+abbr = "selg"
+lang = "sql"
+description = "SELECT mit GROUP BY / HAVING"
+text = """
+SELECT $COL$, COUNT(*) AS anzahl
+FROM $TABLE$
+GROUP BY $COL$
+HAVING COUNT(*) > $N:1$
+ORDER BY anzahl DESC;$END$"""
+
+[[template]]
+abbr = "ins"
+lang = "sql"
+description = "INSERT INTO … VALUES"
+text = """
+INSERT INTO $TABLE$ ($COLS$)
+VALUES ($VALUES$);$END$"""
+
+[[template]]
+abbr = "upd"
+lang = "sql"
+description = "UPDATE … SET … WHERE"
+text = """
+UPDATE $TABLE$
+SET $COL$ = $VALUE$
+WHERE $COND$;$END$"""
+
+[[template]]
+abbr = "del"
+lang = "sql"
+description = "DELETE FROM … WHERE"
+text = """
+DELETE FROM $TABLE$
+WHERE $COND$;$END$"""
+
+[[template]]
+abbr = "ct"
+lang = "sql"
+description = "CREATE TABLE"
+text = """
+CREATE TABLE $NAME$ (
+\tid INTEGER PRIMARY KEY,
+\t$COL:name$ $TYPE:TEXT$ NOT NULL$END$
+);"""
+
+[[template]]
+abbr = "fk"
+lang = "sql"
+description = "Fremdschlüssel"
+text = """
+FOREIGN KEY ($COL$) REFERENCES $TABLE$($REF:id$)$END$"""
+
+[[template]]
+abbr = "view"
+lang = "sql"
+description = "CREATE VIEW"
+text = """
+CREATE VIEW $NAME$ AS
+SELECT $COLS:*$
+FROM $TABLE$;$END$"""

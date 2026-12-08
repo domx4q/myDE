@@ -168,7 +168,12 @@ fn check_names_missing_tools_with_their_apt_package() {
     assert!(s.contains("nicht geprüft (kein Terminal)"), "{s}");
     assert!(s.contains("✓ Sicherungen "), "{s}");
     assert!(s.contains("✓ Einstellungen "), "{s}");
-    assert!(s.lines().last().unwrap().contains("Problem"), "{s}");
+    let lines: Vec<&str> = s.lines().collect();
+    assert!(lines[lines.len() - 2].contains("Problem"), "{s}");
+    // Everything missing in one line to pass on.
+    let apt = lines[lines.len() - 1];
+    assert!(apt.starts_with("Fehlende Pakete auf einmal: sudo apt install gcc clangd"), "{s}");
+    assert!(apt.contains(" man-db manpages-dev") && apt.contains(" kitty"), "{s}");
 }
 
 #[test]

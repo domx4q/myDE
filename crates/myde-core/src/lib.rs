@@ -71,6 +71,15 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// These settings for a file of `lang`: tabs where the language needs them (Makefile, Go).
+    pub fn for_lang(&self, lang: lang::Lang) -> Settings {
+        let mut s = self.clone();
+        if lang.needs_tabs() {
+            s.indent_unit = "\t".into();
+        }
+        s
+    }
+
     pub fn indent_width(&self) -> usize {
         if self.indent_unit == "\t" { self.tab_width } else { self.indent_unit.chars().count() }
     }

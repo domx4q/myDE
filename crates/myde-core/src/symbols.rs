@@ -303,16 +303,20 @@ pub fn scan_lang(lang: Lang, text: &str) -> Vec<Symbol> {
             out.push(sym(&toks[0], SymKind::Function));
             continue;
         }
-        let Some(mut k) = toks.iter().position(|t| lang.definitions.contains(&t.text.as_str()) && t.tok != Tok::Punct)
-        else {
+        // SQL: `create table`, `CREATE TABLE IF NOT EXISTS x`.
+        let fold = |w: &str| if lang.rules.case_insensitive { w.to_ascii_uppercase() } else { w.to_string() };
+        let is_def = |t: &T| lang.definitions.contains(&fold(&t.text).as_str());
+        let Some(mut k) = toks.iter().position(|t| is_def(t) && t.tok != Tok::Punct) else {
             continue;
         };
         let mut j = k + 1;
         // `pub const fn f`, `static mut X`, `enum class E`: the last definition word decides.
         while let Some(t) = toks.get(j) {
-            if lang.definitions.contains(&t.text.as_str()) {
+            if is_def(t) {
                 k = j;
-            } else if !["mut", "unsafe", "async"].contains(&t.text.as_str()) {
+            } else if !["mut", "unsafe", "async"].contains(&t.text.as_str())
+                && !(lang.rules.case_insensitive && ["IF", "NOT", "EXISTS"].contains(&fold(&t.text).as_str()))
+            {
                 break;
             }
             j += 1;
@@ -335,8 +339,8 @@ pub fn scan_lang(lang: Lang, text: &str) -> Vec<Symbol> {
             }
         }
         if let Some(t) = toks.get(j).filter(|t| is_name(t) || t.tok == Tok::Type) {
-            let kind = match toks[k].text.as_str() {
-                "fn" | "def" | "func" | "function" => SymKind::Function,
+            let kind = match fold(&toks[k].text).as_str() {
+                "fn" | "def" | "func" | "function" | "FUNCTION" | "PROCEDURE" | "TRIGGER" => SymKind::Function,
                 "macro_rules!" | "macro" => SymKind::Macro,
                 "const" | "static" => SymKind::Global,
                 _ => SymKind::Type,

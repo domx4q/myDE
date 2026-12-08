@@ -224,7 +224,11 @@ impl App {
             Some(dv) if item.text.contains('\n') => {
                 let rope = dv.doc.rope();
                 let indent = indent_of(rope, rope.char_to_line(dv.doc.sels().primary().head));
-                template::indent_snippet(&item.text, &indent, template::unit_at(&indent, &self.settings.indent_unit))
+                template::indent_snippet(
+                    &item.text,
+                    &indent,
+                    template::unit_at(&indent, &self.doc_settings().indent_unit),
+                )
             }
             _ => item.text.clone(),
         };

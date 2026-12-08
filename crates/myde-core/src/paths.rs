@@ -183,6 +183,15 @@ pub fn project_root(start: &Path) -> PathBuf {
 /// The program to start for `name`: `name` itself when `$PATH` has it, else the newest versioned
 /// build Debian installs without the plain name (`clangd-19`, `/usr/lib/llvm-19/bin/clangd`).
 /// Unchanged when there is none, so starting it still fails with NotFound.
+/// `name` is an executable file in one of the PATH folders.
+pub fn on_path(name: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::env::var_os("PATH").is_some_and(|p| {
+        std::env::split_paths(&p)
+            .any(|d| std::fs::metadata(d.join(name)).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
+    })
+}
+
 pub fn program(name: &str) -> PathBuf {
     let dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
     versioned(name, &dirs, Path::new("/usr/lib")).unwrap_or_else(|| PathBuf::from(name))

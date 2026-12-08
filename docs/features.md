@@ -32,6 +32,7 @@ Sprachen außer C (Voreinstellung `alltag`), jeweils zusätzlich zu `klausur`:
 | `lang-js` | JavaScript, TypeScript | 8 KB |
 | `lang-java` | Java | 8 KB |
 | `lang-data` | Markdown, TOML, JSON, YAML, Makefile, CMake | 8 KB |
+| `lang-sql` | SQL | (neu, nicht gemessen) |
 
 Weitere Funktionen nur in `alltag`, jeweils zusätzlich zu `klausur`:
 

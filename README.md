@@ -9,7 +9,12 @@ Ein Programm (~4 MB), keine eigenen Abhängigkeiten; Completion, Fehleranzeige u
 Der Rechner in der Klausur ist offline – was fehlt, lässt sich dort nicht nachinstallieren.
 Diese Pakete vorher installieren lassen:
 
-    sudo apt install gcc gdb make cmake clangd clang-format man-db manpages-dev kitty poppler-utils xdg-utils xclip
+    sudo apt install gcc gdb make cmake clangd clang-format man-db manpages-dev kitty poppler-utils xdg-utils xclip \
+        shellcheck shfmt sqlite3 sqlformat
+
+`myde --check` prüft alles, was die eingebauten Funktionen brauchen (auch Formatierer und
+Sprachserver anderer Sprachen), und nennt am Ende alle fehlenden Pakete in **einer**
+`sudo apt install …`-Zeile – die lässt sich so weitergeben.
 
 | Paket | bringt | ohne es |
 |---|---|---|
@@ -22,6 +27,13 @@ Diese Pakete vorher installieren lassen:
 | poppler-utils | Text aus PDFs in den Notizen (`pdftotext`) | nur PDFs, für die `scripts/release.sh` den Text vorbereitet hat |
 | xdg-utils | F4 öffnet PDFs und Bilder im Betrachter (`xdg-open`) | Originale nicht zu öffnen |
 | xclip | Kopieren aus myDE in andere Programme (Browser, Abgabe) und zurück | Ctrl+C/Ctrl+V nur innerhalb von myDE (unter Wayland reicht auch `wl-clipboard`) |
+| shellcheck | Fehler und Hinweise in Shell-Skripten, während man tippt | nur grobe Syntaxfehler über `bash -n` |
+| shfmt | Shell-Skripte formatieren (Ctrl+Alt+L) | kein Formatieren für Shell |
+| sqlite3 | SQL-Dateien ausführen (Shift+F10) | SQL nur bearbeiten |
+| sqlformat | SQL formatieren (Ctrl+Alt+L) | kein Formatieren für SQL |
+
+Fehlt kitty und meldet das vorhandene Terminal nicht alle Tasten, ist `myde-gui` (eigenes Fenster)
+die bessere Wahl – `myde --check` sagt es dann dazu.
 
 Sind clangd oder clang-format nur mit Versionsnummer installiert (`clangd-19`,
 `/usr/lib/llvm-19/bin/clangd`), nimmt myDE die neueste davon.
@@ -355,9 +367,27 @@ Herkunft des eigenen Codes: Abgleich mit der Open-Source-Datenbank SCANOSS, Prot
 
 ## Andere Sprachen (Alltags-Ausgabe)
 
-Neben C kennt myDE C++, Rust, Python, Shell, Go, JavaScript/TypeScript und Java (Farben, `Ctrl+/`,
-Einrückung, `Ctrl+F12`, `Shift+F10`); Markdown, TOML, JSON, YAML, Makefile und CMake nur farbig.
-Die Voreinstellung `klausur` enthält nur C.
+Neben C kennt myDE C++, Rust, Python, Shell, Go, JavaScript/TypeScript, Java und SQL (Farben,
+`Ctrl+/`, Einrückung, `Ctrl+F12`, `Shift+F10`); Markdown, TOML, JSON, YAML, Makefile und CMake nur
+farbig. Die Voreinstellung `klausur` enthält nur C.
+
+**Shell:** `Shift+F10` startet das Skript mit der Shell aus der `#!`-Zeile (sonst bash). Fehler zeigt
+myDE schon beim Tippen, ohne das Skript auszuführen: mit shellcheck samt Hinweisen (z. B. fehlende
+Anführungszeichen), sonst die Syntaxfehler von `bash -n`. Live Templates: `sh` (Skriptkopf mit
+`set -euo pipefail`), `if`, `ife`, `for`, `fori`, `while` (Datei zeilenweise), `case`, `fn`, `args`.
+
+**SQL:** Schlüsselwörter in jeder Schreibweise (`select` wie `SELECT`), `--` und `/* */` als
+Kommentar, `Ctrl+F12` listet Tabellen, Views, Funktionen. `Shift+F10` führt die Datei mit sqlite3 aus:
+gegen `<name>.db` neben der Datei, sonst gegen die einzige Datenbank (`.db`, `.sqlite`) im Ordner,
+sonst in einer frischen Datenbank im Speicher – eine Übung mit `CREATE TABLE`, `INSERT` und `SELECT`
+in einer Datei läuft also einfach so. Andere Systeme (PostgreSQL `psql -f`, MariaDB) über eine
+Run-Konfiguration. Live Templates: `sel`, `selj` (JOIN), `selg` (GROUP BY), `ins`, `upd`, `del`, `ct`
+(CREATE TABLE), `fk`, `view`.
+
+**Makefile und Go:** Einrückung immer mit Tabs, egal was `use_tabs` sagt – make führt nur
+Befehlszeilen aus, die mit einem Tab beginnen. Enter nach `ziel: abhängigkeiten` setzt den Tab
+selbst; beginnt eine Befehlszeile doch mit Leerzeichen (eingefügt oder aus einem anderen Editor),
+nennt myDE beim Speichern die Zeile.
 
 Completion, Go-to, Usages, Rename und Fehleranzeige kommen vom Sprachserver der Sprache. clangd (C,
 C++) startet von selbst; alle anderen erst, wenn sie in `config/config.toml` stehen, weil sie Code des
@@ -368,11 +398,11 @@ geöffneten Projekts ausführen können (z. B. rust-analyzer `build.rs`, typescr
     command = ["rust-analyzer"]
 
 Vorgaben und Pakete: `rust-analyzer` (rustup), `pylsp` (apt: python3-pylsp), `gopls` (apt: gopls),
-`typescript-language-server --stdio` (npm), `bash-language-server start` (npm), `jdtls`.
+`typescript-language-server --stdio` (npm), `bash-language-server start` (npm), `jdtls`, `sqls`.
 Mehrere Server laufen gleichzeitig; die Statuszeile zeigt den der aktiven Datei.
 
 `Ctrl+Alt+L` formatiert C/C++ mit clang-format, sonst mit rustfmt, black, gofmt, prettier (ohne
-Projekt-Konfiguration) oder shfmt – ersetzbar mit `[format.<sprache>] command = [...]`.
+Projekt-Konfiguration), shfmt oder sqlformat – ersetzbar mit `[format.<sprache>] command = [...]`.
 
 **Unterprojekte:** Liegen in einem Repository mehrere Projekte in Unterordnern, gehört jede Datei
 zum nächsten Ordner über ihr mit `Makefile`, `CMakeLists.txt`, `compile_flags.txt`,
