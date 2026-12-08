@@ -341,8 +341,9 @@ fn settings(config_dir: &Path) -> Item {
     let keymap = std::fs::read_to_string(config_dir.join("keymap.xml")).ok();
     let (_, km_err) = myde_keymap::Keymap::load(keymap.as_deref());
     let (_, tpl_err) = crate::templates::Templates::load(config_dir);
+    let (_, glossary_err) = crate::glossary::load(config_dir);
     let ignored = std::env::var_os("MYDE_CONFIG_DIR").is_none().then(paths::exe_dir).flatten();
-    match cfg_err.or(km_err).or(tpl_err) {
+    match cfg_err.or(km_err).or(tpl_err).or(glossary_err) {
         None => match paths::ignored_bundled_config(ignored.as_deref()) {
             Some(bad) => Item::warn(
                 "Einstellungen",

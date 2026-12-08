@@ -33,6 +33,8 @@ pub enum GotoTab {
     Changes,
     /// TODO and FIXME in comments of the project (Spec 14.5).
     Todo,
+    /// Commands and syntax (Shift+F1), see `glossary`.
+    Glossary,
 }
 
 impl GotoTab {
@@ -52,6 +54,7 @@ impl GotoTab {
             GotoTab::Locations => "Zuletzt besuchte Orte",
             GotoTab::Changes => "Zuletzt geänderte Orte",
             GotoTab::Todo => "TODO",
+            GotoTab::Glossary => "Glossar",
         }
     }
 
@@ -73,6 +76,8 @@ pub enum Target {
     Note(String),
     /// Line of the reading view of the active note (its headings).
     Line(usize),
+    /// Entry of `App::glossary`.
+    Glossary(usize),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -136,6 +141,13 @@ impl GotoState {
     pub fn refilter(&mut self) {
         let (query, line) = split_line(self.field.text.trim());
         self.line = line;
+        if self.tab == GotoTab::Glossary {
+            // Ranked by words, not by letters in order: "zeilen zählen" finds `wc -l`.
+            self.shown = crate::glossary::rank_items(query, &self.items);
+            self.more = false;
+            self.selected = 0;
+            return;
+        }
         let by_path = query.contains('/');
         let keys = self.items.iter().map(|i| match i.kind {
             'A' => std::iter::once(i.name.trim_start()).chain(i.key.lines()).collect(),
@@ -175,6 +187,9 @@ impl GotoState {
             GotoTab::Changes => " · Ctrl+Shift+E alle Orte",
             _ => "",
         };
+        if self.tab == GotoTab::Glossary {
+            return format!(" {count} Treffer · Enter ganzer Text zum Kopieren · Esc schließen");
+        }
         format!(" {count} Treffer{cut}{tabs} · Enter öffnen · Esc schließen")
     }
 }
@@ -211,6 +226,7 @@ pub fn action_name(id: &str) -> String {
         "Vcs.QuickListPopupAction" => Some("VCS Operations Popup"),
         "VimPluginToggle" => Some("Vim Emulator"),
         "ToggleInlayHints" => Some("Show Parameter Name Hints"),
+        "myDE.Glossary" => Some("Glossar (Befehle und Syntax: Bash, SQL, C, Make, gdb)"),
         _ => None,
     };
     if let Some(n) = known {
@@ -461,6 +477,7 @@ impl App {
                     r.move_to(line, false);
                 }
             }
+            Target::Glossary(i) => self.show_glossary_entry(i),
             Target::Action(id) => {
                 if !crate::actions::dispatch(self, &id) {
                     self.set_status(format!("„{}“ ist hier gerade nicht möglich", item.name));

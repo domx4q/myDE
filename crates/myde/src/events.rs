@@ -407,6 +407,8 @@ impl App {
             self.mouse.doc_drag = false;
             #[cfg(feature = "run")]
             self.run_release();
+            #[cfg(feature = "terminal")]
+            self.term_release();
             return;
         }
         if matches!(self.overlay, Overlay::Doc(_)) {
@@ -415,6 +417,12 @@ impl App {
         #[cfg(feature = "run")]
         if let MouseEventKind::Drag(MouseButton::Left) = m.kind {
             if self.run_drag(x, y) {
+                return;
+            }
+        }
+        #[cfg(feature = "terminal")]
+        if let MouseEventKind::Drag(MouseButton::Left) = m.kind {
+            if self.term_drag(x, y) {
                 return;
             }
         }

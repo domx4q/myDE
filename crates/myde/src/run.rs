@@ -869,7 +869,9 @@ impl App {
                     let text = self.clipboard.get().0;
                     self.run.console.paste(&text);
                 }
-                KeyCode::Char('c' | 'C') if ctrl_shift => self.copy_run_output(),
+                KeyCode::Char('c' | 'C') if ctrl_shift || k.modifiers == KeyModifiers::ALT | KeyModifiers::SHIFT => {
+                    self.copy_run_output()
+                }
                 _ => {
                     let app_cursor = self.run.console.screen().application_cursor();
                     self.run.console.write(&termkeys::encode(k, app_cursor));
