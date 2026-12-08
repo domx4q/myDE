@@ -16,6 +16,26 @@ pub struct Config {
     pub build: BuildConfig,
     pub notes: NotesConfig,
     pub features: FeaturesConfig,
+    pub sql: SqlConfig,
+}
+
+/// `[sql]`: what Shift+F10 runs an SQL file with; a comment in the file (`-- postgres: db`,
+/// `-- sqlite: daten.db`) wins.
+#[cfg_attr(test, derive(serde::Serialize))]
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SqlConfig {
+    /// `sqlite` or `postgres`.
+    pub engine: String,
+    /// SQLite: database file beside the SQL file (empty: `<name>.db` or the only one there);
+    /// PostgreSQL: database name (empty: psql's default).
+    pub database: String,
+}
+
+impl Default for SqlConfig {
+    fn default() -> Self {
+        Self { engine: "sqlite".into(), database: String::new() }
+    }
 }
 
 /// `[features]`: turns built-in functions off (Spec 11.1). Keys as in Cargo (`find-in-path`) work
@@ -101,6 +121,10 @@ pub struct EditorConfig {
     pub highlight_usages: bool,
     /// Parameter names before call arguments (Spec 13.5).
     pub inlay_hints: bool,
+    /// Clock at the right of the status bar.
+    pub clock: bool,
+    /// End of the exam as `HH:MM`: the clock shows the time left (empty: none).
+    pub exam_end: String,
 }
 
 impl Default for EditorConfig {
@@ -114,6 +138,8 @@ impl Default for EditorConfig {
             vim: false,
             highlight_usages: true,
             inlay_hints: true,
+            clock: true,
+            exam_end: String::new(),
         }
     }
 }

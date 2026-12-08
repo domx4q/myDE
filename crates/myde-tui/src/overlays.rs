@@ -191,13 +191,42 @@ pub fn render_form(
     help: &str,
     theme: &Theme,
 ) -> Option<(u16, u16)> {
-    let h = rows.len().max(1) as u16 + 3;
+    render_form_info(buf, area, title, rows, selected, &[], help, theme)
+}
+
+/// `render_form` with grey lines of `info` below the fields (e.g. the resulting command).
+#[allow(clippy::too_many_arguments)]
+pub fn render_form_info(
+    buf: &mut Buffer,
+    area: Rect,
+    title: &str,
+    rows: &[(String, &TextField)],
+    selected: usize,
+    info: &[String],
+    help: &str,
+    theme: &Theme,
+) -> Option<(u16, u16)> {
+    let width = 72u16.min(area.width.saturating_sub(2)).max(20);
+    // Info lines wrap at the box width (the command can be long).
+    let mut wrapped: Vec<String> = Vec::new();
+    for l in info {
+        let chars: Vec<char> = l.chars().collect();
+        let w = width.saturating_sub(3).max(10) as usize;
+        if chars.is_empty() {
+            wrapped.push(String::new());
+        }
+        for part in chars.chunks(w) {
+            wrapped.push(part.iter().collect());
+        }
+    }
+    let extra = if wrapped.is_empty() { 0 } else { wrapped.len() as u16 + 1 };
+    let h = rows.len().max(1) as u16 + 3 + extra;
     let inner = draw_box(buf, centered(area, 72, h), title, theme);
     if inner.height == 0 || inner.width == 0 {
         return None;
     }
     let style = dialog(theme);
-    let lines = inner.height.saturating_sub(1) as usize;
+    let lines = inner.height.saturating_sub(1 + extra).max(1) as usize;
     if rows.is_empty() {
         buf.set_stringn(inner.x + 1, inner.y, "(keine Parameter)", inner.width as usize, style);
     }
@@ -212,6 +241,16 @@ pub fn render_form(
         }
     }
     let hy = inner.y + inner.height - 1;
+    if !wrapped.is_empty() {
+        let first = inner.y + rows.len().max(1) as u16 + 1;
+        for (i, l) in wrapped.iter().enumerate() {
+            let y = first + i as u16;
+            if y >= hy {
+                break;
+            }
+            buf.set_stringn(inner.x + 1, y, l, inner.width.saturating_sub(1) as usize, style.fg(theme.gutter_fg));
+        }
+    }
     buf.set_stringn(inner.x, hy, help, inner.width as usize, style.fg(theme.gutter_fg));
     cursor
 }

@@ -229,10 +229,11 @@ fn alt_shift_f10_lists_runs_and_keeps_the_choice() {
     let (_d, mut a) = project("choose", TWO);
     chooser(&mut a);
     let r = rows(&a);
-    assert_eq!(r.len(), 4, "{r:?}");
+    assert_eq!(r.len(), 5, "{r:?}");
     assert!(r[0].starts_with("eins") && r[1].starts_with("zwei"), "{r:?}");
     assert_eq!(r[2], "Aktuelle Datei (ohne Konfiguration)");
     assert_eq!(r[3], "Neue Konfiguration für main.c …");
+    assert_eq!(r[4], "Compiler-Optionen …");
     key(&mut a, KeyCode::Down, M::NONE);
     key(&mut a, KeyCode::Enter, M::NONE);
     let t = wait_end(&mut a);
@@ -260,7 +261,7 @@ fn new_configuration_from_the_form() {
     }
     let (d, mut a) = project("new", "");
     chooser(&mut a);
-    assert_eq!(rows(&a).len(), 2);
+    assert_eq!(rows(&a).len(), 3, "current file, new, compiler options");
     key(&mut a, KeyCode::Down, M::NONE);
     key(&mut a, KeyCode::Enter, M::NONE);
     assert!(matches!(a.overlay, Overlay::RunConfig(_)), "form");
@@ -343,8 +344,9 @@ fn list_and_form_are_drawn() {
 
 fn chosen_form_save(a: &mut App, name: &str) {
     chooser(a);
-    let last = rows(a).len() - 1;
-    for _ in 0..last {
+    // „Neue Konfiguration …“: the row before „Compiler-Optionen …“.
+    let new = rows(a).len() - 2;
+    for _ in 0..new {
         key(a, KeyCode::Down, M::NONE);
     }
     key(a, KeyCode::Enter, M::NONE);

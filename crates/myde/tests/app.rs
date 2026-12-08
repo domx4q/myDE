@@ -3892,6 +3892,62 @@ fn terminal_panel_renders_and_mouse_moves_the_focus() {
     assert!(a.term.focused, "terminal click");
 }
 
+/// Alt+Shift+F10 → „Compiler-Optionen …“: `-m32` and a macro go into the automatic build, a
+/// global flag can be left out; the form shows the resulting command; empty fields remove the file.
+#[test]
+fn compiler_options_per_project_change_the_automatic_build() {
+    if !has("gcc") {
+        return;
+    }
+    let (d, mut a) = c_project(
+        "buildopts",
+        &[(
+            "main.c",
+            "#include <stdio.h>\nint main(void) { printf(\"ptr %zu zwei %d\\n\", sizeof(void *), ZWEI); return 0; }\n",
+        )],
+        "cflags = [\"-Wall\", \"-O3\"]\n",
+    );
+    key(&mut a, KeyCode::F(10), M::ALT | M::SHIFT);
+    let Overlay::Pick(p) = &a.overlay else { panic!("run configuration list") };
+    let at = p.rows.iter().position(|r| r.starts_with("Compiler-Optionen")).expect("entry in the list");
+    for _ in 0..at {
+        key(&mut a, KeyCode::Down, M::NONE);
+    }
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(matches!(&a.overlay, Overlay::RunConfig(f) if f.build), "form");
+    typ(&mut a, "-m32 -DZWEI=2");
+    key(&mut a, KeyCode::Down, M::NONE);
+    typ(&mut a, "-O3");
+    let mut t = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    t.draw(|f| a.render(f)).unwrap();
+    let screen = myde_tui::buffer_lines(t.backend().buffer()).join("\n");
+    assert!(screen.contains("Ergebnis: gcc -Wall -m32 -DZWEI=2 main.c"), "{screen}");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(fs::read_to_string(d.join(".myde/build.toml")).unwrap().contains("\"-m32\""));
+    shift_f10(&mut a);
+    wait_for(&mut a, "build and run", |a| a.run.phase == Phase::Idle && !run_text(a).is_empty());
+    let text = run_text(&mut a);
+    let cmd = text.lines().find(|l| l.starts_with("$ gcc")).unwrap_or_else(|| panic!("{text}"));
+    assert!(cmd.contains("-m32") && cmd.contains("-DZWEI=2") && !cmd.contains("-O3"), "{cmd}");
+    // With gcc-multilib the program is 32-bit; without it the Run window says what is missing.
+    assert!(text.contains("ptr 4 zwei 2") || text.contains("sudo apt install gcc-multilib"), "{text}");
+    // Clearing the fields removes the file: the global flags again.
+    key(&mut a, KeyCode::F(10), M::ALT | M::SHIFT);
+    for _ in 0..at {
+        key(&mut a, KeyCode::Down, M::NONE);
+    }
+    key(&mut a, KeyCode::Enter, M::NONE);
+    for _ in 0..3 {
+        key(&mut a, KeyCode::End, M::NONE);
+        for _ in 0..20 {
+            key(&mut a, KeyCode::Backspace, M::NONE);
+        }
+        key(&mut a, KeyCode::Down, M::NONE);
+    }
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(!d.join(".myde/build.toml").exists());
+}
+
 /// Shift+F1: the glossary finds a command by a rough description; Enter shows the whole text,
 /// Ctrl+C copies it; own entries from glossary.toml come along.
 #[test]
@@ -3928,6 +3984,8 @@ fn glossary_finds_a_command_by_description_and_copies_it() {
 fn terminal_text_is_marked_with_the_mouse_and_copied() {
     let (_d, mut a) = with_sh("term-copy");
     alt_f12(&mut a);
+    // Typed before the prompt, the echo of the keys and the prompt mix (dash on Debian).
+    wait_for(&mut a, "prompt", |a| term_text(a).contains('$'));
     typ(&mut a, "echo erg$((6*7))\n");
     wait_for(&mut a, "output", |a| term_text(a).lines().any(|l| l.trim() == "erg42"));
     let mut t = Terminal::new(TestBackend::new(80, 24)).unwrap();

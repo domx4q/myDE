@@ -712,13 +712,24 @@ fn shell_items(cfg: &Config, dir: &Path) -> Vec<Item> {
     items
 }
 
-/// SQL (exam topic): Shift+F10 runs a file with sqlite3.
+/// SQL (exam topic): Shift+F10 runs a file with sqlite3, or psql (`[sql] engine = "postgres"`
+/// or `-- postgres` in the file). psql is only a must when PostgreSQL is the setting.
 #[cfg(feature = "lang-sql")]
 fn sql_items(cfg: &Config, dir: &Path) -> Vec<Item> {
     if !features::on(Feature::Run, cfg) {
         return Vec::new();
     }
-    vec![version("sqlite3", "sqlite3", "SQL-Dateien lassen sich nicht ausführen (Shift+F10) (apt: sqlite3)", dir)]
+    let mut v =
+        vec![version("sqlite3", "sqlite3", "SQL-Dateien lassen sich nicht ausführen (Shift+F10) (apt: sqlite3)", dir)];
+    let postgres = ["postgres", "postgresql", "psql"].contains(&cfg.sql.engine.to_ascii_lowercase().as_str());
+    if postgres {
+        v.push(version("psql", "psql", "PostgreSQL-Dateien lassen sich nicht ausführen (apt: postgresql-client)", dir));
+    } else if myde_core::paths::on_path("psql") {
+        v.push(version("psql", "psql", "", dir));
+    } else {
+        v.push(Item::ok("psql", "nicht installiert – nur für PostgreSQL nötig („-- postgres“ in der Datei)"));
+    }
+    v
 }
 
 /// The Debian packages named in the warnings and problems, in order, once each.

@@ -237,6 +237,10 @@ pub fn all() -> Vec<Setting> {
         small(s("Editor", "editor", "tab_width", "Tab-Breite", |c| Int(c.editor.tab_width as u64))),
         small(s("Editor", "editor", "indent_size", "Einrückung (Leerzeichen)", |c| Int(c.editor.indent_size as u64))),
         s("Editor", "editor", "use_tabs", "Tabs statt Leerzeichen", |c| Bool(c.editor.use_tabs)),
+        s("Editor", "editor", "clock", "Uhr in der Statusleiste", |c| Bool(c.editor.clock)),
+        s("Editor", "editor", "exam_end", "Klausurende (HH:MM, Restzeit neben der Uhr)", |c| {
+            Text(c.editor.exam_end.clone())
+        }),
         s("Editor", "editor", "surround_selection", "Auswahl mit Klammer/Anführungszeichen umschließen", |c| {
             Bool(c.editor.surround_selection)
         }),
@@ -260,6 +264,10 @@ pub fn all() -> Vec<Setting> {
         }
         v.push(s("Bauen", "build", "cflags", "Compiler-Optionen", |c| List(c.build.cflags.clone())));
         v.push(s("Bauen", "build", "ldflags", "Linker-Optionen", |c| List(c.build.ldflags.clone())));
+    }
+    if built(Feature::Run) && cfg!(feature = "lang-sql") {
+        v.push(s("SQL", "sql", "engine", "Datenbank (sqlite oder postgres)", |c| Text(c.sql.engine.clone())));
+        v.push(s("SQL", "sql", "database", "Datenbank-Datei / -Name", |c| Text(c.sql.database.clone())));
     }
     if built(Feature::Format) {
         v.push(s("Formatieren", "format", "command", "Befehl (clang-format)", |c| List(c.format.command.clone())));

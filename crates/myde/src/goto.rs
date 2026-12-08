@@ -226,6 +226,7 @@ pub fn action_name(id: &str) -> String {
         "Vcs.QuickListPopupAction" => Some("VCS Operations Popup"),
         "VimPluginToggle" => Some("Vim Emulator"),
         "ToggleInlayHints" => Some("Show Parameter Name Hints"),
+        "myDE.BuildOptions" => Some("Compiler-Optionen (dieses Projekt, z. B. -m32)"),
         "myDE.Glossary" => Some("Glossar (Befehle und Syntax: Bash, SQL, C, Make, gdb)"),
         _ => None,
     };

@@ -180,10 +180,14 @@ fn shell_check_argv(text: &str) -> Vec<String> {
 impl App {
     /// `gcc -fsyntax-only` for the unsaved text of C file `path`.
     fn gcc_check_argv(&self, path: &std::path::Path, dir: &std::path::Path) -> Vec<String> {
-        let mut argv = vec![self.config.build.cc.clone()];
-        argv.extend(self.config.build.cflags.iter().cloned());
         // Like clangd: the subproject's compile_flags.txt (include folders of GTK and the like).
         let project = myde_core::build::subproject(path, &self.root);
+        // Its compiler options too, but of what it adds only flags that cannot run programs:
+        // checking happens on opening a file of a foreign project.
+        let (mut opts, _) = crate::buildopts::load(&project);
+        opts.add = myde_core::build::safe_compile_flags(&opts.add.join("\n"), &project);
+        let mut argv = vec![self.config.build.cc.clone()];
+        argv.extend(opts.apply(&self.config.build).cflags);
         // At most 64 KB: a planted link to /dev/zero must not eat the memory.
         let mut flags = String::new();
         if std::fs::File::open(project.join("compile_flags.txt"))

@@ -9,6 +9,8 @@ pub mod assist;
 pub mod assist;
 pub mod bookmarks;
 pub mod bottom;
+#[cfg(any(feature = "run", feature = "debugger", feature = "lsp"))]
+pub mod buildopts;
 #[cfg(feature = "lsp")]
 pub mod calls;
 pub mod check;

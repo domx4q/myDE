@@ -347,7 +347,7 @@ impl App {
         };
         if target.kind == Kind::Auto {
             let root = self.build_root(&target.file);
-            let b = &self.config.build;
+            let b = self.build_config_for(&target.file);
             let cc = if lang.is_some_and(|l| l.id == "cpp") { &b.cxx } else { &b.cc };
             let (argv, out) = build::auto_command(cc, &debug_cflags(&b.cflags), &b.ldflags, &target.sources, &root);
             target.steps = vec![crate::run::Step { argv: crate::run::with_byte_columns(argv), cwd: root }];

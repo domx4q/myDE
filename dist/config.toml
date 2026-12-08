@@ -16,6 +16,9 @@
 # highlight_usages = true
 ## Parameternamen vor den Argumenten eines Aufrufs zeigen (über clangd):
 # inlay_hints = true
+## Uhr rechts in der Statusleiste; mit Klausurende ("11:30") zusätzlich die Restzeit:
+# clock = true
+# exam_end = ""
 
 [history]
 ## Local History: Versionen je Datei und Größe insgesamt.
@@ -49,6 +52,15 @@
 # cxx = "g++"
 # cflags = ["-Wall", "-Wextra", "-O3", "-g", "-fsanitize=address,undefined"]
 # ldflags = ["-lm"]
+## Nur für ein Projekt (z. B. -m32): Alt+Shift+F10 → "Compiler-Optionen …" (.myde/build.toml).
+
+[sql]
+## Shift+F10 auf einer .sql-Datei: "sqlite" oder "postgres" (psql). Eine Zeile "-- postgres: uni"
+## oder "-- sqlite: daten.db" oben in der Datei hat Vorrang.
+## database: SQLite-Datei neben der .sql-Datei (leer: <name>.db oder die einzige dort),
+## PostgreSQL-Datenbank (leer: die des Benutzers).
+# engine = "sqlite"
+# database = ""
 
 [notes]
 ## PDFs in den Notizen als Text (apt: poppler-utils) und Betrachter für F4 (apt: xdg-utils).

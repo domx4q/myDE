@@ -532,6 +532,42 @@ CREATE VIEW $NAME$ AS
 SELECT $COLS:*$
 FROM $TABLE$;$END$"""
 
+[[template]]
+abbr = "pg"
+lang = "sql"
+description = "Datei mit PostgreSQL ausführen (Kopfzeile)"
+text = """
+-- postgres: $DB$
+$END$"""
+
+[[template]]
+abbr = "ctpg"
+lang = "sql"
+description = "CREATE TABLE (PostgreSQL, SERIAL)"
+text = """
+CREATE TABLE $NAME$ (
+    id SERIAL PRIMARY KEY,
+    $COL$ $TYPE:TEXT$ NOT NULL$END$
+);"""
+
+[[template]]
+abbr = "insr"
+lang = "sql"
+description = "INSERT … RETURNING id (PostgreSQL)"
+text = """
+INSERT INTO $TABLE$ ($COLS$)
+VALUES ($VALUES$)
+RETURNING $ID:id$;$END$"""
+
+[[template]]
+abbr = "ups"
+lang = "sql"
+description = "INSERT … ON CONFLICT (Upsert; PostgreSQL und SQLite)"
+text = """
+INSERT INTO $TABLE$ ($KEY$, $COL$)
+VALUES ($K$, $V$)
+ON CONFLICT ($KEY$) DO UPDATE SET $COL$ = excluded.$COL$;$END$"""
+
 # ---- Python (lang = "python") ----
 
 [[template]]

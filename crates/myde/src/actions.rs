@@ -182,6 +182,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "GotoSymbol",
     "GotoAction",
     "myDE.Glossary",
+    "myDE.BuildOptions",
     "SearchEverywhere",
     "RecentFiles",
     "FileStructurePopup",
@@ -826,6 +827,11 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         }
         "myDE.Glossary" => {
             app.open_glossary();
+            true
+        }
+        #[cfg(feature = "run")]
+        "myDE.BuildOptions" => {
+            app.open_build_options();
             true
         }
         "SearchEverywhere" => {
