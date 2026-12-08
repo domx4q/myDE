@@ -174,6 +174,7 @@ impl Feature {
                 "Run",
                 "Rerun",
                 "ChooseRunConfiguration",
+                "myDE.BuildOptions",
                 "Stop",
                 "NextOccurence",
                 "PreviousOccurence",

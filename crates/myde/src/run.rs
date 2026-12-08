@@ -133,6 +133,28 @@ impl Default for RunState {
     }
 }
 
+/// What to do about a failed psql run (its output lines; English and German messages).
+pub(crate) fn psql_hint(lines: &[String]) -> Option<&'static str> {
+    let has = |a: &[&str], b: &[&str]| {
+        lines.iter().any(|l| a.iter().any(|x| l.contains(x)) && b.iter().any(|x| l.contains(x)))
+    };
+    let missing = ["does not exist", "existiert nicht"];
+    if has(&["role \"", "Rolle »"], &missing) {
+        Some("PostgreSQL kennt diesen Benutzer nicht: sudo -u postgres createuser -s $USER")
+    } else if has(&["database \"", "Datenbank »"], &missing) {
+        Some("Datenbank anlegen: createdb <name> – oder [sql] database / „-- postgres: <name>“ anpassen")
+    } else if has(
+        &["socket", "Socket", "server", "Server"],
+        &["No such file", "nicht gefunden", "Connection refused", "verweigert"],
+    ) {
+        Some("Kein PostgreSQL-Server erreichbar: sudo systemctl start postgresql (Server-Paket: postgresql)")
+    } else if has(&["password", "Passwort"], &["failed", "fehlgeschlagen", "no password", "kein Passwort"]) {
+        Some("Passwort: in ~/.pgpass eintragen oder PGPASSWORD=… als Umgebung einer Run-Konfiguration")
+    } else {
+        None
+    }
+}
+
 fn warnings_text(n: usize) -> String {
     if n == 1 { "1 Warnung".into() } else { format!("{n} Warnungen") }
 }
@@ -374,7 +396,13 @@ impl App {
         // in a C project) builds the project as before.
         let text = if lang != Lang::C && !cpp { self.read_text(&path).unwrap_or_default() } else { String::new() };
         let plan = (lang != Lang::C && !cpp)
-            .then(|| build::language_plan(lang.id, &path, &root, text.lines().next().unwrap_or("")))
+            .then(|| match lang.id {
+                "sql" => {
+                    let engine = build::sql_engine(&path, &text, &self.config.sql.engine, &self.config.sql.database);
+                    Some(build::sql_plan(&path, &root, &engine))
+                }
+                id => build::language_plan(id, &path, &root, text.lines().next().unwrap_or("")),
+            })
             .flatten();
         if let Some(plan) = plan {
             let (program, command, cwd) = match plan.launch {
@@ -441,7 +469,7 @@ impl App {
                 let read = |p: &Path| self.read_text(p);
                 let exts = if cpp { build::CPP_SOURCES } else { build::C_SOURCES };
                 let src = build::auto_sources_ext(&path, &root, &read, exts);
-                let b = &self.config.build;
+                let b = self.build_config_for(&path);
                 let cc = if cpp { &b.cxx } else { &b.cc };
                 let (argv, out) = build::auto_command(cc, &b.cflags, &b.ldflags, &src.files, &root);
                 Some(Target {
@@ -532,6 +560,17 @@ impl App {
         }
         let lines = self.run.console.lines();
         let (errors, warnings) = locations::count(&lines);
+        // -m32 without the 32-bit libraries: gcc's message does not say what is missing.
+        let m32 = lines.iter().any(|l| {
+            l.contains("bits/libc-header-start.h")
+                || l.contains("gnu/stubs-32.h")
+                || (l.contains("cannot find") && (l.contains("-lasan") || l.contains("-lubsan") || l.contains("-lgcc")))
+                || l.contains("skipping incompatible")
+        });
+        if m32 {
+            let h = "-m32 braucht die 32-Bit-Bibliotheken: sudo apt install gcc-multilib";
+            self.run.console.print(&format!("\x1b[33m{h}\x1b[0m\n"));
+        }
         for h in self.undefined_hints(&lines) {
             // Names a file of the project: no escape sequences from its name.
             self.run.console.print(&format!("\x1b[33m{}\x1b[0m\n", printable(&h)));
@@ -755,6 +794,20 @@ impl App {
         }
         self.run.console.line_start();
         self.run.console.print(&format!("{}{text}\x1b[0m\n", if error { "\x1b[31m" } else { "\x1b[90m" }));
+        let psql = self
+            .run
+            .target
+            .as_ref()
+            .and_then(|t| t.command.as_ref())
+            .is_some_and(|c| c.first().is_some_and(|p| p == "psql"));
+        if error && psql {
+            let lines = self.run.console.lines();
+            // Long messages wrap at the window width: rows joined as well as one by one.
+            let own = &lines[self.run.program_from.min(lines.len())..];
+            if let Some(h) = psql_hint(&[own.concat(), own.join(" ")]) {
+                self.run.console.print(&format!("\x1b[33m{h}\x1b[0m\n"));
+            }
+        }
         if error {
             self.set_error(text);
         } else {
@@ -1046,6 +1099,17 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn psql_failures_get_a_hint_in_english_and_german() {
+        let h = |l: &str| psql_hint(&[l.to_string()]);
+        assert!(h("psql: error: connection to server on socket \"/var/run/postgresql/.s.PGSQL.5432\" failed: FATAL:  role \"anna\" does not exist").unwrap().contains("createuser"));
+        assert!(h("psql: Fehler: Verbindung zum Server auf Socket »/var/run/postgresql/.s.PGSQL.5432« fehlgeschlagen: FATAL:  Rolle »anna« existiert nicht").unwrap().contains("createuser"));
+        assert!(h("FATAL:  database \"uni\" does not exist").unwrap().contains("createdb"));
+        assert!(h("psql: error: connection to server on socket \"/var/run/postgresql/.s.PGSQL.5432\" failed: No such file or directory").unwrap().contains("systemctl"));
+        assert!(h("FATAL:  password authentication failed for user \"x\"").unwrap().contains("pgpass"));
+        assert_eq!(h("ERROR:  relation \"kunde\" does not exist"), None, "a mistake in the SQL itself");
+    }
 
     #[test]
     fn printed_names_cannot_carry_escape_sequences() {

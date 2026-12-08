@@ -87,7 +87,7 @@ pub fn safe_compile_flags(text: &str, dir: &Path) -> Vec<String> {
         {
             out.push(format!("{opt}{}", dir.join(p).display()));
         } else if ["-D", "-U", "-std="].iter().any(|o| l.starts_with(o) && l.len() > o.len())
-            || l == "-pthread"
+            || ["-pthread", "-m32", "-m64", "-ansi", "-pedantic", "-pedantic-errors"].contains(&l)
             || (l.starts_with("-W") && !l.contains(',') && l.len() > 2)
         {
             out.push(l.to_string());
@@ -262,6 +262,65 @@ pub fn sql_database(file: &Path) -> PathBuf {
     }
 }
 
+/// Database system an SQL file runs on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SqlEngine {
+    /// sqlite3 with this database file (or `:memory:`).
+    Sqlite(PathBuf),
+    /// psql with this database (empty: psql's default, the user's name).
+    Postgres(String),
+}
+
+/// The engine for `file`: a comment in its first five lines picks it (`-- postgres`,
+/// `-- postgres: uni`, `-- psql: uni`, `-- sqlite`, `-- sqlite: daten.db`), else `engine` of the
+/// settings (`postgres`/`postgresql`/`psql`, anything else SQLite) with its `database`.
+pub fn sql_engine(file: &Path, text: &str, engine: &str, database: &str) -> SqlEngine {
+    let directive = text.lines().take(5).find_map(|l| {
+        let c = l.trim().strip_prefix("--")?.trim();
+        let (name, arg) = c.split_once(':').map_or((c, ""), |(n, a)| (n.trim(), a.trim()));
+        let name = name.to_ascii_lowercase();
+        ["postgres", "postgresql", "psql", "sqlite", "sqlite3"]
+            .contains(&name.as_str())
+            .then(|| (name, arg.to_string()))
+    });
+    let (name, db) = directive.unwrap_or_else(|| (engine.to_ascii_lowercase(), database.to_string()));
+    if ["postgres", "postgresql", "psql"].contains(&name.as_str()) {
+        return SqlEngine::Postgres(db);
+    }
+    let dir = file.parent().unwrap_or(Path::new("."));
+    match db.as_str() {
+        "" => SqlEngine::Sqlite(sql_database(file)),
+        ":memory:" => SqlEngine::Sqlite(PathBuf::from(":memory:")),
+        d => SqlEngine::Sqlite(dir.join(d)),
+    }
+}
+
+/// `file` run by `engine`: sqlite3 stops at the first error, psql too (`ON_ERROR_STOP`), without
+/// `~/.psqlrc` and pager (the Run window is a terminal).
+pub fn sql_plan(file: &Path, root: &Path, engine: &SqlEngine) -> Plan {
+    let f = file.display().to_string();
+    let argv = match engine {
+        SqlEngine::Sqlite(db) => vec![
+            "sqlite3".into(),
+            "-bail".into(),
+            "-header".into(),
+            "-column".into(),
+            db.display().to_string(),
+            format!(".read '{f}'"),
+        ],
+        SqlEngine::Postgres(db) => {
+            let mut v: Vec<String> =
+                ["psql", "-X", "-v", "ON_ERROR_STOP=1", "-P", "pager=off"].map(String::from).to_vec();
+            if !db.is_empty() {
+                v.extend(["-d".into(), db.clone()]);
+            }
+            v.extend(["-f".into(), f]);
+            v
+        }
+    };
+    Plan { steps: Vec::new(), launch: Launch::Command(argv), cwd: file.parent().unwrap_or(root).to_path_buf() }
+}
+
 /// How to run `file` of language `lang` (its id); `None` for C, C++ and languages without a run.
 pub fn language_plan(lang: &str, file: &Path, root: &Path, first_line: &str) -> Option<Plan> {
     let dir = file.parent().unwrap_or(root).to_path_buf();
@@ -278,19 +337,8 @@ pub fn language_plan(lang: &str, file: &Path, root: &Path, first_line: &str) -> 
         "javascript" | "typescript" => Some(script("node")),
         "java" => Some(script("java")),
         "shellscript" => Some(script(shell_of(first_line).unwrap_or("bash"))),
-        // sqlite3 runs the file against a database beside it; other systems via a Run configuration.
-        "sql" => Some(Plan {
-            steps: Vec::new(),
-            launch: Launch::Command(vec![
-                "sqlite3".into(),
-                "-bail".into(),
-                "-header".into(),
-                "-column".into(),
-                sql_database(file).display().to_string(),
-                format!(".read '{f}'"),
-            ]),
-            cwd: dir,
-        }),
+        // sqlite3 against a database beside it; PostgreSQL: `sql_engine` and `sql_plan`.
+        "sql" => Some(sql_plan(file, root, &SqlEngine::Sqlite(sql_database(file)))),
         "go" => Some(match project_dir(file, root, "go.mod") {
             Some(_) => Plan { steps: Vec::new(), launch: Launch::Command(strings(&["go", "run", "."])), cwd: dir },
             None => Plan { steps: Vec::new(), launch: Launch::Command(vec!["go".into(), "run".into(), f]), cwd: dir },
@@ -429,6 +477,7 @@ pub fn missing_tool(cmd: &str) -> String {
         "go" => "golang-go",
         "node" => "nodejs",
         "java" | "javac" => "default-jdk",
+        "psql" => "postgresql-client",
         other => other,
     };
     format!("{cmd} nicht gefunden (sudo apt install {pkg})")
@@ -437,6 +486,30 @@ pub fn missing_tool(cmd: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sql_engine_from_a_comment_or_the_settings() {
+        let f = Path::new("/p/a.sql");
+        assert_eq!(sql_engine(f, "select 1;", "sqlite", ""), SqlEngine::Sqlite(sql_database(f)));
+        assert_eq!(sql_engine(f, "select 1;", "postgres", "uni"), SqlEngine::Postgres("uni".into()));
+        assert_eq!(
+            sql_engine(f, "-- Aufgabe 3\n-- PostgreSQL: kurs\nselect 1;", "sqlite", ""),
+            SqlEngine::Postgres("kurs".into())
+        );
+        assert_eq!(sql_engine(f, "-- psql\n", "sqlite", "x"), SqlEngine::Postgres(String::new()));
+        assert_eq!(sql_engine(f, "-- sqlite: daten.db\n", "postgres", "uni"), SqlEngine::Sqlite("/p/daten.db".into()));
+        assert_eq!(sql_engine(f, "-- sqlite: :memory:", "postgres", ""), SqlEngine::Sqlite(":memory:".into()));
+        assert_eq!(
+            sql_engine(f, "-- sqlite ist schön\n", "postgres", "u"),
+            SqlEngine::Postgres("u".into()),
+            "only a bare name"
+        );
+        let Launch::Command(c) = sql_plan(f, Path::new("/p"), &SqlEngine::Postgres("uni".into())).launch else {
+            panic!()
+        };
+        assert_eq!(c, ["psql", "-X", "-v", "ON_ERROR_STOP=1", "-P", "pager=off", "-d", "uni", "-f", "/p/a.sql"]);
+        assert_eq!(missing_tool("psql"), "psql nicht gefunden (sudo apt install postgresql-client)");
+    }
 
     #[test]
     fn counterparts_of_headers_and_sources() {

@@ -79,6 +79,8 @@ pub struct StatusInfo<'a> {
     pub branch: Option<&'a str>,
     /// Vim mode with a started command (Spec 11.6).
     pub mode: Option<&'a str>,
+    /// Clock (and time left), rightmost; `true`: in the warning color.
+    pub clock: Option<(&'a str, bool)>,
 }
 
 pub fn render_status(buf: &mut Buffer, area: Rect, info: &StatusInfo, theme: &Theme) {
@@ -100,6 +102,18 @@ pub fn render_status(buf: &mut Buffer, area: Rect, info: &StatusInfo, theme: &Th
         ),
         None => lsp,
     };
+    // A message that would be cut beside the clock wins over it (the clock is back with the next
+    // key); only a warning clock (little time left) always stays.
+    let room_without = area.width.saturating_sub(right.chars().count() as u16 + 3) as usize;
+    let fits = |extra: usize| info.message.is_none_or(|m| UnicodeWidthStr::width(m) + extra <= room_without);
+    let shown_clock = info.clock.filter(|(c, warn)| *warn || fits(c.chars().count() + 2));
+    let clock = shown_clock.map(|(c, _)| format!(" {c} ")).unwrap_or_default();
+    let cw = clock.chars().count() as u16;
+    if let Some((_, warn)) = shown_clock.filter(|_| area.width > cw) {
+        let style = if warn { base.fg(theme.error).add_modifier(Modifier::BOLD) } else { base };
+        buf.set_stringn(area.right() - cw, area.y, &clock, cw as usize, style);
+    }
+    let area = Rect { width: area.width.saturating_sub(cw), ..area };
     let rw = right.chars().count() as u16;
     if let Some(m) = info.message {
         let style = if info.error { base.fg(theme.error) } else { base };
@@ -183,11 +197,64 @@ mod tests {
             lsp: None,
             branch: None,
             mode: None,
+            clock: None,
         };
         render_status(&mut buf, area, &info, &Theme::darcula());
         let line = &buffer_lines(&buf)[0];
         assert!(line.contains("Gespeichert"));
         assert!(line.contains("3:7  LF  UTF-8"));
+    }
+
+    /// The clock sits rightmost, the rest moves left of it; a warning clock is red.
+    #[test]
+    fn clock_is_rightmost_and_warns_in_red() {
+        let area = Rect::new(0, 0, 70, 1);
+        let mut buf = Buffer::empty(area);
+        let info = StatusInfo {
+            message: Some("Gespeichert"),
+            error: false,
+            position: Some((5, 21)),
+            line_ending: "LF",
+            encoding: "UTF-8",
+            read_only: false,
+            lsp: None,
+            branch: None,
+            mode: None,
+            clock: Some(("11:18 · noch 12 min", true)),
+        };
+        let theme = Theme::darcula();
+        render_status(&mut buf, area, &info, &theme);
+        let line = &buffer_lines(&buf)[0];
+        assert!(line.ends_with(" 11:18 · noch 12 min "), "{line:?}");
+        assert!(line.contains("5:21  LF  UTF-8  11:18"), "{line:?}");
+        let x = line.chars().position(|c| c == '·').unwrap() as u16;
+        assert_eq!(buf[(x, 0)].fg, theme.error);
+    }
+
+    /// A message that does not fit beside the clock hides it, unless the clock warns.
+    #[test]
+    fn long_message_hides_the_clock_unless_it_warns() {
+        let area = Rect::new(0, 0, 50, 1);
+        let msg = "Umbenennen: Enter übernehmen · Esc abbrechen";
+        for (warn, shown) in [(false, false), (true, true)] {
+            let mut buf = Buffer::empty(area);
+            let info = StatusInfo {
+                message: Some(msg),
+                error: false,
+                position: None,
+                line_ending: "",
+                encoding: "",
+                read_only: false,
+                lsp: None,
+                branch: None,
+                mode: None,
+                clock: Some(("11:18", warn)),
+            };
+            render_status(&mut buf, area, &info, &Theme::darcula());
+            let line = &buffer_lines(&buf)[0];
+            assert_eq!(line.contains("11:18"), shown, "{line:?}");
+            assert_eq!(line.contains("Esc abbrechen"), !shown, "{line:?}");
+        }
     }
 
     /// A long message is cut with "…" and keeps a gap: it never runs into the right part.
@@ -205,6 +272,7 @@ mod tests {
             lsp: Some("ohne clangd: Fehler von gcc"),
             branch: None,
             mode: None,
+            clock: None,
         };
         render_status(&mut buf, area, &info, &Theme::darcula());
         let line = &buffer_lines(&buf)[0];
@@ -227,6 +295,7 @@ mod tests {
             lsp: Some("clangd"),
             branch: Some("main"),
             mode: Some("NORMAL"),
+            clock: None,
         };
         render_status(&mut buf, area, &info, &Theme::darcula());
         assert!(buffer_lines(&buf)[0].contains("NORMAL  Git: main  clangd  1:1  LF"));

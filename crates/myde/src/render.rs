@@ -487,6 +487,13 @@ impl App {
             };
             let lsp_label = self.active_doc().and_then(|d| self.lsp.label_for(d));
             let vim_mode = self.vim_status();
+            let clock = self
+                .config
+                .editor
+                .clock
+                .then(myde_core::clock::local_hm)
+                .flatten()
+                .map(|hm| myde_core::clock::status(hm, myde_core::clock::parse_hm(&self.config.editor.exam_end)));
             let info = StatusInfo {
                 message,
                 error,
@@ -497,6 +504,7 @@ impl App {
                 lsp: lsp_label.as_deref(),
                 branch: self.git_branch(),
                 mode: vim_mode.as_deref(),
+                clock: clock.as_ref().map(|(t, w)| (t.as_str(), *w)),
             };
             chrome::render_status(buf, status, &info, &self.theme);
             if let Some((line, at)) = self.vim_cmdline() {
@@ -667,6 +675,26 @@ impl App {
                     let title = format!("Signatur von {}", st.name);
                     let help = " ↑↓ · Alt+↑↓ verschieben · Alt+Einfg neu (Typ Name = Wert) · Alt+Entf weg · Enter";
                     cursor = overlays::render_form(buf, area, &title, &rows, st.selected, help, &self.theme);
+                }
+                #[cfg(feature = "run")]
+                Overlay::RunConfig(f) if f.build => {
+                    let rows: Vec<(String, &myde_tui::field::TextField)> = crate::runconfig::BUILD_LABELS
+                        .iter()
+                        .zip(&f.fields)
+                        .map(|(l, field)| (format!("{l:<14}"), field))
+                        .collect();
+                    let info = self.build_options_info(f);
+                    let help = " ↑↓ Feld · Optionen wie in der Shell · Enter speichern · Esc";
+                    cursor = overlays::render_form_info(
+                        buf,
+                        area,
+                        "Compiler-Optionen",
+                        &rows,
+                        f.selected,
+                        &info,
+                        help,
+                        &self.theme,
+                    );
                 }
                 #[cfg(feature = "run")]
                 Overlay::RunConfig(f) => {

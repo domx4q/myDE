@@ -129,6 +129,28 @@ fn sql_runs_with_sqlite3() {
     assert!(out.contains('3'), "{out}");
 }
 
+/// `-- postgres: <db>` in the first lines runs the file with psql (stops at the first error, no
+/// pager); a server that is not there gets a hint. With a PostgreSQL server for the user
+/// (`MYDE_TEST_PG=<db>`) the query really runs.
+#[cfg(all(feature = "run", feature = "lang-sql"))]
+#[test]
+fn sql_runs_with_psql_when_the_file_says_postgres() {
+    let d = tmp("sql-pg");
+    let db = std::env::var("MYDE_TEST_PG").unwrap_or_else(|_| "myde_test_gibt_es_nicht".into());
+    let script = format!("-- postgres: {db}\nselect 40 + 2 as antwort;\n");
+    let mut a = app(&d, "pg.sql", &script);
+    let out = run_output(&mut a, "$ psql");
+    let cmd = out.lines().find(|l| l.starts_with("$ psql")).unwrap_or_else(|| panic!("{out}"));
+    assert!(cmd.contains("ON_ERROR_STOP=1") && cmd.contains("pager=off") && cmd.contains(&format!("-d {db}")), "{cmd}");
+    if !has("psql") {
+        assert!(out.contains("postgresql-client"), "{out}");
+    } else if std::env::var("MYDE_TEST_PG").is_ok() {
+        assert!(out.contains("42") && out.contains("Code 0"), "{out}");
+    } else {
+        assert!(out.contains("PostgreSQL") || out.contains("createdb") || out.contains("createuser"), "hint: {out}");
+    }
+}
+
 #[cfg(all(feature = "run", feature = "lang-rust"))]
 #[test]
 fn single_rust_file_is_compiled_with_rustc() {

@@ -2,6 +2,7 @@
 pub mod brackets;
 pub mod build;
 pub mod carets;
+pub mod clock;
 pub mod constant;
 pub mod crc32;
 pub mod decl;

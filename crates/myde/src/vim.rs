@@ -42,6 +42,8 @@ type HlCache = (PathBuf, u64, String, Rc<Vec<(usize, usize)>>);
 
 /// Documents whose matches are kept: the code pane and the notes pane each draw one per frame.
 const HL_DOCS: usize = 4;
+/// Longest search pattern that is still highlighted everywhere (see `vim_highlights`).
+const MAX_HL_PATTERN: usize = 1000;
 
 #[derive(Clone)]
 struct LastChange {
@@ -1943,6 +1945,11 @@ impl App {
             return Rc::default();
         }
         let (Some(dv), Some((pat, _))) = (self.docs.get(i), &self.vim.search) else { return Rc::default() };
+        // `*` on a word of 200 000 characters: the regex engine takes seconds for such a
+        // pattern, on every edit (found by the UI fuzz). No highlighting then; `n` still works.
+        if pat.len() > MAX_HL_PATTERN {
+            return Rc::default();
+        }
         let (path, version) = (&dv.doc.path, dv.doc.version());
         if let Some(c) = self.vim.hl_cache.iter().find(|c| (&c.0, c.1, &c.2) == (path, version, pat)) {
             return c.3.clone();

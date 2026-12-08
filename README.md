@@ -78,6 +78,7 @@ und einzelne Shift-Tasten gar nicht. myDE merkt das beim Start und nimmt dann zu
 | Ctrl+Alt+S | Einstellungen (wirken sofort, landen in `config.toml`) |
 | Ctrl+D im Projektbaum | Datei mit einer anderen vergleichen (im Editor: Ctrl+Shift+A „Compare Two Files“, „Compare Clipboard With Selection“); ab 120 Spalten nebeneinander |
 | Ctrl+Shift+A „TODO“ | alle `TODO`/`FIXME`-Kommentare des Projekts, Tippen filtert, Enter springt |
+| Ctrl+Alt+S › Editor › Klausurende | Restzeit neben der Uhr unten rechts (`11:30` → „noch 1:25“, rot ab 15 min) |
 | Shift+F1 | Glossar: Befehle und Syntax von Bash, SQL, C, Make, gdb suchen (siehe „Glossar“) |
 | Ctrl+Alt+Shift+Einfg | neue Scratch-Datei zum Ausprobieren (`Shift+F10` startet sie); Liste: Ctrl+Shift+A „Show Scratch Files“ |
 | Alt+Shift+Z | Ctrl+Shift+Z | Wiederherstellen (Redo) |
@@ -415,9 +416,14 @@ Anführungszeichen), sonst die Syntaxfehler von `bash -n`. Live Templates: `sh` 
 Kommentar, `Ctrl+F12` listet Tabellen, Views, Funktionen. `Shift+F10` führt die Datei mit sqlite3 aus:
 gegen `<name>.db` neben der Datei, sonst gegen die einzige Datenbank (`.db`, `.sqlite`) im Ordner,
 sonst in einer frischen Datenbank im Speicher – eine Übung mit `CREATE TABLE`, `INSERT` und `SELECT`
-in einer Datei läuft also einfach so. Andere Systeme (PostgreSQL `psql -f`, MariaDB) über eine
-Run-Konfiguration. Live Templates: `sel`, `selj` (JOIN), `selg` (GROUP BY), `ins`, `upd`, `del`, `ct`
-(CREATE TABLE), `fk`, `view`.
+in einer Datei läuft also einfach so. **PostgreSQL:** eine Zeile `-- postgres: <datenbank>` oben in
+der Datei (Template `pg`) oder `[sql] engine = "postgres"` (Ctrl+Alt+S › SQL) – dann läuft
+`psql -X -v ON_ERROR_STOP=1 -d <datenbank> -f datei.sql` (stoppt beim ersten Fehler, ohne Pager).
+Kein Server, unbekannter Benutzer oder fehlende Datenbank: das Run-Fenster nennt den Befehl, der
+hilft (`createuser`, `createdb`, `systemctl start postgresql`). `-- sqlite: daten.db` wählt eine
+SQLite-Datei. Live Templates: `sel`, `selj` (JOIN), `selg` (GROUP BY), `ins`, `upd`, `del`, `ct`
+(CREATE TABLE), `fk`, `view`; PostgreSQL: `pg`, `ctpg` (SERIAL), `insr` (RETURNING), `ups`
+(ON CONFLICT).
 
 **Makefile und Go:** Einrückung immer mit Tabs, egal was `use_tabs` sagt – make führt nur
 Befehlszeilen aus, die mit einem Tab beginnen. Enter nach `ziel: abhängigkeiten` setzt den Tab
@@ -458,6 +464,14 @@ Umgebung (`NAME=wert`) und Arbeitsordner je Hauptdatei, gespeichert in `.myde/ru
 (Unter-)Projekt der aktiven Datei.
 In der Liste startet `Enter` und merkt die Wahl für `Shift+F10`, `F4` bearbeitet, `Entf` löscht.
 Argumente schreibt man wie in der Shell (`10 "zwei Wörter"`). `Shift+F9` (Debugger) nutzt sie auch.
+
+**Compiler-Optionen eines Projekts** (`Alt+Shift+F10` → „Compiler-Optionen …“, oder Ctrl+Shift+A
+„Compiler-Optionen“): zusätzliche Optionen (`-m32`, `-std=c99`, `-O0`, `-DN=10`), weggelassene
+(`-O3`; `-fsanitize` nimmt jedes `-fsanitize=…`) und zusätzliche Linker-Optionen für den
+automatischen Bau, den Debugger und die Fehleranzeige. Das Formular zeigt den fertigen gcc-Befehl,
+gespeichert wird in `.myde/build.toml` des (Unter-)Projekts; alle Felder leer löscht die Datei. Die
+globalen Optionen bleiben unter Ctrl+Alt+S › Bauen. `-m32` braucht `sudo apt install gcc-multilib`
+(fehlt es, sagt das Run-Fenster das). Mit Makefile/CMake gelten deren eigene Flags.
 
 `Shift+F10` startet je nach Datei:
 

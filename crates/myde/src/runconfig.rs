@@ -245,16 +245,23 @@ pub enum Entry {
     Plain,
     /// New configuration for this file (relative; empty: none open).
     New(String),
+    /// Compiler options of the subproject (`.myde/build.toml`).
+    BuildOptions,
 }
 
 pub const LABELS: [&str; 6] = ["Name", "Datei", "Argumente", "Eingabedatei", "Umgebung", "Arbeitsordner"];
 
-/// The form of one configuration.
+/// Fields of the compiler-options form.
+pub const BUILD_LABELS: [&str; 3] = ["Zusätzlich", "Weglassen", "Linker dazu"];
+
+/// The form of one configuration, or of the compiler options (`build`).
 pub struct Form {
     pub fields: Vec<TextField>,
     pub selected: usize,
     /// Name of the configuration being edited; `None`: a new one.
     pub editing: Option<String>,
+    /// The compiler options of the subproject instead of a run configuration.
+    pub build: bool,
 }
 
 impl Form {
@@ -267,7 +274,18 @@ impl Form {
             TextField::new(&shellwords::join(&c.env)),
             TextField::new(&c.cwd),
         ];
-        Form { fields, selected: 0, editing }
+        Form { fields, selected: 0, editing, build: false }
+    }
+
+    fn build(o: &crate::buildopts::BuildOptions) -> Form {
+        let fields = [&o.add, &o.remove, &o.ldadd].map(|l| TextField::new(&shellwords::join(l))).to_vec();
+        Form { fields, selected: 0, editing: None, build: true }
+    }
+
+    /// The compiler options the fields describe.
+    pub fn build_options(&self) -> Result<crate::buildopts::BuildOptions, String> {
+        let f = |i: usize| shellwords::split(&self.fields[i].text).map_err(|e| format!("{}: {e}", BUILD_LABELS[i]));
+        Ok(crate::buildopts::BuildOptions { add: f(0)?, remove: f(1)?, ldadd: f(2)? })
     }
 
     /// The configuration the fields describe.
@@ -334,6 +352,17 @@ impl App {
             format!("Neue Konfiguration für {file} …")
         });
         entries.push(Entry::New(file));
+        // Last: the rows above keep their places.
+        let (opts, _) = crate::buildopts::load(&root);
+        let mut row = "Compiler-Optionen …".to_string();
+        if !opts.add.is_empty() || !opts.ldadd.is_empty() {
+            row = format!("{row} ({})", shellwords::join(&[opts.add.clone(), opts.ldadd.clone()].concat()));
+        }
+        if !opts.remove.is_empty() {
+            row = format!("{row} (ohne {})", shellwords::join(&opts.remove));
+        }
+        rows.push(row);
+        entries.push(Entry::BuildOptions);
         self.overlay = Overlay::Pick(PickState {
             title: "Run-Konfiguration".into(),
             rows,
@@ -366,6 +395,7 @@ impl App {
                     Some(app.with_config(t, None))
                 });
             }
+            Entry::BuildOptions => self.open_build_options(),
             Entry::New(file) => {
                 let name = std::path::Path::new(&file).file_stem().map(|s| s.to_string_lossy().into_owned());
                 let c = RunConfig { name: name.unwrap_or_default(), file, ..Default::default() };
@@ -417,6 +447,7 @@ impl App {
         let last = f.fields.len() - 1;
         match k.code {
             KeyCode::Esc => self.overlay = Overlay::None,
+            KeyCode::Enter if f.build => self.save_build_options(),
             KeyCode::Enter => self.save_run_config(),
             KeyCode::Up | KeyCode::BackTab => f.selected = f.selected.checked_sub(1).unwrap_or(last),
             KeyCode::Down | KeyCode::Tab => f.selected = if f.selected >= last { 0 } else { f.selected + 1 },
@@ -427,6 +458,61 @@ impl App {
             }
         }
         true
+    }
+
+    /// Compiler options of the active file's subproject (Alt+Shift+F10 → „Compiler-Optionen …“).
+    pub fn open_build_options(&mut self) {
+        let (o, err) = crate::buildopts::load(&self.configs_root());
+        if let Some(e) = err {
+            return self.set_error(format!("{e} – erst reparieren"));
+        }
+        self.overlay = Overlay::RunConfig(Box::new(Form::build(&o)));
+    }
+
+    /// Grey lines below the compiler-options form: the resulting command, where it applies.
+    pub(crate) fn build_options_info(&self, f: &Form) -> Vec<String> {
+        let root = self.configs_root();
+        let mut out = Vec::new();
+        match f.build_options() {
+            Ok(o) => {
+                let b = o.apply(&self.config.build);
+                let stem = self
+                    .active_path()
+                    .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()))
+                    .unwrap_or_else(|| "main".into());
+                out.push(format!(
+                    "Ergebnis: {} {} {stem}.c … -o build/{stem} {}",
+                    b.cc,
+                    shellwords::join(&b.cflags),
+                    shellwords::join(&b.ldflags)
+                ));
+            }
+            Err(e) => out.push(e),
+        }
+        let at = root.strip_prefix(&self.root).ok().filter(|r| !r.as_os_str().is_empty());
+        out.push(format!(
+            "Gilt für {} (.myde/build.toml); global: Ctrl+Alt+S › Bauen",
+            at.map_or_else(|| "das Projekt".to_string(), |r| format!("{}/", r.display()))
+        ));
+        if myde_core::build::detect(&root) != myde_core::build::Kind::Auto {
+            out.push("Achtung: hier baut make/CMake – Flags dort setzen (z. B. CFLAGS im Makefile)".into());
+        }
+        out.push("Beispiele: -m32 (braucht gcc-multilib) · -std=c99 · -O0 · Weglassen: -fsanitize -O3".into());
+        out
+    }
+
+    fn save_build_options(&mut self) {
+        let Overlay::RunConfig(f) = &self.overlay else { return };
+        let o = match f.build_options() {
+            Ok(o) => o,
+            Err(e) => return self.set_status(e),
+        };
+        if let Err(e) = crate::buildopts::save(&self.configs_root(), &o) {
+            return self.set_error(format!(".myde/build.toml: {e}"));
+        }
+        self.overlay = Overlay::None;
+        let b = o.apply(&self.config.build);
+        self.set_status(format!("Compiler-Optionen gespeichert: {}", shellwords::join(&b.cflags)));
     }
 
     /// Enter in the form: checks, then saves; the configuration becomes its file's choice.
