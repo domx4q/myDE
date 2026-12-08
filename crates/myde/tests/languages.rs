@@ -183,13 +183,19 @@ fn own_templates_per_language() {
     }
     key(&mut a, KeyCode::Tab, M::NONE);
     assert_eq!(a.docs[a.active].doc.rope().to_string(), "pub fn NAME() {\n    \n}");
-    // C templates stay in C files.
+    // C templates stay in C files: `mal` (malloc) is C only, Rust's `fori` is its own.
     let mut b = app(&d, "main.rs", "");
-    for c in "fori".chars() {
+    for c in "mal".chars() {
         key(&mut b, KeyCode::Char(c), M::NONE);
     }
     key(&mut b, KeyCode::Tab, M::NONE);
-    assert_eq!(b.docs[b.active].doc.rope().to_string(), "fori    ");
+    assert_eq!(b.docs[b.active].doc.rope().to_string(), "mal ", "Tab indents to the next stop");
+    let mut c = app(&d, "zwei.rs", "");
+    for ch in "fori".chars() {
+        key(&mut c, KeyCode::Char(ch), M::NONE);
+    }
+    key(&mut c, KeyCode::Tab, M::NONE);
+    assert_eq!(c.docs[c.active].doc.rope().to_string(), "for i in 0..n {\n    \n}");
 }
 
 /// make runs only recipe lines that start with a tab: Tab, Enter after a rule head, indenting and
@@ -250,6 +256,56 @@ fn shell_syntax_errors_without_a_server() {
     }
     assert!(a.docs[a.active].diags.iter().any(|g| g.severity == 1), "{:?}", a.docs[a.active].diags);
     assert!(!d.join("ran.txt").exists(), "the check must not run the script");
+}
+
+/// Every built-in template expands by its abbreviation + Tab in a file of its language, leaves no
+/// field marker behind, and indents with the file's unit (tabs in a Makefile).
+#[cfg(feature = "templates")]
+#[test]
+fn every_builtin_template_expands_in_its_language() {
+    let d = tmp("all-templates");
+    let (tpls, err) = myde::templates::Templates::load(&d.join("config"));
+    assert_eq!(err, None);
+    let file = |lang: &str| match lang {
+        "c" => Some("x.c"),
+        "cpp" => Some("x.cpp"),
+        "python" => Some("x.py"),
+        "java" => Some("Main.java"),
+        "go" => Some("x.go"),
+        "rust" => Some("x.rs"),
+        "javascript" => Some("x.js"),
+        "shellscript" => Some("x.sh"),
+        "sql" => Some("x.sql"),
+        "makefile" => Some("Makefile"),
+        "markdown" => Some("x.md"),
+        _ => None,
+    };
+    let mut tried = 0;
+    for t in tpls.all() {
+        let name = file(&t.lang).unwrap_or_else(|| panic!("no test file for {}", t.lang));
+        // A folder each: no session or journal of an earlier file comes back.
+        let d = tmp(&format!("tpl-{}-{}", t.lang, t.abbr));
+        let mut a = app(&d, name, "");
+        if a.docs[a.active].doc.lang.id != t.lang {
+            continue; // language not built into this program
+        }
+        for c in t.abbr.chars() {
+            key(&mut a, KeyCode::Char(c), M::NONE);
+        }
+        key(&mut a, KeyCode::Tab, M::NONE);
+        let text = a.docs[a.active].doc.rope().to_string();
+        assert_ne!(text, t.abbr, "{}/{} did not expand", t.lang, t.abbr);
+        let fields = t.text.replace("$END$", "").replace("$$", "").contains('$');
+        assert!(a.in_template() || !fields, "{}/{}: no field session:\n{text}", t.lang, t.abbr);
+        if t.lang == "makefile" {
+            assert!(!text.lines().any(|l| l.starts_with(' ')), "{}: spaces in a Makefile:\n{text}", t.abbr);
+        }
+        if !["shellscript", "makefile"].contains(&t.lang.as_str()) {
+            assert!(!text.contains('$'), "{}/{} left a marker:\n{text}", t.lang, t.abbr);
+        }
+        tried += 1;
+    }
+    assert!(tried >= 36, "C at least: {tried}");
 }
 
 // ---- review fixes ----

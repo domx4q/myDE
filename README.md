@@ -9,8 +9,7 @@ Ein Programm (~4 MB), keine eigenen Abhängigkeiten; Completion, Fehleranzeige u
 Der Rechner in der Klausur ist offline – was fehlt, lässt sich dort nicht nachinstallieren.
 Diese Pakete vorher installieren lassen:
 
-    sudo apt install gcc gdb make cmake clangd clang-format man-db manpages-dev kitty poppler-utils xdg-utils xclip \
-        shellcheck shfmt sqlite3 sqlformat
+    sudo apt install gcc gdb make cmake clangd clang-format man-db manpages-dev kitty poppler-utils xdg-utils xclip shellcheck shfmt sqlite3 sqlformat
 
 `myde --check` prüft alles, was die eingebauten Funktionen brauchen (auch Formatierer und
 Sprachserver anderer Sprachen), und nennt am Ende alle fehlenden Pakete in **einer**
@@ -331,6 +330,28 @@ ins Programm einbauen – dann hat sie jeder, der das Programm startet. Weniger 
 Die Programme sind an das glibc des Bau-Rechners gebunden, laufen also auf Rechnern mit demselben
 oder neuerem System (Debian 13). `PRUEFSUMME.txt` nennt Rust-Version und SHA-256: Derselbe Stand mit
 demselben Rust-Paket gebaut ergibt auf jedem Debian 13 dieselben Dateien.
+
+## Live Templates
+
+Kürzel tippen, dann `Tab` (oder `Ctrl+J` für die Liste); `Tab` springt von Feld zu Feld, gleiche
+Felder ändern sich gemeinsam, `Esc` beendet. Welche Vorlagen es gibt, hängt von der Datei ab:
+
+| Sprache | Kürzel |
+|---|---|
+| C | `main` `maina` `prog` `fn` · `fori` `forr` `while` `do` `if` `ife` `sw` · `pf` `sf` `fpf` `inc` `incl` `def` `guard` · `st` `en` `node` `forl` (Liste durchlaufen) · `mal` `fop` `fgl` (Zeile lesen) `gc` (Zeichen bis EOF) `args` · `pa` (Array ausgeben) `swap` `cmp` `qs` (qsort) · Bits: `bset` `bclr` `btog` `btst` `pbin` (binär ausgeben) |
+| C++ | `main` (iostream) `cout` `cin` `fore` `vec` `cls` `uns`, dazu alle von C |
+| Python | `main` `def` `cls` `fori` `for` `ife` `try` `with` `inp` `pf` (f-String) `lc` |
+| Java | `main` `psvm` `sout` `souf` `fori` `fore` `if` `try` `sc` (Scanner) `cls` |
+| Go | `main` `fn` `fori` `forr` (range) `err` `pl` `pf` `st` |
+| Rust | `main` `fn` `fori` `for` `match` `st` `impl` `test` `pl` |
+| JavaScript, TypeScript | `fn` `af` (Pfeilfunktion) `cl` `fori` `forof` `if` `try` `cls` |
+| Shell | `sh` `if` `ife` `for` `fori` `while` `case` `fn` `args` |
+| SQL | `sel` `selj` `selg` `ins` `upd` `del` `ct` `fk` `view` |
+| Makefile | `make` (Gerüst für ein C-Programm) `rule` |
+| Markdown | `code` `tbl` |
+
+Eigene Vorlagen in `templates.toml` im Einstellungsordner (Format und Beispiele: die eingebauten in
+`crates/myde/templates.toml`); gleiches Kürzel und gleiche Sprache ersetzen eine eingebaute.
 
 ## Lizenzen
 

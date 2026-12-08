@@ -85,14 +85,30 @@ impl Templates {
         &self.list
     }
 
-    /// The template `abbr` for language `lang` (its id).
+    /// The template `abbr` for language `lang` (its id); C++ falls back to C, TypeScript to
+    /// JavaScript.
     pub fn get_in(&self, lang: &str, abbr: &str) -> Option<&Template> {
-        self.list.iter().find(|t| t.abbr == abbr && t.lang == lang)
+        let own = self.list.iter().find(|t| t.abbr == abbr && t.lang == lang);
+        own.or_else(|| self.list.iter().find(|t| t.abbr == abbr && Some(t.lang.as_str()) == parent(lang)))
     }
 
-    /// Templates of language `lang`.
+    /// Templates of language `lang`, with those of its parent language it does not replace.
     pub fn all_in<'a>(&'a self, lang: &'a str) -> impl Iterator<Item = &'a Template> {
-        self.list.iter().filter(move |t| t.lang == lang)
+        self.list.iter().filter(move |t| {
+            t.lang == lang
+                || (Some(t.lang.as_str()) == parent(lang)
+                    && !self.list.iter().any(|o| o.lang == lang && o.abbr == t.abbr))
+        })
+    }
+}
+
+/// Language whose templates also serve `lang`: the C set fits C++ (loops, ifs, structs), the
+/// JavaScript set TypeScript.
+fn parent(lang: &str) -> Option<&'static str> {
+    match lang {
+        "cpp" => Some("c"),
+        "typescript" => Some("javascript"),
+        _ => None,
     }
 }
 
@@ -234,9 +250,10 @@ mod tests {
         d
     }
 
-    const SPEC_LIST: [&str; 19] = [
-        "def", "do", "fop", "fori", "forr", "guard", "if", "ife", "inc", "incl", "main", "maina", "mal", "pf", "prog",
-        "sf", "st", "sw", "while",
+    const SPEC_LIST: [&str; 36] = [
+        "args", "bclr", "bset", "btog", "btst", "cmp", "def", "do", "en", "fgl", "fn", "fop", "fori", "forl", "forr",
+        "fpf", "gc", "guard", "if", "ife", "inc", "incl", "main", "maina", "mal", "node", "pa", "pbin", "pf", "prog",
+        "qs", "sf", "st", "sw", "swap", "while",
     ];
 
     #[test]
@@ -245,6 +262,13 @@ mod tests {
         assert_eq!(err, None);
         let abbrs: Vec<&str> = t.all_in("c").map(|t| t.abbr.as_str()).collect();
         assert_eq!(abbrs, SPEC_LIST);
+        // C++ gets the C set where it has no own template, TypeScript the JavaScript one.
+        assert!(t.get_in("cpp", "main").unwrap().text.contains("iostream"));
+        assert!(t.get_in("cpp", "fori").unwrap().text.starts_with("for (int"));
+        assert_eq!(t.all_in("cpp").filter(|x| x.abbr == "main").count(), 1, "own main replaces C's");
+        assert!(t.get_in("typescript", "cl").is_some());
+        assert!(t.get_in("python", "pf").unwrap().text.starts_with("print(f\""));
+        assert!(t.get_in("go", "pf").is_some() && t.get_in("rust", "fori").is_some());
         // Shell and SQL (exam topics) have their own sets.
         for (lang, abbr) in [("shellscript", "sh"), ("shellscript", "case"), ("sql", "sel"), ("sql", "ct")] {
             assert!(t.get_in(lang, abbr).is_some(), "{lang} {abbr}");
@@ -253,7 +277,7 @@ mod tests {
             assert!(template::parse(&tpl.text).is_ok(), "{}", tpl.abbr);
             assert!(!tpl.description.is_empty(), "{}", tpl.abbr);
         }
-        assert_eq!(t.get("pf").unwrap().text, "printf(\"$format:%d\\n$\", $value$);$END$");
+        assert_eq!(t.get_in("c", "pf").unwrap().text, "printf(\"$format:%d\\n$\", $value$);$END$");
         assert!(t.get_in("c", "fori").unwrap().text.starts_with("for (int $i$"), "leading newline is trimmed");
     }
 
@@ -262,7 +286,7 @@ mod tests {
         let user = "[[template]]\nabbr = \"main\"\ntext = \"int main() {}\"\n\n[[template]]\nabbr = \"hallo\"\ndescription = \"Gruß\"\ntext = \"puts(\\\"Hallo\\\");\"\n";
         let (t, err) = Templates::load(&dir("user", Some(user)));
         assert_eq!(err, None);
-        assert_eq!(t.get("main").unwrap().text, "int main() {}");
+        assert_eq!(t.get_in("c", "main").unwrap().text, "int main() {}");
         assert_eq!(t.get("hallo").unwrap().description, "Gruß");
         assert_eq!(t.all_in("c").count(), SPEC_LIST.len() + 1);
     }
