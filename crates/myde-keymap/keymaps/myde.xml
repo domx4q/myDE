@@ -34,4 +34,7 @@
   <action id="NewFile">
     <keyboard-shortcut first-keystroke="control N" />
   </action>
+  <action id="myDE.Glossary">
+    <keyboard-shortcut first-keystroke="shift F1" />
+  </action>
 </keymap>

@@ -78,6 +78,7 @@ und einzelne Shift-Tasten gar nicht. myDE merkt das beim Start und nimmt dann zu
 | Ctrl+Alt+S | Einstellungen (wirken sofort, landen in `config.toml`) |
 | Ctrl+D im Projektbaum | Datei mit einer anderen vergleichen (im Editor: Ctrl+Shift+A „Compare Two Files“, „Compare Clipboard With Selection“); ab 120 Spalten nebeneinander |
 | Ctrl+Shift+A „TODO“ | alle `TODO`/`FIXME`-Kommentare des Projekts, Tippen filtert, Enter springt |
+| Shift+F1 | Glossar: Befehle und Syntax von Bash, SQL, C, Make, gdb suchen (siehe „Glossar“) |
 | Ctrl+Alt+Shift+Einfg | neue Scratch-Datei zum Ausprobieren (`Shift+F10` startet sie); Liste: Ctrl+Shift+A „Show Scratch Files“ |
 | Alt+Shift+Z | Ctrl+Shift+Z | Wiederherstellen (Redo) |
 | Alt+Shift+Q | Ctrl+Shift+Q | Beenden |
@@ -157,6 +158,10 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
   unter Code und Notizbereich.
 - Kopieren mit `Ctrl+C`: in den Problemen der gewählte Eintrag (`datei.c:3:5: Fehler: …`), im Run-Fenster
   die ganze Ausgabe (läuft ein Programm: `Ctrl+Shift+C`), in Doku- und Meldungsfenstern der ganze Text.
+  Die Ausgabe des Run-Fensters ist ein vollständiges Protokoll: Baubefehl mit allen Flags, Startbefehl,
+  Ausgabe und Exit-Code – zum Abgeben, oder damit jemand sieht, woher eine Warnung kommt.
+- Terminal (`Alt+F12`): mit der Maus ziehen, Doppelklick (Wort) oder Dreifachklick (Zeile) markiert;
+  `Ctrl+Shift+C` (ohne kitty `Alt+Shift+C`) kopiert die Markierung, ohne Markierung das ganze Terminal.
 - Nur einen Teil kopieren (Doku `Ctrl+Q`, Fehlerbeschreibung `Ctrl+F1`, Run-Fenster): mit der Maus ziehen,
   Doppelklick markiert ein Wort, Dreifachklick die Zeile; `Ctrl+A` markiert alles. Mit der Tastatur:
   im Doku-Fenster `Shift+Pfeile`/`Shift+Pos1/Ende`, im Run-Fenster `Shift+↑/↓` (ganze Zeilen ab dem
@@ -330,6 +335,15 @@ ins Programm einbauen – dann hat sie jeder, der das Programm startet. Weniger 
 Die Programme sind an das glibc des Bau-Rechners gebunden, laufen also auf Rechnern mit demselben
 oder neuerem System (Debian 13). `PRUEFSUMME.txt` nennt Rust-Version und SHA-256: Derselbe Stand mit
 demselben Rust-Paket gebaut ergibt auf jedem Debian 13 dieselben Dateien.
+
+## Glossar
+
+`Shift+F1` (oder `Ctrl+Shift+A` → „Glossar“) sucht in rund 140 Einträgen zu Bash, SQL (SQLite und
+PostgreSQL), C, Make und gdb – auch mit ungefährer Beschreibung: „zeilen zählen“ findet `wc -l`,
+„speicher reservieren“ `malloc`, „linke tabelle alle“ `LEFT JOIN`. Unten steht eine Vorschau, `Enter`
+zeigt den ganzen Eintrag, `Ctrl+C` kopiert ihn (oder einen markierten Teil). Eigene Einträge:
+`glossary.toml` im Einstellungsordner, Format wie in `crates/myde/glossary.toml`; gleiches `topic`
+und `name` ersetzen einen eingebauten Eintrag.
 
 ## Live Templates
 

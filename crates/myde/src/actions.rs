@@ -181,6 +181,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "GotoClass",
     "GotoSymbol",
     "GotoAction",
+    "myDE.Glossary",
     "SearchEverywhere",
     "RecentFiles",
     "FileStructurePopup",
@@ -821,6 +822,10 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         }
         "GotoAction" => {
             app.open_goto(crate::goto::GotoTab::Actions);
+            true
+        }
+        "myDE.Glossary" => {
+            app.open_glossary();
             true
         }
         "SearchEverywhere" => {

@@ -437,13 +437,14 @@ impl App {
             if self.term.open && panel_h > 0 && self.problems.is_none() {
                 if let Some(c) = &mut self.term.console {
                     c.resize(panel_h - 1, panel.width);
+                    let top = c.top_row();
                     let at = myde_tui::console::render_console(
                         buf,
                         panel,
-                        " Terminal   (Alt+F12 verstecken · Esc geht an die Shell)",
+                        " Terminal   (Alt+F12 verstecken · Ctrl+Shift+C kopiert · Esc geht an die Shell)",
                         c.screen(),
                         &[],
-                        None,
+                        self.term.sel.as_ref().map(|s| (s, top)),
                         self.term.focused,
                         &self.theme,
                     );
@@ -720,6 +721,7 @@ impl App {
                         {
                             self.place_preview(p, *line)
                         }
+                        Some(crate::goto::Target::Glossary(i)) => self.glossary_preview(*i),
                         _ => Vec::new(),
                     };
                     let view = GotoView {

@@ -39,6 +39,7 @@ pub mod git;
 #[cfg(not(feature = "git"))]
 #[path = "git_off.rs"]
 pub mod git;
+pub mod glossary;
 pub mod goto;
 pub mod hippie;
 #[cfg(feature = "lsp")]

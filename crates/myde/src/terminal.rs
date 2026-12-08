@@ -2,6 +2,7 @@
 //! tool-window keys.
 
 use crate::app::App;
+use myde_core::textsel::{self, TextSel};
 use myde_term::console::Console;
 use myde_term::proc::{Proc, Spec};
 use myde_tui::termkeys;
@@ -24,6 +25,11 @@ pub struct TermState {
     pub console: Option<Console>,
     pub open: bool,
     pub focused: bool,
+    /// Marked text (absolute rows, screen columns): mouse drag, double or triple click;
+    /// Ctrl+Shift+C copies it, else the whole terminal.
+    pub sel: Option<TextSel>,
+    /// Where the mouse went down in the console (absolute row, column).
+    pub press: Option<(usize, usize)>,
 }
 
 impl App {
@@ -77,16 +83,86 @@ impl App {
             KeyCode::Insert if k.modifiers == KeyModifiers::SHIFT => Some(self.clipboard.get().0),
             _ => None,
         };
+        // Alt+Shift+C in terminals that keep Ctrl+Shift+C for themselves (README „Terminal ohne kitty“).
+        let alt_shift = k.modifiers == KeyModifiers::ALT | KeyModifiers::SHIFT;
+        if paste.is_none() && (ctrl_shift || alt_shift) && matches!(k.code, KeyCode::Char('c' | 'C')) {
+            self.copy_terminal();
+            return true;
+        }
         let Some(c) = &mut self.term.console else { return false };
-        match (paste, k.code) {
-            (Some(text), _) => c.paste(&text),
-            (None, KeyCode::Char('c' | 'C')) if ctrl_shift => {}
-            _ => {
+        // Typing moves on: a mark from before would point at old text.
+        self.term.sel = None;
+        match paste {
+            Some(text) => c.paste(&text),
+            None => {
                 let app_cursor = c.screen().application_cursor();
                 c.write(&termkeys::encode(k, app_cursor));
             }
         }
         true
+    }
+
+    /// Ctrl+Shift+C in the terminal: the marked text, else everything (scrollback included).
+    pub(crate) fn copy_terminal(&mut self) {
+        let Some(c) = &mut self.term.console else { return };
+        let lines = c.lines();
+        if let Some(s) = self.term.sel.filter(|s| !s.is_empty(&lines)) {
+            // Screen rows are padded with blanks: they are no part of the text.
+            let text: Vec<String> = s.text(&lines).split('\n').map(|l| l.trim_end().to_string()).collect();
+            return self.copy_text(text.join("\n"), "Markierung");
+        }
+        let text = c.text();
+        let n = text.lines().count();
+        self.copy_text(text, &format!("Terminal ({n} {})", if n == 1 { "Zeile" } else { "Zeilen" }));
+    }
+
+    /// Absolute row and column under screen cell (x, y) of the terminal window.
+    fn term_cell(&mut self, x: u16, y: u16) -> Option<(usize, usize)> {
+        let area = self.layout.console;
+        let c = self.term.console.as_mut()?;
+        let body = area.height.saturating_sub(1).max(1);
+        let r = y.saturating_sub(area.y + 1).min(body - 1);
+        Some((c.top_row() + usize::from(r), usize::from(x.saturating_sub(area.x))))
+    }
+
+    /// Mouse press in the terminal: focus, start of a mark; a double click marks the word, a
+    /// triple click the row.
+    pub(crate) fn term_press(&mut self, x: u16, y: u16, clicks: u8) {
+        self.tree.focused = false;
+        self.notes.focused = false;
+        self.term.focused = true;
+        self.term.sel = None;
+        let header = y <= self.layout.console.y;
+        let Some((row, col)) = self.term_cell(x, y).filter(|_| !header) else {
+            self.term.press = None;
+            return;
+        };
+        self.term.press = Some((row, col));
+        if clicks >= 2 {
+            let line = self.term.console.as_mut().and_then(|c| c.lines().get(row).cloned()).unwrap_or_default();
+            let (a, b) = if clicks == 2 { textsel::word_at(&line, col) } else { (0, line.trim_end().chars().count()) };
+            self.term.sel = Some(TextSel { anchor: (row, a), head: (row, b) });
+        }
+    }
+
+    /// Mouse drag after a press in the terminal: marks; beyond the top or bottom it scrolls.
+    pub(crate) fn term_drag(&mut self, x: u16, y: u16) -> bool {
+        let Some(start) = self.term.press else { return false };
+        let area = self.layout.console;
+        if let Some(c) = &mut self.term.console {
+            if y <= area.y {
+                c.scroll(1);
+            } else if y >= area.bottom() {
+                c.scroll(-1);
+            }
+        }
+        let Some(head) = self.term_cell(x, y) else { return false };
+        self.term.sel.get_or_insert(TextSel::caret(start)).head = head;
+        true
+    }
+
+    pub(crate) fn term_release(&mut self) {
+        self.term.press = None;
     }
 
     /// Feeds terminal output to its screen; `exit` in the shell closes the terminal.
@@ -96,6 +172,7 @@ impl App {
                 self.term.console = None;
                 self.term.open = false;
                 self.term.focused = false;
+                self.term.sel = None;
             }
         }
     }

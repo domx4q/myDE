@@ -1,0 +1,2849 @@
+# Glossar von myDE: eingebaute Befehls- und Syntaxübersicht (Bash, SQL, C, Make, gdb).
+# Jeder Eintrag ist ein [[entry]] mit name, topic, summary, keywords (Suchwörter) und text.
+# Eigene Einträge: glossary.toml im Einstellungsordner im selben Format anlegen.
+
+# ===== Bash =====
+
+[[entry]]
+name = "ls -la"
+topic = "Bash"
+summary = "Dateien und Ordner auflisten, auch versteckte, mit Details"
+keywords = "auflisten anzeigen verzeichnis ordner inhalt dateien versteckt list directory hidden"
+text = '''
+ls [optionen] [pfad]
+  -l   lange Liste (Rechte, Besitzer, Größe, Datum)
+  -a   auch versteckte Dateien (.name)
+  -h   Größen lesbar (K, M, G), zusammen mit -l
+  -t   nach Änderungszeit sortieren (neueste zuerst)
+  -r   Reihenfolge umkehren
+  -R   rekursiv mit Unterordnern
+  -d   Ordner selbst statt Inhalt anzeigen
+
+Beispiele:
+  ls -la
+  ls -lhtr ~/Downloads
+  ls *.c
+'''
+
+[[entry]]
+name = "cd / pwd"
+topic = "Bash"
+summary = "Verzeichnis wechseln und aktuelles Verzeichnis anzeigen"
+keywords = "wechseln ordner verzeichnis navigieren pfad aktuell change directory home zurück"
+text = '''
+cd pfad      in Ordner wechseln
+cd           ins Home-Verzeichnis (~)
+cd ..        eine Ebene nach oben
+cd -         zurück in den vorherigen Ordner
+pwd          aktuellen Pfad ausgeben
+
+Pfade:
+  /   Wurzel      ~   Home      .   hier      ..  darüber
+
+Beispiel:
+  cd ~/uni/blatt3 && pwd
+'''
+
+[[entry]]
+name = "mkdir -p"
+topic = "Bash"
+summary = "Ordner anlegen, auch verschachtelt"
+keywords = "ordner verzeichnis anlegen erstellen erzeugen neu create directory folder"
+text = '''
+mkdir ordner
+mkdir -p a/b/c      Zwischenordner mit anlegen, kein Fehler wenn vorhanden
+rmdir ordner        leeren Ordner löschen
+
+Beispiele:
+  mkdir -p projekt/src projekt/include
+  mkdir -p "$HOME/backup/$(date +%Y-%m-%d)"
+'''
+
+[[entry]]
+name = "rm -r"
+topic = "Bash"
+summary = "Dateien und Ordner löschen"
+keywords = "löschen entfernen datei ordner rekursiv remove delete"
+text = '''
+rm datei            Datei löschen (kein Papierkorb!)
+rm -r ordner        Ordner mit Inhalt löschen
+rm -f datei         ohne Nachfrage, kein Fehler wenn nicht vorhanden
+rm -i datei         vor jedem Löschen nachfragen
+rm -rf ordner       rekursiv und erzwungen (Vorsicht!)
+
+Beispiele:
+  rm *.o
+  rm -r build/
+'''
+
+[[entry]]
+name = "cp -r"
+topic = "Bash"
+summary = "Dateien oder Ordner kopieren"
+keywords = "kopieren duplizieren sichern backup copy ordner rekursiv"
+text = '''
+cp quelle ziel
+cp a.txt b.txt ordner/     mehrere Dateien in Ordner
+cp -r ordner ziel/         Ordner rekursiv kopieren
+  -i   vor Überschreiben fragen
+  -p   Rechte und Zeitstempel erhalten
+  -v   ausgeben, was kopiert wird
+
+Beispiele:
+  cp main.c main.c.bak
+  cp -r src/ backup/
+'''
+
+[[entry]]
+name = "mv"
+topic = "Bash"
+summary = "Dateien verschieben oder umbenennen"
+keywords = "verschieben umbenennen rename move name ändern"
+text = '''
+mv alt neu            umbenennen
+mv datei ordner/      verschieben
+mv a b c ordner/      mehrere verschieben
+  -i   vor Überschreiben fragen
+  -n   nie überschreiben
+
+Beispiele:
+  mv bericht.txt bericht_alt.txt
+  mv *.png bilder/
+'''
+
+[[entry]]
+name = "touch"
+topic = "Bash"
+summary = "Leere Datei anlegen oder Zeitstempel aktualisieren"
+keywords = "datei anlegen erstellen leer neu zeitstempel create file empty"
+text = '''
+touch datei          legt leere Datei an (oder setzt Änderungszeit auf jetzt)
+touch a.txt b.txt    mehrere auf einmal
+> datei              Datei leeren bzw. leer anlegen
+
+Beispiel:
+  touch main.c Makefile
+'''
+
+[[entry]]
+name = "cat"
+topic = "Bash"
+summary = "Dateiinhalt ausgeben oder Dateien aneinanderhängen"
+keywords = "anzeigen ausgeben inhalt lesen zusammenfügen verketten show print file concatenate"
+text = '''
+cat datei               Inhalt ausgeben
+cat a b > c             a und b zu c zusammenfügen
+  -n   Zeilennummern
+  -A   Sonderzeichen sichtbar (Tabs ^I, Zeilenende $)
+
+Beispiele:
+  cat -n main.c
+  cat teil1.txt teil2.txt > ganz.txt
+'''
+
+[[entry]]
+name = "less"
+topic = "Bash"
+summary = "Lange Datei seitenweise anschauen"
+keywords = "anzeigen blättern seitenweise lesen pager scrollen view more"
+text = '''
+less datei
+befehl | less
+
+Tasten in less:
+  Leertaste / b   Seite vor / zurück
+  g / G           Anfang / Ende
+  /muster         vorwärts suchen, n = nächster Treffer, N = vorheriger
+  q               beenden
+
+Beispiel:
+  ps aux | less
+'''
+
+[[entry]]
+name = "head / tail -f"
+topic = "Bash"
+summary = "Erste oder letzte Zeilen einer Datei, Log live verfolgen"
+keywords = "anfang ende erste letzte zeilen log verfolgen live follow first last lines"
+text = '''
+head datei          erste 10 Zeilen
+head -n 5 datei     erste 5 Zeilen
+tail datei          letzte 10 Zeilen
+tail -n 20 datei    letzte 20 Zeilen
+tail -n +2 datei    ab Zeile 2 (z. B. Kopfzeile überspringen)
+tail -f log.txt     neue Zeilen live anzeigen (Strg+C beendet)
+
+Beispiele:
+  head -n 1 daten.csv
+  sed -n '10,20p' datei     Zeilen 10 bis 20
+'''
+
+[[entry]]
+name = "ln -s"
+topic = "Bash"
+summary = "Symbolischen Link (Verknüpfung) anlegen"
+keywords = "link verknüpfung symlink symbolisch verweis shortcut"
+text = '''
+ln -s ziel linkname       symbolischer Link (zeigt auf Pfad)
+ln ziel linkname          harter Link (gleiche Datei, nur im selben Dateisystem)
+ls -l linkname            zeigt: linkname -> ziel
+readlink -f linkname      aufgelöster absoluter Pfad
+
+Beispiel:
+  ln -s ~/uni/aktuell akt
+'''
+
+[[entry]]
+name = "grep"
+topic = "Bash"
+summary = "Zeilen mit einem Muster in Dateien suchen"
+keywords = "suchen finden muster text zeilen filter regex inhalt search find pattern"
+text = '''
+grep [optionen] "muster" datei...
+  -i   Groß-/Kleinschreibung ignorieren
+  -n   Zeilennummern
+  -v   Zeilen OHNE Treffer
+  -c   nur Anzahl der Trefferzeilen
+  -w   nur ganze Wörter
+  -o   nur den Treffer selbst ausgeben
+  -E   erweiterte Regex (| + ? {} ohne Backslash)
+  -F   Muster als festen Text (keine Regex)
+
+Beispiele:
+  grep -n "main" *.c
+  grep -v "^#" config.txt
+  grep -E "error|warning" log.txt
+  ps aux | grep -i firefox
+'''
+
+[[entry]]
+name = "grep -r"
+topic = "Bash"
+summary = "Text in allen Dateien eines Ordners suchen"
+keywords = "suchen finden muster inhalt rekursiv ordner alle dateien search recursive"
+text = '''
+grep -r "muster" ordner/
+  -n   Zeilennummern
+  -i   Groß-/Kleinschreibung ignorieren
+  -l   nur Dateinamen mit Treffer
+  --include="*.c"   nur passende Dateien durchsuchen
+
+Beispiele:
+  grep -rn "TODO" src/
+  grep -rl "malloc" --include="*.c" .
+'''
+
+[[entry]]
+name = "Regex (grep/sed)"
+topic = "Bash"
+summary = "Reguläre Ausdrücke: Anker, Klassen, Wiederholungen"
+keywords = "regex regulärer ausdruck muster anker zeichenklasse wiederholung regular expression pattern"
+text = '''
+.        ein beliebiges Zeichen
+^  $     Zeilenanfang / Zeilenende
+[abc]    eines der Zeichen     [^abc]  keines davon
+[0-9]    Ziffer                [a-zA-Z] Buchstabe
+*        0 oder mehr mal
++  ?     1+ bzw. 0/1 mal      (nur mit grep -E / sed -E)
+{2,4}    2 bis 4 mal           (nur mit -E)
+a|b      a oder b              (nur mit -E)
+( )      Gruppe                (nur mit -E)
+
+Beispiele:
+  grep -E '^[0-9]{5}$' plz.txt
+  grep '^$' datei          leere Zeilen
+  grep -E '\.(c|h)$' liste.txt
+'''
+
+[[entry]]
+name = "sed s///g"
+topic = "Bash"
+summary = "Text ersetzen (suchen und ersetzen) mit sed"
+keywords = "ersetzen suchen austauschen substituieren replace substitute stream editor"
+text = '''
+sed 's/alt/neu/' datei      erstes Vorkommen je Zeile ersetzen
+sed 's/alt/neu/g' datei     alle Vorkommen ersetzen
+sed 's/alt/neu/gI' datei    ohne Groß-/Kleinschreibung (GNU)
+sed -E 's/([0-9]+)/<\1>/g'  Gruppe mit \1 wiederverwenden
+sed 's|/usr|/opt|g'         anderer Trenner, wenn / im Text vorkommt
+Ausgabe geht nach stdout, die Datei bleibt unverändert (außer mit -i).
+
+Beispiele:
+  sed 's/foo/bar/g' ein.txt > aus.txt
+  echo "a,b,c" | sed 's/,/;/g'
+'''
+
+[[entry]]
+name = "sed -i"
+topic = "Bash"
+summary = "Datei direkt bearbeiten (in-place ersetzen)"
+keywords = "ersetzen datei direkt ändern inplace bearbeiten überschreiben replace edit"
+text = '''
+sed -i 's/alt/neu/g' datei          Datei direkt ändern
+sed -i.bak 's/alt/neu/g' datei      vorher Sicherung datei.bak anlegen
+
+Beispiel:
+  sed -i 's/int main()/int main(void)/' *.c
+'''
+
+[[entry]]
+name = "sed Zeilen löschen"
+topic = "Bash"
+summary = "Zeilen mit sed löschen oder bestimmte Zeilen ausgeben"
+keywords = "zeilen löschen entfernen ausgeben bereich delete lines print range leerzeilen"
+text = '''
+sed '3d' datei          Zeile 3 löschen
+sed '2,5d' datei        Zeilen 2 bis 5 löschen
+sed '$d' datei          letzte Zeile löschen
+sed '/muster/d' datei   Zeilen mit Muster löschen
+sed '/^$/d' datei       Leerzeilen löschen
+sed -n '5p' datei       nur Zeile 5 ausgeben
+sed -n '10,20p' datei   nur Zeilen 10 bis 20
+
+Beispiel:
+  sed -i '/^#/d' config.txt     Kommentarzeilen entfernen
+'''
+
+[[entry]]
+name = "awk"
+topic = "Bash"
+summary = "Spalten/Felder verarbeiten, summieren, filtern"
+keywords = "spalte feld summe filter bedingung tabelle csv column field sum average durchschnitt"
+text = '''
+awk 'muster { aktion }' datei
+  $1 $2 ...  Felder     $0  ganze Zeile     NF  Anzahl Felder ($NF = letztes)
+  NR         Zeilennummer
+  -F ','     Feldtrenner setzen (Standard: Leerraum)
+  BEGIN { } vor der ersten Zeile, END { } nach der letzten
+
+Beispiele:
+  awk '{ print $1, $3 }' datei                 Spalte 1 und 3
+  awk -F ',' '$3 > 100 { print $1 }' d.csv     Bedingung
+  awk '{ s += $2 } END { print s }' datei      Summe Spalte 2
+  awk '{ s += $2 } END { print s/NR }' datei   Durchschnitt
+  awk 'NR > 1' daten.csv                       Kopfzeile überspringen
+  awk 'length($0) > 80' main.c                 lange Zeilen
+'''
+
+[[entry]]
+name = "cut -d -f"
+topic = "Bash"
+summary = "Bestimmte Spalten aus Zeilen ausschneiden"
+keywords = "spalte feld ausschneiden trenner csv column field delimiter"
+text = '''
+cut -d 'trenner' -f felder datei
+  -f 1      Feld 1        -f 1,3   Felder 1 und 3     -f 2-4  Felder 2 bis 4
+  -c 1-5    Zeichen 1 bis 5
+Trenner ist genau ein Zeichen; Standard ist Tab.
+
+Beispiele:
+  cut -d ':' -f 1 /etc/passwd
+  cut -d ',' -f 2,3 daten.csv
+'''
+
+[[entry]]
+name = "sort"
+topic = "Bash"
+summary = "Zeilen sortieren: numerisch, rückwärts, nach Spalte, eindeutig"
+keywords = "sortieren reihenfolge numerisch rückwärts spalte eindeutig sort order reverse unique"
+text = '''
+sort datei
+  -n        numerisch (sonst 10 < 9!)
+  -r        absteigend
+  -k 2      nach Feld 2 sortieren (-k 2,2 nur Feld 2)
+  -t ','    Feldtrenner
+  -u        doppelte Zeilen entfernen
+  -h        Größen wie 2K 1M
+  -f        Groß-/Kleinschreibung ignorieren
+
+Beispiele:
+  sort -n zahlen.txt
+  sort -t ',' -k 3 -nr daten.csv
+  du -sh * | sort -h
+'''
+
+[[entry]]
+name = "uniq -c"
+topic = "Bash"
+summary = "Doppelte Zeilen entfernen oder zählen (vorher sortieren)"
+keywords = "doppelt duplikate eindeutig zählen häufigkeit duplicate count unique frequency"
+text = '''
+uniq entfernt nur AUFEINANDERFOLGENDE Duplikate -> vorher sort!
+  -c   Anzahl voranstellen
+  -d   nur doppelte Zeilen
+  -u   nur einmalige Zeilen
+
+Beispiele:
+  sort namen.txt | uniq
+  sort woerter.txt | uniq -c | sort -nr | head     Häufigkeit
+'''
+
+[[entry]]
+name = "wc -l"
+topic = "Bash"
+summary = "Zeilen, Wörter oder Zeichen zählen"
+keywords = "zählen anzahl zeilen wörter zeichen bytes count lines words chars"
+text = '''
+wc datei        Zeilen Wörter Bytes
+  -l   Zeilen
+  -w   Wörter
+  -c   Bytes
+  -m   Zeichen (Umlaute zählen einfach)
+
+Beispiele:
+  wc -l main.c
+  ls | wc -l                 Anzahl Einträge im Ordner
+  wc -l < datei              nur die Zahl, ohne Dateiname
+  grep -c "error" log.txt    Zeilen mit Treffer zählen
+'''
+
+[[entry]]
+name = "tr"
+topic = "Bash"
+summary = "Zeichen ersetzen oder löschen (z. B. klein -> groß)"
+keywords = "zeichen ersetzen löschen großbuchstaben kleinbuchstaben umwandeln translate upper lower"
+text = '''
+tr 'set1' 'set2'     Zeichen aus set1 durch set2 ersetzen (liest nur stdin!)
+tr -d 'set'          Zeichen löschen
+tr -s ' '            Wiederholungen zusammenfassen
+
+Beispiele:
+  echo "hallo" | tr 'a-z' 'A-Z'          -> HALLO
+  tr -d '\r' < win.txt > unix.txt        Windows-Zeilenenden entfernen
+  tr ',' '\n' < liste.csv
+'''
+
+[[entry]]
+name = "tee"
+topic = "Bash"
+summary = "Ausgabe gleichzeitig anzeigen und in Datei schreiben"
+keywords = "ausgabe datei speichern anzeigen gleichzeitig mitschreiben log output save"
+text = '''
+befehl | tee datei        anzeigen und in Datei schreiben
+befehl | tee -a datei     anhängen statt überschreiben
+
+Beispiel:
+  make 2>&1 | tee build.log
+'''
+
+[[entry]]
+name = "diff"
+topic = "Bash"
+summary = "Zwei Dateien vergleichen"
+keywords = "vergleichen unterschied unterschiede dateien compare difference"
+text = '''
+diff a b              Unterschiede (< nur in a, > nur in b)
+diff -u a b           Unified-Format (+/- Zeilen)
+diff -r ordner1 ordner2
+diff -q a b           nur melden, ob verschieden
+  -i  Groß-/Kleinschreibung ignorieren   -w  Leerraum ignorieren
+Exit-Code: 0 gleich, 1 verschieden.
+
+Beispiel:
+  ./prog < eingabe.txt | diff - erwartet.txt
+'''
+
+[[entry]]
+name = "find"
+topic = "Bash"
+summary = "Dateien rekursiv nach Name, Typ oder Alter suchen"
+keywords = "datei dateien suchen finden rekursiv name typ alter ordner search find file recursive"
+text = '''
+find pfad [tests] [aktion]
+  -name "*.c"     Name (Muster in Anführungszeichen!)   -iname ohne Groß/Klein
+  -type f / d     nur Dateien / nur Ordner
+  -mtime -7       in den letzten 7 Tagen geändert (+7 = älter)
+  -size +1M       größer als 1 MiB
+  -maxdepth 1     nicht tiefer suchen
+  -delete         Treffer löschen (Vorsicht!)
+
+Beispiele:
+  find . -name "*.c"
+  find ~ -type d -name "build"
+  find . -type f -mtime -1
+'''
+
+[[entry]]
+name = "find -exec / xargs"
+topic = "Bash"
+summary = "Befehl auf jede gefundene Datei anwenden"
+keywords = "find exec xargs jede datei befehl ausführen anwenden execute each"
+text = '''
+find . -name "*.o" -exec rm {} \;        einmal pro Datei
+find . -name "*.c" -exec grep -l main {} +   viele Dateien pro Aufruf
+find . -name "*.txt" -print0 | xargs -0 wc -l   sicher bei Leerzeichen
+befehl | xargs -n 1 echo                  je ein Argument pro Aufruf
+
+Beispiel:
+  find . -type f -name "*.sh" -exec chmod +x {} +
+'''
+
+[[entry]]
+name = "chmod"
+topic = "Bash"
+summary = "Dateirechte ändern (symbolisch oder oktal)"
+keywords = "rechte berechtigung ausführbar permission executable mode oktal lesen schreiben"
+text = '''
+chmod u+x datei         Besitzer darf ausführen
+chmod go-w datei        Gruppe/Andere: Schreibrecht weg
+chmod a+r datei         alle dürfen lesen
+  u=Besitzer g=Gruppe o=Andere a=alle; r=4 w=2 x=1
+chmod 755 skript.sh     rwxr-xr-x
+chmod 644 datei.txt     rw-r--r--
+chmod 600 geheim        rw-------
+chmod -R 755 ordner     rekursiv
+
+Beispiel:
+  chmod +x run.sh && ./run.sh
+'''
+
+[[entry]]
+name = "ps / kill"
+topic = "Bash"
+summary = "Prozesse anzeigen und beenden"
+keywords = "prozess beenden abbrechen anzeigen laufend pid signal process kill stop"
+text = '''
+ps aux                 alle Prozesse
+ps aux | grep prog     bestimmten Prozess finden
+pgrep -a prog          PID per Name
+kill PID               freundlich beenden (SIGTERM)
+kill -9 PID            hart beenden (SIGKILL)
+pkill prog             per Name beenden
+top / htop             Live-Ansicht (q beendet)
+Strg+C beendet das Vordergrundprogramm.
+
+Beispiel:
+  pkill -f "python3 server.py"
+'''
+
+[[entry]]
+name = "jobs / & / bg / fg"
+topic = "Bash"
+summary = "Programme im Hintergrund starten und Jobs steuern"
+keywords = "hintergrund vordergrund job anhalten fortsetzen background foreground suspend"
+text = '''
+befehl &         im Hintergrund starten
+Strg+Z           Vordergrundprogramm anhalten
+jobs             Jobs auflisten
+bg %1            Job 1 im Hintergrund weiterlaufen lassen
+fg %1            Job 1 in den Vordergrund holen
+kill %1          Job 1 beenden
+wait             auf alle Hintergrundjobs warten
+$!               PID des letzten Hintergrundprozesses
+
+Beispiel:
+  ./server & sleep 1; ./client; kill $!
+'''
+
+[[entry]]
+name = "#!/bin/bash"
+topic = "Bash"
+summary = "Skriptkopf: Shebang und strikter Modus set -euo pipefail"
+keywords = "skript shebang anfang kopf strikt fehler abbrechen set script header strict"
+text = '''
+#!/usr/bin/env bash
+set -euo pipefail
+  -e           bei Fehler (Exit-Code != 0) abbrechen
+  -u           unbekannte Variable ist ein Fehler
+  -o pipefail  Pipe scheitert, wenn ein Teil scheitert
+  -x           jeden Befehl vor Ausführung anzeigen (Debug)
+
+Ausführen:
+  chmod +x skript.sh && ./skript.sh
+  bash skript.sh
+  bash -n skript.sh     nur Syntax prüfen
+'''
+
+[[entry]]
+name = "Variablen und Quoting"
+topic = "Bash"
+summary = "Variablen setzen, \"$var\" vs '$var', Anführungszeichen-Regeln"
+keywords = "variable zuweisen anführungszeichen quoting quotes einfach doppelt leerzeichen string"
+text = '''
+name="Wert"            KEINE Leerzeichen um =
+echo "$name"           Doppelte Quotes: $var und $(...) werden ersetzt
+echo '$name'           Einfache Quotes: alles wörtlich -> $name
+echo "${name}_x"       Klammern trennen Namen vom Rest
+Immer "$var" quoten, sonst Zerlegung an Leerzeichen und * wird expandiert.
+readonly PI=3.14       Konstante
+
+Beispiele:
+  datei="mein bericht.txt"
+  cat "$datei"         richtig
+  cat $datei           falsch: zwei Argumente
+'''
+
+[[entry]]
+name = "$( ) Befehlsersetzung"
+topic = "Bash"
+summary = "Ausgabe eines Befehls in Variable speichern"
+keywords = "befehlsersetzung ausgabe variable speichern command substitution backticks ergebnis"
+text = '''
+var=$(befehl)        Ausgabe des Befehls (ohne letzten Zeilenumbruch)
+var=`befehl`         alte Schreibweise, besser $( )
+"$(befehl)"          in Quotes, damit Leerzeichen erhalten bleiben
+
+Beispiele:
+  heute=$(date +%Y-%m-%d)
+  anzahl=$(wc -l < datei.txt)
+  echo "Es gibt $(ls | wc -l) Einträge"
+'''
+
+[[entry]]
+name = "$(( )) Arithmetik"
+topic = "Bash"
+summary = "Rechnen mit ganzen Zahlen: $(( )) und (( ))"
+keywords = "rechnen arithmetik zahl addieren multiplizieren modulo inkrement math calculate integer"
+text = '''
+erg=$(( a + b ))      Ergebnis als Wert (nur ganze Zahlen)
+(( i++ ))             rechnen ohne Ausgabe, auch i+=2
+(( a > b ))           als Bedingung (wahr = Exit-Code 0)
+Operatoren: + - * / % ** ++ -- == != < > && ||
+Innerhalb (( )) kein $ vor Variablen nötig.
+Kommazahlen: echo "3.5 * 2" | bc -l   oder awk
+
+Beispiele:
+  summe=$(( summe + x ))
+  if (( n % 2 == 0 )); then echo gerade; fi
+'''
+
+[[entry]]
+name = "if / elif / else"
+topic = "Bash"
+summary = "Bedingte Ausführung in Bash-Skripten"
+keywords = "wenn dann sonst bedingung verzweigung if then else condition"
+text = '''
+if [[ bedingung ]]; then
+    ...
+elif [[ andere ]]; then
+    ...
+else
+    ...
+fi
+Jeder Befehl taugt als Bedingung (Exit-Code 0 = wahr).
+
+Beispiele:
+  if [[ -f "$1" ]]; then echo "existiert"; fi
+  if grep -q "fehler" log.txt; then echo "Fehler gefunden"; fi
+  if (( $# < 1 )); then echo "Aufruf: $0 datei" >&2; exit 1; fi
+'''
+
+[[entry]]
+name = "[[ ]] Tests"
+topic = "Bash"
+summary = "Bedingungen: Strings, Zahlen, Dateien, Regex vergleichen"
+keywords = "test bedingung vergleichen string zahl datei existiert leer regex compare equal"
+text = '''
+Strings:  [[ $a == $b ]]  [[ $a != $b ]]  [[ -z $a ]] leer  [[ -n $a ]] nicht leer
+          [[ $a == *.txt ]]   Muster (rechts ohne Quotes)
+          [[ $a =~ ^[0-9]+$ ]]  Regex, Gruppen in ${BASH_REMATCH[1]}
+Zahlen:   -eq -ne -lt -le -gt -ge     z. B. [[ $n -lt 10 ]]
+Dateien:  -e existiert  -f Datei  -d Ordner  -r lesbar  -w schreibbar
+          -x ausführbar  -s nicht leer
+Logik:    && || !   innerhalb [[ ]]
+Leerzeichen nach [[ und vor ]] sind Pflicht.
+
+Beispiele:
+  [[ -d "$dir" ]] || mkdir -p "$dir"
+  if [[ $antwort == [jJ]* ]]; then echo ja; fi
+'''
+
+[[entry]]
+name = "case"
+topic = "Bash"
+summary = "Mehrfachverzweigung nach Mustern"
+keywords = "case switch fallunterscheidung muster auswahl menü pattern"
+text = '''
+case "$var" in
+    start)       echo "starte" ;;
+    stop|halt)   echo "stoppe" ;;
+    *.txt)       echo "Textdatei" ;;
+    [0-9]*)      echo "beginnt mit Ziffer" ;;
+    *)           echo "unbekannt" ;;
+esac
+
+Beispiel:
+  case "$1" in
+      -h|--help) echo "Hilfe"; exit 0 ;;
+  esac
+'''
+
+[[entry]]
+name = "for-Schleife"
+topic = "Bash"
+summary = "Schleife über Liste, Bereich {1..10}, Dateien oder C-Stil"
+keywords = "schleife for wiederholen liste bereich zählen iterieren loop range"
+text = '''
+for x in a b c; do echo "$x"; done
+for i in {1..10}; do ...; done       Bereich (auch {0..100..5})
+for f in *.c; do echo "$f"; done      Dateien
+for arg in "$@"; do ...; done         alle Argumente
+for (( i = 0; i < n; i++ )); do ...; done   C-Stil, n darf Variable sein
+{1..$n} funktioniert NICHT -> seq 1 "$n" oder C-Stil
+
+Beispiel:
+  for f in *.txt; do
+      echo "$f: $(wc -l < "$f") Zeilen"
+  done
+'''
+
+[[entry]]
+name = "while read -r line"
+topic = "Bash"
+summary = "Datei zeilenweise lesen; while-Schleife"
+keywords = "zeilenweise lesen datei schleife while read line loop file"
+text = '''
+while IFS= read -r line; do
+    echo "Zeile: $line"
+done < datei.txt
+  IFS=   führende Leerzeichen behalten
+  -r     Backslashes nicht interpretieren
+
+Felder trennen:
+  while IFS=',' read -r name alter; do ...; done < daten.csv
+
+Allgemein:
+  while (( i < 10 )); do (( i++ )); done
+  until [[ -f fertig ]]; do sleep 1; done
+  break / continue
+'''
+
+[[entry]]
+name = "function / local"
+topic = "Bash"
+summary = "Funktionen mit lokalen Variablen; return vs echo"
+keywords = "funktion function local rückgabe return echo parameter definieren"
+text = '''
+name() {
+    local x="$1"           lokal, sonst global!
+    echo "Ergebnis $x"     "Rückgabewert" über Ausgabe
+    return 0               nur Exit-Code 0-255
+}
+erg=$(name "wert")         Ausgabe abfangen
+name arg || echo "fehlgeschlagen"
+In Funktionen: $1 $2 $# $@ sind die Funktionsargumente.
+
+Beispiel:
+  quadrat() { echo $(( $1 * $1 )); }
+  q=$(quadrat 7)
+'''
+
+[[entry]]
+name = "$1 $# $@ shift"
+topic = "Bash"
+summary = "Skriptargumente: $0 $1 $# $@ \"$@\" shift"
+keywords = "argumente parameter kommandozeile anzahl alle shift arguments parameters"
+text = '''
+$0      Skriptname
+$1..$9  Argumente, ab 10: ${10}
+$#      Anzahl Argumente
+"$@"    alle Argumente, jedes einzeln gequotet (fast immer richtig)
+"$*"    alle als ein String
+shift   $2 wird zu $1 usw. (shift 2 = zwei weiter)
+
+Beispiel:
+  if (( $# < 2 )); then
+      echo "Aufruf: $0 quelle ziel" >&2
+      exit 1
+  fi
+  while (( $# > 0 )); do echo "$1"; shift; done
+'''
+
+[[entry]]
+name = "$? / exit"
+topic = "Bash"
+summary = "Exit-Codes abfragen und setzen"
+keywords = "exit code rückgabewert status fehler erfolg beenden return status"
+text = '''
+$?         Exit-Code des letzten Befehls (0 = Erfolg, sonst Fehler)
+exit 0     Skript erfolgreich beenden
+exit 1     mit Fehler beenden
+true / false   immer 0 / immer 1
+
+Beispiel:
+  grep -q "x" datei
+  if [[ $? -ne 0 ]]; then echo "nicht gefunden"; fi
+  besser:  if ! grep -q "x" datei; then ...; fi
+'''
+
+[[entry]]
+name = "&& || ;"
+topic = "Bash"
+summary = "Befehle verketten: nur bei Erfolg, nur bei Fehler, immer"
+keywords = "verketten und oder nacheinander bedingt erfolg fehler chaining and or"
+text = '''
+a && b     b nur, wenn a erfolgreich
+a || b     b nur, wenn a fehlschlägt
+a ; b      b immer danach
+a & b      a im Hintergrund, b sofort
+{ a; b; }  Gruppe in der aktuellen Shell
+( a; b )   Gruppe in Subshell (cd wirkt nicht nach außen)
+
+Beispiele:
+  gcc main.c -o main && ./main
+  mkdir out || exit 1
+  cd dir || { echo "Fehler" >&2; exit 1; }
+'''
+
+[[entry]]
+name = "> >> 2>&1 Umleitung"
+topic = "Bash"
+summary = "Ausgabe/Fehler in Datei umleiten, Eingabe aus Datei"
+keywords = "umleitung umleiten ausgabe fehler datei stdout stderr redirect dev null anhängen"
+text = '''
+befehl > datei        stdout in Datei (überschreiben)
+befehl >> datei       stdout anhängen
+befehl 2> fehler.txt  stderr umleiten
+befehl > out 2>&1     stdout und stderr in eine Datei (Reihenfolge wichtig!)
+befehl &> datei       dasselbe, kurz (Bash)
+befehl < eingabe      stdin aus Datei
+befehl > /dev/null    Ausgabe verwerfen
+echo "Fehler" >&2     auf stderr schreiben
+
+Beispiel:
+  ./prog < input.txt > output.txt 2> errors.txt
+'''
+
+[[entry]]
+name = "| Pipe"
+topic = "Bash"
+summary = "Ausgabe eines Befehls als Eingabe des nächsten"
+keywords = "pipe verketten weiterleiten ausgabe eingabe pipeline kombinieren"
+text = '''
+a | b          stdout von a wird stdin von b
+a |& b         auch stderr mitgeben (wie 2>&1 |)
+Variablen, die in einer Pipe-Schleife gesetzt werden, gehen danach verloren
+(Subshell) -> while ... done < datei verwenden.
+
+Beispiele:
+  cat log.txt | grep ERROR | wc -l
+  cut -d ',' -f 1 daten.csv | sort | uniq -c | sort -nr
+  history | tail -n 20
+'''
+
+[[entry]]
+name = "<<EOF Here-Document"
+topic = "Bash"
+summary = "Mehrzeiligen Text als Eingabe übergeben; <<< Here-String"
+keywords = "heredoc here document mehrzeilig text eingabe eof herestring"
+text = '''
+cat <<EOF > datei.txt
+Hallo $USER, heute ist $(date +%A)    Variablen werden ersetzt
+EOF
+
+cat <<'EOF'
+$USER bleibt wörtlich                  mit 'EOF' keine Ersetzung
+EOF
+
+<<-EOF   führende TABs werden entfernt
+Here-String:  grep "x" <<< "$text"
+              read -r a b <<< "1 2"
+'''
+
+[[entry]]
+name = "${var:-default}"
+topic = "Bash"
+summary = "Parametererweiterung: Standardwert, Länge, Präfix/Suffix, ersetzen"
+keywords = "parameter expansion standardwert default länge präfix suffix ersetzen teilstring substring"
+text = '''
+${var:-def}     def, wenn var leer/unset (var bleibt unverändert)
+${var:=def}     zusätzlich var setzen
+${var:?msg}     Fehler mit msg, wenn leer
+${#var}         Länge
+${var#pre}      kürzestes Präfix weg   ${var##*/}  alles bis letztem /
+${var%suf}      kürzestes Suffix weg   ${var%.*}   Endung weg
+${var/alt/neu}  erstes ersetzen        ${var//alt/neu}  alle ersetzen
+${var:0:3}      Teilstring ab 0, Länge 3
+${var^^} ${var,,}  in Groß- / Kleinbuchstaben
+
+Beispiele:
+  datei="bericht.final.txt"
+  echo "${datei%.*}"     -> bericht.final
+  echo "${datei##*.}"    -> txt
+  ziel="${1:-out.txt}"
+'''
+
+[[entry]]
+name = "Arrays"
+topic = "Bash"
+summary = "Arrays anlegen, durchlaufen, Länge, anhängen"
+keywords = "array feld liste elemente länge anhängen declare assoziativ index"
+text = '''
+arr=(a b "c d")          anlegen
+echo "${arr[0]}"         Element (Index ab 0)
+echo "${arr[@]}"         alle Elemente
+echo "${#arr[@]}"        Anzahl
+arr+=(e)                 anhängen
+for x in "${arr[@]}"; do echo "$x"; done
+echo "${!arr[@]}"        alle Indizes
+unset 'arr[1]'           Element löschen
+
+Assoziativ:
+  declare -A alter=([anna]=21)
+  alter[bob]=23; echo "${alter[anna]}"
+'''
+
+[[entry]]
+name = "read -p"
+topic = "Bash"
+summary = "Benutzereingabe einlesen"
+keywords = "eingabe einlesen benutzer frage prompt input read"
+text = '''
+read -r var              Zeile in var
+read -rp "Name: " name   mit Eingabeaufforderung
+read -rs -p "PIN: " pin  ohne Anzeige
+read -r a b rest         an Leerzeichen aufteilen
+read -t 5 -r x           Timeout 5 s
+read -ra arr             in Array
+
+Beispiel:
+  read -rp "Weiter? [j/n] " a
+  [[ $a == j ]] || exit 0
+'''
+
+[[entry]]
+name = "printf"
+topic = "Bash"
+summary = "Formatierte Ausgabe in Bash"
+keywords = "ausgabe formatiert format zahl breite nachkommastellen print echo"
+text = '''
+printf 'format' argumente...     kein automatischer Zeilenumbruch!
+  %s String   %d Ganzzahl   %f Kommazahl   %.2f zwei Nachkommastellen
+  %5d rechtsbündig Breite 5   %-10s linksbündig   %05d mit Nullen
+  \n Zeilenumbruch   \t Tab   %% Prozentzeichen
+Format wird für weitere Argumente wiederholt.
+
+Beispiele:
+  printf '%s hat %d Punkte\n' "$name" "$p"
+  printf '%-10s|%5.1f\n' Anna 1.25
+  printf '%s\n' "${arr[@]}"     ein Element pro Zeile
+'''
+
+[[entry]]
+name = "getopts"
+topic = "Bash"
+summary = "Optionen wie -v -o datei im Skript auswerten"
+keywords = "optionen argumente flags parsen getopts kommandozeile options parse"
+text = '''
+while getopts "vo:h" opt; do       o: = Option -o mit Wert
+    case "$opt" in
+        v) verbose=1 ;;
+        o) out="$OPTARG" ;;
+        h) echo "Aufruf: $0 [-v] [-o datei] args"; exit 0 ;;
+        *) exit 1 ;;
+    esac
+done
+shift $(( OPTIND - 1 ))            danach: restliche Argumente in "$@"
+'''
+
+[[entry]]
+name = "trap"
+topic = "Bash"
+summary = "Aufräumen beim Beenden oder bei Signalen (trap EXIT)"
+keywords = "trap signal aufräumen cleanup beenden exit temporär strg c"
+text = '''
+trap 'befehle' EXIT       beim Skriptende (auch bei Fehler / exit)
+trap 'befehle' INT TERM   bei Strg+C / kill
+trap - EXIT               wieder entfernen
+
+Beispiel:
+  tmp=$(mktemp)
+  trap 'rm -f "$tmp"' EXIT
+  sort daten.txt > "$tmp"
+'''
+
+[[entry]]
+name = "export / source"
+topic = "Bash"
+summary = "Umgebungsvariablen exportieren, Datei in aktueller Shell laden"
+keywords = "umgebungsvariable export source laden path environment variable bashrc"
+text = '''
+export VAR=wert          für Kindprozesse sichtbar machen
+VAR=wert befehl          nur für diesen einen Befehl
+env / printenv           alle Umgebungsvariablen
+source datei.sh          in aktueller Shell ausführen (auch: . datei.sh)
+                         Variablen/Funktionen bleiben danach erhalten
+
+Beispiele:
+  export PATH="$HOME/bin:$PATH"
+  source ~/.bashrc
+'''
+
+[[entry]]
+name = "basename / dirname"
+topic = "Bash"
+summary = "Dateiname bzw. Ordner aus einem Pfad holen"
+keywords = "dateiname pfad ordner endung extension filename path directory"
+text = '''
+basename /a/b/datei.txt        -> datei.txt
+basename /a/b/datei.txt .txt   -> datei
+dirname  /a/b/datei.txt        -> /a/b
+realpath datei                 absoluter Pfad
+
+Beispiel:
+  for f in *.c; do gcc "$f" -o "$(basename "$f" .c)"; done
+  cd "$(dirname "$0")"        in den Skriptordner wechseln
+'''
+
+[[entry]]
+name = "date +%Y-%m-%d"
+topic = "Bash"
+summary = "Datum und Uhrzeit formatiert ausgeben"
+keywords = "datum uhrzeit zeit heute format zeitstempel date time timestamp"
+text = '''
+date                       aktuelles Datum und Uhrzeit
+date +%Y-%m-%d             2026-12-08
+date +%H:%M:%S             14:05:33
+date +%s                   Sekunden seit 1970 (Unix-Zeit)
+date -d "yesterday" +%F    GNU: relatives Datum (%F = %Y-%m-%d)
+date -d @1700000000        Unix-Zeit umrechnen
+  %d Tag  %m Monat  %y/%Y Jahr  %A Wochentag
+
+Beispiel:
+  cp daten.db "backup_$(date +%Y%m%d_%H%M).db"
+'''
+
+[[entry]]
+name = "seq / sleep"
+topic = "Bash"
+summary = "Zahlenfolgen erzeugen und warten"
+keywords = "zahlenfolge folge zahlen warten pause verzögern sequence wait delay"
+text = '''
+seq 5             1 2 3 4 5 (je Zeile)
+seq 2 10          2 bis 10
+seq 0 5 100       0 bis 100 in 5er-Schritten
+seq -w 1 10       mit führenden Nullen
+seq -s ',' 1 5    1,2,3,4,5
+sleep 2           2 Sekunden warten (auch 0.5, 1m)
+
+Beispiel:
+  for i in $(seq 1 "$n"); do echo "$i"; done
+'''
+
+[[entry]]
+name = "tar czf / xzf"
+topic = "Bash"
+summary = "Archive packen und entpacken (.tar.gz)"
+keywords = "archiv packen entpacken komprimieren zip tar gz archive compress extract"
+text = '''
+tar czf archiv.tar.gz ordner/     packen (c=create z=gzip f=Datei)
+tar xzf archiv.tar.gz             entpacken
+tar xzf archiv.tar.gz -C ziel/    in Ordner entpacken
+tar tzf archiv.tar.gz             Inhalt auflisten
+  v = ausführlich, j = bzip2 (.tar.bz2), J = xz (.tar.xz)
+zip -r a.zip ordner/ ; unzip a.zip
+
+Beispiel:
+  tar czvf abgabe.tar.gz src/ Makefile README.md
+'''
+
+[[entry]]
+name = "man / --help / type / which"
+topic = "Bash"
+summary = "Hilfe zu Befehlen finden"
+keywords = "hilfe handbuch dokumentation manual help befehl finden wo"
+text = '''
+man befehl         Handbuchseite (q beendet, /wort sucht)
+man 3 printf       Abschnitt 3: C-Bibliothek (1 Befehle, 2 Systemaufrufe)
+man -k wort        Handbuchseiten zum Stichwort suchen
+befehl --help      Kurzhilfe
+help cd            Hilfe zu Bash-Builtins
+type befehl        Builtin, Alias, Funktion oder Datei?
+which befehl       Pfad des Programms
+'''
+
+# ===== SQL (SQLite und PostgreSQL) =====
+
+[[entry]]
+name = "SELECT"
+topic = "SQL"
+summary = "Daten abfragen: Grundform einer Abfrage"
+keywords = "abfrage auswählen spalten tabelle select query anzeigen from"
+text = '''
+SELECT spalte1, spalte2
+FROM tabelle
+WHERE bedingung
+ORDER BY spalte;
+
+SELECT * FROM tabelle;            alle Spalten
+SELECT preis * 1.19 FROM artikel; berechnete Spalte
+
+Beispiel:
+  SELECT name, semester FROM studenten WHERE semester > 3;
+'''
+
+[[entry]]
+name = "Auswertungsreihenfolge"
+topic = "SQL"
+summary = "Reihenfolge: FROM WHERE GROUP BY HAVING SELECT ORDER BY LIMIT"
+keywords = "reihenfolge auswertung ausführung logisch order of evaluation execution alias"
+text = '''
+Geschrieben:  SELECT … FROM … WHERE … GROUP BY … HAVING … ORDER BY … LIMIT
+Ausgewertet:
+  1. FROM / JOIN     Tabellen verbinden
+  2. WHERE           Zeilen filtern (keine Aggregate!)
+  3. GROUP BY        Gruppen bilden
+  4. HAVING          Gruppen filtern (Aggregate erlaubt)
+  5. SELECT          Spalten berechnen, Aliasse entstehen
+  6. DISTINCT
+  7. ORDER BY        darf Aliasse aus SELECT benutzen
+  8. LIMIT / OFFSET
+Folge: Ein SELECT-Alias geht in WHERE nicht (PostgreSQL: Fehler;
+SQLite erlaubt es als Erweiterung).
+'''
+
+[[entry]]
+name = "WHERE AND OR NOT"
+topic = "SQL"
+summary = "Zeilen filtern mit Vergleichen und logischen Operatoren"
+keywords = "filtern bedingung und oder nicht vergleich where and or not gleich ungleich"
+text = '''
+Vergleiche: =  <> (oder !=)  <  <=  >  >=
+Logik:      AND  OR  NOT     AND bindet stärker als OR -> Klammern!
+
+Beispiele:
+  SELECT * FROM artikel WHERE preis >= 10 AND preis < 50;
+  SELECT * FROM kunden
+  WHERE (stadt = 'Köln' OR stadt = 'Bonn') AND NOT gesperrt;
+Strings in einfachen Anführungszeichen: 'Köln'; ' im Text verdoppeln: 'O''Neil'
+"name" mit doppelten Anführungszeichen ist ein Spaltenname!
+'''
+
+[[entry]]
+name = "LIKE / ILIKE"
+topic = "SQL"
+summary = "Textmuster suchen mit % und _"
+keywords = "muster textsuche enthält beginnt endet platzhalter wildcard like ilike pattern"
+text = '''
+%   beliebig viele Zeichen     _   genau ein Zeichen
+  WHERE name LIKE 'M%'        beginnt mit M
+  WHERE name LIKE '%er'       endet mit er
+  WHERE name LIKE '%an%'      enthält an
+  WHERE plz  LIKE '5____'     5 und vier weitere Zeichen
+
+Groß-/Kleinschreibung:
+  SQLite:     LIKE ignoriert sie (nur bei ASCII, nicht bei Umlauten)
+  PostgreSQL: LIKE beachtet sie; ILIKE ignoriert sie
+              oder: WHERE LOWER(name) LIKE '%an%'
+'''
+
+[[entry]]
+name = "IN / BETWEEN"
+topic = "SQL"
+summary = "Wert in Liste oder in Bereich prüfen"
+keywords = "liste bereich zwischen enthalten in between menge range"
+text = '''
+WHERE stadt IN ('Köln', 'Bonn', 'Aachen')
+WHERE stadt NOT IN ('Köln', 'Bonn')
+WHERE preis BETWEEN 10 AND 20        inklusive beider Grenzen
+WHERE datum BETWEEN '2026-01-01' AND '2026-12-31'
+Achtung: NOT IN mit NULL in der Liste/Unterabfrage liefert keine Zeile!
+
+Beispiel:
+  SELECT * FROM noten WHERE note BETWEEN 1.0 AND 2.3;
+'''
+
+[[entry]]
+name = "IS NULL"
+topic = "SQL"
+summary = "Auf NULL prüfen – warum = NULL nie funktioniert"
+keywords = "null leer fehlend unbekannt is null is not null vergleich missing empty"
+text = '''
+WHERE telefon IS NULL
+WHERE telefon IS NOT NULL
+
+Falsch:  WHERE telefon = NULL     liefert NIE Zeilen
+NULL bedeutet "unbekannt": jeder Vergleich mit NULL ergibt NULL (nicht wahr),
+auch NULL = NULL. WHERE behält nur Zeilen mit Ergebnis TRUE.
+'' (leerer String) ist NICHT NULL.
+
+NULL-sicherer Vergleich:
+  SQLite:     a IS b
+  PostgreSQL: a IS NOT DISTINCT FROM b
+'''
+
+[[entry]]
+name = "NULL-Semantik"
+topic = "SQL"
+summary = "NULL in Vergleichen, Rechnungen und Aggregaten"
+keywords = "null semantik aggregat count avg dreiwertige logik three valued"
+text = '''
+1 + NULL         -> NULL
+'a' || NULL      -> NULL
+NULL = NULL      -> NULL (nicht TRUE)
+NULL AND FALSE   -> FALSE,   NULL OR TRUE -> TRUE
+Aggregate ignorieren NULL:
+  COUNT(*)  zählt alle Zeilen
+  COUNT(sp) zählt nur Zeilen mit sp IS NOT NULL
+  AVG(sp)   Durchschnitt nur über Nicht-NULL-Werte
+  SUM über nur NULL -> NULL (nicht 0) -> COALESCE(SUM(x), 0)
+ORDER BY: SQLite sortiert NULL zuerst, PostgreSQL zuletzt (bei ASC);
+  beide: ORDER BY x NULLS LAST
+'''
+
+[[entry]]
+name = "ORDER BY"
+topic = "SQL"
+summary = "Ergebnis sortieren, auch nach mehreren Spalten"
+keywords = "sortieren reihenfolge aufsteigend absteigend sort order asc desc"
+text = '''
+ORDER BY spalte            aufsteigend (ASC ist Standard)
+ORDER BY spalte DESC       absteigend
+ORDER BY nachname ASC, vorname ASC   zweite Spalte bei Gleichstand
+ORDER BY 2                 nach 2. Spalte des SELECT
+ORDER BY x NULLS LAST      NULL ans Ende
+
+Beispiel:
+  SELECT name, note FROM pruefungen ORDER BY note ASC, name;
+'''
+
+[[entry]]
+name = "LIMIT / OFFSET"
+topic = "SQL"
+summary = "Anzahl der Ergebniszeilen begrenzen, Top-N"
+keywords = "begrenzen anzahl erste top seite limit offset paging"
+text = '''
+SELECT … ORDER BY … LIMIT 10;            erste 10 Zeilen
+SELECT … ORDER BY … LIMIT 10 OFFSET 20;  Zeilen 21 bis 30
+Ohne ORDER BY ist die Reihenfolge zufällig!
+Standard-SQL (PostgreSQL): FETCH FIRST 10 ROWS ONLY
+
+Beispiel (teuerstes Produkt):
+  SELECT name, preis FROM artikel ORDER BY preis DESC LIMIT 1;
+Bei Gleichstand alle: WHERE preis = (SELECT MAX(preis) FROM artikel)
+'''
+
+[[entry]]
+name = "DISTINCT"
+topic = "SQL"
+summary = "Doppelte Zeilen im Ergebnis entfernen"
+keywords = "doppelt eindeutig duplikate einmalig distinct unique verschieden"
+text = '''
+SELECT DISTINCT stadt FROM kunden;
+SELECT DISTINCT stadt, land FROM kunden;   Kombination eindeutig
+SELECT COUNT(DISTINCT stadt) FROM kunden;  Anzahl verschiedener Werte
+
+PostgreSQL extra:
+  SELECT DISTINCT ON (kunde_id) * FROM bestellungen
+  ORDER BY kunde_id, datum DESC;           neueste Bestellung je Kunde
+'''
+
+[[entry]]
+name = "AS Alias"
+topic = "SQL"
+summary = "Spalten und Tabellen umbenennen (Alias)"
+keywords = "alias umbenennen name spaltenname tabellenname as abkürzung"
+text = '''
+SELECT preis * menge AS gesamt FROM posten;
+SELECT s.name, k.titel
+FROM studenten AS s JOIN kurse k ON …;     AS bei Tabellen optional
+SELECT COUNT(*) AS "Anzahl Studenten" …    Leerzeichen: doppelte Quotes
+
+Alias nicht in WHERE verwendbar (wird erst bei SELECT berechnet),
+in ORDER BY schon.
+'''
+
+[[entry]]
+name = "COUNT / SUM / AVG"
+topic = "SQL"
+summary = "Aggregatfunktionen: COUNT(*) vs COUNT(spalte), SUM AVG MIN MAX"
+keywords = "anzahl zählen summe durchschnitt minimum maximum aggregat count sum avg min max"
+text = '''
+COUNT(*)           Anzahl Zeilen
+COUNT(spalte)      Anzahl Zeilen mit spalte NOT NULL
+COUNT(DISTINCT sp) Anzahl verschiedener Werte
+SUM(sp)  AVG(sp)  MIN(sp)  MAX(sp)
+
+Beispiele:
+  SELECT COUNT(*) FROM studenten;
+  SELECT AVG(note), MIN(note), MAX(note) FROM pruefungen;
+  SELECT ROUND(AVG(preis), 2) FROM artikel;
+Ganzzahl-Falle: AVG liefert Kommazahl, aber SUM(a)/COUNT(*) teilt ganzzahlig
+  -> SUM(a) * 1.0 / COUNT(*)
+'''
+
+[[entry]]
+name = "GROUP BY / HAVING"
+topic = "SQL"
+summary = "Gruppieren und Gruppen filtern (HAVING vs WHERE)"
+keywords = "gruppieren gruppe pro je anzahl zählen aggregat filtern group by having where unterschied"
+text = '''
+SELECT abteilung, COUNT(*) AS anzahl, AVG(gehalt)
+FROM mitarbeiter
+WHERE eintritt >= '2020-01-01'     filtert Zeilen VOR dem Gruppieren
+GROUP BY abteilung
+HAVING COUNT(*) > 5                filtert Gruppen NACH dem Gruppieren
+ORDER BY anzahl DESC;
+
+Regel: Jede Spalte im SELECT steht in GROUP BY oder in einem Aggregat.
+(SQLite erlaubt Verstöße und liefert irgendeinen Wert, PostgreSQL: Fehler.)
+Aggregate nie in WHERE -> dafür HAVING.
+'''
+
+[[entry]]
+name = "INNER JOIN"
+topic = "SQL"
+summary = "Tabellen verbinden: nur Zeilen mit passendem Partner"
+keywords = "join verbinden verknüpfen tabellen inner fremdschlüssel kombinieren"
+text = '''
+SELECT s.name, k.titel
+FROM studenten s
+JOIN belegungen b ON b.student_id = s.id     JOIN = INNER JOIN
+JOIN kurse k      ON k.id = b.kurs_id;
+
+Varianten:
+  JOIN t USING (id)          wenn Spalte gleich heißt
+  FROM a, b WHERE a.x = b.x  alte Schreibweise (wie INNER JOIN)
+Zeilen ohne Partner fallen weg -> dafür LEFT JOIN.
+'''
+
+[[entry]]
+name = "LEFT JOIN"
+topic = "SQL"
+summary = "Alle Zeilen links, auch ohne Partner; Zeilen ohne Partner finden"
+keywords = "left join outer links alle ohne partner fehlend kein keine nicht vorhanden"
+text = '''
+SELECT k.name, b.id
+FROM kunden k
+LEFT JOIN bestellungen b ON b.kunde_id = k.id;
+Kunden ohne Bestellung erscheinen mit b.* = NULL.
+
+Zeilen OHNE Partner finden (Anti-Join):
+  SELECT k.name
+  FROM kunden k
+  LEFT JOIN bestellungen b ON b.kunde_id = k.id
+  WHERE b.id IS NULL;
+
+Falle: Bedingung auf rechte Tabelle in WHERE macht daraus einen INNER JOIN
+  -> in ON schreiben:  … ON b.kunde_id = k.id AND b.jahr = 2026
+Zählen mit Nullen: COUNT(b.id) statt COUNT(*)
+'''
+
+[[entry]]
+name = "RIGHT / FULL JOIN"
+topic = "SQL"
+summary = "Alle Zeilen rechts bzw. beider Seiten behalten"
+keywords = "right join full outer join beide seiten alle rechts"
+text = '''
+a RIGHT JOIN b ON …     alle Zeilen aus b (= b LEFT JOIN a)
+a FULL JOIN b ON …      alle Zeilen aus beiden, fehlende Seite NULL
+  (FULL OUTER JOIN gleichbedeutend)
+
+SQLite: erst ab Version 3.39 (sqlite3 --version prüfen);
+  ältere: RIGHT JOIN durch vertauschten LEFT JOIN ersetzen.
+PostgreSQL: unterstützt beides.
+
+Beispiel:
+  SELECT a.id, b.id FROM alt a FULL JOIN neu b ON a.id = b.id
+  WHERE a.id IS NULL OR b.id IS NULL;     Unterschiede beider Tabellen
+'''
+
+[[entry]]
+name = "CROSS JOIN"
+topic = "SQL"
+summary = "Kartesisches Produkt: jede Zeile mit jeder"
+keywords = "kreuzprodukt kartesisch alle kombinationen cross join"
+text = '''
+SELECT * FROM farben CROSS JOIN groessen;
+SELECT * FROM farben, groessen;           gleichbedeutend
+Ergebnis: Zeilen(a) * Zeilen(b) Zeilen.
+Vergessene JOIN-Bedingung erzeugt versehentlich ein Kreuzprodukt.
+'''
+
+[[entry]]
+name = "Self Join"
+topic = "SQL"
+summary = "Tabelle mit sich selbst verbinden (z. B. Mitarbeiter–Chef)"
+keywords = "self join selbst gleiche tabelle chef vorgesetzter hierarchie paar"
+text = '''
+SELECT m.name AS mitarbeiter, c.name AS chef
+FROM mitarbeiter m
+LEFT JOIN mitarbeiter c ON m.chef_id = c.id;
+Unterschiedliche Aliasse sind Pflicht.
+
+Paare (jedes nur einmal):
+  SELECT a.name, b.name FROM personen a JOIN personen b
+  ON a.stadt = b.stadt AND a.id < b.id;
+'''
+
+[[entry]]
+name = "Unterabfrage IN / EXISTS"
+topic = "SQL"
+summary = "Subquery in WHERE: IN, NOT IN, EXISTS, NOT EXISTS, Vergleich"
+keywords = "unterabfrage subquery verschachtelt exists not exists in not in innere abfrage"
+text = '''
+WHERE preis > (SELECT AVG(preis) FROM artikel)       Skalar (genau 1 Wert)
+WHERE id IN (SELECT kunde_id FROM bestellungen)
+WHERE EXISTS (SELECT 1 FROM bestellungen b WHERE b.kunde_id = k.id)
+WHERE NOT EXISTS (SELECT 1 FROM bestellungen b WHERE b.kunde_id = k.id)
+
+Falle: NOT IN liefert nichts, wenn die Unterabfrage ein NULL enthält
+  -> NOT EXISTS verwenden oder WHERE … IS NOT NULL in der Unterabfrage.
+ANY/ALL (PostgreSQL): WHERE preis > ALL (SELECT preis FROM …)
+'''
+
+[[entry]]
+name = "Korrelierte Unterabfrage"
+topic = "SQL"
+summary = "Unterabfrage, die sich auf die äußere Zeile bezieht"
+keywords = "korreliert correlated subquery äußere zeile pro gruppe maximum je"
+text = '''
+Wird für jede Zeile der äußeren Abfrage neu ausgewertet.
+
+Teuerster Artikel je Kategorie:
+  SELECT a.name, a.kategorie, a.preis
+  FROM artikel a
+  WHERE a.preis = (SELECT MAX(b.preis) FROM artikel b
+                   WHERE b.kategorie = a.kategorie);
+
+Im SELECT:
+  SELECT k.name,
+         (SELECT COUNT(*) FROM bestellungen b WHERE b.kunde_id = k.id) AS anz
+  FROM kunden k;
+'''
+
+[[entry]]
+name = "Unterabfrage in FROM"
+topic = "SQL"
+summary = "Abgeleitete Tabelle: Subquery als Tabelle verwenden"
+keywords = "unterabfrage from abgeleitete tabelle derived table subquery inline view"
+text = '''
+SELECT AVG(anzahl)
+FROM (SELECT kunde_id, COUNT(*) AS anzahl
+      FROM bestellungen
+      GROUP BY kunde_id) AS t;
+PostgreSQL verlangt (vor Version 16) einen Alias wie AS t; immer angeben.
+Oft lesbarer mit WITH (CTE).
+'''
+
+[[entry]]
+name = "UNION / UNION ALL"
+topic = "SQL"
+summary = "Ergebnisse untereinander hängen, mit oder ohne Duplikate"
+keywords = "vereinigung union all zusammenführen untereinander mengen kombinieren"
+text = '''
+SELECT name FROM studenten
+UNION                     Duplikate entfernt
+SELECT name FROM dozenten;
+
+UNION ALL                 Duplikate bleiben (schneller)
+Beide Teile: gleiche Spaltenanzahl, passende Typen.
+Spaltennamen kommen vom ersten SELECT; ORDER BY nur einmal ganz am Ende.
+'''
+
+[[entry]]
+name = "INTERSECT / EXCEPT"
+topic = "SQL"
+summary = "Schnittmenge und Differenz zweier Abfragen"
+keywords = "schnittmenge differenz minus mengen intersect except beide nur in"
+text = '''
+SELECT id FROM a INTERSECT SELECT id FROM b;   in beiden
+SELECT id FROM a EXCEPT    SELECT id FROM b;   in a, aber nicht in b
+Duplikate werden entfernt; PostgreSQL kennt zusätzlich INTERSECT ALL / EXCEPT ALL.
+Oracle nennt EXCEPT "MINUS" – SQLite und PostgreSQL nicht.
+
+Beispiel (Studenten ohne Prüfung):
+  SELECT id FROM studenten EXCEPT SELECT student_id FROM pruefungen;
+'''
+
+[[entry]]
+name = "CASE WHEN"
+topic = "SQL"
+summary = "Bedingte Werte im SELECT (if/else in SQL)"
+keywords = "case when then else wenn bedingung fallunterscheidung if kategorie"
+text = '''
+CASE
+    WHEN note <= 1.5 THEN 'sehr gut'
+    WHEN note <= 2.5 THEN 'gut'
+    WHEN note <= 4.0 THEN 'bestanden'
+    ELSE 'nicht bestanden'          ohne ELSE -> NULL
+END AS bewertung
+
+Kurzform:  CASE status WHEN 'a' THEN 'aktiv' WHEN 'i' THEN 'inaktiv' END
+Bedingtes Zählen:
+  SELECT SUM(CASE WHEN note <= 4.0 THEN 1 ELSE 0 END) AS bestanden FROM p;
+  PostgreSQL auch: COUNT(*) FILTER (WHERE note <= 4.0)
+'''
+
+[[entry]]
+name = "COALESCE / NULLIF"
+topic = "SQL"
+summary = "Ersatzwert für NULL; NULL statt bestimmtem Wert"
+keywords = "coalesce nullif ersatzwert standardwert null ersetzen division durch null ifnull"
+text = '''
+COALESCE(a, b, c)   erster Wert, der nicht NULL ist
+  SELECT name, COALESCE(telefon, 'keine Angabe') FROM kunden;
+  SELECT COALESCE(SUM(betrag), 0) FROM …;
+NULLIF(a, b)        NULL, wenn a = b, sonst a
+  SELECT summe / NULLIF(anzahl, 0)      verhindert Division durch 0
+SQLite kennt auch IFNULL(a, b).
+'''
+
+[[entry]]
+name = "CAST"
+topic = "SQL"
+summary = "Typ umwandeln, z. B. Text in Zahl oder Ganzzahl in Kommazahl"
+keywords = "cast typ umwandeln konvertieren conversion integer text real zahl"
+text = '''
+CAST(ausdruck AS typ)
+  CAST('42' AS INTEGER)
+  CAST(anzahl AS REAL) / gesamt       SQLite: Kommadivision
+  CAST(anzahl AS NUMERIC) / gesamt    PostgreSQL
+PostgreSQL Kurzform: '42'::int, preis::numeric(10,2), '2026-12-08'::date
+Ganzzahldivision: 7 / 2 = 3 in beiden -> 7 * 1.0 / 2 = 3.5
+ROUND(x, 2) rundet (PostgreSQL: x muss numeric sein -> ROUND(x::numeric, 2))
+'''
+
+[[entry]]
+name = "|| UPPER LENGTH SUBSTR"
+topic = "SQL"
+summary = "String-Funktionen: verketten, Länge, Teilstring, Groß/Klein, ersetzen"
+keywords = "string text verketten zusammenfügen länge teilstring großbuchstaben replace trim concat"
+text = '''
+vorname || ' ' || nachname     verketten (NULL macht alles NULL)
+UPPER(s)  LOWER(s)             Groß- / Kleinbuchstaben
+LENGTH(s)                      Länge
+SUBSTR(s, 1, 3)                ab Position 1 (!), 3 Zeichen
+  PostgreSQL auch: SUBSTRING(s FROM 1 FOR 3)
+TRIM(s)  LTRIM(s)  RTRIM(s)    Leerzeichen entfernen
+REPLACE(s, 'alt', 'neu')
+SQLite:     INSTR(s, 'x')      Position, 0 wenn nicht gefunden
+PostgreSQL: POSITION('x' IN s), CONCAT(a, b) (ignoriert NULL), LEFT(s, n)
+
+Beispiel:
+  SELECT UPPER(SUBSTR(name, 1, 1)) || LOWER(SUBSTR(name, 2)) FROM p;
+'''
+
+[[entry]]
+name = "Datum SQLite"
+topic = "SQL"
+summary = "Datum/Zeit in SQLite: date('now'), strftime, Datumsrechnung"
+keywords = "datum zeit heute jahr monat sqlite date strftime now julianday tage"
+text = '''
+SQLite speichert Datum als Text 'YYYY-MM-DD' (vergleichbar als String).
+date('now')                    heutiges Datum (UTC)
+datetime('now', 'localtime')   Datum + Uhrzeit lokal
+date('now', '-7 days')         vor 7 Tagen ('+1 month', 'start of month')
+strftime('%Y', datum)          Jahr als Text ('%m' Monat, '%d' Tag)
+julianday(b) - julianday(a)    Differenz in Tagen
+
+Beispiele:
+  SELECT * FROM b WHERE datum >= date('now', '-30 days');
+  SELECT CAST(strftime('%Y', geburt) AS INTEGER) AS jahr FROM p;
+'''
+
+[[entry]]
+name = "Datum PostgreSQL"
+topic = "SQL"
+summary = "Datum/Zeit in PostgreSQL: CURRENT_DATE, NOW(), EXTRACT, INTERVAL"
+keywords = "datum zeit heute jahr monat postgres extract interval now current_date age"
+text = '''
+CURRENT_DATE                     heutiges Datum (Typ date)
+NOW()  / CURRENT_TIMESTAMP       Zeitpunkt mit Zeitzone
+EXTRACT(YEAR FROM datum)         auch MONTH, DAY, DOW, HOUR
+DATE_TRUNC('month', ts)          auf Monatsanfang abschneiden
+datum + INTERVAL '7 days'        Datumsrechnung ('1 month', '2 hours')
+datum2 - datum1                  Differenz in Tagen (bei Typ date)
+AGE(geburt)                      Alter als Intervall
+TO_CHAR(datum, 'DD.MM.YYYY')     formatieren
+
+Beispiel:
+  SELECT * FROM b WHERE datum >= CURRENT_DATE - INTERVAL '30 days';
+'''
+
+[[entry]]
+name = "INSERT"
+topic = "SQL"
+summary = "Zeilen einfügen: einzeln, mehrere, aus SELECT"
+keywords = "einfügen hinzufügen neue zeile datensatz insert into values"
+text = '''
+INSERT INTO studenten (name, semester) VALUES ('Anna', 3);
+INSERT INTO studenten (name, semester) VALUES
+    ('Ben', 1),
+    ('Cem', 5);
+INSERT INTO archiv (id, name)
+    SELECT id, name FROM studenten WHERE semester > 10;
+Spaltenliste immer angeben; nicht genannte Spalten erhalten DEFAULT/NULL.
+Neue ID: PostgreSQL … RETURNING id;   SQLite: last_insert_rowid()
+         (SQLite >= 3.35 kennt auch RETURNING)
+'''
+
+[[entry]]
+name = "UPDATE"
+topic = "SQL"
+summary = "Vorhandene Zeilen ändern"
+keywords = "ändern aktualisieren bearbeiten update set werte modify"
+text = '''
+UPDATE tabelle
+SET spalte1 = wert1, spalte2 = wert2
+WHERE bedingung;
+Ohne WHERE werden ALLE Zeilen geändert!
+
+Beispiele:
+  UPDATE artikel SET preis = preis * 1.10 WHERE kategorie = 'Buch';
+  UPDATE studenten SET semester = semester + 1;
+  UPDATE k SET umsatz = (SELECT SUM(betrag) FROM b WHERE b.kunde_id = k.id);
+Tipp: Bedingung erst mit SELECT … WHERE testen.
+'''
+
+[[entry]]
+name = "DELETE"
+topic = "SQL"
+summary = "Zeilen löschen (Vorsicht ohne WHERE)"
+keywords = "löschen entfernen zeilen datensatz delete from truncate"
+text = '''
+DELETE FROM tabelle WHERE bedingung;
+DELETE FROM tabelle;              löscht ALLE Zeilen (Tabelle bleibt)
+PostgreSQL: TRUNCATE tabelle;     alle Zeilen, schnell
+
+Beispiele:
+  DELETE FROM bestellungen WHERE datum < '2020-01-01';
+  DELETE FROM kunden WHERE id NOT IN
+      (SELECT kunde_id FROM bestellungen WHERE kunde_id IS NOT NULL);
+In Transaktion testen: BEGIN; DELETE …; SELECT …; ROLLBACK;
+'''
+
+[[entry]]
+name = "CREATE TABLE"
+topic = "SQL"
+summary = "Tabelle anlegen mit Typen und Constraints"
+keywords = "tabelle anlegen erstellen create table typen constraint not null unique check default"
+text = '''
+CREATE TABLE studenten (
+    id        INTEGER PRIMARY KEY,
+    matrikel  INTEGER NOT NULL UNIQUE,
+    name      TEXT NOT NULL,
+    semester  INTEGER DEFAULT 1 CHECK (semester > 0),
+    email     VARCHAR(100),
+    note      NUMERIC(2,1),
+    erstellt  DATE DEFAULT CURRENT_DATE
+);
+CREATE TABLE IF NOT EXISTS …     kein Fehler, wenn vorhanden
+Typen: INTEGER, NUMERIC(p,s), REAL, TEXT, VARCHAR(n), DATE, BOOLEAN
+SQLite prüft Typen kaum (Typaffinität), PostgreSQL streng.
+'''
+
+[[entry]]
+name = "PRIMARY KEY"
+topic = "SQL"
+summary = "Primärschlüssel, auch zusammengesetzt"
+keywords = "primärschlüssel schlüssel eindeutig zusammengesetzt composite primary key id"
+text = '''
+Einspaltig:
+  id INTEGER PRIMARY KEY
+Zusammengesetzt (z. B. n:m-Tabelle):
+  CREATE TABLE belegungen (
+      student_id INTEGER REFERENCES studenten(id),
+      kurs_id    INTEGER REFERENCES kurse(id),
+      PRIMARY KEY (student_id, kurs_id)
+  );
+Primärschlüssel = UNIQUE + NOT NULL, höchstens einer pro Tabelle.
+(SQLite erlaubt aus Altgründen NULL in Nicht-INTEGER-Primärschlüsseln.)
+'''
+
+[[entry]]
+name = "FOREIGN KEY"
+topic = "SQL"
+summary = "Fremdschlüssel mit REFERENCES und ON DELETE CASCADE"
+keywords = "fremdschlüssel referenz beziehung foreign key references cascade löschen"
+text = '''
+kunde_id INTEGER REFERENCES kunden(id) ON DELETE CASCADE
+oder als Tabellen-Constraint:
+  FOREIGN KEY (kunde_id) REFERENCES kunden(id)
+      ON DELETE CASCADE        Kindzeilen mitlöschen
+      ON DELETE SET NULL       auf NULL setzen
+      ON DELETE RESTRICT       Löschen verhindern
+      ON UPDATE CASCADE
+
+SQLite: Fremdschlüssel sind standardmäßig AUS! Pro Verbindung:
+  PRAGMA foreign_keys = ON;
+PostgreSQL: immer aktiv.
+'''
+
+[[entry]]
+name = "Autoincrement / SERIAL"
+topic = "SQL"
+summary = "Automatisch hochzählende ID in SQLite und PostgreSQL"
+keywords = "autoincrement automatisch id hochzählen serial identity fortlaufend sequence"
+text = '''
+SQLite:
+  id INTEGER PRIMARY KEY            vergibt automatisch die nächste ID
+  id INTEGER PRIMARY KEY AUTOINCREMENT   IDs nie wiederverwenden
+  (genau "INTEGER", nicht INT)
+PostgreSQL:
+  id SERIAL PRIMARY KEY
+  id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY   (Standard-SQL)
+
+Beim INSERT die id einfach weglassen:
+  INSERT INTO kunden (name) VALUES ('Anna');
+'''
+
+[[entry]]
+name = "ALTER TABLE"
+topic = "SQL"
+summary = "Tabelle ändern: Spalte hinzufügen, umbenennen, löschen"
+keywords = "tabelle ändern spalte hinzufügen umbenennen löschen alter add column rename drop"
+text = '''
+ALTER TABLE kunden ADD COLUMN telefon TEXT;
+ALTER TABLE kunden RENAME COLUMN tel TO telefon;
+ALTER TABLE kunden RENAME TO kundschaft;
+ALTER TABLE kunden DROP COLUMN telefon;      SQLite ab 3.35
+
+Nur PostgreSQL:
+  ALTER TABLE k ALTER COLUMN name SET NOT NULL;
+  ALTER TABLE k ALTER COLUMN plz TYPE VARCHAR(10);
+  ALTER TABLE k ADD CONSTRAINT plz_ok CHECK (LENGTH(plz) = 5);
+'''
+
+[[entry]]
+name = "DROP TABLE IF EXISTS"
+topic = "SQL"
+summary = "Tabelle (oder View/Index) löschen"
+keywords = "tabelle löschen entfernen drop table if exists view index"
+text = '''
+DROP TABLE kunden;
+DROP TABLE IF EXISTS kunden;       kein Fehler, wenn nicht vorhanden
+DROP VIEW IF EXISTS v;
+DROP INDEX IF EXISTS idx_name;
+PostgreSQL: DROP TABLE kunden CASCADE;   abhängige Objekte mitlöschen
+
+Typischer Skriptanfang: zuerst abhängige (Kind-)Tabellen löschen.
+'''
+
+[[entry]]
+name = "CREATE VIEW"
+topic = "SQL"
+summary = "Sicht (gespeicherte Abfrage) anlegen"
+keywords = "view sicht gespeicherte abfrage virtuelle tabelle create view"
+text = '''
+CREATE VIEW aktive_kunden AS
+SELECT id, name FROM kunden WHERE aktiv = 1;
+
+SELECT * FROM aktive_kunden;       wie eine Tabelle verwenden
+DROP VIEW IF EXISTS aktive_kunden;
+PostgreSQL: CREATE OR REPLACE VIEW …
+'''
+
+[[entry]]
+name = "CREATE INDEX"
+topic = "SQL"
+summary = "Index anlegen für schnellere Suche"
+keywords = "index beschleunigen performance suche schnell create index unique"
+text = '''
+CREATE INDEX idx_kunden_name ON kunden(name);
+CREATE UNIQUE INDEX idx_email ON kunden(email);
+CREATE INDEX idx_b ON bestellungen(kunde_id, datum);   mehrspaltig
+DROP INDEX idx_kunden_name;
+Plan ansehen: EXPLAIN QUERY PLAN SELECT …   (SQLite)
+              EXPLAIN SELECT …              (PostgreSQL)
+'''
+
+[[entry]]
+name = "BEGIN / COMMIT / ROLLBACK"
+topic = "SQL"
+summary = "Transaktionen: mehrere Änderungen ganz oder gar nicht"
+keywords = "transaktion begin commit rollback rückgängig atomar transaction undo"
+text = '''
+BEGIN;                                       (auch BEGIN TRANSACTION;)
+UPDATE konten SET saldo = saldo - 100 WHERE id = 1;
+UPDATE konten SET saldo = saldo + 100 WHERE id = 2;
+COMMIT;                                      dauerhaft speichern
+ROLLBACK;                                    statt COMMIT: alles rückgängig
+
+SAVEPOINT sp1; … ROLLBACK TO sp1;            Teil zurücknehmen
+In psql/sqlite3 ohne BEGIN wird jede Anweisung sofort gespeichert.
+'''
+
+[[entry]]
+name = "ROW_NUMBER / RANK"
+topic = "SQL"
+summary = "Fensterfunktionen: Nummerieren und Ranglisten je Gruppe"
+keywords = "fensterfunktion window function row_number rank dense_rank over partition by rangliste platz"
+text = '''
+SELECT name, abteilung, gehalt,
+       ROW_NUMBER() OVER (PARTITION BY abteilung ORDER BY gehalt DESC) AS nr,
+       RANK()       OVER (ORDER BY gehalt DESC) AS rang,
+       DENSE_RANK() OVER (ORDER BY gehalt DESC) AS drang
+FROM mitarbeiter;
+  ROW_NUMBER  1 2 3 4   (immer eindeutig)
+  RANK        1 2 2 4   (Lücke nach Gleichstand)
+  DENSE_RANK  1 2 2 3   (ohne Lücke)
+Zeilen bleiben erhalten (anders als GROUP BY). SQLite ab 3.25.
+
+Top 1 je Gruppe (nicht in WHERE möglich -> Unterabfrage):
+  SELECT * FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY abteilung
+    ORDER BY gehalt DESC) AS nr FROM mitarbeiter) t WHERE nr = 1;
+'''
+
+[[entry]]
+name = "SUM() OVER"
+topic = "SQL"
+summary = "Laufende Summe, Anteil, Vorgänger mit Fensterfunktionen"
+keywords = "laufende summe kumuliert running total over lag lead anteil prozent fenster"
+text = '''
+SELECT datum, betrag,
+       SUM(betrag) OVER (ORDER BY datum) AS laufend,
+       SUM(betrag) OVER () AS gesamt,
+       100.0 * betrag / SUM(betrag) OVER () AS prozent,
+       LAG(betrag)  OVER (ORDER BY datum) AS vorher,
+       LEAD(betrag) OVER (ORDER BY datum) AS nachher
+FROM umsaetze;
+Laufende Summe je Gruppe: SUM(x) OVER (PARTITION BY kunde ORDER BY datum)
+Gleitender Schnitt: AVG(x) OVER (ORDER BY d ROWS BETWEEN 2 PRECEDING AND CURRENT ROW)
+'''
+
+[[entry]]
+name = "WITH (CTE)"
+topic = "SQL"
+summary = "Benannte Zwischenergebnisse mit WITH (Common Table Expression)"
+keywords = "with cte common table expression zwischenergebnis hilfstabelle benannt"
+text = '''
+WITH umsatz AS (
+    SELECT kunde_id, SUM(betrag) AS summe
+    FROM bestellungen
+    GROUP BY kunde_id
+),
+top AS (
+    SELECT * FROM umsatz WHERE summe > 1000
+)
+SELECT k.name, t.summe
+FROM top t JOIN kunden k ON k.id = t.kunde_id
+ORDER BY t.summe DESC;
+'''
+
+[[entry]]
+name = "WITH RECURSIVE"
+topic = "SQL"
+summary = "Rekursive Abfrage: Zahlenfolge zählen oder Hierarchie durchlaufen"
+keywords = "rekursiv recursive hierarchie baum zählen folge vorgesetzte nachfolger graph"
+text = '''
+Zählen 1..10:
+  WITH RECURSIVE zahlen(n) AS (
+      SELECT 1
+      UNION ALL
+      SELECT n + 1 FROM zahlen WHERE n < 10
+  )
+  SELECT n FROM zahlen;
+
+Hierarchie (alle Untergebenen von Chef 1):
+  WITH RECURSIVE unter(id, name, ebene) AS (
+      SELECT id, name, 0 FROM mitarbeiter WHERE id = 1
+      UNION ALL
+      SELECT m.id, m.name, u.ebene + 1
+      FROM mitarbeiter m JOIN unter u ON m.chef_id = u.id
+  )
+  SELECT * FROM unter;
+'''
+
+[[entry]]
+name = "sqlite3 Punktbefehle"
+topic = "SQL"
+summary = "sqlite3-Shell: .tables .schema .headers .mode .read .open"
+keywords = "sqlite3 shell kommandozeile punktbefehle dot commands tables schema mode headers read open"
+text = '''
+sqlite3 datei.db                Datenbank öffnen/anlegen
+sqlite3 datei.db < skript.sql   Skript ausführen
+.tables                Tabellen auflisten
+.schema tabelle        CREATE-Anweisung anzeigen
+.headers on            Spaltennamen anzeigen
+.mode column           tabellarisch (auch: box, table, csv, line)
+.read datei.sql        SQL-Datei ausführen
+.open datei.db         andere Datenbank öffnen
+.import --csv d.csv t  CSV in Tabelle importieren
+.output datei.txt      Ausgabe in Datei (.output ohne Argument: zurück)
+.quit                  beenden (auch Strg+D)
+Punktbefehle ohne Semikolon; SQL-Anweisungen mit ;
+'''
+
+[[entry]]
+name = "psql Metabefehle"
+topic = "SQL"
+summary = "psql: \\dt \\d \\l \\c \\i \\q und psql -d db -f datei.sql"
+keywords = "psql postgres postgresql shell metabefehle backslash dt describe tabellen datenbank verbinden"
+text = '''
+psql -d datenbank               verbinden (auch: psql -U user -h host db)
+psql -d datenbank -f datei.sql  Skript ausführen
+\l          Datenbanken auflisten
+\c db       mit Datenbank db verbinden
+\dt         Tabellen auflisten
+\d tabelle  Spalten und Constraints einer Tabelle
+\dv  \di    Views / Indizes
+\i datei.sql   SQL-Datei ausführen
+\x          erweiterte Anzeige an/aus (breite Zeilen)
+\timing     Laufzeit anzeigen
+\?  \h SELECT  Hilfe
+\q          beenden
+CREATE DATABASE uni;   (in psql, mit Semikolon)
+'''
+
+# ===== C =====
+
+[[entry]]
+name = "printf Formate"
+topic = "C"
+summary = "Formatangaben für printf: %d %u %ld %f %e %c %s %p %x %%"
+keywords = "printf ausgabe format formatierung platzhalter specifier prozent zahl string"
+text = '''
+%d / %i   int             %u   unsigned int
+%ld %lu   long            %lld %llu  long long
+%zu       size_t (sizeof, strlen)
+%f        double (auch float) %e  wissenschaftlich   %g  kürzer von beiden
+%c        char            %s   String (char *)
+%p        Zeiger, Argument als (void *) p
+%x %X     hexadezimal     %o   oktal     %#x mit 0x
+%%        Prozentzeichen
+
+Beispiele:
+  printf("%d von %u\n", a, b);
+  printf("Adresse: %p\n", (void *) &x);
+  printf("%zu Bytes\n", sizeof(int));
+'''
+
+[[entry]]
+name = "printf Breite/Genauigkeit"
+topic = "C"
+summary = "Feldbreite und Nachkommastellen: %5.2f %-10s %05d"
+keywords = "breite genauigkeit nachkommastellen ausrichten linksbündig rechtsbündig width precision runden"
+text = '''
+%5d       Breite 5, rechtsbündig      "   42"
+%-5d      linksbündig                 "42   "
+%05d      mit Nullen auffüllen        "00042"
+%.2f      2 Nachkommastellen          "3.14"
+%8.3f     Breite 8, 3 Nachkommastellen
+%-10s     String linksbündig Breite 10
+%.3s      höchstens 3 Zeichen
+%*d       Breite als Argument: printf("%*d", breite, x)
+%+d       immer mit Vorzeichen
+
+Beispiel (Tabelle):
+  printf("%-10s|%6.2f\n", name, preis);
+'''
+
+[[entry]]
+name = "scanf"
+topic = "C"
+summary = "Eingabe lesen: &-Operator, %lf für double, Rückgabewert prüfen"
+keywords = "scanf eingabe einlesen lesen tastatur input format adresse lf double"
+text = '''
+int n; double d; char s[32];
+if (scanf("%d %lf", &n, &d) != 2) { /* Fehler */ }
+scanf("%31s", s);              KEIN & bei Arrays, Breite gegen Überlauf
+scanf(" %c", &c);              Leerzeichen vor %c überspringt '\n'
+
+Fallen:
+  &x vergessen -> Absturz/UB
+  double braucht %lf (bei printf reicht %f), float %f
+  Rückgabe = Anzahl gelesener Werte, EOF bei Dateiende
+  Bei Fehleingabe bleibt der Text im Puffer -> Endlosschleife;
+  sicherer: fgets + sscanf / strtol
+  %s liest nur bis zum Leerzeichen; ganze Zeile: fgets
+'''
+
+[[entry]]
+name = "Ganzzahltypen / limits.h"
+topic = "C"
+summary = "Größen und Grenzen von char, int, long; INT_MAX, stdint.h"
+keywords = "datentypen ganzzahl int long short char größe grenzen limits int_max overflow stdint uint8_t"
+text = '''
+Typ          typisch (64-Bit Linux)   Grenzen (limits.h)
+char         1 Byte                   CHAR_MIN..CHAR_MAX (signed?: plattformabhängig)
+short        2 Byte                   SHRT_MIN..SHRT_MAX
+int          4 Byte                   INT_MIN..INT_MAX (-2147483648..2147483647)
+long         8 Byte                   LONG_MIN..LONG_MAX
+long long    8 Byte                   LLONG_MIN..LLONG_MAX
+unsigned int 4 Byte                   0..UINT_MAX (4294967295)
+Garantiert nur: char <= short <= int <= long <= long long.
+
+#include <stdint.h>: int8_t uint8_t int32_t uint64_t (feste Größe)
+#include <stdbool.h>: bool, true, false
+#include <float.h>: DBL_MAX, DBL_EPSILON
+'''
+
+[[entry]]
+name = "sizeof / Arraylänge"
+topic = "C"
+summary = "Größe in Bytes; Elementanzahl eines Arrays mit sizeof a / sizeof a[0]"
+keywords = "sizeof größe bytes arraylänge anzahl elemente array length count"
+text = '''
+sizeof(int)        Größe des Typs in Bytes (Typ size_t, Ausgabe %zu)
+sizeof x           Größe einer Variablen
+int a[10];
+size_t n = sizeof a / sizeof a[0];     -> 10
+
+Falle: In einer Funktion ist ein Array-Parameter nur ein Zeiger!
+  void f(int a[]) { sizeof a; }        -> 8 (Zeigergröße), nicht 40
+  -> Länge immer als extra Parameter übergeben: void f(int *a, size_t n)
+sizeof "abc" == 4 (mit '\0'),  strlen("abc") == 3
+'''
+
+[[entry]]
+name = "Bitoperatoren"
+topic = "C"
+summary = "& | ^ ~ << >>: Bits setzen, löschen, umschalten, testen, Masken"
+keywords = "bit bitoperator und oder xor schieben maske setzen löschen toggle test shift mask"
+text = '''
+a & b    UND       a | b   ODER      a ^ b   XOR
+~a       NICHT     a << n  links schieben (*2^n)   a >> n  rechts (/2^n)
+
+x |=  (1u << n);          Bit n setzen
+x &= ~(1u << n);          Bit n löschen
+x ^=  (1u << n);          Bit n umschalten
+if (x & (1u << n))        Bit n testen
+(x >> n) & 1u             Wert von Bit n (0/1)
+x & 0xFF                  untere 8 Bit (Maske)
+(x >> 4) & 0xF            Bits 4..7
+Mit unsigned arbeiten: Schieben negativer Werte / um >= Breite ist UB
+bzw. implementierungsabhängig.
+'''
+
+[[entry]]
+name = "Operatorrangfolge"
+topic = "C"
+summary = "Fallen bei Vorrang: & vs ==, Shifts, *p++, Zuweisung in if"
+keywords = "operator rangfolge vorrang priorität klammern precedence fallstrick"
+text = '''
+Hoch -> niedrig (Auszug):
+  () [] -> .  |  ! ~ ++ -- * & (unär) sizeof (cast)  |  * / %  |  + -
+  << >>  |  < <= > >=  |  == !=  |  &  |  ^  |  |  |  &&  |  ||  |  ?:  |  = +=
+
+Fallen:
+  if (x & 1 == 0)     == bindet stärker -> x & (1 == 0); richtig: (x & 1) == 0
+  a << 1 + 1          = a << 2 (+ bindet stärker als <<)
+  *p++                = *(p++): Zeiger erhöhen, alten Wert lesen
+  (*p)++              Wert erhöhen
+  if (x = 5)          Zuweisung, immer wahr -> == (gcc -Wall warnt)
+  a < b < c           ist (a < b) < c, also 0/1 < c
+Im Zweifel klammern.
+'''
+
+[[entry]]
+name = "Division / Modulo"
+topic = "C"
+summary = "Ganzzahldivision, Modulo mit negativen Zahlen, Rundung"
+keywords = "division ganzzahl modulo rest negativ runden abschneiden integer division remainder"
+text = '''
+7 / 2   == 3          Ganzzahldivision schneidet ab (Richtung 0)
+-7 / 2  == -3
+7 % 3   == 1
+-7 % 3  == -1         Vorzeichen folgt dem Dividenden (C99)
+7 % -3  == 1
+7 / 2.0 == 3.5        mindestens ein Operand double
+(double) a / b        Cast VOR der Division
+Division durch 0 bei int: UB (Absturz); INT_MIN / -1: UB
+
+Immer nicht-negativer Rest:
+  ((a % n) + n) % n
+Aufrunden (positive Zahlen): (a + b - 1) / b
+'''
+
+[[entry]]
+name = "Typumwandlung / Cast"
+topic = "C"
+summary = "Implizite Konvertierung, explizite Casts, signed/unsigned-Falle"
+keywords = "cast typumwandlung konvertierung implizit explizit signed unsigned promotion"
+text = '''
+(typ) ausdruck            expliziter Cast
+double d = (double) summe / anzahl;
+int i = (int) 3.9;        -> 3 (abgeschnitten, nicht gerundet)
+int r = (int) lround(x);  runden (math.h, -lm)
+
+Implizit:
+  char/short -> int in Ausdrücken (Promotion)
+  int + double -> double
+  signed + unsigned gleicher Größe -> unsigned!
+    -1 < 1u   ist FALSCH (-1 wird zu UINT_MAX)
+    for (size_t i = n - 1; i >= 0; i--)  Endlosschleife (immer >= 0)
+  double -> int: Nachkommastellen gehen verloren
+'''
+
+[[entry]]
+name = "Zeiger und Arrays"
+topic = "C"
+summary = "Zeiger deklarieren, & und *, Arrays als Zeiger, Übergabe an Funktionen"
+keywords = "zeiger pointer adresse dereferenzieren array stern kaufmanns und referenz"
+text = '''
+int x = 5;
+int *p = &x;        p zeigt auf x (& = Adresse von)
+*p = 7;             x ist jetzt 7 (* = Dereferenzierung)
+int *q = NULL;      zeigt auf nichts; *q ist UB
+
+int a[5];
+int *p = a;         Array zerfällt zu Zeiger auf a[0]
+a[i] == *(a + i)    gleichbedeutend
+
+Werte in Funktion ändern:
+  void tausch(int *a, int *b) { int t = *a; *a = *b; *b = t; }
+  tausch(&x, &y);
+Zeiger auf Zeiger: int **pp = &p;
+'''
+
+[[entry]]
+name = "Zeigerarithmetik"
+topic = "C"
+summary = "p + 1, p++, Differenz zweier Zeiger, Array durchlaufen"
+keywords = "zeigerarithmetik pointer arithmetic inkrement differenz ptrdiff durchlaufen"
+text = '''
+p + 1     zeigt auf nächstes ELEMENT (Adresse + sizeof(*p))
+p++       weiterschieben
+q - p     Abstand in Elementen (Typ ptrdiff_t, %td)
+p < q     vergleichen nur innerhalb desselben Arrays sinnvoll
+Zeiger direkt hinter das Array (a + n) ist erlaubt, dereferenzieren nicht.
+
+Beispiel:
+  int a[] = {1, 2, 3};
+  for (int *p = a; p < a + 3; p++)
+      printf("%d\n", *p);
+  size_t len = (size_t) (ende - anfang);
+'''
+
+[[entry]]
+name = "const-Zeiger"
+topic = "C"
+summary = "const int *p vs int *const p vs const int *const p"
+keywords = "const zeiger konstant pointer to const const pointer lesen schreibschutz"
+text = '''
+Von rechts nach links lesen:
+const int *p        Zeiger auf konstanten int: *p = 1 verboten, p++ erlaubt
+int const *p        dasselbe
+int *const p = &x;  konstanter Zeiger: p++ verboten, *p = 1 erlaubt
+const int *const p  beides verboten
+
+Typisch für Parameter, die nur gelesen werden:
+  size_t laenge(const char *s);
+String-Literale nicht ändern: const char *s = "abc";  (s[0] = 'x' ist UB)
+'''
+
+[[entry]]
+name = "Strings / string.h"
+topic = "C"
+summary = "strlen strcpy strncpy strcmp strcat strchr strstr mit Fallen"
+keywords = "string zeichenkette strlen strcpy strcmp vergleichen kopieren anhängen suchen strcat strchr strstr"
+text = '''
+#include <string.h>
+strlen(s)            Länge ohne '\0'
+strcpy(ziel, q)      kopieren – Ziel muss groß genug sein!
+strncpy(z, q, n)     schreibt KEIN '\0', wenn q >= n Zeichen -> z[n-1] = '\0'
+snprintf(z, sizeof z, "%s", q)   sicherer kopieren
+strcmp(a, b)         0 bei gleich, <0 / >0 sonst (NICHT a == b!)
+strncmp(a, b, n)     nur erste n Zeichen
+strcat(z, q)         anhängen (Platz!)
+strchr(s, 'c')       Zeiger auf erstes 'c' oder NULL (strrchr: letztes)
+strstr(s, "teil")    Zeiger auf Teilstring oder NULL
+
+Beispiel:
+  if (strcmp(eingabe, "quit") == 0) break;
+  char *nl = strchr(zeile, '\n'); if (nl) *nl = '\0';
+'''
+
+[[entry]]
+name = "strtok"
+topic = "C"
+summary = "String an Trennzeichen zerlegen"
+keywords = "strtok zerlegen splitten trennen token wörter csv split"
+text = '''
+char zeile[] = "a,b,,c";          muss änderbar sein (kein Literal!)
+for (char *t = strtok(zeile, ","); t != NULL; t = strtok(NULL, ",")) {
+    printf("[%s]\n", t);          -> [a] [b] [c]
+}
+Fallen:
+  strtok verändert den String (setzt '\0')
+  leere Felder (,,) werden übersprungen
+  hat inneren Zustand: nicht verschachtelt verwenden (POSIX: strtok_r)
+  Trennzeichen-Argument ist eine MENGE: " \t\n"
+'''
+
+[[entry]]
+name = "memcpy / memset / memmove"
+topic = "C"
+summary = "Speicherbereiche kopieren, füllen, überlappend verschieben"
+keywords = "memcpy memset memmove speicher kopieren füllen nullen bytes memory copy"
+text = '''
+#include <string.h>
+memcpy(ziel, quelle, n)    n Bytes kopieren, Bereiche dürfen NICHT überlappen
+memmove(ziel, quelle, n)   wie memcpy, Überlappung erlaubt
+memset(p, 0, n)            n Bytes auf 0 setzen
+memcmp(a, b, n)            Bytes vergleichen (0 = gleich)
+n ist in BYTES: Anzahl * sizeof(*p)
+
+Beispiele:
+  memcpy(kopie, a, n * sizeof a[0]);
+  memset(arr, 0, sizeof arr);            Array nullen
+  memset(arr, 1, sizeof arr) setzt Bytes auf 1, nicht ints auf 1!
+'''
+
+[[entry]]
+name = "malloc / free"
+topic = "C"
+summary = "Dynamischer Speicher: malloc, calloc, free mit NULL-Prüfung"
+keywords = "malloc calloc free dynamisch speicher heap reservieren freigeben allocate memory"
+text = '''
+#include <stdlib.h>
+int *a = malloc(n * sizeof *a);        uninitialisiert
+if (a == NULL) { perror("malloc"); exit(EXIT_FAILURE); }
+int *b = calloc(n, sizeof *b);         mit 0 initialisiert
+…
+free(a);
+a = NULL;                              gegen doppeltes free / use after free
+
+Regeln:
+  jedes malloc genau ein free
+  free(NULL) ist erlaubt
+  String: malloc(strlen(s) + 1) für '\0'
+  kein Cast nötig in C: int *a = malloc(…)
+'''
+
+[[entry]]
+name = "realloc"
+topic = "C"
+summary = "Speicher vergrößern: sicheres realloc-Muster mit Hilfszeiger"
+keywords = "realloc vergrößern wachsen dynamisches array resize grow speicher"
+text = '''
+int *tmp = realloc(a, neu * sizeof *a);
+if (tmp == NULL) {
+    free(a);                 a ist bei Fehler noch gültig!
+    exit(EXIT_FAILURE);
+}
+a = tmp;
+
+Falsch: a = realloc(a, …);   bei NULL ist der alte Speicher verloren (Leck)
+Inhalt bleibt erhalten, neuer Teil ist uninitialisiert.
+Adresse kann sich ändern: alte Zeiger in den Block sind danach ungültig.
+Wachstum: Kapazität verdoppeln (cap = cap ? cap * 2 : 8).
+'''
+
+[[entry]]
+name = "struct / typedef / ->"
+topic = "C"
+summary = "Strukturen definieren, typedef, Zugriff mit . und ->"
+keywords = "struct struktur typedef pfeil punkt zugriff member feld record verbund"
+text = '''
+typedef struct {
+    char name[32];
+    int alter;
+} Person;
+
+Person p = { "Anna", 21 };
+Person q = { .alter = 22, .name = "Ben" };   benannte Initialisierung
+p.alter = 22;                 Zugriff über Variable: .
+Person *pp = &p;
+pp->alter = 23;               Zugriff über Zeiger: -> (= (*pp).alter)
+
+Selbstreferenz (Liste) braucht den struct-Namen:
+  typedef struct Knoten { int wert; struct Knoten *next; } Knoten;
+Übergabe: großer struct besser als const Person *.
+'''
+
+[[entry]]
+name = "enum"
+topic = "C"
+summary = "Aufzählungstypen mit benannten Konstanten"
+keywords = "enum aufzählung konstanten zustand state enumeration"
+text = '''
+enum farbe { ROT, GRUEN, BLAU };          0, 1, 2
+enum status { OK = 0, FEHLER = -1, WARTEN = 5 };
+typedef enum { MO = 1, DI, MI } Tag;       DI = 2, MI = 3
+
+enum farbe f = GRUEN;
+switch (f) {
+    case ROT:   …; break;
+    case GRUEN: …; break;
+    default:    break;
+}
+enum-Werte sind int; keine Bereichsprüfung durch den Compiler.
+'''
+
+[[entry]]
+name = "union"
+topic = "C"
+summary = "Union: mehrere Felder teilen sich denselben Speicher"
+keywords = "union speicher teilen gemeinsam überlagern varianten tagged"
+text = '''
+union wert {
+    int i;
+    float f;
+    char bytes[4];
+};
+sizeof(union wert) = Größe des größten Felds (ggf. plus Ausrichtung)
+Nur das zuletzt geschriebene Feld sinnvoll lesen.
+
+Tagged Union:
+  struct zahl {
+      enum { INT, FLOAT } typ;
+      union { int i; float f; } u;
+  };
+'''
+
+[[entry]]
+name = "static / extern"
+topic = "C"
+summary = "Speicherklassen: static lokal/global, extern über Dateien"
+keywords = "static extern global lokal sichtbarkeit lebensdauer speicherklasse mehrere dateien"
+text = '''
+static int zaehler = 0;     in Funktion: behält Wert zwischen Aufrufen
+                            (einmal initialisiert, standardmäßig 0)
+static int hilfe(void)      auf Dateiebene: nur in dieser .c-Datei sichtbar
+static int g;               globale Variable nur in dieser Datei
+
+extern int global;          Deklaration im Header (kein Speicher)
+int global = 0;             Definition in GENAU einer .c-Datei
+Globale und static-Variablen sind 0-initialisiert, lokale NICHT.
+'''
+
+[[entry]]
+name = "Funktionszeiger / qsort"
+topic = "C"
+summary = "Funktionszeiger, typedef und qsort-Vergleichsfunktion"
+keywords = "funktionszeiger function pointer qsort sortieren vergleich comparator callback typedef"
+text = '''
+int (*op)(int, int) = add;        Zeiger auf Funktion int add(int, int)
+int r = op(2, 3);
+typedef int (*Op)(int, int);      Op op = mul;
+
+qsort (stdlib.h):
+  int cmp_int(const void *a, const void *b) {
+      int x = *(const int *) a, y = *(const int *) b;
+      return (x > y) - (x < y);   nicht x - y (Überlauf!)
+  }
+  qsort(arr, n, sizeof arr[0], cmp_int);
+
+Strings (char *namen[]):
+  int cmp_str(const void *a, const void *b) {
+      return strcmp(*(char *const *) a, *(char *const *) b);
+  }
+'''
+
+[[entry]]
+name = "atoi / strtol"
+topic = "C"
+summary = "Text in Zahl umwandeln, mit Fehlerprüfung über strtol"
+keywords = "atoi strtol strtod umwandeln string zeichenkette text zahl konvertieren parsen fehlerprüfung"
+text = '''
+int n = atoi("42");        kein Fehlererkennung: "abc" -> 0
+double d = atof("3.5");
+
+Mit Prüfung:
+  #include <errno.h>
+  char *ende;
+  errno = 0;
+  long v = strtol(s, &ende, 10);       Basis 10 (16 für hex, 0 = auto)
+  if (ende == s || *ende != '\0' || errno == ERANGE) {
+      fprintf(stderr, "keine gültige Zahl: %s\n", s);
+  }
+strtod(s, &ende) für double, strtoul für unsigned long.
+'''
+
+[[entry]]
+name = "stdlib.h"
+topic = "C"
+summary = "abs, rand/srand(time(NULL)), exit, EXIT_SUCCESS"
+keywords = "stdlib zufall zufallszahl rand srand abs exit beenden random"
+text = '''
+#include <stdlib.h>
+#include <time.h>
+srand((unsigned) time(NULL));   EINMAL am Programmstart
+int r = rand() % 6 + 1;         Würfel 1..6 (rand: 0..RAND_MAX)
+double z = rand() / (RAND_MAX + 1.0);   in [0, 1)
+
+abs(int)  labs(long)  fabs(double, math.h)
+exit(EXIT_SUCCESS);   exit(EXIT_FAILURE);   Programm sofort beenden
+return 0; in main entspricht exit(0)
+getenv("HOME")   system("ls")   (system nur im Notfall)
+'''
+
+[[entry]]
+name = "math.h"
+topic = "C"
+summary = "sqrt pow fabs floor ceil round – Linken mit -lm"
+keywords = "mathe math wurzel potenz betrag runden abrunden aufrunden sqrt pow floor ceil lm"
+text = '''
+#include <math.h>        Linken: gcc main.c -o main -lm  (-lm ans Ende!)
+sqrt(x)      Wurzel           pow(b, e)    Potenz (nicht ^ !)
+fabs(x)      Betrag (double)  floor(x)     abrunden    ceil(x)   aufrunden
+round(x)     runden           trunc(x)     abschneiden
+fmod(a, b)   Rest für double  log(x) ln    log10(x)    exp(x)
+sin cos tan (Bogenmaß)        M_PI (POSIX, nicht C-Standard)
+Alle liefern double. Ganzzahlpotenz besser mit Schleife oder 1 << n.
+Vergleich von double nie mit ==: fabs(a - b) < 1e-9
+'''
+
+[[entry]]
+name = "ctype.h"
+topic = "C"
+summary = "Zeichen prüfen und umwandeln: isdigit isalpha isspace toupper"
+keywords = "ctype zeichen prüfen ziffer buchstabe großbuchstabe umwandeln isdigit isalpha toupper tolower"
+text = '''
+#include <ctype.h>
+isdigit(c)   Ziffer 0-9       isalpha(c)  Buchstabe     isalnum(c)
+isspace(c)   Leerraum         isupper(c) islower(c)     ispunct(c)
+toupper(c)   tolower(c)       geben int zurück
+
+Falle: Argument muss als unsigned char darstellbar oder EOF sein:
+  isdigit((unsigned char) s[i])
+Ziffer -> Zahl: c - '0'
+
+Beispiel:
+  for (char *p = s; *p; p++) *p = (char) toupper((unsigned char) *p);
+'''
+
+[[entry]]
+name = "Datei-I/O fopen"
+topic = "C"
+summary = "Dateien öffnen, lesen, schreiben: fopen fgets fscanf fprintf fclose"
+keywords = "datei öffnen lesen schreiben fopen fclose fgets fprintf fscanf file io modus"
+text = '''
+FILE *f = fopen("daten.txt", "r");
+if (f == NULL) { perror("daten.txt"); return 1; }
+char zeile[256];
+while (fgets(zeile, sizeof zeile, f) != NULL) {   enthält '\n'
+    zeile[strcspn(zeile, "\n")] = '\0';           Zeilenumbruch entfernen
+}
+fclose(f);
+
+Modi: "r" lesen  "w" schreiben (leert!)  "a" anhängen  "r+" lesen+schreiben
+      "rb"/"wb" binär (fread/fwrite)
+fprintf(f, "%d\n", x);         fscanf(f, "%d", &x) == 1
+fputs(s, f)   fgetc(f)   stderr/stdout sind auch FILE *
+'''
+
+[[entry]]
+name = "feof-Falle"
+topic = "C"
+summary = "Warum while (!feof(f)) falsch ist – richtig auf Rückgabewert prüfen"
+keywords = "feof eof dateiende schleife fehler letzte zeile doppelt end of file"
+text = '''
+Falsch:
+  while (!feof(f)) { fgets(buf, sizeof buf, f); … }
+  feof wird erst NACH einem gescheiterten Lesen wahr -> letzte Zeile doppelt.
+
+Richtig: Rückgabewert der Lesefunktion prüfen
+  while (fgets(buf, sizeof buf, f) != NULL) { … }
+  while (fscanf(f, "%d", &x) == 1) { … }
+  int c; while ((c = fgetc(f)) != EOF) { … }    c muss int sein, nicht char!
+feof/ferror erst danach, um den Grund des Endes zu unterscheiden.
+'''
+
+[[entry]]
+name = "argc / argv"
+topic = "C"
+summary = "Kommandozeilenargumente in main auswerten"
+keywords = "argc argv kommandozeile argumente parameter main programmstart arguments"
+text = '''
+int main(int argc, char *argv[]) {
+    if (argc < 2) {
+        fprintf(stderr, "Aufruf: %s datei\n", argv[0]);
+        return EXIT_FAILURE;
+    }
+    for (int i = 1; i < argc; i++)
+        printf("Argument %d: %s\n", i, argv[i]);
+    return EXIT_SUCCESS;
+}
+argv[0] = Programmname, argv[argc] == NULL
+Zahlen sind Strings -> strtol(argv[1], &ende, 10)
+Aufruf: ./prog eingabe.txt 42
+'''
+
+[[entry]]
+name = "#define / Makros"
+topic = "C"
+summary = "Konstanten und Makros mit Klammern; #ifdef, #if"
+keywords = "define makro präprozessor konstante ifdef ifndef bedingte kompilierung macro preprocessor"
+text = '''
+#define MAX 100
+#define QUADRAT(x) ((x) * (x))        Parameter UND Ganzes klammern
+  ohne Klammern: QUADRAT(a + 1) -> a + 1 * a + 1
+  Seiteneffekte: QUADRAT(i++) erhöht i zweimal (UB)
+#define DEBUG
+#ifdef DEBUG
+    fprintf(stderr, "x = %d\n", x);
+#endif
+#if MAX > 50 … #elif … #else … #endif
+#undef MAX
+gcc -DDEBUG main.c       Makro beim Kompilieren setzen
+gcc -E main.c            Präprozessor-Ausgabe ansehen
+'''
+
+[[entry]]
+name = "Include-Guard / Header"
+topic = "C"
+summary = "Header-Datei mit Include-Guard, Aufteilung auf mehrere .c-Dateien"
+keywords = "header include guard ifndef pragma once deklaration prototyp mehrere dateien modul"
+text = '''
+/* liste.h */
+#ifndef LISTE_H
+#define LISTE_H
+#include <stddef.h>
+typedef struct Liste Liste;
+Liste *liste_neu(void);
+void liste_add(Liste *l, int x);
+#endif
+
+/* liste.c */  #include "liste.h"   Definitionen
+/* main.c */   #include "liste.h"   Verwendung
+#include <…> Systemheader, "…" eigene Header
+Bauen: gcc -Wall main.c liste.c -o prog
+Header enthalten Deklarationen, keine Funktionsdefinitionen/Variablendefinitionen.
+'''
+
+[[entry]]
+name = "Undefiniertes Verhalten"
+topic = "C"
+summary = "UB-Klassiker: uninitialisiert, out of bounds, use after free, Überlauf"
+keywords = "undefined behaviour ub absturz segfault speicherfehler uninitialisiert überlauf out of bounds use after free"
+text = '''
+Typisches UB (Programm "funktioniert" manchmal trotzdem):
+  int x; printf("%d", x);          uninitialisierte lokale Variable
+  a[10] bei int a[10];             Zugriff außerhalb (gültig: 0..9)
+  free(p); *p = 1;                 use after free
+  free(p); free(p);                double free
+  int *f(void) { int x; return &x; }   Zeiger auf lokale Variable
+  INT_MAX + 1                      Überlauf signed int (unsigned: definiert, modulo)
+  *NULL                            Nullzeiger dereferenzieren
+  i = i++ + 1;                     mehrfache Änderung ohne Sequenzpunkt
+  String ohne '\0' an strlen/printf
+
+Finden: gcc -Wall -Wextra -g -fsanitize=address,undefined  und  valgrind
+'''
+
+[[entry]]
+name = "gcc Flags"
+topic = "C"
+summary = "gcc -Wall -Wextra -g -O2 -std=c11 -fsanitize -lm"
+keywords = "gcc compiler kompilieren übersetzen warnungen flags optionen sanitizer debug optimierung"
+text = '''
+gcc -Wall -Wextra -std=c11 -g main.c -o main
+  -Wall -Wextra     wichtige Warnungen (immer!)  -Werror  Warnungen = Fehler
+  -pedantic         streng nach Standard
+  -std=c11          Sprachstandard (c99, c17)
+  -g                Debuginfos für gdb/valgrind
+  -O0 / -O2         ohne / mit Optimierung
+  -fsanitize=address,undefined   Speicher- und UB-Fehler zur Laufzeit melden
+  -c                nur übersetzen -> main.o
+  -o name           Ausgabedatei
+  -I dir  -L dir  -lm   Include-Pfad, Bibliothekspfad, libm linken
+Mehrere Dateien: gcc -Wall main.c liste.c -o prog
+'''
+
+[[entry]]
+name = "valgrind"
+topic = "C"
+summary = "Speicherlecks und ungültige Zugriffe finden"
+keywords = "valgrind speicherleck memory leak speicherfehler invalid read write memcheck"
+text = '''
+gcc -g -O0 main.c -o main
+valgrind --leak-check=full ./main arg1
+  --show-leak-kinds=all     alle Arten von Lecks
+  --track-origins=yes       Herkunft uninitialisierter Werte
+
+Meldungen:
+  Invalid read/write of size 4    Zugriff außerhalb / nach free
+  Conditional jump … uninitialised value
+  definitely lost: 40 bytes       Leck (free fehlt)
+  ERROR SUMMARY: 0 errors          Ziel
+Nicht zusammen mit -fsanitize=address verwenden.
+'''
+
+# ===== Make =====
+
+[[entry]]
+name = "Regel (target: deps)"
+topic = "Make"
+summary = "Aufbau einer Makefile-Regel – Rezeptzeilen beginnen mit TAB"
+keywords = "makefile regel ziel abhängigkeit rezept tab target dependency recipe missing separator"
+text = '''
+ziel: abhängigkeit1 abhängigkeit2
+<TAB>befehl
+<TAB>befehl
+
+Die Befehlszeilen MÜSSEN mit einem Tabulator beginnen, nicht mit Leerzeichen!
+Fehler sonst: "*** missing separator.  Stop."
+Ziel wird neu gebaut, wenn es fehlt oder eine Abhängigkeit neuer ist.
+Erste Regel = Standardziel (bei "make" ohne Argument).
+@befehl     Befehl nicht anzeigen
+-befehl     Fehler ignorieren
+'''
+
+[[entry]]
+name = "Variablen CC CFLAGS"
+topic = "Make"
+summary = "Variablen CC, CFLAGS, LDFLAGS, LDLIBS setzen und verwenden"
+keywords = "makefile variable cc cflags ldflags ldlibs compiler optionen setzen"
+text = '''
+CC      = gcc
+CFLAGS  = -Wall -Wextra -std=c11 -g
+LDFLAGS =
+LDLIBS  = -lm
+
+prog: main.o
+<TAB>$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+Verwenden: $(VAR) oder ${VAR}
+VAR := wert    sofort auswerten     VAR += mehr   anhängen
+VAR ?= wert    nur, wenn nicht gesetzt
+Überschreiben beim Aufruf: make CFLAGS="-O2"
+'''
+
+[[entry]]
+name = "$@ $< $^"
+topic = "Make"
+summary = "Automatische Variablen: Ziel, erste Abhängigkeit, alle Abhängigkeiten"
+keywords = "automatische variablen ziel abhängigkeit makefile dollar at automatic variables"
+text = '''
+$@    Name des Ziels
+$<    erste Abhängigkeit
+$^    alle Abhängigkeiten (ohne Duplikate)
+$?    alle Abhängigkeiten, die neuer als das Ziel sind
+$*    Stamm bei Musterregeln (main bei main.o)
+
+Beispiel:
+  prog: main.o liste.o
+  <TAB>$(CC) -o $@ $^          -> gcc -o prog main.o liste.o
+'''
+
+[[entry]]
+name = "%.o: %.c"
+topic = "Make"
+summary = "Musterregel: jede .c-Datei zu .o übersetzen"
+keywords = "musterregel pattern rule prozent objektdatei wildcard patsubst"
+text = '''
+%.o: %.c
+<TAB>$(CC) $(CFLAGS) -c $< -o $@
+
+Mit Header-Abhängigkeit:
+  %.o: %.c defs.h
+  <TAB>$(CC) $(CFLAGS) -c $< -o $@
+
+Dateilisten:
+  SRC = $(wildcard *.c)
+  OBJ = $(SRC:.c=.o)              oder $(patsubst %.c,%.o,$(SRC))
+'''
+
+[[entry]]
+name = ".PHONY / clean"
+topic = "Make"
+summary = "Ziele ohne Datei (all, clean) als .PHONY markieren"
+keywords = "phony clean all aufräumen löschen ziel ohne datei makefile"
+text = '''
+.PHONY: all clean run
+
+all: prog
+
+clean:
+<TAB>rm -f prog *.o
+
+run: prog
+<TAB>./prog
+
+.PHONY: Ziel ist kein Dateiname -> wird immer ausgeführt,
+auch wenn eine Datei "clean" existiert.
+'''
+
+[[entry]]
+name = "make Aufruf"
+topic = "Make"
+summary = "make, make ziel, make -j, make -n, make -B"
+keywords = "make aufruf parallel ziel neu bauen trockenlauf jobs dry run"
+text = '''
+make              erstes Ziel bauen
+make clean        bestimmtes Ziel
+make -j4          4 Jobs parallel (make -j$(nproc))
+make -n           nur anzeigen, was ausgeführt würde
+make -B           alles neu bauen
+make -f anderes.mk
+make -C ordner    in ordner ausführen
+make VAR=wert     Variable überschreiben
+"Nothing to be done" / "is up to date": nichts geändert.
+'''
+
+[[entry]]
+name = "Makefile Vorlage"
+topic = "Make"
+summary = "Typisches Makefile für mehrere .c-Dateien"
+keywords = "makefile vorlage beispiel template mehrere dateien projekt komplett"
+text = '''
+CC      = gcc
+CFLAGS  = -Wall -Wextra -std=c11 -g
+LDLIBS  = -lm
+OBJ     = main.o liste.o util.o
+
+.PHONY: all clean
+all: prog
+
+prog: $(OBJ)
+    $(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
+
+%.o: %.c liste.h util.h
+    $(CC) $(CFLAGS) -c $< -o $@
+
+clean:
+    rm -f prog $(OBJ)
+Eingerückte Zeilen beginnen in der Datei mit einem TAB (hier als Leerzeichen gezeigt).
+'''
+
+[[entry]]
+name = "Implizite Regeln"
+topic = "Make"
+summary = "make kennt eingebaute Regeln: Makefile fast ohne Rezepte"
+keywords = "implizite regeln eingebaut builtin kurz minimal makefile ohne rezept"
+text = '''
+make kann .c -> .o und .o -> Programm schon selbst:
+  CFLAGS = -Wall -g
+  LDLIBS = -lm
+  prog: prog.o liste.o
+Ohne Makefile:  make prog   baut prog aus prog.c mit $(CC) $(CFLAGS)
+make -p zeigt alle eingebauten Regeln.
+'''
+
+# ===== gdb =====
+
+[[entry]]
+name = "gdb starten"
+topic = "gdb"
+summary = "Programm im Debugger starten: mit -g kompilieren, gdb ./prog, run"
+keywords = "gdb debugger debuggen starten run argumente kompilieren debug start args"
+text = '''
+gcc -g -O0 -Wall main.c -o prog      erst mit Debuginfos kompilieren!
+gdb ./prog
+gdb --args ./prog eingabe.txt 42     mit Argumenten starten
+(gdb) run                    starten (kurz: r)
+(gdb) run arg1 arg2          mit Argumenten
+(gdb) run < eingabe.txt      stdin aus Datei
+(gdb) start                  bis zum Anfang von main laufen
+(gdb) kill                   laufendes Programm abbrechen
+gdb -tui ./prog              Quelltextansicht (Strg+X A umschalten)
+'''
+
+[[entry]]
+name = "break"
+topic = "gdb"
+summary = "Breakpoint (Haltepunkt) setzen: Zeile, Funktion, Bedingung"
+keywords = "breakpoint haltepunkt anhalten stoppen break zeile funktion bedingung delete"
+text = '''
+break main              an Funktion (kurz: b main)
+break 42                an Zeile 42 der aktuellen Datei
+break liste.c:17        Datei:Zeile
+break 30 if i == 5      bedingter Breakpoint
+tbreak 50               einmaliger Breakpoint
+info breakpoints        alle anzeigen (kurz: i b)
+delete 2                Breakpoint 2 löschen (delete = alle)
+disable 2 / enable 2    aus- / einschalten
+'''
+
+[[entry]]
+name = "next / step / continue"
+topic = "gdb"
+summary = "Schrittweise ausführen: next, step, finish, continue, until"
+keywords = "schritt einzelschritt weiter step next continue finish until über hinein"
+text = '''
+next        nächste Zeile, Funktionsaufrufe überspringen (kurz: n)
+step        nächste Zeile, in Funktionen hineingehen (kurz: s)
+finish      bis zum Ende der aktuellen Funktion, zeigt Rückgabewert
+continue    bis zum nächsten Breakpoint weiterlaufen (kurz: c)
+until 60    bis Zeile 60 (z. B. aus Schleife heraus)
+Enter       letzten Befehl wiederholen
+list        Quelltext um aktuelle Zeile (kurz: l)
+'''
+
+[[entry]]
+name = "print / display"
+topic = "gdb"
+summary = "Variablen anzeigen: print, display, ptype, Arrays und Zeiger"
+keywords = "print ausgeben variable wert anzeigen display ptype typ array zeiger inhalt"
+text = '''
+print x            Wert anzeigen (kurz: p x)
+print *p           worauf p zeigt
+print p->name      Feld eines structs über Zeiger
+print a[3]         Arrayelement
+print *a@10        10 Elemente ab a (z. B. bei malloc-Speicher)
+print/x x          hexadezimal (/d dezimal, /t binär, /c Zeichen)
+print i * 2 + 1    Ausdrücke auswerten
+display i          nach jedem Schritt automatisch anzeigen
+undisplay 1        wieder entfernen
+ptype p            Typ anzeigen (auch Aufbau eines structs)
+'''
+
+[[entry]]
+name = "backtrace / frame"
+topic = "gdb"
+summary = "Aufrufstapel nach Absturz (Segfault) ansehen, Frames wechseln"
+keywords = "backtrace bt aufrufstapel stack frame absturz segfault segmentation fault wo abgestürzt"
+text = '''
+backtrace          Aufrufkette anzeigen (kurz: bt), #0 = aktuelle Funktion
+bt full            mit lokalen Variablen
+frame 2            in Frame 2 wechseln (kurz: f 2)
+up / down          einen Frame höher / tiefer
+
+Segfault finden:
+  gcc -g main.c -o prog && gdb ./prog
+  (gdb) run
+  Program received signal SIGSEGV …
+  (gdb) bt
+  (gdb) frame 1
+  (gdb) print p
+'''
+
+[[entry]]
+name = "watch"
+topic = "gdb"
+summary = "Watchpoint: anhalten, wenn sich eine Variable ändert"
+keywords = "watch watchpoint beobachten variable ändert sich überwachen änderung"
+text = '''
+watch x            anhalten, wenn x geschrieben/geändert wird
+watch a[5]         auch Arrayelemente oder *p
+rwatch x           anhalten beim Lesen
+watch x if x > 100 mit Bedingung
+info watchpoints
+Lokale Variable: Watchpoint wird gelöscht, wenn die Funktion endet.
+'''
+
+[[entry]]
+name = "info locals"
+topic = "gdb"
+summary = "Alle lokalen Variablen und Argumente anzeigen"
+keywords = "info locals args lokale variablen argumente anzeigen alle register"
+text = '''
+info locals        alle lokalen Variablen des aktuellen Frames
+info args          Argumente der aktuellen Funktion
+info frame         Details zum aktuellen Frame
+info breakpoints   Breakpoints und Watchpoints
+info line          aktuelle Zeile
+'''
+
+[[entry]]
+name = "set var"
+topic = "gdb"
+summary = "Variablenwert während des Debuggens ändern"
+keywords = "set var variable ändern setzen wert zuweisen ausprobieren"
+text = '''
+set var x = 10          Wert ändern
+set var p->alter = 30
+set var a[0] = 'X'
+print x = 10            geht auch über print
+jump 42                 an Zeile 42 weitermachen (Vorsicht)
+set args a b c          Argumente für den nächsten run
+'''
+
+[[entry]]
+name = "quit"
+topic = "gdb"
+summary = "gdb beenden und Hilfe aufrufen"
+keywords = "beenden verlassen quit exit hilfe help gdb schließen"
+text = '''
+quit             gdb beenden (kurz: q, oder Strg+D)
+                 bei laufendem Programm mit y bestätigen
+help             Hilfe, z. B. help break
+Strg+C           laufendes Programm unterbrechen (z. B. Endlosschleife),
+                 danach bt / print / continue
+'''
+
+[[entry]]
+name = "Core Dump"
+topic = "gdb"
+summary = "Absturz nachträglich untersuchen mit einer Core-Datei"
+keywords = "core dump absturz nachträglich crash core datei ulimit"
+text = '''
+ulimit -c unlimited          Core-Dateien erlauben (in dieser Shell)
+./prog                       stürzt ab: "Speicherzugriffsfehler (Speicherabzug geschrieben)"
+gdb ./prog core              Core-Datei laden (Name/Ort je nach System,
+                             mit systemd: coredumpctl gdb)
+(gdb) bt                     Stelle des Absturzes
+'''

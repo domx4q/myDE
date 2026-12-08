@@ -54,11 +54,9 @@ impl App {
 
     /// A click into the bottom slot's console (`y`: screen row).
     pub(crate) fn console_click(&mut self, x: u16, y: u16, clicks: u8) {
+        #[cfg(feature = "terminal")]
         if self.term.open {
-            self.tree.focused = false;
-            self.notes.focused = false;
-            self.term.focused = true;
-            return;
+            return self.term_press(x, y, clicks);
         }
         if self.debug.open {
             self.tree.focused = false;

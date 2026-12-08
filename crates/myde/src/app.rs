@@ -90,6 +90,8 @@ pub struct App {
     /// server it started with (they change after a restart).
     pub saved_config: Config,
     pub templates: Templates,
+    /// Glossary entries of the last Shift+F1 (read anew each time: own entries show at once).
+    pub glossary: Vec<crate::glossary::Entry>,
     pub theme: Theme,
     pub overlay: Overlay,
     pub clipboard: Clipboard,
@@ -264,6 +266,7 @@ impl App {
             config,
             config_dir: opts.config_dir.clone(),
             templates,
+            glossary: Vec::new(),
             theme: Theme::darcula(),
             overlay: Overlay::None,
             clipboard: Clipboard::new(opts.system_clipboard),

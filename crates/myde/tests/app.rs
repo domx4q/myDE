@@ -3892,6 +3892,92 @@ fn terminal_panel_renders_and_mouse_moves_the_focus() {
     assert!(a.term.focused, "terminal click");
 }
 
+/// Shift+F1: the glossary finds a command by a rough description; Enter shows the whole text,
+/// Ctrl+C copies it; own entries from glossary.toml come along.
+#[test]
+fn glossary_finds_a_command_by_description_and_copies_it() {
+    let d = tmp("glossary");
+    fs::create_dir_all(d.join("config")).unwrap();
+    fs::write(
+        d.join("config/glossary.toml"),
+        "[[entry]]\nname = \"bitinv\"\ntopic = \"C\"\nsummary = \"Bits invertieren\"\nkeywords = \"umdrehen\"\ntext = \"x = ~x;\"\n",
+    )
+    .unwrap();
+    fs::write(d.join("a.c"), "int x;\n").unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    key(&mut a, KeyCode::F(1), M::SHIFT);
+    let Overlay::Goto(st) = &a.overlay else { panic!("glossary popup") };
+    assert_eq!(st.tab, myde::goto::GotoTab::Glossary);
+    assert!(st.shown.len() > 1, "built-in entries");
+    typ(&mut a, "bits umdrehen");
+    let Overlay::Goto(st) = &a.overlay else { panic!() };
+    assert!(st.current().unwrap().name.starts_with("bitinv"), "{:?}", st.current());
+    let mut t = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    t.draw(|f| a.render(f)).unwrap();
+    let rows = myde_tui::buffer_lines(t.backend().buffer());
+    assert!(rows.iter().any(|r| r.contains("x = ~x;")), "preview of the entry:\n{}", rows.join("\n"));
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(matches!(&a.overlay, Overlay::Doc(s) if s.title == "C · bitinv"));
+    key(&mut a, KeyCode::Char('c'), M::CONTROL);
+    assert!(a.clipboard.get().0.contains("x = ~x;"), "{:?}", a.clipboard.get().0);
+    assert!(!a.docs[0].doc.is_dirty());
+}
+
+/// Terminal: drag marks text, Ctrl+Shift+C copies the mark; without one the whole terminal.
+#[test]
+fn terminal_text_is_marked_with_the_mouse_and_copied() {
+    let (_d, mut a) = with_sh("term-copy");
+    alt_f12(&mut a);
+    typ(&mut a, "echo erg$((6*7))\n");
+    wait_for(&mut a, "output", |a| term_text(a).lines().any(|l| l.trim() == "erg42"));
+    let mut t = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    t.draw(|f| a.render(f)).unwrap();
+    let rows = myde_tui::buffer_lines(t.backend().buffer());
+    let y = rows.iter().rposition(|r| r.trim() == "erg42").expect("output row") as u16;
+    // Double click marks the word.
+    for _ in 0..2 {
+        mouse_at(&mut a, MouseEventKind::Down(MouseButton::Left), 1, y);
+        mouse_at(&mut a, MouseEventKind::Up(MouseButton::Left), 1, y);
+    }
+    key(&mut a, KeyCode::Char('C'), M::CONTROL | M::SHIFT);
+    assert_eq!(a.clipboard.get().0, "erg42");
+    // A drag over part of it.
+    mouse_at(&mut a, MouseEventKind::Down(MouseButton::Left), 3, y);
+    mouse_at(&mut a, MouseEventKind::Drag(MouseButton::Left), 5, y);
+    mouse_at(&mut a, MouseEventKind::Up(MouseButton::Left), 5, y);
+    key(&mut a, KeyCode::Char('C'), M::CONTROL | M::SHIFT);
+    assert_eq!(a.clipboard.get().0, "42");
+    assert!(!a.docs[0].doc.is_dirty() && term_text(&mut a).contains("erg42"), "the shell got no C");
+    // Typing drops the mark: Ctrl+Shift+C (Alt+Shift+C without kitty) then takes everything.
+    typ(&mut a, " ");
+    key(&mut a, KeyCode::Char('C'), M::ALT | M::SHIFT);
+    let all = a.clipboard.get().0;
+    assert!(all.contains("echo erg$((6*7))") && all.contains("\nerg42"), "{all}");
+}
+
+/// The Run window copies as a record: build command with every flag, run command, output, exit
+/// code – so a reader sees where a warning came from.
+#[test]
+fn run_output_copies_build_command_run_command_and_output() {
+    if !has("gcc") {
+        return;
+    }
+    let (_d, mut a) = c_project(
+        "run-copy",
+        &[("main.c", "#include <stdio.h>\nint main(void) { int u; printf(\"wert %d\\n\", 7); return 0; }\n")],
+        FAST,
+    );
+    shift_f10(&mut a);
+    wait_for(&mut a, "run", |a| a.run.phase == Phase::Idle && run_text(a).contains("Code 0"));
+    key(&mut a, KeyCode::Char('c'), M::CONTROL);
+    let all = a.clipboard.get().0;
+    let gcc = all.lines().find(|l| l.starts_with("$ ") && l.contains("main.c")).unwrap_or_else(|| panic!("{all}"));
+    assert!(gcc.contains("-Wall"), "flags shown: {gcc}");
+    assert!(all.lines().any(|l| l.starts_with("$ ") && l.contains("build/main")), "{all}");
+    assert!(all.contains("wert 7") && all.contains("Code 0"), "{all}");
+    assert!(a.status().is_some_and(|s| s.contains("Ausgabe")), "{:?}", a.status());
+}
+
 use myde::run::Phase;
 use ratatui::style::Modifier;
 
