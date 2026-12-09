@@ -94,7 +94,7 @@ fn langs() -> Vec<Lang> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 400, ..ProptestConfig::default() })]
+    #![proptest_config(ProptestConfig { cases: std::env::var("PROPTEST_CASES").ok().and_then(|c| c.parse().ok()).unwrap_or(400), ..ProptestConfig::default() })]
 
     #[test]
     fn lexer_never_panics_and_spans_stay_in_the_line(t in text()) {
@@ -200,6 +200,13 @@ proptest! {
     }
 
     #[test]
+    fn shell_words_round_trip(words in proptest::collection::vec(".{0,6}", 0..5)) {
+        use myde_core::shellwords::{join, split};
+        // `split` drops empty words only when they are not quoted: `join` quotes them.
+        prop_assert_eq!(split(&join(&words)), Ok(words));
+    }
+
+    #[test]
     fn markdown_renders_any_text_at_any_width(t in text(), width in 0usize..30) {
         let r = myde_core::markdown::render(&t, width);
         let n = r.lines.len();
@@ -208,10 +215,12 @@ proptest! {
             let _ = r.copy(0, n - 1);
         }
         let _ = r.copy(n, n + 3);
-        // The reading view cuts nothing: every line fits (wide chars need two cells).
+        // The reading view cuts nothing: every line fits (wide chars need two cells; the
+        // terminal drops control chars, which code blocks keep).
         if width >= 2 {
             for t in r.texts() {
-                prop_assert!(unicode_width::UnicodeWidthStr::width(t.as_str()) <= width, "width {}: {:?}", width, t);
+                let shown: String = t.chars().filter(|c| !c.is_control()).collect();
+                prop_assert!(unicode_width::UnicodeWidthStr::width(shown.as_str()) <= width, "width {}: {:?}", width, t);
             }
         }
     }
