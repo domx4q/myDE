@@ -68,15 +68,16 @@ impl App {
             }
         };
         let word = cycle.words[cycle.index].clone();
-        let dv = &mut self.docs[self.active];
-        let tx = Transaction::new(dv.doc.rope(), vec![Change { from: cycle.start, to: head, text: word.clone() }]);
         let end = cycle.start + word.chars().count();
-        if let Err(e) = dv.doc.apply(Edit::new(tx, Selections::caret(end))) {
-            self.set_error(e.0);
-            return true;
+        // Through `edit_op`: autosave, the Ctrl+W stack and the quit guard see the change too.
+        crate::actions::edit_op(self, |d, _| {
+            let tx = Transaction::new(d.rope(), vec![Change { from: cycle.start, to: head, text: word.clone() }]);
+            Some(Edit::new(tx, Selections::caret(end)))
+        });
+        let doc = &self.docs[self.active].doc;
+        if doc.read_only.is_none() {
+            self.hippie = Some(Cycle { version: doc.version(), caret: end, ..cycle });
         }
-        dv.view.follow = true;
-        self.hippie = Some(Cycle { version: dv.doc.version(), caret: end, ..cycle });
         true
     }
 
