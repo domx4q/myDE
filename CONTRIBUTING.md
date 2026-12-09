@@ -1,0 +1,49 @@
+# Mitmachen
+
+Fehlerberichte, Ideen und Pull Requests sind willkommen. myDE wird auf Klausur-PCs installiert,
+die danach nicht mehr aktualisiert werden: Stabilität geht vor neuen Funktionen.
+
+## Fehler melden
+
+Bitte angeben: Version (`myde --version`), Ausgabe von `myde --check`, Terminal (kitty, GNOME
+Terminal, Konsole, `myde-gui` …) und die Schritte bis zum Fehler. Nach einem Absturz bietet myDE beim
+nächsten Start die Wiederherstellung an; die Meldung im Terminal hilft beim Finden der Ursache.
+
+## Entwickeln
+
+    cargo build                  # Debug-Build aller Programme
+    cargo run -p myde -- datei.c
+    cargo test --workspace       # alle Tests
+    ./scripts/check.sh           # vollständige Prüfung vor einem Pull Request (dauert >10 min)
+
+Aufbau:
+
+| Crate | Inhalt |
+|---|---|
+| `myde-core` | Editor-Kern: Puffer, Dateien, Bauen, Git, Notizen, Sprachen |
+| `myde-keymap` | JetBrains-Keymaps lesen, Tastenauflösung |
+| `myde-lsp` | Sprachserver-Client |
+| `myde-term` | Pseudo-Terminal für Run-Fenster und Terminal |
+| `myde-tui` | Zeichnen mit ratatui |
+| `myde` | App, Aktionen, Tool-Fenster, `main` |
+| `myde-gui` | eigenes Fenster (winit + softbuffer) um dieselbe App |
+
+Regeln:
+
+- **Rust 1.85 muss reichen** (Debian 13 baut damit): keine `let`-Ketten, keine std-APIs neuer als
+  1.85. `check.sh` prüft das mit `cargo +1.85`. Abhängigkeiten nur mit MSRV ≤ 1.85.
+- Jede Funktion lässt sich abschalten (`[features]` in `crates/myde/Cargo.toml`); Code einer Funktion
+  steht hinter ihrem `#[cfg(feature = …)]`, `check.sh` baut jede Funktion einzeln.
+- Tasten über Keymap-Aktionen binden, nie über feste Tastencodes; neue Tasten in die Tabelle in
+  `docs/anleitung.md` (ein Test prüft, dass jede Taste dort eine Aktion erreicht).
+- Oberfläche und Anleitung auf Deutsch, Code-Kommentare auf Englisch.
+- Neue Glossar-Einträge und Live Templates: `crates/myde/glossary.toml` bzw. `templates.toml`;
+  Tests laden jeden eingebauten Eintrag.
+- `cargo fmt --all` vor dem Commit; Clippy ohne Warnungen.
+
+Die CI (GitHub Actions) prüft jeden Pull Request mit Rust 1.85 (Format, Clippy, Tests) und
+`cargo audit`.
+
+## Lizenz
+
+Beiträge stehen unter derselben Lizenz wie myDE (GPL-3.0-or-later).

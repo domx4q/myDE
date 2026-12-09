@@ -32,7 +32,7 @@ impl App {
                 Some(format!("{} {what}", c.to_ascii_uppercase()))
             })
             .collect();
-        self.hint = Some(format!("Ohne kitty: Alt+Shift+{} (README)", named.join(", ")));
+        self.hint = Some(format!("Ohne kitty: Alt+Shift+{} (Anleitung)", named.join(", ")));
     }
 
     /// What a legacy terminal sends, read as meant: ^H is Backspace, ^_ (Ctrl+/ and Ctrl+7) is Ctrl+/.

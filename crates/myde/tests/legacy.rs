@@ -104,7 +104,7 @@ fn without_legacy_mode_nothing_changes() {
 #[test]
 fn readme_lists_every_replacement() {
     let (_, a) = legacy_app("readme");
-    let readme = include_str!("../../../README.md");
+    let readme = include_str!("../../../docs/anleitung.md");
     // Replacements are Alt+Shift+letter; Alt+Shift+F10 (run configurations) is JetBrains' own key.
     let table: Vec<&str> = readme
         .lines()
@@ -126,7 +126,7 @@ fn readme_lists_every_replacement() {
     bound.sort();
     let mut table: Vec<String> = table.into_iter().map(String::from).collect();
     table.sort();
-    assert_eq!(table, bound, "README table = fallback keys");
+    assert_eq!(table, bound, "Anleitung table = fallback keys");
 }
 
 #[test]

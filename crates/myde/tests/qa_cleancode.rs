@@ -1,4 +1,4 @@
-//! Documentation checks: the keys the README promises reach an action myDE implements.
+//! Documentation checks: the keys the manual (docs/anleitung.md) promises reach an action myDE implements.
 
 use myde_keymap::{KeyStroke, Keymap, Lookup};
 
@@ -31,9 +31,9 @@ fn java(label: &str) -> Option<String> {
     Some(out.join(" "))
 }
 
-/// Rows of the README table „Wichtige Tasten“: (keys, function).
+/// Rows of the Anleitung table „Wichtige Tasten“: (keys, function).
 fn key_rows() -> Vec<(String, String)> {
-    let readme = include_str!("../../../README.md");
+    let readme = include_str!("../../../docs/anleitung.md");
     let section = readme.split("## Wichtige Tasten").nth(1).expect("section").split("\n## ").next().unwrap_or("");
     section
         .lines()
@@ -87,9 +87,20 @@ fn readme_key_table_reaches_implemented_actions() {
 
 #[test]
 fn readme_lists_every_feature_switch() {
-    let readme = include_str!("../../../README.md");
+    let readme = include_str!("../../../docs/anleitung.md");
     let list = readme.split("Schalter: ").nth(1).expect("switch list").split("\n\n").next().unwrap_or("");
     let listed: Vec<&str> = list.split('`').skip(1).step_by(2).collect();
     let all: Vec<String> = myde::features::Feature::ALL.iter().map(|f| f.name().replace('-', "_")).collect();
-    assert_eq!(listed, all, "README „Funktionen ein- und ausschalten“ = [features] switches");
+    assert_eq!(listed, all, "Anleitung „Funktionen ein- und ausschalten“ = [features] switches");
+}
+
+#[test]
+fn readme_and_manual_name_the_same_packages() {
+    fn line(text: &'static str) -> Option<&'static str> {
+        text.lines().find(|l| l.trim_start().starts_with("sudo apt install gcc ")).map(str::trim)
+    }
+    let readme = line(include_str!("../../../README.md"));
+    assert!(readme.is_some(), "apt line in README");
+    assert_eq!(readme, line(include_str!("../../../docs/anleitung.md")), "README apt line = docs/anleitung.md");
+    assert_eq!(readme, line(include_str!("../../../docs/release-text.md")), "README apt line = docs/release-text.md");
 }

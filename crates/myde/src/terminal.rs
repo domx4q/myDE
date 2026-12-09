@@ -83,7 +83,7 @@ impl App {
             KeyCode::Insert if k.modifiers == KeyModifiers::SHIFT => Some(self.clipboard.get().0),
             _ => None,
         };
-        // Alt+Shift+C in terminals that keep Ctrl+Shift+C for themselves (README „Terminal ohne kitty“).
+        // Alt+Shift+C in terminals that keep Ctrl+Shift+C for themselves (Anleitung „Terminal ohne kitty“).
         let alt_shift = k.modifiers == KeyModifiers::ALT | KeyModifiers::SHIFT;
         if paste.is_none() && (ctrl_shift || alt_shift) && matches!(k.code, KeyCode::Char('c' | 'C')) {
             self.copy_terminal();

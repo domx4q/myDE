@@ -87,6 +87,7 @@ done
 install -m 755 "$repo/dist/myde-kitty" "$repo/dist/install-system.sh" "$pkg/"
 install -m 644 "$repo/dist/kitty/myde.conf" "$pkg/kitty.conf"
 install -m 644 "$repo/README.md" "$repo/LICENSE" "$pkg/"
+install -m 644 "$repo/docs/anleitung.md" "$pkg/myDE-Anleitung.md"
 # GPL: the source travels with the programs – the committed state they were built from.
 # Fixed names, times and owners in the packed files: the same input gives the same archive.
 pack() { # pack DIR NAME: tar.gz of DIR's content below NAME/ on stdout, without target/
@@ -113,7 +114,7 @@ fi
     echo "myde $(git -C "$repo" describe --always --dirty 2>/dev/null || echo "(kein git)"), Funktionen: $label"
     echo "gebaut mit $(rustc --version), $(cargo --version)"
     (cd "$pkg" && sha256sum "${progs[@]}")
-    echo "Nachbauen: scripts/system-build.sh im selben Stand mit demselben Rust-Paket (README, Abschnitt"
+    echo "Nachbauen: scripts/system-build.sh im selben Stand mit demselben Rust-Paket (docs/bauen.md, Abschnitt"
     echo "Klausur-PCs mit Debian-Rust)"
 } >"$pkg/PRUEFSUMME.txt"
 pack "$pkg" myde >"$out/myde-system.tar.gz"

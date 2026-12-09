@@ -124,7 +124,7 @@ fn without_a_marker_the_root_builds_as_before() {
     assert!(d.join("build/main").is_file());
 }
 
-/// The GTK example of the README (docs/beispiele/gtk) builds with Ctrl+F9 in a subfolder.
+/// The GTK example of the manual (docs/beispiele/gtk) builds with Ctrl+F9 in a subfolder.
 #[test]
 fn gtk_example_builds_in_its_subfolder() {
     let gtk = std::process::Command::new("pkg-config").args(["--exists", "gtk4"]).status();

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Dress rehearsal (Spec 7.4): fresh debian:stable, apt line from README, archive unpacked by a
+# Dress rehearsal (Spec 7.4): fresh debian:stable, apt line from docs/anleitung.md, archive unpacked by a
 # normal user, then `myde --check`: first run without ✗, second run without clangd shows ✗ clangd.
 # Needs Docker and network. Not part of scripts/check.sh (too slow).
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 "$repo/scripts/release.sh"
-apt_line=$(grep -m1 '^ *sudo apt install ' "$repo/README.md" | sed 's/^ *sudo apt install //')
+apt_line=$(grep -m1 '^ *sudo apt install ' "$repo/docs/anleitung.md" | sed 's/^ *sudo apt install //')
 docker run --rm -i --cap-add SYS_PTRACE -e APT_LINE="$apt_line" \
     -v "$repo/target/release-pkg:/pkg:ro" debian:stable bash -s <<'EOF'
 set -euo pipefail
