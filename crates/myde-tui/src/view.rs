@@ -132,6 +132,15 @@ type Row = (usize, usize);
 
 const H_MARGIN: usize = 4;
 
+/// Columns the char at the caret takes on screen: 2 for a wide char (CJK, emoji), else 1 (a tab
+/// or the line end shows blank cells, the caret fits on its first one).
+fn caret_cols(rope: &Rope, pos: usize) -> usize {
+    match rope.get_char(pos) {
+        Some(c) if c != '\t' && unicode_width::UnicodeWidthChar::width(c) == Some(2) => 2,
+        _ => 1,
+    }
+}
+
 /// The columns kept beside the caret when scrolling sideways: fewer in a narrow view, so the
 /// caret itself always fits.
 fn h_margin(width: usize) -> usize {
@@ -373,10 +382,11 @@ impl ViewState {
         }
         let col = self.display_col(rope, pos, tab);
         let w = self.width.max(1);
+        let cw = caret_cols(rope, pos).min(w);
         if col < self.left {
             self.left = col.saturating_sub(h_margin(w));
-        } else if col >= self.left + w {
-            self.left = (col + 1 + h_margin(w)).saturating_sub(w);
+        } else if col + cw > self.left + w {
+            self.left = (col + cw + h_margin(w)).saturating_sub(w);
         }
     }
 
@@ -384,8 +394,10 @@ impl ViewState {
     /// needs: a window made wider shows the line starts again, not empty columns.
     pub fn set_width(&mut self, width: usize, rope: &Rope, pos: usize, tab: usize) {
         if width > self.width && !self.wrap {
-            let col = self.display_col(rope, pos.min(rope.len_chars()), tab);
-            self.left = self.left.min((col + 1 + h_margin(width)).saturating_sub(width));
+            let pos = pos.min(rope.len_chars());
+            let col = self.display_col(rope, pos, tab);
+            let cw = caret_cols(rope, pos).min(width.max(1));
+            self.left = self.left.min((col + cw + h_margin(width)).saturating_sub(width));
         }
         self.width = width;
     }
@@ -400,7 +412,8 @@ impl ViewState {
             match r {
                 Some(row) if row == caret => {
                     let col = self.display_col(rope, pos, tab);
-                    return self.wrap || (col >= self.left && col < self.left + self.width.max(1));
+                    let (w, cw) = (self.width.max(1), caret_cols(rope, pos).min(self.width.max(1)));
+                    return self.wrap || (col >= self.left && col + cw <= self.left + w);
                 }
                 Some(row) => r = v.next_row(rope, row),
                 None => return false,
