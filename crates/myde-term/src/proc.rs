@@ -58,8 +58,9 @@ pub struct Proc {
     eof: bool,
     /// Since when `read` has found no output (see `LINGER`); `None` after output.
     quiet_since: Option<Instant>,
-    /// `stop` after the process ended: do not wait for whoever still keeps its output open.
-    given_up: bool,
+    /// `stop` was asked for: once the process ended, whoever still keeps its output open gets
+    /// `LINGER`, however much it prints.
+    stopped: bool,
     stop_at: Option<Instant>,
     status: Option<(ExitStatus, Instant)>,
 }
@@ -323,7 +324,7 @@ impl Proc {
             rx,
             eof: false,
             quiet_since: None,
-            given_up: false,
+            stopped: false,
             stop_at: None,
             status: None,
         })
@@ -347,7 +348,7 @@ impl Proc {
             rx,
             eof: false,
             quiet_since: None,
-            given_up: false,
+            stopped: false,
             stop_at: None,
             status: None,
         })
@@ -369,7 +370,7 @@ impl Proc {
             rx,
             eof: false,
             quiet_since: None,
-            given_up: false,
+            stopped: false,
             stop_at: None,
             status: None,
         };
@@ -427,12 +428,11 @@ impl Proc {
         }
     }
 
-    /// SIGTERM to the process group; `poll_exit` sends SIGKILL 500 ms later. After the process
-    /// ended, its end is reported without waiting for the rest of its output.
+    /// SIGTERM to the process group; `poll_exit` sends SIGKILL 500 ms later. Its end is then
+    /// reported `LINGER` after it, even while a descendant that left the group still prints.
     pub fn stop(&mut self) {
-        if self.status.is_some() {
-            self.given_up = true;
-        } else if self.stop_at.is_none() {
+        self.stopped = true;
+        if self.status.is_none() && self.stop_at.is_none() {
             signal_group(self.id(), libc::SIGTERM);
             self.stop_at = Some(Instant::now());
         }
@@ -450,8 +450,8 @@ impl Proc {
             }
         }
         let (s, at) = self.status?;
-        let quiet = self.quiet_since.is_some_and(|q| now.saturating_duration_since(q.max(at)) >= LINGER);
-        (self.eof || quiet || self.given_up).then_some(s)
+        let since = if self.stopped { Some(at) } else { self.quiet_since.map(|q| q.max(at)) };
+        (self.eof || since.is_some_and(|t| now.saturating_duration_since(t) >= LINGER)).then_some(s)
     }
 }
 
