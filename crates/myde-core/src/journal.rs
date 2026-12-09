@@ -369,3 +369,63 @@ mod tests {
         assert!(scan(&dir("missing")).is_empty());
     }
 }
+
+#[cfg(test)]
+mod qa_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn dir(name: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        std::env::temp_dir().join(format!("myde-qa-journal-{name}-{}-{nanos}", std::process::id()))
+    }
+
+    /// Random edits as (position fraction, delete length, inserted text) on the current text.
+    fn edits() -> impl Strategy<Value = Vec<(u16, u8, String)>> {
+        proptest::collection::vec((any::<u16>(), 0u8..6, "[a-zä😀\\n\\r\\t]{0,5}"), 0..25)
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        /// Whatever was applied comes back exactly, also with emoji, CR and umlauts, and every
+        /// truncation of the file recovers a prefix of the edits (never garbage, never a panic).
+        #[test]
+        fn replay_matches_and_truncation_recovers_a_prefix(base in "[a-z😀\\n]{0,20}", list in edits()) {
+            let d = dir("prop");
+            let mut j = Journal::create(&d, Path::new("/p/prop.c"), &base).unwrap();
+            let mut rope = Rope::from_str(&base);
+            let mut states = vec![rope.to_string()];
+            for (at, del, text) in list {
+                let len = rope.len_chars();
+                let from = if len == 0 { 0 } else { at as usize % (len + 1) };
+                let to = (from + del as usize).min(len);
+                let changes = vec![Change { from, to, text }];
+                j.append(&changes).unwrap();
+                Transaction::new(&rope, changes).apply(&mut rope);
+                states.push(rope.to_string());
+            }
+            let p = j.path().to_path_buf();
+            drop(j);
+            prop_assert_eq!(&read(&p).unwrap().unwrap().text, states.last().unwrap());
+            let data = fs::read(&p).unwrap();
+            for cut in [data.len() / 3, data.len() / 2, data.len().saturating_sub(1)] {
+                fs::write(&p, &data[..cut]).unwrap();
+                if let Some(r) = read(&p).unwrap() {
+                    prop_assert!(states.contains(&r.text), "cut at {} gave {:?}", cut, r.text);
+                }
+            }
+            let _ = fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn garbage_never_panics(bytes in proptest::collection::vec(any::<u8>(), 0..300)) {
+            let d = dir("garbage");
+            fs::create_dir_all(&d).unwrap();
+            let p = d.join("x.log");
+            fs::write(&p, &bytes).unwrap();
+            let _ = read(&p);
+            let _ = fs::remove_dir_all(&d);
+        }
+    }
+}

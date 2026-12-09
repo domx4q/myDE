@@ -79,7 +79,8 @@ if [ -z "$bin" ]; then
     bin=$(MYDE_FEATURES="$features" MYDE_EMBED_NOTES="$embed_dir" "$repo/scripts/repro.sh" | tail -1)
 fi
 pkg=$out/myde
-rm -rf "$out"
+# Only what this script makes: MYDE_PKG_OUT may be a folder with other files (the desktop).
+rm -rf "$pkg" "$out/myde.zip" "$out/myde.tar.gz"
 mkdir -p "$pkg/config" "$pkg/notes"
 install -m 755 "$bin" "$pkg/myde"
 install -m 755 "$repo/dist/myde-kitty" "$pkg/myde-kitty"

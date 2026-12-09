@@ -110,8 +110,10 @@ fn write_new(path: &Path, data: &[u8]) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
-    f.write_all(data)?;
-    f.sync_all()
+    // A cut copy (full disk) would count as the note from then on: F4 again would unlock it.
+    f.write_all(data).and_then(|()| f.sync_all()).inspect_err(|_| {
+        let _ = std::fs::remove_file(path);
+    })
 }
 
 /// The text of a note, or None for bytes that are not text (PDFs, images, …).

@@ -82,6 +82,9 @@ pub struct DocView {
     pub conflict: bool,
     /// Journals of this session whose writing failed; removed once a new journal works.
     pub orphans: Vec<PathBuf>,
+    /// The file's text on disk is in Local History (saved by this tab since it was loaded): the
+    /// first save after opening or reloading snapshots the version it overwrites.
+    pub disk_kept: bool,
     /// Diagnostics from the language server (or gcc without one), sorted by `from`.
     pub diags: Vec<Diag>,
     /// Document version gcc checked last (or is checking) when no server serves this file.
@@ -142,6 +145,7 @@ impl DocView {
             last_edit: None,
             conflict: false,
             orphans: Vec::new(),
+            disk_kept: false,
             diags: Vec::new(),
             syntax_version: None,
             template: None,
