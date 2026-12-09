@@ -174,6 +174,16 @@ pub fn save_atomic(path: &Path, data: &[u8]) -> io::Result<Stamp> {
     }
     let tmp = dir.join(tmp_name);
     let meta = fs::metadata(&target).ok();
+    // Write-protected since it was opened (chmod 444, another owner, read-only mount): the
+    // rename below would replace it anyway, as the folder allows it. The text stays in the
+    // buffer and the journal.
+    if meta.is_some() && !writable(&target) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Datei ist schreibgeschützt"));
+    }
+    // A new file in a folder that does not exist yet (myde neu/aufgabe.c): made like `mkdir -p`.
+    if meta.is_none() {
+        fs::create_dir_all(dir)?;
+    }
     let perms = meta.as_ref().map(|m| m.permissions());
     let mode = perms.as_ref().map_or(0o666, |p| p.mode() & 0o777);
     let write_tmp = || -> io::Result<()> {
@@ -459,5 +469,31 @@ mod qa_tests {
                 assert_eq!(out, bytes, "case {i}");
             }
         }
+    }
+
+    #[test]
+    fn a_file_write_protected_after_opening_is_not_replaced() {
+        if unsafe { libc::geteuid() } == 0 {
+            return; // root may write anything
+        }
+        let d = tmp("protected");
+        let p = d.join("a.c");
+        fs::write(&p, "alt").unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o444)).unwrap();
+        let e = save_atomic(&p, b"neu").unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(fs::read_to_string(&p).unwrap(), "alt");
+        assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o444);
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o644)).unwrap();
+        save_atomic(&p, b"neu").unwrap();
+        assert_eq!(fs::read_to_string(&p).unwrap(), "neu");
+    }
+
+    #[test]
+    fn a_new_file_in_missing_folders_creates_them() {
+        let d = tmp("mkdir");
+        let p = d.join("neu/tief/aufgabe.c");
+        save_atomic(&p, b"int main(void) {}\n").unwrap();
+        assert_eq!(fs::read_to_string(&p).unwrap(), "int main(void) {}\n");
     }
 }
