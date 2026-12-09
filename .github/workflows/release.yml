@@ -1,0 +1,99 @@
+# Release: a tag v* on master builds the Linux archives (x86_64, aarch64) and publishes them as a
+# GitHub release with the install guide (docs/release-text.md). Process: docs/bauen.md.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Tag prüfen
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Tag liegt auf master und passt zu Cargo.toml
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          git fetch --quiet origin master
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/master; then
+            echo "::error::Tag $TAG zeigt auf einen Commit, der nicht in master liegt"
+            exit 1
+          fi
+          want=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          have=${TAG#v}
+          have=${have%%-*}
+          if [ "$have" != "$want" ]; then
+            echo "::error::Tag $TAG passt nicht zur Version $want in Cargo.toml"
+            exit 1
+          fi
+
+  build:
+    name: Bauen (${{ matrix.arch }})
+    needs: verify
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Archive bauen
+        env:
+          TAG: ${{ github.ref_name }}
+        run: docker run --rm -v "$PWD:/src" -w /src rust:1.85.1-bookworm scripts/ci-release.sh "$TAG"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: myde-${{ matrix.arch }}
+          path: target/ci-out/dist/*
+          if-no-files-found: error
+
+  publish:
+    name: Release veröffentlichen
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Prüfsummen und Beschreibung
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          (cd dist && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          # actions/checkout turns annotated tags into lightweight ones: fetch the real tag again.
+          git fetch --quiet --force origin "refs/tags/$TAG:refs/tags/$TAG"
+          {
+            if [ "$(git cat-file -t "$TAG")" = tag ]; then
+              git tag -l --format='%(contents)' "$TAG"
+              echo
+            fi
+            sed "s/{{VERSION}}/$TAG/g" docs/release-text.md
+          } > notes.md
+      - name: Release anlegen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          pre=
+          case $TAG in *-*) pre=--prerelease ;; esac
+          gh release create "$TAG" dist/* --verify-tag --title "myDE $TAG" --notes-file notes.md $pre

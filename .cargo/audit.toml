@@ -1,0 +1,9 @@
+# Advisories accepted after review (cargo audit reads this file; the CI runs it weekly).
+[advisories]
+ignore = [
+    # ruzstd 0.8.1 decompression bomb. The fix (0.9.1) needs Rust 1.87; myDE stays buildable with
+    # Debian 13's Rust 1.85. ruzstd only decodes data myDE wrote itself: Local History snapshots in
+    # the user's own state folder (output capped, crates/myde-core/src/local_history.rs) and notes
+    # embedded into the program at build time.
+    "RUSTSEC-2026-0344",
+]

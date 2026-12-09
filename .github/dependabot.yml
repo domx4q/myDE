@@ -1,0 +1,8 @@
+# Updates for the GitHub Actions only. Rust dependencies stay manual: they must keep building with
+# Rust 1.85 (Debian 13), which automatic updates do not check.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
