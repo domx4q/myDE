@@ -82,7 +82,10 @@ impl LocalHistory {
         let dec = StreamingDecoder::new(&data[..]).map_err(io_err)?;
         let mut out = Vec::new();
         // A few bytes of zstd can claim gigabytes (ruzstd 0.8 checks nothing): snapshots are
-        // editable files, so anything far beyond that size is a broken or planted entry.
+        // editable files, so anything far beyond that size is a broken or planted entry. The cap
+        // limits the output only: a crafted block can still make the decoder allocate a lot
+        // inside one call (RUSTSEC-2026-0344, fixed in ruzstd 0.9.1, which needs Rust 1.87).
+        // The snapshots lie in the user's private state folder, written by myDE alone.
         dec.take(MAX_SNAPSHOT + 1).read_to_end(&mut out)?;
         if out.len() as u64 > MAX_SNAPSHOT {
             return Err(io_err("Eintrag zu groß"));
