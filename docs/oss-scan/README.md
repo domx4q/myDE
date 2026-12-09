@@ -13,7 +13,7 @@ aktuellen Commit (alle versionierten Dateien) und schreibt das Ergebnis nach
 ## Lauf vom 2026-10-16
 
 - Commit: `08985d98384928685121cb7787c235bd1af6b855` (vor der Bereinigung der History für die
-  Veröffentlichung; heute `a116177456f1f8ea5d36407e80392b3557bc932f`). Die damals mitgeprüften
+  Veröffentlichung; heute `a28acd749f45567280e5126a4e57b27f8760630a`). Die damals mitgeprüften
   Arbeitsnotizen unter `docs/superpowers/` sind seitdem aus der History entfernt; am Code ändert das nichts.
 - Werkzeug: scanoss-py 1.54.2, freie API (api.osskb.org), alle Dateitypen
 - Rohdaten: [`results-08985d9.json`](results-08985d9.json)
