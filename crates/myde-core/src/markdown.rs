@@ -859,7 +859,6 @@ mod qa_tests {
         }
     }
 
-
     /// Pieces that open and close every construct the renderer knows, in any order.
     fn piece() -> impl Strategy<Value = &'static str> {
         prop::sample::select(vec![

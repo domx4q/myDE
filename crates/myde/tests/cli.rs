@@ -109,8 +109,13 @@ fn recover_never_follows_planted_files() {
 
 #[test]
 fn config_beside_the_program_is_used() {
+    use std::os::unix::fs::PermissionsExt;
     let d = tmp("beside");
     fs::create_dir_all(d.join("config")).unwrap();
+    // Folders others can write are ignored; under umask 002 (Debian) new ones are group-writable.
+    for p in [d.clone(), d.join("config")] {
+        fs::set_permissions(p, fs::Permissions::from_mode(0o755)).unwrap();
+    }
     fs::copy(EXE, d.join("myde")).unwrap();
     // An empty action entry removes the shortcut, so ShowProjectStructureSettings is no longer listed.
     fs::write(
@@ -118,6 +123,7 @@ fn config_beside_the_program_is_used() {
         r#"<keymap name="k" parent="$default"><action id="ShowProjectStructureSettings"/></keymap>"#,
     )
     .unwrap();
+    fs::set_permissions(d.join("config/keymap.xml"), fs::Permissions::from_mode(0o644)).unwrap();
     // A thread forking while the copy's write handle is open makes exec fail with ETXTBSY: retry.
     let out = (0..100)
         .find_map(|_| match Command::new(d.join("myde")).arg("--list-unbound").env_remove("MYDE_CONFIG_DIR").output() {
@@ -172,7 +178,15 @@ fn check_names_missing_tools_with_their_apt_package() {
     assert!(lines[lines.len() - 2].contains("Problem"), "{s}");
     // Everything missing in one line to pass on.
     let apt = lines[lines.len() - 1];
-    assert!(apt.starts_with("Fehlende Pakete auf einmal: sudo apt install gcc clangd"), "{s}");
+    // Debian's clangd also lives in /usr/lib/llvm-<n>/bin, which myDE finds without PATH.
+    let llvm_clangd = fs::read_dir("/usr/lib")
+        .map(|rd| {
+            rd.flatten()
+                .any(|e| e.file_name().to_string_lossy().starts_with("llvm-") && e.path().join("bin/clangd").is_file())
+        })
+        .unwrap_or(false);
+    let start = if llvm_clangd { "gcc" } else { "gcc clangd" };
+    assert!(apt.starts_with(&format!("Fehlende Pakete auf einmal: sudo apt install {start} ")), "{s}");
     assert!(apt.contains(" man-db manpages-dev") && apt.contains(" kitty"), "{s}");
 }
 

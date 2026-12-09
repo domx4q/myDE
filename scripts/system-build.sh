@@ -88,10 +88,21 @@ install -m 755 "$repo/dist/myde-kitty" "$repo/dist/install-system.sh" "$pkg/"
 install -m 644 "$repo/dist/kitty/myde.conf" "$pkg/kitty.conf"
 install -m 644 "$repo/README.md" "$repo/LICENSE" "$pkg/"
 # GPL: the source travels with the programs – the committed state they were built from.
-if [ -n "$(git -C "$repo" status --porcelain --untracked-files=no 2>/dev/null)" ]; then
-    echo "Hinweis: ungespeicherte Änderungen – das Quellcode-Archiv enthält den letzten Commit"
+# Fixed names, times and owners in the packed files: the same input gives the same archive.
+pack() { # pack DIR NAME: tar.gz of DIR's content below NAME/ on stdout, without target/
+    tar -C "$1" --exclude=./target --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
+        --transform "s,^\\.,$2," -cf - . | gzip -n
+}
+if [ "$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)" = "$(cd "$repo" && pwd -P)" ]; then
+    if [ -n "$(git -C "$repo" status --porcelain --untracked-files=no 2>/dev/null)" ]; then
+        echo "Hinweis: ungespeicherte Änderungen – das Quellcode-Archiv enthält den letzten Commit"
+    fi
+    git -C "$repo" archive --prefix=myde-quellcode/ -o "$pkg/myde-quellcode.tar.gz" HEAD
+else
+    # Built from an unpacked myde-quellcode.tar.gz (checking a checksum): no git history there.
+    echo "Hinweis: kein Git-Repository – das Quellcode-Archiv enthält diesen Ordner (ohne target/)"
+    pack "$repo" myde-quellcode >"$pkg/myde-quellcode.tar.gz"
 fi
-git -C "$repo" archive --prefix=myde-quellcode/ -o "$pkg/myde-quellcode.tar.gz" HEAD
 gnu=x86_64-unknown-linux-gnu
 python3 -I "$repo/scripts/third-party.py" "$pkg/THIRD-PARTY-LICENSES.txt" --features "$features" --target "$gnu"
 if [ "$gui" = 1 ]; then
@@ -105,7 +116,7 @@ fi
     echo "Nachbauen: scripts/system-build.sh im selben Stand mit demselben Rust-Paket (README, Abschnitt"
     echo "Klausur-PCs mit Debian-Rust)"
 } >"$pkg/PRUEFSUMME.txt"
-(cd "$out" && tar -czf myde-system.tar.gz myde)
+pack "$pkg" myde >"$out/myde-system.tar.gz"
 cat "$pkg/PRUEFSUMME.txt"
 echo "$pkg/"
 echo "$out/myde-system.tar.gz"

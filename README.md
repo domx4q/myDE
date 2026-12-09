@@ -18,6 +18,7 @@ Sprachserver anderer Sprachen), und nennt am Ende alle fehlenden Pakete in **ein
 | Paket | bringt | ohne es |
 |---|---|---|
 | gcc | Bauen und Ausführen (Shift+F10), Speicherprüfung | kein Bauen |
+| gdb | Debugger (Shift+F9, ab Version 14) | kein Debugger; Bauen und Starten gehen |
 | clangd | Completion, Fehleranzeige, Navigation, Umbenennen | einfacher Ersatz ([C ohne clangd](#c-ohne-clangd)) |
 | clang-format | Formatieren (Ctrl+Alt+L) | kein Formatieren |
 | man-db, manpages-dev | Doku zu printf & Co. (Ctrl+Q; `man` ist auf Desktop-Debian meist schon da) | Ctrl+Q nur mit clangd-Infos |
