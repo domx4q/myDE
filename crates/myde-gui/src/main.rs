@@ -304,6 +304,11 @@ fn main() -> ExitCode {
         print!("{HELP}");
         return ExitCode::SUCCESS;
     }
+    // Like myde: an option is never taken as a file name (`--check` would open a new file).
+    if let Some(a) = args.iter().find(|a| a.as_encoded_bytes().starts_with(b"--")) {
+        eprint!("Unbekannte Option {} (myde-gui kennt nur Dateien und --help)\n\n{HELP}", a.to_string_lossy());
+        return ExitCode::FAILURE;
+    }
     let Some(font_path) = paint::find_font() else {
         eprintln!("myde-gui: keine Schrift gefunden (MYDE_GUI_FONT=/pfad/zu/schrift.ttf; apt: fonts-dejavu-core)");
         return ExitCode::FAILURE;
