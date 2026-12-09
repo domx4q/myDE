@@ -229,11 +229,17 @@ impl Trash {
     pub fn put(&self, p: &Path, now_ms: u64, keep: &[PathBuf]) -> io::Result<Trashed> {
         crate::paths::create_private_dir(&self.dir)?;
         let name = p.file_name().ok_or(io::ErrorKind::InvalidInput)?;
-        let mut entry = self.dir.join(format!("{now_ms:013}-{}", name.to_string_lossy()));
+        // The entry's own name only shows what it holds: cut, so that the time in front never
+        // makes it longer than a name may be (255 bytes).
+        let mut shown = name.to_string_lossy().into_owned();
+        while shown.len() > 200 {
+            shown.pop();
+        }
+        let mut entry = self.dir.join(format!("{now_ms:013}-{shown}"));
         let mut n = 1;
         while exists(&entry) {
             n += 1;
-            entry = self.dir.join(format!("{now_ms:013}-{n}-{}", name.to_string_lossy()));
+            entry = self.dir.join(format!("{now_ms:013}-{n}-{shown}"));
         }
         std::fs::create_dir(&entry)?;
         let stored = entry.join(name);
@@ -523,5 +529,17 @@ mod qa_tests {
         assert!(r.is_err());
         assert_eq!(entries, 0, "no half entry in the trash");
         assert_eq!(fs::read_to_string(d.join("p/x.c")).unwrap(), "x");
+    }
+
+    #[test]
+    fn a_file_with_the_longest_allowed_name_goes_to_the_trash_and_back() {
+        let d = tmp("trash-longname");
+        let p = d.join(format!("{}.c", "ü".repeat(126)));
+        fs::write(&p, "x").unwrap();
+        let trash = Trash::new(d.join("trash"), TRASH_MAX);
+        let t = trash.put(&p, 1, &[]).unwrap();
+        assert!(!p.exists());
+        trash.restore(&t).unwrap();
+        assert_eq!(fs::read_to_string(&p).unwrap(), "x");
     }
 }
