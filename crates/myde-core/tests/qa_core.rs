@@ -189,6 +189,60 @@ proptest! {
     }
 
     #[test]
+    fn rolling_back_every_hunk_restores_the_old_text(
+        a in proptest::collection::vec(proptest::sample::select(vec!["a", "b", "}", "", "ä😀"]), 0..10),
+        b in proptest::collection::vec(proptest::sample::select(vec!["a", "b", "}", "", "ä😀"]), 0..10),
+        ea: bool, eb: bool,
+    ) {
+        let old = a.join("\n") + if ea { "\n" } else { "" };
+        let new = b.join("\n") + if eb { "\n" } else { "" };
+        let mut text: Vec<char> = new.chars().collect();
+        // Last hunk first: the earlier ones keep their places.
+        for h in diff::hunks(&old, &new).iter().rev() {
+            let (from, to, put) = diff::rollback(&old, &new, h);
+            text.splice(from..to, put.chars());
+        }
+        let back: String = text.into_iter().collect();
+        // A different last line break alone is no changed line: only a hunk at the end restores it.
+        prop_assert_eq!(back.lines().collect::<Vec<_>>(), old.lines().collect::<Vec<_>>());
+        if old.ends_with('\n') == new.ends_with('\n') {
+            prop_assert_eq!(back, old);
+        }
+    }
+
+    #[test]
+    fn loading_and_saving_unchanged_keeps_every_byte(
+        parts in proptest::collection::vec(proptest::sample::select(vec![
+            &b"a"[..], b"\n", b"\r\n", b"\r", b"\r\r\n", "ä".as_bytes(), b"\xe4", b"\xff", b"\t", "😀".as_bytes(),
+        ]), 0..20),
+    ) {
+        use myde_core::fileio;
+        let bytes = parts.concat();
+        let dir = std::env::temp_dir().join(format!("myde-qa-io-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("x.c");
+        std::fs::write(&f, &bytes).unwrap();
+        let l = fileio::load(&f).unwrap();
+        let mixed = l.mixed_endings;
+        let d = myde_core::Document::from_loaded(f.clone(), l);
+        let back = d.encoding.encode(&d.contents()).expect("what was read can be written");
+        // Mixed line endings are unified on purpose (the editor warns); all else stays as it was.
+        if !mixed {
+            prop_assert_eq!(back, bytes);
+        }
+    }
+
+    #[test]
+    fn lsp_positions_round_trip(t in text()) {
+        let rope = Rope::from_str(&t);
+        for enc in [textpos::Enc::Utf8, textpos::Enc::Utf16, textpos::Enc::Utf32] {
+            for pos in 0..=rope.len_chars() {
+                prop_assert_eq!(textpos::from_lsp_in(&rope, textpos::to_lsp_in(&rope, pos, enc), enc), pos);
+            }
+        }
+    }
+
+    #[test]
     fn lsp_positions_stay_in_the_text(t in text(), line in 0u32..12, ch in 0u32..40) {
         let rope = Rope::from_str(&t);
         for enc in [textpos::Enc::Utf8, textpos::Enc::Utf16, textpos::Enc::Utf32] {
