@@ -516,7 +516,8 @@ fn layout_block(b: &Block, w: usize, depth: usize, codes: &mut Vec<String>) -> V
                     None => "◦ ".to_string(),
                 };
                 let pw = width_of(&marker);
-                let (marker, pw) = if pw + 1 > w { (String::new(), 0) } else { (marker, pw) };
+                // The item keeps two columns: room for any char (CJK and emoji take two).
+                let (marker, pw) = if pw + 2 > w { (String::new(), 0) } else { (marker, pw) };
                 let pad = " ".repeat(pw);
                 let mut sub = layout(item, w - pw, *tight, depth + 1, codes);
                 if sub.is_empty() {
@@ -528,7 +529,7 @@ fn layout_block(b: &Block, w: usize, depth: usize, codes: &mut Vec<String>) -> V
         }
         Block::Quote(blocks) => {
             let dim = Look { dim: true, ..Look::default() };
-            if w < 3 {
+            if w < 4 {
                 return layout(blocks, w, false, depth, codes);
             }
             let mut sub = layout(blocks, w - 2, false, depth, codes);
@@ -553,7 +554,8 @@ fn code_lines(lang: Option<Lang>, text: &str, w: usize, codes: &mut Vec<String>)
     codes.push(text.to_string());
     let margin = usize::from(w >= 3);
     let avail = w - margin;
-    let arrow = avail >= 2;
+    // Continued lines keep two columns besides the arrow (CJK and emoji take two).
+    let arrow = avail >= 3;
     let dim = Look { dim: true, ..Look::default() };
     let mut state = LexState::default();
     let mut out = Vec::new();
@@ -840,6 +842,17 @@ mod qa_tests {
         assert_eq!(render("| a\tb | c |\n|---|---|\n| 1 | 2 |\n", 40).texts()[0], "a b │ c");
         for t in render("<<<<\taaaa", 4).texts() {
             assert!(unicode_width::UnicodeWidthStr::width(t.as_str()) <= 4, "{t:?}");
+        }
+    }
+
+    #[test]
+    fn wide_characters_in_lists_quotes_and_code_stay_inside_the_width() {
+        // A prefix may leave one column, too narrow for 😀: the line got wider than the view.
+        let doc = "- 😀 漢字\n  - 😀\n\n> 😀 > 漢\n\n```\n😀😀😀😀\n```\n\n1. 漢字漢字\n";
+        for w in 2..=40 {
+            for t in render(doc, w).texts() {
+                assert!(unicode_width::UnicodeWidthStr::width(t.as_str()) <= w, "width {w}: {t:?}");
+            }
         }
     }
 }
