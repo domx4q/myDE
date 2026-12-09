@@ -189,7 +189,13 @@ pub fn parse_diagnostics(params: &Value) -> Option<(PathBuf, Vec<Diagnostic>)> {
         .filter_map(|d| {
             Some(Diagnostic {
                 range: parse_range(d.get("range")?)?,
-                severity: d.get("severity").and_then(Value::as_u64).unwrap_or(1) as u8,
+                // 1 error … 4 hint; anything else counts as an error, like a missing one (cut to
+                // 8 bits, 258 would become a warning).
+                severity: d
+                    .get("severity")
+                    .and_then(Value::as_u64)
+                    .filter(|s| (1..=4).contains(s))
+                    .map_or(1, |s| s as u8),
                 message: str_of(d, "message")?.to_string(),
                 raw: d.clone(),
             })
