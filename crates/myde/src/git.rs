@@ -326,7 +326,7 @@ impl Annotations {
             self.mapped(doc);
             let map = &self.map.as_ref().expect("set by mapped").1;
             let labels: Arc<[String]> =
-                map.iter().map(|m| m.map(|k| self.labels[k].clone()).unwrap_or_default()).collect();
+                map.iter().map(|m| m.and_then(|k| self.labels.get(k)).cloned().unwrap_or_default()).collect();
             let width = myde_tui::editor::blame_width(&labels);
             self.shown = Some((doc.version(), labels, width));
         }
@@ -702,7 +702,7 @@ impl App {
     pub(crate) fn annotation_click(&mut self, line: usize) -> bool {
         let Some(dv) = self.docs.get_mut(self.active) else { return false };
         let Some(a) = &mut dv.git.blame else { return false };
-        let sha = a.mapped(&dv.doc).get(line).copied().flatten().and_then(|k| a.commits[k].clone());
+        let sha = a.mapped(&dv.doc).get(line).copied().flatten().and_then(|k| a.commits.get(k).cloned().flatten());
         let Some(sha) = sha else {
             self.set_status("Zeile noch nicht committet");
             return true;
@@ -1162,5 +1162,43 @@ mod tests {
         assert_eq!(reason("Fehler\nfatal: kein Repo\n"), "fatal: kein Repo");
         assert_eq!(reason("hint: x\nnothing to commit\n"), "nothing to commit");
         assert_eq!(reason(""), "git meldet einen Fehler");
+    }
+}
+
+#[cfg(test)]
+mod qa_tests {
+    use super::*;
+
+    #[test]
+    fn annotations_with_fewer_lines_than_the_text_do_not_panic() {
+        // git's output need not match line for line (a textconv driver, output cut off).
+        let commit = parse::Commit { sha: "a".into(), author: "Ann".into(), ..Default::default() };
+        let b = Blame { commits: vec![commit], lines: vec![Some(0)] };
+        let doc = Document::new(PathBuf::from("/x.c"), "eins\nzwei\ndrei\n");
+        let mut a = Annotations::new(doc.rope().to_string(), &b);
+        let (labels, _) = a.shown(&doc);
+        assert_eq!(labels.len(), 3);
+        assert!(!labels[0].is_empty() && labels[1].is_empty() && labels[2].is_empty());
+    }
+
+    #[test]
+    fn a_file_is_decoded_like_the_editor_does() {
+        assert_eq!(file_text(b"Gr\xf6\xdfe\r\nx\n".to_vec()), "Größe\nx\n");
+        assert_eq!(file_text("Größe\r\n".as_bytes().to_vec()), "Größe\n");
+    }
+
+    #[test]
+    fn conflict_markers_are_found_only_as_git_writes_them() {
+        let d = std::env::temp_dir().join(format!("myde-qa-markers-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("a.c");
+        std::fs::write(&f, "<<<<<<< HEAD\nint a;\n=======\nint b;\n>>>>>>> other\n").unwrap();
+        assert!(has_conflict_markers(&f));
+        std::fs::write(&f, "<<<<<<< HEAD\r\nint a;\r\n=======\r\n>>>>>>>\r\n").unwrap();
+        assert!(has_conflict_markers(&f));
+        std::fs::write(&f, "x <<<<<<< y\n/* >>>>>>>> */\nstd::cout << a;\n").unwrap();
+        assert!(!has_conflict_markers(&f));
+        assert!(!has_conflict_markers(&d.join("fehlt.c")));
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
