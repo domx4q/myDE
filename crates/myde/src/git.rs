@@ -160,6 +160,13 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).replace("\r\n", "\n")
 }
 
+/// A file's contents as the editor holds them: UTF-8, else ISO-8859-1 (as `fileio::load` reads
+/// it), LF only. Comparing a buffer against a lossy decoding marked every line with an umlaut of
+/// a Latin-1 file as changed, and a rollback wrote U+FFFD into it.
+fn file_text(bytes: Vec<u8>) -> String {
+    crate::places::decode(bytes).replace("\r\n", "\n")
+}
+
 pub struct Repo {
     /// Working tree root and git directory (absolute, as git reports them).
     pub root: PathBuf,
@@ -234,7 +241,7 @@ fn head_text(root: &Path, rel: &str) -> Option<String> {
         return None;
     }
     let out = git(root, &["cat-file", "-p", &spec], None, QUICK).ok()?;
-    out.ok.then(|| text(&out.stdout))
+    out.ok.then(|| file_text(out.stdout))
 }
 
 /// Settings of the repository at `dir` are trusted (see `trusted`).
@@ -991,7 +998,7 @@ fn file_diff(repo: &Repo, e: &Entry) -> Result<Vec<DiffLine>, String> {
         _ => {
             let mut b = Vec::new();
             let _ = std::fs::File::open(&path).and_then(|f| f.take(PREVIEW_MAX).read_to_end(&mut b));
-            text(&b)
+            file_text(b)
         }
     };
     if old.contains('\0') || new.contains('\0') {
