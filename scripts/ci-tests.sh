@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # One part of the test suite, so the CI runs the parts on separate machines at the same time.
-# Together "rest" and "editing K N" for K = 1..N are exactly `cargo test --workspace`:
-#   rest          every test target except tests/qa_editing.rs, unit tests and doc tests
+# Together "rest K N" and "editing K N" for K = 1..N are exactly `cargo test --workspace`:
+#   rest K N      every K-th of N test targets except tests/qa_editing.rs (sorted by name);
+#                 part 1 also runs the unit tests and doc tests
 #   editing K N   tests/qa_editing.rs: the tests that try every editor action (minutes even on
 #                 their own) take the K-th of N slices of the actions (QA_SHARD); part 1 also
 #                 runs the other, quick tests of the file
@@ -14,7 +15,7 @@ umask 022
 # shellcheck disable=SC2206
 args=(${MYDE_CARGO_ARGS:-})
 usage() {
-    echo "Aufruf: scripts/ci-tests.sh rest | editing K N | docs" >&2
+    echo "Aufruf: scripts/ci-tests.sh rest K N | editing K N | docs" >&2
     exit 2
 }
 
@@ -26,11 +27,13 @@ esac
 # with chosen targets.
 cargo build "${args[@]}" --workspace --examples
 
+k=${2:-}
+n=${3:-}
+if [ "$1" != docs ]; then
+    [[ "$k" =~ ^[0-9]+$ && "$n" =~ ^[0-9]+$ ]] && [ "$k" -ge 1 ] && [ "$k" -le "$n" ] || usage
+fi
 case "$1" in
     editing)
-        k=${2:-}
-        n=${3:-}
-        [[ "$k" =~ ^[0-9]+$ && "$n" =~ ^[0-9]+$ ]] && [ "$k" -ge 1 ] && [ "$k" -le "$n" ] || usage
         if [ "$k" = 1 ]; then
             filter=()
         else
@@ -45,10 +48,13 @@ import json, sys
 names = {t["name"] for p in json.load(sys.stdin)["packages"] for t in p["targets"] if "test" in t["kind"]}
 names.discard("qa_editing")
 print("\n".join(sorted(names)))')
-        sel=(--lib --bins)
-        for t in "${targets[@]}"; do sel+=(--test "$t"); done
+        sel=()
+        if [ "$k" = 1 ]; then sel=(--lib --bins); fi
+        for i in "${!targets[@]}"; do
+            if [ $((i % n)) = $((k - 1)) ]; then sel+=(--test "${targets[$i]}"); fi
+        done
         cargo test "${args[@]}" --workspace "${sel[@]}" --no-fail-fast
-        cargo test "${args[@]}" --workspace --doc
+        if [ "$k" = 1 ]; then cargo test "${args[@]}" --workspace --doc; fi
         ;;
     docs)
         cargo test "${args[@]}" -p myde --test legacy --test qa_cleancode --test dist --test qa_files_config --no-fail-fast
