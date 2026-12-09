@@ -65,3 +65,7 @@ GPL-3.0-or-later, siehe [LICENSE](LICENSE). Copyright (C) 2026 Dominik Fuchs.
 Eingebaute Fremdbausteine stehen unter freizügigen Lizenzen (MIT, Apache-2.0 u. a.); die
 Tastenbelegungen stammen unverändert aus IntelliJ IDEA Community (Apache-2.0). Details:
 [docs/bauen.md](docs/bauen.md#lizenzen-und-herkunft).
+
+myDE ist ein unabhängiges Projekt und steht in keiner Verbindung zu JetBrains s.r.o. JetBrains,
+IntelliJ, CLion, PyCharm und RustRover sind Marken der JetBrains s.r.o.; sie werden hier nur genannt,
+um die Bedienung zu beschreiben.
