@@ -1,6 +1,7 @@
 # Checks for every push to master and every pull request: format, lint and tests with the
-# oldest supported Rust (1.85, the Debian 13 package), plus known vulnerabilities in dependencies.
-# The full local gate (all feature combinations, musl size limit) is scripts/check.sh.
+# oldest supported Rust (1.85, the Debian 13 package), every function alone, the build of the exam
+# PCs (Debian 13 with Rust from apt) and known vulnerabilities in dependencies.
+# The full local gate (also the current clippy and the musl size limit) is scripts/check.sh.
 name: CI
 
 on:
@@ -43,11 +44,56 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings -A clippy::nonminimal_bool -A clippy::format_collect
-      - run: cargo clippy --locked -p myde-gui --no-default-features --features myde/klausur -- -D warnings -A clippy::nonminimal_bool -A clippy::format_collect
       - name: Tests
         run: |
           umask 022
           cargo test --locked --workspace --no-fail-fast
+
+  features:
+    name: Funktionen einzeln
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Rust ${{ env.RUST }}
+        run: |
+          rustup toolchain install "$RUST" --profile minimal -c clippy
+          rustup default "$RUST"
+      - uses: Swatinem/rust-cache@v2
+      - run: scripts/check-features.sh
+        env:
+          MYDE_CARGO_ARGS: --locked
+          MYDE_CLIPPY_EXTRA: -A clippy::nonminimal_bool -A clippy::format_collect
+
+  exam-pc:
+    name: Klausur-PC (Debian 13, Rust aus apt)
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    steps:
+      # Only what docs/bauen.md asks for on an exam PC; git first, the checkout needs it.
+      - name: Pakete aus der Anleitung
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq rustc cargo build-essential git python3 >/dev/null
+          rustc --version
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: scripts/system-build.sh als normaler Benutzer
+        run: |
+          useradd -m student
+          chown -R student: .
+          su student -c 'umask 002 && scripts/system-build.sh'
+      - name: Installieren und starten
+        run: |
+          target/system-pkg/myde/install-system.sh /opt/myde
+          /opt/myde/bin/myde --version
+          /opt/myde/bin/myde --features
+          # Without clangd, kitty and a terminal --check reports problems: shown, not judged.
+          /opt/myde/bin/myde --check || true
 
   audit:
     name: cargo audit
