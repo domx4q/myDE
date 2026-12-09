@@ -795,3 +795,74 @@ fn paste_probes() {
     dispatch(&mut a, "$Paste");
     assert_eq!(text(&a), "L\n\ny2\n");
 }
+
+#[test]
+#[ignore = "probe: lists actions that do not apply in a plain C file"]
+fn list_actions_returning_false() {
+    let dir = tmp("false");
+    for id in IMPLEMENTED.iter().filter(|id| !skipped(id)) {
+        let mut a = app_with(&dir, "a.c", "int main() {\n    int x = 1;\n    return x;\n}\n");
+        a.docs[0].doc.set_sels(Selections::single(Selection::new(17, 22)));
+        if !dispatch(&mut a, id) {
+            println!("FALSE {id}");
+        }
+    }
+}
+
+#[test]
+fn refactorings_do_not_edit_behind_the_find_bar() {
+    let dir = tmp("find-edit");
+    let mut a = app_with(&dir, "a.c", "int x = 42;\n");
+    press(&mut a, KeyCode::Char('f'), M::CONTROL);
+    for c in "42".chars() {
+        press(&mut a, KeyCode::Char(c), M::NONE);
+    }
+    assert_eq!(sel_range(&a), (8, 10));
+    // Introduce Constant (Ctrl+Alt+C) on the found literal would rewrite the file unseen.
+    press(&mut a, KeyCode::Char('c'), M::CONTROL | M::ALT);
+    assert_eq!(text(&a), "int x = 42;\n");
+    assert!(matches!(a.overlay, myde::overlay::Overlay::Find(_)));
+}
+
+fn sel_range(a: &App) -> (usize, usize) {
+    let p = a.docs[a.active].doc.sels().primary();
+    (p.from(), p.to())
+}
+
+#[cfg(feature = "git")]
+#[test]
+fn rollback_in_a_read_only_file_reports_no_success() {
+    use std::process::Command;
+    let git = |d: &Path, args: &[&str]| {
+        Command::new("git").args(args).current_dir(d).output().is_ok_and(|o| o.status.success())
+    };
+    let dir = tmp("rollback-ro");
+    let r = dir.join("repo");
+    fs::create_dir_all(&r).unwrap();
+    if !git(&r, &["init", "-q", "-b", "main"]) {
+        return; // no git
+    }
+    for (k, v) in [("user.name", "T"), ("user.email", "t@example.org"), ("commit.gpgsign", "false")] {
+        assert!(git(&r, &["config", k, v]));
+    }
+    fs::write(r.join("a.c"), "int a;\n").unwrap();
+    assert!(git(&r, &["add", "."]) && git(&r, &["commit", "-q", "-m", "x"]));
+    let mut a = App::new(Options {
+        files: vec![r.join("a.c")],
+        state_dir: dir.join("state"),
+        config_dir: dir.join("config"),
+        system_clipboard: false,
+    });
+    press(&mut a, KeyCode::End, M::NONE);
+    press(&mut a, KeyCode::Char('x'), M::NONE);
+    let start = std::time::Instant::now();
+    while myde::git::base_of(&a.docs[0]).is_none() {
+        assert!(start.elapsed().as_secs() < 10, "git base");
+        a.tick(std::time::Instant::now());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    a.docs[0].doc.read_only = Some("Test".into());
+    press(&mut a, KeyCode::Char('z'), M::CONTROL | M::ALT);
+    assert_eq!(text(&a), "int a;x\n");
+    assert!(a.status().unwrap_or("").contains("Schreibgeschützt"), "{:?}", a.status());
+}

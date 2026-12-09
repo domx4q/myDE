@@ -540,6 +540,10 @@ pub fn is_mutating(id: &str) -> bool {
             | "$Paste"
             | "EditorPasteSimple"
             | "ReformatCode"
+            // These edit at once too (no menu or dialog first).
+            | "IntroduceConstant"
+            | "OptimizeImports"
+            | "Vcs.RollbackChangedLines"
     )
 }
 
