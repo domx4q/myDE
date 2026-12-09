@@ -211,10 +211,23 @@ fn run_all(ids: &[&str], name: &str, mode: Mode) -> Vec<String> {
     })
 }
 
-/// `QA_ACTIONS=a,b` limits the run to some actions (debugging).
+/// `QA_ACTIONS=a,b` limits the run to some actions (debugging). `QA_SHARD=k/n` (1 <= k <= n)
+/// keeps every n-th action starting with the k-th, so n machines share the work (CI).
 fn chosen(all: &[&'static str]) -> Vec<&'static str> {
     let only = std::env::var("QA_ACTIONS").unwrap_or_default();
-    all.iter().copied().filter(|id| only.is_empty() || only.split(',').any(|o| o == *id)).collect()
+    let shard = std::env::var("QA_SHARD").unwrap_or_default();
+    let (k, n) = match shard.split_once('/').map(|(k, n)| (k.parse::<usize>(), n.parse::<usize>())) {
+        None => (1, 1),
+        Some((Ok(k), Ok(n))) if (1..=n).contains(&k) => (k, n),
+        Some(_) => panic!("QA_SHARD={shard:?}: expected k/n with 1 <= k <= n"),
+    };
+    all.iter()
+        .copied()
+        .filter(|id| only.is_empty() || only.split(',').any(|o| o == *id))
+        .enumerate()
+        .filter(|(i, _)| i % n == k - 1)
+        .map(|(_, id)| id)
+        .collect()
 }
 
 #[test]

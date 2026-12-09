@@ -87,8 +87,9 @@ jobs:
           scope=$(sed -n 's/^scope=//p' <<<"$result")
           if [ "$scope" = full ]; then
             shards='[{"part":"rest","name":"Format, Clippy, Tests","apt":true},
-              {"part":"editing-a","name":"Tests: Bearbeiten (1/2)","apt":false},
-              {"part":"editing-b","name":"Tests: Bearbeiten (2/2)","apt":false}]'
+              {"part":"editing 1 3","name":"Tests: Bearbeiten (1/3)","apt":false},
+              {"part":"editing 2 3","name":"Tests: Bearbeiten (2/3)","apt":false},
+              {"part":"editing 3 3","name":"Tests: Bearbeiten (3/3)","apt":false}]'
           else
             shards='[{"part":"docs","name":"Tests: Texte","apt":true}]'
           fi
@@ -152,7 +153,9 @@ jobs:
       - if: matrix.part == 'rest'
         run: cargo clippy --locked --workspace --all-targets -- -D warnings -A clippy::nonminimal_bool -A clippy::format_collect
       - name: Tests (${{ matrix.part }})
-        run: scripts/ci-tests.sh "$PART"
+        run: |
+          read -ra part <<<"$PART"
+          scripts/ci-tests.sh "${part[@]}"
         env:
           PART: ${{ matrix.part }}
           MYDE_CARGO_ARGS: --locked
