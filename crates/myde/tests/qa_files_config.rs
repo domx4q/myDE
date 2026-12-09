@@ -154,3 +154,33 @@ fn release_never_deletes_other_files_in_the_output_folder() {
     assert!(!out.join("myde/alt.txt").exists(), "the old package is replaced");
     assert!(out.join("myde.zip").is_file() && out.join("myde/myde").is_file());
 }
+
+#[test]
+fn odd_command_line_files_never_panic() {
+    let d = tmp("odd-args");
+    fs::create_dir_all(d.join("sub")).unwrap();
+    let fifo = d.join("pipe");
+    let c = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+    fs::write(d.join("bin.o"), [0u8, 1, 2, 0xff]).unwrap();
+    for files in [
+        vec![PathBuf::new()],
+        vec![d.join("sub")],
+        vec![fifo.clone()],
+        vec![d.join("bin.o")],
+        vec![d.join("neu/"), d.join("-"), d.join("a.c"), d.join("a.c")],
+    ] {
+        fs::create_dir_all(d.join("config")).unwrap();
+        fs::write(d.join("config/config.toml"), "[lsp]\ncommand = []\n").unwrap();
+        let mut a = App::new(Options {
+            files,
+            state_dir: d.join("state"),
+            config_dir: d.join("config"),
+            system_clipboard: false,
+        });
+        a.after_event();
+        a.tick(Instant::now() + Duration::from_secs(5));
+        assert!(a.docs.iter().filter(|x| x.doc.path == d.join("a.c")).count() <= 1, "one tab per file");
+        assert!(a.docs.iter().all(|x| x.doc.path != fifo), "a pipe is never opened");
+    }
+}
