@@ -484,6 +484,17 @@ mod tests {
     use super::*;
     use std::os::unix::process::ExitStatusExt;
 
+    /// `pid` still runs. A zombie counts as gone: where nothing reaps orphans (a container whose
+    /// first process is no init) a killed orphan stays a zombie that `kill(pid, 0)` still finds.
+    fn alive(pid: i32) -> bool {
+        // SAFETY: probing with signal 0.
+        let exists = unsafe { libc::kill(pid, 0) } == 0;
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        // The state follows the command name in parentheses, which may contain spaces.
+        let zombie = stat.rsplit_once(") ").is_some_and(|(_, rest)| rest.starts_with('Z'));
+        exists && !zombie
+    }
+
     fn sh(script: &str) -> Vec<String> {
         vec!["sh".into(), "-c".into(), script.into()]
     }
@@ -594,8 +605,7 @@ mod tests {
         let s = finish(&mut p, &mut out);
         assert!(s.code().is_none(), "ended by a signal");
         let end = Instant::now() + Duration::from_secs(5);
-        // SAFETY: probing with signal 0.
-        while unsafe { libc::kill(pid, 0) } == 0 {
+        while alive(pid) {
             assert!(Instant::now() < end, "sleep {pid} survived");
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -610,8 +620,7 @@ mod tests {
         let pid: i32 = out.trim().trim_start_matches("pid=").parse().unwrap();
         drop(p);
         let end = Instant::now() + Duration::from_secs(5);
-        // SAFETY: probing with signal 0.
-        while unsafe { libc::kill(pid, 0) } == 0 {
+        while alive(pid) {
             assert!(Instant::now() < end, "sleep {pid} survived");
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -635,8 +644,7 @@ mod tests {
         drop(p);
         assert!(t.elapsed() < Duration::from_secs(1), "drop blocked for {:?}", t.elapsed());
         let end = Instant::now() + Duration::from_secs(5);
-        // SAFETY: probing with signal 0.
-        while unsafe { libc::kill(pid, 0) } == 0 {
+        while alive(pid) {
             assert!(Instant::now() < end, "background job {pid} survived");
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -747,8 +755,7 @@ mod tests {
         p.stop();
         finish(&mut p, &mut out);
         let end = Instant::now() + Duration::from_secs(5);
-        // SAFETY: probing with signal 0.
-        while unsafe { libc::kill(pid, 0) } == 0 {
+        while alive(pid) {
             assert!(Instant::now() < end, "sleep {pid} survived");
             std::thread::sleep(Duration::from_millis(20));
         }
