@@ -84,3 +84,12 @@ fn readme_key_table_reaches_implemented_actions() {
     assert!(checked > 60, "keys checked: {checked}");
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+#[test]
+fn readme_lists_every_feature_switch() {
+    let readme = include_str!("../../../README.md");
+    let list = readme.split("Schalter: ").nth(1).expect("switch list").split("\n\n").next().unwrap_or("");
+    let listed: Vec<&str> = list.split('`').skip(1).step_by(2).collect();
+    let all: Vec<String> = myde::features::Feature::ALL.iter().map(|f| f.name().replace('-', "_")).collect();
+    assert_eq!(listed, all, "README „Funktionen ein- und ausschalten“ = [features] switches");
+}
