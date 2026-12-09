@@ -167,6 +167,11 @@ pub fn save_atomic(path: &Path, data: &[u8]) -> io::Result<Stamp> {
     let mut tmp_name = std::ffi::OsString::from(".");
     tmp_name.push(name);
     tmp_name.push(".myde-tmp");
+    // A name near the limit of 255 bytes would make the temp name too long to create.
+    if tmp_name.len() > 255 {
+        use std::os::unix::ffi::OsStrExt;
+        tmp_name = format!(".{:016x}.myde-tmp", crate::paths::fnv64(name.as_bytes())).into();
+    }
     let tmp = dir.join(tmp_name);
     let meta = fs::metadata(&target).ok();
     let perms = meta.as_ref().map(|m| m.permissions());
@@ -385,5 +390,74 @@ mod tests {
         save_atomic(&d.join("link.c"), b"y").unwrap();
         assert!(fs::symlink_metadata(d.join("link.c")).unwrap().file_type().is_symlink());
         assert_eq!(fs::read_to_string(d.join("real.c")).unwrap(), "y");
+    }
+}
+
+#[cfg(test)]
+mod qa_tests {
+    use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let d = std::env::temp_dir().join(format!("myde-qa-io-{name}-{}-{nanos}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn a_file_with_the_longest_allowed_name_can_be_saved() {
+        // 255 bytes is the limit of a name; ".<name>.myde-tmp" would exceed it.
+        let d = tmp("longname");
+        let p = d.join(format!("{}.c", "a".repeat(253)));
+        fs::write(&p, "old").unwrap();
+        save_atomic(&p, b"new").unwrap();
+        assert_eq!(fs::read_to_string(&p).unwrap(), "new");
+        assert_eq!(fs::read_dir(&d).unwrap().count(), 1, "no temp file left");
+    }
+
+    #[test]
+    fn in_place_save_in_a_read_only_folder_shrinks_and_grows() {
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let d = tmp("inplace");
+        let p = d.join("a.c");
+        fs::write(&p, "0123456789").unwrap();
+        fs::set_permissions(&d, fs::Permissions::from_mode(0o555)).unwrap();
+        let short = save_atomic(&p, b"abc");
+        let short_text = fs::read_to_string(&p).unwrap();
+        let long = save_atomic(&p, b"abcdefghijklmnop");
+        let long_text = fs::read_to_string(&p).unwrap();
+        fs::set_permissions(&d, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(short.unwrap().len, 3);
+        assert_eq!(short_text, "abc");
+        assert_eq!(long.unwrap().len, 16);
+        assert_eq!(long_text, "abcdefghijklmnop");
+    }
+
+    #[test]
+    fn load_edge_cases_never_panic_and_round_trip() {
+        let d = tmp("edges");
+        let cases: &[&[u8]] = &[
+            b"",
+            b"\n",
+            b"\r\n",
+            b"\r",
+            b"a\r\r\nb",
+            b"no newline at end",
+            b"\xef\xbb\xbfint x;\r\n",
+            "emoji 😀 e\u{301}\t\n".as_bytes(),
+            b"\xc3",
+            b"x\xff\r\ny\n",
+        ];
+        for (i, &bytes) in cases.iter().enumerate() {
+            let p = d.join(format!("{i}.c"));
+            fs::write(&p, bytes).unwrap();
+            let l = load(&p).unwrap();
+            if !l.mixed_endings {
+                let out = l.encoding.encode(&l.line_ending.apply(&l.text)).unwrap();
+                assert_eq!(out, bytes, "case {i}");
+            }
+        }
     }
 }

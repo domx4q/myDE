@@ -34,9 +34,14 @@ fn write_new_private(base: &Path, text: &str) -> std::io::Result<PathBuf> {
         let path = PathBuf::from(path);
         match std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path) {
             Ok(mut f) => {
-                f.write_all(text.as_bytes())?;
-                f.sync_all()?;
-                return Ok(path);
+                // A cut file (full disk) would look like the recovered text: remove it again.
+                return match f.write_all(text.as_bytes()).and_then(|()| f.sync_all()) {
+                    Ok(()) => Ok(path),
+                    Err(e) => {
+                        let _ = std::fs::remove_file(&path);
+                        Err(e)
+                    }
+                };
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
@@ -57,8 +62,10 @@ fn main() -> ExitCode {
         ),
         Some("--help" | "-h") => print!("{HELP}"),
         Some("--list-unbound") => {
-            let user = std::fs::read_to_string(paths::config_dir().join("keymap.xml")).ok();
-            let (km, _) = Keymap::load(user.as_deref());
+            let (km, err) = Keymap::load_file(&paths::config_dir().join("keymap.xml"));
+            if let Some(e) = err {
+                eprintln!("{e}");
+            }
             for id in km.action_ids() {
                 if !km.shortcuts(id).is_empty()
                     && !(IMPLEMENTED.contains(&id.as_str()) && myde::features::built_action(id))
@@ -72,6 +79,9 @@ fn main() -> ExitCode {
             if found.is_empty() {
                 println!("Keine ungespeicherten Änderungen gefunden.");
             }
+            // One file that cannot be written (folder gone, no rights) must not keep the others
+            // from being exported; its journal stays for the next start.
+            let mut failed = false;
             for r in found {
                 // Built from the raw path: a lossy name would land next to the wrong file.
                 let mut base = r.doc_path.clone().into_os_string();
@@ -80,10 +90,13 @@ fn main() -> ExitCode {
                 match write_new_private(&base, &r.text) {
                     Ok(out) => println!("{} -> {}", r.doc_path.display(), out.display()),
                     Err(e) => {
-                        eprintln!("{}: {e}", base.display());
-                        return ExitCode::FAILURE;
+                        eprintln!("{}: {e} (Journal bleibt erhalten: {})", base.display(), r.journal.display());
+                        failed = true;
                     }
                 }
+            }
+            if failed {
+                return ExitCode::FAILURE;
             }
         }
         Some("--check") => return myde::check::main(),
@@ -101,6 +114,11 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
         _ => {
+            // An option after a file (`myde a.c --check`) would open a new file of that name.
+            if let Some(a) = args.iter().find(|a| a.as_encoded_bytes().starts_with(b"--")) {
+                eprint!("Unbekannte Option {}\n\n{HELP}", a.to_string_lossy());
+                return ExitCode::FAILURE;
+            }
             let opts = Options {
                 files: args.iter().map(PathBuf::from).collect(),
                 state_dir: paths::state_dir(),
