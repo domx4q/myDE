@@ -132,6 +132,9 @@ struct Session {
     /// Since when the program runs (a step or `continue` without a stop yet).
     running_since: Option<Instant>,
     ending_since: Option<Instant>,
+    /// The answer to `initialize` and the `initialized` event: `launch` waits for both.
+    answered: bool,
+    initialized: bool,
 }
 
 impl Drop for Session {
@@ -426,6 +429,8 @@ impl App {
             args,
             running_since: None,
             ending_since: None,
+            answered: false,
+            initialized: false,
         });
         self.debug.phase = Phase::Starting;
         self.debug.frames.clear();
@@ -543,6 +548,28 @@ impl App {
         }
     }
 
+    /// Breakpoints first, then `launch`: gdb 14 and 15 start the program right at `launch` (16 waits
+    /// for `configurationDone`), so breakpoints sent after it could come too late for an early line.
+    /// gdb keeps them pending until `launch` loads the program.
+    fn launch_when_ready(&mut self) {
+        let Some(s) = &self.debug.session else { return };
+        if !(s.answered && s.initialized) {
+            return;
+        }
+        // A string reaches the shell as it is (a list would be quoted word by word).
+        let (program, cwd) = (s.program.to_string_lossy(), s.cwd.to_string_lossy());
+        let args = json!({"program": program, "cwd": cwd, "args": s.args.as_deref().map_or(json!([]), |a| json!(a))});
+        for (path, lines) in self.all_breakpoints() {
+            self.send_breakpoints(&path, &lines);
+        }
+        self.debug_request("launch", args, Pending::Launch);
+        self.debug_request("configurationDone", json!({}), Pending::Setup);
+        self.debug.phase = Phase::Running;
+        if let Some(s) = &mut self.debug.session {
+            s.running_since = Some(Instant::now());
+        }
+    }
+
     fn debug_response(&mut self, what: Pending, command: &str, success: bool, message: &str, body: &Value) {
         if let Pending::StackTrace(n) | Pending::Scopes(n) | Pending::Variables(n, ..) = what {
             if n != self.stop_no() || self.debug.phase != Phase::Stopped {
@@ -551,12 +578,9 @@ impl App {
         }
         match what {
             Pending::Initialize if success => {
-                let Some(s) = &self.debug.session else { return };
-                // A string reaches the shell as it is (a list would be quoted word by word).
-                let (program, cwd) = (s.program.to_string_lossy(), s.cwd.to_string_lossy());
-                let args =
-                    json!({"program": program, "cwd": cwd, "args": s.args.as_deref().map_or(json!([]), |a| json!(a))});
-                self.debug_request("launch", args, Pending::Launch);
+                let Some(s) = &mut self.debug.session else { return };
+                s.answered = true;
+                self.launch_when_ready();
             }
             Pending::Initialize | Pending::Launch if !success => {
                 self.set_error(format!("gdb: {command}: {message}"));
@@ -680,14 +704,9 @@ impl App {
     fn debug_event(&mut self, event: &str, body: &Value) {
         match event {
             "initialized" => {
-                for (path, lines) in self.all_breakpoints() {
-                    self.send_breakpoints(&path, &lines);
-                }
-                self.debug_request("configurationDone", json!({}), Pending::Setup);
-                self.debug.phase = Phase::Running;
-                if let Some(s) = &mut self.debug.session {
-                    s.running_since = Some(Instant::now());
-                }
+                let Some(s) = &mut self.debug.session else { return };
+                s.initialized = true;
+                self.launch_when_ready();
             }
             "stopped" => {
                 self.debug.phase = Phase::Stopped;
