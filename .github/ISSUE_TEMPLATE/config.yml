@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Sicherheitslücke melden (privat)
+    url: https://github.com/domx4q/myDE/security/advisories/new
+    about: Bitte nicht als öffentliches Issue.
+  - name: Anleitung
+    url: https://github.com/domx4q/myDE/blob/master/docs/anleitung.md
+    about: Alle Tasten, Notizen, Debugger, Terminals ohne kitty – vielleicht steht die Antwort schon dort.

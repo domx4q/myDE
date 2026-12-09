@@ -1,0 +1,61 @@
+name: Fehler melden
+description: Etwas geht nicht, stürzt ab oder verhält sich anders als beschrieben.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Danke! Sicherheitslücken bitte nicht hier, sondern privat melden (siehe SECURITY.md).
+  - type: textarea
+    id: was
+    attributes:
+      label: Was ist passiert?
+      description: Und was hättest du stattdessen erwartet?
+    validations:
+      required: true
+  - type: textarea
+    id: schritte
+    attributes:
+      label: Schritte zum Nachstellen
+      description: Möglichst mit einer kleinen Beispieldatei und den Tasten in der richtigen Reihenfolge.
+      placeholder: |
+        1. myde main.c öffnen
+        2. Ctrl+Space in Zeile 3
+        3. …
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Ausgabe von `myde --version` (erste Zeile)
+      placeholder: myde 0.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: frontend
+    attributes:
+      label: Wie gestartet?
+      options:
+        - myde im Terminal
+        - myde-kitty
+        - myde-gui
+    validations:
+      required: true
+  - type: input
+    id: terminal
+    attributes:
+      label: Terminal und System
+      placeholder: z. B. GNOME Terminal auf Debian 13, kitty auf Arch
+  - type: textarea
+    id: check
+    attributes:
+      label: Ausgabe von `myde --check`
+      description: Zeigt, welche Werkzeuge (clangd, gcc, gdb …) gefunden wurden.
+      render: text
+  - type: textarea
+    id: absturz
+    attributes:
+      label: Absturzmeldung
+      description: Falls myDE abgestürzt ist, die Meldung aus dem Terminal.
+      render: text
