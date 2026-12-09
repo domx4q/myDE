@@ -182,6 +182,12 @@ fn install_never_overwrites_settings() {
 
 const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
+/// release.sh lists the licenses through cargo: a reduced PATH keeps cargo's folder (rustup puts
+/// it in ~/.cargo/bin, not /usr/bin).
+fn cargo_dir() -> PathBuf {
+    Path::new(env!("CARGO")).parent().expect("cargo folder").to_path_buf()
+}
+
 fn release(name: &str, bin_size: usize) -> (PathBuf, std::process::Output) {
     release_limit(name, bin_size, None)
 }
@@ -363,7 +369,7 @@ fn release_prepares_pdf_text() {
             .env("MYDE_BIN", &bin)
             .env("MYDE_PKG_OUT", root.join("out"))
             .env("XDG_CONFIG_HOME", root.join("xdg"))
-            .env("PATH", format!("{}:/usr/bin:/bin", root.join("bin").display())),
+            .env("PATH", format!("{}:{}:/usr/bin:/bin", root.join("bin").display(), cargo_dir().display())),
     );
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let txt = root.join("out/myde/notes/.text/sub/a b.pdf.txt");
@@ -437,7 +443,7 @@ fn release_never_ships_stale_pdf_text() {
             .env("MYDE_BIN", &bin)
             .env("MYDE_PKG_OUT", root.join("out"))
             .env("XDG_CONFIG_HOME", root.join("xdg"))
-            .env("PATH", format!("{}:/usr/bin:/bin", root.join("bin").display())),
+            .env("PATH", format!("{}:{}:/usr/bin:/bin", root.join("bin").display(), cargo_dir().display())),
     );
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(!root.join("out/myde/notes/.text/f.pdf.txt").exists(), "old text from the user's folder must not ship");
