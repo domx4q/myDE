@@ -114,6 +114,11 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
         _ => {
+            // An option after a file (`myde a.c --check`) would open a new file of that name.
+            if let Some(a) = args.iter().find(|a| a.as_encoded_bytes().starts_with(b"--")) {
+                eprint!("Unbekannte Option {}\n\n{HELP}", a.to_string_lossy());
+                return ExitCode::FAILURE;
+            }
             let opts = Options {
                 files: args.iter().map(PathBuf::from).collect(),
                 state_dir: paths::state_dir(),

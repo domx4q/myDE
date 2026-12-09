@@ -205,3 +205,20 @@ fn two_instances_editing_one_file_never_overwrite_each_other_silently() {
     a.tick(Instant::now() + Duration::from_secs(5));
     assert_eq!(a.docs[0].doc.rope().to_string(), "Bbase\n");
 }
+
+#[test]
+fn an_option_after_a_file_is_not_opened_as_a_file() {
+    let d = tmp("late-option");
+    let out = Command::new(env!("CARGO_BIN_EXE_myde"))
+        .arg(d.join("a.c"))
+        .arg("--check")
+        .current_dir(&d)
+        .env("MYDE_STATE_DIR", d.join("state"))
+        .env("MYDE_CONFIG_DIR", d.join("config"))
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(err.contains("Unbekannte Option --check"), "{err}");
+}
