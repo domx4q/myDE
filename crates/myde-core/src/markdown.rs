@@ -378,8 +378,10 @@ fn parse(src: &str) -> Vec<Block> {
     }
 }
 
+/// Columns of `c` as the reading view draws it: a tab or other control character becomes one
+/// cell (a space or U+FFFD), so it must count as one here too.
 fn cw(c: char) -> usize {
-    c.width().unwrap_or(0)
+    if c.is_control() { 1 } else { c.width().unwrap_or(0) }
 }
 
 fn spans(chars: &[(char, Look)]) -> Vec<(String, Look)> {
@@ -823,6 +825,97 @@ mod tests {
             for t in render(doc, w).texts() {
                 assert!(unicode_width::UnicodeWidthStr::width(t.as_str()) <= w, "width {w}: {t:?}");
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod qa_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// Pieces that open and close every construct the renderer knows, in any order.
+    fn piece() -> impl Strategy<Value = &'static str> {
+        prop::sample::select(vec![
+            "# ",
+            "## ",
+            "###### ",
+            "- ",
+            "* ",
+            "1. ",
+            "9. ",
+            "  ",
+            "    ",
+            "\t",
+            "> ",
+            "```",
+            "```c",
+            "~~~",
+            "`",
+            "``",
+            "**",
+            "*",
+            "_",
+            "~~",
+            "[",
+            "]",
+            "(",
+            ")",
+            "![",
+            "<",
+            ">",
+            "http://x.de",
+            "|",
+            "|---|",
+            ":-:",
+            "---",
+            "***",
+            "\n",
+            "\n\n",
+            "\r\n",
+            "\\",
+            "&amp;",
+            "<b>",
+            "</b>",
+            "<!--",
+            "-->",
+            "[ ] ",
+            "[x] ",
+            "wort",
+            "Größe",
+            "e\u{301}",
+            "\u{200b}",
+            "\u{0}",
+            "x",
+        ])
+    }
+
+    #[test]
+    fn a_tab_in_running_text_takes_its_cell() {
+        // Drawn as a space: "x\ty" is three columns and does not fit into two.
+        assert_eq!(render("x\ty", 2).texts(), ["x\t", "y"]);
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 3000, ..ProptestConfig::default() })]
+        #[test]
+        fn any_markdown_renders_within_the_width(src in prop::collection::vec(piece(), 0..60), w in 2usize..50) {
+            let src = src.concat();
+            let r = render(&src, w);
+            for t in r.texts() {
+                // As myde-tui draws it: control characters take one cell.
+                let shown: usize = t.chars().map(|c| if c.is_control() { 1 } else { c.width().unwrap_or(0) }).sum();
+                prop_assert!(shown <= w, "width {}: {:?} from {:?}", w, t, src);
+            }
+            for (_, _, line) in &r.headings {
+                prop_assert!(*line < r.lines.len());
+            }
+            for l in &r.lines {
+                if let Some(b) = l.block {
+                    prop_assert!(b < r.blocks.len());
+                }
+            }
+            let _ = r.copy(0, usize::MAX);
         }
     }
 }
