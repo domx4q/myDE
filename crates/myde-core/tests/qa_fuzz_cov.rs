@@ -163,7 +163,9 @@ proptest! {
             let _ = c.label();
         }
         let blame = format!("{} 1 1 1\nauthor {text}\nauthor-time {text}\nauthor-tz {text}\n\tx\n", "a".repeat(40));
-        let _ = git::parse_blame(&blame).commits.iter().map(|c| c.label()).count();
+        for c in git::parse_blame(&blame).commits {
+            let _ = c.label();
+        }
     }
 
     /// Dates of any commit time and zone (a crafted repository can claim any).
