@@ -10,6 +10,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use unicode_width::UnicodeWidthChar;
 
 /// Colors for `Color::Reset` (the Darcula editor colors).
 pub const DEFAULT_FG: u32 = 0x00A9_B7C6;
@@ -130,8 +131,17 @@ impl Painter {
                     continue;
                 }
                 let (fg, _) = colors(cell);
-                if let Some(c) = cell.symbol().chars().next().filter(|c| !c.is_whitespace()) {
-                    self.glyph_at(c, cell.modifier.contains(Modifier::BOLD), (x0, y0), fg, buf, w, h);
+                let bold = cell.modifier.contains(Modifier::BOLD);
+                let mut chars = cell.symbol().chars();
+                let base = chars.next();
+                if let Some(c) = base.filter(|c| !c.is_whitespace()) {
+                    self.glyph_at(c, bold, (x0, y0), None, fg, buf, w, h);
+                }
+                // Accents joined to the char (`a` + U+0308, e.g. a file in NFD): centered over its
+                // cells like a terminal draws them; the font's own mark placement needs text shaping.
+                let cells = base.and_then(UnicodeWidthChar::width).unwrap_or(1).max(1);
+                for m in chars.filter(|&m| m.width() == Some(0)) {
+                    self.glyph_at(m, bold, (x0, y0), Some(cells * self.cell_w), fg, buf, w, h);
                 }
                 if cell.modifier.contains(Modifier::UNDERLINED) {
                     let under = rgb(cell.underline_color, fg);
@@ -227,20 +237,24 @@ impl Painter {
         }
     }
 
-    /// Draws `c` (font glyph or line geometry) into the cell at pixel `(x0, y0)`.
+    /// Draws `c` (font glyph or line geometry) into the cell at pixel `(x0, y0)`; with `center`,
+    /// a mark centered over that many pixels from `x0`.
     #[allow(clippy::too_many_arguments)]
     fn glyph_at(
         &mut self,
         c: char,
         bold: bool,
         (x0, y0): (usize, usize),
+        center: Option<usize>,
         fg: u32,
         buf: &mut [u32],
         w: usize,
         h: usize,
     ) {
         let (cw, ch) = (self.cell_w, self.cell_h);
-        if let Some(m) = self.lines.entry(c).or_insert_with(|| lines::mask(c, cw, ch)) {
+        if let Some(m) =
+            self.lines.entry(c).or_insert_with(|| lines::mask(c, cw, ch)).as_ref().filter(|_| center.is_none())
+        {
             for y in 0..ch.min(h.saturating_sub(y0)) {
                 for x in 0..cw.min(w.saturating_sub(x0)) {
                     let a = m[y * cw + x];
@@ -256,7 +270,10 @@ impl Painter {
         let (m, bitmap) = self.glyph(c);
         let top = (y0 + ascent) as isize - (m.height as isize + m.ymin as isize);
         for pass in 0..if bold { 2 } else { 1 } {
-            let left = x0 as isize + m.xmin as isize + pass;
+            let left = match center {
+                Some(span) => x0 as isize + (span as isize - m.width as isize) / 2 + pass,
+                None => x0 as isize + m.xmin as isize + pass,
+            };
             for gy in 0..m.height {
                 let y = top + gy as isize;
                 if y < 0 || y as usize >= h {
@@ -628,5 +645,38 @@ mod tests {
         assert_eq!(p.grid_size(0, 0), (1, 1));
         let (c, r) = p.grid_size((p.cell_w * 80) as u32, (p.cell_h * 24 + 3) as u32);
         assert_eq!((c, r), (80, 24));
+    }
+}
+
+#[cfg(test)]
+mod qa_tests {
+    use super::*;
+    use ratatui::Terminal;
+
+    /// Pixels of a 3×1 grid whose first cell shows `symbol`.
+    fn cell_pixels(p: &mut Painter, symbol: &str) -> (Vec<u32>, usize) {
+        let mut t = Terminal::new(GridBackend::new(3, 1)).unwrap();
+        t.draw(|f| {
+            f.buffer_mut()[(0, 0)].set_symbol(symbol);
+        })
+        .unwrap();
+        let (w, h) = (p.cell_w * 3, p.cell_h);
+        let mut buf = vec![0u32; w * h];
+        p.paint(t.backend(), &[], &mut buf, w, h);
+        (buf, w)
+    }
+
+    /// An accent joined to its char (`a` + U+0308, text in NFD) is painted over that cell, not
+    /// dropped and not beside it.
+    #[test]
+    fn combining_accents_are_painted_over_their_char() {
+        let Some(path) = find_font() else { return };
+        let Some(mut p) = std::fs::read(path).ok().and_then(|f| Painter::new(&f, 16.0).ok()) else { return };
+        let (plain, w) = cell_pixels(&mut p, "a");
+        let (marked, _) = cell_pixels(&mut p, "a\u{308}");
+        let differs =
+            |x0: usize, x1: usize| (0..p.cell_h).any(|y| (x0..x1).any(|x| plain[y * w + x] != marked[y * w + x]));
+        assert!(differs(0, p.cell_w), "the dots are painted in the cell");
+        assert!(!differs(p.cell_w, w), "nothing beside the cell");
     }
 }
