@@ -235,8 +235,7 @@ impl App {
             (!myde_core::paths::writable(&opts.state_dir)).then(|| myde_core::paths::NO_BACKUPS.to_string());
         let (config, cfg_err) = Config::load(&opts.config_dir);
         let inlay_hints = config.editor.inlay_hints;
-        let user_keymap = std::fs::read_to_string(opts.config_dir.join("keymap.xml")).ok();
-        let (keymap, km_err) = Keymap::load(user_keymap.as_deref());
+        let (keymap, km_err) = Keymap::load_file(&opts.config_dir.join("keymap.xml"));
         let use_templates = crate::features::on(crate::features::Feature::Templates, &config);
         let (templates, tpl_err) =
             if use_templates { Templates::load(&opts.config_dir) } else { (Templates::default(), None) };
@@ -569,6 +568,17 @@ impl App {
         }
         let content = dv.doc.contents();
         let path = dv.doc.path.clone();
+        // The text on disk goes to Local History before the first save of this tab overwrites
+        // it (later saves are snapshots already): an accidental edit that autosave wrote must
+        // stay recoverable after the session, not only through undo. A failure here must not
+        // block saving; the snapshot of the new text below reports a broken history.
+        if !dv.disk_kept && dv.doc.stamp.is_some() {
+            if let Ok(l) = fileio::load(&path) {
+                if l.stamp.is_some() && l.read_only.is_none() {
+                    let _ = self.history.snapshot(&path, &l.line_ending.apply(&l.text), now_ms());
+                }
+            }
+        }
         let make = dv.doc.lang.syntax == myde_core::lang::Syntax::Make;
         // A char Latin-1 cannot hold (e.g. €): UTF-8 keeps every char, and says so. The document
         // switches only once that save worked, else a later save would convert silently.
@@ -586,6 +596,7 @@ impl App {
                     ));
                 }
                 dv.doc.mark_saved(stamp);
+                dv.disk_kept = true;
                 if let Some(j) = dv.journal.take() {
                     let _ = j.discard();
                 }
@@ -840,6 +851,8 @@ impl App {
                 if let Some(s) = l.stamp {
                     dv.doc.mark_saved(s);
                 }
+                // Not in Local History yet: the next save keeps it first.
+                dv.disk_kept = false;
                 if let Some(j) = dv.journal.take() {
                     let _ = j.discard();
                 }
