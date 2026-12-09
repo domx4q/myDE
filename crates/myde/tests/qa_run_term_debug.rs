@@ -336,4 +336,51 @@ mod debugger {
             std::thread::sleep(Duration::from_millis(20));
         }
     }
+
+    #[test]
+    fn a_folder_name_that_is_not_utf8_does_not_crash_the_debugger() {
+        // make builds there (its folder is no string); gdb's requests name the program and the
+        // file with a breakpoint.
+        use std::os::unix::ffi::OsStrExt;
+        if myde::debug::gdb_check().is_err() || !has("make") {
+            return;
+        }
+        let base = tmp("dbgnonutf8", "");
+        let root = base.join(std::ffi::OsStr::from_bytes(b"\xdcbung"));
+        fs::create_dir_all(root.join(".git")).unwrap();
+        fs::write(root.join("Makefile"), "main: main.c\n\tcc -g -O0 -o main main.c\n").unwrap();
+        let mut a = App::new(Options {
+            files: vec![root.clone()],
+            state_dir: base.join("state"),
+            config_dir: base.join("config"),
+            system_clipboard: false,
+        });
+        fs::write(root.join("main.c"), ARGS_PROG).unwrap();
+        a.open(&root.join("main.c"));
+        key(&mut a, KeyCode::Down, M::NONE);
+        key(&mut a, KeyCode::F(8), M::CONTROL);
+        key(&mut a, KeyCode::F(9), M::SHIFT);
+        // Refused with a message instead of a panic in the `launch` request.
+        wait_for(&mut a, 30, "message", |a| a.status().is_some_and(|s| s.contains("kein UTF-8")));
+        assert!(!a.debug_active());
+    }
+
+    #[test]
+    fn a_breakpoint_in_a_file_whose_name_is_not_utf8_does_not_crash_the_debugger() {
+        use std::os::unix::ffi::OsStrExt;
+        if myde::debug::gdb_check().is_err() {
+            return;
+        }
+        let root = tmp("dbgbpnonutf8", "[build]\ncflags = [\"-Wall\"]\n");
+        fs::write(root.join("compile_flags.txt"), "-Wall\n").unwrap();
+        let odd = root.join(std::ffi::OsStr::from_bytes(b"\xfcber.c"));
+        let mut a = app(&root, &odd, "int helfer(void) {\n    return 1;\n}\n");
+        key(&mut a, KeyCode::Down, M::NONE);
+        key(&mut a, KeyCode::F(8), M::CONTROL);
+        fs::write(root.join("main.c"), ARGS_PROG).unwrap();
+        a.open(&root.join("main.c"));
+        key(&mut a, KeyCode::F(9), M::SHIFT);
+        wait_for(&mut a, 60, "end", |a| a.debug.console.text().contains("Programm beendet"));
+        assert!(a.debug.console.text().contains("fertig"), "{}", a.debug.console.text());
+    }
 }
