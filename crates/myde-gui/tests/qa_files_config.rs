@@ -6,7 +6,8 @@ use std::process::Command;
 fn unknown_options_are_refused_instead_of_opened_as_files() {
     let d = std::env::temp_dir().join(format!("myde-gui-qa-opt-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
-    for opt in ["--check", "--version", "--bogus"] {
+    // --version is answered (tests/qa_debian.rs); --check is myde's, not myde-gui's.
+    for opt in ["--check", "--bogus"] {
         // DISPLAY unset: without the check it would fail later for another reason.
         let out = Command::new(env!("CARGO_BIN_EXE_myde-gui"))
             .arg(opt)
