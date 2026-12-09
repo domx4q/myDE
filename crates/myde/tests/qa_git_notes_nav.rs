@@ -1,6 +1,6 @@
 //! QA: Git in repositories in odd states (no commits, detached HEAD, conflicts, SHA-256, odd file
 //! names, ISO-8859-1 files) and Replace in Path on files as they are on disk.
-#![cfg(feature = "git")]
+#![cfg(all(feature = "git", feature = "find-in-path"))]
 
 use myde::app::{App, Options};
 use myde::overlay::Overlay;
@@ -314,4 +314,54 @@ fn files_with_newlines_dashes_and_unicode_in_their_names_are_committed() {
     assert!(a.status().unwrap().ends_with(": Namen"), "{:?}", a.status());
     let st = git(&r, &["status", "--porcelain", "-z"]);
     assert_eq!(st, "", "everything committed");
+}
+
+fn wait_find(a: &mut App) {
+    let t0 = Instant::now();
+    loop {
+        a.tick(Instant::now() + Duration::from_secs(1));
+        if let Overlay::FindPath(st) = &a.overlay {
+            if st.done && st.due.is_none() {
+                return;
+            }
+        }
+        assert!(t0.elapsed() < Duration::from_secs(10), "search did not finish");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn replace_all_in_path_takes_special_characters_literally_and_keeps_line_ends_and_encodings() {
+    let d = tmp("rip");
+    let r = d.join("repo");
+    fs::write(r.join("main.c"), "int x; // a.b*(c)\n").unwrap();
+    fs::write(r.join("crlf.c"), "a.b*(c)\r\naXb*(c)\r\n").unwrap();
+    fs::write(r.join("lat.c"), b"/* \xe4 */ a.b*(c)\n").unwrap();
+    fs::write(r.join("bin.dat"), b"a.b*(c)\0\x01").unwrap();
+    let mut a = app(&r.join("main.c"), &d);
+    key(&mut a, KeyCode::Char('r'), M::CONTROL | M::SHIFT);
+    typing(&mut a, "a.b*(c)");
+    wait_find(&mut a);
+    let Overlay::FindPath(st) = &a.overlay else { panic!("{:?}", a.status()) };
+    let mut files: Vec<String> =
+        st.hits.iter().map(|h| h.path.file_name().unwrap().to_string_lossy().into_owned()).collect();
+    files.sort();
+    assert_eq!(files, ["crlf.c", "lat.c", "main.c"], "literal text, binary file left out");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    typing(&mut a, "$1\\ä");
+    key(&mut a, KeyCode::Enter, M::CONTROL | M::ALT);
+    assert!(matches!(a.overlay, Overlay::Confirm(_)), "asks first: {:?}", a.status());
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(a.status().is_some_and(|s| s.starts_with("3 Treffer in 3 Dateien")), "{:?}", a.status());
+    key(&mut a, KeyCode::Esc, M::NONE);
+    key(&mut a, KeyCode::Char('s'), M::CONTROL);
+    assert_eq!(fs::read_to_string(r.join("main.c")).unwrap(), "int x; // $1\\ä\n");
+    assert_eq!(fs::read_to_string(r.join("crlf.c")).unwrap(), "$1\\ä\r\naXb*(c)\r\n");
+    assert_eq!(fs::read(r.join("lat.c")).unwrap(), b"/* \xe4 */ $1\\\xe4\n");
+    assert_eq!(fs::read(r.join("bin.dat")).unwrap(), b"a.b*(c)\0\x01");
+    // Each file undoes on its own.
+    let i = a.docs.iter().position(|dv| dv.doc.path == r.join("crlf.c")).expect("opened as tab");
+    a.active = i;
+    key(&mut a, KeyCode::Char('z'), M::CONTROL);
+    assert_eq!(text(&a), "a.b*(c)\naXb*(c)\n");
 }
