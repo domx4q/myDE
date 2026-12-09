@@ -115,8 +115,6 @@ impl Ignore {
     }
 }
 
-/// Files below `root` as relative paths. Skips hidden directories, `build`, `cmake-build-*`,
-/// `target`, `node_modules`, ignored entries and symlinks; stops after `limit` files.
 /// The `.gitignore` of `dir`, when it is a regular file: a planted pipe would block the open,
 /// a link to `/dev/zero` would fill the memory. More than 1 MiB is cut.
 pub(crate) fn read_gitignore(dir: &Path) -> Option<String> {
@@ -130,6 +128,8 @@ pub(crate) fn read_gitignore(dir: &Path) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
+/// Files below `root` as relative paths. Skips hidden directories, `build`, `cmake-build-*`,
+/// `target`, `node_modules`, ignored entries and symlinks; stops after `limit` files.
 pub fn list_files(root: &Path, limit: usize) -> FileList {
     let mut out = FileList::default();
     let mut ignore = Ignore::default();

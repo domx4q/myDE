@@ -95,10 +95,22 @@ fn copy_rec(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
+/// `copy_rec` into a `to` that did not exist: a copy that fails halfway (a pipe in the folder,
+/// a full disk) is removed again, so the next try does not meet a half copy that "exists".
+fn copy_fresh(from: &Path, to: &Path) -> io::Result<()> {
+    copy_rec(from, to).inspect_err(|_| {
+        let _ = match to.symlink_metadata() {
+            Ok(m) if m.is_dir() => std::fs::remove_dir_all(to),
+            Ok(_) => std::fs::remove_file(to),
+            Err(_) => Ok(()),
+        };
+    })
+}
+
 /// Copies a file, folder or symlink; never overwrites.
 pub fn copy(from: &Path, to: &Path) -> io::Result<()> {
     check_target(from, to)?;
-    copy_rec(from, to)
+    copy_fresh(from, to)
 }
 
 /// Moves (rename; across file systems copy, then delete); never overwrites.
@@ -114,7 +126,7 @@ pub fn move_to(from: &Path, to: &Path) -> io::Result<()> {
                     format!("{} kann nicht vollständig entfernt werden (schreibgeschützt)", from.display()),
                 ));
             }
-            copy_rec(from, to)?;
+            copy_fresh(from, to)?;
             if from.symlink_metadata()?.is_dir() { std::fs::remove_dir_all(from) } else { std::fs::remove_file(from) }
         }
         r => r,
@@ -418,5 +430,27 @@ mod tests {
         assert!(!copied, "no second copy outside the undo history");
         let left = fs::read_dir(&src).unwrap().count();
         assert_eq!(left, 22, "the source stays whole when it cannot go completely");
+    }
+}
+
+#[cfg(test)]
+mod qa_tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn a_failed_copy_leaves_no_half_copy_behind() {
+        // A pipe deep in the folder stops the copy after other entries were copied: the partial
+        // target would block the next try with "existiert schon" and show up in the tree.
+        let d = std::env::temp_dir().join(format!("myde-qa-fileops-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("src/a")).unwrap();
+        fs::write(d.join("src/a/x.c"), "x").unwrap();
+        fs::create_dir_all(d.join("src/z")).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(d.join("src/z/pipe")).status().unwrap().success());
+        assert!(copy(&d.join("src"), &d.join("bak/src")).is_err());
+        assert!(!d.join("bak/src").exists(), "half copy left behind");
+        assert!(d.join("src/a/x.c").is_file(), "the source stays");
+        let _ = fs::remove_dir_all(&d);
     }
 }

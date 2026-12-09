@@ -180,9 +180,6 @@ pub fn project_root(start: &Path) -> PathBuf {
     dir.ancestors().find(|a| MARKERS.iter().any(|m| a.join(m).exists())).map_or(dir.clone(), Path::to_path_buf)
 }
 
-/// The program to start for `name`: `name` itself when `$PATH` has it, else the newest versioned
-/// build Debian installs without the plain name (`clangd-19`, `/usr/lib/llvm-19/bin/clangd`).
-/// Unchanged when there is none, so starting it still fails with NotFound.
 /// `name` is an executable file in one of the PATH folders.
 pub fn on_path(name: &str) -> bool {
     use std::os::unix::fs::PermissionsExt;
@@ -192,6 +189,9 @@ pub fn on_path(name: &str) -> bool {
     })
 }
 
+/// The program to start for `name`: `name` itself when `$PATH` has it, else the newest versioned
+/// build Debian installs without the plain name (`clangd-19`, `/usr/lib/llvm-19/bin/clangd`).
+/// Unchanged when there is none, so starting it still fails with NotFound.
 pub fn program(name: &str) -> PathBuf {
     let dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
     versioned(name, &dirs, Path::new("/usr/lib")).unwrap_or_else(|| PathBuf::from(name))
