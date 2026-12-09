@@ -36,6 +36,7 @@ const TICK: Duration = Duration::from_millis(100);
 const HELP: &str = "myde-gui – myDE im eigenen Fenster
 
 Aufruf: myde-gui [DATEI…]
+       myde-gui --version
 Schrift: MYDE_GUI_FONT=/pfad/schrift.ttf, Größe: MYDE_GUI_SIZE=18 (Pixel bei 100 % Skalierung)
 ";
 
@@ -303,6 +304,23 @@ fn main() -> ExitCode {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         print!("{HELP}");
         return ExitCode::SUCCESS;
+    }
+    // Options as in myde: answered before font and window, never taken for a file name.
+    match args.first().map(|a| a.to_string_lossy()).as_deref() {
+        Some("--version" | "-V") => {
+            println!(
+                "myde-gui {}\nCopyright (C) 2026 {}\n\
+                 Lizenz: GPL-3.0-or-later – freie Software ohne jede Gewähr (LICENSE, Quellcode beiliegend)",
+                env!("CARGO_PKG_VERSION"),
+                env!("CARGO_PKG_AUTHORS")
+            );
+            return ExitCode::SUCCESS;
+        }
+        Some(a) if a.starts_with("--") => {
+            eprint!("Unbekannte Option {a}\n\n{HELP}");
+            return ExitCode::FAILURE;
+        }
+        _ => {}
     }
     let Some(font_path) = paint::find_font() else {
         eprintln!("myde-gui: keine Schrift gefunden (MYDE_GUI_FONT=/pfad/zu/schrift.ttf; apt: fonts-dejavu-core)");
