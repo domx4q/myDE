@@ -209,8 +209,6 @@ pub struct Blame {
     pub lines: Vec<Option<usize>>,
 }
 
-const UNCOMMITTED: &str = "0000000000000000000000000000000000000000";
-
 pub fn parse_blame(out: &str) -> Blame {
     let mut b = Blame::default();
     let mut cur: Option<usize> = None;
@@ -220,8 +218,9 @@ pub fn parse_blame(out: &str) -> Blame {
             continue;
         }
         let (key, val) = l.split_once(' ').unwrap_or((l, ""));
-        if key.len() == 40 && key.bytes().all(|c| c.is_ascii_hexdigit()) {
-            cur = (key != UNCOMMITTED).then(|| match b.commits.iter().position(|c| c.sha == key) {
+        // Object names: 40 hex digits (SHA-1) or 64 (SHA-256); all zeros for uncommitted lines.
+        if matches!(key.len(), 40 | 64) && key.bytes().all(|c| c.is_ascii_hexdigit()) {
+            cur = key.bytes().any(|c| c != b'0').then(|| match b.commits.iter().position(|c| c.sha == key) {
                 Some(i) => i,
                 None => {
                     b.commits.push(Commit { sha: key.to_string(), ..Default::default() });
@@ -251,7 +250,8 @@ fn tz_minutes(s: &str) -> i32 {
 
 /// `YYYY-MM-DD` of a Unix time at an offset from UTC (minutes).
 pub fn date(time: i64, tz: i32) -> String {
-    let days = (time + i64::from(tz) * 60).div_euclid(86_400);
+    // Saturating: the time comes from a commit and may be anything.
+    let days = time.saturating_add(i64::from(tz) * 60).div_euclid(86_400);
     // Civil date from days since 1970-01-01 (H. Hinnant).
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -414,5 +414,32 @@ filename a.c
         assert_eq!(date(1760484600, 120), "2025-10-15");
         assert_eq!(date(0, 0), "1970-01-01");
         assert_eq!(date(951782400, 0), "2000-02-29");
+    }
+}
+
+#[cfg(test)]
+mod qa_tests {
+    use super::*;
+
+    #[test]
+    fn blame_of_a_sha256_repository_names_its_commits() {
+        let sha = "a".repeat(64);
+        let zero = "0".repeat(64);
+        let out = format!(
+            "{sha} 1 1 1\nauthor Ann Tester\nauthor-time 1760500000\nauthor-tz +0200\nsummary First\nfilename a.c\n\tint a;\n\
+             {zero} 2 2 1\nauthor Not Committed Yet\nfilename a.c\n\tint b;\n"
+        );
+        let b = parse_blame(&out);
+        assert_eq!(b.lines, [Some(0), None]);
+        assert_eq!((b.commits[0].sha.as_str(), b.commits[0].author.as_str()), (sha.as_str(), "Ann Tester"));
+    }
+
+    #[test]
+    fn absurd_commit_times_do_not_overflow() {
+        let out = format!("{} 1 1 1\nauthor A\nauthor-time {}\nauthor-tz +9959\n\tx\n", "b".repeat(40), i64::MAX);
+        let b = parse_blame(&out);
+        assert_eq!(b.commits[0].time, i64::MAX);
+        assert!(!b.commits[0].label().is_empty());
+        assert!(!date(i64::MIN, -5999).is_empty());
     }
 }
