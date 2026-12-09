@@ -485,3 +485,72 @@ mod tests {
         assert_eq!(included("int x;"), None);
     }
 }
+
+#[cfg(test)]
+mod qa_tests {
+    use super::*;
+    use crate::app::{App, Options};
+    use proptest::prelude::*;
+
+    /// A C file and a shell script open, no language server.
+    fn app(name: &str) -> (std::path::PathBuf, App) {
+        let d = std::env::temp_dir().join(format!("myde-qa-offline-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("config")).unwrap();
+        std::fs::write(d.join("config/config.toml"), "[lsp]\ncommand = []\n").unwrap();
+        std::fs::write(d.join("a.c"), "int x;\n\tint y; // ä\n").unwrap();
+        std::fs::write(d.join("s.sh"), "#!/bin/sh\n\tif x\n").unwrap();
+        let a = App::new(Options {
+            files: vec![d.join("a.c"), d.join("s.sh")],
+            state_dir: d.join("state"),
+            config_dir: d.join("config"),
+            system_clipboard: false,
+        });
+        (d, a)
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
+
+        /// Output of any gcc, shellcheck or shell (other versions, other languages, garbage):
+        /// the places land inside the checked text.
+        #[test]
+        fn checker_output_of_any_text(lines in prop::collection::vec(
+            (prop::sample::select(vec!["<stdin>:", "-:", "bash: line ", "sh: ", "x: "]),
+             prop::sample::select(vec!["0", "1", "2", "3", "99999999999999999999", "18446744073709551615", "-1", ""]),
+             prop::sample::select(vec![":", ": "]),
+             prop::sample::select(vec!["0", "1", "5", "100000", "18446744073709551615", ""]),
+             prop::sample::select(vec![": error: e", ": warning: w", ": note: n", ": fatal error: f", ": x", ""])),
+            0..8)) {
+            let out: String = lines.iter().map(|(a, b, c, d, e)| format!("{a}{b}{c}{d}{e}\n")).collect();
+            let _ = parse_gcc(&out);
+            let _ = parse_shell(&out);
+            let (d, mut a) = app("any");
+            for i in 0..a.docs.len() {
+                let (path, version) = (a.docs[i].doc.path.clone(), a.docs[i].doc.version());
+                a.apply_syntax(&path, version, &out);
+                let len = a.docs[i].doc.rope().len_chars();
+                prop_assert!(a.docs[i].diags.iter().all(|g| g.from <= g.to && g.to <= len), "{:?}", a.docs[i].diags);
+            }
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
+    /// Columns past the line end (tabs, other compilers) stay on their line.
+    #[test]
+    fn places_past_the_line_end_stay_on_the_line() {
+        let (d, mut a) = app("past");
+        let (path, version) = (a.docs[0].doc.path.clone(), a.docs[0].doc.version());
+        a.apply_syntax(&path, version, "<stdin>:2:100000: error: e\n<stdin>:9:1: error: gone\n");
+        let rope = a.docs[0].doc.rope();
+        let diags: Vec<(usize, usize)> = a.docs[0].diags.iter().map(|g| (g.from, g.to)).collect();
+        // Line 2 is "\tint y; // ä" (chars 7..20); the place clamps to its end.
+        assert_eq!(diags.len(), 1, "{diags:?}");
+        assert_eq!(rope.char_to_line(diags[0].0), 1, "{diags:?}");
+        let (path, version) = (a.docs[1].doc.path.clone(), a.docs[1].doc.version());
+        a.apply_syntax(&path, version, "-:2:100: error: e [SC1]\nsh: 2: Syntax error\n");
+        assert_eq!(a.docs[1].diags.len(), 2);
+        assert!(a.docs[1].diags.iter().all(|g| a.docs[1].doc.rope().char_to_line(g.from) == 1));
+        let _ = std::fs::remove_dir_all(d);
+    }
+}
