@@ -57,7 +57,7 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: docker run --rm -v "$PWD:/src" -w /src rust:1.85.1-bookworm scripts/ci-release.sh "$TAG"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: myde-${{ matrix.arch }}
           path: target/ci-out/dist/*
