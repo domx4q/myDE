@@ -107,21 +107,23 @@ pub fn render_status(buf: &mut Buffer, area: Rect, info: &StatusInfo, theme: &Th
     };
     // A message that would be cut beside the clock wins over it (the clock is back with the next
     // key); only a warning clock (little time left) always stays.
-    let room_without = area.width.saturating_sub(right.chars().count() as u16 + 3) as usize;
+    // Widths in cells (a branch or label may hold wide chars), at most the u16 range.
+    let cells = |s: &str| u16::try_from(UnicodeWidthStr::width(s)).unwrap_or(u16::MAX);
+    let rw = cells(&right);
+    let room_without = area.width.saturating_sub(rw.saturating_add(3)) as usize;
     let fits = |extra: usize| info.message.is_none_or(|m| UnicodeWidthStr::width(m) + extra <= room_without);
-    let shown_clock = info.clock.filter(|(c, warn)| *warn || fits(c.chars().count() + 2));
+    let shown_clock = info.clock.filter(|(c, warn)| *warn || fits(UnicodeWidthStr::width(*c) + 2));
     let clock = shown_clock.map(|(c, _)| format!(" {c} ")).unwrap_or_default();
-    let cw = clock.chars().count() as u16;
+    let cw = cells(&clock);
     if let Some((_, warn)) = shown_clock.filter(|_| area.width > cw) {
         let style = if warn { base.fg(theme.error).add_modifier(Modifier::BOLD) } else { base };
         buf.set_stringn(area.right() - cw, area.y, &clock, cw as usize, style);
     }
     let area = Rect { width: area.width.saturating_sub(cw), ..area };
-    let rw = right.chars().count() as u16;
     if let Some(m) = info.message {
         let style = if info.error { base.fg(theme.error) } else { base };
         // Two cells before the right part; a cut message ends in "…" so it never runs into it.
-        let room = area.width.saturating_sub(rw + 3) as usize;
+        let room = area.width.saturating_sub(rw.saturating_add(3)) as usize;
         let shown: String = if UnicodeWidthStr::width(m) > room && room > 0 {
             let mut s = String::new();
             for c in m.chars() {
