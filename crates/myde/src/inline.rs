@@ -168,11 +168,14 @@ impl App {
         };
         let first = p.reads.first().map_or(p.extent.0, |r| r.0);
         let caret = Transaction::new(rope, changes.clone()).map_pos(first, myde_core::Assoc::After);
+        let version = dv.doc.version();
         crate::actions::edit_op(self, |d, _| {
             let tx = Transaction::new(d.rope(), changes.clone());
             Some(Edit::new(tx, Selections::caret(caret)))
         });
-        self.set_status(status);
+        if self.active_doc().is_some_and(|d| d.doc.version() != version) {
+            self.set_status(status); // else read-only: edit_op said so
+        }
     }
 }
 
