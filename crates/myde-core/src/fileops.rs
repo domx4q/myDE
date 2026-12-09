@@ -126,6 +126,7 @@ pub fn move_to(from: &Path, to: &Path) -> io::Result<()> {
 fn removable(path: &Path, top: bool) -> bool {
     let may = |p: &Path, mode| {
         std::ffi::CString::new(p.as_os_str().as_encoded_bytes())
+            // SAFETY: `c` is a NUL-terminated string that outlives the call; access only reads it.
             .is_ok_and(|c| unsafe { libc::access(c.as_ptr(), mode) } == 0)
     };
     if top

@@ -115,9 +115,11 @@ fn set_size(master: &File, rows: u16, cols: u16) {
 /// `io::pipe` (Rust 1.87): both ends close on exec.
 fn pipe() -> io::Result<(File, File)> {
     let mut fds = [0; 2];
+    // SAFETY: pipe2 writes two descriptors into the local array.
     if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
         return Err(io::Error::last_os_error());
     }
+    // SAFETY: both descriptors are new, open and owned by nothing else.
     Ok(unsafe { (File::from_raw_fd(fds[0]), File::from_raw_fd(fds[1])) })
 }
 
@@ -240,6 +242,9 @@ unsafe fn keep_session() -> io::Result<()> {
 }
 
 /// Closes every descriptor from `first` on; async-signal-safe.
+///
+/// # Safety
+/// Only where no live object owns one of these descriptors (between fork and exec).
 unsafe fn close_from(first: libc::c_int) {
     // SAFETY: plain syscalls on descriptors this process owns.
     unsafe {
@@ -255,6 +260,9 @@ unsafe fn close_from(first: libc::c_int) {
 }
 
 /// Sets the action of `sig` to `SIG_DFL` or `SIG_IGN`; async-signal-safe.
+///
+/// # Safety
+/// `action` must be `SIG_DFL` or `SIG_IGN`, never a handler address.
 unsafe fn set_action(sig: libc::c_int, action: libc::sighandler_t) {
     // SAFETY: a zeroed sigaction with an empty mask is valid; unknown signals fail harmlessly.
     unsafe {

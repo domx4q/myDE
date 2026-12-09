@@ -209,6 +209,7 @@ fn in_use(path: &Path) -> bool {
 
 /// Exclusive, non-blocking flock, as `File::try_lock` (Rust 1.89) takes it.
 fn try_lock(file: &File) -> io::Result<()> {
+    // SAFETY: flock on a descriptor `file` keeps open for the call; no memory is touched.
     if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
         Ok(())
     } else {
