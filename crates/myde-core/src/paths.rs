@@ -252,7 +252,14 @@ mod tests {
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         let d = std::env::temp_dir().join(format!("myde-paths-{name}-{}-{nanos}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
+        // Independent of the umask (Debian users have 002, which makes new folders group-writable).
+        dir_755(&d);
         d
+    }
+
+    fn dir_755(d: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
     #[test]
@@ -283,6 +290,7 @@ mod tests {
         let d = tmp("bundled");
         assert_eq!(bundled_config(Some(&d)), None);
         std::fs::create_dir(d.join("config")).unwrap();
+        dir_755(&d.join("config"));
         assert_eq!(bundled_config(Some(&d)), Some(d.join("config")));
         assert_eq!(bundled_config(None), None);
     }
@@ -328,6 +336,9 @@ mod tests {
         set(&d, 0o755);
         let exe = d.join("a/b/myde");
         std::fs::create_dir_all(exe.join("config")).unwrap();
+        for p in ["a", "a/b", "a/b/myde", "a/b/myde/config"] {
+            set(&d.join(p), 0o755);
+        }
         std::fs::write(exe.join("config/config.toml"), "").unwrap();
         set(&exe.join("config/config.toml"), 0o644);
         assert_eq!(bundled_config(Some(&exe)), Some(exe.join("config")));
