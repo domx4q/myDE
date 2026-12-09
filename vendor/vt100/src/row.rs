@@ -72,6 +72,15 @@ impl Row {
 
     pub fn resize(&mut self, len: u16, cell: crate::Cell) {
         self.cells.resize(usize::from(len), cell);
+        // myDE patch: a narrower row can cut a wide character in half. Its first half left in
+        // the last column made the next print there look for the second half past the row
+        // end (an unwrap panic in Screen::text).
+        if let Some(last) = self.cells.last_mut() {
+            if last.is_wide() {
+                let attrs = *last.attrs();
+                last.clear(attrs);
+            }
+        }
         self.wrapped = false;
     }
 

@@ -11,6 +11,9 @@ pub const SCROLLBACK: usize = 5000;
 const PER_POLL: usize = 64;
 /// vt100 panics on wrapping and wide chars with a single row or column.
 const MIN_SIZE: u16 = 2;
+/// Output containing this makes `process` panic in tests, as vt100 did on some input.
+#[cfg(test)]
+const TEST_PANIC: &[u8] = b"\x1b[999;999;999~";
 /// Shown when a panic in vt100 cost the screen content.
 const RESET_NOTICE: &str = "[Anzeige zurückgesetzt]\r\n";
 /// Output goes to the screen in slices of this size for at most `BUDGET` per poll: some
@@ -169,12 +172,19 @@ impl Console {
         }
     }
 
-    /// Feeds `bytes` to the screen. vt100 has panics on rare input after a resize: then the
-    /// screen starts over with a notice instead of taking the process status down with it.
+    /// Feeds `bytes` to the screen. Should vt100 panic on some input (it had such panics after a
+    /// resize), the screen starts over with a notice instead of taking the process status down.
     fn process(&mut self, bytes: &[u8]) {
         let (rows, cols) = self.size();
         let bytes = self.guard.filter(bytes, rows, cols);
-        if catch_unwind(AssertUnwindSafe(|| self.parser.process(&bytes))).is_err() {
+        let feed = || {
+            #[cfg(test)]
+            if bytes.windows(TEST_PANIC.len()).any(|w| w == TEST_PANIC) {
+                panic!("vt100 panic (test)");
+            }
+            self.parser.process(&bytes)
+        };
+        if catch_unwind(AssertUnwindSafe(feed)).is_err() {
             self.reset(rows, cols);
         }
     }
@@ -435,7 +445,21 @@ mod tests {
 
     #[test]
     fn screen_panic_keeps_the_exit_status() {
-        // vt100 panics when a wide char wrapped before a resize gets more output.
+        let argv: Vec<String> =
+            ["sh", "-c", "printf 'mehr\\n\\033[999;999;999~zeilen\\n'; exit 3"].map(String::from).to_vec();
+        let p = Proc::pipe(&Spec { argv: &argv, cwd: Path::new("/"), env: &[], env_remove: &[], stdin: None }, None)
+            .unwrap();
+        let mut c = Console::new(5, 54);
+        c.attach(p, true);
+        assert_eq!(run_to_end(&mut c).code(), Some(3));
+        assert!(!c.running());
+        c.print("weiter\n");
+        assert!(c.text().starts_with("[Anzeige zurückgesetzt]"), "{}", c.text());
+    }
+
+    /// The input that made vt100 panic before its row patch: a wide char cut by a resize.
+    #[test]
+    fn a_wide_char_cut_by_a_resize_keeps_the_screen() {
         let argv: Vec<String> = ["sh", "-c", "printf 'mehr\\nzeilen\\n'; exit 3"].map(String::from).to_vec();
         let p = Proc::pipe(&Spec { argv: &argv, cwd: Path::new("/"), env: &[], env_remove: &[], stdin: None }, None)
             .unwrap();
@@ -444,9 +468,8 @@ mod tests {
         c.resize(5, 25);
         c.attach(p, true);
         assert_eq!(run_to_end(&mut c).code(), Some(3));
-        assert!(!c.running());
-        c.print("weiter\n");
-        assert!(c.text().starts_with("[Anzeige zurückgesetzt]"), "{}", c.text());
+        let text = c.text();
+        assert!(text.starts_with(&"x".repeat(22)) && text.contains("zeilen"), "{text}");
     }
 
     #[test]

@@ -160,12 +160,11 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).replace("\r\n", "\n")
 }
 
-/// A file's content as the editor reads it: UTF-8, else ISO-8859-1 (`fileio::load`), LF only.
-/// Decoded lossy, an unchanged Latin-1 file would differ from its tab on every line with an
-/// umlaut, and rolling such a line back would put U+FFFD into the file.
+/// A file's contents as the editor holds them: UTF-8, else ISO-8859-1 (as `fileio::load` reads
+/// it), LF only. Comparing a buffer against a lossy decoding marked every line with an umlaut of
+/// a Latin-1 file as changed, and a rollback wrote U+FFFD into it.
 fn file_text(bytes: Vec<u8>) -> String {
-    let t = String::from_utf8(bytes).unwrap_or_else(|e| e.as_bytes().iter().map(|&b| char::from(b)).collect());
-    t.replace("\r\n", "\n")
+    crate::places::decode(bytes).replace("\r\n", "\n")
 }
 
 pub struct Repo {

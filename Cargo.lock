@@ -801,6 +801,7 @@ dependencies = [
  "myde-lsp",
  "myde-term",
  "myde-tui",
+ "proptest",
  "ratatui",
  "serde",
  "signal-hook 0.4.6",
@@ -839,6 +840,9 @@ dependencies = [
 [[package]]
 name = "myde-keymap"
 version = "0.1.0"
+dependencies = [
+ "proptest",
+]
 
 [[package]]
 name = "myde-lsp"
@@ -854,6 +858,7 @@ name = "myde-term"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "proptest",
  "vt100",
 ]
 
