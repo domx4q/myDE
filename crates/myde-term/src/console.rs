@@ -241,6 +241,27 @@ impl Console {
         self.ended = None;
     }
 
+    /// Takes the output still arriving from an attached terminal whose writer ended elsewhere
+    /// (a program debugged by gdb), until nothing came for `quiet` or `limit` passed. Shown with
+    /// the next `line_start`/`print`. Blocks the caller for at most `limit`.
+    pub fn drain(&mut self, quiet: Duration, limit: Duration) {
+        let Some(p) = self.proc.as_mut() else { return };
+        let start = Instant::now();
+        let mut last = start;
+        loop {
+            let bytes = p.read(usize::MAX);
+            let now = Instant::now();
+            if !bytes.is_empty() {
+                self.pending.extend(if self.pipe { crlf(&bytes) } else { bytes });
+                last = now;
+            }
+            if now.saturating_duration_since(last) >= quiet || now.saturating_duration_since(start) >= limit {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     pub fn running(&self) -> bool {
         self.proc.is_some()
     }
@@ -397,6 +418,24 @@ mod tests {
             assert!(Instant::now() < end, "no exit: {}", c.text());
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn drain_shows_output_still_on_its_way_from_the_terminal() {
+        // gdb reports the end of a debugged program over its own pipe; the program's last
+        // output may still be in the terminal then and must show before the end line.
+        let (tty, path) = Proc::tty(5, 40, None).unwrap();
+        let mut c = Console::new(5, 40);
+        c.attach(tty, false);
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            std::fs::write(&path, "fertig\r\n").unwrap();
+        });
+        c.drain(Duration::from_millis(100), Duration::from_secs(2));
+        writer.join().unwrap();
+        c.line_start();
+        c.print("Programm beendet\n");
+        assert_eq!(c.lines()[..2], ["fertig", "Programm beendet"], "{}", c.text());
     }
 
     #[test]
