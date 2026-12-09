@@ -9,3 +9,6 @@ authors.workspace = true
 [dependencies]
 libc.workspace = true
 vt100.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

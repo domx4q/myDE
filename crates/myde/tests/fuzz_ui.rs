@@ -97,6 +97,11 @@ fn random_mouse(r: &mut Rng, (w, h): (u16, u16)) -> MouseEvent {
         MouseEventKind::Moved,
         MouseEventKind::ScrollDown,
         MouseEventKind::ScrollUp,
+        MouseEventKind::ScrollLeft,
+        MouseEventKind::ScrollRight,
+        MouseEventKind::Down(MouseButton::Middle),
+        MouseEventKind::Up(MouseButton::Right),
+        MouseEventKind::Drag(MouseButton::Right),
     ]);
     let coord = |r: &mut Rng, n: u16| match r.next() % 8 {
         0 => u16::MAX,
@@ -104,7 +109,7 @@ fn random_mouse(r: &mut Rng, (w, h): (u16, u16)) -> MouseEvent {
         _ => r.next() as u16 % n.max(1),
     };
     let (column, row) = (coord(r, w), coord(r, h));
-    let modifiers = r.pick(&[M::NONE, M::NONE, M::SHIFT, M::ALT, M::CONTROL]);
+    let modifiers = r.pick(&[M::NONE, M::NONE, M::SHIFT, M::ALT, M::CONTROL, M::CONTROL | M::SHIFT]);
     MouseEvent { kind, column, row, modifiers }
 }
 
@@ -233,7 +238,9 @@ fn fuzz(vim: bool, seed: u64) {
                     check_caret = !id.contains("Region");
                 }
                 90..=94 => {
-                    size = r.pick(SIZES);
+                    // Mostly the listed sizes, sometimes any size up to 320x100 (also 0 rows).
+                    size =
+                        if r.next() % 4 == 0 { (r.next() as u16 % 321, r.next() as u16 % 101) } else { r.pick(SIZES) };
                     term = Terminal::new(TestBackend::new(size.0, size.1)).unwrap();
                     a.handle_event(Event::Resize(size.0, size.1));
                 }
