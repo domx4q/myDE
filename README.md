@@ -75,12 +75,6 @@ und einzelne Shift-Tasten gar nicht. myDE merkt das beim Start und nimmt dann zu
 | Alt+Shift+F | Ctrl+Shift+F | In Dateien suchen |
 | Alt+Shift+R | Ctrl+Shift+R | In Dateien ersetzen |
 | Alt+Shift+A | Ctrl+Shift+A | Aktion suchen |
-| Ctrl+Alt+S | Einstellungen (wirken sofort, landen in `config.toml`) |
-| Ctrl+D im Projektbaum | Datei mit einer anderen vergleichen (im Editor: Ctrl+Shift+A „Compare Two Files“, „Compare Clipboard With Selection“); ab 120 Spalten nebeneinander |
-| Ctrl+Shift+A „TODO“ | alle `TODO`/`FIXME`-Kommentare des Projekts, Tippen filtert, Enter springt |
-| Ctrl+Alt+S › Editor › Klausurende | Restzeit neben der Uhr unten rechts (`11:30` → „noch 1:25“, rot ab 15 min) |
-| Shift+F1 | Glossar: Befehle und Syntax von Bash, SQL, C, Make, gdb suchen (siehe „Glossar“) |
-| Ctrl+Alt+Shift+Einfg | neue Scratch-Datei zum Ausprobieren (`Shift+F10` startet sie); Liste: Ctrl+Shift+A „Show Scratch Files“ |
 | Alt+Shift+Z | Ctrl+Shift+Z | Wiederherstellen (Redo) |
 | Alt+Shift+Q | Ctrl+Shift+Q | Beenden |
 | Alt+Shift+B | Ctrl+Shift+B | Zur Typdeklaration |
@@ -214,6 +208,12 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
 | Ctrl+E | zuletzt geöffnete Dateien |
 | Ctrl+F12 | Struktur der Datei |
 | Ctrl+Shift+A | Aktion suchen, auch nach Taste („ctrl d“) |
+| Ctrl+Alt+S | Einstellungen (wirken sofort, landen in `config.toml`) |
+| Ctrl+D im Projektbaum | Datei mit einer anderen vergleichen (im Editor: Ctrl+Shift+A „Compare Two Files“, „Compare Clipboard With Selection“); ab 120 Spalten nebeneinander |
+| Ctrl+Shift+A „TODO“ | alle `TODO`/`FIXME`-Kommentare des Projekts, Tippen filtert, Enter springt |
+| Ctrl+Alt+S › Editor › Klausurende | Restzeit neben der Uhr unten rechts (`11:30` → „noch 1:25“, rot ab 15 min) |
+| Shift+F1 | Glossar: Befehle und Syntax von Bash, SQL, C, Make, gdb suchen (siehe „Glossar“) |
+| Ctrl+Alt+Shift+Einfg | neue Scratch-Datei zum Ausprobieren (`Shift+F10` startet sie); Liste: Ctrl+Shift+A „Show Scratch Files“ |
 | Ctrl+F / Ctrl+R | Suchen / Ersetzen |
 | Ctrl+Shift+F / Ctrl+Shift+R | in Dateien suchen / ersetzen |
 | Alt+1 | Projektbaum |
