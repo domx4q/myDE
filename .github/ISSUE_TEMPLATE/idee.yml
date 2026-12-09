@@ -1,0 +1,29 @@
+name: Idee oder Wunsch
+description: Eine neue Funktion oder eine Verbesserung vorschlagen.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        myDE wird auf Klausur-PCs eingesetzt, die danach nicht mehr aktualisiert werden:
+        Stabilität geht vor neuen Funktionen. Kleine, klar umrissene Vorschläge haben die besten Chancen.
+  - type: textarea
+    id: wozu
+    attributes:
+      label: Wozu?
+      description: Welches Problem löst es, in welcher Situation fehlt es dir?
+    validations:
+      required: true
+  - type: textarea
+    id: wie
+    attributes:
+      label: Wie könnte es aussehen?
+      description: Taste, Menüpunkt, Verhalten. Gibt es das in CLion/IntelliJ, dann gern mit dem Namen der Aktion.
+  - type: dropdown
+    id: ausgabe
+    attributes:
+      label: Für welche Ausgabe?
+      options:
+        - Klausur (nur C)
+        - Alltag (Git, Vim, weitere Sprachen)
+        - beide

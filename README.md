@@ -57,7 +57,7 @@ Einstellungen: `Ctrl+Alt+S`.
 - [Installieren, Bauen, Releases](docs/bauen.md)
 - [Funktionen und Programmgröße](docs/features.md)
 - [Spezifikation](docs/spezifikation.md): Entwurf und Entscheidungen (im Code als „Spec x.y“ zitiert)
-- [Mitmachen](CONTRIBUTING.md) · [Sicherheitslücken melden](SECURITY.md)
+- [Mitmachen](CONTRIBUTING.md) · [Verhaltenskodex](CODE_OF_CONDUCT.md) · [Sicherheitslücken melden](SECURITY.md)
 
 ## Lizenz
 
