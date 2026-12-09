@@ -184,3 +184,24 @@ fn odd_command_line_files_never_panic() {
         assert!(a.docs.iter().all(|x| x.doc.path != fifo), "a pipe is never opened");
     }
 }
+
+#[test]
+fn two_instances_editing_one_file_never_overwrite_each_other_silently() {
+    let d = tmp("two-instances");
+    fs::write(d.join("a.c"), "base\n").unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    let mut b = app_in(&d, &["a.c"]);
+    insert(&mut a, "A");
+    insert(&mut b, "B");
+    assert!(a.save_doc(0));
+    assert!(!b.save_doc(0), "the other instance's save must not overwrite silently");
+    assert!(b.docs[0].conflict);
+    assert_eq!(fs::read_to_string(d.join("a.c")).unwrap(), "Abase\n");
+    // B keeps its version: A's text stays in Local History.
+    b.keep_mine(0);
+    assert_eq!(fs::read_to_string(d.join("a.c")).unwrap(), "Bbase\n");
+    assert!(history_texts(&d, &d.join("a.c")).contains(&"Abase\n".to_string()));
+    // A, clean now, follows the disk.
+    a.tick(Instant::now() + Duration::from_secs(5));
+    assert_eq!(a.docs[0].doc.rope().to_string(), "Bbase\n");
+}
