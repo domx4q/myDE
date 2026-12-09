@@ -20,10 +20,13 @@ pub fn path_to_uri(p: &Path) -> String {
     s
 }
 
-/// The local path of a `file:` URI; another host (`file://server/x`) gives none.
+/// The local path of a `file:` URI; another host (`file://server/x`) gives none. The short form
+/// without authority (`file:/x`, RFC 8089, Java's `URI.toString`) counts too.
 pub fn uri_to_path(uri: &str) -> Option<PathBuf> {
-    let rest = uri.strip_prefix("file://")?;
-    let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+    let rest = match uri.strip_prefix("file://") {
+        Some(rest) => rest.strip_prefix("localhost").unwrap_or(rest),
+        None => uri.strip_prefix("file:").filter(|r| r.starts_with('/'))?,
+    };
     if !rest.starts_with('/') {
         return None;
     }
@@ -189,7 +192,13 @@ pub fn parse_diagnostics(params: &Value) -> Option<(PathBuf, Vec<Diagnostic>)> {
         .filter_map(|d| {
             Some(Diagnostic {
                 range: parse_range(d.get("range")?)?,
-                severity: d.get("severity").and_then(Value::as_u64).unwrap_or(1) as u8,
+                // 1 error … 4 hint; anything else counts as an error, like a missing one (cut to
+                // 8 bits, 258 would become a warning).
+                severity: d
+                    .get("severity")
+                    .and_then(Value::as_u64)
+                    .filter(|s| (1..=4).contains(s))
+                    .map_or(1, |s| s as u8),
                 message: str_of(d, "message")?.to_string(),
                 raw: d.clone(),
             })

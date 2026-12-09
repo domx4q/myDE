@@ -763,6 +763,8 @@ impl App {
 
     pub fn tick(&mut self, now: Instant) {
         self.lsp.tick(now);
+        #[cfg(feature = "lsp")]
+        self.drop_lost_requests();
         self.lsp.ensure_started(&self.docs);
         self.request_semantic(now);
         #[cfg(feature = "lsp")]

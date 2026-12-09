@@ -627,6 +627,13 @@ impl Lsp {
             s.respond(id, result);
         }
     }
+
+    /// The request `id` (as `request` returned it) still waits for its answer: false once it was
+    /// answered, forgotten, or its server crashed or restarted.
+    pub fn is_pending(&self, id: u64) -> bool {
+        let i = (id >> ID_SHIFT) as usize;
+        self.servers.get(i).is_some_and(|s| s.pending.contains_key(&(id & ((1 << ID_SHIFT) - 1))))
+    }
 }
 
 #[cfg(test)]
