@@ -466,8 +466,9 @@ pub fn terminal_item(replies: Option<Replies>, term: Option<String>, colorterm: 
     };
     let mut effects = Vec::new();
     if !r.kitty_keys {
-        effects
-            .push("Ctrl+Shift-Tasten und doppeltes Shift fehlen – myDE nimmt Alt+Shift (README „Terminal ohne kitty“)");
+        effects.push(
+            "Ctrl+Shift-Tasten und doppeltes Shift fehlen – myDE nimmt Alt+Shift (Anleitung „Terminal ohne kitty“)",
+        );
     }
     if !matches!(colorterm.as_deref(), Some("truecolor" | "24bit")) {
         effects.push("Farben vereinfacht");
@@ -1048,7 +1049,7 @@ mod tests {
                 "x (apt: clang-format)",
             ),
             Item::warn("man-Seiten", "fehlen", "Ctrl+Q ohne man-Seiten (apt: man-db manpages-dev)"),
-            Item::warn("Terminal", "Konsole", "Tasten fehlen (README „Terminal ohne kitty“)"),
+            Item::warn("Terminal", "Konsole", "Tasten fehlen (Anleitung „Terminal ohne kitty“)"),
             Item::ok("jdtls", "nicht installiert (optional, nicht in Debian)"),
         ];
         assert_eq!(missing_packages(&items), ["clangd", "clang-format", "man-db", "manpages-dev"]);
@@ -1235,7 +1236,7 @@ mod tests {
         assert_eq!(item.result, "unbekannt, TERM=xterm-256color");
         assert_eq!(
             item.effect,
-            "Ctrl+Shift-Tasten und doppeltes Shift fehlen – myDE nimmt Alt+Shift (README „Terminal ohne kitty“); Farben vereinfacht"
+            "Ctrl+Shift-Tasten und doppeltes Shift fehlen – myDE nimmt Alt+Shift (Anleitung „Terminal ohne kitty“); Farben vereinfacht"
         );
         let silent = terminal_item(Some(Replies::default()), None, s("24bit"));
         assert_eq!(silent.result, "antwortet nicht, TERM=?");

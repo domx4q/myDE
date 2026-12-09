@@ -18,7 +18,7 @@ install -d "$prefix/bin" "$prefix/share/myde" "$prefix/share/doc/myde"
 install -m 755 "$here/myde" "$here/myde-kitty" "$prefix/bin/"
 echo "installiert: $prefix/bin/myde, $prefix/bin/myde-kitty"
 install -m 644 "$here/kitty.conf" "$prefix/share/myde/kitty.conf"
-for f in LICENSE README.md PRUEFSUMME.txt THIRD-PARTY-LICENSES.txt THIRD-PARTY-LICENSES-gui.txt \
+for f in LICENSE README.md myDE-Anleitung.md PRUEFSUMME.txt THIRD-PARTY-LICENSES.txt THIRD-PARTY-LICENSES-gui.txt \
     myde-quellcode.tar.gz; do
     if [ -f "$here/$f" ]; then
         install -m 644 "$here/$f" "$prefix/share/doc/myde/$f"
