@@ -559,7 +559,7 @@ Ausschalten, ohne neu zu bauen, in `config/config.toml`:
     notes = false            # Notizordner wird zum normalen Ordner
 
 Schalter: `lsp` (Completion, Go-to, Fehler), `format`, `templates`, `run`, `terminal`, `find_in_path`,
-`notes`, `media` (PDFs und Bilder), `embedded_notes`, `debugger`, `git`.
+`notes`, `media` (PDFs und Bilder), `embedded_notes`, `debugger`, `git`, `vim`.
 
 Weglassen beim Bauen macht das Programm kleiner; was jede Funktion kostet, steht in `docs/features.md`
 (neu messen mit `scripts/feature-sizes.sh`):
