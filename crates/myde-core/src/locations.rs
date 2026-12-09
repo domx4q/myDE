@@ -75,10 +75,21 @@ pub fn find(line: &str) -> Option<Loc> {
     } else {
         Severity::Other
     };
+    // gcc starts a diagnostic with the path as it got it, blanks included (`Übung 1/main.c`, an
+    // absolute path below `Uni Kram/`): then the whole start of the line is the path.
+    let head = &line[..path.start()];
+    let diagnostic =
+        [": error", ": fatal error", ": warning", ": note", ": runtime error"].iter().any(|k| rest.starts_with(k));
+    let spaced = diagnostic
+        && head.ends_with(' ')
+        && !head.starts_with(char::is_whitespace)
+        && !head.contains(':')
+        && (head.contains('/') || path.as_str().contains('/'));
+    let from = if spaced { 0 } else { path.start() };
     Some(Loc {
-        start: line[..path.start()].chars().count(),
+        start: line[..from].chars().count(),
         end: line[..end].chars().count(),
-        path: path.as_str().to_string(),
+        path: line[from..path.end()].to_string(),
         line: number.max(1),
         col: col.max(1),
         severity,
@@ -178,5 +189,30 @@ mod tests {
         .map(String::from)
         .to_vec();
         assert_eq!(count(&out), (2, 1));
+    }
+}
+
+#[cfg(test)]
+mod qa_tests {
+    use super::*;
+
+    #[test]
+    fn diagnostics_of_files_in_folders_with_spaces_name_the_whole_path() {
+        // gcc prints the path as it got it: `Übung 1/main.c` (auto build, relative to the
+        // root) or absolute (CMake). Cut at the blank, the place pointed to a missing `1/main.c`.
+        let l = find("Übung 1/main.c:3:5: error: expected ';'").unwrap();
+        assert_eq!((l.start, l.path.as_str(), l.line, l.col), (0, "Übung 1/main.c", 3, 5));
+        assert_eq!(l.severity, Severity::Error);
+        let a = find("/home/s/Uni Kram/Blatt 2/liste.c:10:1: warning: x [-Wall]").unwrap();
+        assert_eq!((a.path.as_str(), a.severity), ("/home/s/Uni Kram/Blatt 2/liste.c", Severity::Warning));
+        let n = find("Übung 1/liste.h:1:6: note: declared here").unwrap();
+        assert_eq!(n.path, "Übung 1/liste.h");
+        let u = find("Übung 1/main.c:7:9: runtime error: signed integer overflow").unwrap();
+        assert_eq!(u.path, "Übung 1/main.c");
+        // Lines that are no diagnostic of their own keep the place after the last blank.
+        assert_eq!(find("In file included from main.c:2:").unwrap().path, "main.c");
+        assert_eq!(find("    #0 0x55 in main /tmp/p/main.c:12").unwrap().path, "/tmp/p/main.c");
+        assert_eq!(find("/usr/bin/ld: main.c:5:(.text+0x9): undefined reference to `f'").unwrap().path, "main.c");
+        assert_eq!(find("Fehler in äöü main.c:1:2: error: x").unwrap().path, "main.c");
     }
 }
