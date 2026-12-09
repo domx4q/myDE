@@ -222,3 +222,35 @@ fn an_option_after_a_file_is_not_opened_as_a_file() {
     assert_eq!(out.status.code(), Some(1), "{err}");
     assert!(err.contains("Unbekannte Option --check"), "{err}");
 }
+
+#[test]
+fn a_file_write_protected_after_opening_is_not_overwritten() {
+    // chmod 444 while the tab is open: chmod changes neither mtime nor size, so only the save
+    // itself can notice. The file stays as it is; the edit waits in the buffer and journal.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    use std::os::unix::fs::PermissionsExt;
+    let d = tmp("protected-later");
+    fs::write(d.join("a.c"), "abgabe\n").unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    fs::set_permissions(d.join("a.c"), fs::Permissions::from_mode(0o444)).unwrap();
+    insert(&mut a, "x");
+    assert!(!a.save_doc(0));
+    assert_eq!(fs::read_to_string(d.join("a.c")).unwrap(), "abgabe\n");
+    assert!(a.status().is_some_and(|s| s.contains("schreibgeschützt")), "{:?}", a.status());
+    assert!(a.docs[0].doc.is_dirty(), "the edit stays in the buffer");
+    // Writable again: the next save goes through.
+    fs::set_permissions(d.join("a.c"), fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(a.save_doc(0));
+    assert_eq!(fs::read_to_string(d.join("a.c")).unwrap(), "xabgabe\n");
+}
+
+#[test]
+fn a_new_file_in_a_missing_folder_is_saved_there() {
+    let d = tmp("new-folder");
+    let mut a = app_in(&d, &["neu/aufgabe.c"]);
+    insert(&mut a, "int x;\n");
+    assert!(a.save_doc(0), "{:?}", a.status());
+    assert_eq!(fs::read_to_string(d.join("neu/aufgabe.c")).unwrap(), "int x;\n");
+}
