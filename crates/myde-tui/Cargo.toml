@@ -12,3 +12,6 @@ myde-keymap.workspace = true
 ratatui.workspace = true
 unicode-width.workspace = true
 vt100.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

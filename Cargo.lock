@@ -862,6 +862,7 @@ version = "0.1.0"
 dependencies = [
  "myde-core",
  "myde-keymap",
+ "proptest",
  "ratatui",
  "unicode-width 0.2.0",
  "vt100",
