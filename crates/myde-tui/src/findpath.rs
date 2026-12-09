@@ -1,7 +1,7 @@
 //! Find/Replace in Path popup: fields with option flags, hit list, preview with context.
 
 use crate::field::TextField;
-use crate::overlays::{centered, draw_box, focus, put_chars};
+use crate::overlays::{centered, draw_box, focus, put_chars, share};
 use crate::shapes::{self, Shape};
 use crate::theme::Theme;
 use myde_core::lexer::Span;
@@ -64,8 +64,8 @@ fn line_with_hl(buf: &mut Buffer, at: (u16, u16), w: u16, text: &str, hl: Option
 }
 
 pub fn render_find_path(buf: &mut Buffer, area: Rect, v: &FindPathView, theme: &Theme) -> FindPathHits {
-    let w = (area.width * 9 / 10).min(140).max(40.min(area.width));
-    let h = (area.height * 8 / 10).max(10.min(area.height));
+    let w = share(area.width, 90).min(140).max(40.min(area.width));
+    let h = share(area.height, 80).max(10.min(area.height));
     let title = if v.replace_mode { "Replace in Path" } else { "Find in Path" };
     let inner = draw_box(buf, centered(area, w, h), title, theme);
     let none = FindPathHits { cursor: (area.x, area.y), rows: Rect::default(), first: 0 };
@@ -78,13 +78,25 @@ pub fn render_find_path(buf: &mut Buffer, area: Rect, v: &FindPathView, theme: &
     // Flags and scope on the right of the first line.
     let flag = |on: bool| if on { style.bg(theme.selection).add_modifier(Modifier::BOLD) } else { dim };
     let flags = [("Aa", v.case_sensitive), ("W", v.whole_words), (".*", v.regex)];
-    let fw: u16 =
-        flags.iter().map(|f| f.0.chars().count() as u16 + 3).sum::<u16>() + v.scope.chars().count() as u16 + 1;
-    let fx = inner.right().saturating_sub(fw);
+    let flags_w: u16 = flags.iter().map(|f| f.0.chars().count() as u16 + 3).sum();
+    let scope_w = u16::try_from(v.scope.chars().count()).unwrap_or(u16::MAX).saturating_add(1);
+    // The query field keeps at least 10 cells: in a narrow popup the scope gives way, then the flags.
+    let room = inner.width.saturating_sub(4 + 10);
+    let (scope_shown, flags_shown) = (flags_w.saturating_add(scope_w) <= room, flags_w <= room);
+    let fw = if scope_shown {
+        flags_w + scope_w
+    } else if flags_shown {
+        flags_w
+    } else {
+        0
+    };
+    let fx = inner.right() - fw;
     let mut x = fx;
-    buf.set_stringn(x, inner.y, v.scope, v.scope.chars().count(), dim);
-    x += v.scope.chars().count() as u16 + 1;
-    for (label, on) in flags {
+    if scope_shown {
+        buf.set_stringn(x, inner.y, v.scope, usize::from(scope_w - 1), dim);
+        x += scope_w;
+    }
+    for (label, on) in flags.into_iter().filter(|_| flags_shown) {
         let t = format!("[{label}]");
         buf.set_stringn(x, inner.y, &t, t.chars().count(), flag(on));
         x += t.chars().count() as u16 + 1;

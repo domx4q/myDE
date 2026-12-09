@@ -196,6 +196,10 @@ pub fn wheel(lines: i32, col: u16, row: u16, mods: ModifiersState) -> Vec<MouseE
 /// Whole lines out of a fractional wheel delta; the remainder stays in `acc` for the next event
 /// (touchpads and smooth wheels send many deltas below one line).
 pub fn wheel_lines(acc: &mut f64, delta: f64) -> i32 {
+    // A broken delta (NaN, infinite) would poison the remainder and stop the wheel for good.
+    if !delta.is_finite() {
+        return 0;
+    }
     *acc += delta;
     // The tolerance keeps 10 × 0.3 from summing to 2.999…
     let whole = (*acc + acc.signum() * 1e-9).trunc();
@@ -336,5 +340,22 @@ mod tests {
         let m = mouse_button(MouseButton::Right, ElementState::Released, 0, 0, ModifiersState::empty()).unwrap();
         assert_eq!(m.kind, MouseEventKind::Up(CtButton::Right));
         assert!(mouse_button(MouseButton::Back, ElementState::Pressed, 0, 0, ModifiersState::empty()).is_none());
+    }
+}
+
+#[cfg(test)]
+mod qa_tests {
+    use super::*;
+
+    /// A NaN or infinite delta (a confused driver) is dropped; the wheel keeps working.
+    #[test]
+    fn broken_wheel_deltas_do_not_stop_the_wheel() {
+        let mut acc = 0.0;
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(wheel_lines(&mut acc, bad), 0);
+        }
+        assert_eq!(wheel_lines(&mut acc, 1.0), 1);
+        assert_eq!(wheel_lines(&mut acc, 1e12), i32::MAX, "a huge delta saturates");
+        assert_eq!(wheel(i32::MAX, 0, 0, ModifiersState::empty()).len(), 10, "at most 10 lines per event");
     }
 }

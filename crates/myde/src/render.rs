@@ -21,6 +21,11 @@ use std::path::Path;
 const TEMPLATE_HINT: &str = "Vorlage: Tab nächstes Feld · Shift+Tab zurück · Esc fertig";
 const RENAME_HINT: &str = "Umbenennen: Enter übernehmen · Esc abbrechen · Shift+F6 Dialog";
 
+/// Chars of a Find in Path preview line that are coloured and drawn: the popup is at most 140
+/// cells wide, and lexing a line of megabytes on every frame would make every key slow.
+#[cfg(feature = "find-in-path")]
+const PREVIEW_CHARS: usize = 1000;
+
 /// Caret position for the status bar: line, column, line ending, read-only.
 type StatusPos = (usize, usize, &'static str, &'static str, bool);
 
@@ -813,6 +818,7 @@ impl App {
                     let mut preview: Vec<PreviewLine> = Vec::new();
                     let mut replaced = String::new();
                     for (n, t) in &st.preview {
+                        let t = &t[..t.char_indices().nth(PREVIEW_CHARS).map_or(t.len(), |(b, _)| b)];
                         let hit = st.hits.get(st.selected).filter(|h| h.line == *n);
                         let spans = myde_core::lexer::lex_line(lang, t, Default::default()).0;
                         let kind = match (hit, &re) {
