@@ -646,9 +646,13 @@ impl App {
             .collect();
         let caret = changes.iter().map(|c| c.from).min().unwrap_or(0);
         let n = picked.len();
+        let version = self.docs[self.active].doc.version();
         crate::actions::edit_op(self, |d, _| {
             Some(Edit::new(Transaction::new(d.rope(), changes.clone()), Selections::caret(caret)))
         });
+        if self.docs[self.active].doc.version() == version {
+            return; // read-only: edit_op said so
+        }
         self.set_status(if n == 1 {
             "Änderung zurückgenommen".to_string()
         } else {
