@@ -51,6 +51,7 @@ impl App {
                 }
             }
         }
+        self.drop_lost_requests();
     }
 
     fn on_notification(&mut self, method: &str, params: &Value) {
@@ -157,6 +158,9 @@ impl App {
             Ok(v) => v,
             Err(e) => {
                 match p {
+                    // Like an empty answer: the popup must not wait for one that came.
+                    Pending::Completion => self.on_completion(id, Value::Null),
+                    Pending::Signature => self.on_signature(id, Value::Null),
                     Pending::PrepareRename { .. } | Pending::Rename { .. } => {
                         self.set_error(format!("Umbenennen nicht möglich: {e}"))
                     }

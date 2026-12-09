@@ -338,6 +338,19 @@ impl App {
         }
     }
 
+    /// Popups waiting for an answer that will never come (the server crashed or restarted, or the
+    /// question was forgotten) take it as empty: otherwise they wait for good and typing on only
+    /// filters the old list instead of asking again.
+    #[cfg(feature = "lsp")]
+    pub(crate) fn drop_lost_requests(&mut self) {
+        if let Some(id) = self.completion.as_ref().and_then(|c| c.waiting).filter(|&id| !self.lsp.is_pending(id)) {
+            self.on_completion(id, Value::Null);
+        }
+        if let Some(id) = self.signature.as_ref().and_then(|s| s.waiting).filter(|&id| !self.lsp.is_pending(id)) {
+            self.on_signature(id, Value::Null);
+        }
+    }
+
     #[cfg(feature = "lsp")]
     pub(crate) fn on_signature(&mut self, id: u64, result: Value) {
         let Some(s) = &mut self.signature else { return };
