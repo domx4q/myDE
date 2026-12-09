@@ -192,3 +192,51 @@ fn random_escape_soup_stays_fast_and_never_panics() {
     let _ = c.lines();
     assert!(t.elapsed() < Duration::from_secs(30), "took {:?}", t.elapsed());
 }
+
+#[test]
+fn the_end_waits_while_output_is_unread() {
+    // A busy screen reads nothing for a while: the program's last output waits in the
+    // reader, and the end must not be reported (and the output dropped) before it was read.
+    let argv = sh("head -c 30000 /dev/zero | tr '\\0' x; printf ENDE");
+    let mut p = Proc::program(&spec(&argv), 24, 80, None).unwrap();
+    let end = Instant::now() + Duration::from_millis(1200);
+    while Instant::now() < end {
+        assert!(p.poll_exit(Instant::now()).is_none(), "ended with its output unread");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut got = Vec::new();
+    let end = Instant::now() + Duration::from_secs(10);
+    let s = loop {
+        got.extend(p.read(1));
+        if let Some(s) = p.poll_exit(Instant::now()) {
+            got.extend(p.read(usize::MAX));
+            break s;
+        }
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!(s.code(), Some(0));
+    assert!(got.ends_with(b"ENDE"), "{} bytes", got.len());
+}
+
+#[test]
+fn stop_ends_a_run_kept_open_by_a_chatty_daemon() {
+    // A child that left the session prints on: the run ends on Ctrl+F2.
+    let argv = sh("setsid sh -c 'while :; do echo d; sleep 0.05; done' & echo pid=$!");
+    let mut p = Proc::program(&spec(&argv), 24, 80, None).unwrap();
+    let mut out = String::new();
+    let end = Instant::now() + Duration::from_millis(1500);
+    while Instant::now() < end {
+        out.push_str(&String::from_utf8_lossy(&p.read(64)));
+        assert!(p.poll_exit(Instant::now()).is_none(), "its output still comes");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let pid: i32 = out.split("pid=").nth(1).and_then(|r| r.split_whitespace().next()).unwrap().parse().unwrap();
+    p.stop();
+    let s = p.poll_exit(Instant::now());
+    // SAFETY: kill has no memory effects; the daemon is this test's.
+    unsafe {
+        libc::kill(pid, libc::SIGKILL);
+    }
+    assert_eq!(s.and_then(|s| s.code()), Some(0));
+}
