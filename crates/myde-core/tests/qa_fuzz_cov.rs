@@ -82,7 +82,6 @@ proptest! {
             for f in folds::regions(&rope, l, &br) {
                 let _ = folds::placeholder(&rope, &f);
                 let _ = folds::hidden_range(&rope, &f);
-                let _ = folds::header_end(&rope, &f);
             }
             let _ = symbols::scan_lang(l, &text);
             let _ = todo::find(&text, l);
