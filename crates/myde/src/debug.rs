@@ -125,8 +125,6 @@ struct Session {
     stops: u64,
     pid: Option<i32>,
     exit_code: Option<i64>,
-    program: PathBuf,
-    cwd: PathBuf,
     /// Arguments of the run configuration for gdb's shell (`a 'b c' < datei`); `None`: none.
     args: Option<String>,
     /// Since when the program runs (a step or `continue` without a stop yet).
@@ -403,6 +401,10 @@ impl App {
         let at = argv.len() - 2;
         let lines = env_lines.iter().flat_map(|e| ["-iex".to_string(), format!("set environment {e}")]);
         argv.splice(at..at, lines.collect::<Vec<_>>());
+        // The program as gdb's own argument, not `launch.program`: gdb 15 runs `file <path>`
+        // unquoted, so a path with quotes or spaces loaded nothing and the program never started.
+        // gdb runs in `cwd`, which the program inherits.
+        argv.push(program.to_string_lossy().into_owned());
         // The program starts through gdb's shell: there `< datei` redirects standard input.
         let mut args = myde_core::shellwords::join(&config.args);
         if !config.input.is_empty() {
@@ -424,8 +426,6 @@ impl App {
             stops: 0,
             pid: None,
             exit_code: None,
-            program,
-            cwd,
             args,
             running_since: None,
             ending_since: None,
@@ -556,9 +556,9 @@ impl App {
         if !(s.answered && s.initialized) {
             return;
         }
-        // A string reaches the shell as it is (a list would be quoted word by word).
-        let (program, cwd) = (s.program.to_string_lossy(), s.cwd.to_string_lossy());
-        let args = json!({"program": program, "cwd": cwd, "args": s.args.as_deref().map_or(json!([]), |a| json!(a))});
+        // A string reaches the shell as it is (a list would be quoted word by word). Program and
+        // folder are already gdb's (start_debugging).
+        let args = json!({"args": s.args.as_deref().map_or(json!([]), |a| json!(a))});
         for (path, lines) in self.all_breakpoints() {
             self.send_breakpoints(&path, &lines);
         }
