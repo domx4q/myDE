@@ -18,6 +18,8 @@ use std::time::{Duration, Instant};
 const IDLE: Duration = Duration::from_millis(500);
 /// A check taking longer is killed.
 const GCC_LIMIT: Duration = Duration::from_secs(10);
+/// Chars of a file whose words offline completion still offers (exam files have a few thousand).
+const WORD_SCAN_MAX: usize = 1_000_000;
 
 impl App {
     /// Ctrl+B without a server: `#include "x.h"` opens the file, a project symbol jumps to its
@@ -316,7 +318,10 @@ impl App {
             }
         }
         let active = self.active;
-        for (i, d) in self.docs.iter().enumerate().filter(|(_, d)| d.doc.lang == lang) {
+        // The scan runs on every typed word start: a file of megabytes (generated tables) would
+        // make each such key slow, and its words are no help in completing anyway.
+        let small = |d: &&crate::docview::DocView| d.doc.rope().len_chars() <= WORD_SCAN_MAX;
+        for (i, d) in self.docs.iter().enumerate().filter(|(_, d)| d.doc.lang == lang && small(d)) {
             let text = d.doc.rope().to_string();
             // Char positions: `words` counts chars too.
             for (at, w) in myde_core::hippie::words(&text) {
