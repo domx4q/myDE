@@ -93,15 +93,24 @@ pub fn render_status(buf: &mut Buffer, area: Rect, info: &StatusInfo, theme: &Th
     if let Some(m) = info.mode {
         lsp = format!("{m}  {lsp}");
     }
-    let right = match info.position {
+    let fixed = match info.position {
         Some((l, c)) => format!(
-            "{lsp}{l}:{c}  {}  {}{} ",
+            "{l}:{c}  {}  {}{} ",
             info.line_ending,
             info.encoding,
             if info.read_only { "  [schreibgeschützt]" } else { "" }
         ),
-        None => lsp,
+        None => String::new(),
     };
+    // The labels before the position take 30 cells or half the bar with it: a long one (a
+    // switched-off server with its hint) is cut, else it pushed out the position and left no room
+    // for any message.
+    let max_right = (area.width as usize / 2).saturating_sub(fixed.chars().count()).max(30);
+    if lsp.chars().count() > max_right {
+        let keep = max_right.saturating_sub(3);
+        lsp = if keep == 0 { String::new() } else { lsp.chars().take(keep).collect::<String>() + "…  " };
+    }
+    let right = lsp + &fixed;
     // A message that would be cut beside the clock wins over it (the clock is back with the next
     // key); only a warning clock (little time left) always stays.
     let room_without = area.width.saturating_sub(right.chars().count() as u16 + 3) as usize;
@@ -313,5 +322,47 @@ mod tests {
         render_tabs(&mut buf, area, &tabs, 0, &t);
         assert_eq!(buf[(1, 0)].fg, t.vcs_modified, "active tab");
         assert_eq!(buf[(7, 0)].fg, t.tab_fg);
+    }
+}
+
+#[cfg(test)]
+mod qa_tests {
+    use super::*;
+    use crate::buffer_lines;
+
+    fn line(width: u16, lsp: &str, message: Option<&str>) -> String {
+        let area = Rect::new(0, 0, width, 1);
+        let mut buf = Buffer::empty(area);
+        let info = StatusInfo {
+            message,
+            error: false,
+            position: Some((2, 1)),
+            line_ending: "LF",
+            encoding: "UTF-8",
+            read_only: false,
+            lsp: Some(lsp),
+            branch: None,
+            mode: None,
+            clock: Some(("11:02", false)),
+        };
+        render_status(&mut buf, area, &info, &Theme::darcula());
+        buffer_lines(&buf)[0].clone()
+    }
+
+    /// A shell or Python file without its (switched-off) server: the long hint label must not
+    /// push out position and messages – the status bar stayed empty at 110 columns.
+    #[test]
+    fn a_long_server_label_is_cut_not_the_whole_bar() {
+        let gated = "bash-language-server aus (kann Projektcode ausführen) – einschalten: config.toml \
+                     [lsp.shellscript] command = [\"bash-language-server\"…]";
+        for width in [80, 110, 140] {
+            let l = line(width, gated, Some("Alle Dateien gespeichert"));
+            assert!(l.contains("2:1  LF  UTF-8"), "{width}: {l:?}");
+            assert!(l.contains("Alle Dateien gespeichert"), "{width}: {l:?}");
+            assert!(l.contains("bash-language-server") && l.contains('…'), "{width}: {l:?}");
+        }
+        // Short labels stay whole, as on an exam PC without clangd at 80 columns.
+        let l = line(80, "ohne clangd: Fehler von gcc", None);
+        assert!(l.contains("ohne clangd: Fehler von gcc  2:1  LF  UTF-8"), "{l:?}");
     }
 }
