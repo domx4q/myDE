@@ -845,6 +845,7 @@ name = "myde-lsp"
 version = "0.1.0"
 dependencies = [
  "myde-core",
+ "proptest",
  "serde_json",
 ]
 

@@ -45,11 +45,22 @@ impl Enc {
         }
     }
 
-    fn width(self, c: char) -> usize {
+    /// Units in `enc` before char `pos` of the whole text. The rope keeps these counts in its
+    /// tree: no walk along the line (a generated one-line file gets thousands of places).
+    fn units_before(self, rope: &Rope, pos: usize) -> usize {
         match self {
-            Enc::Utf8 => c.len_utf8(),
-            Enc::Utf16 => c.len_utf16(),
-            Enc::Utf32 => 1,
+            Enc::Utf8 => rope.char_to_byte(pos),
+            Enc::Utf16 => rope.char_to_utf16_cu(pos),
+            Enc::Utf32 => pos,
+        }
+    }
+
+    /// The char that unit `units` of the whole text belongs to (inside a char: that char).
+    fn char_at_unit(self, rope: &Rope, units: usize) -> usize {
+        match self {
+            Enc::Utf8 => rope.byte_to_char(units),
+            Enc::Utf16 => rope.utf16_cu_to_char(units),
+            Enc::Utf32 => units,
         }
     }
 }
@@ -59,7 +70,7 @@ pub fn to_lsp_in(rope: &Rope, pos: usize, enc: Enc) -> LspPos {
     let pos = pos.min(rope.len_chars());
     let line = rope.char_to_line(pos);
     let start = line_start(rope, line);
-    let units: usize = rope.slice(start..pos).chars().map(|c| enc.width(c)).sum();
+    let units = enc.units_before(rope, pos) - enc.units_before(rope, start);
     (line as u32, units as u32)
 }
 
@@ -71,15 +82,8 @@ pub fn from_lsp_in(rope: &Rope, (line, units): LspPos, enc: Enc) -> usize {
     }
     let line = line as usize;
     let (start, end) = (line_start(rope, line), line_end(rope, line));
-    let mut seen = 0usize;
-    for (k, c) in rope.slice(start..end).chars().enumerate() {
-        let w = enc.width(c);
-        if seen + w > units as usize {
-            return start + k;
-        }
-        seen += w;
-    }
-    end
+    let at = enc.units_before(rope, start).saturating_add(units as usize);
+    if at >= enc.units_before(rope, end) { end } else { enc.char_at_unit(rope, at) }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -258,5 +262,107 @@ mod enc_tests {
         // A whole-text replacement up to (line count, 0) keeps no last line without line break.
         let all = edits_to_changes(&rope, &[(((0, 0), (2, 0)), "x\n".into())]).unwrap();
         assert_eq!((all[0].from, all[0].to), (0, 5));
+    }
+}
+
+#[cfg(test)]
+mod qa_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    const ENCS: [Enc; 3] = [Enc::Utf8, Enc::Utf16, Enc::Utf32];
+
+    /// Text with ASCII, umlauts, emoji (4 UTF-8 bytes, 2 UTF-16 units), combining marks, tabs
+    /// and line breaks.
+    fn text() -> impl Strategy<Value = String> {
+        proptest::collection::vec(
+            prop_oneof![Just('a'), Just('ä'), Just('😀'), Just('\u{301}'), Just('\t'), Just('\n'), Just('中')],
+            0..40,
+        )
+        .prop_map(|v| v.into_iter().collect())
+    }
+
+    proptest! {
+        #[test]
+        fn every_char_position_survives_the_round_trip(s in text()) {
+            let rope = Rope::from_str(&s);
+            for pos in 0..=rope.len_chars() {
+                for enc in ENCS {
+                    prop_assert_eq!(from_lsp_in(&rope, to_lsp_in(&rope, pos, enc), enc), pos, "{:?}", enc);
+                }
+                prop_assert_eq!(from_lsp(&rope, to_lsp(&rope, pos)), pos);
+            }
+        }
+
+        #[test]
+        fn server_positions_never_leave_their_line(s in text(), line in 0u32..50, units in 0u32..200) {
+            let rope = Rope::from_str(&s);
+            for enc in ENCS {
+                let p = from_lsp_in(&rope, (line, units), enc);
+                if line as usize > last_line(&rope) {
+                    prop_assert_eq!(p, rope.len_chars());
+                } else {
+                    prop_assert!(line_start(&rope, line as usize) <= p && p <= line_end(&rope, line as usize));
+                }
+            }
+            prop_assert_eq!(from_lsp_in(&rope, (line, units), Enc::Utf32), from_lsp(&rope, (line, units)));
+        }
+
+        #[test]
+        fn conversions_match_counting_char_by_char(s in text(), line in 0u32..12, units in 0u32..60) {
+            // The plain definition: walk the line, an offset inside a char means that char.
+            let width = |enc: Enc, c: char| match enc {
+                Enc::Utf8 => c.len_utf8(),
+                Enc::Utf16 => c.len_utf16(),
+                Enc::Utf32 => 1,
+            };
+            let rope = Rope::from_str(&s);
+            for enc in ENCS {
+                if line as usize <= last_line(&rope) {
+                    let (start, end) = (line_start(&rope, line as usize), line_end(&rope, line as usize));
+                    let mut seen = 0;
+                    let mut want = end;
+                    for (k, c) in rope.slice(start..end).chars().enumerate() {
+                        if seen + width(enc, c) > units as usize {
+                            want = start + k;
+                            break;
+                        }
+                        seen += width(enc, c);
+                    }
+                    prop_assert_eq!(from_lsp_in(&rope, (line, units), enc), want, "{:?}", enc);
+                }
+                for pos in 0..=rope.len_chars() {
+                    let l = rope.char_to_line(pos);
+                    let n: usize = rope.slice(line_start(&rope, l)..pos).chars().map(|c| width(enc, c)).sum();
+                    prop_assert_eq!(to_lsp_in(&rope, pos, enc), (l as u32, n as u32), "{:?}", enc);
+                }
+            }
+        }
+
+        #[test]
+        fn server_edits_never_panic(s in text(), edits in proptest::collection::vec(((0u32..6, 0u32..12), (0u32..6, 0u32..12)), 0..5)) {
+            let rope = Rope::from_str(&s);
+            let edits: Vec<(LspRange, String)> = edits.into_iter().map(|r| (r, "x".to_string())).collect();
+            for enc in ENCS {
+                if let Some(changes) = edits_to_changes_in(&rope, &edits, enc) {
+                    let mut out = rope.clone();
+                    crate::Transaction::new(&rope, changes).apply(&mut out);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn many_places_on_one_long_line_stay_linear() {
+        // A generated one-line file (a big table): clangd sends a token or diagnostic for each
+        // name on it. Every conversion must not walk the line from its start.
+        let rope = Rope::from_str(&format!("x\n{}\n", "a".repeat(2_000_000)));
+        let t = std::time::Instant::now();
+        for k in 0..20_000u32 {
+            let col = k * 100;
+            assert_eq!(from_lsp_in(&rope, (1, col), Enc::Utf32), 2 + col as usize);
+            assert_eq!(to_lsp_in(&rope, 2 + col as usize, Enc::Utf32), (1, col));
+        }
+        assert!(t.elapsed() < std::time::Duration::from_secs(5), "took {:?}", t.elapsed());
     }
 }
