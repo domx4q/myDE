@@ -306,7 +306,8 @@ pub fn sql_plan(file: &Path, root: &Path, engine: &SqlEngine) -> Plan {
             "-header".into(),
             "-column".into(),
             db.display().to_string(),
-            format!(".read '{f}'"),
+            // In double quotes sqlite3 resolves `\\` and `\"`; single quotes allow no `'` inside.
+            format!(".read \"{}\"", f.replace('\\', "\\\\").replace('"', "\\\"")),
         ],
         SqlEngine::Postgres(db) => {
             let mut v: Vec<String> =
@@ -553,7 +554,7 @@ mod tests {
         let c = run(&f);
         assert_eq!(c[0], "sqlite3");
         assert_eq!(c[4], ":memory:", "no database: a fresh one");
-        assert_eq!(c[5], format!(".read '{}'", f.display()));
+        assert_eq!(c[5], format!(".read \"{}\"", f.display()));
         fs::write(d.join("uni.db"), "").unwrap();
         assert_eq!(run(&f)[4], d.join("uni.db").display().to_string(), "the only database in the folder");
         fs::write(d.join("zweite.sqlite"), "").unwrap();
@@ -779,5 +780,20 @@ mod tests {
         assert_eq!(exit_text(None, Some(11)), ("Prozess beendet durch Signal 11 (Segmentation fault)".into(), true));
         assert_eq!(missing_tool("gcc"), "gcc nicht gefunden (sudo apt install gcc)");
         assert_eq!(missing_tool("cc"), "cc nicht gefunden (sudo apt install gcc)");
+    }
+}
+
+#[cfg(test)]
+mod qa_tests {
+    use super::*;
+
+    #[test]
+    fn sqlite_reads_files_with_quotes_and_backslashes_in_their_name() {
+        // sqlite3 ends a '…' argument at the next quote; in "…" it resolves \\ and \".
+        let f = Path::new("/p/it's \"x\" a\\b.sql");
+        let Launch::Command(c) = sql_plan(f, Path::new("/p"), &SqlEngine::Sqlite(":memory:".into())).launch else {
+            panic!()
+        };
+        assert_eq!(c[5], r#".read "/p/it's \"x\" a\\b.sql""#);
     }
 }
