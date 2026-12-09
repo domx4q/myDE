@@ -3,7 +3,7 @@
 //! dropped (`valid`).
 
 use crate::lexer::{Lang, LexState, Tok, lex_line};
-use crate::text::{line_end, line_start, line_string};
+use crate::text::{line_start, line_string};
 use crate::transaction::{Assoc, Change};
 use ropey::Rope;
 
@@ -162,11 +162,6 @@ pub fn hidden_lines(rope: &Rope, folds: &[Fold]) -> Vec<(usize, usize)> {
         }
     }
     out
-}
-
-/// End of the header line of `f` (where a caret goes when its lines fold).
-pub fn header_end(rope: &Rope, f: &Fold) -> usize {
-    line_end(rope, line_of(rope, f.open))
 }
 
 #[cfg(test)]

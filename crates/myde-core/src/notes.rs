@@ -155,10 +155,6 @@ impl Notes {
         safe_rel(&rel).then_some(rel)
     }
 
-    pub fn is_embedded(&self, rel: &str) -> bool {
-        self.embedded().iter().any(|(r, _)| r == rel)
-    }
-
     /// Embedded notes, without the prepared PDF texts.
     pub fn embedded_count(&self) -> usize {
         self.embedded().iter().filter(|(r, _)| !r.split('/').any(|c| c.starts_with('.'))).count()
