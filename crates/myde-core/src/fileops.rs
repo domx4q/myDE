@@ -95,10 +95,34 @@ fn copy_rec(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
+/// `copy_rec` to a `to` that did not exist: on an error (unreadable file, full disk) the part
+/// already copied is removed again, so no half copy stays behind (in the trash it would count
+/// against the size limit and push out entries an undo step needs).
+fn copy_new(from: &Path, to: &Path) -> io::Result<()> {
+    copy_rec(from, to).inspect_err(|_| remove_partial(to))
+}
+
+/// Removes what `copy_rec` made at `p`; its read-only folders are made writable first.
+fn remove_partial(p: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let Ok(m) = p.symlink_metadata() else { return };
+    if m.is_dir() {
+        let _ = std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o700));
+        if let Ok(rd) = std::fs::read_dir(p) {
+            for e in rd.flatten() {
+                remove_partial(&e.path());
+            }
+        }
+        let _ = std::fs::remove_dir(p);
+    } else {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
 /// Copies a file, folder or symlink; never overwrites.
 pub fn copy(from: &Path, to: &Path) -> io::Result<()> {
     check_target(from, to)?;
-    copy_rec(from, to)
+    copy_new(from, to)
 }
 
 /// Moves (rename; across file systems copy, then delete); never overwrites.
@@ -114,7 +138,7 @@ pub fn move_to(from: &Path, to: &Path) -> io::Result<()> {
                     format!("{} kann nicht vollständig entfernt werden (schreibgeschützt)", from.display()),
                 ));
             }
-            copy_rec(from, to)?;
+            copy_new(from, to)?;
             if from.symlink_metadata()?.is_dir() { std::fs::remove_dir_all(from) } else { std::fs::remove_file(from) }
         }
         r => r,
@@ -417,5 +441,87 @@ mod tests {
         assert!(!copied, "no second copy outside the undo history");
         let left = fs::read_dir(&src).unwrap().count();
         assert_eq!(left, 22, "the source stays whole when it cannot go completely");
+    }
+}
+
+#[cfg(test)]
+mod qa_tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn tmp(name: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let d = std::env::temp_dir().join(format!("myde-qa-fileops-{name}-{}-{nanos}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn root() -> bool {
+        unsafe { libc::geteuid() == 0 }
+    }
+
+    #[test]
+    fn failed_copy_leaves_no_half_copy() {
+        if root() {
+            return; // root reads mode 000 files
+        }
+        let d = tmp("halfcopy");
+        fs::create_dir_all(d.join("src")).unwrap();
+        fs::write(d.join("src/a.c"), "a").unwrap();
+        fs::write(d.join("src/b.c"), "b").unwrap();
+        fs::set_permissions(d.join("src/b.c"), fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(copy(&d.join("src"), &d.join("dst")).is_err());
+        fs::set_permissions(d.join("src/b.c"), fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(d.join("dst").symlink_metadata().is_err(), "a partial copy must not stay behind");
+        assert_eq!(fs::read_to_string(d.join("src/a.c")).unwrap(), "a", "the source is untouched");
+    }
+
+    #[test]
+    fn failed_move_across_file_systems_keeps_source_and_leaves_no_copy() {
+        let shm = Path::new("/dev/shm");
+        if root() || !shm.is_dir() {
+            return;
+        }
+        let d = tmp("exdev");
+        let other = shm.join(format!("myde-qa-exdev-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&other);
+        fs::create_dir_all(&other).unwrap();
+        fs::create_dir_all(d.join("src")).unwrap();
+        fs::write(d.join("src/a.c"), "a").unwrap();
+        fs::write(d.join("src/b.c"), "b").unwrap();
+        fs::set_permissions(d.join("src/b.c"), fs::Permissions::from_mode(0o000)).unwrap();
+        let r = move_to(&d.join("src"), &other.join("dst"));
+        fs::set_permissions(d.join("src/b.c"), fs::Permissions::from_mode(0o644)).unwrap();
+        let left = other.join("dst").symlink_metadata().is_ok();
+        let _ = fs::remove_dir_all(&other);
+        assert!(r.is_err());
+        assert!(!left, "a partial copy must not stay behind");
+        assert_eq!(fs::read_to_string(d.join("src/b.c")).unwrap(), "b");
+    }
+
+    #[test]
+    fn trash_put_that_fails_leaves_no_entry() {
+        if root() {
+            return;
+        }
+        let d = tmp("trashfail");
+        let shm = Path::new("/dev/shm");
+        if !shm.is_dir() {
+            return;
+        }
+        let tdir = shm.join(format!("myde-qa-trash-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tdir);
+        let trash = Trash::new(tdir.clone(), TRASH_MAX);
+        fs::create_dir_all(d.join("p")).unwrap();
+        fs::write(d.join("p/x.c"), "x").unwrap();
+        fs::set_permissions(d.join("p/x.c"), fs::Permissions::from_mode(0o000)).unwrap();
+        let r = trash.put(&d.join("p"), 1, &[]);
+        fs::set_permissions(d.join("p/x.c"), fs::Permissions::from_mode(0o644)).unwrap();
+        let entries = fs::read_dir(&tdir).map(|rd| rd.count()).unwrap_or(0);
+        let _ = fs::remove_dir_all(&tdir);
+        assert!(r.is_err());
+        assert_eq!(entries, 0, "no half entry in the trash");
+        assert_eq!(fs::read_to_string(d.join("p/x.c")).unwrap(), "x");
     }
 }
