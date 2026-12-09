@@ -15,16 +15,8 @@ mkdir -p "$TMPDIR"
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace -q
-# Every feature can be left out (Spec 11.1): without any, and with each one alone.
-for f in "" lsp format templates run terminal find-in-path notes media debugger git vim \
-    lang-cpp lang-rust lang-python lang-shell lang-go lang-js lang-java lang-data lang-sql; do
-    cargo clippy -p myde --lib --bins --no-default-features --features "$f" -q -- -D warnings
-done
-cargo test -p myde -q --no-default-features --test features
-# The window program with the exam functions and with none (myde/<feature> passes them on).
-for f in "" myde/klausur; do
-    cargo clippy -p myde-gui --all-targets --no-default-features --features "$f" -q -- -D warnings
-done
+# Every function alone and none at all, myde-gui with and without the exam functions.
+scripts/check-features.sh
 # The oldest Rust in Cargo.toml (Debian 13's, which the exam PCs build with) must build everything
 # and pass the tests, not just the newest. Clippy of that version knew two style lints in a form
 # later versions dropped; they are left to the current clippy above.
