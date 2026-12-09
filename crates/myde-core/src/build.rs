@@ -306,7 +306,9 @@ pub fn sql_plan(file: &Path, root: &Path, engine: &SqlEngine) -> Plan {
             "-header".into(),
             "-column".into(),
             db.display().to_string(),
-            format!(".read '{f}'"),
+            // Double quotes: sqlite3 takes `\` escapes only there, a `'` in the path (Peter's
+            // Übung.sql) would end a single-quoted argument.
+            format!(".read \"{}\"", f.replace('\\', "\\\\").replace('"', "\\\"")),
         ],
         SqlEngine::Postgres(db) => {
             let mut v: Vec<String> =
@@ -553,7 +555,7 @@ mod tests {
         let c = run(&f);
         assert_eq!(c[0], "sqlite3");
         assert_eq!(c[4], ":memory:", "no database: a fresh one");
-        assert_eq!(c[5], format!(".read '{}'", f.display()));
+        assert_eq!(c[5], format!(".read \"{}\"", f.display()));
         fs::write(d.join("uni.db"), "").unwrap();
         assert_eq!(run(&f)[4], d.join("uni.db").display().to_string(), "the only database in the folder");
         fs::write(d.join("zweite.sqlite"), "").unwrap();
@@ -779,5 +781,36 @@ mod tests {
         assert_eq!(exit_text(None, Some(11)), ("Prozess beendet durch Signal 11 (Segmentation fault)".into(), true));
         assert_eq!(missing_tool("gcc"), "gcc nicht gefunden (sudo apt install gcc)");
         assert_eq!(missing_tool("cc"), "cc nicht gefunden (sudo apt install gcc)");
+    }
+}
+
+#[cfg(test)]
+mod qa_tests {
+    use super::*;
+
+    fn read_arg(file: &Path) -> String {
+        match sql_plan(file, Path::new("/"), &SqlEngine::Sqlite(PathBuf::from(":memory:"))).launch {
+            Launch::Command(c) => c[5].clone(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn sql_files_with_quotes_or_backslashes_in_the_path_run() {
+        let d = std::env::temp_dir().join(format!("myde-qa-sql-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        for (i, name) in ["it's.sql", "a\\b\"c.sql", "plain.sql"].iter().enumerate() {
+            let f = d.join(name);
+            std::fs::write(&f, format!("select {i} + 40;\n")).unwrap();
+            let arg = read_arg(&f);
+            assert!(arg.starts_with(".read \""), "{arg}");
+            if !crate::paths::on_path("sqlite3") {
+                continue;
+            }
+            let out = std::process::Command::new("sqlite3").args(["-bail", ":memory:", &arg]).output().unwrap();
+            assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+            assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), (i + 40).to_string(), "{name}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
