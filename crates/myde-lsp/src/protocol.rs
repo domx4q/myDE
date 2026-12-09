@@ -20,10 +20,13 @@ pub fn path_to_uri(p: &Path) -> String {
     s
 }
 
-/// The local path of a `file:` URI; another host (`file://server/x`) gives none.
+/// The local path of a `file:` URI; another host (`file://server/x`) gives none. The short form
+/// without authority (`file:/x`, RFC 8089, Java's `URI.toString`) counts too.
 pub fn uri_to_path(uri: &str) -> Option<PathBuf> {
-    let rest = uri.strip_prefix("file://")?;
-    let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+    let rest = match uri.strip_prefix("file://") {
+        Some(rest) => rest.strip_prefix("localhost").unwrap_or(rest),
+        None => uri.strip_prefix("file:").filter(|r| r.starts_with('/'))?,
+    };
     if !rest.starts_with('/') {
         return None;
     }

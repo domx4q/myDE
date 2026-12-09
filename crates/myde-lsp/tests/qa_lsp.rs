@@ -178,3 +178,11 @@ fn responses_with_odd_ids_never_match_a_request() {
         }
     }
 }
+
+#[test]
+fn file_uris_without_authority_are_local_paths() {
+    assert_eq!(uri_to_path("file:/p/a%20b.c"), Some(std::path::PathBuf::from("/p/a b.c")));
+    assert_eq!(uri_to_path("file:///p/a.c"), Some(std::path::PathBuf::from("/p/a.c")));
+    assert_eq!(uri_to_path("file:p/a.c"), None, "relative");
+    assert_eq!(uri_to_path("file:"), None);
+}
