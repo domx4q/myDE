@@ -13,9 +13,9 @@ use ratatui::crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScr
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::panic::{self, AssertUnwindSafe};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 enum Msg {
@@ -110,18 +110,26 @@ impl Drop for TerminalGuard {
 pub fn install_panic_hook(log: PathBuf) {
     panic::set_hook(Box::new(move |info| {
         let bt = std::backtrace::Backtrace::force_capture();
-        if let Some(dir) = log.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        // Repeated panics (a hostile program output) never fill the disk: past 1 MB the log
-        // becomes crash.log.old, the newest panics stay.
-        if std::fs::metadata(&log).is_ok_and(|m| m.len() > 1 << 20) {
-            let _ = std::fs::rename(&log, log.with_extension("log.old"));
-        }
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(&log) {
-            let _ = writeln!(f, "[{}] {info}\n{bt}\n", now_ms());
-        }
+        write_crash(&log, &format!("[{}] {info}\n{bt}\n", now_ms()));
     }));
+}
+
+/// Appends a panic report to `log`. Repeated panics (a hostile program output) never fill the
+/// disk: past 1 MB the log becomes crash.log.old, the newest panics stay.
+fn write_crash(log: &Path, report: &str) {
+    // Threads panicking at once: without the lock both could rotate, and the second rename
+    // would put the first one's fresh report over the old log.
+    static LOCK: Mutex<()> = Mutex::new(());
+    let _one = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(dir) = log.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if std::fs::metadata(log).is_ok_and(|m| m.len() > 1 << 20) {
+        let _ = std::fs::rename(log, log.with_extension("log.old"));
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(log) {
+        let _ = writeln!(f, "{report}");
+    }
 }
 
 /// Runs `f`; a panic becomes a status message instead of a crash (state stays intact).
@@ -292,5 +300,38 @@ mod tests {
         let (tx, rx) = mpsc::channel::<Msg>();
         drop(rx);
         read_input(key, &tx);
+    }
+}
+
+#[cfg(test)]
+mod qa_tests {
+    use super::*;
+
+    #[test]
+    fn panics_of_several_threads_at_once_rotate_the_log_once() {
+        for round in 0..20 {
+            let d = std::env::temp_dir().join(format!("myde-crashlog-race-{}-{round}", std::process::id()));
+            std::fs::create_dir_all(&d).unwrap();
+            let log = d.join("crash.log");
+            std::fs::write(&log, vec![b'x'; (1 << 20) + 1]).unwrap();
+            let barrier = Arc::new(std::sync::Barrier::new(8));
+            let threads: Vec<_> = (0..8)
+                .map(|i| {
+                    let (log, barrier) = (log.clone(), Arc::clone(&barrier));
+                    std::thread::spawn(move || {
+                        barrier.wait();
+                        write_crash(&log, &format!("bericht-{i}"));
+                    })
+                })
+                .collect();
+            for t in threads {
+                t.join().unwrap();
+            }
+            let text = std::fs::read_to_string(&log).unwrap();
+            assert!((0..8).all(|i| text.contains(&format!("bericht-{i}"))), "round {round}: {text}");
+            let old = std::fs::metadata(log.with_extension("log.old")).unwrap().len();
+            assert_eq!(old, (1 << 20) + 1, "round {round}: the old log is kept");
+            std::fs::remove_dir_all(&d).unwrap();
+        }
     }
 }
