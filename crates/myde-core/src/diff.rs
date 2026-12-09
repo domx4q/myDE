@@ -570,3 +570,43 @@ mod tests {
         assert_eq!(rolled("", "x\ny", 0), "");
     }
 }
+
+#[cfg(test)]
+mod qa_tests {
+    use super::*;
+
+    fn join(lines: &[&str], end: bool) -> String {
+        let mut t = lines.join("\n");
+        if end && !lines.is_empty() {
+            t.push('\n');
+        }
+        t
+    }
+
+    /// `new` with the char range `from..to` replaced.
+    fn splice(new: &str, (from, to, text): (usize, usize, String)) -> String {
+        let chars: Vec<char> = new.chars().collect();
+        chars[..from].iter().chain(text.chars().collect::<Vec<_>>().iter()).chain(chars[to..].iter()).collect()
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig { cases: 2000, ..Default::default() })]
+        /// Ctrl+Alt+Z on every block, last first: the `HEAD` text comes back exactly.
+        #[test]
+        fn rolling_back_every_block_restores_the_old_text(
+            a in proptest::collection::vec(proptest::sample::select(vec!["a", "b", "ä", "😀", "", "  x"]), 0..10),
+            b in proptest::collection::vec(proptest::sample::select(vec!["a", "b", "ä", "😀", "", "  x"]), 0..10),
+            end: bool,
+        ) {
+            // Both with or without a last line break, and no empty last line without one: a
+            // difference only in the last line break is no change block.
+            proptest::prop_assume!(end || (a.last() != Some(&"") && b.last() != Some(&"")));
+            let (old, new) = (join(&a, end), join(&b, end));
+            let mut text = new.clone();
+            for h in hunks(&old, &new).iter().rev() {
+                text = splice(&text, rollback(&old, &new, h));
+            }
+            proptest::prop_assert_eq!(text, old);
+        }
+    }
+}

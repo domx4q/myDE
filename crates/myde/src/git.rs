@@ -160,6 +160,14 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).replace("\r\n", "\n")
 }
 
+/// A file's content as the editor reads it: UTF-8, else ISO-8859-1 (`fileio::load`), LF only.
+/// Decoded lossy, an unchanged Latin-1 file would differ from its tab on every line with an
+/// umlaut, and rolling such a line back would put U+FFFD into the file.
+fn file_text(bytes: Vec<u8>) -> String {
+    let t = String::from_utf8(bytes).unwrap_or_else(|e| e.as_bytes().iter().map(|&b| char::from(b)).collect());
+    t.replace("\r\n", "\n")
+}
+
 pub struct Repo {
     /// Working tree root and git directory (absolute, as git reports them).
     pub root: PathBuf,
@@ -234,7 +242,7 @@ fn head_text(root: &Path, rel: &str) -> Option<String> {
         return None;
     }
     let out = git(root, &["cat-file", "-p", &spec], None, QUICK).ok()?;
-    out.ok.then(|| text(&out.stdout))
+    out.ok.then(|| file_text(out.stdout))
 }
 
 /// Settings of the repository at `dir` are trusted (see `trusted`).
@@ -318,7 +326,7 @@ impl Annotations {
             self.mapped(doc);
             let map = &self.map.as_ref().expect("set by mapped").1;
             let labels: Arc<[String]> =
-                map.iter().map(|m| m.map(|k| self.labels[k].clone()).unwrap_or_default()).collect();
+                map.iter().map(|m| m.and_then(|k| self.labels.get(k)).cloned().unwrap_or_default()).collect();
             let width = myde_tui::editor::blame_width(&labels);
             self.shown = Some((doc.version(), labels, width));
         }
@@ -677,7 +685,9 @@ impl App {
             self.set_error("Datei liegt nicht im Repository");
             return;
         };
-        let contents = dv.doc.contents().into_bytes();
+        // The bytes as saved: a Latin-1 file's lines must match the committed ones.
+        let contents = dv.doc.contents();
+        let contents = dv.doc.encoding.encode(&contents).unwrap_or_else(|| contents.into_bytes());
         let shown = dv.doc.rope().to_string();
         match git(&repo.root, &["blame", "--porcelain", "--contents", "-", "--", &rel], Some(contents), QUICK) {
             Ok(out) if out.ok => {
@@ -696,7 +706,7 @@ impl App {
     pub(crate) fn annotation_click(&mut self, line: usize) -> bool {
         let Some(dv) = self.docs.get_mut(self.active) else { return false };
         let Some(a) = &mut dv.git.blame else { return false };
-        let sha = a.mapped(&dv.doc).get(line).copied().flatten().and_then(|k| a.commits[k].clone());
+        let sha = a.mapped(&dv.doc).get(line).copied().flatten().and_then(|k| a.commits.get(k).cloned().flatten());
         let Some(sha) = sha else {
             self.set_status("Zeile noch nicht committet");
             return true;
@@ -995,7 +1005,7 @@ fn file_diff(repo: &Repo, e: &Entry) -> Result<Vec<DiffLine>, String> {
         _ => {
             let mut b = Vec::new();
             let _ = std::fs::File::open(&path).and_then(|f| f.take(PREVIEW_MAX).read_to_end(&mut b));
-            text(&b)
+            file_text(b)
         }
     };
     if old.contains('\0') || new.contains('\0') {
@@ -1006,6 +1016,15 @@ fn file_diff(repo: &Repo, e: &Entry) -> Result<Vec<DiffLine>, String> {
 
 /// `git add` for new files, then `git commit` of exactly these paths. Ok: status text.
 pub fn commit_files(root: &Path, files: &[Entry], msg: &str, amend: bool) -> Result<String, String> {
+    // Ticking a conflicted file stages it, which tells git the conflict is resolved: with its
+    // markers still in it, they would be committed.
+    if let Some(e) = files.iter().find(|e| e.state == FileState::Conflict && has_conflict_markers(&root.join(&e.path)))
+    {
+        return Err(format!(
+            "Commit fehlgeschlagen: {} hat noch Konfliktmarkierungen (<<<<<<<) – erst auflösen",
+            e.path
+        ));
+    }
     // File names are names: a file `*.c` must not pick up the others (not via the environment:
     // hooks would inherit it and lose their own patterns).
     let literal = |p: &str| format!(":(literal){p}");
@@ -1051,6 +1070,22 @@ pub fn commit_files(root: &Path, files: &[Entry], msg: &str, amend: bool) -> Res
     }
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     finish_commit(root, &args, msg)
+}
+
+/// The file still holds a conflict as git writes it: a `<<<<<<<` line and a `>>>>>>>` line.
+/// Links and other non-files are not read.
+fn has_conflict_markers(path: &Path) -> bool {
+    let Ok(m) = std::fs::symlink_metadata(path) else { return false };
+    if !m.is_file() {
+        return false;
+    }
+    let mut b = Vec::new();
+    if std::fs::File::open(path).and_then(|f| f.take(myde_core::fileio::MAX_EDITABLE).read_to_end(&mut b)).is_err() {
+        return false;
+    }
+    let line = |l: &[u8], mark: &[u8]| l.starts_with(mark) && l.get(7).is_none_or(|c| matches!(c, b' ' | b'\r'));
+    let lines = || b.split(|&c| c == b'\n');
+    lines().any(|l| line(l, b"<<<<<<<")) && lines().any(|l| line(l, b">>>>>>>"))
 }
 
 /// Runs the `git commit` in `args`. Ok: status text.
@@ -1131,5 +1166,43 @@ mod tests {
         assert_eq!(reason("Fehler\nfatal: kein Repo\n"), "fatal: kein Repo");
         assert_eq!(reason("hint: x\nnothing to commit\n"), "nothing to commit");
         assert_eq!(reason(""), "git meldet einen Fehler");
+    }
+}
+
+#[cfg(test)]
+mod qa_tests {
+    use super::*;
+
+    #[test]
+    fn annotations_with_fewer_lines_than_the_text_do_not_panic() {
+        // git's output need not match line for line (a textconv driver, output cut off).
+        let commit = parse::Commit { sha: "a".into(), author: "Ann".into(), ..Default::default() };
+        let b = Blame { commits: vec![commit], lines: vec![Some(0)] };
+        let doc = Document::new(PathBuf::from("/x.c"), "eins\nzwei\ndrei\n");
+        let mut a = Annotations::new(doc.rope().to_string(), &b);
+        let (labels, _) = a.shown(&doc);
+        assert_eq!(labels.len(), 3);
+        assert!(!labels[0].is_empty() && labels[1].is_empty() && labels[2].is_empty());
+    }
+
+    #[test]
+    fn a_file_is_decoded_like_the_editor_does() {
+        assert_eq!(file_text(b"Gr\xf6\xdfe\r\nx\n".to_vec()), "Größe\nx\n");
+        assert_eq!(file_text("Größe\r\n".as_bytes().to_vec()), "Größe\n");
+    }
+
+    #[test]
+    fn conflict_markers_are_found_only_as_git_writes_them() {
+        let d = std::env::temp_dir().join(format!("myde-qa-markers-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("a.c");
+        std::fs::write(&f, "<<<<<<< HEAD\nint a;\n=======\nint b;\n>>>>>>> other\n").unwrap();
+        assert!(has_conflict_markers(&f));
+        std::fs::write(&f, "<<<<<<< HEAD\r\nint a;\r\n=======\r\n>>>>>>>\r\n").unwrap();
+        assert!(has_conflict_markers(&f));
+        std::fs::write(&f, "x <<<<<<< y\n/* >>>>>>>> */\nstd::cout << a;\n").unwrap();
+        assert!(!has_conflict_markers(&f));
+        assert!(!has_conflict_markers(&d.join("fehlt.c")));
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
