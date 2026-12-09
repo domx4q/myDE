@@ -7,6 +7,8 @@ von clangd; fehlt clangd, springt gcc ein.
 *English: a small terminal IDE for C (and more) with JetBrains key bindings, written in Rust.
 It was built for programming exams on offline Debian PCs. The UI and docs are in German.*
 
+![myDE (myde-gui): Projekt- und Notizbaum, C-Code mit Parameter-Hinweisen von clangd, eine Notiz in der Leseansicht und das Run-Fenster](docs/screenshot.png)
+
 ## Was es kann
 
 - **JetBrains-Tasten**: Belegung aus IntelliJ (`$default.xml`), eigene `keymap.xml` möglich;
