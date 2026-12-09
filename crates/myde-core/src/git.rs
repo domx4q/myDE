@@ -251,7 +251,8 @@ fn tz_minutes(s: &str) -> i32 {
 
 /// `YYYY-MM-DD` of a Unix time at an offset from UTC (minutes).
 pub fn date(time: i64, tz: i32) -> String {
-    let days = (time + i64::from(tz) * 60).div_euclid(86_400);
+    // Saturating: a crafted commit may claim any time (git blame passes it on).
+    let days = time.saturating_add(i64::from(tz) * 60).div_euclid(86_400);
     // Civil date from days since 1970-01-01 (H. Hinnant).
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
