@@ -338,8 +338,7 @@ fn backups() -> Item {
 
 fn settings(config_dir: &Path) -> Item {
     let (_, cfg_err) = Config::load(config_dir);
-    let keymap = std::fs::read_to_string(config_dir.join("keymap.xml")).ok();
-    let (_, km_err) = myde_keymap::Keymap::load(keymap.as_deref());
+    let (_, km_err) = myde_keymap::Keymap::load_file(&config_dir.join("keymap.xml"));
     let (_, tpl_err) = crate::templates::Templates::load(config_dir);
     let (_, glossary_err) = crate::glossary::load(config_dir);
     let ignored = std::env::var_os("MYDE_CONFIG_DIR").is_none().then(paths::exe_dir).flatten();
