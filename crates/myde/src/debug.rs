@@ -318,6 +318,8 @@ impl App {
 
     fn send_breakpoints(&mut self, path: &Path, lines: &[usize]) {
         let bps: Vec<Value> = lines.iter().map(|l| json!({"line": l + 1})).collect();
+        // DAP speaks JSON strings: `json!` would panic on a path that is no UTF-8.
+        let path = path.to_string_lossy();
         self.debug_request("setBreakpoints", json!({"source": {"path": path}, "breakpoints": bps}), Pending::Setup);
     }
 
@@ -368,6 +370,11 @@ impl App {
         }
         if !config.input.is_empty() && !cwd.join(&config.input).is_file() {
             return self.set_error(format!("Eingabedatei {} gibt es nicht", config.input));
+        }
+        // gdb gets the paths as JSON strings, which cannot carry other bytes.
+        if let Some(p) = [&program, &cwd].into_iter().find(|p| p.to_str().is_none()) {
+            let shown = p.strip_prefix(&self.root).unwrap_or(p).display().to_string();
+            return self.set_error(format!("Debuggen geht nicht: Pfad {shown} ist kein UTF-8"));
         }
         let (rows, cols) = self.console_size();
         self.debug.console = Console::new(rows, cols);
@@ -546,7 +553,9 @@ impl App {
             Pending::Initialize if success => {
                 let Some(s) = &self.debug.session else { return };
                 // A string reaches the shell as it is (a list would be quoted word by word).
-                let args = json!({"program": s.program, "cwd": s.cwd, "args": s.args.as_deref().map_or(json!([]), |a| json!(a))});
+                let (program, cwd) = (s.program.to_string_lossy(), s.cwd.to_string_lossy());
+                let args =
+                    json!({"program": program, "cwd": cwd, "args": s.args.as_deref().map_or(json!([]), |a| json!(a))});
                 self.debug_request("launch", args, Pending::Launch);
             }
             Pending::Initialize | Pending::Launch if !success => {
