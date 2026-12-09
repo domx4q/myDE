@@ -47,7 +47,7 @@ jobs:
       - name: Tests
         run: |
           umask 022
-          cargo test --locked --workspace
+          cargo test --locked --workspace --no-fail-fast
 
   audit:
     name: cargo audit
