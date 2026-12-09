@@ -42,8 +42,13 @@ fn states() -> Vec<LexState> {
     ]
 }
 
+/// `n` cases, or PROPTEST_CASES for a longer run.
+fn cases(n: u32) -> u32 {
+    std::env::var("PROPTEST_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(n)
+}
+
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
+    #![proptest_config(ProptestConfig { cases: cases(128), ..ProptestConfig::default() })]
 
     /// Every language and start state: spans lie in the line, in order, without overlap.
     #[test]
@@ -262,7 +267,7 @@ proptest! {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 64, ..ProptestConfig::default() })]
+    #![proptest_config(ProptestConfig { cases: cases(64), ..ProptestConfig::default() })]
 
     /// A file of any bytes loads; an editable one saves back exactly the bytes that were read.
     #[test]
