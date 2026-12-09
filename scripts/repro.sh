@@ -9,7 +9,8 @@
 # Same file needs: same source, same Rust version (below), same features and notes.
 set -eu
 rust=1.85.1
-target=x86_64-unknown-linux-musl
+# MYDE_TARGET: another musl target, e.g. aarch64-unknown-linux-musl (built on such a machine).
+target=${MYDE_TARGET:-x86_64-unknown-linux-musl}
 repo=$(cd "$(dirname "$0")/.." && pwd)
 features=${MYDE_FEATURES:-alltag}
 
@@ -26,7 +27,7 @@ case ${1:-} in
     if [ -n "${MYDE_EMBED_NOTES:-}" ]; then
         set -- -v "$(cd "$MYDE_EMBED_NOTES" && pwd):/notes:ro" -e MYDE_EMBED_NOTES=/notes
     fi
-    exec docker run --rm -v "$repo:/src:ro" -v "$repo/target/repro:/out" -e MYDE_FEATURES="$features" \
+    exec docker run --rm -v "$repo:/src:ro" -v "$repo/target/repro:/out" -e MYDE_FEATURES="$features" -e MYDE_TARGET="$target" \
         -e REPRO_OUT=/out -e REPRO_HOST_OUT="$repo/target/repro" -e REPRO_OWNER="$(id -u):$(id -g)" \
         "$@" "rust:$rust-bookworm" sh /src/scripts/repro.sh --inside
     ;;

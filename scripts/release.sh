@@ -3,6 +3,7 @@
 # Notes from <settings>/notes go into myde/notes/, or with --embed-notes into the program.
 # MYDE_BIN: use this binary instead of building; MYDE_PKG_OUT: output folder;
 # MYDE_PKG_LIMIT: largest unpacked size in bytes (default 50 MB).
+# MYDE_GUI_BIN: also pack this myde-gui (the release CI does; built with the same MYDE_FEATURES).
 # MYDE_FEATURES: functions built in (Spec 11.1), default all (the preset "alltag");
 # e.g. MYDE_FEATURES=klausur or MYDE_FEATURES="lsp run notes". "myde --features" shows the result.
 set -euo pipefail
@@ -83,6 +84,9 @@ pkg=$out/myde
 rm -rf "$pkg" "$out/myde.zip" "$out/myde.tar.gz"
 mkdir -p "$pkg/config" "$pkg/notes"
 install -m 755 "$bin" "$pkg/myde"
+if [ -n "${MYDE_GUI_BIN:-}" ]; then
+    install -m 755 "$MYDE_GUI_BIN" "$pkg/myde-gui"
+fi
 install -m 755 "$repo/dist/myde-kitty" "$pkg/myde-kitty"
 install -m 755 "$repo/dist/install.sh" "$pkg/install.sh"
 install -m 644 "$repo/dist/kitty/myde.conf" "$pkg/kitty.conf"
@@ -93,11 +97,18 @@ if [ -n "$(git -C "$repo" status --porcelain --untracked-files=no 2>/dev/null)" 
     echo "Hinweis: ungespeicherte Änderungen – das Quellcode-Archiv enthält den letzten Commit"
 fi
 git -C "$repo" archive --prefix=myde-quellcode/ -o "$pkg/myde-quellcode.tar.gz" HEAD
-python3 -I "$repo/scripts/third-party.py" "$pkg/THIRD-PARTY-LICENSES.txt" --features "$features"
+python3 -I "$repo/scripts/third-party.py" "$pkg/THIRD-PARTY-LICENSES.txt" --features "$features" \
+    --target "${MYDE_TARGET:-x86_64-unknown-linux-musl}"
+if [ -n "${MYDE_GUI_BIN:-}" ]; then
+    gui_features=
+    for f in $features; do gui_features="$gui_features myde/$f"; done
+    python3 -I "$repo/scripts/third-party.py" "$pkg/THIRD-PARTY-LICENSES-gui.txt" -p myde-gui \
+        --features "${gui_features# }" --target "$(rustc -vV | sed -n 's/^host: //p')"
+fi
 {
     echo "myde $(git -C "$repo" describe --always --dirty 2>/dev/null || echo "(kein git)"), Funktionen: $label"
-    (cd "$pkg" && sha256sum myde)
-    echo "Nachbauen: scripts/repro.sh --docker (siehe README, Abschnitt Nachbauen)"
+    (cd "$pkg" && sha256sum myde ${MYDE_GUI_BIN:+myde-gui})
+    echo "Nachbauen: scripts/repro.sh --docker (siehe docs/bauen.md, Abschnitt Nachbauen)"
 } >"$pkg/PRUEFSUMME.txt"
 for f in config.toml keymap.xml templates.toml; do
     if [ -f "$user_cfg/$f" ]; then
@@ -109,8 +120,8 @@ if [ "$embed" = 0 ] && [ -d "$user_cfg/notes" ]; then
     cp -R "$stage/." "$pkg/notes/"
     echo "Notizen übernommen: $user_cfg/notes ($pdfs PDFs)"
 fi
-# The README as a note: readable inside myDE (Alt+2, double Shift) where no browser is at hand.
-[ -e "$pkg/notes/myDE-Anleitung.md" ] || install -m 644 "$repo/README.md" "$pkg/notes/myDE-Anleitung.md"
+# The manual as a note: readable inside myDE (Alt+2, double Shift) where no browser is at hand.
+[ -e "$pkg/notes/myDE-Anleitung.md" ] || install -m 644 "$repo/docs/anleitung.md" "$pkg/notes/myDE-Anleitung.md"
 if [ ! -f "$pkg/config/config.toml" ]; then
     install -m 644 "$repo/dist/config.toml" "$pkg/config/config.toml"
 fi

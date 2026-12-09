@@ -1,0 +1,57 @@
+# Checks for every push to master and every pull request: format, lint and tests with the
+# oldest supported Rust (1.85, the Debian 13 package), plus known vulnerabilities in dependencies.
+# The full local gate (all feature combinations, musl size limit) is scripts/check.sh.
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  schedule:
+    - cron: "17 5 * * 1" # weekly: new advisories for unchanged dependencies
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST: "1.85.1"
+
+jobs:
+  test:
+    name: Format, Clippy, Tests
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust ${{ env.RUST }}
+        run: |
+          rustup toolchain install "$RUST" --profile minimal -c clippy,rustfmt
+          rustup default "$RUST"
+      - name: Werkzeuge für die Tests
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq zip unzip gdb shellcheck sqlite3 >/dev/null
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings -A clippy::nonminimal_bool -A clippy::format_collect
+      - run: cargo clippy --locked -p myde-gui --no-default-features --features myde/klausur -- -D warnings -A clippy::nonminimal_bool -A clippy::format_collect
+      - name: Tests
+        run: |
+          umask 022
+          cargo test --locked --workspace
+
+  audit:
+    name: cargo audit
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      # Accepted advisories and why: .cargo/audit.toml
+      - run: cargo audit
