@@ -297,7 +297,11 @@ impl Painter {
 
 /// Foreground and background of a cell (reverse and dim applied).
 fn colors(cell: &Cell) -> (u32, u32) {
-    let mut fg = rgb(cell.fg, DEFAULT_FG);
+    // Bold black is drawn bright, as most terminals do: pure black on the dark background is
+    // unreadable (UBSan prints its "note:" that way).
+    let black = matches!(cell.fg, Color::Black | Color::Indexed(0));
+    let fg_color = if black && cell.modifier.contains(Modifier::BOLD) { Color::DarkGray } else { cell.fg };
+    let mut fg = rgb(fg_color, DEFAULT_FG);
     let mut bg = rgb(cell.bg, DEFAULT_BG);
     if cell.modifier.contains(Modifier::REVERSED) {
         std::mem::swap(&mut fg, &mut bg);
@@ -678,5 +682,18 @@ mod qa_tests {
             |x0: usize, x1: usize| (0..p.cell_h).any(|y| (x0..x1).any(|x| plain[y * w + x] != marked[y * w + x]));
         assert!(differs(0, p.cell_w), "the dots are painted in the cell");
         assert!(!differs(p.cell_w, w), "nothing beside the cell");
+    }
+
+    #[test]
+    fn bold_black_is_drawn_bright() {
+        let mut cell = Cell::default();
+        cell.set_fg(Color::Black);
+        assert_eq!(colors(&cell).0, rgb(Color::Black, DEFAULT_FG), "plain black stays black");
+        cell.modifier = Modifier::BOLD;
+        assert_eq!(colors(&cell).0, rgb(Color::DarkGray, DEFAULT_FG));
+        cell.set_fg(Color::Indexed(0));
+        assert_eq!(colors(&cell).0, rgb(Color::DarkGray, DEFAULT_FG));
+        cell.set_fg(Color::Red);
+        assert_eq!(colors(&cell).0, rgb(Color::Red, DEFAULT_FG), "other colours keep theirs");
     }
 }
