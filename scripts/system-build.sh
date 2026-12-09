@@ -76,7 +76,8 @@ fi
 
 out=${MYDE_PKG_OUT:-$repo/target/system-pkg}
 pkg=$out/myde
-rm -rf "$out"
+# Only what this script makes: MYDE_PKG_OUT may be a folder with other files (the desktop).
+rm -rf "$pkg" "$out/myde-system.tar.gz"
 mkdir -p "$pkg"
 progs=(myde)
 [ "$gui" = 1 ] && progs+=(myde-gui)

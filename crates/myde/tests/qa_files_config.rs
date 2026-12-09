@@ -126,3 +126,31 @@ fn recover_exports_every_journal_even_when_one_cannot_be_written() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("gone"));
     assert_eq!(fs::read_to_string(d.join("z.c.recovered")).unwrap(), "2kept", "the others are still exported");
 }
+
+#[test]
+fn release_never_deletes_other_files_in_the_output_folder() {
+    // MYDE_PKG_OUT=~/Schreibtisch must not empty the desktop: only what the script makes goes.
+    if ["zip", "python3"].iter().any(|t| Command::new(t).arg("--version").output().is_err()) {
+        eprintln!("zip/python3 fehlt – Test übersprungen");
+        return;
+    }
+    let root = tmp("release-out");
+    let bin = root.join("fake-myde");
+    fs::write(&bin, "x").unwrap();
+    let out = root.join("out");
+    fs::create_dir_all(out.join("myde")).unwrap();
+    fs::write(out.join("meine-arbeit.c"), "wichtig").unwrap();
+    fs::write(out.join("myde/alt.txt"), "stale").unwrap();
+    fs::create_dir_all(root.join("xdg")).unwrap();
+    let repo = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+    let r = Command::new(format!("{repo}/scripts/release.sh"))
+        .env("MYDE_BIN", &bin)
+        .env("MYDE_PKG_OUT", &out)
+        .env("XDG_CONFIG_HOME", root.join("xdg"))
+        .output()
+        .unwrap();
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(fs::read_to_string(out.join("meine-arbeit.c")).unwrap(), "wichtig");
+    assert!(!out.join("myde/alt.txt").exists(), "the old package is replaced");
+    assert!(out.join("myde.zip").is_file() && out.join("myde/myde").is_file());
+}
