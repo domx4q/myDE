@@ -162,7 +162,8 @@ fn every_widget_survives_every_area_and_stays_inside() {
                 overlays::render_find_bar(b, a, &fb, &t);
             });
             check(&format!("prompt {tag}"), screen, area, |b, a| {
-                overlays::render_prompt(b, a, s, " Name: ", &sel_field, &t);
+                let (x, y) = overlays::render_prompt(b, a, s, " Zeile[:Spalte]: ", &sel_field, &t);
+                assert!(a.is_empty() || a.contains((x, y).into()), "cursor ({x}, {y}) outside {a:?}");
             });
             check(&format!("form {tag}"), screen, area, |b, a| {
                 let rows = vec![("Name ".to_string(), &field), (s.to_string(), &sel_field)];
