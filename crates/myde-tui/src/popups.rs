@@ -1,6 +1,6 @@
 //! Popups next to the caret: completion list, parameter info, documentation.
 
-use crate::overlays::{centered, draw_box, put_chars};
+use crate::overlays::{cells, centered, draw_box, put_chars, share};
 use crate::shapes::{self, Shape};
 use crate::theme::Theme;
 use myde_core::textsel::TextSel;
@@ -48,7 +48,7 @@ pub fn render_lookup(
     }
     let label_w = rows.iter().map(|r| r.label.chars().count()).max().unwrap_or(0);
     let detail_w = rows.iter().map(|r| r.detail.chars().count()).max().unwrap_or(0).min(25);
-    let width = ((label_w + detail_w + 6) as u16).clamp(20, 70).min(bounds.width);
+    let width = cells(label_w + detail_w + 6).clamp(20, 70).min(bounds.width);
     // In a narrow window the detail keeps the kind column free.
     let detail_w = detail_w.min(width as usize - 4);
     let below = bounds.bottom().saturating_sub(caret.1 + 1);
@@ -92,7 +92,7 @@ pub fn render_signature(
     active: Option<(usize, usize)>,
     theme: &Theme,
 ) {
-    let width = (unicode_width::UnicodeWidthStr::width(label) as u16 + 2).min(bounds.width);
+    let width = cells(unicode_width::UnicodeWidthStr::width(label)).saturating_add(2).min(bounds.width);
     if width < 3 {
         return;
     }
@@ -136,7 +136,7 @@ pub fn render_doc(
     sel: Option<&TextSel>,
     theme: &Theme,
 ) -> Rect {
-    let r = centered(area, area.width * 8 / 10, area.height * 7 / 10);
+    let r = centered(area, share(area.width, 80), share(area.height, 70));
     let inner = draw_box(buf, r, title, theme);
     if inner.height < 2 || inner.width < 4 {
         return Rect::default();
@@ -174,9 +174,9 @@ pub fn render_pick(
     theme: &Theme,
 ) {
     let content = rows.iter().map(|r| r.chars().count()).max().unwrap_or(0);
-    let want = content.max(title.chars().count() + 4).max(help.chars().count()) as u16 + 4;
-    let w = want.min(area.width * 9 / 10).max(20.min(area.width));
-    let h = (rows.len() as u16 + 3).min(area.height * 7 / 10).max(4.min(area.height));
+    let want = cells(content.max(title.chars().count() + 4).max(help.chars().count())).saturating_add(4);
+    let w = want.min(share(area.width, 90)).max(20.min(area.width));
+    let h = cells(rows.len()).saturating_add(3).min(share(area.height, 70)).max(4.min(area.height));
     let inner = draw_box(buf, centered(area, w, h), title, theme);
     if inner.height < 2 || inner.width < 4 {
         return;

@@ -1,7 +1,7 @@
 //! Search popup: tab row, input line, ranked rows, footer (Search Everywhere, Goto File, ...).
 
 use crate::field::TextField;
-use crate::overlays::{centered, draw_box};
+use crate::overlays::{cells, centered, draw_box, share};
 use crate::shapes::{self, Shape};
 use crate::theme::Theme;
 use ratatui::buffer::Buffer;
@@ -30,8 +30,8 @@ pub struct GotoHits {
 }
 
 pub fn render_goto(buf: &mut Buffer, area: Rect, v: &GotoView, theme: &Theme) -> GotoHits {
-    let w = (area.width * 8 / 10).min(110).max(40.min(area.width));
-    let h = (area.height * 7 / 10).max(8.min(area.height));
+    let w = share(area.width, 80).min(110).max(40.min(area.width));
+    let h = share(area.height, 70).max(8.min(area.height));
     let inner = draw_box(buf, centered(area, w, h), v.title, theme);
     let head = if v.tabs.is_empty() { 1 } else { 2 };
     if inner.width < 8 || inner.height < head + 2 {
@@ -72,8 +72,8 @@ pub fn render_goto(buf: &mut Buffer, area: Rect, v: &GotoView, theme: &Theme) ->
     y += 1;
     // The preview only when at least three rows of the list stay.
     let room = inner.bottom().saturating_sub(y + 1);
-    let want = if v.preview.is_empty() { 0 } else { v.preview.len() as u16 + 1 };
-    let extra = if room >= want + 3 { want } else { 0 };
+    let want = if v.preview.is_empty() { 0 } else { cells(v.preview.len()).saturating_add(1) };
+    let extra = if room >= want.saturating_add(3) { want } else { 0 };
     let body = room - extra;
     let rows = Rect::new(inner.x, y, inner.width, body);
     let first = v.selected.saturating_sub((body as usize).saturating_sub(1));
