@@ -928,7 +928,11 @@ pub fn recommend_gui(items: &mut [Item]) {
     if !gui_ok {
         return;
     }
-    for i in items.iter_mut().filter(|i| (i.name == "kitty" || i.name == "Terminal") && i.level != Level::Ok) {
+    // An empty effect is the unchecked terminal (no controlling terminal): nothing known to be missing.
+    for i in items
+        .iter_mut()
+        .filter(|i| (i.name == "kitty" || i.name == "Terminal") && i.level != Level::Ok && !i.effect.is_empty())
+    {
         i.effect += " – besser: myde-gui (eigenes Fenster, alle Tasten)";
     }
 }
@@ -1296,5 +1300,25 @@ mod tests {
         std::fs::write(dir.join("libX11.so.6"), "").unwrap();
         let missing = missing_libs(&["libX11.so.6", "libXi.so.6"], &[dir.as_path(), Path::new("/nonexistent")]);
         assert_eq!(missing, vec!["libXi.so.6"]);
+    }
+}
+
+#[cfg(test)]
+mod qa_tests {
+    use super::*;
+
+    /// Without a controlling terminal the Terminal point is only "nicht geprüft": no effect to
+    /// extend, and nothing known about missing keys – no "→  – besser: myde-gui" line.
+    #[test]
+    fn an_unchecked_terminal_gets_no_recommendation() {
+        let mut items = [
+            terminal_item(None, None, None),
+            Item::warn("kitty", "nicht gefunden", "manche Tasten fehlen (apt: kitty)"),
+            Item::ok("Fenster (GUI)", "glibc 2.41 · X11"),
+        ];
+        recommend_gui(&mut items);
+        assert_eq!(items[0].effect, "", "{:?}", items[0]);
+        assert!(items[1].effect.contains("myde-gui"));
+        assert!(!render(&items, false).contains("→  –"), "{}", render(&items, false));
     }
 }
