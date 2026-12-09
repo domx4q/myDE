@@ -160,6 +160,14 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).replace("\r\n", "\n")
 }
 
+/// A file's content as the editor reads it: UTF-8, else ISO-8859-1 (`fileio::load`), LF only.
+/// Decoded lossy, an unchanged Latin-1 file would differ from its tab on every line with an
+/// umlaut, and rolling such a line back would put U+FFFD into the file.
+fn file_text(bytes: Vec<u8>) -> String {
+    let t = String::from_utf8(bytes).unwrap_or_else(|e| e.as_bytes().iter().map(|&b| char::from(b)).collect());
+    t.replace("\r\n", "\n")
+}
+
 pub struct Repo {
     /// Working tree root and git directory (absolute, as git reports them).
     pub root: PathBuf,
@@ -234,7 +242,7 @@ fn head_text(root: &Path, rel: &str) -> Option<String> {
         return None;
     }
     let out = git(root, &["cat-file", "-p", &spec], None, QUICK).ok()?;
-    out.ok.then(|| text(&out.stdout))
+    out.ok.then(|| file_text(out.stdout))
 }
 
 /// Settings of the repository at `dir` are trusted (see `trusted`).
@@ -673,7 +681,9 @@ impl App {
             self.set_error("Datei liegt nicht im Repository");
             return;
         };
-        let contents = dv.doc.contents().into_bytes();
+        // The bytes as saved: a Latin-1 file's lines must match the committed ones.
+        let contents = dv.doc.contents();
+        let contents = dv.doc.encoding.encode(&contents).unwrap_or_else(|| contents.into_bytes());
         let shown = dv.doc.rope().to_string();
         match git(&repo.root, &["blame", "--porcelain", "--contents", "-", "--", &rel], Some(contents), QUICK) {
             Ok(out) if out.ok => {
@@ -991,7 +1001,7 @@ fn file_diff(repo: &Repo, e: &Entry) -> Result<Vec<DiffLine>, String> {
         _ => {
             let mut b = Vec::new();
             let _ = std::fs::File::open(&path).and_then(|f| f.take(PREVIEW_MAX).read_to_end(&mut b));
-            text(&b)
+            file_text(b)
         }
     };
     if old.contains('\0') || new.contains('\0') {
@@ -1002,6 +1012,15 @@ fn file_diff(repo: &Repo, e: &Entry) -> Result<Vec<DiffLine>, String> {
 
 /// `git add` for new files, then `git commit` of exactly these paths. Ok: status text.
 pub fn commit_files(root: &Path, files: &[Entry], msg: &str, amend: bool) -> Result<String, String> {
+    // Ticking a conflicted file stages it, which tells git the conflict is resolved: with its
+    // markers still in it, they would be committed.
+    if let Some(e) = files.iter().find(|e| e.state == FileState::Conflict && has_conflict_markers(&root.join(&e.path)))
+    {
+        return Err(format!(
+            "Commit fehlgeschlagen: {} hat noch Konfliktmarkierungen (<<<<<<<) – erst auflösen",
+            e.path
+        ));
+    }
     // File names are names: a file `*.c` must not pick up the others (not via the environment:
     // hooks would inherit it and lose their own patterns).
     let literal = |p: &str| format!(":(literal){p}");
@@ -1047,6 +1066,22 @@ pub fn commit_files(root: &Path, files: &[Entry], msg: &str, amend: bool) -> Res
     }
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     finish_commit(root, &args, msg)
+}
+
+/// The file still holds a conflict as git writes it: a `<<<<<<<` line and a `>>>>>>>` line.
+/// Links and other non-files are not read.
+fn has_conflict_markers(path: &Path) -> bool {
+    let Ok(m) = std::fs::symlink_metadata(path) else { return false };
+    if !m.is_file() {
+        return false;
+    }
+    let mut b = Vec::new();
+    if std::fs::File::open(path).and_then(|f| f.take(myde_core::fileio::MAX_EDITABLE).read_to_end(&mut b)).is_err() {
+        return false;
+    }
+    let line = |l: &[u8], mark: &[u8]| l.starts_with(mark) && l.get(7).is_none_or(|c| matches!(c, b' ' | b'\r'));
+    let lines = || b.split(|&c| c == b'\n');
+    lines().any(|l| line(l, b"<<<<<<<")) && lines().any(|l| line(l, b">>>>>>>"))
 }
 
 /// Runs the `git commit` in `args`. Ok: status text.
