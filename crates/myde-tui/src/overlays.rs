@@ -85,7 +85,8 @@ pub(crate) fn field(
             buf.set_stringn(x + lw + sx as u16, y, &sel, room - sx, bold.add_modifier(Modifier::REVERSED));
         }
     }
-    x + lw + (at as u16).min(w.saturating_sub(lw + 1))
+    // A label wider than the field (tiny window) must not put the cursor past it.
+    (x + lw + (at as u16).min(w.saturating_sub(lw + 1))).min(x + w.saturating_sub(1))
 }
 
 pub fn render_find_bar(buf: &mut Buffer, area: Rect, fb: &FindBar, theme: &Theme) -> (u16, u16) {
