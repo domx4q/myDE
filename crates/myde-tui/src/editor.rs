@@ -1,10 +1,10 @@
 //! Renders a document: gutter, highlighted text, selections, carets, search matches.
 
 use crate::theme::Theme;
-use crate::view::ViewState;
+use crate::view::{ViewState, inlay_width};
 use myde_core::diff::Mark;
 use myde_core::lexer::{Highlighter, Sem, Tok};
-use myde_core::text::{char_cols, last_line, line_end, line_start, visual_col};
+use myde_core::text::{char_cols, last_line, line_end, line_start};
 use myde_core::{Document, Rope, Settings};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -206,7 +206,13 @@ pub fn render_editor(
         // Without wrap `base` is the first column shown, not the column of `from`. `col` counts
         // the hints shown before chars, `pure` the text's own columns (tab stops).
         let mut col = if view.wrap { base } else { 0 };
-        let mut pure = if view.wrap { visual_col(rope, from, st.tab_width) } else { 0 };
+        // With wrap: the row's start column less the hints before it (the row layout knows it;
+        // `visual_col` here walked the whole line for every row of a long wrapped line).
+        let mut pure = match (view.wrap, from > ls) {
+            (true, true) => base.saturating_sub(inlay_width(&view.inlays, ls, from - 1)),
+            (true, false) => base,
+            (false, _) => 0,
+        };
         let mut hint_i = deco.inlays.partition_point(|h| h.0 < from);
         // The cell of the last char drawn: a combining accent after it joins it (`e` + U+0301 = é).
         let mut last_cell = None;
@@ -662,5 +668,30 @@ mod tests {
             &Settings::default(),
         );
         assert_eq!(view.top_sub, 2, "the third row exists");
+    }
+
+    #[test]
+    fn a_tab_on_a_wrapped_row_after_a_hint_keeps_its_stop() {
+        // Width 8: "h:" + "aaaaaa" fill the first row; the second starts at text column 6 (screen
+        // column 8), so the tab after " b" runs from column 8 to the stop at 12.
+        let d = doc("|aaaaaa b\tc\n");
+        let mut buf = Buffer::empty(Rect::new(0, 0, 12, 3));
+        let mut view = ViewState { wrap: true, inlays: vec![(0, 2)], height: 3, width: 8, ..Default::default() };
+        let mut hl = Highlighter::new(d.lang);
+        let hints = [(0, "h:".to_string())];
+        let deco = Deco { inlays: &hints, ..Default::default() };
+        render_editor(
+            &mut buf,
+            Rect::new(0, 0, 12, 3),
+            &d,
+            &mut view,
+            &mut hl,
+            &deco,
+            &Theme::darcula(),
+            &Settings::default(),
+        );
+        let lines = buffer_lines(&buf);
+        assert_eq!(lines[0].trim_end(), " 1 h:aaaaaa");
+        assert_eq!(lines[1].trim_end(), "    b    c", "tab from column 8 to 12");
     }
 }
