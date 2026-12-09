@@ -61,8 +61,9 @@ fn read_text(path: &Path) -> Option<String> {
     if pathsearch::is_binary(&data) {
         return None;
     }
-    // Not UTF-8: ISO-8859-1, as the editor opens it (so hits and their columns match the tab).
-    Some(crate::places::decode(data))
+    // Not UTF-8: ISO-8859-1, and CRLF as LF, as the editor opens it: hits, their columns and
+    // matched text (`$`, `.*` before a `\r`) are those of the tab a replacement edits.
+    Some(crate::places::decode(data).replace("\r\n", "\n"))
 }
 
 pub fn run(job: &SearchJob, cancel: &AtomicBool, progress: &Mutex<Progress>, wake: &Option<Waker>) {
@@ -557,5 +558,51 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert_eq!(r.progress.lock().unwrap().hits.len(), 50);
+    }
+}
+
+#[cfg(test)]
+mod qa_tests {
+    use super::*;
+    use myde_core::search::Query;
+    use std::fs;
+
+    fn regex_job(root: &Path, text: &str) -> SearchJob {
+        let re = Query { text: text.into(), regex: true, case_sensitive: true, ..Default::default() };
+        SearchJob {
+            root: root.into(),
+            scope: None,
+            buffers: Vec::new(),
+            texts: None,
+            re: re.compile().unwrap().unwrap(),
+        }
+    }
+
+    fn hits(j: &SearchJob) -> Vec<Hit> {
+        let p = Mutex::new(Progress::default());
+        run(j, &AtomicBool::new(false), &p, &None);
+        p.into_inner().unwrap().hits
+    }
+
+    #[test]
+    fn a_crlf_file_on_disk_is_searched_as_the_editor_holds_it() {
+        let d = std::env::temp_dir().join(format!("myde-qa-findpath-crlf-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("a.c"), "int a;\r\nint b;\r\n").unwrap();
+        // `$` before a CRLF line end, as in the open tab.
+        let end: Vec<(usize, usize)> = hits(&regex_job(&d, ";$")).iter().map(|h| (h.line, h.col)).collect();
+        assert_eq!(end, [(0, 5), (1, 5)]);
+        // `.*` must not take the `\r`: the open tab has none, so replacing would skip the hit.
+        let all = hits(&regex_job(&d, "int.*"));
+        let m: Vec<&str> = all.iter().map(|h| h.matched.as_str()).collect();
+        assert_eq!(m, ["int a;", "int b;"]);
+        let doc = myde_core::Document::from_loaded(d.join("a.c"), myde_core::fileio::load(&d.join("a.c")).unwrap());
+        let re = Query { text: "int.*".into(), regex: true, ..Default::default() }.compile().unwrap().unwrap();
+        let (e, skipped) = pathsearch::replacement_edit(&doc, &all, &re, "x", true);
+        assert_eq!(skipped, 0);
+        let mut doc = doc;
+        doc.apply(e.unwrap()).unwrap();
+        assert_eq!(doc.contents(), "x\r\nx\r\n");
     }
 }
