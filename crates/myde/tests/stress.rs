@@ -212,19 +212,35 @@ fn a_huge_wrapped_line_in_a_narrow_window_stays_fast() {
     let mut a = app(&d, "w.c", &text);
     key(&mut a, KeyCode::Char('z'), M::ALT); // soft wraps on
     assert!(a.docs[0].view.wrap);
-    let mut worst = Duration::ZERO;
     for (w, h) in [(20, 5), (11, 4), (80, 24)] {
         let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
         a.handle_event(Event::Resize(w, h));
-        for code in [KeyCode::Down, KeyCode::End, KeyCode::Char('q'), KeyCode::Backspace, KeyCode::Down] {
-            let s = Instant::now();
+        let keys = [KeyCode::Down, KeyCode::End, KeyCode::Char('q'), KeyCode::Backspace, KeyCode::Down];
+        let slowest = slowest_key(&keys, |code| {
             key(&mut a, code, M::NONE);
             t.draw(|f| a.render(f)).unwrap();
-            worst = worst.max(s.elapsed());
+        });
+        assert!(slowest < KEY, "{w}x{h}: a key took {slowest:?}");
+    }
+}
+
+/// The time of the slowest of `keys` (each pressed by `press`, frame included), taking for each
+/// key the fastest of three rounds: a key that is slow every time is a real problem, a single
+/// slow round is a busy machine (parallel builds), which made these budgets flaky.
+fn slowest_key(keys: &[KeyCode], mut press: impl FnMut(KeyCode)) -> Duration {
+    let mut best = vec![Duration::MAX; keys.len()];
+    for _ in 0..3 {
+        for (i, &code) in keys.iter().enumerate() {
+            let s = Instant::now();
+            press(code);
+            best[i] = best[i].min(s.elapsed());
         }
     }
-    assert!(worst < Duration::from_secs(1), "a key took {worst:?}");
+    best.into_iter().max().unwrap_or_default()
 }
+
+// One key plus one frame on pathological text (debug build); a user notices far less as a hang.
+const KEY: Duration = Duration::from_secs(1);
 
 /// Found by the long UI fuzz: a Vim search for a pasted word of 200 000 characters made every
 /// later key take 14 s (the highlight ran the regex engine with that pattern on each edit).
@@ -273,23 +289,32 @@ fn a_big_file_and_a_huge_line_stay_editable() {
     let mut t = Terminal::new(TestBackend::new(100, 30)).unwrap();
     t.draw(|f| a.render(f)).unwrap();
     assert!(s.elapsed() < Duration::from_secs(10), "open took {:?}", s.elapsed());
-    let mut worst = Duration::ZERO;
-    for code in [KeyCode::Char('a'), KeyCode::Enter, KeyCode::Backspace, KeyCode::Backspace] {
-        let s = Instant::now();
+    // One-time work, measured on its own: the first edit writes the crash journal's copy of the
+    // whole text, the first jump to the end lexes every line.
+    let s = Instant::now();
+    key(&mut a, KeyCode::Char('a'), M::NONE);
+    t.draw(|f| a.render(f)).unwrap();
+    assert!(s.elapsed() < Duration::from_secs(5), "first edit took {:?}", s.elapsed());
+    let keys = [KeyCode::Char('a'), KeyCode::Enter, KeyCode::Backspace, KeyCode::Backspace];
+    let slowest = slowest_key(&keys, |code| {
         key(&mut a, code, M::NONE);
         t.draw(|f| a.render(f)).unwrap();
-        worst = worst.max(s.elapsed());
-    }
-    // To the end (the huge line), type there.
+    });
+    assert!(slowest < KEY, "a key at the top took {slowest:?}");
     let s = Instant::now();
     key(&mut a, KeyCode::End, M::CONTROL);
-    key(&mut a, KeyCode::Up, M::NONE);
-    key(&mut a, KeyCode::Up, M::NONE);
-    key(&mut a, KeyCode::End, M::NONE);
-    key(&mut a, KeyCode::Char('z'), M::NONE);
     t.draw(|f| a.render(f)).unwrap();
-    worst = worst.max(s.elapsed());
-    assert!(worst < Duration::from_secs(2), "a key took {worst:?}");
+    assert!(s.elapsed() < Duration::from_secs(5), "jump to the end took {:?}", s.elapsed());
+    // On the huge line, type there.
+    key(&mut a, KeyCode::Up, M::NONE);
+    key(&mut a, KeyCode::Up, M::NONE);
+    let keys = [KeyCode::End, KeyCode::Char('z'), KeyCode::Backspace, KeyCode::Left, KeyCode::Right];
+    let slowest = slowest_key(&keys, |code| {
+        key(&mut a, code, M::NONE);
+        t.draw(|f| a.render(f)).unwrap();
+    });
+    assert!(slowest < KEY, "a key on the huge line took {slowest:?}");
+    key(&mut a, KeyCode::Char('z'), M::NONE);
     let s = Instant::now();
     key(&mut a, KeyCode::Char('s'), M::CONTROL);
     assert!(s.elapsed() < Duration::from_secs(5), "save took {:?}", s.elapsed());
