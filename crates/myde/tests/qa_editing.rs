@@ -397,3 +397,401 @@ fn random_editing_undoes_and_redoes_completely() {
     });
     assert!(failures.is_empty(), "{} failures:\n{}", failures.len(), failures.join("\n"));
 }
+
+// ---- Vim mode: random normal/visual/insert key sequences ----
+
+#[cfg(feature = "vim")]
+fn vim_sequence(seed: u64, content: &str, dir: &Path) -> Result<(), String> {
+    const KEYS: &[&str] = &[
+        "h",
+        "j",
+        "k",
+        "l",
+        "w",
+        "b",
+        "e",
+        "W",
+        "B",
+        "E",
+        "0",
+        "^",
+        "$",
+        "gg",
+        "G",
+        "x",
+        "X",
+        "dd",
+        "dw",
+        "de",
+        "db",
+        "cw",
+        "cc",
+        "C",
+        "D",
+        "S",
+        "s",
+        "J",
+        "p",
+        "P",
+        "yy",
+        "yw",
+        "u",
+        "<C-r>",
+        ".",
+        "o",
+        "O",
+        "a",
+        "A",
+        "i",
+        "I",
+        "<Esc>",
+        "<Esc>",
+        "<Esc>",
+        "v",
+        "V",
+        "<C-v>",
+        "d",
+        "y",
+        ">",
+        "<",
+        ">>",
+        "<<",
+        "~",
+        "r",
+        "f",
+        "t",
+        "F",
+        "T",
+        ";",
+        ",",
+        "%",
+        "ci(",
+        "di\"",
+        "da{",
+        "yi{",
+        "viw",
+        "2",
+        "3",
+        "dj",
+        "dk",
+        "d$",
+        "d0",
+        "*",
+        "#",
+        "n",
+        "N",
+        "/",
+        "?",
+        "<CR>",
+        "<BS>",
+        "zz",
+        "za",
+        "gJ",
+        "xp",
+        "ddp",
+        "qa",
+        "q",
+        "@a",
+        "ma",
+        "'a",
+        "`a",
+        "gU",
+        "gu",
+        "ab",
+        "ä",
+        "😀",
+        "\t",
+        " ",
+        "(",
+        "}",
+        "\"",
+        "R",
+        ":s/a/b/<CR>",
+        ":%s/x/yy/g<CR>",
+        ":d<CR>",
+        ":3<CR>",
+        "<C-a>",
+        "<C-x>",
+        "gv",
+        "o",
+        "I",
+        "A",
+        "c",
+        "<Down>",
+        "<Up>",
+        "<Left>",
+        "<Right>",
+    ];
+    let mut r = Rng(seed);
+    let mut a = app_with(dir, "a.c", content);
+    let len = a.docs[0].doc.rope().len_chars();
+    a.docs[0].doc.set_sels(Selections::caret(len * r.below(5) / 4));
+    a.after_event();
+    let original = text(&a);
+    let mut keys = String::new();
+    for _ in 0..40 {
+        let k = KEYS[r.below(KEYS.len())];
+        keys.push_str(k);
+        vim_keys(&mut a, k);
+        a.overlay = myde::overlay::Overlay::None;
+        if a.docs.is_empty() || a.docs[a.active].doc.path != dir.join("a.c") {
+            return Ok(());
+        }
+        check_sels_in_range(&a, &format!("vim seed {seed} on {content:?} after {keys:?}"))?;
+        // Normal mode: carets only, on a char of their line (not after its end).
+        if a.vim.mode == myde::vim::Mode::Normal && a.vim.cmdline.is_none() && a.docs[a.active].template.is_none() {
+            let rope = a.docs[a.active].doc.rope();
+            for s in a.docs[a.active].doc.sels().ranges() {
+                if !s.is_empty() || myde_core::vim::clamp_normal(rope, s.head) != s.head {
+                    return Err(format!("vim seed {seed} on {content:?}: Normal mode caret {s:?} after {keys:?}"));
+                }
+            }
+        }
+    }
+    vim_keys(&mut a, "<Esc><Esc>");
+    let last = text(&a);
+    let n = undo_all(&mut a);
+    if text(&a) != original {
+        return Err(format!("vim seed {seed}: undo of all gave {:?}, expected {original:?}; keys {keys:?}", text(&a)));
+    }
+    // Only as many steps as were undone: a final `u` left more on the redo stack.
+    let m = (0..n).take_while(|_| a.docs[a.active].doc.redo()).count();
+    a.after_event();
+    if text(&a) != last || m != n {
+        return Err(format!(
+            "vim seed {seed}: redo of all gave {:?} ({m}/{n}), expected {last:?}; keys {keys:?}",
+            text(&a)
+        ));
+    }
+    Ok(())
+}
+
+/// Keys in Vim notation: plain chars, `<Esc>`, `<CR>`, `<BS>`, `<C-x>`, arrows.
+#[cfg(feature = "vim")]
+fn vim_keys(a: &mut App, s: &str) {
+    let mut rest = s;
+    while let Some(c) = rest.chars().next() {
+        if c == '<' {
+            if let Some(end) = rest.find('>') {
+                let (code, mods) = match &rest[1..end] {
+                    "Esc" => (KeyCode::Esc, M::NONE),
+                    "CR" => (KeyCode::Enter, M::NONE),
+                    "BS" => (KeyCode::Backspace, M::NONE),
+                    "Down" => (KeyCode::Down, M::NONE),
+                    "Up" => (KeyCode::Up, M::NONE),
+                    "Left" => (KeyCode::Left, M::NONE),
+                    "Right" => (KeyCode::Right, M::NONE),
+                    n if n.starts_with("C-") => (KeyCode::Char(n[2..].chars().next().unwrap()), M::CONTROL),
+                    _ => (KeyCode::Char('<'), M::NONE),
+                };
+                if code != KeyCode::Char('<') || end == 1 {
+                    press(a, code, mods);
+                    rest = &rest[end + 1..];
+                    continue;
+                }
+            }
+        }
+        let code = if c == '\t' { KeyCode::Tab } else { KeyCode::Char(c) };
+        press(a, code, M::NONE);
+        rest = &rest[c.len_utf8()..];
+    }
+}
+
+#[cfg(feature = "vim")]
+#[test]
+fn random_vim_keys_undo_and_redo_completely() {
+    let seeds: u64 = std::env::var("QA_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(300);
+    let failures: Vec<String> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..6u64)
+            .map(|t| {
+                scope.spawn(move || {
+                    let dir = tmp(&format!("vim-{t}"));
+                    fs::write(dir.join("config/config.toml"), "[lsp]\ncommand = []\n[editor]\nvim = true\n").unwrap();
+                    let mut failures = Vec::new();
+                    for k in (t..seeds).step_by(6) {
+                        let seed = 0xD1B5_4A32_D192_ED03 ^ (k * 104_729 + 7);
+                        let content = DOCS[k as usize % DOCS.len()];
+                        match catch_unwind(AssertUnwindSafe(|| vim_sequence(seed, content, &dir))) {
+                            Ok(Ok(())) => {}
+                            Ok(Err(e)) => failures.push(e),
+                            Err(_) => failures.push(format!("PANIC: vim seed {seed} on {content:?}")),
+                        }
+                    }
+                    failures
+                })
+            })
+            .collect();
+        handles.into_iter().flat_map(|h| h.join().unwrap()).collect()
+    });
+    assert!(failures.is_empty(), "{} failures:\n{}", failures.len(), failures.join("\n"));
+}
+
+// ---- single findings ----
+
+fn later(a: &mut App) {
+    a.tick(std::time::Instant::now() + std::time::Duration::from_secs(30));
+    a.after_event();
+}
+
+#[test]
+fn hippie_completion_is_autosaved() {
+    let dir = tmp("hippie-save");
+    let mut a = app_with(&dir, "a.c", "counter = 1;\nco");
+    a.docs[0].doc.set_sels(Selections::caret(15));
+    press(&mut a, KeyCode::Char('/'), M::ALT);
+    assert_eq!(text(&a), "counter = 1;\ncounter");
+    later(&mut a);
+    assert_eq!(fs::read_to_string(dir.join("a.c")).unwrap(), "counter = 1;\ncounter");
+}
+
+/// Runs Vim keys on `marked` (`|` caret) and shows the result the same way.
+#[cfg(feature = "vim")]
+fn vim_run(marked: &str, k: &str) -> String {
+    let dir = tmp("vim-run");
+    fs::write(dir.join("config/config.toml"), "[lsp]\ncommand = []\n[editor]\nvim = true\n").unwrap();
+    let (t, s) = myde_core::testutil::parse(marked);
+    let mut a = app_with(&dir, "a.c", &t);
+    a.docs[0].doc.set_sels(s);
+    a.after_event();
+    vim_keys(&mut a, k);
+    myde_core::testutil::render(a.docs[0].doc.rope(), a.docs[0].doc.sels())
+}
+
+#[cfg(feature = "vim")]
+#[test]
+fn vim_probes() {
+    let cases: &[(&str, &str, &str)] = &[
+        ("|foo bar", "dw", "|bar"),
+        ("foo |bar", "dw", "foo| "),
+        ("a|b\nc", "dd", "|c"),
+        ("a\n|b", "dd", "|a"),
+        ("|abc", "xxxx", "|"),
+        ("a|bc", "D", "|a"),
+        ("|ab\ncd", "J", "ab| cd"),
+        ("|a b", "cwX<Esc>", "|X b"),
+        ("|foo  bar", "cwX<Esc>", "|X  bar"),
+        ("a|(b c)d", "ci(X<Esc>", "a(|X)d"),
+        ("|x", "yyp", "x\n|x"),
+        ("|1", "<C-a>", "|2"),
+        ("foo |-1", "<C-a>", "foo |0"),
+        ("|abc", "~~~", "AB|C"),
+        ("|a\nb\nc", "Vjd", "|c"),
+        ("|word", "3x", "|d"),
+        ("|a", ">>", "    |a"),
+        ("|    a", "<<", "|a"),
+        ("a|bc", "rX", "a|Xc"),
+        ("|abc def", "de", "| def"),
+        ("abc |def", "db", "|def"),
+        ("|", "dd", "|"),
+        ("|", "x", "|"),
+        ("|", "J", "|"),
+        ("|", "D", "|"),
+        ("|", "cca<Esc>", "|a"),
+        ("|a\n", "ob<Esc>", "a\n|b\n"),
+        ("|ä😀b", "x", "|😀b"),
+        ("|ä😀b", "lx", "ä|b"),
+        ("|a b c", "2dw", "|c"),
+        ("|a b c", "d2w", "|c"),
+        ("|abc", "$x", "a|b"),
+        ("|aaa", ":s/a/b/<CR>", "|baa"),
+        ("|aaa", ":%s/a/b/g<CR>", "|bbb"),
+        ("|one two", "yiwP", "on|eone two"),
+        ("|a\nb", "yyjp", "a\nb\n|a"),
+        ("|abc", "vlld", "|"),
+        ("ab|c", "aX<Esc>", "abc|X"),
+        ("|abc", "AX<Esc>", "abc|X"),
+        ("|abc", "i<Esc>", "|abc"),
+        ("a|bc", "i<Esc>", "|abc"),
+        ("|foo(bar)", "%", "foo(bar|)"),
+        ("|a\nb\nc", "dj", "|c"),
+        ("a\n|b\nc", "dk", "|c"),
+        ("|a b", "dw.", "|"),
+        ("|abc", "xp", "b|ac"),
+        ("|ab\ncd", "ddp", "cd\n|ab"),
+        ("\t|a", "0", "|\ta"),
+        ("|\ta", "^", "\t|a"),
+        ("|a\n\nb", "}", "a\n|\nb"),
+        ("|abc", "2~", "AB|c"),
+        ("ab|c", "X", "a|c"),
+        ("|abc", "X", "|abc"),
+        ("|x\ny", "ddu", "|x\ny"),
+        ("a|b\nc", "ccX<Esc>", "|X\nc"),
+        ("|  x", "SY<Esc>", "  |Y"),
+        ("|a\nb", "Jx", "a|b"),
+        ("|a.b", "w", "a|.b"),
+        ("|a.b", "W", "a.|b"),
+        ("|ab cd", "e", "a|b cd"),
+        ("|abc", "ylp", "a|abc"),
+        ("|a\nb\nc\nd", "2jdgg", "|d"),
+        ("|a\nb\nc", "dG", "|"),
+        ("a\n|b\nc", "dG", "|a"),
+    ];
+    let mut bad = Vec::new();
+    for (start, k, want) in cases {
+        let got = vim_run(start, k);
+        if got != *want {
+            bad.push(format!("{start:?} {k:?}: got {got:?}, Vim gives {want:?}"));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Runs action ids on `marked` and shows the result.
+fn act(marked: &str, ids: &[&str]) -> String {
+    let dir = tmp("act");
+    let (t, s) = myde_core::testutil::parse(marked);
+    let mut a = app_with(&dir, "a.c", &t);
+    a.docs[0].doc.set_sels(s);
+    for id in ids {
+        dispatch(&mut a, id);
+        a.after_event();
+    }
+    myde_core::testutil::render(a.docs[0].doc.rope(), a.docs[0].doc.sels())
+}
+
+#[test]
+fn line_action_probes() {
+    let cases: &[(&str, &[&str], &str)] = &[
+        // One line goes once; the caret keeps its column where it can.
+        ("a|b|c\nd\ne", &["EditorDeleteLine"], "d|\ne"),
+        ("a|b|c\nd", &["MoveLineDown"], "d\na|b|c"),
+        ("a|b|c\nd", &["CommentByLineComment"], "//a|b|c\nd"),
+        ("a\n|b", &["EditorDeleteLine"], "|a"),
+        ("|a\nb", &["MoveLineUp"], "|a\nb"),
+        ("a\n|b", &["MoveLineDown"], "a\n|b"),
+        ("|", &["EditorDeleteLine"], "|"),
+        ("|", &["EditorDuplicate"], "\n|"),
+        ("|", &["EditorJoinLines"], "|"),
+        ("|", &["$Cut"], "|"),
+        // Like Ctrl+Y: the last line takes the line break before it along.
+        ("a\nb|", &["$Cut"], "a|"),
+        ("|a\n\tb", &["EditorJoinLines"], "a| b"),
+        ("«ab»\ncd", &["EditorDuplicate"], "ab«ab»\ncd"),
+        ("x|y", &["EditorToggleCase"], "X|Y"),
+        ("|ab\ncd", &["$Copy", "EditorDown", "$Paste"], "ab\nab\n|cd"),
+    ];
+    let mut bad = Vec::new();
+    for (start, ids, want) in cases {
+        let got = act(start, ids);
+        if got != *want {
+            bad.push(format!("{start:?} {ids:?}: got {got:?}, want {want:?}"));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+#[test]
+fn paste_probes() {
+    let dir = tmp("paste");
+    let mut a = app_with(&dir, "a.c", "x\ny\n");
+    // Two carets, two clipboard lines: one line each (JetBrains).
+    a.clipboard.set("1\n2".into(), false);
+    a.docs[0].doc.set_sels(myde_core::testutil::parse("x|\ny|\n").1);
+    dispatch(&mut a, "$Paste");
+    assert_eq!(text(&a), "x1\ny2\n");
+    // A whole line pasted with a selection replaces the selection (no line paste above).
+    a.clipboard.set("L\n".into(), true);
+    a.docs[0].doc.set_sels(Selections::single(Selection::new(0, 2)));
+    dispatch(&mut a, "$Paste");
+    assert_eq!(text(&a), "L\n\ny2\n");
+}
