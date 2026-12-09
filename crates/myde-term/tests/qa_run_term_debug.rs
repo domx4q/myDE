@@ -240,3 +240,33 @@ fn stop_ends_a_run_kept_open_by_a_chatty_daemon() {
     }
     assert_eq!(s.and_then(|s| s.code()), Some(0));
 }
+
+#[test]
+fn one_stop_ends_a_running_program_with_a_chatty_daemon() {
+    let argv = sh("setsid sh -c 'while :; do echo d; sleep 0.05; done' & echo pid=$!; sleep 30");
+    let mut p = Proc::program(&spec(&argv), 24, 80, None).unwrap();
+    let mut out = String::new();
+    while !out.contains("pid=") || !out.contains("d\r\n") {
+        out.push_str(&String::from_utf8_lossy(&p.read(64)));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let pid: i32 = out.split("pid=").nth(1).and_then(|r| r.split_whitespace().next()).unwrap().parse().unwrap();
+    p.stop();
+    let t = Instant::now();
+    let s = loop {
+        let _ = p.read(64);
+        if let Some(s) = p.poll_exit(Instant::now()) {
+            break s;
+        }
+        if t.elapsed() > Duration::from_secs(5) {
+            break ExitStatus::from_raw(-1);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    // SAFETY: kill has no memory effects; the daemon is this test's.
+    unsafe {
+        libc::kill(pid, libc::SIGKILL);
+    }
+    assert!(t.elapsed() < Duration::from_secs(3), "took {:?}", t.elapsed());
+    assert_eq!(s.signal(), Some(libc::SIGTERM));
+}
