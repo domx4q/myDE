@@ -170,7 +170,8 @@ impl Builder {
         look.code |= extra.code;
         look.dim |= extra.dim;
         let inl = &mut self.inl.get_or_insert((InlKind::Para, Vec::new())).1;
-        inl.extend(t.chars().map(|c| (c, look)));
+        // The terminal drops control chars (a tab would glue two words): blanks, which wrap.
+        inl.extend(t.chars().map(|c| (if c.is_control() && c != '\n' { ' ' } else { c }, look)));
     }
 
     fn start(&mut self, tag: Tag) {
@@ -823,6 +824,22 @@ mod tests {
             for t in render(doc, w).texts() {
                 assert!(unicode_width::UnicodeWidthStr::width(t.as_str()) <= w, "width {w}: {t:?}");
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod qa_tests {
+    use super::*;
+
+    #[test]
+    fn tabs_in_text_are_blanks() {
+        // The terminal drops control chars: a tab between two words glued them together, and it
+        // counted no width, so lines with tabs could get wider than the view.
+        assert_eq!(render("Name:\tWert", 40).texts(), ["Name: Wert"]);
+        assert_eq!(render("| a\tb | c |\n|---|---|\n| 1 | 2 |\n", 40).texts()[0], "a b │ c");
+        for t in render("<<<<\taaaa", 4).texts() {
+            assert!(unicode_width::UnicodeWidthStr::width(t.as_str()) <= 4, "{t:?}");
         }
     }
 }
