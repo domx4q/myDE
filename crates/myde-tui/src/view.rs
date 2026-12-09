@@ -95,7 +95,7 @@ pub fn wrap_rows(rope: &Rope, line: usize, width: usize, tab: usize) -> Vec<(usi
 }
 
 /// Width of the hints `inlays` (sorted) at positions `from..=to`.
-fn inlay_width(inlays: &[(usize, usize)], from: usize, to: usize) -> usize {
+pub(crate) fn inlay_width(inlays: &[(usize, usize)], from: usize, to: usize) -> usize {
     let i = inlays.partition_point(|h| h.0 < from);
     inlays[i..].iter().take_while(|h| h.0 <= to).map(|h| h.1).sum()
 }
@@ -111,14 +111,21 @@ fn wrap_rows_in(rope: &Rope, line: usize, width: usize, tab: usize, inlays: &[(u
     let (mut pure, mut col, mut row_col) = (0, 0, 0);
     // Index and column right after the last space of the current row.
     let mut space: Option<(usize, usize)> = None;
+    // The hints of this line in order: walked along with the chars instead of searched for each
+    // char, which made long wrapped lines several times slower to draw.
+    let mut hints = inlays[inlays.partition_point(|h| h.0 < ls)..].iter().peekable();
     for (i, c) in rope.slice(ls..le).chars().enumerate() {
-        let w = char_cols(c, pure, tab) + inlay_width(inlays, ls + i, ls + i);
+        let own = char_cols(c, pure, tab);
+        let mut w = own;
+        while let Some(h) = hints.next_if(|h| h.0 <= ls + i) {
+            w += h.1;
+        }
         while col + w - row_col > width && i > starts.last().map_or(0, |s| s.0) {
             let row = space.take().filter(|s| s.0 > starts.last().map_or(0, |s| s.0)).unwrap_or((i, col));
             starts.push(row);
             row_col = row.1;
         }
-        pure += char_cols(c, pure, tab);
+        pure += own;
         col += w;
         if c == ' ' || c == '\t' {
             space = Some((i + 1, col));
