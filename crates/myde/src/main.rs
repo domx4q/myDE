@@ -34,9 +34,14 @@ fn write_new_private(base: &Path, text: &str) -> std::io::Result<PathBuf> {
         let path = PathBuf::from(path);
         match std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path) {
             Ok(mut f) => {
-                f.write_all(text.as_bytes())?;
-                f.sync_all()?;
-                return Ok(path);
+                // A cut file (full disk) would look like the recovered text: remove it again.
+                return match f.write_all(text.as_bytes()).and_then(|()| f.sync_all()) {
+                    Ok(()) => Ok(path),
+                    Err(e) => {
+                        let _ = std::fs::remove_file(&path);
+                        Err(e)
+                    }
+                };
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
