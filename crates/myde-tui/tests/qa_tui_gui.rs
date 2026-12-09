@@ -470,3 +470,26 @@ fn find_in_path_keeps_the_query_visible_when_narrow() {
         }
     }
 }
+
+/// The right part of the status bar is placed by its cells: a branch with wide chars neither runs
+/// into the clock nor leaves a gap.
+#[test]
+fn status_right_part_counts_cells() {
+    let area = Rect::new(0, 0, 70, 1);
+    let mut buf = Buffer::empty(area);
+    let info = StatusInfo {
+        message: None,
+        error: false,
+        position: Some((1, 1)),
+        line_ending: "LF",
+        encoding: "UTF-8",
+        read_only: false,
+        lsp: None,
+        branch: Some("übung-日本"),
+        mode: None,
+        clock: Some(("11:18", false)),
+    };
+    chrome::render_status(&mut buf, area, &info, &Theme::darcula());
+    let line = myde_tui::buffer_lines(&buf).remove(0);
+    assert!(line.ends_with("UTF-8  11:18 "), "{line:?}");
+}
