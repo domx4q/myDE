@@ -28,8 +28,9 @@ const IN_FLIGHT: usize = 8;
 /// After `stop`, SIGKILL follows if the process still runs.
 const KILL_AFTER: Duration = Duration::from_millis(500);
 /// A process whose descendant left its group and keeps the terminal or pipe open still counts
-/// as ended this long after it was reaped (for a Run program: after its keeper, which waits for
-/// the group).
+/// as ended once it was reaped (for a Run program: its keeper, which waits for the group) and
+/// reading found no new output for this long. Output the reader holds back because nobody read
+/// it yet is no sign of such a descendant: it is the program's last output.
 const LINGER: Duration = Duration::from_millis(300);
 /// Drop gives a shell this long after SIGHUP to hang up its jobs, then SIGKILL follows.
 const HANGUP_GRACE: Duration = Duration::from_millis(200);
@@ -55,6 +56,11 @@ pub struct Proc {
     backlog: Arc<AtomicUsize>,
     rx: Receiver<Vec<u8>>,
     eof: bool,
+    /// Since when `read` has found no output (see `LINGER`); `None` after output.
+    quiet_since: Option<Instant>,
+    /// `stop` was asked for: once the process ended, whoever still keeps its output open gets
+    /// `LINGER`, however much it prints.
+    stopped: bool,
     stop_at: Option<Instant>,
     status: Option<(ExitStatus, Instant)>,
 }
@@ -325,6 +331,8 @@ impl Proc {
             backlog,
             rx,
             eof: false,
+            quiet_since: None,
+            stopped: false,
             stop_at: None,
             status: None,
         })
@@ -347,6 +355,8 @@ impl Proc {
             backlog: Arc::default(),
             rx,
             eof: false,
+            quiet_since: None,
+            stopped: false,
             stop_at: None,
             status: None,
         })
@@ -367,6 +377,8 @@ impl Proc {
             backlog,
             rx,
             eof: false,
+            quiet_since: None,
+            stopped: false,
             stop_at: None,
             status: None,
         };
@@ -381,15 +393,24 @@ impl Proc {
     /// Output that arrived since the last call, at most `max` chunks.
     pub fn read(&mut self, max: usize) -> Vec<u8> {
         let mut out = Vec::new();
+        let mut chunks = 0;
         for _ in 0..max {
             match self.rx.try_recv() {
-                Ok(c) => out.extend_from_slice(&c),
+                Ok(c) => {
+                    out.extend_from_slice(&c);
+                    chunks += 1;
+                }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     self.eof = true;
                     break;
                 }
             }
+        }
+        if chunks > 0 {
+            self.quiet_since = None;
+        } else {
+            self.quiet_since.get_or_insert_with(Instant::now);
         }
         out
     }
@@ -415,8 +436,10 @@ impl Proc {
         }
     }
 
-    /// SIGTERM to the process group; `poll_exit` sends SIGKILL 500 ms later.
+    /// SIGTERM to the process group; `poll_exit` sends SIGKILL 500 ms later. Its end is then
+    /// reported `LINGER` after it, even while a descendant that left the group still prints.
     pub fn stop(&mut self) {
+        self.stopped = true;
         if self.status.is_none() && self.stop_at.is_none() {
             signal_group(self.id(), libc::SIGTERM);
             self.stop_at = Some(Instant::now());
@@ -435,7 +458,8 @@ impl Proc {
             }
         }
         let (s, at) = self.status?;
-        (self.eof || now.saturating_duration_since(at) >= LINGER).then_some(s)
+        let since = if self.stopped { Some(at) } else { self.quiet_since.map(|q| q.max(at)) };
+        (self.eof || since.is_some_and(|t| now.saturating_duration_since(t) >= LINGER)).then_some(s)
     }
 }
 

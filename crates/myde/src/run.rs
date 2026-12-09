@@ -189,12 +189,12 @@ pub(crate) fn choice_key(path: &Path) -> String {
     path.display().to_string()
 }
 
-fn resolve(path: &str, root: &Path, cwd: &Path) -> Option<PathBuf> {
+fn resolve(path: &str, root: &Path, dirs: &[PathBuf]) -> Option<PathBuf> {
     let p = Path::new(path);
     if p.is_absolute() {
         return p.is_file().then(|| p.to_path_buf());
     }
-    [root.join(p), cwd.join(p)].into_iter().find(|c| c.is_file())
+    std::iter::once(root).chain(dirs.iter().map(PathBuf::as_path)).map(|d| d.join(p)).find(|c| c.is_file())
 }
 
 impl App {
@@ -833,20 +833,30 @@ impl App {
         true
     }
 
-    fn run_cwd(&self) -> PathBuf {
-        self.run.target.as_ref().map_or_else(|| self.root.clone(), |t| t.cwd.clone())
+    /// Folders a relative place may start from (besides the project): the program's, and the
+    /// build steps' (gcc names files relative to the subproject it runs in, and so do the
+    /// sanitizer reports of the program it built).
+    fn place_dirs(&self) -> Vec<PathBuf> {
+        let Some(t) = &self.run.target else { return vec![self.root.clone()] };
+        let mut dirs = vec![t.cwd.clone()];
+        for s in &t.steps {
+            if !dirs.contains(&s.cwd) {
+                dirs.push(s.cwd.clone());
+            }
+        }
+        dirs
     }
 
     /// Places in the Run window whose file exists: (absolute row, place, file).
     pub fn places(&mut self) -> Vec<(usize, Loc, PathBuf)> {
-        let cwd = self.run_cwd();
+        let dirs = self.place_dirs();
         let lines = self.run.console.lines();
         lines
             .iter()
             .enumerate()
             .filter_map(|(i, l)| {
                 let loc = locations::find(l)?;
-                let p = resolve(&loc.path, &self.root, &cwd)?;
+                let p = resolve(&loc.path, &self.root, &dirs)?;
                 Some((i, loc, p))
             })
             .collect()
@@ -1049,12 +1059,12 @@ impl App {
         let top = self.run.console.top_row();
         let cols = self.run.console.size().1;
         let rows: Vec<String> = self.run.console.screen().rows(0, cols).collect();
-        let cwd = self.run_cwd();
+        let dirs = self.place_dirs();
         rows.iter()
             .enumerate()
             .filter_map(|(r, l)| {
                 let loc = locations::find(l)?;
-                resolve(&loc.path, &self.root, &cwd)?;
+                resolve(&loc.path, &self.root, &dirs)?;
                 let color = match loc.severity {
                     Severity::Error => self.theme.error,
                     Severity::Warning => self.theme.warning,

@@ -813,4 +813,14 @@ mod qa_tests {
         }
         let _ = std::fs::remove_dir_all(&d);
     }
+
+    #[test]
+    fn sqlite_reads_files_with_quotes_and_backslashes_in_their_name() {
+        // sqlite3 ends a '…' argument at the next quote; in "…" it resolves \\ and \".
+        let f = Path::new("/p/it's \"x\" a\\b.sql");
+        let Launch::Command(c) = sql_plan(f, Path::new("/p"), &SqlEngine::Sqlite(":memory:".into())).launch else {
+            panic!()
+        };
+        assert_eq!(c[5], r#".read "/p/it's \"x\" a\\b.sql""#);
+    }
 }
