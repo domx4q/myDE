@@ -146,6 +146,7 @@ fn load_limited(path: &Path, max: u64) -> io::Result<Loaded> {
 /// (e.g. /usr/include/stdio.h is 644 but belongs to root).
 fn writable(path: &Path) -> bool {
     let Ok(c) = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()) else { return false };
+    // SAFETY: `c` is a NUL-terminated string that outlives the call; access only reads it.
     unsafe { libc::access(c.as_ptr(), libc::W_OK) == 0 }
 }
 
