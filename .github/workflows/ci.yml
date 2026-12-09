@@ -28,6 +28,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Tests open this checkout as a project: myDE refuses to run git in a repository whose
+          # .git/config includes other files, as checkout >= v6 does for the token.
+          persist-credentials: false
       - name: Rust ${{ env.RUST }}
         run: |
           rustup toolchain install "$RUST" --profile minimal -c clippy,rustfmt
