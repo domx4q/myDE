@@ -109,6 +109,7 @@ enum Mode {
     Plain,
     ReadOnly,
     /// In a live-template session (`fori` expanded at the start of the text).
+    #[cfg_attr(not(feature = "templates"), allow(dead_code))]
     Template,
 }
 
@@ -230,6 +231,7 @@ fn no_action_changes_a_read_only_buffer() {
     assert!(failures.is_empty(), "{} failures:\n{}", failures.len(), failures.join("\n"));
 }
 
+#[cfg(feature = "templates")]
 #[test]
 fn every_action_undoes_exactly_during_a_template_session() {
     let ids: Vec<&str> = chosen(IMPLEMENTED).into_iter().filter(|id| !skipped(id)).collect();
@@ -335,6 +337,16 @@ fn sequence(seed: u64, content: &str, dir: &Path) -> Result<(), String> {
     let original = text(&a);
     let mut keys = Vec::new();
     for _ in 0..40 {
+        if r.below(12) == 0 {
+            // A live template: its fields are linked carets until Esc or the caret leaves.
+            let abbr = ["fori", "if", "sw", "pf"][r.below(4)];
+            keys.push(format!("{abbr}+Tab"));
+            for c in abbr.chars() {
+                press(&mut a, KeyCode::Char(c), M::NONE);
+            }
+            press(&mut a, KeyCode::Tab, M::NONE);
+            continue;
+        }
         let (code, mods) = random_key(&mut r);
         keys.push(format!("{mods:?}+{code:?}"));
         press(&mut a, code, mods);
@@ -349,6 +361,12 @@ fn sequence(seed: u64, content: &str, dir: &Path) -> Result<(), String> {
             return Ok(());
         }
         check_sels_in_range(&a, &format!("seed {seed} after {keys:?}"))?;
+        if let Some(t) = &a.docs[a.active].template {
+            let len = a.docs[a.active].doc.rope().len_chars();
+            if t.places().iter().any(|&(x, y)| x > y || y > len) {
+                return Err(format!("seed {seed}: template places {:?} outside {len} after {keys:?}", t.places()));
+            }
+        }
     }
     press(&mut a, KeyCode::Esc, M::NONE);
     a.overlay = myde::overlay::Overlay::None;
@@ -794,19 +812,6 @@ fn paste_probes() {
     a.docs[0].doc.set_sels(Selections::single(Selection::new(0, 2)));
     dispatch(&mut a, "$Paste");
     assert_eq!(text(&a), "L\n\ny2\n");
-}
-
-#[test]
-#[ignore = "probe: lists actions that do not apply in a plain C file"]
-fn list_actions_returning_false() {
-    let dir = tmp("false");
-    for id in IMPLEMENTED.iter().filter(|id| !skipped(id)) {
-        let mut a = app_with(&dir, "a.c", "int main() {\n    int x = 1;\n    return x;\n}\n");
-        a.docs[0].doc.set_sels(Selections::single(Selection::new(17, 22)));
-        if !dispatch(&mut a, id) {
-            println!("FALSE {id}");
-        }
-    }
 }
 
 #[test]
