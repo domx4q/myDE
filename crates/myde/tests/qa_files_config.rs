@@ -4,6 +4,7 @@ use myde::app::{App, Options};
 use myde_core::edit;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 fn tmp(name: &str) -> PathBuf {
@@ -102,4 +103,26 @@ fn an_unreadable_keymap_is_reported() {
     fs::write(d.join("config/keymap.xml"), b"<keymap name=\"x\">\xff</keymap>").unwrap();
     let a = app_in(&d, &[]);
     assert!(a.status().is_some_and(|s| s.contains("keymap.xml")), "{:?}", a.status());
+}
+
+#[test]
+fn recover_exports_every_journal_even_when_one_cannot_be_written() {
+    use myde_core::Change;
+    use myde_core::journal::Journal;
+    let d = tmp("recover-partial");
+    let state = d.join("state");
+    // Sorted first: its folder is gone, so its .recovered file cannot be written.
+    let mut a = Journal::create(&state.join("journal"), &d.join("gone/a.c"), "lost").unwrap();
+    a.append(&[Change { from: 0, to: 0, text: "1".into() }]).unwrap();
+    let mut b = Journal::create(&state.join("journal"), &d.join("z.c"), "kept").unwrap();
+    b.append(&[Change { from: 0, to: 0, text: "2".into() }]).unwrap();
+    drop((a, b));
+    let end = Instant::now() + Duration::from_secs(2);
+    while myde_core::journal::scan(&state.join("journal")).len() < 2 && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_myde")).arg("--recover").env("MYDE_STATE_DIR", &state).output().unwrap();
+    assert!(!out.status.success(), "a journal that could not be exported is an error");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("gone"));
+    assert_eq!(fs::read_to_string(d.join("z.c.recovered")).unwrap(), "2kept", "the others are still exported");
 }

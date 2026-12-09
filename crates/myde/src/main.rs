@@ -74,6 +74,9 @@ fn main() -> ExitCode {
             if found.is_empty() {
                 println!("Keine ungespeicherten Änderungen gefunden.");
             }
+            // One file that cannot be written (folder gone, no rights) must not keep the others
+            // from being exported; its journal stays for the next start.
+            let mut failed = false;
             for r in found {
                 // Built from the raw path: a lossy name would land next to the wrong file.
                 let mut base = r.doc_path.clone().into_os_string();
@@ -82,10 +85,13 @@ fn main() -> ExitCode {
                 match write_new_private(&base, &r.text) {
                     Ok(out) => println!("{} -> {}", r.doc_path.display(), out.display()),
                     Err(e) => {
-                        eprintln!("{}: {e}", base.display());
-                        return ExitCode::FAILURE;
+                        eprintln!("{}: {e} (Journal bleibt erhalten: {})", base.display(), r.journal.display());
+                        failed = true;
                     }
                 }
+            }
+            if failed {
+                return ExitCode::FAILURE;
             }
         }
         Some("--check") => return myde::check::main(),
