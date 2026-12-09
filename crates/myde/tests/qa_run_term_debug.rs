@@ -53,8 +53,31 @@ fn wait_for(a: &mut App, secs: u64, what: &str, f: impl Fn(&mut App) -> bool) {
 
 fn run_to_end(a: &mut App) -> String {
     key(a, KeyCode::F(10), M::SHIFT);
-    wait_for(a, 60, "end", |a| a.run.phase == Phase::Idle && !a.run.console.running());
+    wait_for(a, 60, "end", |a| {
+        let t = a.run.console.text();
+        a.run.phase == Phase::Idle
+            && !a.run.console.running()
+            && (t.contains("Prozess beendet") || t.contains("fehlgeschlagen"))
+    });
     a.run.console.text()
+}
+
+/// A repository (`.git`) opened on its root folder, with `file` open.
+fn repo(name: &str, config: &str, file: &str, text: &str) -> (PathBuf, App) {
+    let root = tmp(name, config);
+    fs::create_dir_all(root.join(".git")).unwrap();
+    let mut a = App::new(Options {
+        files: vec![root.clone()],
+        state_dir: root.join("state"),
+        config_dir: root.join("config"),
+        system_clipboard: false,
+    });
+    assert_eq!(a.root, root);
+    let p = root.join(file);
+    fs::create_dir_all(p.parent().unwrap()).unwrap();
+    fs::write(&p, text).unwrap();
+    a.open(&p);
+    (root, a)
 }
 
 const ARGS_PROG: &str = "#include <stdio.h>\nint main(int argc, char **argv) {\n    \
@@ -129,4 +152,188 @@ fn a_shell_script_with_odd_name_runs() {
     let mut a = app(&root, &root.join("-x $(y).sh"), "#!/bin/sh\necho \"ok $#\"\n");
     let text = run_to_end(&mut a);
     assert!(text.contains("ok 0"), "{text}");
+}
+
+#[test]
+fn compile_errors_in_a_subfolder_of_a_subproject_are_places() {
+    // gcc runs in the subproject `aufgabe/` and names `src/main.c` relative to it.
+    let text = "int main(void) {\n    return x;\n}\n";
+    let (root, mut a) = repo("subplaces", "[build]\ncflags = [\"-Wall\"]\n", "aufgabe/src/main.c", text);
+    fs::write(root.join("aufgabe/compile_flags.txt"), "-Wall\n").unwrap();
+    let text = run_to_end(&mut a);
+    assert!(text.contains("src/main.c:2"), "{text}");
+    let places = a.places();
+    assert!(!places.is_empty() && places.iter().all(|p| p.2 == root.join("aufgabe/src/main.c")), "{text}");
+    assert_eq!(a.run.selected, Some(places[0].0), "the error is selected");
+}
+
+#[test]
+fn sanitizer_reports_from_a_subfolder_of_a_subproject_are_places() {
+    let prog = "#include <stdlib.h>\nint main(void) {\n    int *p = malloc(4);\n    p[1] = 3;\n    \
+                free(p);\n    return 0;\n}\n";
+    let config = "[build]\ncflags = [\"-g\", \"-fsanitize=address\"]\n";
+    let (root, mut a) = repo("subasan", config, "aufgabe/src/main.c", prog);
+    fs::write(root.join("aufgabe/compile_flags.txt"), "-Wall\n").unwrap();
+    let text = run_to_end(&mut a);
+    if !text.contains("AddressSanitizer") {
+        return eprintln!("übersprungen: kein ASan\n{text}");
+    }
+    let sel = a.run.selected;
+    let places = a.places();
+    assert!(sel.is_some_and(|r| places.iter().any(|p| p.0 == r && p.2 == root.join("aufgabe/src/main.c"))), "{text}");
+}
+
+#[cfg(feature = "debugger")]
+mod debugger {
+    use super::*;
+
+    fn pids_of(exe: &Path) -> Vec<String> {
+        let Ok(exe) = fs::canonicalize(exe) else { return Vec::new() };
+        fs::read_dir("/proc")
+            .unwrap()
+            .flatten()
+            .filter(|e| fs::read_link(e.path().join("exe")).ok().as_ref() == Some(&exe))
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn a_program_in_an_odd_folder_runs_under_gdb() {
+        if myde::debug::gdb_check().is_err() {
+            return;
+        }
+        let root = tmp("dbgodd", "[build]\ncflags = [\"-Wall\"]\n");
+        let dir = root.join("Ü b'e\"r $(touch pwned) ;x");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("compile_flags.txt"), "-Wall\n").unwrap();
+        let mut a = app(&root, &dir.join("a b'$(x).c"), ARGS_PROG);
+        key(&mut a, KeyCode::F(9), M::SHIFT);
+        wait_for(&mut a, 60, "end", |a| a.debug.console.text().contains("Programm beendet"));
+        let text = a.debug.console.text();
+        assert!(text.contains("fertig") && text.contains("Code 0"), "{text}");
+        assert!(!dir.join("pwned").exists() && !root.join("pwned").exists());
+    }
+
+    #[test]
+    fn ctrl_f2_ends_an_endless_loop_under_gdb_without_leftovers() {
+        if myde::debug::gdb_check().is_err() {
+            return;
+        }
+        let root = tmp("dbgloop", "[build]\ncflags = [\"-Wall\"]\n");
+        fs::write(root.join("compile_flags.txt"), "-Wall\n").unwrap();
+        let prog = "#include <stdio.h>\nint main(void) {\n    volatile unsigned long i = 0;\n    \
+                    printf(\"los\\n\");\n    fflush(stdout);\n    for (;;) i++;\n}\n";
+        let mut a = app(&root, &root.join("main.c"), prog);
+        key(&mut a, KeyCode::F(9), M::SHIFT);
+        wait_for(&mut a, 60, "start", |a| a.debug.console.text().contains("los"));
+        assert_eq!(pids_of(&root.join("build/main")).len(), 1);
+        key(&mut a, KeyCode::F(2), M::CONTROL);
+        wait_for(&mut a, 10, "end", |a| !a.debug_active());
+        let end = Instant::now() + Duration::from_secs(5);
+        while !pids_of(&root.join("build/main")).is_empty() {
+            assert!(Instant::now() < end, "the program runs on after the session");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn a_crash_under_gdb_stops_and_then_ends() {
+        if myde::debug::gdb_check().is_err() {
+            return;
+        }
+        let root = tmp("dbgsegv", "[build]\ncflags = [\"-Wall\"]\n");
+        fs::write(root.join("compile_flags.txt"), "-Wall\n").unwrap();
+        let prog = "#include <stdio.h>\nint main(void) {\n    int *p = 0;\n    printf(\"vorher\\n\");\n    \
+                    fflush(stdout);\n    *p = 1;\n    return 0;\n}\n";
+        let mut a = app(&root, &root.join("main.c"), prog);
+        key(&mut a, KeyCode::F(9), M::SHIFT);
+        wait_for(&mut a, 60, "stop at the crash", |a| a.debug.phase == myde::debug::Phase::Stopped);
+        wait_for(&mut a, 10, "line", |a| a.exec_line(&a.docs[0].doc.path.clone()) == Some(5));
+        key(&mut a, KeyCode::F(9), M::NONE);
+        wait_for(&mut a, 20, "end", |a| !a.debug_active());
+        assert!(pids_of(&root.join("build/main")).is_empty());
+    }
+
+    #[test]
+    fn quitting_during_a_session_leaves_no_program_behind() {
+        if myde::debug::gdb_check().is_err() {
+            return;
+        }
+        let root = tmp("dbgquit", "[build]\ncflags = [\"-Wall\"]\n");
+        fs::write(root.join("compile_flags.txt"), "-Wall\n").unwrap();
+        let prog = "#include <stdio.h>\nint main(void) {\n    volatile unsigned long i = 0;\n    \
+                    printf(\"los\\n\");\n    fflush(stdout);\n    for (;;) i++;\n}\n";
+        let mut a = app(&root, &root.join("main.c"), prog);
+        key(&mut a, KeyCode::F(9), M::SHIFT);
+        wait_for(&mut a, 60, "start", |a| a.debug.console.text().contains("los"));
+        drop(a);
+        let end = Instant::now() + Duration::from_secs(5);
+        while !pids_of(&root.join("build/main")).is_empty() {
+            assert!(Instant::now() < end, "the program runs on after myDE");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn ctrl_f2_ends_the_forked_children_of_the_debugged_program_too() {
+        // fork() exercises: gdb follows the parent and lets the child run free.
+        if myde::debug::gdb_check().is_err() {
+            return;
+        }
+        let root = tmp("dbgfork", "[build]\ncflags = [\"-Wall\"]\n");
+        fs::write(root.join("compile_flags.txt"), "-Wall\n").unwrap();
+        let prog = "#include <stdio.h>\n#include <unistd.h>\nint main(void) {\n    volatile unsigned long i = 0;\n    \
+                    if (fork() == 0) { printf(\"kind\\n\"); fflush(stdout); for (;;) i++; }\n    \
+                    printf(\"eltern\\n\");\n    fflush(stdout);\n    for (;;) i++;\n}\n";
+        let mut a = app(&root, &root.join("main.c"), prog);
+        key(&mut a, KeyCode::F(9), M::SHIFT);
+        wait_for(&mut a, 60, "start", |a| {
+            let t = a.debug.console.text();
+            t.contains("kind") && t.contains("eltern")
+        });
+        let exe = root.join("build/main");
+        assert_eq!(pids_of(&exe).len(), 2);
+        key(&mut a, KeyCode::F(2), M::CONTROL);
+        wait_for(&mut a, 10, "end", |a| !a.debug_active());
+        let end = Instant::now() + Duration::from_secs(5);
+        while !pids_of(&exe).is_empty() {
+            if Instant::now() >= end {
+                for p in pids_of(&exe) {
+                    let _ = std::process::Command::new("kill").args(["-9", &p]).status();
+                }
+                panic!("a forked child runs on after the session");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn quitting_during_a_session_ends_forked_children_too() {
+        if myde::debug::gdb_check().is_err() {
+            return;
+        }
+        let root = tmp("dbgforkquit", "[build]\ncflags = [\"-Wall\"]\n");
+        fs::write(root.join("compile_flags.txt"), "-Wall\n").unwrap();
+        let prog = "#include <stdio.h>\n#include <unistd.h>\nint main(void) {\n    volatile unsigned long i = 0;\n    \
+                    if (fork() == 0) { printf(\"kind\\n\"); fflush(stdout); for (;;) i++; }\n    \
+                    printf(\"eltern\\n\");\n    fflush(stdout);\n    for (;;) i++;\n}\n";
+        let mut a = app(&root, &root.join("main.c"), prog);
+        key(&mut a, KeyCode::F(9), M::SHIFT);
+        wait_for(&mut a, 60, "start", |a| {
+            let t = a.debug.console.text();
+            t.contains("kind") && t.contains("eltern")
+        });
+        let exe = root.join("build/main");
+        drop(a);
+        let end = Instant::now() + Duration::from_secs(5);
+        while !pids_of(&exe).is_empty() {
+            if Instant::now() >= end {
+                for p in pids_of(&exe) {
+                    let _ = std::process::Command::new("kill").args(["-9", &p]).status();
+                }
+                panic!("a forked child runs on after myDE");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
 }
