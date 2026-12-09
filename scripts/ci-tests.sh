@@ -15,6 +15,13 @@ args=(${MYDE_CARGO_ARGS:-})
 slow=every_action_undoes_exactly_on_edge_case_documents
 
 case "${1:-}" in
+    editing-a | editing-b | rest | docs)
+        # LSP tests start target/debug/examples/fake_lsp; only a plain `cargo test` builds it,
+        # not one with chosen targets.
+        cargo build "${args[@]}" --workspace --examples
+        ;;
+esac
+case "${1:-}" in
     editing-a)
         cargo test "${args[@]}" -p myde --test qa_editing -- --exact "$slow"
         ;;
