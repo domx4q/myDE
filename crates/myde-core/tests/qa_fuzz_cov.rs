@@ -305,9 +305,9 @@ fn blame_dates_at_the_ends_of_time() {
     assert_eq!(git::date(0, 0), "1970-01-01");
 }
 
+/// The property tests cover the languages built in: only C for `-p myde-core` alone, every one
+/// with `--all-features` or in the workspace (myde switches them on).
 #[test]
-fn every_language_is_tested() {
-    // The lexer tests above only cover the languages built in; alltag builds all of them.
-    assert!(lang::all().len() >= 2);
+fn c_is_always_built() {
     assert!(lang::all().contains(&Lang::C));
 }
