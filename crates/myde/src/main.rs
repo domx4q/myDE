@@ -57,8 +57,10 @@ fn main() -> ExitCode {
         ),
         Some("--help" | "-h") => print!("{HELP}"),
         Some("--list-unbound") => {
-            let user = std::fs::read_to_string(paths::config_dir().join("keymap.xml")).ok();
-            let (km, _) = Keymap::load(user.as_deref());
+            let (km, err) = Keymap::load_file(&paths::config_dir().join("keymap.xml"));
+            if let Some(e) = err {
+                eprintln!("{e}");
+            }
             for id in km.action_ids() {
                 if !km.shortcuts(id).is_empty()
                     && !(IMPLEMENTED.contains(&id.as_str()) && myde::features::built_action(id))

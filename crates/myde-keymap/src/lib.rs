@@ -133,6 +133,16 @@ impl Keymap {
         }
     }
 
+    /// `load` with the user's keymap file at `path`; a missing file means none. A file that
+    /// cannot be read (rights, not UTF-8) is reported like a broken one, not silently skipped.
+    pub fn load_file(path: &std::path::Path) -> (Self, Option<String>) {
+        match std::fs::read_to_string(path) {
+            Ok(s) => Self::load(Some(&s)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Self::builtin(), None),
+            Err(e) => (Self::builtin(), Some(format!("keymap.xml: {e}"))),
+        }
+    }
+
     pub fn lookup(&self, pending: Option<KeyStroke>, ks: KeyStroke) -> Lookup {
         let key = match pending {
             Some(p) => (p, Some(ks)),

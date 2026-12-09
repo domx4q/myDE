@@ -92,3 +92,14 @@ fn a_new_file_needs_no_disk_snapshot() {
     assert!(a.save_doc(0));
     assert_eq!(history_texts(&d, &d.join("neu.c")), vec!["x".to_string()]);
 }
+
+#[test]
+fn an_unreadable_keymap_is_reported() {
+    // Invalid UTF-8 (e.g. an export in a legacy encoding) was ignored silently: the user's keys
+    // were simply missing.
+    let d = tmp("keymap-bad");
+    fs::create_dir_all(d.join("config")).unwrap();
+    fs::write(d.join("config/keymap.xml"), b"<keymap name=\"x\">\xff</keymap>").unwrap();
+    let a = app_in(&d, &[]);
+    assert!(a.status().is_some_and(|s| s.contains("keymap.xml")), "{:?}", a.status());
+}
