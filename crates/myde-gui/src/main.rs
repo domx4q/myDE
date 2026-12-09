@@ -36,6 +36,7 @@ const TICK: Duration = Duration::from_millis(100);
 const HELP: &str = "myde-gui – myDE im eigenen Fenster
 
 Aufruf: myde-gui [DATEI…]
+       myde-gui --version
 Schrift: MYDE_GUI_FONT=/pfad/schrift.ttf, Größe: MYDE_GUI_SIZE=18 (Pixel bei 100 % Skalierung)
 ";
 
@@ -304,9 +305,22 @@ fn main() -> ExitCode {
         print!("{HELP}");
         return ExitCode::SUCCESS;
     }
-    // Like myde: an option is never taken as a file name (`--check` would open a new file).
+    // Options as in myde: answered before font and window, never taken for a file name
+    // (`--check` would open a new file).
+    if matches!(args.first().and_then(|a| a.to_str()), Some("--version" | "-V")) {
+        println!(
+            "myde-gui {}\nCopyright (C) 2026 {}\n\
+             Lizenz: GPL-3.0-or-later – freie Software ohne jede Gewähr (LICENSE, Quellcode beiliegend)",
+            env!("CARGO_PKG_VERSION"),
+            env!("CARGO_PKG_AUTHORS")
+        );
+        return ExitCode::SUCCESS;
+    }
     if let Some(a) = args.iter().find(|a| a.as_encoded_bytes().starts_with(b"--")) {
-        eprint!("Unbekannte Option {} (myde-gui kennt nur Dateien und --help)\n\n{HELP}", a.to_string_lossy());
+        eprint!(
+            "Unbekannte Option {} (myde-gui kennt nur Dateien, --help und --version)\n\n{HELP}",
+            a.to_string_lossy()
+        );
         return ExitCode::FAILURE;
     }
     let Some(font_path) = paint::find_font() else {

@@ -116,38 +116,52 @@ impl App {
         let argv = if dv.doc.lang.id == SHELL { shell_check_argv(&text) } else { self.gcc_check_argv(&path, &dir) };
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            // English like the build: the parser looks for `error:`/`warning:`.
-            let child = Command::new(myde_core::paths::program(&argv[0]))
-                .args(&argv[1..])
-                .current_dir(&dir)
-                .env("LC_MESSAGES", "C")
-                .env_remove("LC_ALL")
-                // Own process group: cc1 and the like die with gcc and release the pipe.
-                .process_group(0)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .stderr(Stdio::piped())
-                .spawn();
-            let Ok(mut child) = child else { return };
-            if let Some(mut stdin) = child.stdin.take() {
-                std::thread::spawn(move || stdin.write_all(text.as_bytes()));
-            }
-            let Some(mut stderr) = child.stderr.take() else { return };
-            let reader = std::thread::spawn(move || {
-                let mut s = String::new();
-                let _ = std::io::Read::read_to_string(&mut stderr, &mut s);
-                s
-            });
-            // `#include "/dev/tty"` and the like must not stop all later checks.
-            crate::clipboard::wait_with_timeout(&mut child, GCC_LIMIT);
-            // SAFETY: plain kill(2) on the group this call created; its leader is reaped already.
-            unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
-            if let Ok(out) = reader.join() {
+            if let Some(out) = check_output(&argv, &dir, text) {
                 let _ = tx.send(out);
             }
         });
         self.syntax_job = Some((path, version, rx));
     }
+}
+
+/// Runs a syntax check with `text` on stdin and returns what it printed: stderr (gcc, `bash -n`)
+/// followed by stdout (shellcheck writes its findings there). None when it cannot start.
+fn check_output(argv: &[String], dir: &std::path::Path, text: String) -> Option<String> {
+    // English like the build: the parser looks for `error:`/`warning:`.
+    let mut child = Command::new(myde_core::paths::program(argv.first()?))
+        .args(&argv[1..])
+        .current_dir(dir)
+        .env("LC_MESSAGES", "C")
+        .env_remove("LC_ALL")
+        // Own process group: cc1 and the like die with gcc and release the pipe.
+        .process_group(0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .ok()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        std::thread::spawn(move || stdin.write_all(text.as_bytes()));
+    }
+    // Both pipes are drained at once: a full one would block the check.
+    let read = |pipe: Option<Box<dyn std::io::Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut s = String::new();
+            if let Some(mut p) = pipe {
+                let _ = p.read_to_string(&mut s);
+            }
+            s
+        })
+    };
+    let stderr = read(child.stderr.take().map(|p| Box::new(p) as _));
+    let stdout = read(child.stdout.take().map(|p| Box::new(p) as _));
+    // `#include "/dev/tty"` and the like must not stop all later checks.
+    crate::clipboard::wait_with_timeout(&mut child, GCC_LIMIT);
+    // SAFETY: plain kill(2) on the group this call created; its leader is reaped already.
+    unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+    let mut out = stderr.join().ok()?;
+    out += &stdout.join().ok()?;
+    Some(out)
 }
 
 const SHELL: &str = "shellscript";
@@ -552,5 +566,21 @@ mod qa_tests {
         assert_eq!(a.docs[1].diags.len(), 2);
         assert!(a.docs[1].diags.iter().all(|g| a.docs[1].doc.rope().char_to_line(g.from) == 1));
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// shellcheck prints its findings on stdout, gcc and `bash -n` on stderr: both must arrive.
+    #[test]
+    fn check_output_collects_stdout_and_stderr() {
+        let dir = std::env::temp_dir();
+        let argv: Vec<String> =
+            ["sh", "-c", "cat >/dev/null; echo '-:1:1: error: aus stdout [SC1]'; echo 'sh: 2: aus stderr' >&2"]
+                .map(String::from)
+                .to_vec();
+        let out = check_output(&argv, &dir, "echo hallo\n".into()).expect("sh starts");
+        assert!(out.contains("aus stdout") && out.contains("aus stderr"), "{out:?}");
+        let g = parse_shell(&out);
+        assert_eq!(g.len(), 2, "{g:?}");
+        assert!(check_output(&["myde-gibt-es-nicht".to_string()], &dir, String::new()).is_none());
+        assert!(check_output(&[], &dir, String::new()).is_none());
     }
 }
