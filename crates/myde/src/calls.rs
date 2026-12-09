@@ -127,15 +127,17 @@ impl App {
         self.expand_call(0);
     }
 
-    /// Asks the server for the children of row `i`.
+    /// Asks the server for the children of row `i`. A row still loading may ask again: its answer
+    /// may be lost with a crashed server, and a second answer finds the row expanded and is dropped.
     fn expand_call(&mut self, i: usize) {
         let Overlay::Pick(PickState { kind: PickKind::Calls(path, tree), .. }) = &mut self.overlay else { return };
-        let Some(n) = tree.nodes.get_mut(i).filter(|n| !n.expanded && !n.repeat && !n.loading) else { return };
-        n.loading = true;
+        let Some(n) = tree.nodes.get_mut(i).filter(|n| !n.expanded && !n.repeat) else { return };
         let method = if tree.incoming { "callHierarchy/incomingCalls" } else { "callHierarchy/outgoingCalls" };
         let pending = Pending::Calls { incoming: tree.incoming, item: n.item.clone(), generation: tree.generation };
         let (path, params) = (path.clone(), json!({"item": n.item}));
-        if self.lsp.request_for(&path, method, params, pending).is_none() {
+        // Loading only once asked: a row marked without a question could never be opened.
+        n.loading = self.lsp.request_for(&path, method, params, pending).is_some();
+        if !n.loading {
             self.set_status("clangd nicht bereit");
         }
     }
