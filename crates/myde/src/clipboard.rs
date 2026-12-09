@@ -182,3 +182,23 @@ mod tests {
         assert_eq!(c.get(), ("foo\n".to_string(), true));
     }
 }
+
+#[cfg(test)]
+mod qa_tests {
+    use super::*;
+
+    /// A clipboard tool that hangs (X server gone, Wayland compositor stuck) is killed after
+    /// the timeout instead of freezing the editor; a quick one reports its result.
+    #[test]
+    fn hanging_clipboard_tools_are_killed_in_time() {
+        let mut hang = Command::new("sleep").arg("30").spawn().unwrap();
+        let t = Instant::now();
+        assert!(!wait_with_timeout(&mut hang, TIMEOUT));
+        assert!(t.elapsed() < TIMEOUT + Duration::from_secs(2), "{:?}", t.elapsed());
+        assert!(hang.try_wait().unwrap().is_some(), "killed and reaped");
+        let mut ok = Command::new("true").spawn().unwrap();
+        assert!(wait_with_timeout(&mut ok, TIMEOUT));
+        let mut fail = Command::new("false").spawn().unwrap();
+        assert!(!wait_with_timeout(&mut fail, TIMEOUT));
+    }
+}
