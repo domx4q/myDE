@@ -91,6 +91,9 @@ pub(crate) fn field(
 pub fn render_find_bar(buf: &mut Buffer, area: Rect, fb: &FindBar, theme: &Theme) -> (u16, u16) {
     let style = dialog(theme);
     buf.set_style(area, style);
+    if area.width == 0 || area.height == 0 {
+        return (area.x, area.y);
+    }
     let flag = |on: bool, label: &str| {
         (
             label.to_string(),
@@ -113,21 +116,40 @@ pub fn render_find_bar(buf: &mut Buffer, area: Rect, fb: &FindBar, theme: &Theme
     let (query_focus, replace_focus) = (fb.focused && !fb.focus_replace, fb.focused && fb.focus_replace);
     let mut cursor =
         (field(buf, (area.x, area.y, fw), " Suchen:   ", fb.query, style, focus(theme, query_focus)), area.y);
-    let mut x = area.right().saturating_sub(rw);
+    // In a bar narrower than the flags they start at its left edge, never left of it.
+    let mut x = area.right().saturating_sub(rw).max(area.x);
     for (t, s) in &right {
         buf.set_stringn(x, area.y, t, area.right().saturating_sub(x) as usize, *s);
-        x += t.chars().count() as u16;
+        x = x.saturating_add(t.chars().count() as u16);
     }
     if let (Some(r), true) = (fb.replace, area.height > 1) {
-        let rx = field(buf, (area.x, area.y + 1, fw), " Ersetzen: ", r, style, focus(theme, replace_focus));
+        let label = " Ersetzen: ";
         let help = " Alt+P ersetzen · Alt+A alle ";
-        let hx = area.right().saturating_sub(help.chars().count() as u16);
-        buf.set_stringn(hx, area.y + 1, help, area.right().saturating_sub(hx) as usize, style.fg(theme.gutter_fg));
+        // The help stands right of the field, not over it (the cursor at the end of a long
+        // replacement would hide under it); without room for a usable field it is left out.
+        let beside = area.width.saturating_sub(help.chars().count() as u16 + 1);
+        let help_shown = beside >= label.chars().count() as u16 + 10;
+        let rw = if help_shown { fw.min(beside) } else { fw };
+        let rx = field(buf, (area.x, area.y + 1, rw), label, r, style, focus(theme, replace_focus));
+        if help_shown {
+            let hx = area.right() - help.chars().count() as u16;
+            buf.set_stringn(hx, area.y + 1, help, area.right().saturating_sub(hx) as usize, style.fg(theme.gutter_fg));
+        }
         if fb.focus_replace {
             cursor = (rx, area.y + 1);
         }
     }
     cursor
+}
+
+/// A count as cells, `u16::MAX` at most (a huge line or list must not overflow).
+pub(crate) fn cells(n: usize) -> u16 {
+    u16::try_from(n).unwrap_or(u16::MAX)
+}
+
+/// `percent` of `n` cells (in u32: a huge window must not overflow).
+pub(crate) fn share(n: u16, percent: u32) -> u16 {
+    (u32::from(n) * percent / 100) as u16
 }
 
 pub fn centered(area: Rect, w: u16, h: u16) -> Rect {
@@ -219,8 +241,8 @@ pub fn render_form_info(
             wrapped.push(part.iter().collect());
         }
     }
-    let extra = if wrapped.is_empty() { 0 } else { wrapped.len() as u16 + 1 };
-    let h = rows.len().max(1) as u16 + 3 + extra;
+    let extra = if wrapped.is_empty() { 0 } else { cells(wrapped.len()).saturating_add(1) };
+    let h = cells(rows.len().max(1)).saturating_add(3).saturating_add(extra);
     let inner = draw_box(buf, centered(area, 72, h), title, theme);
     if inner.height == 0 || inner.width == 0 {
         return None;
@@ -242,7 +264,7 @@ pub fn render_form_info(
     }
     let hy = inner.y + inner.height - 1;
     if !wrapped.is_empty() {
-        let first = inner.y + rows.len().max(1) as u16 + 1;
+        let first = inner.y.saturating_add(cells(rows.len().max(1))).saturating_add(1);
         for (i, l) in wrapped.iter().enumerate() {
             let y = first + i as u16;
             if y >= hy {
@@ -257,8 +279,9 @@ pub fn render_form_info(
 
 pub fn render_message(buf: &mut Buffer, area: Rect, title: &str, text: &str, theme: &Theme) {
     let lines: Vec<&str> = text.lines().collect();
-    let w = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0).max(title.chars().count() + 4) as u16 + 4;
-    let inner = draw_box(buf, centered(area, w, lines.len() as u16 + 2), title, theme);
+    let w = cells(lines.iter().map(|l| l.chars().count()).max().unwrap_or(0).max(title.chars().count() + 4))
+        .saturating_add(4);
+    let inner = draw_box(buf, centered(area, w, cells(lines.len()).saturating_add(2)), title, theme);
     for (i, l) in lines.iter().enumerate().take(inner.height as usize) {
         buf.set_stringn(inner.x + 1, inner.y + i as u16, l, inner.width.saturating_sub(1) as usize, dialog(theme));
     }
@@ -273,7 +296,7 @@ pub struct ListDialog<'a> {
 }
 
 pub fn render_list_dialog(buf: &mut Buffer, area: Rect, d: &ListDialog, theme: &Theme) {
-    let r = centered(area, area.width * 9 / 10, area.height * 8 / 10);
+    let r = centered(area, share(area.width, 90), share(area.height, 80));
     let inner = draw_box(buf, r, d.title, theme);
     if inner.height < 2 || inner.width < 10 {
         return;

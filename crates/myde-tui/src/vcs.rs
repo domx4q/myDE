@@ -1,7 +1,7 @@
 //! Git dialogs (Spec 11.5): commit with file list and diff preview, diff in full screen.
 
 use crate::field::TextField;
-use crate::overlays::{centered, dialog, draw_box, draw_diff, field, first_change, focus};
+use crate::overlays::{centered, dialog, draw_box, draw_diff, field, first_change, focus, share};
 use crate::shapes::{self, Shape};
 use crate::theme::Theme;
 use myde_core::diff::{DiffLine, Tag};
@@ -32,7 +32,7 @@ pub const COMMIT_HELP: &str =
 
 /// Draws the commit dialog; returns the cursor position in the message field.
 pub fn render_commit(buf: &mut Buffer, area: Rect, v: &CommitView, theme: &Theme) -> (u16, u16) {
-    let r = centered(area, area.width * 9 / 10, area.height * 85 / 100);
+    let r = centered(area, share(area.width, 90), share(area.height, 85));
     let inner = draw_box(buf, r, v.title, theme);
     if inner.height < 4 || inner.width < 20 {
         return (inner.x, inner.y);

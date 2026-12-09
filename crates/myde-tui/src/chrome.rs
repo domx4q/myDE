@@ -24,6 +24,9 @@ pub fn render_tabs(
 ) -> Vec<(u16, u16, usize)> {
     let base = Style::default().bg(theme.tab_bg).fg(theme.tab_fg);
     buf.set_style(area, base);
+    if area.height == 0 {
+        return Vec::new();
+    }
     let label = |t: &TabInfo| format!(" {}{} ", if t.dirty { "*" } else { "" }, t.title);
     // Widths in cells: a CJK char takes two.
     let cells = |s: &str| unicode_width::UnicodeWidthStr::width(s);
