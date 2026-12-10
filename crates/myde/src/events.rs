@@ -6,14 +6,14 @@ use crate::goto::GotoTab;
 use crate::overlay::Overlay;
 use myde_core::text::{last_line, line_start, word_at};
 use myde_core::textsel::TextSel;
-use myde_core::{Selection, Selections, edit};
+use myde_core::{Rope, Selection, Selections, edit};
 use myde_keymap::Lookup;
 use myde_tui::input;
 use ratatui::crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers, ModifierKeyCode, MouseButton, MouseEvent,
     MouseEventKind,
 };
-use ratatui::layout::Position;
+use ratatui::layout::{Position, Rect};
 use std::time::{Duration, Instant};
 
 const DOUBLE_SHIFT: Duration = Duration::from_millis(300);
@@ -45,6 +45,19 @@ fn with_caps_lock(mut k: KeyEvent) -> KeyEvent {
         }
     }
     k
+}
+
+/// The line at `pos` with its line break.
+fn line_at(rope: &Rope, pos: usize) -> (usize, usize) {
+    let l = rope.char_to_line(pos);
+    let end = if l < last_line(rope) { line_start(rope, l + 1) } else { rope.len_chars() };
+    (line_start(rope, l), end)
+}
+
+/// The list entry drawn at `x`, `y`; `rows` is the area of the rows and the first one's index.
+fn row_at(rows: Option<(Rect, usize)>, x: u16, y: u16) -> Option<usize> {
+    let (area, first) = rows?;
+    area.contains(Position::new(x, y)).then(|| first + (y - area.y) as usize)
 }
 
 impl App {
@@ -93,13 +106,10 @@ impl App {
                 Overlay::Find(_) => self.paste_into_find(&text),
                 #[cfg(feature = "find-in-path")]
                 Overlay::FindPath(_) => self.paste_into_find_path(&text),
-                #[cfg(feature = "git")]
-                Overlay::Commit(_) => self.commit_paste(&text),
-                Overlay::FileOp(ref mut st) => {
-                    st.field.paste(&text);
+                // Other dialogs ignore pasted text so it never lands in a hidden buffer.
+                _ => {
+                    self.paste_into_dialog(&text);
                 }
-                // Modal dialogs ignore pasted text so it never lands in a hidden buffer.
-                _ => {}
             },
             Event::FocusLost => {
                 self.save_all();
@@ -199,6 +209,15 @@ impl App {
     }
 
     fn overlay_key(&mut self, k: &KeyEvent) -> bool {
+        // Find bar and Find in Path paste themselves.
+        if !matches!(self.overlay, Overlay::None | Overlay::Find(_))
+            && self.key_actions(k).iter().any(|id| id == "$Paste" || id == "EditorPasteSimple")
+        {
+            let (text, _) = self.clipboard.get();
+            if self.paste_into_dialog(&text) {
+                return true;
+            }
+        }
         match self.overlay {
             Overlay::None => false,
             // The find bar is no dialog: a focused tool window keeps the keys while it is open.
@@ -389,6 +408,16 @@ impl App {
     }
 
     fn handle_mouse(&mut self, m: MouseEvent) {
+        // The completion popup lies over the text: a click takes the entry instead of moving the caret.
+        if let (MouseEventKind::Down(MouseButton::Left), Some(i)) =
+            (m.kind, row_at(self.layout.lookup_rows, m.column, m.row))
+        {
+            if let Some(c) = self.completion.as_mut().filter(|c| i < c.shown.len()) {
+                c.selected = i;
+                self.accept_completion(false);
+                return;
+            }
+        }
         if matches!(m.kind, MouseEventKind::Down(_)) {
             // A click moves the caret without an action: popups and template fields would refer to the old place.
             self.completion = None;
@@ -442,6 +471,17 @@ impl App {
             if let (MouseEventKind::Down(MouseButton::Left), Some((rows, first))) = (m.kind, self.layout.goto_rows) {
                 if rows.contains(Position::new(m.column, m.row)) {
                     self.goto_click(first + (m.row - rows.y) as usize);
+                }
+            }
+            return;
+        }
+        if matches!(self.overlay, Overlay::Pick(_)) {
+            if let (MouseEventKind::Down(MouseButton::Left), Some(i)) = (m.kind, row_at(self.layout.pick_rows, x, y)) {
+                if let Overlay::Pick(p) = &mut self.overlay {
+                    if i < p.rows.len() {
+                        p.selected = i;
+                        self.overlay_key(&KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+                    }
                 }
             }
             return;
@@ -561,14 +601,15 @@ impl App {
                             Selections::single(Selection::new(a, b))
                         }
                         3 => {
-                            let l = rope.char_to_line(pos);
-                            let end = if l < last_line(rope) { line_start(rope, l + 1) } else { rope.len_chars() };
-                            Selections::single(Selection::new(line_start(rope, l), end))
+                            let (a, b) = line_at(rope, pos);
+                            Selections::single(Selection::new(a, b))
                         }
                         _ => Selections::caret(pos),
                     }
                 };
                 self.mouse.drag_anchor = (!m.modifiers.contains(KeyModifiers::ALT)).then(|| new.primary().anchor);
+                self.mouse.drag_unit =
+                    (clicks > 1 && m.modifiers.is_empty()).then(|| (new.primary().from(), new.primary().to()));
                 dv.doc.set_sels(new);
                 dv.expand_stack.clear();
             }
@@ -584,7 +625,15 @@ impl App {
                 let cx = x.saturating_sub(text_x) as usize;
                 let cy = y.min(ed.bottom().saturating_sub(1)).max(ed.y).saturating_sub(ed.y) as usize;
                 let pos = dv.view.pos_at(dv.doc.rope(), cx, cy, tab);
-                dv.doc.set_sels(Selections::single(Selection::new(anchor, pos)));
+                let sel = match self.mouse.drag_unit {
+                    Some((from, to)) => {
+                        let rope = dv.doc.rope();
+                        let (a, b) = if self.mouse.clicks == 2 { word_at(rope, pos) } else { line_at(rope, pos) };
+                        if pos < from { Selection::new(to, a.min(from)) } else { Selection::new(from, b.max(to)) }
+                    }
+                    None => Selection::new(anchor, pos),
+                };
+                dv.doc.set_sels(Selections::single(sel));
                 dv.view.follow = true;
             }
             _ => {}
@@ -606,6 +655,9 @@ impl App {
             Overlay::Pick(p) => Some((p.selected, p.rows.len())),
             Overlay::Recovery(r) => Some((r.selected, r.items.len())),
             Overlay::History(h) => Some((h.selected, h.entries.len())),
+            Overlay::Settings(st) if st.editing.is_none() => Some((st.selected, st.rows())),
+            #[cfg(feature = "git")]
+            Overlay::Commit(c) => Some((c.selected, c.files.len())),
             #[cfg(feature = "find-in-path")]
             Overlay::FindPath(st) => Some((st.selected, st.hits.len())),
             _ => None,

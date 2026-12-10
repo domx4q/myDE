@@ -268,6 +268,61 @@ impl App {
         }
     }
 
+    /// Inserts (the first line of) `text` into the text field of the open dialog; false without one.
+    pub(crate) fn paste_into_dialog(&mut self, text: &str) -> bool {
+        // An empty clipboard must not delete the field's selection.
+        if text.is_empty() {
+            return false;
+        }
+        match &mut self.overlay {
+            Overlay::Goto(st) => {
+                if st.field.paste(text) {
+                    st.refilter();
+                }
+            }
+            Overlay::Settings(st) => match &mut st.editing {
+                Some((_, f)) => {
+                    f.paste(text);
+                }
+                None => {
+                    if st.filter.paste(text) {
+                        st.selected = 0;
+                    }
+                }
+            },
+            Overlay::GotoLine(f) => {
+                f.paste(text);
+            }
+            Overlay::FileOp(st) => {
+                st.field.paste(text);
+            }
+            #[cfg(feature = "debugger")]
+            Overlay::Evaluate(f) => {
+                f.paste(text);
+            }
+            #[cfg(feature = "git")]
+            Overlay::Commit(c) => {
+                c.message.paste(text);
+            }
+            #[cfg(feature = "run")]
+            Overlay::RunConfig(f) => {
+                f.fields[f.selected].paste(text);
+            }
+            #[cfg(feature = "lsp")]
+            Overlay::Rename(st) => {
+                st.field.paste(text);
+            }
+            #[cfg(feature = "lsp")]
+            Overlay::Signature(st) => {
+                if let Some(r) = st.rows.get_mut(st.selected) {
+                    r.field.paste(text);
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
     pub fn open_goto_line(&mut self) {
         if !self.docs.is_empty() {
             self.overlay = Overlay::GotoLine(TextField::default());

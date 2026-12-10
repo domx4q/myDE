@@ -194,7 +194,9 @@ fn every_widget_survives_every_area_and_stays_inside() {
                 let sel = TextSel { anchor: (0, 2), head: (3, usize::MAX) };
                 popups::render_doc(b, a, s, &lines, 1, Some(&sel), &t);
             });
-            check(&format!("pick {tag}"), screen, area, |b, a| popups::render_pick(b, a, s, &lines, 2, s, &t));
+            check(&format!("pick {tag}"), screen, area, |b, a| {
+                popups::render_pick(b, a, s, &lines, 2, s, &t);
+            });
             check(&format!("problems {tag}"), screen, area, |b, a| {
                 let rows = [ProblemRow { severity: 1, line: 3, col: 4, message: s }];
                 toolwin::render_problems(b, a, s, &rows, 0, true, &t);

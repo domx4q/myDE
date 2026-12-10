@@ -168,6 +168,8 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
   Ausgabe und Exit-Code – zum Abgeben, oder damit jemand sieht, woher eine Warnung kommt.
 - Terminal (`Alt+F12`): mit der Maus ziehen, Doppelklick (Wort) oder Dreifachklick (Zeile) markiert;
   `Ctrl+Shift+C` (ohne kitty `Alt+Shift+C`) kopiert die Markierung, ohne Markierung das ganze Terminal.
+- Maus in Listen (Completion, Menüs, Suchen-Popup): ein Klick wählt den Eintrag. Im Editor markiert
+  Doppelklick und Ziehen ganze Wörter, Dreifachklick und Ziehen ganze Zeilen.
 - Nur einen Teil kopieren (Doku `Ctrl+Q`, Fehlerbeschreibung `Ctrl+F1`, Run-Fenster): mit der Maus ziehen,
   Doppelklick markiert ein Wort, Dreifachklick die Zeile; `Ctrl+A` markiert alles. Mit der Tastatur:
   im Doku-Fenster `Shift+Pfeile`/`Shift+Pos1/Ende`, im Run-Fenster `Shift+↑/↓` (ganze Zeilen ab dem

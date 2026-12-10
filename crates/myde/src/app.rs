@@ -34,6 +34,9 @@ pub(crate) struct Layout {
     pub tab_hits: Vec<(u16, u16, usize)>,
     /// Hit rows of the search popup and the index shown in its first row.
     pub goto_rows: Option<(Rect, usize)>,
+    /// The same for a choice list and for the completion popup.
+    pub pick_rows: Option<(Rect, usize)>,
+    pub lookup_rows: Option<(Rect, usize)>,
     /// Hit rows of Find in Path and the index shown in its first row.
     pub find_rows: Option<(Rect, usize)>,
     /// Text area of the documentation popup (Ctrl+Q, Ctrl+F1); row 0 shows its `scroll` line.
@@ -69,6 +72,8 @@ pub(crate) struct Mouse {
     pub last_click: Option<(Instant, u16, u16)>,
     pub clicks: u8,
     pub drag_anchor: Option<usize>,
+    /// The word or line of a double or triple click: dragging on adds whole ones.
+    pub drag_unit: Option<(usize, usize)>,
     /// A press in the doc popup marks text while it is dragged.
     pub doc_drag: bool,
     /// The notes panel's border is being dragged (Spec 7.7).

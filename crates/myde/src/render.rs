@@ -135,6 +135,8 @@ impl App {
         self.update_find_preview();
         let mut cursor = None;
         let mut goto_rows = None;
+        let mut pick_rows = None;
+        let mut lookup_rows = None;
         let mut doc_text = None;
         #[cfg_attr(not(feature = "find-in-path"), allow(unused_mut))]
         let mut find_rows = None;
@@ -381,7 +383,7 @@ impl App {
                     .map(|&i| &c.items[i])
                     .map(|it| LookupRow { kind: kind_char(it.kind), label: &it.label, detail: &it.detail })
                     .collect();
-                popups::render_lookup(buf, body, pos, &rows, c.selected, &self.theme);
+                lookup_rows = popups::render_lookup(buf, body, pos, &rows, c.selected, &self.theme);
             }
             if let (Some(s), Some(pos)) = (&self.signature, cursor) {
                 if let Some(sig) = &s.sig {
@@ -671,7 +673,7 @@ impl App {
                             " ↑↓ · → auf · ← zu · Enter springen · Ctrl+Alt+H Richtung · Esc"
                         }
                     };
-                    popups::render_pick(buf, area, &p.title, &p.rows, p.selected, help, &self.theme);
+                    pick_rows = popups::render_pick(buf, area, &p.title, &p.rows, p.selected, help, &self.theme);
                     cursor = None;
                 }
                 #[cfg(feature = "lsp")]
@@ -887,6 +889,8 @@ impl App {
             }
         }
         self.layout.goto_rows = goto_rows;
+        self.layout.pick_rows = pick_rows;
+        self.layout.lookup_rows = lookup_rows;
         self.layout.doc_text = doc_text;
         self.layout.find_rows = find_rows;
         #[cfg(feature = "find-in-path")]

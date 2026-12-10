@@ -482,8 +482,9 @@ mod tests {
             myde_tui::popups::LookupRow { kind: 'f', label: "printf", detail: "int" },
             myde_tui::popups::LookupRow { kind: 'v', label: "x", detail: "int" },
         ];
-        let (buf, w, shapes) =
-            picture(&mut p, 40, 10, |b, a| myde_tui::popups::render_lookup(b, a, (5, 2), &rows, 1, &theme));
+        let (buf, w, shapes) = picture(&mut p, 40, 10, |b, a| {
+            myde_tui::popups::render_lookup(b, a, (5, 2), &rows, 1, &theme);
+        });
         let Some(Shape::Pick { area, base, fill }) = shapes.iter().find(|s| matches!(s, Shape::Pick { .. })).cloned()
         else {
             panic!("{shapes:?}")
