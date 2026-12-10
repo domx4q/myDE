@@ -135,6 +135,8 @@ impl App {
         self.update_find_preview();
         let mut cursor = None;
         let mut goto_rows = None;
+        let mut pick_rows = None;
+        let mut lookup_rows = None;
         let mut doc_text = None;
         #[cfg_attr(not(feature = "find-in-path"), allow(unused_mut))]
         let mut find_rows = None;
@@ -263,7 +265,10 @@ impl App {
                             buf,
                             b,
                             "myDE",
-                            "Keine Datei geöffnet.\n\nStart: myde <datei.c>\nBeenden: Ctrl+F4 oder Ctrl+Shift+Q",
+                            &format!(
+                                "Keine Datei geöffnet.\n\nStart: myde <datei.c>\nBeenden: Ctrl+F4 oder {}",
+                                self.key_hint("Exit", "Ctrl+Shift+Q")
+                            ),
                             &self.theme,
                         );
                     }
@@ -381,7 +386,7 @@ impl App {
                     .map(|&i| &c.items[i])
                     .map(|it| LookupRow { kind: kind_char(it.kind), label: &it.label, detail: &it.detail })
                     .collect();
-                popups::render_lookup(buf, body, pos, &rows, c.selected, &self.theme);
+                lookup_rows = popups::render_lookup(buf, body, pos, &rows, c.selected, &self.theme);
             }
             if let (Some(s), Some(pos)) = (&self.signature, cursor) {
                 if let Some(sig) = &s.sig {
@@ -440,13 +445,14 @@ impl App {
             }
             #[cfg(feature = "terminal")]
             if self.term.open && panel_h > 0 && self.problems.is_none() {
+                let copy = self.console_copy_key();
                 if let Some(c) = &mut self.term.console {
                     c.resize(panel_h - 1, panel.width);
                     let top = c.top_row();
                     let at = myde_tui::console::render_console(
                         buf,
                         panel,
-                        " Terminal   (Alt+F12 verstecken · Ctrl+Shift+C kopiert · Esc geht an die Shell)",
+                        &format!(" Terminal   (Alt+F12 verstecken · {copy} kopiert · Esc geht an die Shell)"),
                         c.screen(),
                         &[],
                         self.term.sel.as_ref().map(|s| (s, top)),
@@ -487,7 +493,7 @@ impl App {
                 (Some((m, e)), _, _) => (Some(m.as_str()), *e),
                 (None, Some((m, e)), _) => (Some(m.as_str()), *e),
                 (None, None, _) if hint.is_some() => (hint, false),
-                (None, None, Some(h)) => (Some(h.as_str()), false),
+                (None, None, Some(h)) if !self.hint_read => (Some(h.as_str()), false),
                 _ => (None, false),
             };
             let lsp_label = self.active_doc().and_then(|d| self.lsp.label_for(d));
@@ -511,7 +517,10 @@ impl App {
                 mode: vim_mode.as_deref(),
                 clock: clock.as_ref().map(|(t, w)| (t.as_str(), *w)),
             };
-            chrome::render_status(buf, status, &info, &self.theme);
+            let free = chrome::render_status(buf, status, &info, &self.theme);
+            if let (None, Some(h)) = (message, &self.hint) {
+                chrome::render_hint(buf, free, h);
+            }
             if let Some((line, at)) = self.vim_cmdline() {
                 if status.width > 2 {
                     // Vim command line over the status bar; a long line shows its end. Cells, not
@@ -671,7 +680,7 @@ impl App {
                             " ↑↓ · → auf · ← zu · Enter springen · Ctrl+Alt+H Richtung · Esc"
                         }
                     };
-                    popups::render_pick(buf, area, &p.title, &p.rows, p.selected, help, &self.theme);
+                    pick_rows = popups::render_pick(buf, area, &p.title, &p.rows, p.selected, help, &self.theme);
                     cursor = None;
                 }
                 #[cfg(feature = "lsp")]
@@ -747,7 +756,7 @@ impl App {
                         .iter()
                         .map(|&i| (st.items[i].kind, st.items[i].name.as_str(), st.items[i].detail.as_str()))
                         .collect();
-                    let footer = st.footer();
+                    let footer = st.footer(&self.key_hint("RecentLocations", "Ctrl+Shift+E"));
                     let preview = match st.current().map(|it| &it.target) {
                         Some(crate::goto::Target::Place(p, line, _))
                             if matches!(st.tab, GotoTab::Locations | GotoTab::Changes) =>
@@ -887,6 +896,8 @@ impl App {
             }
         }
         self.layout.goto_rows = goto_rows;
+        self.layout.pick_rows = pick_rows;
+        self.layout.lookup_rows = lookup_rows;
         self.layout.doc_text = doc_text;
         self.layout.find_rows = find_rows;
         #[cfg(feature = "find-in-path")]

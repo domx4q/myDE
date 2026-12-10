@@ -34,6 +34,9 @@ pub(crate) struct Layout {
     pub tab_hits: Vec<(u16, u16, usize)>,
     /// Hit rows of the search popup and the index shown in its first row.
     pub goto_rows: Option<(Rect, usize)>,
+    /// The same for a choice list and for the completion popup.
+    pub pick_rows: Option<(Rect, usize)>,
+    pub lookup_rows: Option<(Rect, usize)>,
     /// Hit rows of Find in Path and the index shown in its first row.
     pub find_rows: Option<(Rect, usize)>,
     /// Text area of the documentation popup (Ctrl+Q, Ctrl+F1); row 0 shows its `scroll` line.
@@ -69,6 +72,8 @@ pub(crate) struct Mouse {
     pub last_click: Option<(Instant, u16, u16)>,
     pub clicks: u8,
     pub drag_anchor: Option<usize>,
+    /// The word or line of a double or triple click: dragging on adds whole ones.
+    pub drag_unit: Option<(usize, usize)>,
     /// A press in the doc popup marks text while it is dragged.
     pub doc_drag: bool,
     /// The notes panel's border is being dragged (Spec 7.7).
@@ -98,6 +103,8 @@ pub struct App {
     pub last_query: Query,
     pub last_path_query: Query,
     pub hint: Option<String>,
+    /// A key was pressed since the start: the hint only fills free room.
+    pub(crate) hint_read: bool,
     /// The terminal has no kitty keyboard protocol: fallback keys are bound (Spec 7.11).
     pub legacy_keys: bool,
     pub crash_log: PathBuf,
@@ -275,6 +282,7 @@ impl App {
             last_query: Query::default(),
             last_path_query: Query::default(),
             hint: None,
+            hint_read: false,
             legacy_keys: false,
             crash_log: opts.state_dir.join("crash.log"),
             mru: Vec::new(),
@@ -932,11 +940,14 @@ impl App {
         self.quit_armed = true;
         let unprotected: Vec<String> =
             self.docs.iter().filter(|d| d.doc.is_dirty() && d.journal.is_none()).map(DocView::title).collect();
+        let quit = self.key_hint("Exit", "Ctrl+Shift+Q");
         let text = if unprotected.is_empty() {
-            "Nicht alle Dateien konnten gespeichert werden.\nDie Änderungen bleiben im Journal und werden beim\nnächsten Start zur Wiederherstellung angeboten.\n\nErneut Ctrl+Shift+Q: trotzdem beenden · Esc: zurück".to_string()
+            format!(
+                "Nicht alle Dateien konnten gespeichert werden.\nDie Änderungen bleiben im Journal und werden beim\nnächsten Start zur Wiederherstellung angeboten.\n\nErneut {quit}: trotzdem beenden · Esc: zurück"
+            )
         } else {
             format!(
-                "ACHTUNG: Änderungen an {} sind NUR im Speicher\n(Speichern und Journal sind fehlgeschlagen, z. B. Platte voll).\nBitte nicht beenden: Ursache beheben und erneut speichern.\n\nErneut Ctrl+Shift+Q: trotzdem beenden (Änderungen gehen verloren) · Esc: zurück",
+                "ACHTUNG: Änderungen an {} sind NUR im Speicher\n(Speichern und Journal sind fehlgeschlagen, z. B. Platte voll).\nBitte nicht beenden: Ursache beheben und erneut speichern.\n\nErneut {quit}: trotzdem beenden (Änderungen gehen verloren) · Esc: zurück",
                 unprotected.join(", ")
             )
         };

@@ -226,7 +226,7 @@ Fehlerhafter Code darf nie zum Absturz führen; im Zweifel fehlt ein Symbol.
 
 ### 7.2 M3b – Projektbaum, Dateioperationen, Find/Replace in Path (Ergänzung 2026-10-14)
 
-**Mausrad (überall gleich).** Ist ein Popup offen (Search Everywhere/Goto/Recent/Struktur, Usages, `Alt+Enter`, Completion, Recovery, History, Find/Replace in Path), bekommt es das Rad, egal wo die Maus steht: eine Raststufe = `↑`/`↓`, am Listenende bleibt die Auswahl stehen. Quick-Doc (`Ctrl+Q`) blättert 3 Zeilen je Stufe. Ohne Popup wirkt das Rad im Bereich unter der Maus: Projektbaum und Problems bewegen die Auswahl wie `↑`/`↓`, der Editor scrollt wie bisher.
+**Mausrad (überall gleich).** Ist ein Popup offen (Search Everywhere/Goto/Recent/Struktur, Usages, `Alt+Enter`, Completion, Recovery, History, Find/Replace in Path, Einstellungen, Commit), bekommt es das Rad, egal wo die Maus steht: eine Raststufe = `↑`/`↓`, am Listenende bleibt die Auswahl stehen. Quick-Doc (`Ctrl+Q`) blättert 3 Zeilen je Stufe. Ohne Popup wirkt das Rad im Bereich unter der Maus: Projektbaum und Problems bewegen die Auswahl wie `↑`/`↓`, der Editor scrollt wie bisher.
 
 **Auswahl als Suchtext.** `Ctrl+F`, `Ctrl+R`, `Ctrl+Shift+F` und `Ctrl+Shift+R` übernehmen eine einzeilige Auswahl im Editor als Suchtext. Der übernommene Text ist im Feld markiert, Tippen ersetzt ihn. Ohne Auswahl (oder bei mehrzeiliger) startet das Feld mit der letzten Suche, ebenfalls markiert.
 

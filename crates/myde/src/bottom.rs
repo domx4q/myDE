@@ -62,6 +62,8 @@ impl App {
             self.tree.focused = false;
             self.notes.focused = false;
             self.debug.focused = true;
+            #[cfg(feature = "debugger")]
+            self.debug_click(x, y);
             return;
         }
         #[cfg(feature = "run")]

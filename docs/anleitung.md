@@ -65,6 +65,8 @@ Sind clangd oder clang-format nur mit Versionsnummer installiert (`clangd-19`,
 
 Einstellungen liegen in `config/` neben dem Programm (`config.toml`, `keymap.xml` im JetBrains-Format,
 `templates.toml` für eigene Live Templates). Fehlt der Ordner, liest myDE `~/.config/myde`.
+`keymap.xml` ergänzt JetBrains' Standard-Keymap. Baut sie auf einer anderen auf (`parent="Eclipse"`, Emacs …),
+gelten nur die Tasten, die in der Datei selbst stehen; myDE meldet das beim Start, ebenso unbekannte Tasten.
 Sicherungen (Absturz-Journal, Local History, Papierkorb) liegen in `~/.local/state/myde`;
 ist der Ordner nicht beschreibbar, in `state/` neben dem Programm.
 Dateien in UTF-8 oder Latin-1 (ISO-8859-1, z. B. alte Windows-Dateien mit Umlauten) bleiben beim
@@ -96,10 +98,14 @@ und einzelne Shift-Tasten gar nicht. myDE merkt das beim Start und nimmt dann zu
 | Alt+Shift+E | Ctrl+Shift+E | Zuletzt besuchte Orte |
 | Alt+Shift+P | Ctrl+Shift+P | Typ anzeigen |
 
-`Ctrl+/` (Kommentar) und Backspace gehen auch dort. Einfügen im Terminal/Run-Fenster: `Shift+Einfg`.
+`Ctrl+/` (Kommentar) und Backspace gehen auch dort; auf deutscher Tastatur `Ctrl+7` (`Ctrl+#` tippt dort nur `#`).
+urxvt fängt `Ctrl+Shift` für eine eigene Zeicheneingabe ab: `URxvt.iso14755: false` in `~/.Xresources`.
+Einfügen im Terminal/Run-Fenster: `Shift+Einfg`.
 Vorsicht: `Ctrl+Shift+Z` kommt dort als `Ctrl+Z` an (Rückgängig) – für Redo `Alt+Shift+Z`.
 In xterm muss Alt ein Esc senden (`xterm -xrm 'XTerm*metaSendsEscape: true'`); in tmux `set -g escape-time 10`,
 sonst wird Esc + Großbuchstabe zu Alt+Shift. `Ctrl+Backspace` löscht dort nur ein Zeichen.
+xterm, urxvt und GNU screen kennen keine farbige Unterstreichung: Fehlerstellen sind dort selbst rot (Warnungen gelb).
+Für bessere Farben in screen vorher `export TERM=xterm-256color` setzen.
 Ohne Ersatz bleiben u. a. `Shift+Enter`, `Ctrl+Enter`, `Ctrl+Tab`, `Shift+Esc`, `Ctrl+Shift+J`,
 `Ctrl+Shift+Space`, `Ctrl+Shift+Enter`, `Ctrl+Shift+Backspace`, `Ctrl+0…9`, `Ctrl+Shift+0…9`,
 `Ctrl+Alt+Shift+T` (kommt als `Ctrl+Alt+T`: Umgeben mit), `Ctrl+Alt+M` (kommt als `Alt+Enter`), `Ctrl+Alt+H` (in manchen Terminals als `Alt+Backspace`) und die
@@ -168,6 +174,8 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
   Fensterrand umgebrochene Zeilen kommen ungeteilt in die Zwischenablage.
 - Terminal (`Alt+F12`): mit der Maus ziehen, Doppelklick (Wort) oder Dreifachklick (Zeile) markiert;
   `Ctrl+Shift+C` (ohne kitty `Alt+Shift+C`) kopiert die Markierung, ohne Markierung das ganze Terminal.
+- Maus in Listen (Completion, Menüs, Suchen-Popup): ein Klick wählt den Eintrag. Im Editor markiert
+  Doppelklick und Ziehen ganze Wörter, Dreifachklick und Ziehen ganze Zeilen.
 - Nur einen Teil kopieren (Doku `Ctrl+Q`, Fehlerbeschreibung `Ctrl+F1`, Run-Fenster): mit der Maus ziehen,
   Doppelklick markiert ein Wort, Dreifachklick die Zeile; `Ctrl+A` markiert alles. Mit der Tastatur:
   im Doku-Fenster `Shift+Pfeile`/`Shift+Pos1/Ende`, im Run-Fenster `Shift+↑/↓` (ganze Zeilen ab dem

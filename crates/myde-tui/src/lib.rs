@@ -13,6 +13,7 @@ pub mod overlays;
 pub mod popups;
 pub mod reading;
 pub mod shapes;
+pub mod termcolor;
 pub mod termkeys;
 pub mod theme;
 pub mod toolwin;

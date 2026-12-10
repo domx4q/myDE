@@ -304,6 +304,13 @@ pub struct SettingsState {
     pub editing: Option<(usize, TextField)>,
 }
 
+impl SettingsState {
+    /// Number of rows the filter leaves.
+    pub(crate) fn rows(&self) -> usize {
+        visible(&all(), &self.filter.text).len()
+    }
+}
+
 /// A row of the dialog: a setting (index in `all()`) or the file itself.
 #[derive(Clone, Copy, PartialEq)]
 enum Row {

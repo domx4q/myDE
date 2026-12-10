@@ -868,13 +868,6 @@ impl App {
         true
     }
 
-    /// Pasted text goes into the commit message (first line).
-    pub(crate) fn commit_paste(&mut self, t: &str) {
-        if let Overlay::Commit(c) = &mut self.overlay {
-            c.message.paste(t);
-        }
-    }
-
     /// Commits the ticked files in the background (then pushes with `push`).
     fn commit(&mut self, push: bool) {
         let Overlay::Commit(c) = &mut self.overlay else { return };
