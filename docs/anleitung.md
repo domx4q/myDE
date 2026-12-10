@@ -424,9 +424,13 @@ TypeScript `{ x }`), fragt ein Dialog nach dem neuen Namen, und der Server schre
 Projekt-Konfiguration), shfmt oder sqlformat – ersetzbar mit `[format.<sprache>] command = [...]`.
 Außerhalb von C/C++ immer die ganze Datei, auch bei einer Auswahl. rustfmt bekommt die `edition` aus
 der `Cargo.toml` der Datei. shfmt und prettier rücken ein wie der Editor (Einrückungsbreite; Tabs, wenn die
-Datei mit Tabs eingerückt ist oder `use_tabs` gilt), außer das Projekt hat eine eigene Einstellung: Mit `.editorconfig`
-nimmt shfmt deren Werte; prettier bekommt bei `.editorconfig`, `.prettierrc*` oder `prettier.config.*`
-keine Vorgabe und rückt mit seinen eigenen 2 Leerzeichen ein (Projektdateien liest es nicht, s. o.).
+Datei mit Tabs eingerückt ist oder `use_tabs` gilt), außer das Projekt hat eine eigene Einstellung. Eine
+`.editorconfig` (vom Ordner der Datei aufwärts bis `root = true`) liest myDE für prettier selbst:
+`indent_style`, `indent_size` und `tab_width` des passenden Abschnitts (`[*]`, `[*.js]`, `[*.{js,ts}]`,
+`[src/**.js]` …) gelten statt der Werte des Editors; der Editor selbst rückt weiter nach seinen
+Einstellungen ein. shfmt liest die `.editorconfig` selbst, wenn sie für die Datei die Einrückung oder
+einen shfmt-Schlüssel festlegt. Bei `.prettierrc*` oder `prettier.config.*` bekommt prettier keine
+Vorgabe und rückt mit seinen eigenen 2 Leerzeichen ein (diese Dateien liest es nicht, s. o.).
 
 **Unterprojekte:** Liegen in einem Repository mehrere Projekte in Unterordnern, gehört jede Datei
 zum nächsten Ordner über ihr mit `Makefile`, `CMakeLists.txt`, `compile_flags.txt`,

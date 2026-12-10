@@ -245,7 +245,7 @@ impl App {
         // The folder of a new file may not exist yet.
         let cwd = dv.doc.path.ancestors().skip(1).find(|d| d.is_dir()).unwrap_or(&self.root).to_path_buf();
         if !own {
-            argv.extend(indent_flags(&argv[0], &self.doc_settings(), &cwd));
+            argv.extend(indent_flags(&argv[0], &self.doc_settings(), &dv.doc.path));
         }
         let text = dv.doc.rope().to_string();
         let formatted = match pipe(&argv, &text, &cwd) {
@@ -318,28 +318,59 @@ fn same_code(before: &str, new: &str) -> usize {
     pos.unwrap_or(new.trim_end().chars().count())
 }
 
-/// The editor's indentation for shfmt and prettier, which take their own otherwise (tabs, 2
-/// spaces). None when a folder from `dir` up has a config of the tool: shfmt reads `.editorconfig`
-/// only without such flags, and flags would override prettier's files.
-fn indent_flags(exe: &str, st: &Settings, dir: &Path) -> Vec<String> {
+/// The `.editorconfig` keys shfmt reads: with one of them for the file it gets no flags.
+const SHFMT_KEYS: [&str; 11] = [
+    "indent_style",
+    "indent_size",
+    "shell_variant",
+    "binary_next_line",
+    "switch_case_indent",
+    "space_redirects",
+    "keep_padding",
+    "function_next_line",
+    "simplify",
+    "minify",
+    "never_split",
+];
+
+/// The indentation for shfmt and prettier, which take their own otherwise (tabs, 2 spaces): the
+/// editor's, with what the project's `.editorconfig` sets for `file` (myDE reads it for prettier,
+/// which runs with `--no-config`). Nothing for prettier with a config of its own (not read: it can
+/// load plugins). shfmt reads the `.editorconfig` itself, but only without indent flags and on
+/// stdin only for the name given with `--filename`.
+fn indent_flags(exe: &str, st: &Settings, file: &Path) -> Vec<String> {
     let has = |config: &dyn Fn(&str) -> bool| {
-        dir.ancestors().any(|d| {
+        file.ancestors().skip(1).any(|d| {
             std::fs::read_dir(d)
                 .is_ok_and(|mut es| es.any(|e| e.is_ok_and(|e| e.file_name().to_str().is_some_and(config))))
         })
     };
+    let ec = crate::editorconfig::properties(file);
+    let get = |k: &str| ec.get(k).map(String::as_str);
+    let num = |k: &str| get(k).and_then(|v| v.parse::<usize>().ok()).filter(|&n| n > 0);
     let tabs = st.indent_unit == "\t";
     let width = st.indent_width().to_string();
     let flags: &[&str] = match exe.rsplit('/').next() {
-        Some("shfmt") if !has(&|n| n == ".editorconfig") => &["-i", if tabs { "0" } else { &width }],
-        Some("prettier")
-            if !has(&|n| n == ".editorconfig" || n.starts_with(".prettierrc") || n.starts_with("prettier.config.")) =>
-        {
-            if tabs {
-                &["--use-tabs", "--tab-width", &width]
+        Some("shfmt") if SHFMT_KEYS.iter().any(|k| ec.contains_key(*k)) => {
+            return vec!["--filename".into(), file.display().to_string()];
+        }
+        Some("shfmt") => &["-i", if tabs { "0" } else { &width }],
+        Some("prettier") if !has(&|n| n.starts_with(".prettierrc") || n.starts_with("prettier.config.")) => {
+            // The way prettier itself maps an `.editorconfig`.
+            let tabs = get("indent_size") == Some("tab")
+                || match get("indent_style") {
+                    Some("tab") => true,
+                    Some("space") => false,
+                    _ => tabs,
+                };
+            let size =
+                if tabs { num("tab_width").or(num("indent_size")) } else { num("indent_size").or(num("tab_width")) };
+            let width = size.map_or(width, |n| n.to_string());
+            return if tabs {
+                vec!["--use-tabs".into(), "--tab-width".into(), width]
             } else {
-                &["--tab-width", &width]
-            }
+                vec!["--tab-width".into(), width]
+            };
         }
         _ => &[],
     };

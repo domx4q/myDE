@@ -58,7 +58,7 @@ fn shfmt_and_prettier_indent_like_the_editor_unless_the_project_says_otherwise()
     // A project config: shfmt reads .editorconfig only without flags; prettier's own files.
     let p = tmp("fmt-own");
     fs::write(p.join(".editorconfig"), "root = true\n[*]\nindent_size = 3\n").unwrap();
-    assert_eq!(formatted(&p, "", "sub/a.sh", "echo a\n"), "args:");
+    assert_eq!(formatted(&p, "", "sub/a.sh", "echo a\n"), format!("args: --filename {}", p.join("sub/a.sh").display()));
     let q = tmp("fmt-prettierrc");
     fs::write(q.join(".prettierrc.json"), "{}\n").unwrap();
     assert_eq!(

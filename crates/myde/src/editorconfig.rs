@@ -1,0 +1,167 @@
+//! What a project's `.editorconfig` (editorconfig.org) sets for a file: read as data only, for
+//! formatters that run without their own configuration. The editor itself does not use it.
+
+use std::collections::HashMap;
+use std::path::Path;
+
+/// One `[glob]` section with its `key = value` pairs.
+type Section = (String, Vec<(String, String)>);
+
+/// The properties for `file`, keys and values in lower case: the `.editorconfig` files from its
+/// folder up to the one with `root = true`; a closer file and a later section win.
+pub fn properties(file: &Path) -> HashMap<String, String> {
+    let mut found = Vec::new();
+    for dir in file.ancestors().skip(1) {
+        let Ok(text) = std::fs::read_to_string(dir.join(".editorconfig")) else { continue };
+        let (root, sections) = parse(&text);
+        found.push((dir, sections));
+        if root {
+            break;
+        }
+    }
+    let mut props = HashMap::new();
+    for (dir, sections) in found.iter().rev() {
+        let Ok(rel) = file.strip_prefix(dir) else { continue };
+        let rel: Vec<char> = rel.to_string_lossy().chars().collect();
+        for (_, pairs) in sections.iter().filter(|(glob, _)| section_matches(glob, &rel)) {
+            for (k, v) in pairs {
+                if v == "unset" {
+                    props.remove(k);
+                } else {
+                    props.insert(k.clone(), v.clone());
+                }
+            }
+        }
+    }
+    props
+}
+
+/// Whether `root = true` stands before the first section, and the sections.
+fn parse(text: &str) -> (bool, Vec<Section>) {
+    let (mut root, mut sections) = (false, Vec::<Section>::new());
+    for line in text.trim_start_matches('\u{feff}').lines().map(str::trim) {
+        if line.starts_with(['#', ';']) {
+            continue;
+        }
+        if let Some(glob) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            sections.push((glob.to_string(), Vec::new()));
+        } else if let Some((k, v)) = line.split_once('=') {
+            // The values used here are one word: this also drops a comment behind them.
+            let (k, v) = (k.trim().to_lowercase(), v.split_whitespace().next().unwrap_or("").to_lowercase());
+            match sections.last_mut() {
+                Some(s) => s.1.push((k, v)),
+                None => root |= k == "root" && v == "true",
+            }
+        }
+    }
+    (root, sections)
+}
+
+/// Whether the section `glob` covers `rel`, the file's path below the `.editorconfig`. A glob
+/// without `/` matches the file name in every folder, one with `/` the path from there.
+fn section_matches(glob: &str, rel: &[char]) -> bool {
+    let glob = match glob.strip_prefix('/') {
+        Some(g) => g.to_string(),
+        None if glob.contains('/') => glob.to_string(),
+        None => format!("**/{glob}"),
+    };
+    alternatives(&glob).iter().any(|g| glob_match(&g.chars().collect::<Vec<_>>(), rel))
+}
+
+/// The globs `{a,b}` stands for (nested too); braces without a comma are plain characters.
+fn alternatives(glob: &str) -> Vec<String> {
+    let c: Vec<char> = glob.chars().collect();
+    let text = |from: usize, to: usize| c[from..to].iter().collect::<String>();
+    let (mut i, mut open, mut depth, mut cuts) = (0, 0, 0, Vec::new());
+    while i < c.len() {
+        match c[i] {
+            '\\' => i += 1,
+            '{' => {
+                if depth == 0 {
+                    (open, cuts) = (i, vec![i]);
+                }
+                depth += 1;
+            }
+            ',' if depth == 1 => cuts.push(i),
+            '}' if depth > 0 => {
+                depth -= 1;
+                if depth == 0 && cuts.len() > 1 {
+                    cuts.push(i);
+                    let (head, tail) = (text(0, open), text(i + 1, c.len()));
+                    return cuts
+                        .windows(2)
+                        .flat_map(|w| alternatives(&format!("{head}{}{tail}", text(w[0] + 1, w[1]))))
+                        .collect();
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    vec![glob.to_string()]
+}
+
+/// `*` (not over `/`), `**` (also over `/`; `**/` also for no folder), `?`, `[ab]`, `[a-z]`,
+/// `[!a]` and `\` before a plain character.
+fn glob_match(p: &[char], s: &[char]) -> bool {
+    match p {
+        [] => s.is_empty(),
+        ['*', '*', rest @ ..] => {
+            rest.strip_prefix(&['/']).is_some_and(|r| glob_match(r, s))
+                || (0..=s.len()).any(|i| glob_match(rest, &s[i..]))
+        }
+        ['*', rest @ ..] => (0..=s.len()).take_while(|&i| i == 0 || s[i - 1] != '/').any(|i| glob_match(rest, &s[i..])),
+        ['?', rest @ ..] => s.first().is_some_and(|&c| c != '/') && glob_match(rest, &s[1..]),
+        ['[', rest @ ..] if rest.contains(&']') => {
+            let not = rest.first() == Some(&'!');
+            let set = &rest[not as usize..];
+            let end = set.iter().position(|&c| c == ']').unwrap_or(set.len());
+            let Some(&c) = s.first() else { return false };
+            let (mut i, mut hit) = (0, false);
+            while i < end {
+                if i + 2 < end && set[i + 1] == '-' {
+                    hit |= set[i] <= c && c <= set[i + 2];
+                    i += 3;
+                } else {
+                    hit |= set[i] == c;
+                    i += 1;
+                }
+            }
+            c != '/' && hit != not && end < set.len() && glob_match(&set[end + 1..], &s[1..])
+        }
+        ['\\', c, rest @ ..] | [c, rest @ ..] => s.first() == Some(c) && glob_match(rest, &s[1..]),
+    }
+}
+
+#[cfg(test)]
+mod qa4_tests {
+    use super::*;
+
+    fn m(glob: &str, path: &str) -> bool {
+        section_matches(glob, &path.chars().collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn globs_match_like_editorconfig() {
+        assert!(m("*", "a.js") && m("*", "x/y/a.js"));
+        assert!(m("*.js", "x/a.js") && !m("*.js", "a.jsx"));
+        assert!(m("*.{js,ts}", "a.ts") && m("{a,b{c,d}}.js", "bd.js") && !m("*.{js,ts}", "a.css"));
+        assert!(m("{x}.js", "{x}.js") && !m("{x}.js", "x.js"), "no comma: plain braces");
+        assert!(m("[ab].c", "b.c") && !m("[ab].c", "c.c") && m("[!ab].c", "c.c") && m("[a-c]x", "bx"));
+        assert!(!m("[a-c]x", "-x") && m("[a-]x", "-x"));
+        assert!(m("a?c", "abc") && !m("a?c", "a/c") && m(r"\*.c", "*.c") && !m(r"\*.c", "a.c"));
+        assert!(m("lib/*.js", "lib/a.js") && !m("lib/*.js", "lib/x/a.js") && !m("lib/*.js", "x/lib/a.js"));
+        assert!(m("lib/**.js", "lib/x/y/a.js") && m("lib/**/a.js", "lib/a.js") && m("/a.js", "a.js"));
+        assert!(!m("/a.js", "x/a.js") && m("[ab", "[ab"));
+    }
+
+    #[test]
+    fn parsing_keeps_root_sections_and_unset() {
+        let (root, s) = parse("\u{feff}root = TRUE\n[*]\nindent_size = 2 ; zwei\n[*.c]\nindent_size = unset\n");
+        assert!(root);
+        assert_eq!(s.len(), 2);
+        assert_eq!(s[0].1, vec![("indent_size".to_string(), "2".to_string())]);
+        let (root, _) = parse("[*]\nroot = true\n");
+        assert!(!root, "root only counts before the first section");
+    }
+}
