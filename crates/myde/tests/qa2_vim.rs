@@ -241,6 +241,7 @@ fn ranges_and_carets_like_vim() {
         ("x\n\na\n|\n\n", "dap", "x\n\na\n|\n\n"),
         ("|abc\n", "dge", "|abc\n"),
         ("a\n|b\n\nc\nd\n", "d3}", "a\n|b\n\nc\nd\n"),
+        ("|a\n\n", "2}", "a\n|\n"),
     ]);
 }
 
