@@ -7,6 +7,7 @@ use myde_core::diff::{DiffLine, Tag};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 pub struct FindBar<'a> {
     pub query: &'a TextField,
@@ -278,10 +279,28 @@ pub fn render_form_info(
     cursor
 }
 
+/// `line` in pieces of at most `width` cells.
+fn pieces(line: &str, width: usize) -> Vec<&str> {
+    let mut out = Vec::new();
+    let (mut start, mut used) = (0, 0);
+    for (i, c) in line.char_indices() {
+        let w = c.width().unwrap_or(0);
+        if used + w > width && i > start {
+            out.push(&line[start..i]);
+            (start, used) = (i, 0);
+        }
+        used += w;
+    }
+    out.push(&line[start..]);
+    out
+}
+
+/// A window with `text`; lines wider than the screen are wrapped.
 pub fn render_message(buf: &mut Buffer, area: Rect, title: &str, text: &str, theme: &Theme) {
-    let lines: Vec<&str> = text.lines().collect();
-    let w = cells(lines.iter().map(|l| l.chars().count()).max().unwrap_or(0).max(title.chars().count() + 4))
-        .saturating_add(4);
+    // Frame and one blank on each side.
+    let room = usize::from(area.width.saturating_sub(4)).max(1);
+    let lines: Vec<&str> = text.lines().flat_map(|l| pieces(l, room)).collect();
+    let w = cells(lines.iter().map(|l| l.width()).max().unwrap_or(0).max(title.chars().count() + 4)).saturating_add(4);
     let inner = draw_box(buf, centered(area, w, cells(lines.len()).saturating_add(2)), title, theme);
     for (i, l) in lines.iter().enumerate().take(inner.height as usize) {
         buf.set_stringn(inner.x + 1, inner.y + i as u16, l, inner.width.saturating_sub(1) as usize, dialog(theme));
