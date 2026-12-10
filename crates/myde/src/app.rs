@@ -596,6 +596,10 @@ impl App {
             self.raise_conflict(i);
             return false;
         }
+        // `.editorconfig` read per save (not per key): it may have changed since the file was opened.
+        if crate::editorconfig::final_newline(&dv.doc.path) {
+            dv.doc.ensure_final_newline();
+        }
         let content = dv.doc.contents();
         let path = dv.doc.path.clone();
         // The text on disk goes to Local History before the first save of this tab overwrites

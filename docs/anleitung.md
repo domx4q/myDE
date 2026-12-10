@@ -396,8 +396,12 @@ prettier); Breiten über 16 zählen als 16. Vorrang hat die Datei selbst: Ist si
 eingerückt (die erste eingerückte Zeile zählt), bleibt myDE dort bei Tabs, ist sie mit Leerzeichen
 eingerückt, bei Leerzeichen – gemischt bricht Python ab (`TabError`). myDE liest die `.editorconfig`
 beim Öffnen und Neuladen einer Datei und wenn man eine `.editorconfig` in myDE speichert; außerhalb
-geändert wirkt sie ab dem nächsten Öffnen. Andere Schlüssel (`end_of_line`, `charset`,
-`trim_trailing_whitespace` …) liest myDE nicht.
+geändert wirkt sie ab dem nächsten Öffnen. `insert_final_newline = true` hängt beim Speichern (auch
+dem automatischen) einen Zeilenumbruch an, wenn die letzte Zeile keinen hat – auch im Editor: der
+Cursor bleibt stehen, `Ctrl+Z` nimmt ihn mit der letzten Änderung zurück. Leere und schreibgeschützte
+Dateien bleiben, wie sie sind; `false` entfernt keinen Zeilenumbruch. Diesen Schlüssel liest myDE bei
+jedem Speichern neu. Andere Schlüssel (`end_of_line`, `charset`, `trim_trailing_whitespace` …) liest
+myDE nicht.
 
 **Makefile und Go:** Einrückung immer mit Tabs, egal was `use_tabs` oder eine `.editorconfig` sagt
 (gofmt setzt ohnehin Tabs; ihre Breite gilt) – make führt nur

@@ -178,6 +178,23 @@ impl Document {
         (0..self.rope.len_lines().min(500)).map(start).find(indented).map(|s| s.starts_with('\t'))
     }
 
+    /// Ends a text that is not empty with a line break (`insert_final_newline`). The carets stay
+    /// and undo takes the break together with the last edit; true when it was added.
+    pub fn ensure_final_newline(&mut self) -> bool {
+        let len = self.rope.len_chars();
+        if self.read_only.is_some() || len == 0 || self.rope.char(len - 1) == '\n' {
+            return false;
+        }
+        let tx = Transaction::new(&self.rope, vec![Change { from: len, to: len, text: "\n".into() }]);
+        let inverse = tx.invert();
+        tx.apply(&mut self.rope);
+        self.map_marks(&tx);
+        self.log.push(tx.changes().to_vec());
+        self.history.append(tx, inverse, self.sels.clone(), Instant::now());
+        self.version += 1;
+        true
+    }
+
     pub fn contents(&self) -> String {
         self.line_ending.apply(&self.rope.to_string())
     }

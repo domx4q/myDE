@@ -1,5 +1,6 @@
 //! What a project's `.editorconfig` (editorconfig.org) sets for a file: read as data only, for
-//! the editor's indentation and for formatters that run without their own configuration.
+//! the editor's indentation, the final line break on saving and for formatters that run without
+//! their own configuration.
 
 use myde_core::Settings;
 use std::collections::HashMap;
@@ -48,6 +49,12 @@ impl Indent {
         }
         s
     }
+}
+
+/// Whether `insert_final_newline = true` for `file`: saving ends it with a line break. `false`
+/// removes none (a line break is never wrong).
+pub fn final_newline(file: &Path) -> bool {
+    properties(file).get("insert_final_newline").is_some_and(|v| v == "true")
 }
 
 /// One `[glob]` section with its `key = value` pairs.
