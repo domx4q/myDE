@@ -66,6 +66,9 @@ export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$cargo_home=/cargo$sep--rema
 $sep--remap-path-prefix=$CARGO_TARGET_DIR=/target\
 $sep--remap-path-prefix=$sysroot/lib/rustlib/src/rust=/rustc/$commit$sep-Clinker=rust-lld$sep-Clinker-flavor=ld.lld"
 if [ -n "${MYDE_EMBED_NOTES:-}" ]; then
+    # Absolute: the build script that packs them runs in crates/myde.
+    MYDE_EMBED_NOTES=$(cd "$MYDE_EMBED_NOTES" && pwd)
+    export MYDE_EMBED_NOTES
     features="$features embedded-notes"
 fi
 cargo build --release --locked --target "$target" -p myde -q --no-default-features --features "$features" \

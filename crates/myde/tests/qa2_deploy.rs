@@ -66,8 +66,11 @@ fn fake_repo(name: &str) -> PathBuf {
         &format!(
             "#!/bin/sh\necho \"$*\" >>'{}'\ncase \"$*\" in\n\
              *metadata*) echo '{{\"packages\": [], \"workspace_members\": []}}' ;;\n\
-             build*) mkdir -p \"$CARGO_TARGET_DIR/release\"; for p in myde myde-gui; do echo $p >\"$CARGO_TARGET_DIR/release/$p\"; done ;;\n\
+             build*) echo \"notes=${{MYDE_EMBED_NOTES:-}}\" >>'{}'\n\
+             for d in release x86_64-unknown-linux-musl/release; do mkdir -p \"$CARGO_TARGET_DIR/$d\"\n\
+             for p in myde myde-gui; do echo $p >\"$CARGO_TARGET_DIR/$d/$p\"; done; done ;;\n\
              esac\n",
+            root.join("cargo.log").display(),
             root.join("cargo.log").display()
         ),
     );
@@ -175,6 +178,24 @@ fn feature_lists_may_use_commas() {
     let log = fs::read_to_string(root.join("cargo.log")).unwrap();
     let gui = log.lines().find(|l| l.starts_with("build") && l.contains("myde-gui")).expect("gui build");
     assert!(gui.contains("myde/lsp myde/run myde/notes"), "{gui}");
+}
+
+/// The build script of the crate runs in another folder than the caller.
+#[test]
+fn relative_notes_folder_reaches_the_build() {
+    let root = fake_repo("notes");
+    script(&root.join("bin/rustup"), "#!/bin/sh\n");
+    fs::create_dir_all(root.join("notizen")).unwrap();
+    let out = output(
+        Command::new(root.join("repo/scripts/repro.sh"))
+            .current_dir(&root)
+            .env("PATH", format!("{}:/usr/bin:/bin", root.join("bin").display()))
+            .env("MYDE_EMBED_NOTES", "notizen")
+            .env_remove("MYDE_TARGET"),
+    );
+    assert!(out.status.success(), "{}", text(&out));
+    let log = fs::read_to_string(root.join("cargo.log")).unwrap();
+    assert!(log.contains(&format!("notes={}\n", root.join("notizen").display())), "{log}");
 }
 
 #[test]
