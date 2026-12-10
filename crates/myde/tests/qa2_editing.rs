@@ -117,6 +117,7 @@ fn offer(a: &mut App, words: &[&str]) {
         text: w.to_string(),
         snippet: false,
         range: None,
+        extra: Vec::new(),
     };
     let head = a.docs[0].doc.sels().primary().head;
     let text = a.docs[0].doc.rope().to_string();
