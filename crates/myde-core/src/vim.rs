@@ -842,8 +842,9 @@ fn para(rope: &Rope, line: usize, n: usize, fwd: bool) -> Option<usize> {
     for k in 1..=n {
         let mut text = !is_empty_line(rope, l);
         loop {
-            if l == edge {
-                return (k == n).then(|| if fwd { line_end(rope, last) } else { 0 });
+            // `>`: the caret may be on the empty line after the final line break.
+            if l == edge || (fwd && l > edge) {
+                return (k == n).then(|| if fwd { line_end(rope, l) } else { 0 });
             }
             l = if fwd { l + 1 } else { l - 1 };
             let empty = is_empty_line(rope, l);

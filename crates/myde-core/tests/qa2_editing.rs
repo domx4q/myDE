@@ -287,3 +287,14 @@ fn cpp_namespaces_and_classes() {
     assert_eq!(cpp("using namespace std|"), "using namespace std;\n|");
     assert_eq!(cpp("class A|"), "class A {\n    |\n};");
 }
+
+#[test]
+fn vim_paragraph_moves_from_the_line_after_the_last_break() {
+    use myde_core::vim::{Motion, target};
+    let rope = myde_core::Rope::from_str("a\n");
+    for op in [false, true] {
+        assert_eq!(target(&rope, 2, Motion::ParaFwd, None, op), Some(2), "nothing further down");
+        assert_eq!(target(&rope, 2, Motion::ParaFwd, Some(2), op), None);
+        assert_eq!(target(&rope, 2, Motion::ParaBack, None, op), Some(0));
+    }
+}
