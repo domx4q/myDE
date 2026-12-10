@@ -175,6 +175,8 @@ fn visual_block_changes_only_the_block() {
         ("ab|c def\n\nabc\nx\n", "<C-v>jjD", "a|b\n\nab\nx\n"),
         ("ab|c def\n\nabc\nx\n", "<C-v>jjCy<Esc>", "ab|y\n\naby\nx\n"),
         ("a|bc\nabc\n", "<C-v>jY$p", "abc|b\nabcb\n"),
+        ("a|bc\nabc\n", "<C-v>jX", "a|c\nac\n"),
+        ("a|bc\nabc\nx\n", "vjX", "|x\n"),
         // `c` types nothing into lines that end before the block.
         ("ab|c\n\nabc\n", "<C-v>jjcx<Esc>", "ab|x\n\nabx\n"),
         // After `I` and `A` the caret is back at the block.
@@ -323,5 +325,5 @@ fn a_click_ends_a_started_command() {
     keys(&mut a, "ggiZ");
     click(&mut a, "two");
     keys(&mut a, "<Esc>G0.");
-    assert_eq!(text(&a), "ZXone two\nZYsix Yten\n".replace("\nZY", "\nZY"));
+    assert_eq!(text(&a), "ZXone two\nZYsix Yten\n");
 }

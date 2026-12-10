@@ -475,7 +475,11 @@ impl App {
                 self.vim_select(o, around);
                 None
             }
-            Kind::VisualOp(op, whole) => self.vim_visual_op(op, whole, &cmd),
+            Kind::VisualOp(op, whole) => {
+                // `X` deletes whole lines, but of a block only the block.
+                let block = op == Op::Delete && self.vim.mode == Mode::Visual(VKind::Block);
+                self.vim_visual_op(op, whole && !block, &cmd)
+            }
             Kind::VisualToEnd(op) => {
                 let block = self.vim.mode == Mode::Visual(VKind::Block);
                 if block && op != Op::Yank {
