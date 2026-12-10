@@ -61,13 +61,38 @@ pub struct FeaturesConfig {
 }
 
 /// Keys in `[features]` that name no feature (a typo would otherwise keep a function on).
-pub(crate) fn unknown_features(text: &str) -> Option<String> {
+fn unknown_features(text: &str) -> Option<String> {
     let table: toml::Table = toml::from_str(text).ok()?;
     let features = table.get("features")?.as_table()?;
     let known =
         |k: &str| crate::features::Feature::ALL.iter().any(|f| f.name() == k || f.name().replace('-', "_") == k);
     let bad: Vec<&str> = features.keys().map(String::as_str).filter(|k| !known(k)).collect();
     (!bad.is_empty()).then(|| format!("config.toml [features]: unbekannt: {} (myde --features)", bad.join(", ")))
+}
+
+/// `[lsp.py]`, `[format.shell]`: tables for a language that does not exist by that name (they
+/// would do nothing, silently). A language this build leaves out is no mistake.
+fn unknown_languages(text: &str) -> Option<String> {
+    let table: toml::Table = toml::from_str(text).ok()?;
+    let complete = myde_core::lang::CATALOG.iter().all(|(f, _)| myde_core::lang::built(f));
+    let mut bad = Vec::new();
+    for section in ["lsp", "format"] {
+        let Some(t) = table.get(section).and_then(toml::Value::as_table) else { continue };
+        for id in t.iter().filter(|(_, v)| v.is_table()).map(|(k, _)| k) {
+            match myde_core::Lang::from_name(id) {
+                Some(l) if l.id == id => {}
+                Some(l) => bad.push(format!("[{section}.{id}] – gemeint ist [{section}.{}]", l.id)),
+                None if complete => bad.push(format!("[{section}.{id}]")),
+                None => {}
+            }
+        }
+    }
+    (!bad.is_empty()).then(|| format!("config.toml: unbekannte Sprache: {}", bad.join(", ")))
+}
+
+/// Names in the settings that mean nothing.
+pub(crate) fn unknown_names(text: &str) -> Option<String> {
+    unknown_features(text).or_else(|| unknown_languages(text))
 }
 
 impl Default for FeaturesConfig {
@@ -247,7 +272,7 @@ impl Config {
     pub fn load(dir: &Path) -> (Config, Option<String>) {
         match std::fs::read_to_string(dir.join("config.toml")) {
             Ok(s) => match toml::from_str(&s) {
-                Ok(c) => (c, unknown_features(&s)),
+                Ok(c) => (c, unknown_names(&s)),
                 Err(e) => (Config::default(), Some(format!("config.toml: {e}"))),
             },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Config::default(), None),
