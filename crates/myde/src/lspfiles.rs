@@ -121,11 +121,9 @@ impl RustProjects {
             return None;
         }
         let mut linked = self.linked.clone();
-        // With projects named it does not look for others: name those it would have found.
-        if !linked.is_empty() {
-            let dirs = std::fs::read_dir(root).into_iter().flatten().flatten();
-            linked.extend(dirs.map(|d| d.path().join("Cargo.toml")).filter(|m| m.is_file()));
-        }
+        // With these options it does not look for projects: name those it would have found.
+        let dirs = std::fs::read_dir(root).into_iter().flatten().flatten();
+        linked.extend(dirs.map(|d| d.path().join("Cargo.toml")).filter(|m| m.is_file()));
         Some(json!({"linkedProjects": linked, "detachedFiles": self.detached}))
     }
 }

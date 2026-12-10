@@ -43,6 +43,15 @@ fn shell_quotes_do_not_run_on() {
         ("grep x <<< \"it's\"\nif x\n", Tok::Keyword),
         ("y=$((1 << 3))\nif x\n", Tok::Keyword),
         ("echo 'a\nif x\n'\n", Tok::String),
+        ("n=${n#\"${n%%[!0]*}\"}\nif x\n", Tok::Keyword),
+        ("gdb ${f:+-ex \"set x ${f}\"} \\\n  a\nif x\n", Tok::Keyword),
+        ("echo \"${x:-don't}\" ${y%'}'}\nif x\n", Tok::Keyword),
+        ("printf $'a(\\'b\\')\n' c\nif x\n", Tok::Keyword),
+        ("x=$'don\\'t'\nif x\n", Tok::Keyword),
+        ("msg=\"$(printf \"Can't open %s\" \"$f\")\"\nif x\n", Tok::Keyword),
+        ("((n > 0)) && cat <<EOF\nDon't\nEOF\nif x\n", Tok::Keyword),
+        ("y=$((\n 1 << n\n))\nif x\n", Tok::Keyword),
+        ("head -n 5 << EOF\nDon't\nEOF\nif x\n", Tok::Keyword),
     ] {
         assert_eq!(tok_at("a.sh", text, "if x"), Some(want), "{text}");
     }

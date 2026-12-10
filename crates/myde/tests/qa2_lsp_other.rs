@@ -185,6 +185,29 @@ mod server {
         let _ = fs::remove_dir_all(d);
     }
 
+    /// The server refuses after something was typed ahead: that is not applied, and said so.
+    #[cfg(feature = "lang-rust")]
+    #[test]
+    fn a_refused_rename_says_that_the_typed_name_is_dropped() {
+        let d = tmp("refused");
+        write(&d, "a.rs", "mod geo;\n");
+        let cfg = fake(
+            &d,
+            "rust",
+            "server",
+            json!({"textDocument/prepareRename": range(0, 4, 7), "textDocument/rename": {"__error": "no"}}),
+        );
+        let mut a = app(&d, &["a.rs"], &cfg);
+        assert!(pump(&mut a, |a| a.lsp.is_ready()));
+        caret(&mut a, "geo", 1);
+        key(&mut a, KeyCode::F(6), M::SHIFT);
+        typ(&mut a, "neu");
+        assert!(pump(&mut a, |a| a.status().is_some_and(|s| s.contains("nicht möglich"))), "{:?}", a.status());
+        assert!(a.status().unwrap().contains("Getipptes verworfen"), "{:?}", a.status());
+        assert_eq!(text(&a), "mod geo;\n");
+        let _ = fs::remove_dir_all(d);
+    }
+
     /// Nothing but the name changes: still renamed in place, other files on Enter.
     #[cfg(feature = "lang-js")]
     #[test]
@@ -315,6 +338,17 @@ mod server {
         a.open(&lone);
         assert!(pump(&mut a, |a| options(&d).len() == 2 && a.lsp.is_ready()), "{}", record(&d));
         assert_eq!(options(&d)[1]["detachedFiles"], json!([lone.display().to_string()]));
+        let _ = fs::remove_dir_all(&d);
+
+        // A single file beside a project one level below: with options of ours rust-analyzer
+        // looks for no project itself, so that one has to be named too.
+        let d = tmp("beside");
+        write(&d, "sub/Cargo.toml", "[package]\n");
+        write(&d, "allein.rs", "fn main() {}\n");
+        let cfg = fake(&d, "rust", "rust-analyzer", json!({}));
+        let mut a = app(&d, &["allein.rs"], &cfg);
+        assert!(pump(&mut a, |a| a.lsp.is_ready()));
+        assert_eq!(options(&d)[0]["linkedProjects"], json!([d.join("p/sub/Cargo.toml").display().to_string()]));
         let _ = fs::remove_dir_all(&d);
 
         // Found on its own: no options, as before.
@@ -532,6 +566,12 @@ mod formatter {
         let (d, a) = formatted("eol", "a  = 1\n", "printf 'a = 1'", "a");
         assert_eq!(text(&a), "a = 1\n");
         let _ = fs::remove_dir_all(d);
+        // Missing in the file, added by the formatter: the last line is otherwise the same.
+        for (src, want) in [("a = 1", "a = 1\n"), ("a  = 1\nb = 2\nc = 3", "a = 1\nb = 2\nc = 3\n")] {
+            let (d, a) = formatted("eol-new", src, "tr -s ' '; echo", "a");
+            assert_eq!(text(&a), want);
+            let _ = fs::remove_dir_all(d);
+        }
         let (d, a) = formatted("eol-crlf", "a = 1\n", "printf 'a = 1\\r\\n'", "a");
         assert_eq!(a.status(), Some("Bereits formatiert"));
         let _ = fs::remove_dir_all(d);

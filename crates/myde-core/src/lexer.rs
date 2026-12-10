@@ -68,6 +68,8 @@ pub enum StrEnd {
     Template,
     /// `'`, no escapes (Shell).
     Single,
+    /// `'`, with `\` escapes (Shell `$'…'`).
+    Escaped,
     /// A line with only the word of this hash, after tabs if `tabs` (Shell `<<EOF`, `<<-EOF`).
     Heredoc { word: u32, tabs: bool },
 }
@@ -115,13 +117,14 @@ fn scan_string(chars: &[char], start: usize, quote: char) -> usize {
 fn string_end(chars: &[char], from: usize, end: StrEnd) -> Option<usize> {
     let n = chars.len();
     match end {
-        StrEnd::Double | StrEnd::Triple(_) | StrEnd::Template => {
+        StrEnd::Double | StrEnd::Triple(_) | StrEnd::Template | StrEnd::Escaped => {
             let mut j = from;
             while j < n {
                 match chars[j] {
                     '\\' => j += 2,
                     '"' if end == StrEnd::Double => return Some(j + 1),
                     '`' if end == StrEnd::Template => return Some(j + 1),
+                    '\'' if end == StrEnd::Escaped => return Some(j + 1),
                     c if end == StrEnd::Triple(c) && chars.get(j + 1) == Some(&c) && chars.get(j + 2) == Some(&c) => {
                         return Some(j + 3);
                     }
@@ -147,10 +150,45 @@ fn word_hash(word: &[char]) -> u32 {
     word.iter().fold(0x811c_9dc5, |h, c| (h ^ u32::from(*c)).wrapping_mul(0x0100_0193))
 }
 
-/// `<<EOF`, `<<-'EOF'` at `i`: how the document ends. Not `<<<`, not a shift inside `((…))`.
+/// End of the shell string (`kind` `"`) or expansion (`{`) whose text starts at `from`: quotes and
+/// brackets inside its `$(…)` and `${…}` do not end it. `None` when it goes on after this line.
+fn shell_end(chars: &[char], from: usize, kind: char) -> Option<usize> {
+    // What is open, from outside in: `"`, `(` or `{`.
+    let mut open = vec![kind];
+    let mut j = from;
+    while j < chars.len() {
+        let c = chars[j];
+        let top = *open.last()?;
+        match (top, c) {
+            (_, '\\') => j += 1,
+            (_, '$') if matches!(chars.get(j + 1), Some('(' | '{')) => {
+                j += 1;
+                open.push(chars[j]);
+            }
+            ('"', '"') | ('(', ')') | ('{', '}') => {
+                open.pop();
+                if open.is_empty() {
+                    return Some(j + 1);
+                }
+            }
+            ('(' | '{', '"') | ('(', '(') => open.push(c),
+            // In `"${x:-don't}"` it is an ordinary character.
+            ('(', '\'') => j = (j + 1..chars.len()).find(|&k| chars[k] == '\'')?,
+            ('{', '\'') if !open.contains(&'"') => j = (j + 1..chars.len()).find(|&k| chars[k] == '\'')?,
+            _ => {}
+        }
+        j += 1;
+    }
+    None
+}
+
+/// `<<EOF`, `<<-'EOF'` at `i`: how the document ends. Not `<<<`, not a shift: inside `((…))`, or
+/// on a line of a longer `((` (it starts with a number, a command does not).
 fn heredoc_start(chars: &[char], i: usize) -> Option<StrEnd> {
     let around = chars.get(i + 2) == Some(&'<') || (i > 0 && chars[i - 1] == '<');
-    if !starts(chars, i, "<<") || around || find_str(&chars[..i], 0, "((").is_some() {
+    let pairs = |p: &str| (0..i).filter(|&k| starts(&chars[..i], k, p)).count();
+    let number = chars.iter().find(|c| !c.is_whitespace()).is_some_and(char::is_ascii_digit);
+    if !starts(chars, i, "<<") || around || number || pairs("((") > pairs("))") {
         return None;
     }
     let tabs = chars.get(i + 2) == Some(&'-');
@@ -172,7 +210,8 @@ fn regex_end(chars: &[char], spans: &[Span], i: usize) -> Option<usize> {
         Some((Tok::Keyword, k)) => ["return", "typeof", "case", "in", "of", "throw", "await", "yield"].contains(&&*k),
         Some(_) => false,
     };
-    if !starts_value {
+    // `/>` at the start of a line closes a JSX tag.
+    if !starts_value || chars.get(i + 1) == Some(&'>') {
         return None;
     }
     let (mut j, mut class) = (i + 1, false);
@@ -347,8 +386,16 @@ fn lex_code(lang: Lang, chars: &[char], mut spans: Vec<Span>, mut i: usize, stat
             }
             push(&mut spans, i, j, Tok::Preproc);
             i = j;
+        } else if r.shell_quotes && c == '$' && next == Some('\'') {
+            match open_string(&mut spans, chars, i, i + 2, StrEnd::Escaped) {
+                Ok(e) => i = e,
+                Err(st) => return (spans, st),
+            }
         } else if r.dollar_vars && c == '$' {
             let end = match next {
+                Some('{') if r.shell_quotes && shell_end(chars, i + 2, '{').is_some() => {
+                    shell_end(chars, i + 2, '{').unwrap_or(n)
+                }
                 Some('{') => chars[i..].iter().position(|&d| d == '}').map_or(n, |p| i + p + 1),
                 // Code of its own, with its own strings.
                 Some('(') if r.shell_quotes => i + 1,
@@ -409,6 +456,9 @@ fn lex_code(lang: Lang, chars: &[char], mut spans: Vec<Span>, mut i: usize, stat
                 Ok(e) => i = e,
                 Err(st) => return (spans, st),
             }
+        } else if let Some(e) = (r.shell_quotes && c == '"').then(|| shell_end(chars, i + 1, '"')).flatten() {
+            push(&mut spans, i, e, Tok::String);
+            i = e;
         } else if r.raw_single && c == '\'' {
             let e = string_end(chars, i + 1, StrEnd::Single).unwrap_or(n);
             push(&mut spans, i, e, Tok::String);

@@ -266,11 +266,24 @@ impl App {
         let Some(dv) = self.docs.get_mut(self.active) else { return };
         // Only the lines that differ are replaced: everything else keeps its place, a caret in
         // such a line stays at its code.
-        let changes: Vec<Change> = diff::hunks(&formatted, &text)
+        let mut changes: Vec<Change> = diff::hunks(&formatted, &text)
             .iter()
             .map(|h| diff::rollback(&formatted, &text, h))
             .map(|(from, to, text)| Change { from, to, text })
             .collect();
+        // For the diff a last line with and without its line break is the same.
+        let result = |changes: &[Change]| {
+            let mut new = dv.doc.rope().clone();
+            Transaction::new(dv.doc.rope(), changes.to_vec()).apply(&mut new);
+            new
+        };
+        if result(&changes) != formatted.as_str() {
+            let end = dv.doc.rope().len_chars();
+            changes.push(Change { from: end, to: end, text: "\n".into() });
+            if result(&changes) != formatted.as_str() {
+                changes = vec![Change { from: 0, to: end, text: formatted }];
+            }
+        }
         let tx = Transaction::new(dv.doc.rope(), changes.clone());
         let map = |p: usize| match changes.iter().find(|c| c.from < p && p < c.to) {
             Some(c) => {

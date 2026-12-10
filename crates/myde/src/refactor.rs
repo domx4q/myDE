@@ -416,11 +416,12 @@ impl App {
         if !has_shorthand(&from.0) {
             return self.on_inplace_references(Value::Null, old, from, version);
         }
-        if self.rename_wait.take().is_some() {
+        if let Some(w) = self.rename_wait.take() {
             // rust-analyzer about a module: its file would have to be renamed too.
             let why =
                 if e.contains("rename capability") { "die Datei des Moduls müsste mit umbenannt werden" } else { e };
-            self.set_error(format!("Umbenennen nicht möglich: {why}"));
+            let typed = if w.keys.is_empty() { "" } else { " – Getipptes verworfen" };
+            self.set_error(format!("Umbenennen nicht möglich: {why}{typed}"));
         }
     }
 
