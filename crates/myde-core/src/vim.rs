@@ -223,8 +223,10 @@ pub enum Kind {
     Act(Act),
     /// Visual: select a text object.
     Select(Object, bool),
-    /// Visual: operator on the selection; true = whole lines (`D`, `Y`).
+    /// Visual: operator on the selection; true = whole lines (`X`, `S`).
     VisualOp(Op, bool),
+    /// Visual `D` `C` `Y`: whole lines; in a block `D` and `C` work up to the line ends.
+    VisualToEnd(Op),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -242,7 +244,7 @@ impl Cmd {
     /// Changes the text (for `.` and for one undo step).
     pub fn changes(&self) -> bool {
         match self.kind {
-            Kind::Op(op, _) | Kind::VisualOp(op, _) => op != Op::Yank,
+            Kind::Op(op, _) | Kind::VisualOp(op, _) | Kind::VisualToEnd(op) => op != Op::Yank,
             Kind::Act(a) => matches!(
                 a,
                 Act::Insert(_)
@@ -399,14 +401,14 @@ const VISUAL: &[(&str, Kind)] = &[
     ("x", K::VisualOp(Op::Delete, false)),
     ("\u{e000}", K::VisualOp(Op::Delete, false)),
     ("X", K::VisualOp(Op::Delete, true)),
-    ("D", K::VisualOp(Op::Delete, true)),
+    ("D", K::VisualToEnd(Op::Delete)),
     ("c", K::VisualOp(Op::Change, false)),
     ("s", K::VisualOp(Op::Change, false)),
-    ("C", K::VisualOp(Op::Change, true)),
+    ("C", K::VisualToEnd(Op::Change)),
     ("S", K::VisualOp(Op::Change, true)),
     ("R", K::VisualOp(Op::Change, true)),
     ("y", K::VisualOp(Op::Yank, false)),
-    ("Y", K::VisualOp(Op::Yank, true)),
+    ("Y", K::VisualToEnd(Op::Yank)),
     (">", K::VisualOp(Op::Indent, true)),
     ("<", K::VisualOp(Op::Outdent, true)),
     ("~", K::VisualOp(Op::Toggle, false)),

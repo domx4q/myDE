@@ -49,6 +49,19 @@ const MAX_HL_PATTERN: usize = 1000;
 struct LastChange {
     cmd: Cmd,
     typed: Vec<KeyEvent>,
+    /// A command of Visual mode: the size of its selection.
+    size: Option<VisualSize>,
+}
+
+/// Size of a Visual selection: `.` works on as much text from the caret on.
+#[derive(Clone, Copy)]
+struct VisualSize {
+    kind: VKind,
+    /// Lines below the first one.
+    down: usize,
+    /// Last column of a block or of chars on several lines (counted from the caret within one
+    /// line); `usize::MAX` after `$`.
+    col: usize,
 }
 
 #[derive(Default)]
@@ -71,7 +84,7 @@ pub struct VimState {
     marks: HashMap<(PathBuf, char), usize>,
     last_change: Option<LastChange>,
     /// The change whose insert session is running (recorded for `.` on Esc).
-    change: Option<Cmd>,
+    change: Option<(Cmd, Option<VisualSize>)>,
     /// Keys typed in the running insert session.
     session: Vec<KeyEvent>,
     /// Extra repetitions of the insert session on Esc (`3ix<Esc>`); `o`/`O` start each on a new line.
@@ -80,8 +93,9 @@ pub struct VimState {
     /// Replace mode: the chars each typed key replaced (`None`: it was appended), for Backspace,
     /// with the carets right after it (a key that moved them makes the chars belong elsewhere).
     replaced: Vec<(Vec<usize>, Vec<Option<char>>)>,
-    /// Visual block `I`/`A`: Esc keeps only the top caret.
+    /// Visual block `I` `A` `c`: Esc keeps only the top caret; `I` and `A` put it back here.
     block_insert: bool,
+    block_start: Option<usize>,
     recording: Option<(char, Vec<KeyEvent>)>,
     last_macro: Option<char>,
     depth: u32,
@@ -387,6 +401,7 @@ impl App {
         let changes = cmd.changes();
         let owner = changes && self.vim_begin_group();
         let version = self.active_doc().map(|d| d.doc.version());
+        let size = self.visual_size();
         let record = match cmd.kind {
             Kind::Move(m) => {
                 self.vim_move(m, cmd.count);
@@ -399,14 +414,22 @@ impl App {
                 None
             }
             Kind::VisualOp(op, whole) => self.vim_visual_op(op, whole, &cmd),
+            Kind::VisualToEnd(op) => {
+                let block = self.vim.mode == Mode::Visual(VKind::Block);
+                if block && op != Op::Yank {
+                    self.vim.goal = Some(usize::MAX);
+                    self.vim_settle();
+                }
+                self.vim_visual_op(op, !block, &cmd)
+            }
         };
         let inserting = matches!(self.vim.mode, Mode::Insert | Mode::Replace);
         if changes && !repeat {
             if let Some(r) = record {
                 if inserting {
-                    self.vim.change = Some(r);
+                    self.vim.change = Some((r, size));
                 } else if self.active_doc().map(|d| d.doc.version()) != version {
-                    self.vim.last_change = Some(LastChange { cmd: r, typed: Vec::new() });
+                    self.vim.last_change = Some(LastChange { cmd: r, typed: Vec::new(), size });
                 }
             }
         }
@@ -1342,6 +1365,7 @@ impl App {
                 let rope = dv.doc.rope().clone();
                 let tab = self.settings.tab_width;
                 self.vim.mode = Mode::Normal;
+                let mut start = None;
                 if block {
                     // As in Vim: `I` leaves lines that end before the block alone, `A` pads them
                     // with blanks up to the block's right side (after `$` it appends at each end).
@@ -1366,6 +1390,7 @@ impl App {
                     if carets.is_empty() {
                         carets.push(primary.from());
                     }
+                    start = Some(if append { ranges[0].from() } else { carets[0] });
                     if pads.is_empty() {
                         self.set_carets(carets.into_iter().map(Selection::caret).collect(), 0);
                     } else {
@@ -1376,6 +1401,7 @@ impl App {
                 }
                 self.begin_insert(1, false);
                 self.vim.block_insert = block;
+                self.vim.block_start = start;
                 true
             }
         }
@@ -1397,6 +1423,7 @@ impl App {
         self.vim.insert_repeat = n.saturating_sub(1);
         self.vim.insert_newline = newline;
         self.vim.block_insert = false;
+        self.vim.block_start = None;
     }
 
     fn enter_insert(&mut self, at: Ins, n: usize) {
@@ -1467,13 +1494,16 @@ impl App {
             }
             self.vim.block_insert = false;
         }
-        if let Some(cmd) = self.vim.change.take() {
-            self.vim.last_change = Some(LastChange { cmd, typed: self.vim.session.clone() });
+        let block_start = self.vim.block_start.take();
+        if let Some((cmd, size)) = self.vim.change.take() {
+            self.vim.last_change = Some(LastChange { cmd, typed: self.vim.session.clone(), size });
         }
         self.vim.mode = Mode::Normal;
         self.vim_end_group();
         // The caret steps back onto the last typed char.
-        if let Some(dv) = self.active_doc() {
+        if let Some(p) = block_start {
+            self.set_caret(p.min(self.rope().map_or(0, |r| r.len_chars())));
+        } else if let Some(dv) = self.active_doc() {
             let r = dv.doc.rope();
             let sels: Vec<Selection> = dv
                 .doc
@@ -1514,16 +1544,28 @@ impl App {
     }
 
     fn repeat_change(&mut self, count: Option<usize>) {
-        let Some(lc) = self.vim.last_change.clone() else { return };
+        let Some(mut lc) = self.vim.last_change.clone() else { return };
         if !self.start_replay() {
             return;
         }
         let mut cmd = lc.cmd;
-        if count.is_some() {
-            cmd.count = count;
+        match (&mut lc.size, count) {
+            // `Vd`, then `3.`: three lines.
+            (Some(s), Some(n)) if s.kind == VKind::Line => s.down = n - 1,
+            (None, Some(_)) => {
+                // The new count also holds for the next `.`.
+                cmd.count = count;
+                if let Some(l) = &mut self.vim.last_change {
+                    l.cmd.count = count;
+                }
+            }
+            _ => {}
         }
         let owner = self.vim_begin_group();
         self.vim.depth += 1;
+        if let Some(size) = lc.size {
+            self.select_size(size);
+        }
         self.vim_run(cmd, true);
         if matches!(self.vim.mode, Mode::Insert | Mode::Replace) {
             for k in &lc.typed {
@@ -1771,7 +1813,7 @@ impl App {
         self.vim.vis = (a, b.saturating_sub(1).max(a));
     }
 
-    /// Operator on the selection; returns the command `.` repeats (same number of lines or chars).
+    /// Operator on the selection; returns the command `.` repeats (on a selection of the same size).
     fn vim_visual_op(&mut self, op: Op, whole: bool, cmd: &Cmd) -> Option<Cmd> {
         let Mode::Visual(kind) = self.vim.mode else { return None };
         let rope = self.rope()?;
@@ -1786,10 +1828,24 @@ impl App {
             vec![(from, (to + 1).min(rope.len_chars()), false)]
         };
         self.vim.mode = Mode::Normal;
-        let (l1, l2) = (rope.char_to_line(from), rope.char_to_line(to));
         self.apply_op(op, ranges, cmd.reg, kind);
-        if op == Op::Change && kind == VKind::Block {
+        if matches!(op, Op::Indent | Op::Outdent) {
+            // `3>`: three steps (more than this is a typo).
+            let (l1, l2) = (rope.char_to_line(from), rope.char_to_line(to));
+            for _ in 1..cmd.n().min(100) {
+                let Some(r) = self.rope() else { break };
+                self.apply_op(op, vec![(line_start(&r, l1), line_start(&r, l2), true)], cmd.reg, kind);
+            }
+        }
+        if op == Op::Change && kind == VKind::Block && !linewise {
             self.vim.block_insert = true;
+            // Typing leaves lines alone that end before the block.
+            let tab = self.settings.tab_width;
+            let left = visual_col(&rope, a, tab).min(visual_col(&rope, c, tab));
+            let l1 = rope.char_to_line(from);
+            let carets = self.active_doc()?.doc.sels().ranges().to_vec();
+            let inside = |k: usize| visual_col(&rope, line_end(&rope, l1 + k), tab) >= left;
+            self.set_carets(carets.into_iter().enumerate().filter(|(k, _)| inside(*k)).map(|(_, s)| s).collect(), 0);
         }
         if kind == VKind::Block && self.vim.mode == Mode::Normal {
             if let Some(first) = self.active_doc().map(|d| d.doc.sels().ranges()[0]) {
@@ -1797,16 +1853,42 @@ impl App {
                 self.set_carets(vec![first], 0);
             }
         }
-        match kind {
-            _ if op == Op::Yank => None,
-            _ if linewise => Some(Cmd { reg: cmd.reg, count: Some(l2 - l1 + 1), kind: Kind::Op(op, Target::Lines) }),
-            VKind::Char if l1 == l2 => Some(Cmd {
-                reg: cmd.reg,
-                count: Some(to + 1 - from),
-                kind: Kind::Op(op, Target::Motion(Motion::Right)),
-            }),
-            _ => None,
-        }
+        (op != Op::Yank).then_some(*cmd)
+    }
+
+    fn visual_size(&self) -> Option<VisualSize> {
+        let Mode::Visual(kind) = self.vim.mode else { return None };
+        let rope = self.rope()?;
+        let tab = self.settings.tab_width;
+        let (from, to) = (self.vim.vis.0.min(self.vim.vis.1), self.vim.vis.0.max(self.vim.vis.1));
+        let down = rope.char_to_line(to) - rope.char_to_line(from);
+        let (a, b) = (visual_col(&rope, from, tab), visual_col(&rope, to, tab));
+        let col = match kind {
+            _ if self.vim.goal == Some(usize::MAX) => usize::MAX,
+            VKind::Block => a.abs_diff(b),
+            _ if down > 0 => b,
+            _ => to - from,
+        };
+        Some(VisualSize { kind, down, col })
+    }
+
+    /// Selects as much text from the caret on as a repeated Visual command had.
+    fn select_size(&mut self, s: VisualSize) {
+        let Some(rope) = self.rope() else { return };
+        let tab = self.settings.tab_width;
+        let p = self.head();
+        let line = rope.char_to_line(p);
+        let l = (line + s.down).min(v::last_text_line(&rope));
+        let end = match s.kind {
+            _ if s.col == usize::MAX => line_end(&rope, l),
+            VKind::Block => pos_at_col(&rope, l, visual_col(&rope, p, tab) + s.col, tab),
+            _ if s.down > 0 => pos_at_col(&rope, l, s.col, tab),
+            _ => v::clamp_normal(&rope, (p + s.col).min(line_end(&rope, l))),
+        };
+        self.vim.goal = (s.col == usize::MAX).then_some(s.col);
+        self.vim.vis = (p, end);
+        self.vim.mode = Mode::Visual(s.kind);
+        self.vim_settle();
     }
 
     // ---- command line ----

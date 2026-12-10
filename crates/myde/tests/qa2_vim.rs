@@ -151,3 +151,35 @@ fn join_keeps_words_apart_and_closes_brackets() {
         ("|a\nb\nc\nd\n", "VjjJ", "a b| c\nd\n"),
     ]);
 }
+
+#[test]
+fn dot_repeats_a_visual_command_on_as_much_text() {
+    check(&[
+        ("|foo bar foo\n", "viwrxw.", "xxx |xxx foo\n"),
+        ("|aa bb cc dd\n", "yiwwviwpww.", "aa aa cc b|b\n"),
+        ("a|bcd\nabcd\nabcd\nabcd\n", "vjdj.", "acd\na|cd\n"),
+        ("|abc\nabc\nabc\nabc\n", "<C-v>jIX<Esc>jj.", "Xabc\nXabc\n|Xabc\nXabc\n"),
+        ("|abc\nabc\nabc\nabc\n", "<C-v>jAX<Esc>jj.", "aXbc\naXbc\n|aXbc\naXbc\n"),
+        ("|abc\nabc\nabc\nabc\n", "<C-v>jcX<Esc>jj.", "Xbc\nXbc\n|Xbc\nXbc\n"),
+        ("|abc\nabc\nabc\nabc\n", "<C-v>jdjj.", "bc\nbc\n|bc\nbc\n"),
+        ("|a\nb\nc\nd\ne\n", "Vdj2.", "b\n|e\n"),
+        // A new count also holds for the next `.`.
+        ("|a b c d e f\n", "x3..", "| e f\n"),
+    ]);
+}
+
+#[test]
+fn visual_block_changes_only_the_block() {
+    check(&[
+        // `D` and `C` go from the block to the line ends, they do not take whole lines.
+        ("ab|c def\n\nabc\nx\n", "<C-v>jjD", "a|b\n\nab\nx\n"),
+        ("ab|c def\n\nabc\nx\n", "<C-v>jjCy<Esc>", "ab|y\n\naby\nx\n"),
+        ("a|bc\nabc\n", "<C-v>jY$p", "abc|b\nabcb\n"),
+        // `c` types nothing into lines that end before the block.
+        ("ab|c\n\nabc\n", "<C-v>jjcx<Esc>", "ab|x\n\nabx\n"),
+        // After `I` and `A` the caret is back at the block.
+        ("a|bc\nabc\n", "<C-v>jIxyz<Esc>", "a|xyzbc\naxyzbc\n"),
+        ("a|bc\nabc\n", "<C-v>jlAxyz<Esc>", "a|bcxyz\nabcxyz\n"),
+        ("|a\nb\n", "V2>", "        |a\nb\n"),
+    ]);
+}
