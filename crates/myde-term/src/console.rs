@@ -361,6 +361,12 @@ impl Console {
 
     /// Text of every row, oldest first.
     pub fn lines(&mut self) -> Vec<String> {
+        self.rows().into_iter().map(|r| r.0).collect()
+    }
+
+    /// Text of every row, oldest first, and whether its line goes on in the next row (wrapped at
+    /// the window edge).
+    pub fn rows(&mut self) -> Vec<(String, bool)> {
         let keep = self.parser.screen().scrollback();
         let n = self.history();
         let (rows, cols) = self.size();
@@ -369,9 +375,10 @@ impl Console {
         loop {
             self.parser.screen_mut().set_scrollback(o);
             let first = n - o;
-            for (r, t) in self.parser.screen().rows(0, cols).enumerate() {
-                if first + r == out.len() {
-                    out.push(t);
+            let screen = self.parser.screen();
+            for (r, t) in (0..rows).zip(screen.rows(0, cols)) {
+                if first + usize::from(r) == out.len() {
+                    out.push((t, screen.row_wrapped(r)));
                 }
             }
             if o == 0 {
@@ -381,6 +388,32 @@ impl Console {
         }
         self.parser.screen_mut().set_scrollback(keep);
         out
+    }
+
+    /// Lines as they were printed, oldest first, wrapped rows joined; each with its first row.
+    pub fn printed(&mut self) -> Vec<(usize, String)> {
+        let mut out: Vec<(usize, String)> = Vec::new();
+        let mut goes_on = false;
+        for (i, (text, wrapped)) in self.rows().into_iter().enumerate() {
+            match out.last_mut().filter(|_| goes_on) {
+                Some(l) => l.1.push_str(&text),
+                None => out.push((i, text)),
+            }
+            goes_on = wrapped;
+        }
+        out
+    }
+
+    /// After the program: whatever it left behind (killed in a full-screen mode, colors, a scroll
+    /// region) must not hide or distort the lines that follow.
+    pub fn settle(&mut self) {
+        self.show_pending(true);
+        if self.parser.screen().alternate_screen() {
+            self.process(b"\x18\x1b[?47l");
+        }
+        let (row, col) = self.parser.screen().cursor_position();
+        // Resetting the scroll region moves the cursor.
+        self.process(format!("\x18\x1b[?6l\x1b[r\x1b[{};{}H\x1b[0m", row + 1, col + 1).as_bytes());
     }
 
     /// Scrolls so that absolute row `abs` is visible (centered when it was not).
@@ -395,9 +428,9 @@ impl Console {
         self.parser.screen_mut().set_scrollback(n - want);
     }
 
-    /// All text without trailing blanks (tests, hints).
+    /// All text as printed, without trailing blanks.
     pub fn text(&mut self) -> String {
-        let lines: Vec<String> = self.lines().iter().map(|l| l.trim_end().to_string()).collect();
+        let lines: Vec<String> = self.printed().iter().map(|l| l.1.trim_end().to_string()).collect();
         lines.join("\n").trim_end().to_string()
     }
 }
@@ -650,5 +683,39 @@ mod tests {
         assert_eq!(c.paste_bytes("x\x1b[201~rm -rf ~\n"), b"\x1b[200~x[201~rm -rf ~\r\x1b[201~");
         c.parser.process(b"\x1b[?2004l");
         assert_eq!(c.paste_bytes("a\x1b[Ab"), b"a[Ab");
+    }
+}
+
+#[cfg(test)]
+mod qa2_tests {
+    use super::*;
+
+    #[test]
+    fn wrapped_rows_are_one_printed_line() {
+        let mut c = Console::new(3, 10);
+        // A blank at the edge, a full row without a break, wide characters.
+        c.print("123456789 abc\n0123456789\nx\n12345678你好你\nende");
+        assert_eq!(c.text(), "123456789 abc\n0123456789\nx\n12345678你好你\nende");
+        assert_eq!(c.printed().iter().map(|l| l.0).collect::<Vec<_>>(), [0, 2, 3, 4, 6]);
+    }
+
+    #[test]
+    fn settle_leaves_full_screen_mode_and_scroll_regions() {
+        let mut c = Console::new(5, 20);
+        c.print("eins\nzwei\n");
+        c.process(b"\x1b[?1049h\x1b[2J\x1b[1;7mVOLL\x1b[");
+        c.settle();
+        c.line_start();
+        c.print("ende\n");
+        assert_eq!(c.text(), "eins\nzwei\nende");
+        let cell = c.screen().cell(2, 0).unwrap();
+        assert!(!cell.bold() && !cell.inverse());
+        // A region of the two top rows: later lines would scroll inside it.
+        let mut c = Console::new(5, 20);
+        c.process(b"a\r\nb\r\nc\x1b[1;2r\x1b[3;2H");
+        c.settle();
+        c.line_start();
+        c.print("ende\n");
+        assert_eq!(c.text(), "a\nb\nc\nende");
     }
 }
