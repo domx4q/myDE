@@ -3,6 +3,8 @@
 use crate::field::TextField;
 use crate::shapes::{self, Shape};
 use crate::theme::Theme;
+use crate::view::wrap_starts;
+use myde_core::Rope;
 use myde_core::diff::{DiffLine, Tag};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -279,7 +281,18 @@ pub fn render_form_info(
 }
 
 pub fn render_message(buf: &mut Buffer, area: Rect, title: &str, text: &str, theme: &Theme) {
-    let lines: Vec<&str> = text.lines().collect();
+    // Wrapped: a cut line may hold the answer keys or the end of a path.
+    let rope = Rope::from_str(text.trim_end());
+    let width = area.width.saturating_sub(4) as usize;
+    let mut lines = Vec::new();
+    for l in 0..rope.len_lines() {
+        let chars: Vec<char> = rope.line(l).chars().filter(|c| *c != '\n').collect();
+        let starts = wrap_starts(&rope, l, width, 4);
+        for (i, &from) in starts.iter().enumerate() {
+            let to = starts.get(i + 1).copied().unwrap_or(chars.len());
+            lines.push(chars[from..to].iter().collect::<String>());
+        }
+    }
     let w = cells(lines.iter().map(|l| l.chars().count()).max().unwrap_or(0).max(title.chars().count() + 4))
         .saturating_add(4);
     let inner = draw_box(buf, centered(area, w, cells(lines.len()).saturating_add(2)), title, theme);

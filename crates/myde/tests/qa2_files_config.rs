@@ -1,0 +1,225 @@
+//! QA round 2 of files, saving, recovery, settings and the command line.
+
+use myde::app::{App, Options};
+use myde::overlay::Overlay;
+use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers as M};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+fn tmp(name: &str) -> PathBuf {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let d = std::env::temp_dir().join(format!("myde-qa2-fc-{name}-{}-{nanos}", std::process::id()));
+    fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// myDE on `files` of `<dir>/p`, state and settings beside it.
+fn app_in(dir: &Path, files: &[&str]) -> App {
+    let cfg = dir.join("config/config.toml");
+    if !cfg.exists() {
+        fs::create_dir_all(dir.join("config")).unwrap();
+        fs::write(cfg, "[lsp]\ncommand = []\n").unwrap();
+    }
+    fs::create_dir_all(dir.join("p")).unwrap();
+    App::new(Options {
+        files: files.iter().map(|f| dir.join("p").join(f)).collect(),
+        state_dir: dir.join("state"),
+        config_dir: dir.join("config"),
+        system_clipboard: false,
+    })
+}
+
+fn key(a: &mut App, code: KeyCode, mods: M) {
+    a.handle_event(Event::Key(KeyEvent::new(code, mods)));
+    a.after_event();
+}
+
+fn ctrl(a: &mut App, c: char) {
+    key(a, KeyCode::Char(c), M::CONTROL);
+}
+
+fn typ(a: &mut App, s: &str) {
+    for c in s.chars() {
+        key(a, KeyCode::Char(c), M::NONE);
+    }
+}
+
+fn screen(a: &mut App, w: u16, h: u16) -> String {
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    let buf = term.backend().buffer().clone();
+    (0..h).map(|y| (0..w).map(|x| buf[(x, y)].symbol()).collect::<String>()).collect::<Vec<_>>().join("\n")
+}
+
+/// Opens the project tree on `rel`.
+fn select_tree(a: &mut App, rel: &str) {
+    if !a.tree_focused() {
+        key(a, KeyCode::Char('1'), M::ALT);
+    }
+    a.tree.tree.reveal(Path::new(rel));
+    a.tree.selected = a.tree.tree.index_of(Path::new(rel)).unwrap_or_else(|| panic!("{rel} not in the tree"));
+}
+
+/// `files` (all `int x;`) in `<dir>/p`.
+fn project(name: &str, files: &[&str]) -> PathBuf {
+    let d = tmp(name);
+    fs::create_dir_all(d.join("p")).unwrap();
+    for f in files {
+        let p = d.join("p").join(f);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, "int x;\n").unwrap();
+    }
+    d
+}
+
+fn later(secs: u64) -> Instant {
+    Instant::now() + Duration::from_secs(secs)
+}
+
+fn status(a: &App) -> String {
+    a.status().unwrap_or_default().to_string()
+}
+
+fn names(dir: &Path) -> Vec<std::ffi::OsString> {
+    fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name()).collect()
+}
+
+#[test]
+fn a_deleted_open_file_is_reported_once_and_ctrl_s_writes_it_again() {
+    let d = project("deleted", &["a.c"]);
+    let mut a = app_in(&d, &["a.c"]);
+    fs::remove_file(d.join("p/a.c")).unwrap();
+    a.tick(later(5));
+    assert!(status(&a).contains("gelöscht") && status(&a).contains("a.c"), "{:?}", a.status());
+    key(&mut a, KeyCode::Right, M::NONE);
+    a.tick(later(10));
+    assert_eq!(a.status(), None, "said once");
+    assert!(!d.join("p/a.c").exists(), "only Ctrl+S brings it back (git checkout)");
+    ctrl(&mut a, 's');
+    assert_eq!(fs::read_to_string(d.join("p/a.c")).unwrap(), "int x;\n", "{:?}", a.status());
+}
+
+#[test]
+fn ctrl_s_creates_a_new_empty_file() {
+    let d = project("empty", &[]);
+    let mut a = app_in(&d, &["leer.txt"]);
+    ctrl(&mut a, 's');
+    assert_eq!(fs::read(d.join("p/leer.txt")).unwrap(), b"", "{:?}", a.status());
+}
+
+#[test]
+fn an_empty_file_that_cannot_be_created_does_not_pin_its_tab() {
+    let d = project("pinned", &["a.c"]);
+    let mut a = app_in(&d, &["a.c", "ordner/leer.txt"]);
+    a.activate(1);
+    // A file took the place of the folder.
+    fs::write(d.join("p/ordner"), "").unwrap();
+    ctrl(&mut a, 's');
+    assert!(status(&a).starts_with("Speichern fehlgeschlagen"), "{:?}", a.status());
+    a.close_active();
+    assert_eq!(a.docs.len(), 1, "nothing to lose: {:?}", a.status());
+}
+
+#[test]
+fn reloading_a_missing_file_keeps_the_text() {
+    let d = project("missing", &["a.c"]);
+    let mut a = app_in(&d, &["a.c"]);
+    fs::remove_file(d.join("p/a.c")).unwrap();
+    a.reload(0);
+    assert_eq!(a.docs[0].doc.rope().to_string(), "int x;\n");
+}
+
+#[test]
+fn no_conflict_dialog_pops_up_while_typing() {
+    let d = project("typing", &["a.c"]);
+    let mut a = app_in(&d, &["a.c"]);
+    a.tick(later(5));
+    typ(&mut a, "k");
+    fs::write(d.join("p/a.c"), "int other;\n").unwrap();
+    // The stamp check is due (its clock ran ahead above), the last key is only just pressed.
+    let edited = a.docs[0].last_edit.unwrap();
+    a.docs[0].last_edit = Some(edited + Duration::from_secs(10));
+    a.tick(edited + Duration::from_millis(10_100));
+    assert!(matches!(a.overlay, Overlay::None));
+    a.tick(edited + Duration::from_millis(11_800));
+    assert!(matches!(a.overlay, Overlay::ExternalChange(_)), "asked as soon as the keys rest");
+}
+
+#[test]
+fn a_byte_order_mark_is_no_text_and_survives_saving() {
+    let d = project("bom", &[]);
+    fs::write(d.join("p/a.c"), "\u{feff}int x;\n").unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    assert_eq!(a.docs[0].doc.rope().to_string(), "int x;\n");
+    typ(&mut a, "//");
+    ctrl(&mut a, 's');
+    assert_eq!(fs::read_to_string(d.join("p/a.c")).unwrap(), "\u{feff}//int x;\n");
+}
+
+#[test]
+fn chmod_makes_an_open_file_editable() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = project("chmod", &["a.c"]);
+    let set = |m| fs::set_permissions(d.join("p/a.c"), fs::Permissions::from_mode(m)).unwrap();
+    set(0o444);
+    let mut a = app_in(&d, &["a.c"]);
+    assert!(a.docs[0].doc.read_only.is_some());
+    set(0o644);
+    a.tick(later(5));
+    assert_eq!(a.docs[0].doc.read_only, None);
+}
+
+#[test]
+fn recovery_shows_the_names_and_ends_with_the_newest_text() {
+    use myde_core::Change;
+    use myde_core::journal::Journal;
+    let d = project("recover", &["aufgaben/aufgabe1.c", "aufgaben/aufgabe2.c"]);
+    let dir = d.join("state/journal");
+    // The newer one first: neither the order of writing nor the file name may decide.
+    for (file, text, age) in [("aufgabe1.c", "neu ", 10), ("aufgabe1.c", "alt ", 5000), ("aufgabe2.c", "zwei ", 20)] {
+        let before: Vec<_> = if dir.exists() { names(&dir) } else { Vec::new() };
+        let mut j = Journal::create(&dir, &d.join("p/aufgaben").join(file), "int x;\n").unwrap();
+        j.append(&[Change { from: 0, to: 0, text: text.into() }]).unwrap();
+        drop(j);
+        let new = names(&dir).into_iter().find(|n| !before.contains(n)).unwrap();
+        let f = fs::File::options().append(true).open(dir.join(new)).unwrap();
+        f.set_modified(std::time::SystemTime::now() - Duration::from_secs(age)).unwrap();
+    }
+    // A process another test starts right now holds the locks until its exec.
+    let until = later(4);
+    while myde_core::journal::scan(&dir).len() < 3 && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let mut a = app_in(&d, &["aufgaben/aufgabe1.c"]);
+    let s = screen(&mut a, 80, 24);
+    assert!(s.contains("aufgabe1.c") && s.contains("aufgabe2.c"), "{s}");
+    typ(&mut a, "a");
+    let dv = a.docs.iter().find(|x| x.doc.path.ends_with("aufgabe1.c")).unwrap();
+    assert_eq!(dv.doc.rope().to_string(), "neu int x;\n");
+}
+
+#[test]
+fn the_conflict_dialog_is_complete_at_80_columns() {
+    let deep = format!("{}/a.c", "unterordner".repeat(8));
+    let d = project("conflict", &[&deep, "Makefile"]);
+    let mut a = app_in(&d, &[&deep]);
+    typ(&mut a, "x");
+    fs::remove_file(d.join("p").join(&deep)).unwrap();
+    ctrl(&mut a, 's');
+    assert!(matches!(a.overlay, Overlay::ExternalChange(_)));
+    let s = screen(&mut a, 80, 24);
+    assert!(s.contains("/a.c") && s.contains("ungespeicherte Änderungen."), "{s}");
+}
+
+#[test]
+fn a_failed_save_names_the_reason_before_the_path() {
+    let d = project("reason", &[]);
+    let mut a = app_in(&d, &["ordner/neu.c"]);
+    typ(&mut a, "x");
+    // A file took the place of the folder.
+    fs::write(d.join("p/ordner"), "").unwrap();
+    ctrl(&mut a, 's');
+    let s = status(&a);
+    assert!(s.starts_with("Speichern fehlgeschlagen: ") && s.ends_with("ordner/neu.c"), "{s}");
+}

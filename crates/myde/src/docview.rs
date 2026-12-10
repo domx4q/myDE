@@ -80,6 +80,9 @@ pub struct DocView {
     pub last_edit: Option<Instant>,
     /// Disk changed while the buffer had edits; no autosave until the user decides.
     pub conflict: bool,
+    /// State of the file on disk the user was already told about: deleted (`Some(None)`) or
+    /// changed to something unreadable.
+    pub lost: Option<Option<myde_core::fileio::Stamp>>,
     /// Journals of this session whose writing failed; removed once a new journal works.
     pub orphans: Vec<PathBuf>,
     /// The file's text on disk is in Local History (saved by this tab since it was loaded): the
@@ -144,6 +147,7 @@ impl DocView {
             expand_stack: Vec::new(),
             last_edit: None,
             conflict: false,
+            lost: None,
             orphans: Vec::new(),
             disk_kept: false,
             diags: Vec::new(),

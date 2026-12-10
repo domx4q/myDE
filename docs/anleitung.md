@@ -65,10 +65,17 @@ Sind clangd oder clang-format nur mit Versionsnummer installiert (`clangd-19`,
 
 Einstellungen liegen in `config/` neben dem Programm (`config.toml`, `keymap.xml` im JetBrains-Format,
 `templates.toml` für eigene Live Templates). Fehlt der Ordner, liest myDE `~/.config/myde`.
+Vertippte Namen und unbrauchbare Werte in `config.toml` nennt die Statusleiste beim Start, ebenso
+`./myde --check`; alle anderen Einstellungen gelten trotzdem. Lässt sich die Datei gar nicht lesen,
+gelten die Standardwerte, und die Meldung nennt die Zeile.
 Sicherungen (Absturz-Journal, Local History, Papierkorb) liegen in `~/.local/state/myde`;
 ist der Ordner nicht beschreibbar, in `state/` neben dem Programm.
 Dateien in UTF-8 oder Latin-1 (ISO-8859-1, z. B. alte Windows-Dateien mit Umlauten) bleiben beim
-Speichern in ihrer Kodierung; die Statusleiste zeigt sie an.
+Speichern in ihrer Kodierung; die Statusleiste zeigt sie an (`UTF-8 BOM`: mit der Markierung am
+Dateianfang, die der Windows-Editor schreibt; sie bleibt erhalten).
+Ändert ein anderes Programm eine offene Datei, lädt myDE sie neu; mit ungespeicherten Änderungen fragt
+es vorher. Löscht oder verschiebt ein anderes Programm sie, bleibt der Text im Tab, die Statusleiste
+meldet es, und Ctrl+S legt die Datei neu an.
 Nach einem Absturz: myDE neu starten, es bietet die Wiederherstellung an (oder `./myde --recover`).
 
 ## Terminal ohne kitty

@@ -25,6 +25,8 @@ pub struct Recovered {
     pub doc_path: PathBuf,
     pub text: String,
     pub journal: PathBuf,
+    /// When the journal was last written (ms since 1970).
+    pub edited_ms: u64,
 }
 
 /// Journals of one document start with its path hash; every session gets its own file.
@@ -199,7 +201,12 @@ pub fn read(path: &Path) -> io::Result<Option<Recovered>> {
         }
         off += 8 + len;
     }
-    Ok(doc_path.map(|p| Recovered { doc_path: p, text: rope.to_string(), journal: path.to_path_buf() }))
+    let edited_ms = fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_millis() as u64);
+    Ok(doc_path.map(|p| Recovered { doc_path: p, text: rope.to_string(), journal: path.to_path_buf(), edited_ms }))
 }
 
 /// A journal locked by a running myDE instance is not a crash leftover.
@@ -217,6 +224,8 @@ fn try_lock(file: &File) -> io::Result<()> {
     }
 }
 
+/// The crash leftovers in `dir`, by file; several of one file from old to new, so that restoring
+/// them all ends with the newest text.
 pub fn scan(dir: &Path) -> Vec<Recovered> {
     let Ok(entries) = fs::read_dir(dir) else { return Vec::new() };
     let mut out: Vec<Recovered> = entries
@@ -226,7 +235,7 @@ pub fn scan(dir: &Path) -> Vec<Recovered> {
         .filter(|p| !in_use(p))
         .filter_map(|p| read(&p).ok().flatten())
         .collect();
-    out.sort_by(|a, b| a.doc_path.cmp(&b.doc_path));
+    out.sort_by(|a, b| a.doc_path.cmp(&b.doc_path).then(a.edited_ms.cmp(&b.edited_ms)));
     out
 }
 
