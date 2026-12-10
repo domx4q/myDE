@@ -718,3 +718,19 @@ fn chatty_hooks_do_not_hide_the_reason() {
     let e = myde::git::push_branch(&r).unwrap_err();
     assert!(e.starts_with("Push fehlgeschlagen: 3 Tests rot"), "{e}");
 }
+
+#[test]
+fn a_file_created_outside_myde_takes_its_color_in_the_tree() {
+    if !has_git() {
+        return;
+    }
+    let d = tmp("tree");
+    let r = repo(&d, &[("a.c", SRC)]);
+    let mut a = app(&r.join("a.c"), &d);
+    loaded(&mut a);
+    key(&mut a, KeyCode::Char('1'), M::ALT);
+    assert!(a.tree.open);
+    wait(&mut a, "status", |a| a.git.files.is_empty());
+    fs::write(r.join("neu.c"), "int neu;\n").unwrap();
+    wait(&mut a, "color", |a| a.git.files.contains_key(&r.join("neu.c")));
+}
