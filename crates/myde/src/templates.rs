@@ -114,7 +114,8 @@ fn parent(lang: &str) -> Option<&'static str> {
 
 impl App {
     /// Start and text of the word before the primary caret, if a template may be expanded there:
-    /// C file, empty selection, not in a comment, string or `#include`, `package` or `import` line.
+    /// C file, empty selection, not in a comment, string or `#include`, `package` or `import` line, no
+    /// member (`p->x`).
     pub(crate) fn template_prefix(&mut self) -> Option<(usize, String)> {
         let (start, word) = {
             let dv = self.active_doc()?;
@@ -131,6 +132,10 @@ impl App {
             let mut start = p.head;
             while start > 0 && is_word_char(rope.char(start - 1)) {
                 start -= 1;
+            }
+            // `p->for` is a member, whatever it is called.
+            if crate::completion::after_member_access(rope, start) {
+                return None;
             }
             (start, rope.slice(start..p.head).to_string())
         };

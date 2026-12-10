@@ -70,6 +70,18 @@ fn completion_works_at_every_caret() {
     assert_eq!(shown(&a), "int alpha_beta;\nint x = alp|;\nint y = alp|;\n", "one undo step");
 }
 
+#[cfg(feature = "lsp")]
+#[test]
+fn tab_replaces_the_rest_of_the_word_at_each_caret() {
+    // What follows differs: what fits at the primary caret took or doubled text elsewhere.
+    let mut a = app("rest", "t.c", "int alpha_beta(int x);\nint x = |pha(3);\nint y = |;\nint z;\n");
+    keys(&mut a, "al");
+    press(&mut a, KeyCode::Char(' '), M::CONTROL);
+    keys(&mut a, "\t");
+    let text = "int alpha_beta(int x);\nint x = alpha_beta(|3);\nint y = alpha_beta(|);\nint z;\n";
+    assert_eq!(shown(&a), text);
+}
+
 #[cfg(feature = "lang-python")]
 #[test]
 fn python_class_template_is_valid_as_it_comes() {

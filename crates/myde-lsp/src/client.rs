@@ -141,10 +141,19 @@ impl LspClient {
     }
 
     pub fn request(&mut self, method: &str, params: Value) -> u64 {
-        let id = self.next_id;
-        self.next_id += 1;
-        self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+        let id = self.reserve_id();
+        self.send_request(id, method, params);
         id
+    }
+
+    /// The id of a request that goes out later (`send_request`).
+    pub fn reserve_id(&mut self) -> u64 {
+        self.next_id += 1;
+        self.next_id - 1
+    }
+
+    pub fn send_request(&self, id: u64, method: &str, params: Value) {
+        self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
     }
 
     pub fn notify(&self, method: &str, params: Value) {
