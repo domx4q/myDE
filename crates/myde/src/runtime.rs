@@ -1,7 +1,7 @@
 //! Terminal setup, event loop, panic safety and signals.
 
 use crate::app::{App, Options, now_ms};
-use ratatui::Terminal;
+use myde_tui::termcolor::TermColors;
 use ratatui::backend::CrosstermBackend;
 use ratatui::crossterm::cursor::{SetCursorStyle, Show};
 use ratatui::crossterm::event::{
@@ -10,6 +10,7 @@ use ratatui::crossterm::event::{
 };
 use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen};
+use ratatui::{Frame, Terminal};
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::panic::{self, AssertUnwindSafe};
@@ -155,6 +156,7 @@ pub fn run(opts: Options) -> io::Result<()> {
     }
     app.graphics =
         std::env::var("TERM").is_ok_and(|t| t == "xterm-kitty") || std::env::var_os("KITTY_WINDOW_ID").is_some();
+    let colors = TermColors::detect(guard.kitty, |name| std::env::var(name).ok());
     let mut term = Terminal::new(CrosstermBackend::new(io::stdout()))?;
     let (tx, rx) = mpsc::channel();
     let wake_tx = tx.clone();
@@ -197,7 +199,11 @@ pub fn run(opts: Options) -> io::Result<()> {
         if app.should_exit() {
             break;
         }
-        match panic::catch_unwind(AssertUnwindSafe(|| term.draw(|f| app.render(f)).map(|_| ()))) {
+        let draw = |f: &mut Frame| {
+            app.render(f);
+            colors.adapt(f.buffer_mut());
+        };
+        match panic::catch_unwind(AssertUnwindSafe(|| term.draw(draw).map(|_| ()))) {
             #[cfg(feature = "media")]
             Ok(Ok(())) => {
                 let mut update = None;
