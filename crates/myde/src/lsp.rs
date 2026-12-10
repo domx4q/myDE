@@ -59,6 +59,8 @@ pub enum Pending {
         old: String,
         from: (PathBuf, usize),
         version: u64,
+        /// C++: the references, while clangd's own rename is asked for further places.
+        refs: Option<Value>,
     },
     /// Versions of all open documents when the rename was sent; any change makes the answer stale.
     Rename {

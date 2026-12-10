@@ -369,7 +369,8 @@ impl App {
         let Some(dv) = self.active_doc() else { return };
         let params = json!({"textDocument": {"uri": path_to_uri(&from.0)}, "position": pos_json(to_lsp_in(dv.doc.rope(), from.1, enc)),
                             "context": {"includeDeclaration": true}});
-        let pending = Pending::InplaceRename { old: old.clone(), from: from.clone(), version: dv.doc.version() };
+        let pending =
+            Pending::InplaceRename { old: old.clone(), from: from.clone(), version: dv.doc.version(), refs: None };
         let files = self.unread_files(&from.0, &old);
         match self.lsp.request_reading(&from.0, files, "textDocument/references", params, pending) {
             Some(id) => {
@@ -390,7 +391,14 @@ impl App {
 
     /// The places of the name: those in this file become linked fields, the others wait for the
     /// commit. Without a place at the caret the dialog takes over.
-    pub(crate) fn on_inplace_references(&mut self, result: Value, old: String, from: (PathBuf, usize), version: u64) {
+    pub(crate) fn on_inplace_references(
+        &mut self,
+        result: Value,
+        old: String,
+        from: (PathBuf, usize),
+        version: u64,
+        refs: Option<Value>,
+    ) {
         if self.rename_wait.is_none() {
             return;
         }
@@ -406,10 +414,31 @@ impl App {
             return self.set_error(format!("{} ist schreibgeschützt", self.docs[i].title()));
         }
         let enc = self.lsp.enc_of(&from.0);
+        // The references of a virtual method lack the calls of its overrides, clangd's rename has
+        // them (but not the uses in macros).
+        if refs.is_none() && self.docs[i].doc.lang.id == "cpp" && self.lsp.read_by(&from.0).is_some() {
+            let pos = pos_json(to_lsp_in(self.docs[i].doc.rope(), from.1, enc));
+            let params = json!({"textDocument": {"uri": path_to_uri(&from.0)}, "position": pos,
+                                "newName": format!("{old}_myde")});
+            let pending =
+                Pending::InplaceRename { old: old.clone(), from: from.clone(), version, refs: Some(result.clone()) };
+            if let (Some(id), Some(w)) =
+                (self.lsp.request("textDocument/rename", params, pending), self.rename_wait.as_mut())
+            {
+                w.id = id;
+                return;
+            }
+        }
+        let mut found = parse_locations(refs.as_ref().unwrap_or(&result));
+        if refs.is_some() {
+            for (path, edits) in parse_workspace_edit(&result) {
+                found.extend(edits.into_iter().map(|(r, _)| (path.clone(), r)));
+            }
+        }
         let rope = self.docs[i].doc.rope();
         let mut places = Vec::new();
         let mut others: Vec<(PathBuf, Vec<LspRange>)> = Vec::new();
-        let (locations, bodies) = self.split_macro_uses(parse_locations(&result), &old);
+        let (locations, bodies) = self.split_macro_uses(found, &old);
         for (path, r) in locations.into_iter().chain(bodies) {
             if path == from.0 {
                 let (a, b) = (from_lsp_in(rope, r.0, enc), from_lsp_in(rope, r.1, enc));

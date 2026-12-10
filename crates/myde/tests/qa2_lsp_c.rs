@@ -358,6 +358,17 @@ fn rename_follows_names_into_macro_bodies() {
 }
 
 #[test]
+fn renaming_a_virtual_method_reaches_the_calls_of_its_overrides() {
+    let h = "struct A {\n    virtual int stand() const;\n};\nstruct G : A {\n    int stand() const override;\n};\n#define STAND(x) (x).stand()\n";
+    let c =
+        "#include \"k.hpp\"\nint main() {\n    G g;\n    A &a = g;\n    return a.stand() + g.stand() + STAND(a);\n}\n";
+    let Some((root, mut a)) = clangd("virtual", &[("k.hpp", h), ("m.cpp", c)], false) else { return };
+    let msg = rename(&mut a, "stand", "saldo");
+    assert_eq!(now(&a, &root.join("k.hpp")), h.replace("stand", "saldo"), "{msg}");
+    assert_eq!(now(&a, &root.join("m.cpp")), c.replace("stand", "saldo"));
+}
+
+#[test]
 fn macros_of_the_project_can_be_renamed() {
     let h = "#define MAX 3\n#ifdef MAX\n#define DOPPELT (MAX * 2)\n#endif\n";
     let c =
