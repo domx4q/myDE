@@ -312,6 +312,8 @@ impl App {
 
     pub(crate) fn recovery_key(&mut self, k: &KeyEvent) -> bool {
         let Overlay::Recovery(st) = &mut self.overlay else { return false };
+        // A shortcut (Ctrl+D: duplicate line) must never throw the text away.
+        let plain = (k.modifiers & !KeyModifiers::SHIFT).is_empty();
         match k.code {
             KeyCode::Up | KeyCode::Down => {
                 let last = st.items.len().saturating_sub(1);
@@ -320,12 +322,12 @@ impl App {
                 st.diff = diff_lines(&st.disk[st.selected], &st.items[st.selected].text);
             }
             KeyCode::Enter => self.resolve_recovery(true),
-            KeyCode::Char('a' | 'A') => {
+            KeyCode::Char('a' | 'A') if plain => {
                 while matches!(self.overlay, Overlay::Recovery(_)) {
                     self.resolve_recovery(true);
                 }
             }
-            KeyCode::Delete | KeyCode::Char('d' | 'D') => self.resolve_recovery(false),
+            KeyCode::Delete | KeyCode::Char('d' | 'D') if plain => self.resolve_recovery(false),
             KeyCode::Esc => self.overlay = Overlay::None,
             _ => {}
         }
