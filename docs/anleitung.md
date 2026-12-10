@@ -461,8 +461,13 @@ geänderte (blau), neue (grün) und unversionierte Dateien (rotbraun); die Statu
 | Alt+` | Git-Menü (Commit, Push, Diff, Annotate, Zurücknehmen) |
 
 Annotate (Autor und Datum je Zeile, Klick zeigt den Commit) und den Diff der aktuellen Datei gibt es
-über das Git-Menü oder `Ctrl+Shift+A` („Annotate“, „Show Diff“). Braucht das Programm `git`; Passwörter
-fragt myDE nicht ab – für Push einen SSH-Agenten oder Credential-Helper einrichten.
+über das Git-Menü oder `Ctrl+Shift+A` („Annotate“, „Show Diff“). Schlägt ein Commit oder Push fehl, steht
+der Grund in der Statuszeile; alles, was git und seine Hooks gemeldet haben, zeigt dann die letzte Zeile des
+Git-Menüs („Ausgabe des letzten Fehlers“). Ein laufender Commit oder Push hält das Beenden einmal auf.
+
+Ein Merge wird nach dem Auflösen der Konflikte wie jeder Commit mit Ctrl+K abgeschlossen. Braucht das
+Programm `git`; Passwörter fragt myDE nicht ab – für Push einen SSH-Agenten oder Credential-Helper
+einrichten, für signierte Commits das GPG-Passwort vorher einmal im Terminal eingeben (`echo | gpg -s`).
 
 ## Vim-Modus (Alltags-Ausgabe)
 

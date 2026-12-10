@@ -104,7 +104,7 @@ const LFS_FILTER: &[&str] = &[
 ];
 
 /// A repository setting that starts no program in the commands myDE runs (status, cat-file,
-/// blame, log, show, add, commit, push). Sections in which git or git-lfs can start programs only
+/// blame, log, show, diff --cached, update-index, commit, push). Sections in which git or git-lfs can start programs only
 /// pass with known names; other sections (`user`, `branch`, tool notes like `snyk.*`) pass.
 fn harmless(key: &str, value: &str) -> bool {
     let section = key.split('.').next().unwrap_or("");

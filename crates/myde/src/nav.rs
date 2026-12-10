@@ -255,11 +255,13 @@ impl App {
                 }
             }
             #[cfg(feature = "git")]
-            PickKind::Vcs(ids) => {
-                if let Some(id) = ids.get(p.selected) {
+            PickKind::Vcs(ids) => match ids.get(p.selected) {
+                Some(&crate::git::SHOW_OUTPUT) => self.show_git_output(),
+                Some(id) => {
                     crate::actions::dispatch(self, id);
                 }
-            }
+                None => {}
+            },
         }
     }
 }

@@ -92,7 +92,12 @@ impl App {
     /// Re-reads the tree; the selection stays on the same path when it still exists.
     pub fn refresh_tree(&mut self) {
         let keep = self.tree.tree.rows.get(self.tree.selected).map(|e| e.rel.clone());
+        let before: Vec<PathBuf> = self.tree.tree.rows.iter().map(|e| e.rel.clone()).collect();
         self.tree.tree.refresh();
+        // Files came or went (also outside myDE): their Git colors follow.
+        if !self.tree.tree.rows.iter().map(|e| &e.rel).eq(&before) {
+            self.git_saved();
+        }
         self.tree.refreshed = Instant::now();
         self.tree.selected = keep
             .and_then(|r| self.tree.tree.index_of(&r))
