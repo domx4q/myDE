@@ -228,6 +228,7 @@ pub fn action_name(id: &str) -> String {
         "VimPluginToggle" => Some("Vim Emulator"),
         "ToggleInlayHints" => Some("Show Parameter Name Hints"),
         "myDE.BuildOptions" => Some("Compiler-Optionen (dieses Projekt, z. B. -m32)"),
+        "myDE.RestartLanguageServer" => Some("Sprachserver neu starten"),
         "myDE.Glossary" => Some("Glossar (Befehle und Syntax: Bash, SQL, C, Make, gdb)"),
         _ => None,
     };

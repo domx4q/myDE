@@ -41,6 +41,7 @@ pub(crate) use myde_core::build::{BYTE_COLUMNS, with_byte_columns};
 /// Keys that reach myDE while a program runs in the focused Run window (and Esc).
 const RUN_GLOBAL: &[&str] = &[
     "ActivateRunToolWindow",
+    "ActivateDebugToolWindow",
     "ActivateTerminalToolWindow",
     "ActivateProjectToolWindow",
     "ActivateBookmarksToolWindow",
@@ -385,6 +386,14 @@ impl App {
             .is_some_and(|c| c.first().is_some_and(|p| p == "cargo") || c.get(2).is_some_and(|a| a == "."));
         if let Some(c) = config.as_ref().filter(|_| !module) {
             t.cwd = c.cwd_in(&self.config_root(&t.file), &t.cwd);
+        }
+        let classpath =
+            config.as_ref().and_then(|c| c.env_pairs().into_iter().find(|(k, v)| k == "CLASSPATH" && !v.is_empty()));
+        if let Some((_, cp)) = classpath.filter(|_| t.kind == Kind::Script) {
+            t.command
+                .iter_mut()
+                .chain(t.steps.iter_mut().map(|s| &mut s.argv))
+                .for_each(|a| build::add_java_classpath(a, &cp));
         }
         t.config = config;
         t
@@ -1024,6 +1033,9 @@ impl App {
         if self.run.phase == Phase::Running {
             if ids.iter().any(|id| RUN_GLOBAL.contains(&id.as_str())) {
                 return false;
+            }
+            if crate::bottom::page_key(&mut self.run.console, k) {
+                return true;
             }
             let ctrl_shift = k.modifiers.contains(KeyModifiers::CONTROL | KeyModifiers::SHIFT);
             match k.code {

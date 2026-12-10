@@ -165,6 +165,7 @@ impl Feature {
                 "ActivateProblemsViewToolWindow",
                 "GotoNextError",
                 "GotoPreviousError",
+                "myDE.RestartLanguageServer",
             ],
             Feature::Format => &["ReformatCode"],
             Feature::Templates => &["ExpandLiveTemplateByTab", "InsertLiveTemplate"],

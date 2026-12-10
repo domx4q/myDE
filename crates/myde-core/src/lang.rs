@@ -846,9 +846,9 @@ static JSON_DEF: LangDef = LangDef {
     id: "json",
     name: "JSON",
     feature: Some("lang-data"),
-    extensions: &["json", "jsonc"],
+    extensions: &["json", "jsonc", "json5"],
     filenames: &[],
-    aliases: &["jsonc"],
+    aliases: &["jsonc", "json5"],
     shebangs: &[],
     line_comment: Some("//"),
     block_comment: Some(("/*", "*/")),
@@ -1198,6 +1198,18 @@ pub fn all() -> Vec<Lang> {
 impl Lang {
     pub const C: Lang = Lang(&C_DEF);
     pub const PLAIN: Lang = Lang(&PLAIN_DEF);
+
+    /// Comments are allowed in `path` of this language: not in plain JSON, but in JSONC and JSON5
+    /// and in the JSON files of tools that read them (`tsconfig*.json`, `jsconfig*.json`, `.vscode/`).
+    pub fn comments_in(self, path: &Path) -> bool {
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let in_vscode = path.parent().and_then(Path::file_name).is_some_and(|d| d == ".vscode");
+        self.id != "json"
+            || !name.ends_with(".json")
+            || name.starts_with("tsconfig")
+            || name.starts_with("jsconfig")
+            || in_vscode
+    }
 
     /// By file name (`Makefile`), else extension; unknown: `PLAIN`.
     pub fn from_path(path: &Path) -> Lang {

@@ -155,6 +155,10 @@ pub fn config_dir() -> PathBuf {
 }
 
 const MARKERS: [&str; 4] = [".git", "CMakeLists.txt", "Makefile", "compile_commands.json"];
+/// Build files of other languages: they mark the project where no folder above has one of
+/// `MARKERS` (inside a repository its root stays the project, with all its subprojects), and never
+/// from the home folder up: a `package.json` of `npm install` in `~` would take in every loose file.
+const MANIFESTS: [&str; 4] = ["Cargo.toml", "go.mod", "package.json", "pyproject.toml"];
 
 /// Absolute, with `.` and `..` resolved by name (symlinks are kept), so one file has one spelling:
 /// `build/../a.c` and `./a.c` are both `<cwd>/a.c`.
@@ -174,10 +178,45 @@ pub fn clean(p: &Path) -> PathBuf {
     out
 }
 
+/// The project of `start`: the closest folder (itself or above) with a marker, else its folder.
 pub fn project_root(start: &Path) -> PathBuf {
+    root_of(start, std::env::var_os("HOME").map(PathBuf::from).as_deref())
+}
+
+fn root_of(start: &Path, home: Option<&Path>) -> PathBuf {
     let start = clean(start);
     let dir = if start.is_dir() { start.clone() } else { start.parent().map_or(start.clone(), Path::to_path_buf) };
-    dir.ancestors().find(|a| MARKERS.iter().any(|m| a.join(m).exists())).map_or(dir.clone(), Path::to_path_buf)
+    if let Some(root) = dir.ancestors().find(|a| MARKERS.iter().any(|m| a.join(m).exists())) {
+        return root.to_path_buf();
+    }
+    let manifest = |a: &Path, m: &str| a.join(m).is_file() && home.is_none_or(|h| !h.starts_with(a));
+    let Some(root) = dir.ancestors().find(|a| MANIFESTS.iter().any(|m| manifest(a, m))) else { return dir };
+    // A member of a Cargo workspace: the workspace is the project (as for cargo and rust-analyzer).
+    let workspace = |a: &Path| {
+        manifest(a, "Cargo.toml")
+            && std::fs::read_to_string(a.join("Cargo.toml")).is_ok_and(|t| t.lines().any(|l| l.trim() == "[workspace]"))
+    };
+    let member = manifest(root, "Cargo.toml");
+    root.ancestors().skip(1).find(|a| member && workspace(a)).unwrap_or(root).to_path_buf()
+}
+
+/// `a.c:12` or `a.c:12:5` as in compiler messages: the file and its 1-based line and column.
+/// Unchanged when a file has that very name or the end is no line number.
+pub fn file_place(arg: &Path) -> (PathBuf, Option<(usize, usize)>) {
+    let num = |t: &str| t.bytes().all(|b| b.is_ascii_digit()).then(|| t.parse::<usize>().ok()).flatten();
+    let split = |s: &str| -> Option<(String, usize, usize)> {
+        let (rest, last) = s.rsplit_once(':')?;
+        let last = num(last)?;
+        let (file, line, col) = match rest.rsplit_once(':').and_then(|(f, l)| Some((f, num(l)?))) {
+            Some((file, line)) => (file, line, last),
+            None => (rest, last, 1),
+        };
+        (!file.is_empty()).then(|| (file.to_string(), line, col))
+    };
+    match arg.to_str().filter(|_| !arg.exists()).and_then(split) {
+        Some((file, line, col)) => (PathBuf::from(file), Some((line, col))),
+        None => (arg.to_path_buf(), None),
+    }
 }
 
 /// `name` is an executable file in one of the PATH folders.
@@ -239,6 +278,57 @@ mod tests {
             "error: 'rustfmt' is not installed for the toolchain 'stable-x86_64-unknown-linux-gnu'"
         ));
         assert!(!rustup_missing("error: could not compile `foo`"));
+    }
+
+    #[test]
+    fn build_files_of_other_languages_mark_a_project() {
+        let d = tmp("manifests");
+        let put = |f: &str, text: &str| {
+            let p = d.join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        };
+        put("rs/Cargo.toml", "[package]\nname = \"a\"\n");
+        put("go/go.mod", "module m\n");
+        put("js/package.json", "{}\n");
+        put("py/pyproject.toml", "[project]\n");
+        for (file, root) in
+            [("rs/src/main.rs", "rs"), ("go/cmd/x/main.go", "go"), ("js/src/a.js", "js"), ("py/pkg/m.py", "py")]
+        {
+            assert_eq!(root_of(&d.join(file), None), d.join(root), "{file}");
+        }
+        // A C project or a repository stays the project of everything inside, as before.
+        put("c/Makefile", "");
+        put("c/web/package.json", "{}\n");
+        assert_eq!(root_of(&d.join("c/main.c"), None), d.join("c"));
+        assert_eq!(root_of(&d.join("c/web/a.js"), None), d.join("c"));
+        put("repo/.git/HEAD", "");
+        put("repo/a/b/Cargo.toml", "[package]\n");
+        assert_eq!(root_of(&d.join("repo/a/b/src/main.rs"), None), d.join("repo"));
+        // A Cargo workspace is the project of its members.
+        put("ws/Cargo.toml", "[workspace]\nmembers = [\"app\"]\n");
+        put("ws/app/Cargo.toml", "[package]\nname = \"app\"\n");
+        assert_eq!(root_of(&d.join("ws/app/src/main.rs"), None), d.join("ws"));
+        assert_eq!(root_of(&d.join("ws/app"), None), d.join("ws"), "a folder too");
+        put("ws/app/.git/HEAD", "");
+        assert_eq!(root_of(&d.join("ws/app/src/main.rs"), None), d.join("ws/app"), "own repository");
+        // A package.json from `npm install` in the home folder marks nothing.
+        put("home/package.json", "{}\n");
+        assert_eq!(root_of(&d.join("home/uni/a.c"), Some(&d.join("home"))), d.join("home/uni"));
+        assert_eq!(root_of(&d.join("home/uni/a.c"), Some(&d.join("home/uni"))), d.join("home/uni"), "above ~");
+        assert_eq!(root_of(&d.join("js/src/a.js"), Some(&d.join("home"))), d.join("js"), "outside ~");
+    }
+
+    #[test]
+    fn file_place_reads_line_and_column_of_a_missing_name() {
+        let p = |s: &str| file_place(Path::new(s));
+        let at = |f: &str, l: usize, c: usize| (PathBuf::from(f), Some((l, c)));
+        assert_eq!(p("/nix/a.c:12"), at("/nix/a.c", 12, 1));
+        assert_eq!(p("/nix/a.c:12:5"), at("/nix/a.c", 12, 5));
+        assert_eq!(p("/nix/x:y:3"), at("/nix/x:y", 3, 1));
+        for same in ["/nix/a.c", "/nix/a.c:", "/nix/a.c:x", "/nix/a.c:-1", ":12", "/nix/a.c:12:"] {
+            assert_eq!(p(same), (PathBuf::from(same), None), "{same}");
+        }
     }
 
     #[test]

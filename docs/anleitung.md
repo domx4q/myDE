@@ -62,6 +62,16 @@ Sind clangd oder clang-format nur mit Versionsnummer installiert (`clangd-19`,
 
     ./myde-kitty datei.c     # eigenes kitty-Fenster, alle Tasten (fehlt kitty: aktuelles Terminal)
     ./myde datei.c           # im aktuellen Terminal
+    ./myde datei.c:12:5      # an Zeile 12, Spalte 5 (wie in Compiler-Meldungen; Spalte darf fehlen)
+    ./myde -- -v             # nach `--` sind alles Dateien, auch Namen mit `-` am Anfang
+
+Gibt es eine Datei, die wirklich `datei.c:12` heißt, öffnet myDE diese. Ein fehlender Ordner (`myde
+gibtsnicht/`) ist ein Fehler, statt eine neue Datei anzulegen.
+
+Das Projekt (Baum, Suchen, Sprachserver) ist der nächste Ordner über der Datei mit `.git`, `Makefile`,
+`CMakeLists.txt` oder `compile_commands.json`. Gibt es keinen, zählen auch `Cargo.toml`, `go.mod`,
+`package.json` und `pyproject.toml` (nicht im Home-Ordner selbst); bei einem Cargo-Workspace ist es der
+Workspace. Ohne all das ist es der Ordner der Datei.
 
 Einstellungen liegen in `config/` neben dem Programm (`config.toml`, `keymap.xml` im JetBrains-Format,
 `templates.toml` für eigene Live Templates). Fehlt der Ordner, liest myDE `~/.config/myde`.
@@ -192,6 +202,9 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
   Im Run-Fenster öffnet ein einfacher Klick einen Fehler erst beim Loslassen, Ziehen öffnet nichts.
 - Fehlerstellen im Run-Fenster (Compiler, Sanitizer, Python, Node, Shell, SQL …) sind unterstrichen:
   `↑/↓` wählt eine, `Enter`, `F4` oder ein Klick öffnet sie.
+- Läuft ein Programm im Run-Fenster, bekommt es alle Tasten außer `Esc`, den Fenstertasten (`Alt+1` bis
+  `Alt+6`, `Alt+F12`) und Run/Stop. Zurückblättern: Mausrad oder `Shift+PgUp`/`Shift+PgDn` (in `less`,
+  `vim` usw. bewegt das Mausrad den Text, `Shift+PgUp` bekommt das Programm).
 - `.md`-Notizen erscheinen als Leseansicht: Überschriften, Listen, Tabellen und Codeblöcke formatiert.
   `Ctrl+C` in einem Codeblock kopiert den ganzen Block; `Shift+↑/↓` markiert Zeilen;
   `Ctrl+F` sucht, `Ctrl+F12` springt zu Überschriften.
@@ -214,6 +227,7 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
 | Ctrl+Q | Doku (`Ctrl+C` im Fenster kopiert sie) |
 | Ctrl+F1 | ganze Fehlermeldung am Caret (`Ctrl+C` kopiert sie) |
 | Ctrl+B / Ctrl+Klick | zur Definition |
+| Ctrl+Shift+B | zur Typdeklaration (des Typs der Variablen am Caret; braucht den Sprachserver) |
 | Alt+F7 | Verwendungen |
 | Shift+F6 | Umbenennen (C: auch Makros und geschlossene Dateien des Projekts) |
 | Alt+Enter | Schnellkorrektur |
@@ -224,7 +238,7 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
 | Ctrl+Alt+O | unbenutzte Includes entfernen |
 | Ctrl+Shift+F7 | Verwendungen markiert lassen (`Esc`: weg) |
 | Ctrl+F6 | Signatur ändern (Alt+↑↓ verschieben, Alt+Einfg neu, Alt+Entf weg) |
-| Alt+Entf | Sicher löschen (mit Verwendungen: erst Liste, nochmals: trotzdem) |
+| Alt+Entf | Sicher löschen (mit Verwendungen: erst Liste, nochmals – auch in der Liste: trotzdem) |
 | Ctrl+Alt+Shift+T | Refactor-Menü |
 | Ctrl+Alt+T | Umgeben mit (if, Schleife, Block, `#if 0` …; Ziffer wählt) |
 | Ctrl+Shift+Entf | Auspacken (if/else, Schleife, Block entfernen) |
@@ -304,6 +318,10 @@ Aufruf oder Variable, Klick auf `▸` oder Doppelklick klappt auf, das Mausrad b
   ohne `-g`.
 - Stürzt das Programm ab, hält es an der Stelle an und die Statuszeile nennt das Signal, z. B.
   `Signal 11 (Segmentation fault)`.
+- Findet die Speicherprüfung (AddressSanitizer, `-fsanitize=address`) einen Fehler, hält das Programm
+  ebenfalls an: Der Aufrufstapel zeigt die Zeile in `main`, die Statuszeile die Zusammenfassung, z. B.
+  `Sanitizer-Fehler – AddressSanitizer: heap-buffer-overflow main.c:4 in main`, den ganzen Bericht die
+  Konsole. Wer `ASAN_OPTIONS` selbst setzt (Umgebung oder Run-Konfiguration), behält seine Einstellung.
 - Hinter dem Ende von `main` gibt es keinen Quelltext mehr: `F8` läuft dann bis zum Programmende.
 
 Braucht gdb ab Version 14 (Debian 13: 16; Debian 12 hat nur 13 – dann meldet `myde --check` das).
@@ -344,7 +362,9 @@ Eigene Vorlagen in `templates.toml` im Einstellungsordner (Format und Beispiele:
 
 Neben C kennt myDE C++, Rust, Python, Shell, Go, JavaScript/TypeScript, Java und SQL (Farben,
 `Ctrl+/`, Einrückung, `Ctrl+F12`, `Shift+F10`); Markdown, TOML, JSON, YAML, Makefile und CMake nur
-farbig (dazu `Ctrl+/`, außer in Markdown). Die Voreinstellung `klausur` enthält nur C.
+farbig (dazu `Ctrl+/`, außer in Markdown). JSON kennt keine Kommentare: in `.json` setzt `Ctrl+/` keine
+`//`; `.jsonc`, `.json5`, `tsconfig*.json`, `jsconfig*.json` und `.vscode/*.json` bekommen sie.
+Die Voreinstellung `klausur` enthält nur C.
 
 **Shell:** `Shift+F10` startet das Skript mit der Shell aus der `#!`-Zeile (sonst bash). Fehler zeigt
 myDE schon beim Tippen, ohne das Skript auszuführen: mit shellcheck samt Hinweisen (z. B. fehlende
@@ -389,7 +409,9 @@ unvollständig), `pylsp` (apt: python3-pylsp python3-pyflakes – ohne pyflakes 
 `sqls`. Mehrere Server laufen gleichzeitig; die Statuszeile zeigt den der aktiven Datei. „Server aus“
 nennt den Eintrag, der ihn einschaltet; „fehlt“ heißt nicht installiert (bei rustup oft nur der
 Platzhalter ohne Komponente); „gibt es nicht“ und „ist nicht ausführbar“ meinen den Pfad in `command`;
-„abgestürzt“ nennt die letzte Fehlermeldung des Servers. rust-analyzer lädt auch einzelne `.rs`-Dateien
+„abgestürzt“ nennt die letzte Fehlermeldung des Servers; nach fünf Abstürzen in Folge bleibt er aus, bis
+`Ctrl+Shift+A` → „Sprachserver neu starten“ ihn für die Sprache der aktiven Datei wieder startet (auch
+nach dem Nachinstallieren eines fehlenden Servers). rust-analyzer lädt auch einzelne `.rs`-Dateien
 ohne `Cargo.toml` und Projekte in tieferen Unterordnern (er startet dafür einmal neu). Er prüft mit
 `cargo check` beim Speichern: Compilerfehler erscheinen erst dann. Ohne Server bietet `Ctrl+Space` die
 Wörter offener Dateien der Sprache und ihre Schlüsselwörter an, `Ctrl+B` findet Funktionen und Typen
@@ -401,7 +423,10 @@ TypeScript `{ x }`), fragt ein Dialog nach dem neuen Namen, und der Server schre
 `Ctrl+Alt+L` formatiert C/C++ mit clang-format, sonst mit rustfmt, black, gofmt, prettier (ohne
 Projekt-Konfiguration), shfmt oder sqlformat – ersetzbar mit `[format.<sprache>] command = [...]`.
 Außerhalb von C/C++ immer die ganze Datei, auch bei einer Auswahl. rustfmt bekommt die `edition` aus
-der `Cargo.toml` der Datei.
+der `Cargo.toml` der Datei. shfmt und prettier rücken ein wie der Editor (Einrückungsbreite; Tabs, wenn die
+Datei mit Tabs eingerückt ist oder `use_tabs` gilt), außer das Projekt hat eine eigene Einstellung: Mit `.editorconfig`
+nimmt shfmt deren Werte; prettier bekommt bei `.editorconfig`, `.prettierrc*` oder `prettier.config.*`
+keine Vorgabe und rückt mit seinen eigenen 2 Leerzeichen ein (Projektdateien liest es nicht, s. o.).
 
 **Unterprojekte:** Liegen in einem Repository mehrere Projekte in Unterordnern, gehört jede Datei
 zum nächsten Ordner über ihr mit `Makefile`, `CMakeLists.txt`, `compile_flags.txt`,
@@ -422,6 +447,8 @@ Umgebung (`NAME=wert`) und Arbeitsordner je Hauptdatei, gespeichert in `.myde/ru
 (Unter-)Projekt der aktiven Datei.
 In der Liste startet `Enter` und merkt die Wahl für `Shift+F10`, `F4` bearbeitet, `Entf` löscht.
 Argumente schreibt man wie in der Shell (`10 "zwei Wörter"`). `Shift+F9` (Debugger) nutzt sie auch.
+Java: `CLASSPATH=…` gilt auch für Programme aus mehreren Dateien (myDE hängt es an seinen eigenen
+Klassenpfad an, für `javac` wie für `java`).
 
 **Compiler-Optionen eines Projekts** (`Alt+Shift+F10` → „Compiler-Optionen …“, oder Ctrl+Shift+A
 „Compiler-Optionen“): zusätzliche Optionen (`-m32`, `-std=c99`, `-O0`, `-DN=10`), weggelassene

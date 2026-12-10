@@ -229,9 +229,9 @@ impl App {
     fn reformat_with_formatter(&mut self) {
         let Some(dv) = self.active_doc() else { return };
         let lang = dv.doc.lang;
-        let cmd: Vec<String> = match self.config.format.languages.get(lang.id) {
-            Some(c) => c.command.clone(),
-            None => lang.formatter.iter().map(|a| a.to_string()).collect(),
+        let (cmd, own): (Vec<String>, bool) = match self.config.format.languages.get(lang.id) {
+            Some(c) => (c.command.clone(), true),
+            None => (lang.formatter.iter().map(|a| a.to_string()).collect(), false),
         };
         if cmd.first().is_none_or(String::is_empty) {
             return self.set_status(format!("Kein Formatierer für {} ([format.{}] command)", lang.name, lang.id));
@@ -241,9 +241,12 @@ impl App {
             "{edition}" => rust_edition(&dv.doc.path),
             _ => a.replace("{file}", &file),
         };
-        let argv: Vec<String> = cmd.iter().map(place).collect();
+        let mut argv: Vec<String> = cmd.iter().map(place).collect();
         // The folder of a new file may not exist yet.
         let cwd = dv.doc.path.ancestors().skip(1).find(|d| d.is_dir()).unwrap_or(&self.root).to_path_buf();
+        if !own {
+            argv.extend(indent_flags(&argv[0], &self.doc_settings(), &cwd));
+        }
         let text = dv.doc.rope().to_string();
         let formatted = match pipe(&argv, &text, &cwd) {
             // A formatter that rewrites the file itself prints nothing: never empty the text.
@@ -313,6 +316,34 @@ fn same_code(before: &str, new: &str) -> usize {
     let at_word = before.chars().last().is_none_or(char::is_whitespace);
     let pos = if at_word { after(code) } else { after(code - 1).map(|i| i + 1) };
     pos.unwrap_or(new.trim_end().chars().count())
+}
+
+/// The editor's indentation for shfmt and prettier, which take their own otherwise (tabs, 2
+/// spaces). None when a folder from `dir` up has a config of the tool: shfmt reads `.editorconfig`
+/// only without such flags, and flags would override prettier's files.
+fn indent_flags(exe: &str, st: &Settings, dir: &Path) -> Vec<String> {
+    let has = |config: &dyn Fn(&str) -> bool| {
+        dir.ancestors().any(|d| {
+            std::fs::read_dir(d)
+                .is_ok_and(|mut es| es.any(|e| e.is_ok_and(|e| e.file_name().to_str().is_some_and(config))))
+        })
+    };
+    let tabs = st.indent_unit == "\t";
+    let width = st.indent_width().to_string();
+    let flags: &[&str] = match exe.rsplit('/').next() {
+        Some("shfmt") if !has(&|n| n == ".editorconfig") => &["-i", if tabs { "0" } else { &width }],
+        Some("prettier")
+            if !has(&|n| n == ".editorconfig" || n.starts_with(".prettierrc") || n.starts_with("prettier.config.")) =>
+        {
+            if tabs {
+                &["--use-tabs", "--tab-width", &width]
+            } else {
+                &["--tab-width", &width]
+            }
+        }
+        _ => &[],
+    };
+    flags.iter().map(|f| f.to_string()).collect()
 }
 
 /// The edition `cargo fmt` would use for `file`: that of its package, 2021 without one.

@@ -717,7 +717,7 @@ impl App {
             }
             #[cfg(feature = "run")]
             if self.run.open {
-                self.run.console.scroll(if down { -3 } else { 3 });
+                self.run.console.wheel(down);
             }
             return;
         }

@@ -45,6 +45,9 @@ pub enum Pending {
     Definition {
         from: (PathBuf, usize),
     },
+    TypeDefinition {
+        from: (PathBuf, usize),
+    },
     /// `workspace/executeCommand`; edits arrive as `workspace/applyEdit`.
     Command,
     References {
@@ -159,6 +162,8 @@ pub type Stamp = (Option<std::time::SystemTime>, u64);
 struct Server {
     /// The server answers `textDocument/inlayHint` (Spec 13.5).
     inlays: bool,
+    /// The server answers `textDocument/typeDefinition` (Ctrl+Shift+B).
+    type_definition: bool,
     /// `renameProvider: true` without `prepareProvider` (pylsp): `prepareRename` is unknown there.
     no_prepare_rename: bool,
     /// Shown beside the name while ready: rust-analyzer without the standard library's sources.
@@ -208,6 +213,7 @@ impl Server {
             state,
             legend: (Vec::new(), Vec::new()),
             inlays: false,
+            type_definition: false,
             no_prepare_rename: false,
             note: Arc::default(),
             fault: None,
@@ -403,6 +409,8 @@ impl Server {
                         self.legend = semantic_legend(v);
                         let hints = &v["capabilities"]["inlayHintProvider"];
                         self.inlays = !hints.is_null() && hints != &json!(false);
+                        let types = &v["capabilities"]["typeDefinitionProvider"];
+                        self.type_definition = !types.is_null() && types != &json!(false);
                         self.no_prepare_rename = v["capabilities"]["renameProvider"] == json!(true);
                         let enc = v["capabilities"]["positionEncoding"].as_str();
                         // pylsp names none (UTF-16 then), but counts Python's characters.
@@ -667,9 +675,10 @@ impl Server {
             LspState::Missing if name == "clangd" => Some("ohne clangd: Fehler von gcc".to_string()),
             LspState::Missing if self.fault.is_some() => self.fault.clone(),
             LspState::Missing => Some(format!("{name} fehlt ({})", install_hint(name))),
+            // The action first: the status bar cuts long labels at the end.
             LspState::Crashed => Some(match &self.reason {
-                Some(why) => format!("{name} abgestürzt: {why}"),
-                None => format!("{name} abgestürzt"),
+                Some(why) => format!("{name} abgestürzt (Sprachserver neu starten): {why}"),
+                None => format!("{name} abgestürzt (Sprachserver neu starten)"),
             }),
         }
     }
@@ -855,6 +864,11 @@ impl Lsp {
             .is_none_or(|i| matches!(self.servers[i].state, LspState::Disabled | LspState::Missing | LspState::Crashed))
     }
 
+    /// The ready server of `path` answers `textDocument/typeDefinition`; `None` without one.
+    pub fn type_definition_for(&self, path: &Path) -> Option<bool> {
+        self.server_of(path).map(|i| &self.servers[i]).filter(|s| s.is_ready()).map(|s| s.type_definition)
+    }
+
     pub fn is_ready_for(&self, path: &Path) -> bool {
         self.server_of(path).is_some_and(|i| self.servers[i].is_ready())
     }
@@ -909,6 +923,21 @@ impl Lsp {
         for s in &mut self.servers {
             s.restart();
         }
+    }
+
+    /// Action „Sprachserver neu starten“: the server of language `lang` starts again on the next
+    /// tick, with a new count of crashes. Its program name; `None` without a server for `lang`.
+    pub fn restart_lang(&mut self, lang: &'static str) -> Option<String> {
+        let i = self.server_for(lang)?;
+        let s = &mut self.servers[i];
+        // Installed meanwhile? A missing program is looked for again.
+        if s.state == LspState::Missing {
+            s.state = LspState::Off;
+        }
+        s.restart();
+        s.restarts = 0;
+        let name = s.cmd.first().map_or("", |c| c.rsplit('/').next().unwrap_or(c));
+        Some(name.to_string())
     }
 
     pub fn ensure_started(&mut self, docs: &[DocView]) {

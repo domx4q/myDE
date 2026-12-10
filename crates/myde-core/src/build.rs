@@ -475,6 +475,20 @@ fn java_plan(file: &Path, root: &Path) -> Option<Plan> {
     })
 }
 
+/// A run configuration's `CLASSPATH` for a command of `java_plan`: `-cp` hides the variable, so it
+/// goes behind the classes of `java -cp` and becomes the `-cp` of `javac`.
+pub fn add_java_classpath(argv: &mut Vec<String>, classpath: &str) {
+    match argv.first().map(String::as_str) {
+        Some("java") if argv.get(1).is_some_and(|a| a == "-cp") && argv.len() > 2 => {
+            argv[2] = format!("{}:{classpath}", argv[2]);
+        }
+        Some("javac") if !argv.iter().any(|a| a == "-cp") => {
+            argv.splice(1..1, ["-cp".to_string(), classpath.to_string()]);
+        }
+        _ => {}
+    }
+}
+
 /// How far the `build/` of a CMake project in `root` is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CMakeState {
@@ -1024,6 +1038,19 @@ mod tests {
         let single = language_plan("rust", &d.join("hello.rs"), &d, "").unwrap();
         assert_eq!(single.steps, vec![s(&["rustc", "--edition", "2021", "-g", "hello.rs", "-o", "build/hello"])]);
         assert_eq!(single.launch, Launch::Program(d.join("build/hello")));
+    }
+
+    #[test]
+    fn a_configured_classpath_joins_the_java_commands() {
+        let mut run = s(&["java", "-cp", "/p/build/java:/p", "Main"]);
+        add_java_classpath(&mut run, "/lib/a.jar");
+        assert_eq!(run, s(&["java", "-cp", "/p/build/java:/p:/lib/a.jar", "Main"]));
+        let mut compile = s(&["javac", "-d", "out", "Main.java"]);
+        add_java_classpath(&mut compile, "/lib/a.jar");
+        assert_eq!(compile, s(&["javac", "-cp", "/lib/a.jar", "-d", "out", "Main.java"]));
+        let mut single = s(&["java", "Main.java"]);
+        add_java_classpath(&mut single, "/lib/a.jar");
+        assert_eq!(single, s(&["java", "Main.java"]), "the variable itself works there");
     }
 
     #[test]

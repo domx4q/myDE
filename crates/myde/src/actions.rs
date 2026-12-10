@@ -183,6 +183,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "GotoAction",
     "myDE.Glossary",
     "myDE.BuildOptions",
+    "myDE.RestartLanguageServer",
     "SearchEverywhere",
     "RecentFiles",
     "FileStructurePopup",
@@ -724,6 +725,12 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         "MoveLineDown" | "MoveStatementDown" => edit_op(app, |d, _| lines::move_lines(d, false)),
         "EditorJoinLines" => edit_op(app, |d, _| lines::join_lines(d)),
         "EditorToggleCase" => edit_op(app, |d, _| Some(lines::toggle_case(d))),
+        "CommentByLineComment" | "CommentByBlockComment"
+            if app.active_doc().is_some_and(|d| !d.doc.lang.comments_in(&d.doc.path)) =>
+        {
+            app.set_status("JSON kennt keine Kommentare");
+            true
+        }
         "CommentByLineComment" => edit_op(app, lines::comment_line),
         "CommentByBlockComment" => edit_op(app, |d, _| lines::comment_block(d)),
         "$Undo" => undo_redo(app, true),
@@ -809,8 +816,13 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
             true
         }
         #[cfg(feature = "lsp")]
-        "GotoDeclaration" | "GotoImplementation" | "GotoTypeDeclaration" => {
+        "GotoDeclaration" | "GotoImplementation" => {
             app.goto_declaration();
+            true
+        }
+        #[cfg(feature = "lsp")]
+        "GotoTypeDeclaration" => {
+            app.goto_type_declaration();
             true
         }
         "GotoFile" => {
@@ -836,6 +848,11 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         #[cfg(feature = "run")]
         "myDE.BuildOptions" => {
             app.open_build_options();
+            true
+        }
+        #[cfg(feature = "lsp")]
+        "myDE.RestartLanguageServer" => {
+            app.restart_language_server();
             true
         }
         "SearchEverywhere" => {
