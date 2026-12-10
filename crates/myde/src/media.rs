@@ -233,7 +233,7 @@ pub fn pdf_text(cmd: &[String], file: &Path, limit: Duration) -> Result<String, 
             Err("die PDF enthält keinen Text (eingescannt?)".into())
         }
         Ok(t) if status.success() => Ok(page_breaks(&t)),
-        Ok(_) => Err(format!("{exe} meldet einen Fehler")),
+        Ok(_) => Err(format!("{exe} meldet einen Fehler: PDF beschädigt oder mit Passwort geschützt?")),
         Err(e) => Err(e.to_string()),
     }
 }
@@ -334,10 +334,15 @@ impl App {
         let result = file.map_err(|e| e.to_string()).and_then(|f| pdf_text(&self.config.notes.pdf_text, &f, PDF_LIMIT));
         match result {
             Ok(t) => t,
-            Err(e) => format!(
-                "Kein Text für {name} ({e}).\n\nF4 öffnet das Original im Betrachter.\n\
-                 Text aus PDFs braucht pdftotext (apt: poppler-utils) oder ein Archiv von scripts/release.sh.\n"
-            ),
+            Err(e) => {
+                // Installing it only helps where it is missing, not with a scan or a password.
+                let hint = if e.ends_with("nicht gefunden") {
+                    "Text aus PDFs braucht pdftotext (apt: poppler-utils) oder ein Archiv von scripts/release.sh.\n"
+                } else {
+                    ""
+                };
+                format!("Kein Text für {name} ({e}).\n\nF4 öffnet das Original im Betrachter.\n{hint}")
+            }
         }
     }
 

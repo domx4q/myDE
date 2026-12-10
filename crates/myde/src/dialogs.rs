@@ -115,8 +115,9 @@ impl App {
         if self.reading_active() {
             return self.reading_find_step(&matches, forward);
         }
-        let Some(from) = self.active_doc().map(|d| d.doc.sels().primary().from()) else { return };
-        let pos = if forward { from + 1 } else { from };
+        let Some(sel) = self.active_doc().map(|d| d.doc.sels().primary()) else { return };
+        // On from a selected hit; a hit right at a bare caret counts (Ctrl+Home, F3).
+        let pos = if forward && !sel.is_empty() { sel.from() + 1 } else { sel.from() };
         let Some(i) = search::next_index(&matches, pos, forward) else {
             self.set_status("Keine Treffer");
             return;
@@ -357,12 +358,21 @@ impl App {
             return;
         };
         let tab = self.settings.tab_width;
+        let here = self.current_place();
         let i = self.active;
         let Some(dv) = self.docs.get_mut(i) else { return };
+        // The reading view: its own lines, as the status bar counts them.
+        if let Some(r) = dv.reading.as_mut() {
+            return r.move_to(line - 1, false);
+        }
         let rope = dv.doc.rope();
         let pos = pos_at_col(rope, (line - 1).min(last_line(rope)), col.saturating_sub(1), tab);
         dv.doc.set_sels(Selections::caret(pos));
         dv.view.follow = true;
+        if let Some(here) = here.filter(|h| h.1 != pos) {
+            self.push_back(here);
+            self.forward.clear();
+        }
     }
 
     pub(crate) fn recovery_key(&mut self, k: &KeyEvent) -> bool {

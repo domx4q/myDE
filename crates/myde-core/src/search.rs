@@ -29,7 +29,12 @@ impl Query {
             .multi_line(true)
             .build()
             .map(Some)
-            .map_err(|e| e.to_string())
+            // Several lines with the pattern and a marker; the last one names the mistake.
+            .map_err(|e| {
+                let e = e.to_string();
+                let last = e.lines().last().unwrap_or_default();
+                format!("Ungültiger Ausdruck: {}", last.trim_start_matches("error: "))
+            })
     }
 }
 
@@ -97,32 +102,44 @@ pub fn next_index(matches: &[(usize, usize)], pos: usize, forward: bool) -> Opti
     }
 }
 
-/// `replacement` for the regex crate: `$1a` is group 1 and `a`, as in JetBrains (the crate reads
-/// a group named `1a`, which cannot exist, and would drop the text).
-pub fn template(replacement: &str) -> String {
-    let c: Vec<char> = replacement.chars().collect();
+/// `replacement` for the regex crate, read as in JetBrains: `$1a` is group 1 and `a`, `$12` with
+/// one group is group 1 and `2`; `\n` `\t` are a line break and a tab, `\\` and `\$` the characters.
+/// A group that `re` does not have stays as typed (`$HOME`): the crate would drop it.
+pub fn template(re: &Regex, replacement: &str) -> String {
     let mut out = String::new();
-    let mut i = 0;
-    while i < c.len() {
-        if c[i] == '$' && c.get(i + 1) == Some(&'$') {
-            out.push_str("$$");
-            i += 2;
-            continue;
+    let mut rest = replacement;
+    while let Some(i) = rest.find(['$', '\\']) {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        let escape = [("$$", "$$"), ("\\$", "$$"), ("\\\\", "\\"), ("\\n", "\n"), ("\\t", "\t")];
+        if let Some((from, to)) = escape.iter().find(|(from, _)| rest.starts_with(from)) {
+            out.push_str(to);
+            rest = &rest[from.len()..];
+        } else if let Some((name, len)) = group(re, rest) {
+            out.push_str(&format!("${{{name}}}"));
+            rest = &rest[len..];
+        } else {
+            out.push_str(if rest.starts_with('$') { "$$" } else { "\\" });
+            rest = &rest[1..];
         }
-        if c[i] == '$' {
-            let j = (i + 1..c.len()).find(|&j| !c[j].is_ascii_digit()).unwrap_or(c.len());
-            if j > i + 1 && (c[j..].first().is_some_and(|d| d.is_alphanumeric() || *d == '_')) {
-                out.push_str("${");
-                out.extend(&c[i + 1..j]);
-                out.push('}');
-                i = j;
-                continue;
-            }
-        }
-        out.push(c[i]);
-        i += 1;
     }
-    out
+    out + rest
+}
+
+/// The group of `re` that `s` starts with (`$1`, `$name`, `${name}`) and the bytes it takes.
+fn group<'a>(re: &Regex, s: &'a str) -> Option<(&'a str, usize)> {
+    let exists = |n: &str| match n.parse::<usize>() {
+        Ok(i) => i < re.captures_len(),
+        Err(_) => re.capture_names().flatten().any(|g| g == n),
+    };
+    let s = s.strip_prefix('$')?;
+    if let Some(n) = s.strip_prefix('{').and_then(|r| r.split_once('}')).map(|(n, _)| n) {
+        return exists(n).then_some((n, n.len() + 3));
+    }
+    let end = |part: fn(char) -> bool| s.find(|c| !part(c)).unwrap_or(s.len());
+    let (word, digits) = (end(|c| c.is_ascii_alphanumeric() || c == '_'), end(|c| c.is_ascii_digit()));
+    let ends = if digits > 0 { (1..=digits).rev() } else { (word.max(1)..=word).rev() };
+    ends.map(|e| &s[..e]).find(|n| exists(n)).map(|n| (n, n.len() + 1))
 }
 
 pub fn expand(re: &Regex, hay: &str, replacement: &str, regex: bool) -> String {
@@ -131,7 +148,7 @@ pub fn expand(re: &Regex, hay: &str, replacement: &str, regex: bool) -> String {
     }
     let mut dst = String::new();
     if let Some(caps) = re.captures(hay) {
-        caps.expand(&template(replacement), &mut dst);
+        caps.expand(&template(re, replacement), &mut dst);
     }
     dst
 }
@@ -146,7 +163,7 @@ fn expand_at(rope: &Rope, range: (usize, usize), re: &Regex, replacement: &str, 
         if let Some(caps) = re.captures_at(&full, a) {
             if caps.get(0).is_some_and(|m| (m.start(), m.end()) == (a, b)) {
                 let mut dst = String::new();
-                caps.expand(&template(replacement), &mut dst);
+                caps.expand(&template(re, replacement), &mut dst);
                 return dst;
             }
         }
@@ -169,7 +186,7 @@ pub fn replace_all(doc: &Document, re: &Regex, replacement: &str, regex: bool) -
     let rope = doc.rope();
     let text = rope.to_string();
     // Plain text goes in as typed: only a regex replacement is a template.
-    let replacement = &if regex { template(replacement) } else { replacement.to_string() };
+    let replacement = &if regex { template(re, replacement) } else { replacement.to_string() };
     let changes: Vec<Change> = re
         .captures_iter(&text)
         .filter_map(|caps| {
@@ -277,7 +294,7 @@ mod tests {
     fn review_a_group_number_followed_by_a_word_char_keeps_both() {
         let re = Query { regex: true, ..q("(\\w+)=(\\d)") }.compile().unwrap().unwrap();
         assert_eq!(run("x=1 y=2|", |d| replace_all(d, &re, "$1_old=$2a", true)), "x_old=1a y_old=2a|");
-        assert_eq!(template("$1a $$1a ${2}b $name $12 $"), "${1}a $$1a ${2}b $name $12 $");
+        assert_eq!(run("k=5|", |d| replace_all(d, &re, "$1a $$1a ${2}b $12 $", true)), "ka $1a 5b k2 $|");
         let d = doc("|k=5");
         let mut d2 = doc("|k=5");
         d2.apply(replace_one(&d, (0, 3), &re, "$1x$2", true).unwrap()).unwrap();
@@ -301,5 +318,28 @@ mod tests {
         let mut d2 = doc("|foo bar");
         d2.apply(replace_one(&d, (1, 2), &re, "0", true).unwrap()).unwrap();
         assert_eq!(d2.rope().to_string(), "f0o bar");
+    }
+
+    #[test]
+    fn replacement_escapes_and_unknown_groups() {
+        let re = Query { regex: true, ..q("(?P<k>\\w+), ") }.compile().unwrap().unwrap();
+        let all = |repl: &str| run("a, |", |d| replace_all(d, &re, repl, true));
+        assert_eq!(all(r"$1,\n"), "a,\n|");
+        assert_eq!(all(r"\t$1"), "\ta|");
+        assert_eq!(all(r"$1\\n\$1"), "a\\n$1|", "an escaped backslash and dollar");
+        assert_eq!(all(r"\d\"), "\\d\\|", "other escapes stay as typed");
+        assert_eq!(all("${k}x$k"), "axa|");
+        assert_eq!(all("$HOME/$2/${no}$"), "$HOME/$2/${no}$|", "no such group: the text stays");
+        assert_eq!(all("$ä$"), "$ä$|");
+        // Without regex nothing is special.
+        assert_eq!(run("a, |", |d| replace_all(d, &re, r"\n$1", false)), "\\n$1|");
+    }
+
+    #[test]
+    fn regex_errors_name_the_mistake() {
+        let e = Query { regex: true, ..q("foo(") }.compile().unwrap_err();
+        assert_eq!(e, "Ungültiger Ausdruck: unclosed group");
+        let e = Query { regex: true, ..q("(?=x)") }.compile().unwrap_err();
+        assert!(e.contains("look-ahead") && !e.contains('\n'), "{e}");
     }
 }

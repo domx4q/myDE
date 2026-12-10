@@ -22,6 +22,8 @@ pub struct Reading {
     /// Text of a Find in Path hit and how many times it occurs in the note before the hit: the
     /// cursor goes to the line showing that occurrence (else the first one).
     pub goto_text: Option<(String, usize)>,
+    /// Start of the hit F3 went to last, until the cursor moves: the next F3 goes on from there.
+    found: Option<usize>,
 }
 
 impl Reading {
@@ -38,6 +40,7 @@ impl Reading {
     pub fn jump_to_match(&mut self, matches: &[(usize, usize)]) -> Option<usize> {
         let i = myde_core::search::next_index(matches, self.line_start(self.cursor), true)?;
         self.move_to(self.line_of(matches[i].0), false);
+        self.found = Some(matches[i].0);
         Some(i)
     }
 
@@ -52,6 +55,7 @@ impl Reading {
             self.out = render(&doc.contents(), width);
             self.width = width;
             self.version = Some(version);
+            self.found = None;
             let last = self.last();
             self.cursor = self.cursor.min(last);
             self.anchor = self.anchor.map(|a| a.min(last));
@@ -140,6 +144,7 @@ impl Reading {
             self.anchor = None;
         }
         self.cursor = line.min(self.last());
+        self.found = None;
         self.top = myde_tui::reading::visible_top(self.top, self.cursor, self.height);
     }
 
@@ -147,7 +152,11 @@ impl Reading {
         let max_top = self.out.lines.len().saturating_sub(self.height.max(1));
         self.top = self.top.saturating_add_signed(delta).min(max_top);
         let bottom = self.top + self.height.max(1) - 1;
-        self.cursor = self.cursor.clamp(self.top, bottom.min(self.last()));
+        let cursor = self.cursor.clamp(self.top, bottom.min(self.last()));
+        if cursor != self.cursor {
+            self.cursor = cursor;
+            self.found = None;
+        }
     }
 
     /// Text for Ctrl+C and a status message.
@@ -191,8 +200,16 @@ impl App {
         match base {
             "EditorUp" => r.move_to(cur.saturating_sub(1), extend),
             "EditorDown" => r.move_to(cur + 1, extend),
-            "EditorPageUp" => r.move_to(cur.saturating_sub(page), extend),
-            "EditorPageDown" => r.move_to(cur + page, extend),
+            // The view goes along, not only the cursor to its edge.
+            "EditorPageUp" => {
+                r.top = r.top.saturating_sub(page);
+                r.move_to(cur.saturating_sub(page), extend);
+            }
+            "EditorPageDown" => {
+                let max_top = r.out.lines.len().saturating_sub(r.height.max(1));
+                r.top = (r.top + page).min(max_top);
+                r.move_to(cur + page, extend);
+            }
             "EditorTextStart" => r.move_to(0, extend),
             "EditorTextEnd" => r.move_to(last, extend),
             // Esc clears a selection; without one it does what it does elsewhere.
@@ -219,9 +236,9 @@ impl App {
             _ => None,
         };
         let Some(r) = self.reading_mut() else { return };
-        let pos = match current.and_then(|i| matches.get(i)) {
-            Some(m) if forward => m.0 + 1,
-            Some(m) => m.0,
+        let pos = match current.and_then(|i| matches.get(i)).map(|m| m.0).or(r.found) {
+            Some(at) if forward => at + 1,
+            Some(at) => at,
             None => r.line_start(r.cursor),
         };
         let Some(i) = myde_core::search::next_index(matches, pos, forward) else {
@@ -229,6 +246,7 @@ impl App {
         };
         let line = r.line_of(matches[i].0);
         r.move_to(line, false);
+        r.found = Some(matches[i].0);
         if let crate::overlay::Overlay::Find(fs) = &mut self.overlay {
             fs.current = Some(i);
         }

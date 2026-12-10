@@ -258,7 +258,7 @@ Fehlerhafter Code darf nie zum Absturz führen; im Zweifel fehlt ein Symbol.
 **Find in Path (`FindInPath`, `Ctrl+Shift+F`).**
 - Popup ~80 % des Bildschirms: Suchfeld (Vorbelegung wie oben) mit Schaltern `Aa`/`W`/`.*` (`Alt+C`/`Alt+W`/`Alt+X` wie `Ctrl+F`), Trefferliste (Zeile mit markiertem Treffer, rechts grau `datei:zeile`), darunter Vorschau ±3 Zeilen mit Syntaxfarben.
 - `↑/↓`, `PgUp/PgDn`, Mausrad wählen; `Enter`/Doppelklick öffnet die Fundstelle mit Treffer markiert (Back-Stack); `Esc` schließt.
-- Bereich: Projekt (Dateiliste aus 7.1); im Baum auf einem Ordner geöffnet → nur dieser Ordner, Kopfzeile „In: src/“. Übersprungen: Dateien > 1 MB, Binärdateien (Null-Byte in den ersten 8 KB). Offene Dateien: Buffer-Inhalt.
+- Bereich: Projekt (Dateiliste aus 7.1); im Baum auf einem Ordner geöffnet → nur dieser Ordner, Kopfzeile „In: src/“. Übersprungen: Dateien > 1 MB (Anzahl in der Fußzeile), Binärdateien (Null-Byte in den ersten 8 KB). Offene Dateien: Buffer-Inhalt.
 - Live: 150 ms nach dem letzten Tastendruck im Hintergrund-Thread; Treffer erscheinen nach und nach; neue Eingabe/Schließen bricht die laufende Suche ab. Höchstens 2000 Treffer („2000+“). Regex-Fehler rot in der Kopfzeile.
 
 **Replace in Path (`ReplaceInPath`, `Ctrl+Shift+R`).** Dasselbe Popup mit zweitem Feld (`Tab` wechselt), bei Regex `$1` usw.; Vorschau zeigt die Zeile vorher (rot) und nachher (grün). `Enter` ersetzt den gewählten Treffer und wählt den nächsten; `Ctrl+Alt+Enter` ersetzt alle nach Rückfrage „37 Treffer in 5 Dateien ersetzen?“. Jede betroffene Datei wird als Tab geöffnet und der Ersatz als normale Bearbeitung angewendet (Journal, Autosave, Local History, `Ctrl+Z` je Datei ein Schritt). Fundstellen, deren Text sich inzwischen geändert hat, werden übersprungen und gemeldet („3 übersprungen (inzwischen geändert)“).
@@ -398,7 +398,7 @@ Jeder externe Aufruf hat ein Zeitlimit (10 s, clangd 20 s); ein hängendes Progr
 
 **Öffnen.** Tab-Titel „Notiz: name.md“.
 - `.md`/`.markdown` → Leseansicht (unten).
-- Sonst, wenn gültiges UTF-8: schreibgeschützter Editor-Tab (`.c`/`.h` mit C-Farben, sonst ohne), Grund „Notiz – F4 zum Bearbeiten“.
+- Sonst, wenn Text (UTF-8, sonst ISO-8859-1; kein Null-Byte): schreibgeschützter Editor-Tab (`.c`/`.h` mit C-Farben, sonst ohne), Grund „Notiz – F4 zum Bearbeiten“.
 - Sonst Statusmeldung „name.pdf kann noch nicht angezeigt werden (PDFs und Bilder: M5d)“.
 - Eine schon offene Notiz wird nur aktiviert.
 
@@ -415,14 +415,14 @@ Jeder externe Aufruf hat ein Zeitlimit (10 s, clangd 20 s); ein hängendes Progr
 | Codeblock | ganze Breite grau hinterlegt, eine Spalte Rand; Sprache `c`, `h`, `C` oder keine → C-Farben (Mini-Lexer), sonst ohne; zu lange Zeilen umgebrochen, Folgezeilen beginnen mit `↪` |
 | Listen | `•` (Ebene 1), `◦` (Ebene 2+), nummeriert `1.`; Einrückung 2 je Ebene, Folgezeilen hängend eingerückt |
 | Zitat | `│ ` vor jeder Zeile, grau |
-| Tabelle | Rahmen mit `─│┼`, Spalten nach Inhalt; zu breit → Spalten anteilig schmaler, Zellen umgebrochen |
+| Tabelle | Rahmen mit `─│┼`, Spalten nach Inhalt; zu breit → Spalten anteilig schmaler (nicht unter dem längsten Wort, solange Platz ist), Zellen umgebrochen |
 | `---` | `─` über die ganze Breite |
 | Link | Text unterstrichen, danach grau ` (adresse)` (entfällt, wenn gleich dem Text) |
-| Bild | grau `[Bild: alt-text]` |
+| Bild | grau `[Bild: alt-text]` (ohne Text: Dateiname) |
 | HTML | als Text |
 
 Bedienung:
-- Zeilenzeiger (aktuelle Zeile dezent hinterlegt): `↑/↓`, `PgUp/PgDn`, `Ctrl+Home/Ctrl+End` Anfang/Ende, Mausrad blättert, Klick setzt den Zeiger.
+- Zeilenzeiger (aktuelle Zeile dezent hinterlegt): `↑/↓`, `PgUp/PgDn`, `Ctrl+Home/Ctrl+End` Anfang/Ende, `Ctrl+G` dargestellte Zeile, Mausrad blättert, Klick setzt den Zeiger.
 - `Shift+↑/↓` und Ziehen mit der Maus markieren ganze Zeilen. `Ctrl+C` (Action `$Copy`) kopiert die markierten Zeilen als Text ohne Markdown-Zeichen (Codeblock-Zeilen als reiner Code ohne Rand und `↪`; umgebrochene Zeilen eines Absatzes werden mit Leerzeichen verbunden). Ohne Markierung in einem Codeblock: ganzer Codeblock als reiner Code, Statusmeldung „Codeblock kopiert (N Zeilen)“; ohne Markierung sonst: die aktuelle Zeile.
 - `Ctrl+F`: Suchleiste wie im Editor (ohne Ersetzen), Treffer im dargestellten Text hervorgehoben, `Enter`/`F3` nächster, `Shift+F3` voriger, `Esc` schließt.
 - `Ctrl+F12`: Popup mit allen Überschriften (eingerückt nach Ebene), Auswahl springt dorthin.
@@ -431,7 +431,7 @@ Bedienung:
 
 **Suche.**
 - `Ctrl+Shift+N` und Search Everywhere (Double-Shift) listen auch Notizen (Ordner + eingebettet), Pfad als `Notiz: pfad`, und öffnen sie wie oben.
-- `Ctrl+Shift+F`: Schalter „Bereich: Projekt / Notizen“ (`Alt+N` wechselt, Anzeige in der Kopfzeile). Aus dem Notizfenster, einer Leseansicht oder einem Notiz-Tab geöffnet ist „Notizen“ voreingestellt, sonst „Projekt“. Notizen-Bereich durchsucht Ordner und eingebettete Notizen (gültiges UTF-8). `Ctrl+Shift+R` (Ersetzen) gilt immer nur im Projekt. Ein Treffer öffnet die Notiz: Leseansicht mit Zeiger auf der ersten dargestellten Zeile, die den Treffertext enthält (sonst Anfang); andere Notizen im Notiz-Tab mit Cursor am Treffer.
+- `Ctrl+Shift+F`: Schalter „Bereich: Projekt / Notizen“ (`Alt+N` wechselt, Anzeige in der Kopfzeile). Aus dem Notizfenster, einer Leseansicht oder einem Notiz-Tab geöffnet ist „Notizen“ voreingestellt, sonst „Projekt“. Notizen-Bereich durchsucht Ordner und eingebettete Notizen (Text wie beim Öffnen). `Ctrl+Shift+R` (Ersetzen) gilt immer nur im Projekt. Ein Treffer öffnet die Notiz: Leseansicht mit Zeiger auf der ersten dargestellten Zeile, die den Treffertext enthält (sonst Anfang); andere Notizen im Notiz-Tab mit Cursor am Treffer.
 
 **`myde --check`.** Neuer Punkt „Notizen“ (immer ✓): „N Dateien in <Ordner>, M eingebettet“ bzw. „keine“.
 
