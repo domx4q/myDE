@@ -97,7 +97,9 @@ und einzelne Shift-Tasten gar nicht. myDE merkt das beim Start und nimmt dann zu
 | Alt+Shift+E | Ctrl+Shift+E | Zuletzt besuchte Orte |
 | Alt+Shift+P | Ctrl+Shift+P | Typ anzeigen |
 
-`Ctrl+/` (Kommentar) und Backspace gehen auch dort. Einfügen im Terminal/Run-Fenster: `Shift+Einfg`.
+`Ctrl+/` (Kommentar) und Backspace gehen auch dort; auf deutscher Tastatur `Ctrl+7` (`Ctrl+#` tippt dort nur `#`).
+urxvt fängt `Ctrl+Shift` für eine eigene Zeicheneingabe ab: `URxvt.iso14755: false` in `~/.Xresources`.
+Einfügen im Terminal/Run-Fenster: `Shift+Einfg`.
 Vorsicht: `Ctrl+Shift+Z` kommt dort als `Ctrl+Z` an (Rückgängig) – für Redo `Alt+Shift+Z`.
 In xterm muss Alt ein Esc senden (`xterm -xrm 'XTerm*metaSendsEscape: true'`); in tmux `set -g escape-time 10`,
 sonst wird Esc + Großbuchstabe zu Alt+Shift. `Ctrl+Backspace` löscht dort nur ein Zeichen.
