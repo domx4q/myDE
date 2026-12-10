@@ -38,6 +38,12 @@ impl App {
             return Ok(d.doc.rope().to_string());
         }
         let name = self.rel_text(path);
+        // A note that is only built into the program.
+        if !path.exists() {
+            if let Some(b) = self.note_rel(path).and_then(|rel| self.note_bytes(&rel)).filter(|b| !b.contains(&0)) {
+                return Ok(crate::places::decode(b).replace("\r\n", "\n"));
+            }
+        }
         let size = std::fs::metadata(path).map_err(|e| format!("{name}: {e}"))?.len();
         if size > MAX_BYTES {
             return Err(format!("{name} ist zu groß zum Vergleichen (über 2 MB)"));

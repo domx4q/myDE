@@ -329,7 +329,6 @@ impl App {
     }
 
     /// Content of a note (folder or embedded).
-    #[cfg(feature = "find-in-path")]
     pub(crate) fn note_bytes(&self, rel: &str) -> Option<Vec<u8>> {
         self.notes.notes.read(rel)
     }

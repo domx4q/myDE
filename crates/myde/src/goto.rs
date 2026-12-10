@@ -462,6 +462,11 @@ impl App {
         }
         match item.target {
             Target::File(p) if st.compare.is_some() => self.compare_files(st.compare.as_deref().unwrap_or(&p), &p),
+            #[cfg(feature = "notes")]
+            Target::Note(rel) if st.compare.is_some() => {
+                let p = self.notes.notes.path(&rel);
+                self.compare_files(st.compare.as_deref().unwrap_or(&p), &p)
+            }
             Target::File(p) => self.goto_file(&p, st.line),
             Target::Place(p, line, col) => self.goto_place(&p, line, col),
             Target::Note(rel) => {

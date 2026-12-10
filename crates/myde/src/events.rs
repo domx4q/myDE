@@ -98,6 +98,14 @@ impl App {
                 Overlay::FileOp(ref mut st) => {
                     st.field.paste(&text);
                 }
+                Overlay::GotoLine(ref mut f) => {
+                    f.paste(&text);
+                }
+                Overlay::Goto(ref mut st) => {
+                    if st.field.paste(&text) {
+                        st.refilter();
+                    }
+                }
                 // Modal dialogs ignore pasted text so it never lands in a hidden buffer.
                 _ => {}
             },
@@ -199,6 +207,14 @@ impl App {
     }
 
     fn overlay_key(&mut self, k: &KeyEvent) -> bool {
+        // Ctrl+V arrives as a key, not as a paste of the terminal: into the dialog's field.
+        if matches!(self.overlay, Overlay::Goto(_) | Overlay::GotoLine(_) | Overlay::FileOp(_))
+            && self.key_actions(k).iter().any(|id| id == "$Paste" || id == "EditorPasteSimple")
+        {
+            let (text, _) = self.clipboard.get();
+            self.handle_event(Event::Paste(text));
+            return true;
+        }
         match self.overlay {
             Overlay::None => false,
             // The find bar is no dialog: a focused tool window keeps the keys while it is open.

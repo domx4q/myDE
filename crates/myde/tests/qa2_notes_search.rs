@@ -186,6 +186,58 @@ fn enter_in_replace_in_path_goes_to_the_next_hit() {
 }
 
 #[test]
+fn pasted_text_lands_in_the_search_popups() {
+    let d = tmp("paste");
+    let mut a = app(&d, &[("sub/geo.c", "int area;\n")]);
+    key(&mut a, KeyCode::Char('n'), M::CONTROL | M::SHIFT);
+    a.handle_event(Event::Paste("geo.c".into()));
+    assert!(matches!(&a.overlay, Overlay::Goto(st) if st.field.text == "geo.c" && st.shown.len() == 1));
+    key(&mut a, KeyCode::Esc, M::NONE);
+    a.clipboard.set("geo.c:1".into(), false);
+    key(&mut a, KeyCode::Char('n'), M::CONTROL | M::SHIFT);
+    key(&mut a, KeyCode::Char('v'), M::CONTROL);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(a.docs[a.active].title(), "geo.c");
+    a.clipboard.set("1:5".into(), false);
+    key(&mut a, KeyCode::Char('g'), M::CONTROL);
+    key(&mut a, KeyCode::Char('v'), M::CONTROL);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(selected(&a), (4, 4));
+}
+
+#[test]
+fn back_skips_files_that_are_gone() {
+    let d = tmp("back");
+    let mut a = app(&d, &[("x.c", "int x;\n"), ("y.c", "int y;\n")]);
+    for f in ["x.c", "y.c"] {
+        key(&mut a, KeyCode::Char('n'), M::CONTROL | M::SHIFT);
+        typ(&mut a, f);
+        key(&mut a, KeyCode::Enter, M::NONE);
+        assert_eq!(a.docs[a.active].title(), f);
+    }
+    let x = a.docs.iter().position(|v| v.title() == "x.c").unwrap();
+    a.activate(x);
+    a.close_active();
+    fs::remove_file(d.join("p/x.c")).unwrap();
+    let y = a.docs.iter().position(|v| v.title() == "y.c").unwrap();
+    a.activate(y);
+    key(&mut a, KeyCode::Left, M::CONTROL | M::ALT);
+    assert_eq!(a.docs[a.active].title(), "main.c");
+    assert!(!a.docs.iter().any(|v| v.title() == "x.c"), "no empty tab for a deleted file");
+}
+
+#[test]
+fn a_note_can_be_chosen_to_compare_with() {
+    let d = tmp("cmp");
+    fs::write(d.join("config/notes/zz.txt"), "Notiz\n").unwrap();
+    let mut a = app(&d, &[("zz.c", "int z;\n")]);
+    assert!(myde::actions::dispatch(&mut a, "CompareTwoFiles"));
+    typ(&mut a, "zz.txt");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(matches!(&a.overlay, Overlay::Diff(_)), "{:?}", a.docs[a.active].title());
+}
+
+#[test]
 fn files_too_big_for_find_in_path_are_named() {
     let d = tmp("big");
     let big = format!("nadel\n{}", "x\n".repeat(600_000));
