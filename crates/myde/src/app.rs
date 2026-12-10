@@ -936,11 +936,14 @@ impl App {
         self.quit_armed = true;
         let unprotected: Vec<String> =
             self.docs.iter().filter(|d| d.doc.is_dirty() && d.journal.is_none()).map(DocView::title).collect();
+        let quit = self.key_hint("Exit", "Ctrl+Shift+Q");
         let text = if unprotected.is_empty() {
-            "Nicht alle Dateien konnten gespeichert werden.\nDie Änderungen bleiben im Journal und werden beim\nnächsten Start zur Wiederherstellung angeboten.\n\nErneut Ctrl+Shift+Q: trotzdem beenden · Esc: zurück".to_string()
+            format!(
+                "Nicht alle Dateien konnten gespeichert werden.\nDie Änderungen bleiben im Journal und werden beim\nnächsten Start zur Wiederherstellung angeboten.\n\nErneut {quit}: trotzdem beenden · Esc: zurück"
+            )
         } else {
             format!(
-                "ACHTUNG: Änderungen an {} sind NUR im Speicher\n(Speichern und Journal sind fehlgeschlagen, z. B. Platte voll).\nBitte nicht beenden: Ursache beheben und erneut speichern.\n\nErneut Ctrl+Shift+Q: trotzdem beenden (Änderungen gehen verloren) · Esc: zurück",
+                "ACHTUNG: Änderungen an {} sind NUR im Speicher\n(Speichern und Journal sind fehlgeschlagen, z. B. Platte voll).\nBitte nicht beenden: Ursache beheben und erneut speichern.\n\nErneut {quit}: trotzdem beenden (Änderungen gehen verloren) · Esc: zurück",
                 unprotected.join(", ")
             )
         };

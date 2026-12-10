@@ -177,15 +177,16 @@ impl GotoState {
         self.shown.get(self.selected).and_then(|&i| self.items.get(i))
     }
 
-    pub fn footer(&self) -> String {
+    /// `places`: the key that switches between all and changed places.
+    pub fn footer(&self, places: &str) -> String {
         let count = if self.more { format!("{}+", self.max_shown()) } else { self.shown.len().to_string() };
         let cut = if self.truncated { " (Dateiliste gekürzt)" } else { "" };
         let tabs = match self.tab {
-            t if GotoTab::CYCLE.contains(&t) => " · Tab Reiter",
-            GotoTab::Bookmarks => " · Entf entfernen",
-            GotoTab::Locations => " · Ctrl+Shift+E nur Änderungen",
-            GotoTab::Changes => " · Ctrl+Shift+E alle Orte",
-            _ => "",
+            t if GotoTab::CYCLE.contains(&t) => " · Tab Reiter".into(),
+            GotoTab::Bookmarks => " · Entf entfernen".into(),
+            GotoTab::Locations => format!(" · {places} nur Änderungen"),
+            GotoTab::Changes => format!(" · {places} alle Orte"),
+            _ => String::new(),
         };
         if self.tab == GotoTab::Glossary {
             return format!(" {count} Treffer · Enter ganzer Text zum Kopieren · Esc schließen");
@@ -717,7 +718,7 @@ mod tests {
             .collect();
         let st = GotoState::new(GotoTab::Files, items, false);
         assert_eq!((st.shown.len(), st.more), (MAX_SHOWN, true));
-        assert!(st.footer().contains("200+ Treffer"));
+        assert!(st.footer("").contains("200+ Treffer"));
     }
 
     #[test]

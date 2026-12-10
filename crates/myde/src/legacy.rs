@@ -35,6 +35,17 @@ impl App {
         self.hint = Some(format!("Ohne kitty: Alt+Shift+{}", named.join(", ")));
     }
 
+    /// The key of `id` for a hint: the user's keymap, and without kitty the replacement key.
+    pub(crate) fn key_hint(&self, id: &str, default: &str) -> String {
+        self.keymap.label(id).unwrap_or_else(|| default.to_string())
+    }
+
+    /// The key that copies from a running program or the terminal.
+    #[cfg(any(feature = "run", feature = "terminal"))]
+    pub(crate) fn console_copy_key(&self) -> &'static str {
+        if self.legacy_keys { "Alt+Shift+C" } else { "Ctrl+Shift+C" }
+    }
+
     /// What a legacy terminal sends, read as meant: ^H is Backspace, ^_ (Ctrl+/ and Ctrl+7) is Ctrl+/.
     pub(crate) fn legacy_key(&self, mut k: KeyEvent) -> KeyEvent {
         if self.legacy_keys && k.modifiers == KeyModifiers::CONTROL {

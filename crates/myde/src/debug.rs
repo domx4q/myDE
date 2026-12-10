@@ -1029,6 +1029,53 @@ impl App {
         true
     }
 
+    /// The pointer is over the variables, not the frames.
+    fn over_vars(&self, x: u16) -> bool {
+        let area = self.layout.console;
+        x >= area.x + myde_tui::debugwin::frames_width(area)
+    }
+
+    /// The wheel scrolls the console; in the lists it moves the selection like ↑/↓.
+    pub(crate) fn debug_wheel(&mut self, down: bool, x: u16) {
+        if self.debug.view == View::Console {
+            return self.debug.console.scroll(if down { -3 } else { 3 });
+        }
+        let step = |i: usize, n: usize| if down { (i + 1).min(n.saturating_sub(1)) } else { i.saturating_sub(1) };
+        if self.over_vars(x) {
+            self.debug.var = step(self.debug.var, self.debug.vars.len());
+        } else {
+            let k = step(self.debug.frame, self.debug.frames.len());
+            if k != self.debug.frame {
+                self.select_frame(k);
+            }
+        }
+    }
+
+    /// A click selects the frame or variable; on the selected variable it opens or closes it.
+    pub(crate) fn debug_click(&mut self, x: u16, y: u16) {
+        let area = self.layout.console;
+        if self.debug.view == View::Console || y <= area.y {
+            return;
+        }
+        let vars = self.over_vars(x);
+        let selected = if vars { self.debug.var } else { self.debug.frame };
+        let body = area.height.saturating_sub(1) as usize;
+        let i = myde_tui::debugwin::first(selected, body) + (y - area.y - 1) as usize;
+        if vars && i < self.debug.vars.len() {
+            let again = self.debug.view == View::Vars && i == selected;
+            self.debug.view = View::Vars;
+            self.debug.var = i;
+            if again {
+                self.expand_var(!self.debug.vars[i].expanded);
+            }
+        } else if !vars && i < self.debug.frames.len() {
+            self.debug.view = View::Frames;
+            if i != selected {
+                self.select_frame(i);
+            }
+        }
+    }
+
     /// Pasted text: to a running program, never into the editor behind the window.
     pub(crate) fn debug_paste(&mut self, text: &str) {
         if self.debug.session.is_some() && self.debug.phase != Phase::Ending {

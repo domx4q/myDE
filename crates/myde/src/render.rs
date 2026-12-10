@@ -265,7 +265,10 @@ impl App {
                             buf,
                             b,
                             "myDE",
-                            "Keine Datei geöffnet.\n\nStart: myde <datei.c>\nBeenden: Ctrl+F4 oder Ctrl+Shift+Q",
+                            &format!(
+                                "Keine Datei geöffnet.\n\nStart: myde <datei.c>\nBeenden: Ctrl+F4 oder {}",
+                                self.key_hint("Exit", "Ctrl+Shift+Q")
+                            ),
                             &self.theme,
                         );
                     }
@@ -442,13 +445,14 @@ impl App {
             }
             #[cfg(feature = "terminal")]
             if self.term.open && panel_h > 0 && self.problems.is_none() {
+                let copy = self.console_copy_key();
                 if let Some(c) = &mut self.term.console {
                     c.resize(panel_h - 1, panel.width);
                     let top = c.top_row();
                     let at = myde_tui::console::render_console(
                         buf,
                         panel,
-                        " Terminal   (Alt+F12 verstecken · Ctrl+Shift+C kopiert · Esc geht an die Shell)",
+                        &format!(" Terminal   (Alt+F12 verstecken · {copy} kopiert · Esc geht an die Shell)"),
                         c.screen(),
                         &[],
                         self.term.sel.as_ref().map(|s| (s, top)),
@@ -749,7 +753,7 @@ impl App {
                         .iter()
                         .map(|&i| (st.items[i].kind, st.items[i].name.as_str(), st.items[i].detail.as_str()))
                         .collect();
-                    let footer = st.footer();
+                    let footer = st.footer(&self.key_hint("RecentLocations", "Ctrl+Shift+E"));
                     let preview = match st.current().map(|it| &it.target) {
                         Some(crate::goto::Target::Place(p, line, _))
                             if matches!(st.tab, GotoTab::Locations | GotoTab::Changes) =>

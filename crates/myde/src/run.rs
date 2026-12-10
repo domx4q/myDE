@@ -1117,7 +1117,7 @@ impl App {
             Phase::Running => " – läuft",
             Phase::Idle => "",
         };
-        let copy = if self.run.phase == Phase::Running { "Ctrl+Shift+C" } else { "Ctrl+C" };
+        let copy = if self.run.phase == Phase::Running { self.console_copy_key() } else { "Ctrl+C" };
         format!(" Run: {name}{state}   (Alt+4 · {copy} kopiert · Ctrl+F2 stoppt · Shift+Esc schließen)")
     }
 }

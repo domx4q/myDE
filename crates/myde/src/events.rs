@@ -709,6 +709,10 @@ impl App {
                 c.scroll(delta);
                 return;
             }
+            #[cfg(feature = "debugger")]
+            if self.debug.open {
+                return self.debug_wheel(down, x);
+            }
             #[cfg(feature = "run")]
             if self.run.open {
                 self.run.console.scroll(delta);

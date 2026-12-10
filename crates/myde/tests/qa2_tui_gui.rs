@@ -234,3 +234,87 @@ fn an_empty_clipboard_deletes_nothing() {
     assert_eq!(field(&a), "12");
     let _ = fs::remove_dir_all(&d);
 }
+
+/// Dialogs and headers named keys that a terminal without the kitty protocol cannot send.
+#[test]
+fn hints_name_keys_the_terminal_can_send() {
+    let d = tmp("keys");
+    fs::write(d.join("a.c"), "int x;\n").unwrap();
+    for legacy in [false, true] {
+        let (quit, places) = if legacy { ("Alt+Shift+Q", "Alt+Shift+E") } else { ("Ctrl+Shift+Q", "Ctrl+Shift+E") };
+        let mut a = app_in(&d, &["a.c"]);
+        if legacy {
+            a.use_legacy_keys();
+        }
+        myde::actions::dispatch(&mut a, "RecentLocations");
+        let all = screen(&mut a, (100, 30)).join("\n");
+        assert!(all.contains(&format!("{places} nur Änderungen")), "{all}");
+        a.overlay = Overlay::None;
+        // Cannot be saved: the folder is gone and a file is in its place.
+        a.docs[0].conflict = true;
+        key(&mut a, KeyCode::Char('y'), M::NONE);
+        a.request_quit();
+        let Overlay::Message(m) = &a.overlay else { panic!("the question is expected") };
+        assert!(m.contains(&format!("Erneut {quit}")), "{m}");
+        let mut empty = app_in(&d, &[]);
+        if legacy {
+            empty.use_legacy_keys();
+        }
+        empty.overlay = Overlay::None;
+        let all = screen(&mut empty, (100, 30)).join("\n");
+        assert!(all.contains(&format!("oder {quit}")), "{all}");
+    }
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// Frames and variables ignored both the wheel and clicks.
+#[cfg(feature = "debugger")]
+#[test]
+fn the_mouse_works_in_the_debug_window() {
+    use myde::debug::{Frame, Var, View};
+    let d = tmp("debug");
+    fs::write(d.join("a.c"), "int x;\n").unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    let vars = |a: &mut App| {
+        a.debug.vars = (0..30)
+            .map(|i| Var {
+                depth: 0,
+                name: format!("var{i:02}"),
+                value: "1".into(),
+                reference: 0,
+                expanded: false,
+                loaded: false,
+                indexed: 0,
+                more_from: None,
+            })
+            .collect();
+    };
+    a.debug.open = true;
+    a.debug.frames = (0..30).map(|i| Frame { id: i, name: format!("frame{i:02}"), path: None, line: 1 }).collect();
+    vars(&mut a);
+    let lines = screen(&mut a, (80, 30));
+    let at = find(&lines, "var01");
+    for _ in 0..2 {
+        mouse(&mut a, MouseEventKind::ScrollDown, at);
+    }
+    assert_eq!((a.debug.var, a.debug.frame), (2, 0), "wheel over the variables");
+    click(&mut a, at);
+    assert_eq!(a.debug.var, 1);
+    assert!(a.debug.focused && a.debug.view == View::Vars);
+    let at = find(&lines, "frame02");
+    mouse(&mut a, MouseEventKind::ScrollDown, at);
+    assert_eq!(a.debug.frame, 1, "wheel over the frames");
+    mouse(&mut a, MouseEventKind::ScrollUp, at);
+    mouse(&mut a, MouseEventKind::ScrollUp, at);
+    assert_eq!(a.debug.frame, 0, "stops at the top");
+    click(&mut a, at);
+    assert_eq!(a.debug.frame, 2);
+    assert!(a.debug.view == View::Frames);
+    // A scrolled list: the click hits the row that is shown there.
+    vars(&mut a);
+    a.debug.var = 29;
+    let lines = screen(&mut a, (80, 30));
+    click(&mut a, find(&lines, "var28"));
+    assert_eq!(a.debug.var, 28);
+    let _ = fs::remove_dir_all(&d);
+}
