@@ -420,7 +420,9 @@ impl Console {
         }
         self.parser.screen_mut().set_scrollback(0);
         let screen = self.parser.screen();
-        next.process(&[screen.attributes_formatted(), screen.input_mode_formatted()].concat());
+        next.process(
+            &[screen.attributes_formatted(), screen.input_mode_formatted(), screen.charsets_formatted()].concat(),
+        );
         if screen.hide_cursor() {
             next.process(b"\x1b[?25l");
         }
@@ -533,8 +535,8 @@ impl Console {
         out
     }
 
-    /// After the program: whatever it left behind (killed in a full-screen mode, colors, a scroll
-    /// region) must not hide or distort the lines that follow.
+    /// After the program: whatever it left behind (killed in a full-screen mode, colors, line
+    /// drawing, a scroll region) must not hide or distort the lines that follow.
     pub fn settle(&mut self) {
         self.show_pending(true);
         if self.parser.screen().alternate_screen() {
@@ -542,7 +544,7 @@ impl Console {
         }
         let (row, col) = self.parser.screen().cursor_position();
         // Resetting the scroll region moves the cursor.
-        self.process(format!("\x18\x1b[?6l\x1b[r\x1b[{};{}H\x1b[0m", row + 1, col + 1).as_bytes());
+        self.process(format!("\x18\x1b[?6l\x1b[r\x1b[{};{}H\x1b[0m\x1b(B\x1b)B\x0f", row + 1, col + 1).as_bytes());
     }
 
     /// Scrolls so that absolute row `abs` is visible (centered when it was not).

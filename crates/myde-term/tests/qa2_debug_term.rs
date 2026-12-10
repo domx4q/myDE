@@ -77,3 +77,17 @@ fn a_narrower_window_does_not_cut_the_output_of_a_finished_program() {
     c.print("\nweiter");
     assert!(c.text().ends_with("\nweiter"));
 }
+
+#[test]
+fn line_drawing_goes_on_after_a_resize_and_ends_with_the_program() {
+    for set in ["\x1b(0", "\x1b)0\x0e"] {
+        let mut c = console(4, 60, &format!("{set}q"));
+        c.reflow(4, 20).unwrap();
+        c.print("q");
+        assert_eq!(c.text(), "──", "{set:?}");
+        // A program killed while it draws a frame: what myDE writes below is text.
+        c.settle();
+        c.print("\nquit");
+        assert_eq!(c.text(), "──\nquit", "{set:?}");
+    }
+}

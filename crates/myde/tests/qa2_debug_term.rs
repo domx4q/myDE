@@ -504,6 +504,16 @@ fn shift_page_up_scrolls_the_console_of_a_running_program() {
 }
 
 #[test]
+fn a_program_that_ends_on_the_alternate_screen_leaves_its_output_readable() {
+    let prog = "#include <stdio.h>\nint main(void) {\n    printf(\"vorher\\n\\033[?1049h\\033(0voll\");\n    \
+                return 0;\n}\n";
+    let Some(mut a) = debug("dbgalt", "main.c", prog, &[]) else { return };
+    until(&mut a, "gdb", |a| a.debug_active());
+    let text = ended(&mut a);
+    assert!(text.contains("vorher") && text.contains("Programm beendet (Code 0)"), "{text}");
+}
+
+#[test]
 fn the_output_of_an_ended_session_keeps_its_line_ends_in_a_narrower_window() {
     let prog = "#include <stdio.h>\nint main(void) {\n    printf(\"%090d ende\\n\", 1);\n    return 0;\n}\n";
     let Some(mut a) = debug("dbgnarrow", "main.c", prog, &[]) else { return };

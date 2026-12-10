@@ -721,6 +721,16 @@ impl Screen {
         self.shifted_out = out;
     }
 
+    /// Returns terminal escape sequences sufficient to set the current
+    /// terminal's character sets.
+    #[must_use]
+    pub fn charsets_formatted(&self) -> Vec<u8> {
+        let set = |line_drawing: bool| if line_drawing { b'0' } else { b'B' };
+        let shift = if self.shifted_out { 14 } else { 15 };
+        let [g0, g1] = self.line_drawing.map(set);
+        vec![27, b'(', g0, 27, b')', g1, shift]
+    }
+
     /// Prints `c` in the character set in use.
     pub(crate) fn print(&mut self, c: char) {
         const LINE_DRAWING: [char; 31] = [
