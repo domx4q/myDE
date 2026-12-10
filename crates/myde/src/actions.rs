@@ -816,8 +816,13 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
             true
         }
         #[cfg(feature = "lsp")]
-        "GotoDeclaration" | "GotoImplementation" | "GotoTypeDeclaration" => {
+        "GotoDeclaration" | "GotoImplementation" => {
             app.goto_declaration();
+            true
+        }
+        #[cfg(feature = "lsp")]
+        "GotoTypeDeclaration" => {
+            app.goto_type_declaration();
             true
         }
         "GotoFile" => {

@@ -152,6 +152,16 @@ impl App {
         if self.calls_key(k) {
             return true;
         }
+        // Safe Delete listed the uses and asks for Alt+Entf again: that press deletes.
+        #[cfg(feature = "lsp")]
+        if self.safe_delete_armed.is_some()
+            && matches!(&self.overlay, Overlay::Pick(p) if matches!(p.kind, PickKind::Usages(_)))
+            && self.key_actions(k).iter().any(|id| id == "SafeDelete")
+        {
+            self.overlay = Overlay::None;
+            self.safe_delete();
+            return true;
+        }
         let Overlay::Pick(p) = &mut self.overlay else { return false };
         let last = p.rows.len().saturating_sub(1);
         match k.code {

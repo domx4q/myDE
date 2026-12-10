@@ -222,6 +222,7 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
 | Ctrl+Q | Doku (`Ctrl+C` im Fenster kopiert sie) |
 | Ctrl+F1 | ganze Fehlermeldung am Caret (`Ctrl+C` kopiert sie) |
 | Ctrl+B / Ctrl+Klick | zur Definition |
+| Ctrl+Shift+B | zur Typdeklaration (des Typs der Variablen am Caret; braucht den Sprachserver) |
 | Alt+F7 | Verwendungen |
 | Shift+F6 | Umbenennen (C: auch Makros und geschlossene Dateien des Projekts) |
 | Alt+Enter | Schnellkorrektur |
@@ -232,7 +233,7 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
 | Ctrl+Alt+O | unbenutzte Includes entfernen |
 | Ctrl+Shift+F7 | Verwendungen markiert lassen (`Esc`: weg) |
 | Ctrl+F6 | Signatur ändern (Alt+↑↓ verschieben, Alt+Einfg neu, Alt+Entf weg) |
-| Alt+Entf | Sicher löschen (mit Verwendungen: erst Liste, nochmals: trotzdem) |
+| Alt+Entf | Sicher löschen (mit Verwendungen: erst Liste, nochmals – auch in der Liste: trotzdem) |
 | Ctrl+Alt+Shift+T | Refactor-Menü |
 | Ctrl+Alt+T | Umgeben mit (if, Schleife, Block, `#if 0` …; Ziffer wählt) |
 | Ctrl+Shift+Entf | Auspacken (if/else, Schleife, Block entfernen) |

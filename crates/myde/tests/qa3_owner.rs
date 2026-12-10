@@ -272,3 +272,123 @@ fn ctrl_slash_in_plain_json_says_json_has_no_comments() {
         assert_eq!(text(&a), "//{\"a\": 1}\n", "{file}");
     }
 }
+
+// ---- 6. Ctrl+Shift+B asks for the type; Safe Delete's second press while the uses are listed ----
+
+#[cfg(feature = "lsp")]
+mod with_server {
+    use super::*;
+    use myde::overlay::Overlay;
+    use myde_core::Selections;
+    use myde_lsp::protocol::path_to_uri;
+    use myde_lsp::serde_json::{Value, json};
+
+    /// App on `d/a.c` with `text`, served by `examples/fake_lsp` with `script`; and the record file.
+    fn served(name: &str, text: &str, script: impl Fn(&Path) -> Value) -> (PathBuf, PathBuf, App) {
+        let d = tmp(name);
+        let mut script = script(&d);
+        let bin = Path::new(env!("CARGO_BIN_EXE_myde")).with_file_name("examples/fake_lsp");
+        let record = d.join("record.txt");
+        script["record"] = json!(record.display().to_string());
+        fs::write(d.join("script.json"), script.to_string()).unwrap();
+        let cmd = format!(
+            "[lsp]\ncommand = [{:?}, {:?}]\n",
+            bin.display().to_string(),
+            d.join("script.json").display().to_string()
+        );
+        fs::write(d.join("config/config.toml"), cmd).unwrap();
+        let mut a = app(&d, "a.c", text);
+        assert!(pump(&mut a, |a| a.lsp.is_ready()));
+        (d, record, a)
+    }
+
+    fn pump(a: &mut App, cond: impl Fn(&App) -> bool) -> bool {
+        for _ in 0..500 {
+            a.poll_lsp();
+            a.tick(Instant::now());
+            a.after_event();
+            if cond(a) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    }
+
+    fn loc(d: &Path, file: &str, line: u32, a: u32, b: u32) -> Value {
+        let range = json!({"start": {"line": line, "character": a}, "end": {"line": line, "character": b}});
+        json!({"uri": path_to_uri(&d.join(file)), "range": range})
+    }
+
+    fn caret(a: &mut App, line: usize, col: usize) {
+        let d = &mut a.docs[a.active].doc;
+        let p = d.rope().line_to_char(line) + col;
+        d.set_sels(Selections::caret(p));
+    }
+
+    fn line_col(a: &App) -> (usize, usize) {
+        let d = &a.docs[a.active].doc;
+        let head = d.sels().primary().head;
+        let line = d.rope().char_to_line(head);
+        (line, head - d.rope().line_to_char(line))
+    }
+
+    const POINT: &str = "struct P { int x; };\nint main(void) {\n    struct P p;\n    return p.x;\n}\n";
+
+    fn typed(caps: Value) -> impl Fn(&Path) -> Value {
+        move |d| {
+            json!({"capabilities": caps, "textDocument/typeDefinition": [loc(d, "a.c", 0, 7, 8)],
+                   "textDocument/definition": [loc(d, "a.c", 2, 13, 14)]})
+        }
+    }
+
+    #[test]
+    fn ctrl_shift_b_goes_to_the_type_of_the_variable() {
+        let caps = json!({"positionEncoding": "utf-32", "typeDefinitionProvider": true});
+        let (_, rec, mut a) = served("typedef", POINT, typed(caps));
+        caret(&mut a, 3, 11);
+        myde::actions::dispatch(&mut a, "GotoTypeDeclaration");
+        assert!(pump(&mut a, |a| line_col(a) != (3, 11)), "{:?}", a.status());
+        assert_eq!(line_col(&a), (0, 7), "struct P, not the variable p");
+        assert!(fs::read_to_string(rec).unwrap().contains("textDocument/typeDefinition"));
+    }
+
+    #[test]
+    fn ctrl_shift_b_says_when_the_server_knows_no_type_declaration() {
+        let (_, rec, mut a) = served("typedef-none", POINT, typed(json!({"positionEncoding": "utf-32"})));
+        caret(&mut a, 3, 11);
+        myde::actions::dispatch(&mut a, "GotoTypeDeclaration");
+        for _ in 0..20 {
+            a.poll_lsp();
+            a.after_event();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(line_col(&a), (3, 11));
+        assert!(a.status().unwrap_or_default().contains("fake_lsp kennt keine Typdeklaration"), "{:?}", a.status());
+        assert!(!fs::read_to_string(rec).unwrap().contains("textDocument/definition"));
+        // Without a server.
+        let mut a = app(&tmp("typedef-off"), "a.c", POINT);
+        myde::actions::dispatch(&mut a, "GotoTypeDeclaration");
+        assert!(a.status().unwrap_or_default().contains("nicht bereit"), "{:?}", a.status());
+    }
+
+    #[test]
+    fn the_second_alt_delete_deletes_while_the_uses_are_listed() {
+        let with_call = "#include \"b.h\"\n\nint twice(int n) {\n    return 2 * n;\n}\n\nint main(void) {\n    return twice(1);\n}\n";
+        let (d, _, mut a) = served("sdel", with_call, |d| {
+            fs::write(d.join("b.h"), "int twice(int n);\n").unwrap();
+            let uses = json!([loc(d, "a.c", 7, 11, 16)]);
+            let all = json!([loc(d, "a.c", 2, 4, 9), loc(d, "a.c", 7, 11, 16)]);
+            json!({"textDocument/references": {"__seq": [uses, all]}, "textDocument/declaration": [loc(d, "b.h", 0, 4, 9)]})
+        });
+        caret(&mut a, 2, 5);
+        key(&mut a, KeyCode::Delete, M::ALT);
+        assert!(pump(&mut a, |a| matches!(a.overlay, Overlay::Pick(_))), "{:?}", a.status());
+        assert!(a.status().unwrap_or_default().contains("Alt+Entf nochmals"), "{:?}", a.status());
+        // As the message says: Alt+Entf again, the list still open.
+        key(&mut a, KeyCode::Delete, M::ALT);
+        let text = |a: &App| a.docs.iter().find(|x| x.doc.path == d.join("a.c")).unwrap().doc.rope().to_string();
+        assert!(pump(&mut a, |a| !text(a).contains("int twice")), "{} {:?}", text(&a), a.status());
+        assert!(matches!(a.overlay, Overlay::None));
+    }
+}

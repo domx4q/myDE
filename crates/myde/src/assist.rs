@@ -119,6 +119,36 @@ impl App {
         }
     }
 
+    /// Ctrl+Shift+B: to the declaration of the type of the name at the caret.
+    pub fn goto_type_declaration(&mut self) {
+        let Some(dv) = self.active_doc() else { return };
+        let path = dv.doc.path.clone();
+        match self.lsp.type_definition_for(&path) {
+            None => {
+                return self.set_status(format!("{} – Zur Typdeklaration braucht den Sprachserver", self.not_ready()));
+            }
+            Some(false) => return self.set_status(format!("{} kennt keine Typdeklaration", self.lsp.name_for(&path))),
+            Some(true) => {}
+        }
+        let head = dv.doc.sels().primary().head;
+        let enc = self.lsp.enc_of(&path);
+        let params = json!({"textDocument": {"uri": path_to_uri(&path)},
+                            "position": pos_json(to_lsp_in(dv.doc.rope(), head, enc))});
+        self.lsp.sync(&self.docs);
+        let _ = self.lsp.request("textDocument/typeDefinition", params, Pending::TypeDefinition { from: (path, head) });
+    }
+
+    pub(crate) fn on_type_definition(&mut self, result: Value, from: (PathBuf, usize)) {
+        if parse_locations(&result).is_empty() {
+            let here = self.active_doc().map(|d| (d.doc.path.clone(), d.doc.sels().primary().head));
+            if here.as_ref() == Some(&from) {
+                self.set_status("Keine Typdeklaration gefunden");
+            }
+            return;
+        }
+        self.on_definition(result, from);
+    }
+
     pub(crate) fn on_definition(&mut self, result: Value, from: (PathBuf, usize)) {
         let here = self.active_doc().map(|d| (d.doc.path.clone(), d.doc.sels().primary().head));
         if here.as_ref() != Some(&from) {
@@ -203,6 +233,7 @@ impl App {
                     // Like an empty answer ("no identifier found", "content modified"): the key must
                     // not seem dead.
                     Pending::Definition { from } => self.on_definition(Value::Null, from),
+                    Pending::TypeDefinition { from } => self.on_type_definition(Value::Null, from),
                     Pending::References { word, from } => self.on_references(Value::Null, word, from),
                     Pending::Hover { word, doc, head, version } => {
                         self.on_hover(Value::Null, word, (doc, head, version))
@@ -243,6 +274,7 @@ impl App {
             Pending::Signature => self.on_signature(id, v),
             Pending::Hover { word, doc, head, version } => self.on_hover(v, word, (doc, head, version)),
             Pending::Definition { from } => self.on_definition(v, from),
+            Pending::TypeDefinition { from } => self.on_type_definition(v, from),
             Pending::References { word, from } => self.on_references(v, word, from),
             Pending::PrepareRename { word, from } => self.on_prepare_rename(v, word, from),
             Pending::InplaceRename { old, from, version, refs } => {

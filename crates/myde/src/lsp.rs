@@ -45,6 +45,9 @@ pub enum Pending {
     Definition {
         from: (PathBuf, usize),
     },
+    TypeDefinition {
+        from: (PathBuf, usize),
+    },
     /// `workspace/executeCommand`; edits arrive as `workspace/applyEdit`.
     Command,
     References {
@@ -159,6 +162,8 @@ pub type Stamp = (Option<std::time::SystemTime>, u64);
 struct Server {
     /// The server answers `textDocument/inlayHint` (Spec 13.5).
     inlays: bool,
+    /// The server answers `textDocument/typeDefinition` (Ctrl+Shift+B).
+    type_definition: bool,
     /// `renameProvider: true` without `prepareProvider` (pylsp): `prepareRename` is unknown there.
     no_prepare_rename: bool,
     /// Shown beside the name while ready: rust-analyzer without the standard library's sources.
@@ -208,6 +213,7 @@ impl Server {
             state,
             legend: (Vec::new(), Vec::new()),
             inlays: false,
+            type_definition: false,
             no_prepare_rename: false,
             note: Arc::default(),
             fault: None,
@@ -403,6 +409,8 @@ impl Server {
                         self.legend = semantic_legend(v);
                         let hints = &v["capabilities"]["inlayHintProvider"];
                         self.inlays = !hints.is_null() && hints != &json!(false);
+                        let types = &v["capabilities"]["typeDefinitionProvider"];
+                        self.type_definition = !types.is_null() && types != &json!(false);
                         self.no_prepare_rename = v["capabilities"]["renameProvider"] == json!(true);
                         let enc = v["capabilities"]["positionEncoding"].as_str();
                         // pylsp names none (UTF-16 then), but counts Python's characters.
@@ -854,6 +862,11 @@ impl Lsp {
     pub fn lacks_server(&self, path: &Path) -> bool {
         self.server_of(path)
             .is_none_or(|i| matches!(self.servers[i].state, LspState::Disabled | LspState::Missing | LspState::Crashed))
+    }
+
+    /// The ready server of `path` answers `textDocument/typeDefinition`; `None` without one.
+    pub fn type_definition_for(&self, path: &Path) -> Option<bool> {
+        self.server_of(path).map(|i| &self.servers[i]).filter(|s| s.is_ready()).map(|s| s.type_definition)
     }
 
     pub fn is_ready_for(&self, path: &Path) -> bool {
