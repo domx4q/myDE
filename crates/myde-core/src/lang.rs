@@ -34,6 +34,12 @@ pub struct Rules {
     /// Keywords and types match in any case (SQL: `select` is `SELECT`); the lists hold them in
     /// upper case.
     pub case_insensitive: bool,
+    /// `\` is an ordinary character inside `'…'` (Shell, SQL, TOML, YAML).
+    pub raw_single: bool,
+    /// Shell quoting: `'…'` spans lines, `\'` outside is no quote, `<<EOF` documents, `$(…)` is code.
+    pub shell_quotes: bool,
+    /// `/…/` regular expressions, `` \` `` inside `` `…` `` (JavaScript, TypeScript).
+    pub js_literals: bool,
 }
 
 const C_RULES: Rules = Rules {
@@ -50,6 +56,9 @@ const C_RULES: Rules = Rules {
     comment_after_space: false,
     dollar_vars: false,
     case_insensitive: false,
+    raw_single: false,
+    shell_quotes: false,
+    js_literals: false,
 };
 
 /// Lexers with their own reading; `Code` uses `Rules`.
@@ -459,7 +468,15 @@ static SHELL_DEF: LangDef = LangDef {
     types: &[],
     definitions: &["function"],
     syntax: Syntax::Code,
-    rules: Rules { preproc: false, multiline_double: true, comment_after_space: true, dollar_vars: true, ..C_RULES },
+    rules: Rules {
+        preproc: false,
+        multiline_double: true,
+        comment_after_space: true,
+        dollar_vars: true,
+        raw_single: true,
+        shell_quotes: true,
+        ..C_RULES
+    },
     indent_after_colon: false,
     server: &["bash-language-server", "start"],
     server_runs_code: true,
@@ -604,7 +621,7 @@ static JS_DEF: LangDef = LangDef {
     types: &["Array", "Object", "String", "Number", "Boolean", "Promise", "Map", "Set", "Error"],
     definitions: &["function", "class"],
     syntax: Syntax::Code,
-    rules: Rules { preproc: false, backtick: true, ..C_RULES },
+    rules: Rules { preproc: false, backtick: true, js_literals: true, ..C_RULES },
     indent_after_colon: false,
     server: &["typescript-language-server", "--stdio"],
     server_runs_code: true,
@@ -681,7 +698,7 @@ static TS_DEF: LangDef = LangDef {
         "string", "number", "boolean", "any", "unknown", "never", "object", "Array", "Promise", "Record", "Map", "Set",
     ],
     definitions: &["function", "class", "interface", "type", "enum"],
-    rules: Rules { preproc: false, backtick: true, at_annotations: true, ..C_RULES },
+    rules: Rules { preproc: false, backtick: true, js_literals: true, at_annotations: true, ..C_RULES },
     ..JS_DEF_BASE
 };
 
@@ -773,7 +790,7 @@ static JAVA_DEF: LangDef = LangDef {
     ],
     definitions: &["class", "interface", "enum", "record"],
     syntax: Syntax::Code,
-    rules: Rules { preproc: false, at_annotations: true, ..C_RULES },
+    rules: Rules { preproc: false, triple_quotes: true, at_annotations: true, ..C_RULES },
     indent_after_colon: false,
     server: &["jdtls"],
     server_runs_code: true,
@@ -817,7 +834,7 @@ static TOML_DEF: LangDef = LangDef {
     types: &[],
     definitions: &[],
     syntax: Syntax::Data,
-    rules: Rules { preproc: false, triple_quotes: true, ..C_RULES },
+    rules: Rules { preproc: false, triple_quotes: true, raw_single: true, ..C_RULES },
     indent_after_colon: false,
     server: &[],
     server_runs_code: false,
@@ -861,7 +878,7 @@ static YAML_DEF: LangDef = LangDef {
     types: &[],
     definitions: &[],
     syntax: Syntax::Data,
-    rules: Rules { preproc: false, comment_after_space: true, ..C_RULES },
+    rules: Rules { preproc: false, comment_after_space: true, raw_single: true, ..C_RULES },
     indent_after_colon: true,
     server: &[],
     server_runs_code: false,
@@ -1118,7 +1135,7 @@ static SQL_DEF: LangDef = LangDef {
     ],
     definitions: &["TABLE", "VIEW", "FUNCTION", "PROCEDURE", "TRIGGER", "INDEX"],
     syntax: Syntax::Code,
-    rules: Rules { preproc: false, case_insensitive: true, ..C_RULES },
+    rules: Rules { preproc: false, case_insensitive: true, raw_single: true, ..C_RULES },
     indent_after_colon: false,
     server: &["sqls"],
     server_runs_code: true,

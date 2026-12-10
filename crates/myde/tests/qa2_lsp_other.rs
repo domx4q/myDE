@@ -577,3 +577,22 @@ mod formatter {
         let _ = fs::remove_dir_all(d);
     }
 }
+
+/// Ctrl+B without a server knew only C's symbols and blamed clangd.
+#[cfg(feature = "lang-python")]
+#[test]
+fn ctrl_b_without_a_server_finds_symbols_of_the_language() {
+    let d = tmp("ctrlb");
+    write(&d, "lib.py", "# x\ndef quadrat(z):\n    return z * z\n");
+    write(&d, "falsch.c", "int quadrat(int z) { return z; }\n");
+    write(&d, "a.py", "from lib import quadrat\n\nprint(quadrat(3), fehlt)\n");
+    let mut a = app(&d, &["a.py"], "[lsp]\ncommand = []\n");
+    caret(&mut a, "fehlt", 1);
+    key(&mut a, KeyCode::Char('b'), M::CONTROL);
+    assert!(a.status().is_some_and(|s| s.contains("fehlt") && s.contains("pylsp")), "{:?}", a.status());
+    caret(&mut a, "quadrat(3", 1);
+    key(&mut a, KeyCode::Char('b'), M::CONTROL);
+    assert!(a.docs[a.active].doc.path.ends_with("lib.py"), "{:?}", a.status());
+    assert_eq!(a.docs[a.active].doc.sels().primary().head, 8);
+    let _ = fs::remove_dir_all(d);
+}

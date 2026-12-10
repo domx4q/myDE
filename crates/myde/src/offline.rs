@@ -31,7 +31,8 @@ impl App {
         let head = dv.doc.sels().primary().head;
         let line = rope.char_to_line(head);
         let text = rope.line(line).to_string();
-        if let Some(name) = included(&text) {
+        let c = matches!(lang.id, "c" | "cpp");
+        if let Some(name) = included(&text).filter(|_| c) {
             let dirs = [path.parent().map(PathBuf::from), Some(self.root.clone())];
             if let Some(file) = dirs.into_iter().flatten().map(|d| d.join(name)).find(|f| f.is_file()) {
                 return self.go_to_place_in(file, (0, 0), Enc::Utf32);
@@ -42,7 +43,7 @@ impl App {
         if word.is_empty() || word.starts_with(|c: char| c.is_ascii_digit()) {
             return self.set_status("Kein Name am Caret");
         }
-        let syms = self.c_symbols();
+        let syms = if c { self.c_symbols() } else { self.symbols_like(lang) };
         // In this file first, so a static helper wins over a namesake elsewhere.
         let found =
             syms.iter().filter(|(_, s)| s.name == word).min_by_key(|(p, s)| (*p != path, s.kind == SymKind::Prototype));
@@ -62,7 +63,13 @@ impl App {
             Some((l, c)) if (start + l, c) != (line, a - rope.line_to_char(line)) => {
                 self.go_to_place_in(path, ((start + l) as u32, c as u32), Enc::Utf32);
             }
-            _ => self.set_status(format!("Keine Deklaration von „{word}“ gefunden (ohne clangd)")),
+            _ => {
+                let without = match self.lsp.is_ready_for(&path) {
+                    true => String::new(),
+                    false => format!(" (ohne {})", self.lsp.name_for(&path)),
+                };
+                self.set_status(format!("Keine Deklaration von „{word}“ gefunden{without}"))
+            }
         }
     }
 }
@@ -79,6 +86,17 @@ impl App {
     fn c_symbols(&mut self) -> Vec<(PathBuf, myde_core::symbols::Symbol)> {
         let mut syms = self.project_symbols();
         syms.retain(|(p, _)| Lang::from_path(p) == Lang::C);
+        syms
+    }
+
+    /// The project's symbols of one language (JavaScript and TypeScript use each other's).
+    fn symbols_like(&mut self, lang: Lang) -> Vec<(PathBuf, myde_core::symbols::Symbol)> {
+        let js = |l: Lang| matches!(l.id, "javascript" | "typescript");
+        let mut syms = self.project_symbols();
+        syms.retain(|(p, _)| {
+            let l = Lang::from_path(p);
+            l == lang || (js(l) && js(lang))
+        });
         syms
     }
 

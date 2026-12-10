@@ -306,7 +306,19 @@ pub fn scan_lang(lang: Lang, text: &str) -> Vec<Symbol> {
         // SQL: `create table`, `CREATE TABLE IF NOT EXISTS x`.
         let fold = |w: &str| if lang.rules.case_insensitive { w.to_ascii_uppercase() } else { w.to_string() };
         let is_def = |t: &T| lang.definitions.contains(&fold(&t.text).as_str());
-        let Some(mut k) = toks.iter().position(|t| is_def(t) && t.tok != Tok::Punct) else {
+        let first = toks.first().map(|t| fold(&t.text)).unwrap_or_default();
+        // `import type Foo`; `DROP TABLE x`, `GRANT … ON TABLE x` name what exists already.
+        let uses = ["import", "DROP", "ALTER", "TRUNCATE", "GRANT", "REVOKE", "COMMENT", "EXECUTE", "LOCK", "ANALYZE"];
+        if uses.contains(&first.as_str()) {
+            continue;
+        }
+        if lang.id == "java" {
+            out.extend(java_method(&toks));
+        }
+        // `*const u8` is a type.
+        let pointer = |i: usize| i > 0 && toks[i - 1].text == "*";
+        let Some(mut k) = (0..toks.len()).find(|&i| is_def(&toks[i]) && toks[i].tok != Tok::Punct && !pointer(i))
+        else {
             continue;
         };
         let mut j = k + 1;
@@ -321,8 +333,16 @@ pub fn scan_lang(lang: Lang, text: &str) -> Vec<Symbol> {
             }
             j += 1;
         }
+        let bracket = toks.get(j).is_some_and(|t| t.text == "(");
+        if bracket && lang.id == "cmake" {
+            j += 1;
+        }
+        // `schema.table`
+        while lang.rules.case_insensitive && toks.get(j + 1).is_some_and(|t| t.text == ".") {
+            j += 2;
+        }
         // Go method receiver: `func (r *T) Name(`.
-        if toks.get(j).is_some_and(|t| t.text == "(") {
+        if bracket && lang.id == "go" {
             let mut depth = 0usize;
             while let Some(t) = toks.get(j) {
                 j += 1;
@@ -337,6 +357,10 @@ pub fn scan_lang(lang: Lang, text: &str) -> Vec<Symbol> {
                     _ => {}
                 }
             }
+            // `f func(a int) error`: a function type, what follows is its result.
+            if toks.get(j + 1).is_none_or(|t| t.text != "(") {
+                continue;
+            }
         }
         if let Some(t) = toks.get(j).filter(|t| is_name(t) || t.tok == Tok::Type) {
             let kind = match fold(&toks[k].text).as_str() {
@@ -349,6 +373,21 @@ pub fn scan_lang(lang: Lang, text: &str) -> Vec<Symbol> {
         }
     }
     out
+}
+
+/// The method or constructor a Java line declares: its first call-like name, after a type or an
+/// access word and not inside an expression.
+fn java_method(toks: &[T]) -> Option<Symbol> {
+    let open = toks.iter().position(|t| t.text == "(")?;
+    let (name, before) = toks[..open].split_last().filter(|(t, _)| is_name(t))?;
+    let last = before.last()?;
+    let typed = is_name(last)
+        || last.tok == Tok::Type
+        || last.text == "]"
+        || last.text == ">"
+        || ["public", "protected", "private"].contains(&last.text.as_str());
+    let expression = |t: &T| ["=", "return", "new", "record", "case", "&", "|", "+"].contains(&t.text.as_str());
+    (typed && !before.iter().any(expression)).then(|| sym(name, SymKind::Function))
 }
 
 #[cfg(test)]

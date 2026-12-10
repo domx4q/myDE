@@ -20,6 +20,10 @@ impl Lsp {
         false
     }
 
+    pub fn is_ready_for(&self, _path: &std::path::Path) -> bool {
+        false
+    }
+
     pub fn restart(&mut self) {}
 
     pub fn ensure_started(&mut self, _docs: &[DocView]) {}

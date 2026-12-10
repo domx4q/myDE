@@ -38,6 +38,9 @@ fn states() -> Vec<LexState> {
         LexState::Str(StrEnd::Backtick),
         LexState::Str(StrEnd::Raw(0)),
         LexState::Str(StrEnd::Raw(3)),
+        LexState::Str(StrEnd::Template),
+        LexState::Str(StrEnd::Single),
+        LexState::Str(StrEnd::Heredoc { word: 0, tabs: true }),
         LexState::Fence,
     ]
 }
