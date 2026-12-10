@@ -9,6 +9,10 @@ use std::path::{Path, PathBuf};
 pub const MAX_HITS: usize = 2000;
 pub const MAX_BYTES: u64 = 1 << 20;
 const LINE_CAP: usize = 300;
+/// A hit further right than this is listed from `LEAD` characters before it, else a long line (a
+/// paragraph of a note) would not show it.
+const FAR: usize = 60;
+const LEAD: usize = 30;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hit {
@@ -18,8 +22,9 @@ pub struct Hit {
     pub col: usize,
     /// Match length in characters (cut at the line end).
     pub len: usize,
-    /// The line without its line break (at most 300 characters).
+    /// The line from character `from` on, without its line break (at most 300 characters).
     pub text: String,
+    pub from: usize,
     /// The matched text, to detect changes before replacing.
     pub matched: String,
 }
@@ -50,7 +55,12 @@ pub fn search_text(path: &Path, text: &str, re: &Regex, limit: usize) -> Vec<Hit
         scanned = m.start();
         let line_end =
             *line_end.get_or_insert_with(|| text[m.start()..].find('\n').map_or(text.len(), |i| m.start() + i));
-        let full = text[line_start..line_end].trim_end_matches('\r');
+        let from = if col > FAR { col - LEAD } else { 0 };
+        let shown = match text[line_start..m.start()].char_indices().rev().nth(LEAD - 1) {
+            Some((b, _)) if from > 0 => line_start + b,
+            _ => line_start,
+        };
+        let full = text[shown..line_end].trim_end_matches('\r');
         let len = text[m.start()..m.end().min(line_end)].chars().count();
         out.push(Hit {
             path: path.to_path_buf(),
@@ -58,6 +68,7 @@ pub fn search_text(path: &Path, text: &str, re: &Regex, limit: usize) -> Vec<Hit
             col,
             len,
             text: full.chars().take(LINE_CAP).collect(),
+            from,
             matched: m.as_str().to_string(),
         });
     }
@@ -77,7 +88,7 @@ fn replacement(full: &str, start: usize, h: &Hit, re: &Regex, repl: &str, regex:
         return None;
     }
     let mut out = String::new();
-    caps.expand(&crate::search::template(repl), &mut out);
+    caps.expand(&crate::search::template(re, repl), &mut out);
     Some(out)
 }
 
@@ -116,11 +127,15 @@ pub fn replacement_edit(doc: &Document, hits: &[Hit], re: &Regex, repl: &str, re
     (Some(Edit::new(tx, sels)), skipped)
 }
 
-/// The hit's line after replacing this hit.
+/// The hit's line (from character `from` on) after replacing this hit; new line breaks as `↵`.
 pub fn replaced_line(h: &Hit, re: &Regex, repl: &str, regex: bool) -> String {
-    let before: String = h.text.chars().take(h.col).collect();
-    let after: String = h.text.chars().skip(h.col + h.len).collect();
-    format!("{before}{}{after}", expand(re, &h.matched, repl, regex))
+    let col = h.col - h.from;
+    let before: String = h.text.chars().take(col).collect();
+    let after: String = h.text.chars().skip(col + h.len).collect();
+    // In its line, where `\B` or `$` at the edges hold; a match over several lines on its own.
+    let new =
+        replacement(&h.text, before.len(), h, re, repl, regex).unwrap_or_else(|| expand(re, &h.matched, repl, regex));
+    format!("{before}{}{after}", new.replace('\n', "↵"))
 }
 
 #[cfg(test)]
@@ -200,5 +215,27 @@ mod tests {
         assert_eq!(skipped, 0);
         doc.apply(e.unwrap()).unwrap();
         assert_eq!(doc.rope().to_string(), "bar foo\n");
+    }
+
+    #[test]
+    fn a_hit_far_right_is_listed_with_its_surroundings() {
+        let r = re("nadel");
+        let line = format!("{}nadel{}", "äb ".repeat(200), " x".repeat(400));
+        let text = format!("kurz nadel\n{line}\n");
+        let hits = search_text(Path::new("n.md"), &text, &r, 10);
+        assert_eq!((hits[0].from, hits[0].text.as_str()), (0, "kurz nadel"));
+        let h = &hits[1];
+        assert_eq!((h.line, h.col, h.from), (1, 600, 570));
+        assert_eq!(h.text.chars().skip(h.col - h.from).take(h.len).collect::<String>(), "nadel");
+        assert_eq!(h.text.chars().count(), 300);
+        let new = replaced_line(h, &r, "heu", false);
+        assert!(new.starts_with(&"äb ".repeat(10)) && new.contains(" heu x"), "{new}");
+    }
+
+    #[test]
+    fn the_preview_uses_the_context_and_shows_line_breaks() {
+        let r = Query { text: r"\Bfoo".into(), regex: true, ..Default::default() }.compile().unwrap().unwrap();
+        let h = &search_text(Path::new("a"), "xfoo y\n", &r, 1)[0];
+        assert_eq!(replaced_line(h, &r, r"bar\n", true), "xbar↵ y");
     }
 }

@@ -131,6 +131,42 @@ fn a_byte_order_mark_does_not_hide_the_first_heading() {
 }
 
 #[test]
+fn f3_in_the_reading_view_goes_on_after_the_bar_is_closed() {
+    let d = tmp("f3read");
+    fs::write(d.join("config/notes/r.md"), "wort\n\nx\n\nwort\n\ny\n\nwort\n").unwrap();
+    let mut a = app(&d, &[]);
+    assert!(a.open_note("r.md"));
+    screen(&mut a);
+    key(&mut a, KeyCode::Char('f'), M::CONTROL);
+    typ(&mut a, "wort");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    let mut at = Vec::new();
+    for _ in 0..3 {
+        key(&mut a, KeyCode::F(3), M::NONE);
+        at.push(a.docs[a.active].reading.as_ref().unwrap().cursor);
+    }
+    assert_eq!(at, [4, 8, 0]);
+    key(&mut a, KeyCode::F(3), M::SHIFT);
+    assert_eq!(a.docs[a.active].reading.as_ref().unwrap().cursor, 8);
+}
+
+#[test]
+fn f3_finds_a_match_right_at_the_caret() {
+    let d = tmp("f3");
+    let mut a = app(&d, &[]);
+    key(&mut a, KeyCode::Char('f'), M::CONTROL);
+    typ(&mut a, "int");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    key(&mut a, KeyCode::Home, M::CONTROL);
+    typ(&mut a, "int int ");
+    key(&mut a, KeyCode::Home, M::CONTROL);
+    key(&mut a, KeyCode::F(3), M::NONE);
+    assert_eq!(selected(&a), (0, 3));
+    key(&mut a, KeyCode::F(3), M::NONE);
+    assert_eq!(selected(&a), (4, 7));
+}
+
+#[test]
 fn a_pdf_without_text_does_not_ask_for_an_installed_program() {
     let d = tmp("pdf");
     fs::write(d.join("config/notes/s.pdf"), "%PDF kaputt").unwrap();
@@ -142,4 +178,15 @@ fn a_pdf_without_text_does_not_ask_for_an_installed_program() {
         assert!(text(&a).contains("Kein Text für s.pdf") && text(&a).contains("F4"), "{}", text(&a));
         assert_eq!(text(&a).contains("apt: poppler-utils"), hint, "{cmd}: {}", text(&a));
     }
+}
+
+#[test]
+fn a_hit_in_a_long_line_is_visible_in_the_list() {
+    let d = tmp("far");
+    let mut a = app(&d, &[("lang.txt", &format!("{} nadel im Heu\n", "Wort ".repeat(200)))]);
+    key(&mut a, KeyCode::Char('f'), M::CONTROL | M::SHIFT);
+    typ(&mut a, "nadel");
+    wait_find(&mut a);
+    let s = screen(&mut a);
+    assert_eq!(s.matches("Wort  nadel im Heu").count(), 2, "list and preview:\n{s}");
 }

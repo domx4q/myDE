@@ -115,8 +115,9 @@ impl App {
         if self.reading_active() {
             return self.reading_find_step(&matches, forward);
         }
-        let Some(from) = self.active_doc().map(|d| d.doc.sels().primary().from()) else { return };
-        let pos = if forward { from + 1 } else { from };
+        let Some(sel) = self.active_doc().map(|d| d.doc.sels().primary()) else { return };
+        // On from a selected hit; a hit right at a bare caret counts (Ctrl+Home, F3).
+        let pos = if forward && !sel.is_empty() { sel.from() + 1 } else { sel.from() };
         let Some(i) = search::next_index(&matches, pos, forward) else {
             self.set_status("Keine Treffer");
             return;

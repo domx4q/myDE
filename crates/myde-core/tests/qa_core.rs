@@ -340,7 +340,8 @@ proptest! {
         let _ = build::has_main(&t);
         let _ = build::quoted_includes(&t);
         let _ = build::safe_compile_flags(&t, std::path::Path::new("/tmp"));
-        let _ = myde_core::search::template(&t);
+        let re = myde_core::search::Regex::new("(a)(?P<b>x)").expect("valid");
+        let _ = myde_core::search::template(&re, &t);
         let _ = myde_core::notes_pack::unpack(t.as_bytes());
     }
 }

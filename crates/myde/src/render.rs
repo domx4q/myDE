@@ -805,7 +805,10 @@ impl App {
                             let indent = h.text.chars().take_while(|c| c.is_whitespace()).count();
                             PathRow {
                                 text: &h.text[h.text.char_indices().nth(indent).map_or(h.text.len(), |x| x.0)..],
-                                hl: (h.col.saturating_sub(indent), (h.col + h.len).saturating_sub(indent)),
+                                hl: (
+                                    h.col.saturating_sub(h.from + indent),
+                                    (h.col + h.len).saturating_sub(h.from + indent),
+                                ),
                                 place: p,
                             }
                         })
@@ -817,7 +820,10 @@ impl App {
                     let repl = st.replace.as_ref().map_or("", |f| f.text.as_str());
                     let mut preview: Vec<PreviewLine> = Vec::new();
                     let mut replaced = String::new();
+                    // A hit far right: every line from the same column on, so it is in view.
+                    let from = st.hits.get(st.selected).map_or(0, |h| h.from);
                     for (n, t) in &st.preview {
+                        let t = &t[t.char_indices().nth(from).map_or(t.len(), |(b, _)| b)..];
                         let t = &t[..t.char_indices().nth(PREVIEW_CHARS).map_or(t.len(), |(b, _)| b)];
                         let hit = st.hits.get(st.selected).filter(|h| h.line == *n);
                         let spans = myde_core::lexer::lex_line(lang, t, Default::default()).0;
@@ -833,7 +839,7 @@ impl App {
                             number: n + 1,
                             text: t,
                             spans,
-                            hl: hit.map(|h| (h.col, h.col + h.len)),
+                            hl: hit.map(|h| (h.col - from, h.col - from + h.len)),
                             kind,
                         });
                     }
