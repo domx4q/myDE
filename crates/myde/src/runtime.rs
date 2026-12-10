@@ -60,7 +60,11 @@ struct TerminalGuard {
 
 impl TerminalGuard {
     fn enter() -> io::Result<Self> {
-        terminal::enable_raw_mode()?;
+        terminal::enable_raw_mode().map_err(|e| {
+            io::Error::other(format!(
+                "braucht ein Terminal ({e}) – dort starten, oder myde-gui für ein eigenes Fenster"
+            ))
+        })?;
         let kitty = terminal::supports_keyboard_enhancement().unwrap_or(false);
         let mut out = io::stdout();
         execute!(

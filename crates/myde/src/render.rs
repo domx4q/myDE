@@ -606,21 +606,31 @@ impl App {
                 }
                 Overlay::ExternalChange(i) => {
                     let path = self.docs.get(*i).map(|d| d.doc.path.clone()).unwrap_or_default();
-                    let name = path.display();
+                    let name = self.rel_text(&path);
                     let text = if path.exists() {
                         format!(
                             "{name}\nwurde außerhalb von myDE geändert; hier gibt es ungespeicherte Änderungen.\n\n[R] Neu laden (eigene Änderungen verwerfen)\n[K] Meine Version behalten (überschreibt die Datei)"
                         )
                     } else {
                         format!(
-                            "{name}\nwurde außerhalb von myDE gelöscht oder verschoben; hier gibt es ungespeicherte Änderungen.\n\n[K] Datei mit meiner Version neu anlegen\n[Esc] Später entscheiden"
+                            "{name}\nwurde außerhalb von myDE gelöscht oder verschoben;\nhier gibt es ungespeicherte Änderungen.\n\n[K] Datei mit meiner Version neu anlegen\n[Esc] Später entscheiden"
                         )
                     };
                     overlays::render_message(buf, area, "Datei extern geändert", &text, &self.theme);
                     cursor = None;
                 }
                 Overlay::Recovery(r) => {
-                    let items: Vec<String> = r.items.iter().map(|x| x.doc_path.display().to_string()).collect();
+                    let now = now_ms();
+                    // The name first: the list is narrow and cuts the end.
+                    let items: Vec<String> = r
+                        .items
+                        .iter()
+                        .map(|x| {
+                            let name = x.doc_path.file_name().unwrap_or_default().to_string_lossy();
+                            let dir = x.doc_path.parent().unwrap_or(&x.doc_path).display();
+                            format!("{name} · {} · {dir}", age(x.edited_ms, now))
+                        })
+                        .collect();
                     let d = ListDialog {
                         title: "Ungespeicherte Änderungen wiederherstellen",
                         items: &items,

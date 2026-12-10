@@ -139,7 +139,13 @@ impl App {
         let path = self.root.join(&e.rel);
         if !path.is_file() {
             self.refresh_tree();
-            return self.set_error(format!("{} gibt es nicht mehr", e.rel.display()));
+            let why = match std::fs::metadata(&path) {
+                Ok(m) if m.is_dir() => "ist ein Link auf einen Ordner – der Baum folgt ihm nicht",
+                Ok(_) => "ist keine normale Datei",
+                Err(_) if path.is_symlink() => "ist ein Link ins Leere",
+                Err(_) => "gibt es nicht mehr",
+            };
+            return self.set_error(format!("{} {why}", e.rel.display()));
         }
         self.open(&path);
         self.tree.focused = false;

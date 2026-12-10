@@ -346,7 +346,7 @@ myde/
 - `dist/config.toml`: jede Einstellung als auskommentierte Zeile (`# key = wert`); der Test entfernt die `# ` vor Schlüsselzeilen, lädt das Ergebnis und erwartet `Config::default()`.
 - Am Ende meldet `release.sh` die entpackte Größe (Summe der Dateigrößen in `myde/`) und bricht mit Fehler ab, wenn sie 10 MB (10 000 000 Bytes) übersteigt.
 
-**Einstellungsordner.** Reihenfolge: `MYDE_CONFIG_DIR` → Ordner `config/` neben dem Programm (`std::env::current_exe()`, Symlinks aufgelöst), falls vorhanden → `$XDG_CONFIG_HOME/myde` → `~/.config/myde`. Damit liest das entpackte Archiv seine eigenen Einstellungen, eine Installation über `install.sh` (kein `config/` neben `~/.local/bin/myde`) die aus `~/.config`.
+**Einstellungsordner.** Reihenfolge: `MYDE_CONFIG_DIR` → Ordner `config/` neben dem Programm (`std::env::current_exe()`, Symlinks aufgelöst), falls vorhanden → `$XDG_CONFIG_HOME/myde` → `~/.config/myde`. Leere Variablen gelten als nicht gesetzt, relative `XDG_…`-Pfade werden übergangen (XDG-Spezifikation). Damit liest das entpackte Archiv seine eigenen Einstellungen, eine Installation über `install.sh` (kein `config/` neben `~/.local/bin/myde`) die aus `~/.config`.
 
 **Sicherungsordner** (Journal, Local History, Papierkorb). Reihenfolge: `MYDE_STATE_DIR` → `$XDG_STATE_HOME/myde` bzw. `~/.local/state/myde`, wenn er sich anlegen und beschreiben lässt (Probedatei schreiben und löschen) → Ordner `state/` neben dem Programm. Lässt sich keiner beschreiben, meldet die Statusleiste rot „Sicherungen nicht möglich: kein beschreibbarer Ordner“ (Bearbeiten bleibt möglich, Speichern auch).
 

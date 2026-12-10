@@ -32,7 +32,9 @@ struct File {
 pub fn load(config_dir: &Path) -> (Vec<Entry>, Option<String>) {
     let mut list = toml::from_str::<File>(BUILTIN).expect("built-in glossary is valid TOML").entry;
     let own = match std::fs::read_to_string(config_dir.join("glossary.toml")) {
-        Ok(s) => toml::from_str::<File>(&s).map(|f| f.entry).map_err(|e| format!("glossary.toml: {e}")),
+        Ok(s) => toml::from_str::<File>(&s)
+            .map(|f| f.entry)
+            .map_err(|e| format!("glossary.toml: {}", crate::config::toml_error(&s, &e))),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(e) => Err(format!("glossary.toml: {e}")),
     };

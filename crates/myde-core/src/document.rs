@@ -154,6 +154,18 @@ impl Document {
         self.stamp = Some(stamp);
     }
 
+    /// The file does not exist (a new one, or deleted by another program): the next save writes it
+    /// although nothing was typed.
+    pub fn mark_missing(&mut self) {
+        self.saved_version = u64::MAX;
+        self.stamp = None;
+    }
+
+    /// Creating the missing file failed: as before, nothing was typed that could get lost.
+    pub fn unmark_missing(&mut self) {
+        self.saved_version = self.version;
+    }
+
     pub fn drain_log(&mut self) -> Vec<Vec<Change>> {
         std::mem::take(&mut self.log)
     }

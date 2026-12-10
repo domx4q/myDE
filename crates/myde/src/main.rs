@@ -53,7 +53,14 @@ fn write_new_private(base: &Path, text: &str) -> std::io::Result<PathBuf> {
 fn main() -> ExitCode {
     // File names need not be UTF-8; options are.
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
-    match args.first().map(|a| a.to_string_lossy()).as_deref() {
+    let first = args.first().map(|a| a.to_string_lossy());
+    // `myde --list-unbound | head`: end quietly like other tools instead of with a panic. Not for
+    // the editor and --check, which write to pipes of their own programs.
+    if matches!(first.as_deref(), Some("--version" | "-V" | "--help" | "-h" | "--list-unbound" | "--features")) {
+        // SAFETY: sets a default signal action before any thread starts.
+        unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+    }
+    match first.as_deref() {
         Some("--version" | "-V") => println!(
             "myde {}\nCopyright (C) 2026 {}\n\
              Lizenz: GPL-3.0-or-later – freie Software ohne jede Gewähr (LICENSE, Quellcode beiliegend)",

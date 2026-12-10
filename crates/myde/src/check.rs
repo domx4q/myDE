@@ -343,12 +343,18 @@ fn backups() -> Item {
 }
 
 fn settings(config_dir: &Path) -> Item {
-    let (_, cfg_err) = Config::load(config_dir);
+    let (cfg_err, no_effect) = match Config::read(config_dir) {
+        Ok((_, problem)) => (None, problem),
+        Err(e) => (Some(e), None),
+    };
     let (_, km_err) = myde_keymap::Keymap::load_file(&config_dir.join("keymap.xml"));
     let (_, tpl_err) = crate::templates::Templates::load(config_dir);
     let (_, glossary_err) = crate::glossary::load(config_dir);
     let ignored = std::env::var_os("MYDE_CONFIG_DIR").is_none().then(paths::exe_dir).flatten();
     match cfg_err.or(km_err).or(tpl_err).or(glossary_err) {
+        None if no_effect.is_some() => {
+            Item::warn("Einstellungen", no_effect.unwrap_or_default(), "wirkt nicht; alle anderen Einstellungen gelten")
+        }
         None => match paths::ignored_bundled_config(ignored.as_deref()) {
             Some(bad) => Item::warn(
                 "Einstellungen",

@@ -30,7 +30,10 @@ pub fn load(root: &Path) -> (BuildOptions, Option<String>) {
     match read {
         Ok(_) => match toml::from_str::<BuildOptions>(&text) {
             Ok(o) => (o, None),
-            Err(e) => (BuildOptions::default(), Some(format!(".myde/build.toml: {e}"))),
+            Err(e) => {
+                let e = crate::config::toml_error(&text, &e);
+                (BuildOptions::default(), Some(format!(".myde/build.toml: {e}")))
+            }
         },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (BuildOptions::default(), None),
         Err(e) => (BuildOptions::default(), Some(format!(".myde/build.toml: {e}"))),
