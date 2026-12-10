@@ -197,9 +197,11 @@ impl App {
         let pos = to_lsp_in(rope, head, self.lsp.enc_of(&dv.doc.path));
         let params = json!({"textDocument": {"uri": path_to_uri(&dv.doc.path)}, "position": pos_json(pos),
                             "context": {"includeDeclaration": true}});
-        let pending = Pending::References { word, from: (dv.doc.path.clone(), head) };
+        let path = dv.doc.path.clone();
+        let files = self.unread_files(&path, &word);
+        let pending = Pending::References { word, from: (path.clone(), head) };
         self.lsp.sync(&self.docs);
-        if self.lsp.request("textDocument/references", params, pending).is_none() {
+        if self.lsp.request_reading(&path, files, "textDocument/references", params, pending).is_none() {
             self.set_status(self.not_ready());
         }
     }
@@ -368,7 +370,8 @@ impl App {
         let params = json!({"textDocument": {"uri": path_to_uri(&from.0)}, "position": pos_json(to_lsp_in(dv.doc.rope(), from.1, enc)),
                             "context": {"includeDeclaration": true}});
         let pending = Pending::InplaceRename { old: old.clone(), from: from.clone(), version: dv.doc.version() };
-        match self.lsp.request("textDocument/references", params, pending) {
+        let files = self.unread_files(&from.0, &old);
+        match self.lsp.request_reading(&from.0, files, "textDocument/references", params, pending) {
             Some(id) => {
                 if let Some(w) = &mut self.rename_wait {
                     w.id = id;
@@ -560,8 +563,10 @@ impl App {
         let params = json!({"textDocument": {"uri": path_to_uri(&st.doc)}, "position": pos_json(pos),
                             "newName": name});
         let versions = self.docs.iter().map(|d| (d.doc.path.clone(), d.doc.version())).collect();
+        let files = self.unread_files(&st.doc, &st.old);
         self.lsp.sync(&self.docs);
-        if self.lsp.request("textDocument/rename", params, Pending::Rename { versions }).is_none() {
+        let pending = Pending::Rename { versions };
+        if self.lsp.request_reading(&st.doc, files, "textDocument/rename", params, pending).is_none() {
             self.set_status(self.not_ready());
         }
     }

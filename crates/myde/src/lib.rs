@@ -15,6 +15,8 @@ pub mod buildopts;
 pub mod calls;
 pub mod check;
 pub mod clipboard;
+#[cfg(feature = "lsp")]
+mod closed;
 pub mod compare;
 pub mod completion;
 pub mod config;

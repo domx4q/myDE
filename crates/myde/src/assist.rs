@@ -229,7 +229,8 @@ impl App {
             Pending::Semantic { doc, version } => self.on_semantic(v, doc, version),
             Pending::SelectionRange { doc, version, pos } => self.on_selection_range(v, doc, version, pos),
             Pending::Structure { doc, version } => self.on_structure(v, doc, version),
-            Pending::Command | Pending::Initialize => {}
+            // `ReadFile` stays inside lsp.rs.
+            Pending::Command | Pending::Initialize | Pending::ReadFile(_) => {}
         }
     }
 }

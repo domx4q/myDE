@@ -306,3 +306,49 @@ fn behind_a_symlink_no_file_opens_twice() {
     assert_eq!(now(&a, &root.join("main.c")), MAIN.replace("summe", "plus"));
     assert_eq!(now(&a, &root.join("sum.c")), SUM_C.replace("summe", "plus"));
 }
+
+#[test]
+fn rename_reaches_closed_files_and_the_header() {
+    for link in [false, true] {
+        let files = [("sum.c", SUM_C), ("sum.h", SUM_H), ("main.c", MAIN)];
+        let Some((root, mut a)) = clangd("rename-closed", &files, link) else { return };
+        let msg = rename(&mut a, "summe", "plus");
+        for (f, old) in files {
+            assert_eq!(now(&a, &root.join(f)), old.replace("summe", "plus"), "{f} (symlink: {link}), {msg}");
+        }
+        assert!(a.docs.iter().all(|d| d.doc.path.starts_with(&root)), "tabs keep the project's path");
+    }
+}
+
+#[test]
+fn usages_and_callers_come_from_closed_files_too() {
+    let files = [("sum.c", SUM_C), ("sum.h", SUM_H), ("main.c", MAIN)];
+    let Some((root, mut a)) = clangd("usages-closed", &files, false) else { return };
+    assert!(pump(&mut a, |a| !a.docs[0].sem.is_empty()));
+    let rows = |a: &App| match &a.overlay {
+        myde::overlay::Overlay::Pick(p) => p.rows.clone(),
+        _ => Vec::new(),
+    };
+    caret(&mut a, "summe", 0);
+    a.find_usages();
+    assert!(pump(&mut a, |a| !rows(a).is_empty()));
+    assert!(rows(&a).iter().any(|r| r.starts_with("main.c:3")), "{:?}", rows(&a));
+    key(&mut a, KeyCode::Esc, M::NONE);
+    // Changed on disk meanwhile: what clangd knew of it is out of date.
+    fs::write(root.join("main.c"), format!("\n\n{MAIN}")).unwrap();
+    a.find_usages();
+    assert!(pump(&mut a, |a| !rows(a).is_empty()));
+    assert!(rows(&a).iter().any(|r| r.starts_with("main.c:5")), "{:?}", rows(&a));
+    key(&mut a, KeyCode::Esc, M::NONE);
+    a.call_hierarchy();
+    assert!(pump(&mut a, |a| rows(a).iter().any(|r| r.contains("main"))), "{:?} {}", rows(&a), status(&a));
+}
+
+#[test]
+fn a_c_header_is_no_objective_cpp() {
+    let h = "#include <stdlib.h>\nstatic inline int *neu(int class) {\n    int *p = malloc(class);\n    return p;\n}\nint fehler = nix;\n";
+    let Some((_, mut a)) = clangd("header", &[("k.h", h), ("k.c", "#include \"k.h\"\n")], false) else { return };
+    assert!(pump(&mut a, |a| !a.docs[0].diags.is_empty()));
+    let d: Vec<_> = a.docs[0].diags.iter().map(|d| d.message.clone()).collect();
+    assert!(d.len() == 1 && d[0].contains("nix"), "{d:?}");
+}
