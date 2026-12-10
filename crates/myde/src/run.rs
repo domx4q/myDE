@@ -857,10 +857,12 @@ impl App {
             .and_then(|t| t.command.as_ref())
             .is_some_and(|c| c.first().is_some_and(|p| p == "psql"));
         if error && psql {
-            let lines = self.run.console.lines();
-            // Long messages wrap at the window width: rows joined as well as one by one.
-            let own = &lines[self.run.program_from.min(lines.len())..];
-            if let Some(h) = psql_hint(&[own.concat(), own.join(" ")]) {
+            // Line by line: `COPY … FROM` a missing file says "No such file" in one and "server" in
+            // the next.
+            let from = self.run.program_from;
+            let own: Vec<String> =
+                self.run.console.printed().into_iter().filter(|l| l.0 >= from).map(|l| l.1).collect();
+            if let Some(h) = psql_hint(&own) {
                 self.run.console.print(&format!("\x1b[33m{h}\x1b[0m\n"));
             }
         }
@@ -872,6 +874,8 @@ impl App {
         if error && script && node_version().is_some_and(|v| v < build::NODE_STRIPS_WITH_FLAG) {
             let h = format!("Dieses Node kennt kein TypeScript: {}", build::missing_tool("tsc"));
             self.run.console.print(&format!("\x1b[33m{h}\x1b[0m\n"));
+            // No place chosen: it would scroll the hint away, and the file is fine.
+            return self.set_error(h);
         }
         if error {
             self.set_error(text);
@@ -1250,6 +1254,11 @@ mod tests {
         assert!(h("psql: error: connection to server on socket \"/var/run/postgresql/.s.PGSQL.5432\" failed: No such file or directory").unwrap().contains("systemctl"));
         assert!(h("FATAL:  password authentication failed for user \"x\"").unwrap().contains("pgpass"));
         assert_eq!(h("ERROR:  relation \"kunde\" does not exist"), None, "a mistake in the SQL itself");
+        let copy = [
+            "psql:/p/b.sql:3: ERROR:  could not open file \"/p/x.csv\" for reading: No such file or directory",
+            "HINT:  COPY FROM instructs the PostgreSQL server process to read a file.",
+        ];
+        assert_eq!(psql_hint(&copy.map(String::from)), None, "the server runs");
     }
 
     #[test]
