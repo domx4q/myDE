@@ -62,6 +62,12 @@ pub struct Screen {
     modes: u8,
     mouse_protocol_mode: MouseProtocolMode,
     mouse_protocol_encoding: MouseProtocolEncoding,
+
+    // myDE patch: line drawing set in G0/G1, G1 shifted in, last character
+    // printed (for REP).
+    line_drawing: [bool; 2],
+    shifted_out: bool,
+    last_char: Option<char>,
 }
 
 impl Screen {
@@ -81,6 +87,10 @@ impl Screen {
             modes: 0,
             mouse_protocol_mode: MouseProtocolMode::default(),
             mouse_protocol_encoding: MouseProtocolEncoding::default(),
+
+            line_drawing: [false; 2],
+            shifted_out: false,
+            last_char: None,
         }
     }
 
@@ -697,6 +707,52 @@ impl Screen {
     fn clear_mouse_encoding(&mut self, encoding: MouseProtocolEncoding) {
         if self.mouse_protocol_encoding == encoding {
             self.mouse_protocol_encoding = MouseProtocolEncoding::default();
+        }
+    }
+}
+
+// myDE patch: character sets, REP and CBT.
+impl Screen {
+    pub(crate) fn designate(&mut self, set: usize, line_drawing: bool) {
+        self.line_drawing[set] = line_drawing;
+    }
+
+    pub(crate) fn shift_out(&mut self, out: bool) {
+        self.shifted_out = out;
+    }
+
+    /// Prints `c` in the character set in use.
+    pub(crate) fn print(&mut self, c: char) {
+        const LINE_DRAWING: [char; 31] = [
+            '◆', '▒', '␉', '␌', '␍', '␊', '°', '±', '␤', '␋', '┘', '┐', '┌',
+            '└', '┼', '⎺', '⎻', '─', '⎼', '⎽', '├', '┤', '┴', '┬', '│', '≤',
+            '≥', 'π', '≠', '£', '·',
+        ];
+        let c = match c {
+            '`'..='~' if self.line_drawing[usize::from(self.shifted_out)] => {
+                LINE_DRAWING[c as usize - '`' as usize]
+            }
+            _ => c,
+        };
+        self.last_char = Some(c);
+        self.text(c);
+    }
+
+    // CSI b
+    pub(crate) fn rep(&mut self, count: u16) {
+        let Some(c) = self.last_char else { return };
+        let size = self.grid().size();
+        let cells = u32::from(size.rows) * u32::from(size.cols);
+        for _ in 0..u32::from(count).min(cells) {
+            self.text(c);
+        }
+    }
+
+    // CSI Z
+    pub(crate) fn cbt(&mut self, count: u16) {
+        for _ in 0..count.min(self.grid().size().cols) {
+            let col = self.grid().pos().col;
+            self.grid_mut().col_set(col.saturating_sub(1) / 8 * 8);
         }
     }
 }

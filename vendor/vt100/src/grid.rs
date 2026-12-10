@@ -70,6 +70,23 @@ impl Grid {
             }
         }
 
+        // myDE patch: fewer rows cut off the bottom, where the newest output and the cursor are.
+        // Like in xterm, rows leave at the top into the scrollback until the cursor's row fits.
+        if self.scrollback_len > 0 && !self.rows.is_empty() {
+            let gone = (self.pos.row + 1).saturating_sub(size.rows);
+            self.scrollback.extend(self.rows.drain(..usize::from(gone)));
+            let excess = self.scrollback.len().saturating_sub(self.scrollback_len);
+            self.scrollback.drain(..excess);
+            if self.scrollback_offset > 0 {
+                self.scrollback_offset = self
+                    .scrollback
+                    .len()
+                    .min(self.scrollback_offset + usize::from(gone));
+            }
+            self.pos.row -= gone;
+            self.saved_pos.row = self.saved_pos.row.saturating_sub(gone);
+        }
+
         if self.scroll_bottom == self.size.rows - 1 {
             self.scroll_bottom = size.rows - 1;
         }

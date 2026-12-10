@@ -316,7 +316,10 @@ impl Console {
         self.write(&bytes);
     }
 
+    /// The new size of the window. Without a program nobody draws for the new width: a narrower
+    /// window only hides the line ends, so they are back once it is wide again.
     pub fn resize(&mut self, rows: u16, cols: u16) {
+        let cols = if self.proc.is_none() { cols.max(self.size().1) } else { cols };
         let (rows, cols) = (rows.max(MIN_SIZE), cols.max(MIN_SIZE));
         if self.size() != (rows, cols) {
             if catch_unwind(AssertUnwindSafe(|| self.parser.screen_mut().set_size(rows, cols))).is_err() {
@@ -340,6 +343,22 @@ impl Console {
         self.parser.screen_mut().set_scrollback(s.saturating_add_signed(delta));
     }
 
+    /// One notch of the mouse wheel: scrolls the view. A full-screen program (less, vim) has no
+    /// scrollback; like in xterm it gets cursor keys instead.
+    pub fn wheel(&mut self, down: bool) {
+        let screen = self.parser.screen();
+        if !screen.alternate_screen() {
+            return self.scroll(if down { -3 } else { 3 });
+        }
+        let key = match (screen.application_cursor(), down) {
+            (true, true) => "\x1bOB",
+            (true, false) => "\x1bOA",
+            (false, true) => "\x1b[B",
+            (false, false) => "\x1b[A",
+        };
+        self.write(key.repeat(3).as_bytes());
+    }
+
     /// Rows in the scrollback.
     fn history(&mut self) -> usize {
         let keep = self.parser.screen().scrollback();
@@ -361,6 +380,11 @@ impl Console {
 
     /// Text of every row, oldest first.
     pub fn lines(&mut self) -> Vec<String> {
+        self.wrapped_lines().into_iter().map(|(text, _)| text).collect()
+    }
+
+    /// Text of every row, oldest first, and whether the next row continues its line.
+    pub fn wrapped_lines(&mut self) -> Vec<(String, bool)> {
         let keep = self.parser.screen().scrollback();
         let n = self.history();
         let (rows, cols) = self.size();
@@ -369,9 +393,10 @@ impl Console {
         loop {
             self.parser.screen_mut().set_scrollback(o);
             let first = n - o;
-            for (r, t) in self.parser.screen().rows(0, cols).enumerate() {
-                if first + r == out.len() {
-                    out.push(t);
+            let screen = self.parser.screen();
+            for (r, t) in (0..rows).zip(screen.rows(0, cols)) {
+                if first + usize::from(r) == out.len() {
+                    out.push((t, screen.row_wrapped(r)));
                 }
             }
             if o == 0 {
