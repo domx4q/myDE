@@ -41,7 +41,6 @@ pub(crate) use myde_core::build::{BYTE_COLUMNS, with_byte_columns};
 /// Keys that reach myDE while a program runs in the focused Run window (and Esc).
 const RUN_GLOBAL: &[&str] = &[
     "ActivateRunToolWindow",
-    "ActivateDebugToolWindow",
     "ActivateTerminalToolWindow",
     "ActivateProjectToolWindow",
     "ActivateBookmarksToolWindow",
