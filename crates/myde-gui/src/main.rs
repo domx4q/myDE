@@ -27,7 +27,7 @@ use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalPosition;
 use winit::event::{MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
-use winit::keyboard::ModifiersState;
+use winit::keyboard::{Key, ModifiersState};
 use winit::window::{Window, WindowId};
 
 /// How often the app ticks without input (autosave, journal sync, server timeouts).
@@ -232,6 +232,12 @@ impl ApplicationHandler<()> for Gui {
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
                 let text = event.text.as_deref();
+                // Used as a shortcut, a dead key must not change the next letter.
+                if matches!(event.logical_key, Key::Dead(_)) && (self.mods.control_key() || self.mods.alt_key()) {
+                    if let Some(v) = &self.view {
+                        v.window.reset_dead_keys();
+                    }
+                }
                 for k in keys::key_events(&event.logical_key, event.location, event.state, self.mods, text) {
                     self.send(Event::Key(k));
                 }
