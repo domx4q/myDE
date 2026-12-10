@@ -292,6 +292,7 @@ pub fn render_form_info(
     cursor
 }
 
+/// A window with `text`; lines wider than the screen are wrapped.
 pub fn render_message(buf: &mut Buffer, area: Rect, title: &str, text: &str, theme: &Theme) {
     // Border and one blank cell on each side.
     let max = area.width.saturating_sub(4).max(1) as usize;

@@ -11,7 +11,7 @@ use myde_lsp::dap::{DapClient, DapMsg};
 use myde_lsp::serde_json::{Value, json};
 use myde_term::console::Console;
 use myde_term::proc::Proc;
-use myde_tui::debugwin::Pane;
+use myde_tui::debugwin::{self, Pane};
 use myde_tui::field::TextField;
 use myde_tui::{input, termkeys};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -33,6 +33,10 @@ const PAGE: usize = 100;
 const END_LIMIT: Duration = Duration::from_secs(1);
 /// Running this long after a step or `continue`: the console comes to the front (input awaited).
 const TO_CONSOLE: Duration = Duration::from_millis(300);
+/// gdb's DAP reports code 0 for a program killed by a signal and for one that never started.
+/// This gives the exit code, `SIGNALLED` + the signal, or `void`.
+const EXIT_STATUS: &str = "$_isvoid($_exitsignal) ? $_exitcode : 1000 + $_exitsignal";
+const SIGNALLED: i32 = 1000;
 /// Actions that keep working while the Debug window's console has the keys.
 const DEBUG_GLOBAL: &[&str] = &[
     "ToggleLineBreakpoint",
@@ -68,12 +72,12 @@ pub enum Phase {
     Ending,
 }
 
-/// What the Debug window shows and where its keys go.
+/// What the Debug window shows and where its keys go. Without a session: the console.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum View {
-    #[default]
     Frames,
     Vars,
+    #[default]
     Console,
 }
 
@@ -105,14 +109,28 @@ enum Pending {
     Initialize,
     Launch,
     Setup,
+    /// File and lines (0-based) the breakpoints were set on.
+    Breakpoints(PathBuf, Vec<usize>),
+    /// `Breakpoints` with the line of Alt+F9 as the last one: then on to it.
+    RunTo(PathBuf, usize),
     StackTrace(u64),
+    /// A `stackTrace` for a program that runs on after a step: it fails unless the step did.
+    Probe(u64),
+    /// The number of the signal the program stopped with.
+    Signal(u64),
     Scopes(u64),
     /// Stop, reference, first element (0 unless a page further down).
     Variables(u64, i64, usize),
     /// A `variables` request given up after `ANSWER_LIMIT`: its answer is dropped.
     Late,
     Evaluate(String),
+    /// The members of an evaluated struct or array: expression, its own text, number of elements.
+    Members(String, String, usize),
+    /// What the C++ reference in the row with this `variablesReference` refers to.
+    Target(u64, i64),
     Resume,
+    /// How the program ended (`EXIT_STATUS`).
+    Exit,
     Disconnect,
 }
 
@@ -125,6 +143,8 @@ struct Session {
     stops: u64,
     pid: Option<i32>,
     exit_code: Option<i64>,
+    /// File with the one-time breakpoint of Alt+F9, cleared at the next stop.
+    run_to: Option<PathBuf>,
     /// Arguments of the run configuration for gdb's shell (`a 'b c' < datei`); `None`: none.
     args: Option<String>,
     /// Since when the program runs (a step or `continue` without a stop yet).
@@ -229,17 +249,42 @@ pub fn gdb_argv(tty: &Path) -> Vec<String> {
     .to_vec()
 }
 
-/// The gdb command for a one-time breakpoint on `line` (1-based) of `path`. `None` for a path
-/// with control characters: a `repl` evaluate runs every line of its text (`gdb.execute`), so a
-/// file name with a line break (from a downloaded project) would start any gdb command, `shell`
-/// included.
-fn tbreak_command(path: &Path, line: usize) -> Option<String> {
-    let p = path.display().to_string();
-    (!p.chars().any(char::is_control)).then(|| format!("tbreak {p}:{line}"))
-}
-
 fn body_str(v: &Value, k: &str) -> String {
     v.get(k).and_then(Value::as_str).unwrap_or_default().to_string()
+}
+
+fn body_list<'a>(v: &'a Value, k: &str) -> &'a [Value] {
+    v.get(k).and_then(Value::as_array).map_or(&[], Vec::as_slice)
+}
+
+/// `variablesReference` and `indexedVariables` of a value.
+fn parts_of(v: &Value) -> (i64, usize) {
+    let indexed = v.get("indexedVariables").and_then(Value::as_u64).unwrap_or(0) as usize;
+    (v.get("variablesReference").and_then(Value::as_i64).unwrap_or(0), indexed)
+}
+
+/// A value of DAP; structs and arrays have none of their own.
+fn value_text(v: &Value) -> String {
+    let value = body_str(v, "value");
+    if value.is_empty() && parts_of(v).0 > 0 { "{…}".into() } else { value }
+}
+
+/// gdb shows a C++ reference as the address it refers to, the value as its only child.
+fn is_cpp_reference(value: &str) -> bool {
+    value.starts_with("@0x")
+}
+
+/// Members of a struct (`{x = 1, n = 0x0}`) or array (`{1, 2, … weitere 400}`, `count` elements).
+fn members_text(list: &[Value], count: usize) -> String {
+    let index = |v: &Value| body_str(v, "name").trim_matches(['[', ']']).parse::<usize>().is_ok();
+    let mut parts: Vec<String> = list
+        .iter()
+        .map(|v| if index(v) { value_text(v) } else { format!("{} = {}", body_str(v, "name"), value_text(v)) })
+        .collect();
+    if count > list.len() {
+        parts.push(format!("… weitere {}", count - list.len()));
+    }
+    format!("{{{}}}", parts.join(", "))
 }
 
 impl App {
@@ -318,10 +363,35 @@ impl App {
     }
 
     fn send_breakpoints(&mut self, path: &Path, lines: &[usize]) {
+        self.request_breakpoints(path, lines, Pending::Breakpoints(path.to_path_buf(), lines.to_vec()));
+    }
+
+    fn request_breakpoints(&mut self, path: &Path, lines: &[usize], what: Pending) {
         let bps: Vec<Value> = lines.iter().map(|l| json!({"line": l + 1})).collect();
         // DAP speaks JSON strings: `json!` would panic on a path that is no UTF-8.
         let path = path.to_string_lossy();
-        self.debug_request("setBreakpoints", json!({"source": {"path": path}, "breakpoints": bps}), Pending::Setup);
+        self.debug_request("setBreakpoints", json!({"source": {"path": path}, "breakpoints": bps}), what);
+    }
+
+    /// Breakpoints gdb found no code for never stop the program: say so. Not for files that are no
+    /// part of it (breakpoints of another exercise in the same folder).
+    fn report_unreachable(&mut self, path: &Path, lines: &[usize], answer: &[Value]) {
+        let verified = |b: &Value| b.get("verified").and_then(Value::as_bool) != Some(false);
+        let missed: Vec<String> =
+            lines.iter().zip(answer).filter(|(_, b)| !verified(b)).map(|(l, _)| (l + 1).to_string()).collect();
+        let ours = answer.iter().any(verified)
+            || self.run.target.as_ref().is_some_and(|t| t.file == path || t.sources.iter().any(|s| s == path));
+        if missed.is_empty() || !ours {
+            return;
+        }
+        let name = path.file_name().unwrap_or_default().to_string_lossy().replace(|c: char| c.is_control(), "?");
+        let text =
+            format!("Haltepunkt ohne Wirkung: {name}:{} (kein Programmcode, oder ohne -g gebaut)", missed.join(", "));
+        // In the console only before the program prints there.
+        if self.debug.session.as_ref().is_some_and(|s| s.pid.is_none()) {
+            self.debug.console.print(&format!("\x1b[33m{text}\x1b[0m\n"));
+        }
+        self.set_status(text);
     }
 
     // ---- starting ----
@@ -426,6 +496,7 @@ impl App {
             stops: 0,
             pid: None,
             exit_code: None,
+            run_to: None,
             args,
             running_since: None,
             ending_since: None,
@@ -483,7 +554,8 @@ impl App {
         let Some(s) = &self.debug.session else { return };
         let busy = s.pending.values().any(|(p, _)| matches!(p, Pending::Late));
         let limit = if busy { BUSY_LIMIT } else { ANSWER_LIMIT };
-        if s.pending.values().any(|(p, t)| !matches!(p, Pending::Late) && now.saturating_duration_since(*t) >= limit) {
+        let counts = |p: &Pending| !matches!(p, Pending::Late | Pending::Probe(_));
+        if s.pending.values().any(|(p, t)| counts(p) && now.saturating_duration_since(*t) >= limit) {
             self.set_error("gdb antwortet nicht – Debugger beendet");
             return self.end_session(None);
         }
@@ -491,6 +563,7 @@ impl App {
         if self.debug.phase == Phase::Running
             && s.running_since.is_some_and(|t| now.saturating_duration_since(t) >= TO_CONSOLE)
         {
+            let after_step = s.stops > 0;
             if let Some(s) = &mut self.debug.session {
                 s.running_since = None;
             }
@@ -498,7 +571,17 @@ impl App {
             self.debug.open = true;
             self.debug.focused = true;
             self.debug.view = View::Console;
+            // Or gdb could not do the step (`Cannot find bounds of current function`): it answers
+            // before it tries and reports nothing afterwards.
+            if after_step {
+                self.request_stack(Pending::Probe(self.stop_no()));
+            }
         }
+    }
+
+    fn request_stack(&mut self, what: Pending) {
+        let thread = self.debug.session.as_ref().map_or(1, |s| s.thread);
+        self.debug_request("stackTrace", json!({"threadId": thread, "startFrame": 0, "levels": 50}), what);
     }
 
     /// A slow `variables` answer must not end the session: the row closes again (Right retries)
@@ -571,7 +654,21 @@ impl App {
     }
 
     fn debug_response(&mut self, what: Pending, command: &str, success: bool, message: &str, body: &Value) {
-        if let Pending::StackTrace(n) | Pending::Scopes(n) | Pending::Variables(n, ..) = what {
+        if let Pending::Probe(n) = what {
+            if !success || n != self.stop_no() || self.debug.phase != Phase::Running {
+                return;
+            }
+            self.debug.phase = Phase::Stopped;
+            self.debug.view = View::Frames;
+            self.set_status("Hier geht kein Schritt (kein Quelltext) – Shift+F8 heraus · F9 weiter");
+            return self.debug_response(Pending::StackTrace(n), command, success, message, body);
+        }
+        if let Pending::StackTrace(n)
+        | Pending::Scopes(n)
+        | Pending::Variables(n, ..)
+        | Pending::Target(n, _)
+        | Pending::Signal(n) = what
+        {
             if n != self.stop_no() || self.debug.phase != Phase::Stopped {
                 return;
             }
@@ -628,7 +725,7 @@ impl App {
             }
             Pending::Variables(_, reference, start) if success => {
                 let Some(at) = self.var_waiting(reference, start) else { return };
-                let list = body.get("variables").and_then(Value::as_array).cloned().unwrap_or_default();
+                let list = body_list(body, "variables");
                 let (depth, indexed, range) = if start == 0 {
                     let v = &mut self.debug.vars[at];
                     v.loaded = true;
@@ -641,14 +738,11 @@ impl App {
                 let mut children: Vec<Var> = list
                     .iter()
                     .map(|v| {
-                        let reference = v.get("variablesReference").and_then(Value::as_i64).unwrap_or(0);
-                        let value = body_str(v, "value");
-                        let value = if value.is_empty() && reference > 0 { "{…}".into() } else { value };
-                        let indexed = v.get("indexedVariables").and_then(Value::as_u64).unwrap_or(0) as usize;
+                        let (reference, indexed) = parts_of(v);
                         Var {
                             depth,
                             name: body_str(v, "name"),
-                            value,
+                            value: value_text(v),
                             reference,
                             expanded: false,
                             loaded: false,
@@ -670,14 +764,73 @@ impl App {
                         more_from: Some(next),
                     });
                 }
+                let targets: Vec<i64> =
+                    children.iter().filter(|v| is_cpp_reference(&v.value)).map(|v| v.reference).collect();
                 self.debug.vars.splice(range, children);
-            }
-            Pending::Evaluate(expr) => {
-                if success {
-                    self.overlay = Overlay::Message(format!("{expr} = {}", body_str(body, "result")));
-                } else {
-                    self.set_error(format!("{expr}: {message}"));
+                for r in targets.into_iter().filter(|r| *r > 0) {
+                    self.request_parts(r, 0, 0, Pending::Target(self.stop_no(), r));
                 }
+            }
+            Pending::Target(_, reference) => {
+                let [target] = body_list(body, "variables") else { return };
+                // Not one the user opened meanwhile: its children belong to the old reference.
+                let row = self.debug.vars.iter_mut().find(|v| v.reference == reference && !v.expanded);
+                if let Some(v) = row.filter(|_| success) {
+                    v.value = value_text(target);
+                    (v.reference, v.indexed) = parts_of(target);
+                }
+            }
+            Pending::Evaluate(expr) if success => {
+                let result = body_str(body, "result");
+                let (reference, indexed) = parts_of(body);
+                // A pointer is its address; structs, arrays and containers show what is inside.
+                if reference > 0 && !result.contains("0x") || is_cpp_reference(&result) {
+                    self.request_parts(reference, 0, indexed, Pending::Members(expr, result, indexed));
+                } else {
+                    self.overlay = Overlay::Message(format!("{expr} = {result}"));
+                }
+            }
+            Pending::Members(expr, result, indexed) if success => {
+                let list = body_list(body, "variables");
+                let text = match list {
+                    [target] if is_cpp_reference(&result) => {
+                        let (reference, indexed) = parts_of(target);
+                        let value = body_str(target, "value");
+                        if reference > 0 && !value.contains("0x") {
+                            let what = Pending::Members(expr, value, indexed);
+                            return self.request_parts(reference, 0, indexed, what);
+                        }
+                        value
+                    }
+                    _ => format!("{result} {}", members_text(list, indexed)).trim_start().to_string(),
+                };
+                self.overlay = Overlay::Message(format!("{expr} = {text}"));
+            }
+            Pending::Evaluate(expr) | Pending::Members(expr, ..) => self.set_error(format!("{expr}: {message}")),
+            Pending::Signal(_) => {
+                if let Ok(n) = body_str(body, "result").parse::<i32>() {
+                    let name = build::signal_name(n);
+                    self.set_status(format!("Debugger: Signal {n} ({name}) – F8 Schritt · F7 hinein · F9 weiter"));
+                }
+            }
+            Pending::Breakpoints(path, lines) if success => {
+                self.report_unreachable(&path, &lines, body_list(body, "breakpoints"));
+            }
+            Pending::RunTo(path, line) => {
+                let found = body_list(body, "breakpoints").last();
+                let found = found.and_then(|b| b.get("verified")).and_then(Value::as_bool) == Some(true);
+                if let Some(s) = &mut self.debug.session {
+                    s.run_to = Some(path);
+                }
+                if found {
+                    // Already on its way with F9 or a step: the next stop clears the breakpoint.
+                    if self.debug.phase == Phase::Stopped {
+                        self.debug_step("continue");
+                    }
+                    return;
+                }
+                self.clear_run_to();
+                self.set_error(format!("Zeile {}: kein Programmcode – bis hierher geht nicht", line + 1));
             }
             Pending::Resume if !success => {
                 // The step did not happen: the program did not stop where it was.
@@ -691,8 +844,20 @@ impl App {
                     format!("gdb: {command}: {message}")
                 });
                 // Frames and variables were cleared for the step: show them again.
-                let (thread, stop) = (self.debug.session.as_ref().map_or(1, |s| s.thread), self.stop_no());
-                self.debug_request("stackTrace", json!({"threadId": thread, "levels": 50}), Pending::StackTrace(stop));
+                self.request_stack(Pending::StackTrace(self.stop_no()));
+            }
+            Pending::Exit => {
+                let status = body_str(body, "result");
+                if let Some(s) = self.debug.session.as_mut().filter(|_| success) {
+                    s.exit_code = status.parse().ok();
+                }
+                let text = match status.parse::<i32>() {
+                    Ok(n) if n > SIGNALLED => build::exit_text(None, Some(n - SIGNALLED)).0,
+                    Err(_) if status == "void" => "Programm startet nicht".to_string(),
+                    _ => return self.end_session(None),
+                };
+                self.set_error(text.clone());
+                self.end_session(Some(&text));
             }
             Pending::Disconnect => self.end_session(None),
             Pending::Late => {}
@@ -718,20 +883,21 @@ impl App {
                 if self.debug.view == View::Console {
                     self.debug.view = View::Frames;
                 }
-                let why = match body_str(body, "reason").as_str() {
+                let reason = body_str(body, "reason");
+                let why = match reason.as_str() {
                     "breakpoint" => "Haltepunkt",
                     "step" => "Schritt",
                     "exception" | "signal" => "Signal/Fehler",
                     _ => "angehalten",
                 };
                 self.set_status(format!("Debugger: {why} – F8 Schritt · F7 hinein · F9 weiter"));
-                let thread = self.debug.session.as_ref().map_or(1, |s| s.thread);
+                self.clear_run_to();
                 let stop = self.stop_no();
-                self.debug_request(
-                    "stackTrace",
-                    json!({"threadId": thread, "startFrame": 0, "levels": 50}),
-                    Pending::StackTrace(stop),
-                );
+                if reason == "signal" {
+                    let args = json!({"expression": "$_siginfo.si_signo", "context": "watch"});
+                    self.debug_request("evaluate", args, Pending::Signal(stop));
+                }
+                self.request_stack(Pending::StackTrace(stop));
             }
             "continued" => self.debug_running(false),
             "process" => {
@@ -740,11 +906,21 @@ impl App {
                 }
             }
             "exited" => {
-                if let Some(s) = &mut self.debug.session {
+                // Killed by `disconnect` (Ctrl+F2): gdb calls that code 0.
+                if let Some(s) = self.debug.session.as_mut().filter(|s| s.ending_since.is_none()) {
                     s.exit_code = Some(body.get("exitCode").and_then(Value::as_i64).unwrap_or(0));
                 }
             }
-            "terminated" => self.end_session(None),
+            // Code 0 may mean a signal; `ending_since` limits the wait for the answer.
+            "terminated" => match &mut self.debug.session {
+                Some(s) if s.exit_code == Some(0) && s.ending_since.is_none() => {
+                    s.ending_since = Some(Instant::now());
+                    self.debug.phase = Phase::Ending;
+                    let args = json!({"expression": EXIT_STATUS, "context": "watch"});
+                    self.debug_request("evaluate", args, Pending::Exit);
+                }
+                _ => self.end_session(None),
+            },
             "output" if body_str(body, "category") == "important" => self.set_status(body_str(body, "output").trim()),
             _ => {}
         }
@@ -752,6 +928,13 @@ impl App {
 
     fn stop_no(&self) -> u64 {
         self.debug.session.as_ref().map_or(0, |s| s.stops)
+    }
+
+    /// Takes the one-time breakpoint of Alt+F9 away: the file's own breakpoints stay.
+    fn clear_run_to(&mut self) {
+        let Some(path) = self.debug.session.as_mut().and_then(|s| s.run_to.take()) else { return };
+        let lines = self.all_breakpoints().into_iter().find(|(p, _)| *p == path).map_or_else(Vec::new, |(_, l)| l);
+        self.request_breakpoints(&path, &lines, Pending::Setup);
     }
 
     /// The program runs again: no stop line, frames and variables are stale.
@@ -784,6 +967,7 @@ impl App {
         // gdb reports the end over its own pipe: the program's last output (`fertig`) may still
         // be on its way through the terminal and has to show before the end line.
         self.debug.console.drain(Duration::from_millis(50), Duration::from_millis(500));
+        self.debug.console.detach();
         self.debug.console.line_start();
         self.debug.console.print(&format!("\x1b[90m{text}\x1b[0m\n"));
         if !self.status.as_ref().is_some_and(|s| s.1) {
@@ -801,6 +985,10 @@ impl App {
         if self.debug.phase != Phase::Stopped {
             return self.set_status("Das Programm läuft – erst an einem Haltepunkt anhalten");
         }
+        // Code without line information (libc after the end of main) has no next line, and gdb
+        // would do nothing: out of it instead, back to the program's own code or to its end.
+        let no_lines = self.debug.frames.len() > 1 && self.debug.frames[0].path.is_none();
+        let command = if no_lines && command != "continue" { "stepOut" } else { command };
         let thread = self.debug.session.as_ref().map_or(1, |s| s.thread);
         self.debug_request(command, json!({"threadId": thread}), Pending::Resume);
         self.debug_running(command != "continue");
@@ -809,16 +997,15 @@ impl App {
     /// `RunToCursor` (Alt+F9): a one-time breakpoint at the caret line, then on.
     pub fn run_to_cursor(&mut self) {
         let Some(dv) = self.active_doc() else { return };
-        let line = dv.doc.rope().char_to_line(dv.doc.sels().primary().head) + 1;
-        let command = tbreak_command(&dv.doc.path, line);
+        let line = dv.doc.rope().char_to_line(dv.doc.sels().primary().head);
+        let (path, mut lines) = (dv.doc.path.clone(), dv.doc.mark_lines());
         if self.debug.phase != Phase::Stopped {
             return self.debug_step("continue");
         }
-        let Some(command) = command else {
-            return self.set_error("Dateiname mit Steuerzeichen – hier einen Haltepunkt setzen (Ctrl+F8), dann F9");
-        };
-        self.debug_request("evaluate", json!({"expression": command, "context": "repl"}), Pending::Setup);
-        self.debug_step("continue");
+        // Not gdb's `tbreak`: it would read parts of a path as commands or conditions.
+        lines.retain(|l| *l != line);
+        lines.push(line);
+        self.request_breakpoints(&path, &lines, Pending::RunTo(path.clone(), line));
     }
 
     /// `EvaluateExpression` (Alt+F8): asks for an expression in the chosen frame.
@@ -906,13 +1093,16 @@ impl App {
 
     /// Children of `reference`; of an array with `indexed` elements one page from `start` on.
     fn request_vars(&mut self, reference: i64, start: usize, indexed: usize) {
-        let stop = self.stop_no();
+        self.request_parts(reference, start, indexed, Pending::Variables(self.stop_no(), reference, start));
+    }
+
+    fn request_parts(&mut self, reference: i64, start: usize, indexed: usize, what: Pending) {
         let args = if indexed > PAGE {
             json!({"variablesReference": reference, "filter": "indexed", "start": start, "count": PAGE})
         } else {
             json!({"variablesReference": reference})
         };
-        self.debug_request("variables", args, Pending::Variables(stop, reference, start));
+        self.debug_request("variables", args, what);
     }
 
     /// Expands (`true`) or collapses the selected variable.
@@ -982,7 +1172,17 @@ impl App {
             return false;
         }
         let plain = k.modifiers.is_empty();
-        if k.code == KeyCode::Tab && plain {
+        let shift_c = matches!(k.code, KeyCode::Char('c' | 'C'))
+            && (k.modifiers.contains(KeyModifiers::CONTROL | KeyModifiers::SHIFT)
+                || k.modifiers == KeyModifiers::ALT | KeyModifiers::SHIFT);
+        // While the program has the keys, Ctrl+C is its own; like in the Run window.
+        let typing = self.debug.view == View::Console && matches!(self.debug.phase, Phase::Running | Phase::Starting);
+        if shift_c || !typing && ids.iter().any(|id| id == "$Copy") {
+            self.copy_debug();
+            return true;
+        }
+        // Only the console has something to show without a session.
+        if k.code == KeyCode::Tab && plain && self.debug.session.is_some() {
             self.debug.view = match self.debug.view {
                 View::Frames => View::Vars,
                 View::Vars => View::Console,
@@ -991,7 +1191,10 @@ impl App {
             return true;
         }
         // A running program's console: like the Run window, every key goes to the program.
-        if self.debug.view == View::Console && matches!(self.debug.phase, Phase::Running | Phase::Starting) {
+        if typing {
+            if crate::bottom::page_key(&mut self.debug.console, k) {
+                return true;
+            }
             let ctrl_shift = k.modifiers.contains(KeyModifiers::CONTROL | KeyModifiers::SHIFT);
             match k.code {
                 KeyCode::Char('v' | 'V') if ctrl_shift => self.debug_paste(&self.clipboard.get().0),
@@ -1007,15 +1210,10 @@ impl App {
         match (self.debug.view, k.code) {
             (View::Console, KeyCode::PageUp) => self.debug.console.scroll(page),
             (View::Console, KeyCode::PageDown) => self.debug.console.scroll(-page),
-            (View::Frames, KeyCode::Up) if plain && self.debug.frame > 0 => self.select_frame(self.debug.frame - 1),
-            (View::Frames, KeyCode::Down) if plain && self.debug.frame + 1 < self.debug.frames.len() => {
-                self.select_frame(self.debug.frame + 1)
+            (View::Frames | View::Vars, KeyCode::Up | KeyCode::Down) if plain => {
+                self.debug_select_next(k.code == KeyCode::Down)
             }
             (View::Frames, KeyCode::Right | KeyCode::Enter) if plain => self.debug.view = View::Vars,
-            (View::Vars, KeyCode::Up) if plain => self.debug.var = self.debug.var.saturating_sub(1),
-            (View::Vars, KeyCode::Down) if plain => {
-                self.debug.var = (self.debug.var + 1).min(self.debug.vars.len().saturating_sub(1))
-            }
             (View::Vars, KeyCode::Right | KeyCode::Enter) if plain => self.expand_var(true),
             (View::Vars, KeyCode::Left) if plain => self.expand_var(false),
             (_, KeyCode::Up | KeyCode::Down | KeyCode::Left | KeyCode::Right | KeyCode::Enter) if plain => {}
@@ -1029,51 +1227,73 @@ impl App {
         true
     }
 
-    /// The pointer is over the variables, not the frames.
-    fn over_vars(&self, x: u16) -> bool {
-        let area = self.layout.console;
-        x >= area.x + myde_tui::debugwin::frames_width(area)
+    /// The row below or above the selected one in the call stack or the variables.
+    fn debug_select_next(&mut self, down: bool) {
+        let (at, len) = match self.debug.view {
+            View::Frames => (self.debug.frame, self.debug.frames.len()),
+            _ => (self.debug.var, self.debug.vars.len()),
+        };
+        let to = if down { (at + 1).min(len.saturating_sub(1)) } else { at.saturating_sub(1) };
+        match self.debug.view {
+            View::Frames if to != at => self.select_frame(to),
+            View::Vars => self.debug.var = to,
+            _ => {}
+        }
     }
 
-    /// The wheel scrolls the console; in the lists it moves the selection like ↑/↓.
-    pub(crate) fn debug_wheel(&mut self, down: bool, x: u16) {
-        if self.debug.view == View::Console {
-            return self.debug.console.scroll(if down { -3 } else { 3 });
-        }
-        let step = |i: usize, n: usize| if down { (i + 1).min(n.saturating_sub(1)) } else { i.saturating_sub(1) };
-        if self.over_vars(x) {
-            self.debug.var = step(self.debug.var, self.debug.vars.len());
-        } else {
-            let k = step(self.debug.frame, self.debug.frames.len());
-            if k != self.debug.frame {
-                self.select_frame(k);
+    /// Copies what the Debug window shows: the call stack, the selected variable or the console.
+    fn copy_debug(&mut self) {
+        let (text, what) = match self.debug.view {
+            View::Console => (self.debug.console.text(), "Konsole"),
+            View::Frames => (self.frame_rows().join("\n"), "Aufrufstapel"),
+            View::Vars => {
+                let text = self.debug.vars.get(self.debug.var).map(|v| match v.value.as_str() {
+                    "" => v.name.clone(),
+                    value => format!("{} = {value}", v.name),
+                });
+                (text.unwrap_or_default(), "Variable")
             }
-        }
+        };
+        self.copy_text(text, what);
     }
 
-    /// A click selects the frame or variable; on the selected variable it opens or closes it.
-    pub(crate) fn debug_click(&mut self, x: u16, y: u16) {
+    /// Mouse press in the Debug window: focus; a row of a list is selected, the marker `▸` of a
+    /// variable or a double click opens and closes it.
+    pub(crate) fn debug_press(&mut self, x: u16, y: u16, clicks: u8) {
+        self.tree.focused = false;
+        self.notes.focused = false;
+        self.debug.focused = true;
         let area = self.layout.console;
         if self.debug.view == View::Console || y <= area.y {
             return;
         }
-        let vars = self.over_vars(x);
-        let selected = if vars { self.debug.var } else { self.debug.frame };
-        let body = area.height.saturating_sub(1) as usize;
-        let i = myde_tui::debugwin::first(selected, body) + (y - area.y - 1) as usize;
-        if vars && i < self.debug.vars.len() {
-            let again = self.debug.view == View::Vars && i == selected;
-            self.debug.view = View::Vars;
-            self.debug.var = i;
-            if again {
-                self.expand_var(!self.debug.vars[i].expanded);
-            }
-        } else if !vars && i < self.debug.frames.len() {
+        let (row, body) = (usize::from(y - area.y - 1), usize::from(area.height - 1));
+        let split = area.x + debugwin::frames_width(area);
+        if x < split {
             self.debug.view = View::Frames;
-            if i != selected {
+            let i = debugwin::first(self.debug.frame, body) + row;
+            if i != self.debug.frame {
                 self.select_frame(i);
             }
+            return;
         }
+        self.debug.view = View::Vars;
+        let i = debugwin::first(self.debug.var, body) + row;
+        let Some(v) = self.debug.vars.get(i) else { return };
+        self.debug.var = i;
+        if clicks == 2 || usize::from(x) == usize::from(split) + 2 + 2 * v.depth {
+            self.expand_var(!v.expanded);
+        }
+    }
+
+    /// The mouse wheel over the Debug window.
+    pub(crate) fn debug_wheel(&mut self, down: bool, x: u16) {
+        if self.debug.view == View::Console {
+            return self.debug.console.wheel(down);
+        }
+        let area = self.layout.console;
+        self.debug.view = if x < area.x + debugwin::frames_width(area) { View::Frames } else { View::Vars };
+        self.debug_select_next(down);
     }
 
     /// Pasted text: to a running program, never into the editor behind the window.
@@ -1091,7 +1311,7 @@ impl App {
     ) -> Option<(u16, u16)> {
         let title = self.debug_title();
         if self.debug.view == View::Console {
-            self.debug.console.resize(panel.height.saturating_sub(1).max(1), panel.width.max(1));
+            self.debug.console.reflow(panel.height.saturating_sub(1).max(1), panel.width.max(1));
             let at = myde_tui::console::render_console(
                 buf,
                 panel,
@@ -1104,23 +1324,12 @@ impl App {
             );
             return (self.debug.focused && self.debug.phase == Phase::Running).then_some(at).flatten();
         }
-        let frames: Vec<String> = self
-            .debug
-            .frames
-            .iter()
-            .map(|f| match &f.path {
-                Some(p) => {
-                    let name = p.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-                    format!("{}  {name}:{}", f.name, f.line)
-                }
-                None => f.name.clone(),
-            })
-            .collect();
-        let vars: Vec<myde_tui::debugwin::VarRow> = self
+        let frames = self.frame_rows();
+        let vars: Vec<debugwin::VarRow> = self
             .debug
             .vars
             .iter()
-            .map(|v| myde_tui::debugwin::VarRow {
+            .map(|v| debugwin::VarRow {
                 depth: v.depth,
                 name: &v.name,
                 value: &v.value,
@@ -1128,7 +1337,7 @@ impl App {
                 expanded: v.expanded,
             })
             .collect();
-        let w = myde_tui::debugwin::DebugWin {
+        let w = debugwin::DebugWin {
             title: &title,
             frames: &frames,
             frame: self.debug.frame,
@@ -1137,8 +1346,20 @@ impl App {
             pane: self.debug_pane(),
             focused: self.debug.focused,
         };
-        myde_tui::debugwin::render_debug(buf, panel, &w, &self.theme);
+        debugwin::render_debug(buf, panel, &w, &self.theme);
         None
+    }
+
+    /// The rows of the call stack.
+    fn frame_rows(&self) -> Vec<String> {
+        let row = |f: &Frame| match &f.path {
+            Some(p) => {
+                let name = p.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                format!("{}  {name}:{}", f.name, f.line)
+            }
+            None => f.name.clone(),
+        };
+        self.debug.frames.iter().map(row).collect()
     }
 
     /// Header of the Debug window: state and keys.
@@ -1220,13 +1441,6 @@ mod tests {
     }
 
     #[test]
-    fn run_to_cursor_never_sends_a_second_gdb_command() {
-        assert_eq!(tbreak_command(Path::new("/p/ü b.c"), 7).as_deref(), Some("tbreak /p/ü b.c:7"));
-        assert_eq!(tbreak_command(Path::new("/p/a\nshell touch x\n.c"), 7), None);
-        assert_eq!(tbreak_command(Path::new("/p/a\rb.c"), 7), None);
-    }
-
-    #[test]
     fn non_ascii_arguments_reach_gdb_under_the_c_locale() {
         // DAP's `launch` sets them through Python (`Inferior.arguments`, gdb ≥ 15), which encodes
         // with gdb's host charset: ASCII under LANG=C unless the start options set UTF-8.
@@ -1257,5 +1471,61 @@ mod tests {
         let a = gdb_argv(Path::new("/dev/pts/7"));
         assert!(a.contains(&"set inferior-tty /dev/pts/7".to_string()));
         assert_eq!(&a[a.len() - 2..], &["-i".to_string(), "dap".to_string()]);
+    }
+}
+
+#[cfg(test)]
+mod qa2_tests {
+    use super::*;
+    use crate::app::Options;
+
+    /// A running session whose gdb never says anything by itself.
+    fn session(name: &str) -> App {
+        let d = std::env::temp_dir().join(format!("myde-qa2-dbg-{name}-{}", std::process::id()));
+        let mut a = App::new(Options {
+            files: Vec::new(),
+            state_dir: d.join("state"),
+            config_dir: d.join("config"),
+            system_clipboard: false,
+        });
+        let (_, rx) = std::sync::mpsc::channel();
+        let argv = ["sleep".to_string(), "20".to_string()];
+        a.debug.session = Some(Session {
+            client: DapClient::spawn(&argv, Path::new("/"), &[], |_| {}).unwrap(),
+            rx,
+            pending: HashMap::new(),
+            thread: 1,
+            stops: 0,
+            pid: Some(1),
+            exit_code: None,
+            run_to: None,
+            args: None,
+            running_since: None,
+            ending_since: None,
+            answered: true,
+            initialized: true,
+        });
+        a.debug.phase = Phase::Running;
+        a
+    }
+
+    #[test]
+    fn a_killed_program_did_not_end_with_code_0() {
+        // gdb 15 and 16 report the kill before they answer `disconnect`; gdb 18 afterwards.
+        let mut a = session("kill");
+        a.stop_debug();
+        a.debug_event("exited", &json!({"exitCode": 0}));
+        a.debug_event("terminated", &Value::Null);
+        let text = a.debug.console.text();
+        assert!(text.contains("Debugger beendet") && !text.contains("Code"), "{text}");
+    }
+
+    #[test]
+    fn run_to_cursor_answered_after_f9_is_no_error() {
+        let mut a = session("runto");
+        let what = Pending::RunTo(PathBuf::from("/a.c"), 4);
+        a.debug_response(what, "setBreakpoints", true, "", &json!({"breakpoints": [{"verified": true}]}));
+        assert_eq!((a.status(), a.debug.phase), (None, Phase::Running));
+        assert!(a.debug.session.as_ref().unwrap().run_to.is_some(), "the next stop clears it");
     }
 }

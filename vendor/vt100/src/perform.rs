@@ -35,7 +35,7 @@ impl<CB: crate::callbacks::Callbacks> vte::Perform for WrappedScreen<CB> {
         if c == '\u{fffd}' || ('\u{80}'..'\u{a0}').contains(&c) {
             self.callbacks.unhandled_char(&mut self.screen, c);
         } else {
-            self.screen.text(c);
+            self.screen.print(c);
         }
     }
 
@@ -48,15 +48,18 @@ impl<CB: crate::callbacks::Callbacks> vte::Perform for WrappedScreen<CB> {
             11 => self.screen.vt(),
             12 => self.screen.ff(),
             13 => self.screen.cr(),
-            // we don't implement shift in/out alternate character sets, but
-            // it shouldn't count as an "error"
-            14 | 15 => {}
+            // myDE patch: shift out/in select G1/G0 (line drawing).
+            14 => self.screen.shift_out(true),
+            15 => self.screen.shift_out(false),
             _ => self.callbacks.unhandled_control(&mut self.screen, b),
         }
     }
 
     fn esc_dispatch(&mut self, intermediates: &[u8], _ignore: bool, b: u8) {
-        if let Some(i) = intermediates.first() {
+        if let [i @ (b'(' | b')')] = intermediates {
+            // myDE patch: ncurses draws frames with `ESC ( 0` (terminfo `smacs`).
+            self.screen.designate(usize::from(*i == b')'), b == b'0');
+        } else if let Some(i) = intermediates.first() {
             self.callbacks.unhandled_escape(
                 &mut self.screen,
                 Some(*i),
@@ -123,6 +126,13 @@ impl<CB: crate::callbacks::Callbacks> vte::Perform for WrappedScreen<CB> {
                 'S' => self.screen.su(canonicalize_params_1(params, 1)),
                 'T' => self.screen.sd(canonicalize_params_1(params, 1)),
                 'X' => self.screen.ech(canonicalize_params_1(params, 1)),
+                // myDE patch: CBT and REP are in terminfo's xterm-256color, HVP and the
+                // cursor save/restore of ANSI.SYS in many hand-written programs.
+                'Z' => self.screen.cbt(canonicalize_params_1(params, 1)),
+                'b' => self.screen.rep(canonicalize_params_1(params, 1)),
+                'f' => self.screen.cup(canonicalize_params_2(params, 1, 1)),
+                's' => self.screen.decsc(),
+                'u' => self.screen.decrc(),
                 'd' => self.screen.vpa(canonicalize_params_1(params, 1)),
                 'm' => self.screen.sgr(params, unhandled),
                 'r' => self.screen.decstbm(canonicalize_params_decstbm(

@@ -253,6 +253,12 @@ impl Console {
         }
     }
 
+    /// Lets go of a terminal whose program ended elsewhere (`Proc::tty`, which never ends itself).
+    pub fn detach(&mut self) {
+        self.show_pending(true);
+        self.proc = None;
+    }
+
     /// The output of `p` goes to this screen; `pipe`: it prints `\n` without `\r`.
     pub fn attach(&mut self, p: Proc, pipe: bool) {
         self.show_pending(true);
@@ -336,6 +342,8 @@ impl Console {
         self.write(&bytes);
     }
 
+    /// The new size of the window, for a program that draws its line or screen anew (a shell): rows
+    /// are cut at the new edge. See `reflow`.
     pub fn resize(&mut self, rows: u16, cols: u16) {
         let (rows, cols) = (rows.max(MIN_SIZE), cols.max(MIN_SIZE));
         if self.size() != (rows, cols) {
@@ -348,8 +356,8 @@ impl Console {
         }
     }
 
-    /// `resize` that lays out anew what was printed so far: vt100 cuts rows at the new edge and
-    /// drops the lowest ones, for good. A program that draws its screen itself (alternate screen,
+    /// `resize` that lays out anew what was printed so far: vt100 cuts rows at the new edge, for
+    /// good. A program that draws its screen itself (alternate screen,
     /// cursor not at the end) gets the plain `resize`, it redraws. When rows moved: the first row
     /// of every printed line before and after (none when the oldest had to go).
     pub fn reflow(&mut self, rows: u16, cols: u16) -> Option<Vec<(usize, usize)>> {
@@ -443,6 +451,22 @@ impl Console {
     pub fn scroll(&mut self, delta: isize) {
         let s = self.parser.screen().scrollback();
         self.parser.screen_mut().set_scrollback(s.saturating_add_signed(delta));
+    }
+
+    /// One notch of the mouse wheel: scrolls the view. A full-screen program (less, vim) has no
+    /// scrollback; like in xterm it gets cursor keys instead.
+    pub fn wheel(&mut self, down: bool) {
+        let screen = self.parser.screen();
+        if !screen.alternate_screen() {
+            return self.scroll(if down { -3 } else { 3 });
+        }
+        let key = match (screen.application_cursor(), down) {
+            (true, true) => "\x1bOB",
+            (true, false) => "\x1bOA",
+            (false, true) => "\x1b[B",
+            (false, false) => "\x1b[A",
+        };
+        self.write(key.repeat(3).as_bytes());
     }
 
     /// Rows in the scrollback.

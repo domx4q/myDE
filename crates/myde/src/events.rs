@@ -707,11 +707,9 @@ impl App {
             return self.notes_wheel(down);
         }
         if self.layout.console.contains(pos) {
-            let delta = if down { -3 } else { 3 };
             #[cfg(feature = "terminal")]
             if let Some(c) = self.term.console.as_mut().filter(|_| self.term.open) {
-                c.scroll(delta);
-                return;
+                return c.wheel(down);
             }
             #[cfg(feature = "debugger")]
             if self.debug.open {
@@ -719,9 +717,8 @@ impl App {
             }
             #[cfg(feature = "run")]
             if self.run.open {
-                self.run.console.scroll(delta);
+                self.run.console.scroll(if down { -3 } else { 3 });
             }
-            let _ = delta;
             return;
         }
         if self.layout.problems.contains(pos) {

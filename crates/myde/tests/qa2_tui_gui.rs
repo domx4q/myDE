@@ -296,6 +296,8 @@ fn the_mouse_works_in_the_debug_window() {
             .collect();
     };
     a.debug.open = true;
+    // Without a session the window starts with the console.
+    a.debug.view = View::Frames;
     a.debug.frames = (0..30).map(|i| Frame { id: i, name: format!("frame{i:02}"), path: None, line: 1 }).collect();
     vars(&mut a);
     let lines = screen(&mut a, (80, 30));

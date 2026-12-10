@@ -180,7 +180,9 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
   Ausgabe und Exit-Code – zum Abgeben, oder damit jemand sieht, woher eine Warnung kommt. Am
   Fensterrand umgebrochene Zeilen kommen ungeteilt in die Zwischenablage.
 - Terminal (`Alt+F12`): mit der Maus ziehen, Doppelklick (Wort) oder Dreifachklick (Zeile) markiert;
-  `Ctrl+Shift+C` (ohne kitty `Alt+Shift+C`) kopiert die Markierung, ohne Markierung das ganze Terminal.
+  `Ctrl+Shift+C` (ohne kitty `Alt+Shift+C`) kopiert die Markierung, ohne Markierung das ganze Terminal;
+  umbrochene lange Zeilen kommen als eine Zeile an. Zurückblättern: Mausrad oder `Shift+PgUp`/`Shift+PgDn`
+  (in `less`, `vim` usw. bewegt das Mausrad den Text).
 - Maus in Listen (Completion, Menüs, Suchen-Popup): ein Klick wählt den Eintrag. Im Editor markiert
   Doppelklick und Ziehen ganze Wörter, Dreifachklick und Ziehen ganze Zeilen.
 - Nur einen Teil kopieren (Doku `Ctrl+Q`, Fehlerbeschreibung `Ctrl+F1`, Run-Fenster): mit der Maus ziehen,
@@ -291,7 +293,18 @@ GNOME Terminal nimmt einige Tasten selbst – siehe [GNOME Terminal einrichten](
 Optimierung (`-O0 -g`) und startet das Programm unter gdb. Ein- und Ausgabe des Programms laufen im
 Debug-Fenster („Konsole“) – dort auch `scanf`-Eingaben tippen. Hält das Programm an, springt der Editor
 zur Zeile (blau, `▶`); das Debug-Fenster zeigt Aufrufstapel und Variablen (`→`/Enter klappt structs und
-Arrays auf, `←` zu). `Tab` wechselt zwischen Aufrufen, Variablen und Konsole.
+Arrays auf, `←` zu). `Tab` wechselt zwischen Aufrufen, Variablen und Konsole. Mit der Maus: Klick wählt
+Aufruf oder Variable, Klick auf `▸` oder Doppelklick klappt auf, das Mausrad blättert.
+
+- `Alt+F8` wertet einen Ausdruck aus; structs, Arrays und `std::vector` erscheinen mit Inhalt (`{7, 8, 9}`).
+- `Ctrl+C` kopiert den Aufrufstapel, die gewählte Variable (`zahl = 4`) oder die Konsole. Solange das
+  Programm läuft, geht `Ctrl+C` an das Programm; dann kopiert `Ctrl+Shift+C` (ohne kitty `Alt+Shift+C`),
+  und `Shift+PgUp`/`Shift+PgDn` blättern.
+- „Haltepunkt ohne Wirkung“: In der Zeile (und danach) steht kein Programmcode, oder das Makefile baut
+  ohne `-g`.
+- Stürzt das Programm ab, hält es an der Stelle an und die Statuszeile nennt das Signal, z. B.
+  `Signal 11 (Segmentation fault)`.
+- Hinter dem Ende von `main` gibt es keinen Quelltext mehr: `F8` läuft dann bis zum Programmende.
 
 Braucht gdb ab Version 14 (Debian 13: 16; Debian 12 hat nur 13 – dann meldet `myde --check` das).
 

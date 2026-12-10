@@ -452,7 +452,9 @@ impl App {
                     let at = myde_tui::console::render_console(
                         buf,
                         panel,
-                        &format!(" Terminal   (Alt+F12 verstecken · {copy} kopiert · Esc geht an die Shell)"),
+                        &format!(
+                            " Terminal   (Alt+F12 verstecken · {copy} kopiert · Shift+PgUp blättert · Esc geht an die Shell)"
+                        ),
                         c.screen(),
                         &[],
                         self.term.sel.as_ref().map(|s| (s, top)),

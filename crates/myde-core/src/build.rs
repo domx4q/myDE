@@ -803,7 +803,7 @@ pub fn exit_text(code: Option<i32>, signal: Option<i32>) -> (String, bool) {
     }
 }
 
-fn signal_name(s: i32) -> &'static str {
+pub fn signal_name(s: i32) -> &'static str {
     match s {
         1 => "Hangup",
         2 => "Interrupt",

@@ -3,7 +3,7 @@
 
 use crate::actions;
 use crate::app::App;
-use crate::bottom::DEFAULT_SIZE;
+use crate::bottom::{DEFAULT_SIZE, marked_text};
 use crate::overlay::{ConfirmKind, ConfirmState, Overlay, PickKind, PickState};
 use crate::runconfig::{self, RunConfig};
 use myde_core::Lang;
@@ -194,12 +194,6 @@ fn char_cols(console: &Console, row: u16) -> Vec<u16> {
         col += if cell.is_wide() { 2 } else { 1 };
     }
     out
-}
-
-/// `s` with both columns converted by `f` (`textsel::char_col`, `textsel::screen_col`).
-fn in_columns(s: TextSel, lines: &[String], f: fn(&str, usize) -> usize) -> TextSel {
-    let to = |(l, c): (usize, usize)| (l, lines.get(l).map_or(c, |t| f(t, c)));
-    TextSel { anchor: to(s.anchor), head: to(s.head) }
 }
 
 /// Key of `path` in `config_choice`: the whole path (two subprojects may both have a main.c).
@@ -1060,8 +1054,8 @@ impl App {
             KeyCode::PageUp if shift => self.run_mark_rows(-page),
             KeyCode::PageDown if shift => self.run_mark_rows(page),
             _ if ids.iter().any(|id| id == "$SelectAll") => {
-                let lines = self.run.console.lines();
-                self.run.sel = Some(in_columns(TextSel::all(&lines), &lines, textsel::screen_col));
+                let last = self.run.console.lines().len().saturating_sub(1);
+                self.run.sel = Some(TextSel { anchor: (0, 0), head: (last, usize::MAX) });
             }
             KeyCode::Up if plain => self.select_place(false, false),
             KeyCode::Down if plain => self.select_place(true, false),
@@ -1089,24 +1083,11 @@ impl App {
     /// Ctrl+C in the Run window (Ctrl+Shift+C while a program runs): the marked text, else the
     /// whole output.
     fn copy_run_output(&mut self) {
-        let rows = self.run.console.rows();
-        let lines: Vec<String> = rows.iter().map(|r| r.0.clone()).collect();
-        let sel = self.run.sel.map(|s| in_columns(s, &lines, textsel::char_col));
-        if let Some(s) = sel.filter(|s| !s.is_empty(&lines)) {
-            let first = s.ordered(&lines).0.0;
-            let marked = s.text(&lines);
-            let mut text = String::new();
-            let mut parts = marked.split('\n').zip(first..).peekable();
-            while let Some((part, row)) = parts.next() {
-                // A row wrapped at the edge goes on; others are padded with blanks, no part of
-                // the text.
-                let goes_on = rows.get(row).is_some_and(|r| r.1) && parts.peek().is_some();
-                text.push_str(if goes_on { part } else { part.trim_end() });
-                if !goes_on && parts.peek().is_some() {
-                    text.push('\n');
-                }
+        if let Some(s) = &self.run.sel {
+            let text = marked_text(&mut self.run.console, s);
+            if !text.is_empty() {
+                return self.copy_text(text, "Markierung");
             }
-            return self.copy_text(text, "Markierung");
         }
         let text = self.run.console.text();
         let n = text.lines().count();
@@ -1137,9 +1118,7 @@ impl App {
             return;
         }
         let line = self.run.console.lines().get(row).cloned().unwrap_or_default();
-        let col = textsel::char_col(&line, col);
-        let (a, b) = if clicks == 2 { textsel::word_at(&line, col) } else { (0, line.trim_end().chars().count()) };
-        let [a, b] = [a, b].map(|c| textsel::screen_col(&line, c));
+        let (a, b) = if clicks == 2 { textsel::word_cells(&line, col) } else { (0, usize::MAX) };
         self.run.sel = Some(TextSel { anchor: (row, a), head: (row, b) });
         self.run.dragged = true;
     }
@@ -1180,7 +1159,10 @@ impl App {
         let start = self.run.selected.unwrap_or_else(|| lines.iter().rposition(|l| !l.trim().is_empty()).unwrap_or(0));
         let s = self.run.sel.get_or_insert(TextSel::caret((start, 0)));
         s.step_whole_lines(&lines, delta);
-        *s = in_columns(*s, &lines, textsel::screen_col);
+        // The end in screen cells: wide characters take two.
+        for end in [&mut s.anchor.1, &mut s.head.1] {
+            *end = if *end > 0 { usize::MAX } else { 0 };
+        }
         let head = s.head.0;
         self.run.console.show_row(head);
     }

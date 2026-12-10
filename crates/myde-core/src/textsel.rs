@@ -114,27 +114,6 @@ impl TextSel {
     }
 }
 
-/// Screen column `col` of `line` as a char column: wide characters (你, 😀) take two cells, combining
-/// ones none. Past the text each column counts as one character.
-pub fn char_col(line: &str, col: usize) -> usize {
-    let mut at = 0;
-    let mut chars = 0;
-    for c in line.chars() {
-        let w = unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
-        if at + w > col {
-            return chars;
-        }
-        at += w;
-        chars += 1;
-    }
-    chars + (col - at)
-}
-
-/// Char column `ch` of `line` as a screen column (see `char_col`).
-pub fn screen_col(line: &str, ch: usize) -> usize {
-    line.chars().take(ch).map(|c| unicode_width::UnicodeWidthChar::width(c).unwrap_or(0)).sum()
-}
-
 /// Word around column `col` of `line` (double click): letters, digits and `_`, else the single char.
 pub fn word_at(line: &str, col: usize) -> (usize, usize) {
     let chars: Vec<char> = line.chars().collect();
@@ -148,6 +127,39 @@ pub fn word_at(line: &str, col: usize) -> (usize, usize) {
     let from = (0..col).rev().take_while(|&i| word(chars[i])).last().unwrap_or(col);
     let to = (col..chars.len()).find(|&i| !word(chars[i])).unwrap_or(chars.len());
     (from, to)
+}
+
+/// Screen cells `ch` takes in a console.
+fn cells(ch: char) -> usize {
+    unicode_width::UnicodeWidthChar::width(ch).unwrap_or(1)
+}
+
+/// The part of a console row in screen cells `from..to`: wide characters take two cells, combining
+/// ones none (they stay with their base character).
+pub fn cell_slice(line: &str, from: usize, to: usize) -> String {
+    let mut end = 0;
+    let mut inside = false;
+    line.chars()
+        .filter(|&ch| {
+            if cells(ch) > 0 {
+                let start = end;
+                end += cells(ch);
+                inside = end > from && start < to;
+            }
+            inside
+        })
+        .collect()
+}
+
+/// `word_at` in screen cells: the cells of the word that covers `cell`.
+pub fn word_cells(line: &str, cell: usize) -> (usize, usize) {
+    let ends = line.chars().scan(0, |end, ch| {
+        *end += cells(ch);
+        Some(*end)
+    });
+    let (a, b) = word_at(line, ends.take_while(|&end| end <= cell).count());
+    let width = |n: usize| line.chars().take(n).map(cells).sum();
+    (width(a), width(b))
 }
 
 #[cfg(test)]
