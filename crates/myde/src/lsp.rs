@@ -168,6 +168,9 @@ struct Server {
     generation: u64,
     pending: HashMap<u64, (Pending, Instant)>,
     synced: HashMap<PathBuf, u64>,
+    /// Folders opened through a symlink: (real path, path in the tabs). clangd answers with real
+    /// paths; taken as they are, the same file would open twice and be edited twice.
+    links: Vec<(PathBuf, PathBuf)>,
     /// Crashes since the server was last stable.
     restarts: u32,
     /// Last stderr line of the process that ended (shown when it is given up).
@@ -197,6 +200,7 @@ impl Server {
             generation: 0,
             pending: HashMap::new(),
             synced: HashMap::new(),
+            links: Vec::new(),
             restarts: 0,
             reason: None,
             ready_since: None,
@@ -252,6 +256,7 @@ impl Server {
             self.note = rust_std_missing(&self.root).then_some("ohne rust-src");
         }
         self.generation += 1;
+        self.learn_link(&self.root.clone());
         let generation = self.generation;
         let tx = self.tx.clone();
         let waker = Arc::clone(&self.waker);
@@ -324,8 +329,11 @@ impl Server {
     /// Protocol housekeeping. Returns responses the app has to act on.
     fn handle(&mut self, ev: LspEvent, docs: &[DocView]) -> Option<(u64, Pending, Result<Value, String>)> {
         match ev {
-            LspEvent::Response { id, result } => {
+            LspEvent::Response { id, mut result } => {
                 let (p, _) = self.pending.remove(&id)?;
+                if let Ok(v) = &mut result {
+                    self.tab_uris(v);
+                }
                 if p != Pending::Initialize {
                     return Some((id, p, result));
                 }
@@ -409,6 +417,11 @@ impl Server {
             return;
         }
         let mine: Vec<&DocView> = docs.iter().filter(|d| self.owns(d)).collect();
+        for dv in &mine {
+            if let Some(dir) = dv.doc.path.parent().filter(|_| !self.synced.contains_key(&dv.doc.path)) {
+                self.learn_link(dir);
+            }
+        }
         let Some(c) = &self.client else { return };
         let mut open = Vec::new();
         for dv in mine {
@@ -434,6 +447,51 @@ impl Server {
             c.notify("textDocument/didClose", json!({"textDocument": {"uri": path_to_uri(&p)}}));
             self.synced.remove(&p);
         }
+    }
+
+    /// Remembers `dir` if it is reached through a symlink.
+    fn learn_link(&mut self, dir: &Path) {
+        let Ok(real) = std::fs::canonicalize(dir) else { return };
+        if real != dir && !self.links.iter().any(|l| l.0 == real) {
+            self.links.push((real, dir.to_path_buf()));
+            // The longest real path first: it fits best.
+            self.links.sort_by_key(|l| std::cmp::Reverse(l.0.as_os_str().len()));
+        }
+    }
+
+    /// Names every file in `v` as the tabs do (see `links`).
+    pub fn tab_uris(&self, v: &mut Value) {
+        if self.links.is_empty() {
+            return;
+        }
+        match v {
+            Value::String(s) => {
+                if let Some(uri) = self.tab_uri(s) {
+                    *s = uri;
+                }
+            }
+            Value::Array(list) => list.iter_mut().for_each(|x| self.tab_uris(x)),
+            Value::Object(map) => {
+                map.values_mut().for_each(|x| self.tab_uris(x));
+                // `changes` of a WorkspaceEdit: the files are the keys.
+                let renamed: Vec<(String, String)> =
+                    map.keys().filter_map(|k| Some((k.clone(), self.tab_uri(k)?))).collect();
+                for (old, new) in renamed {
+                    if let Some(x) = map.remove(&old) {
+                        map.insert(new, x);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn tab_uri(&self, uri: &str) -> Option<String> {
+        let path = uri.starts_with("file:").then(|| uri_to_path(uri)).flatten()?;
+        if self.synced.contains_key(&path) {
+            return None;
+        }
+        self.links.iter().find_map(|(real, shown)| Some(path_to_uri(&shown.join(path.strip_prefix(real).ok()?))))
     }
 
     fn tick(&mut self, now: Instant) {
@@ -729,6 +787,13 @@ impl Lsp {
         let i = if params["textDocument"]["uri"].is_string() { self.server_of_params(&params)? } else { self.current };
         let id = self.servers.get_mut(i)?.request(method, params, kind)?;
         Some(((i as u64) << ID_SHIFT) | id)
+    }
+
+    /// Names the files in a message of the current event's server as the tabs do.
+    pub fn tab_uris(&self, v: &mut Value) {
+        if let Some(s) = self.servers.get(self.current) {
+            s.tab_uris(v);
+        }
     }
 
     /// Sends a request whose params name no document (`workspace/executeCommand`) to the server

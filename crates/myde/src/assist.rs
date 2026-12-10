@@ -19,7 +19,8 @@ impl App {
         while let Some(ev) = self.lsp.poll() {
             match ev {
                 LspEvent::Notification { method, params } => self.on_notification(&method, &params),
-                LspEvent::Request { id, method, params } if method == "workspace/applyEdit" => {
+                LspEvent::Request { id, method, mut params } if method == "workspace/applyEdit" => {
+                    self.lsp.tab_uris(&mut params);
                     // clangd sends tweak edits without versions: refuse them once the user typed on.
                     let changed = |v: &Vec<(PathBuf, u64)>| {
                         v.iter().any(|(p, ver)| self.docs.iter().any(|d| d.doc.path == *p && d.doc.version() != *ver))

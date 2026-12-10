@@ -171,6 +171,7 @@ fn choosing_an_include_folder_asks_for_its_files() {
 #[test]
 fn real_clangd_completes_include_paths_behind_a_slash() {
     let Some((_, mut a)) = clangd("include-real", &[("a.c", "\nint x;\n")], false) else { return };
+    assert!(pump(&mut a, |a| !a.docs[0].sem.is_empty()));
     typ(&mut a, "#include <sys/");
     assert!(pump(&mut a, |a| shown(a).len() > 3), "{:?}", shown(&a));
     typ(&mut a, "typ");
@@ -260,4 +261,48 @@ fn parameter_info_follows_the_caret() {
     assert_eq!(parameter(&a), at("int plus", "int b"), "{}", place(&a));
     key(&mut a, KeyCode::End, M::NONE);
     assert_eq!(parameter(&a), None, "behind every call: {}", place(&a));
+}
+
+// ---- Questions about the whole project ----
+
+/// Shift+F6 at `needle`, the new name, Enter; waits for the result and saves every tab.
+fn rename(a: &mut App, needle: &str, new: &str) -> String {
+    assert!(pump(a, |a| !a.docs[0].sem.is_empty()), "parsed");
+    caret(a, needle, 0);
+    key(a, KeyCode::F(6), M::SHIFT);
+    assert!(pump(a, |a| a.in_inplace_rename() || !status(a).contains("warte")), "{}", status(a));
+    assert!(a.in_inplace_rename(), "{}", status(a));
+    typ(a, new);
+    key(a, KeyCode::Enter, M::NONE);
+    status(a)
+}
+
+fn status(a: &App) -> String {
+    a.status().unwrap_or("").to_string()
+}
+
+/// The text of a project file: its tab, else the disk.
+fn now(a: &App, path: &Path) -> String {
+    let open: Vec<_> = a.docs.iter().filter(|d| d.doc.path.file_name() == path.file_name()).collect();
+    assert!(open.len() < 2, "{} is open twice", path.display());
+    open.first().map_or_else(|| fs::read_to_string(path).unwrap(), |d| d.doc.rope().to_string())
+}
+
+const MAIN: &str = "#include \"sum.h\"\nint main(void) {\n    return summe(1, 2);\n}\n";
+const SUM_H: &str = "int summe(int a, int b);\n";
+const SUM_C: &str = "#include \"sum.h\"\nint summe(int a, int b) {\n    return a + b;\n}\n";
+
+#[test]
+fn behind_a_symlink_no_file_opens_twice() {
+    let files = [("sum.c", SUM_C), ("sum.h", SUM_H), ("main.c", MAIN)];
+    let Some((root, mut a)) = clangd("symlink", &files, true) else { return };
+    a.open(&root.join("main.c"));
+    assert!(pump(&mut a, |a| a.docs.iter().all(|d| !d.doc.path.ends_with("main.c") || !d.sem.is_empty())));
+    caret(&mut a, "summe", 0);
+    a.goto_declaration();
+    assert!(pump(&mut a, |a| place(a).starts_with("sum.")), "{}", place(&a));
+    a.open(&root.join("main.c"));
+    rename(&mut a, "summe", "plus");
+    assert_eq!(now(&a, &root.join("main.c")), MAIN.replace("summe", "plus"));
+    assert_eq!(now(&a, &root.join("sum.c")), SUM_C.replace("summe", "plus"));
 }
