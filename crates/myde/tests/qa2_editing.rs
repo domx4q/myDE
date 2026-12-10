@@ -43,6 +43,7 @@ fn shown(a: &App) -> String {
     render(a.docs[0].doc.rope(), a.docs[0].doc.sels())
 }
 
+#[cfg(feature = "lsp")]
 #[test]
 fn completion_keeps_the_call_brackets_that_are_there() {
     let mut a = app("call", "t.c", "int alpha_beta(int x);\nint y = |(3);\n");
@@ -59,6 +60,7 @@ fn completion_keeps_the_call_brackets_that_are_there() {
     assert_eq!(shown(&a), "int alpha_beta(int x);\nint y = alpha_beta(|3);\n");
 }
 
+#[cfg(feature = "lsp")]
 #[test]
 fn completion_works_at_every_caret() {
     let mut a = app("carets", "t.c", "int alpha_beta;\nint x = |;\nint y = |;\n");
