@@ -171,8 +171,9 @@ pub enum Ins {
     Above,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum VKind {
+    #[default]
     Char,
     Line,
     Block,

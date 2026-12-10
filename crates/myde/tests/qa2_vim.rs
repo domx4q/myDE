@@ -1,0 +1,130 @@
+//! Vim mode: differences to nvim found by comparing thousands of generated key sequences
+//! (QA round 2), and Vim mode together with the IDE.
+#![cfg(feature = "vim")]
+
+use myde::app::{App, Options};
+use myde_core::testutil::{parse, show};
+use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers as M};
+use std::fs;
+use std::path::PathBuf;
+
+fn tmp(name: &str) -> PathBuf {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let d = std::env::temp_dir().join(format!("myde-qa2vim-{name}-{}-{nanos}", std::process::id()));
+    fs::create_dir_all(d.join("config")).unwrap();
+    fs::create_dir_all(d.join("work")).unwrap();
+    fs::write(d.join("config/config.toml"), "[lsp]\ncommand = []\n[editor]\nvim = true\n").unwrap();
+    d
+}
+
+/// An app with `marked` (`|` caret) in `a.c`, Vim mode on.
+fn vim_app(name: &str, marked: &str) -> (App, PathBuf) {
+    let d = tmp(name);
+    let (text, sels) = parse(marked);
+    let file = d.join("work/a.c");
+    fs::write(&file, &text).unwrap();
+    let mut a = App::new(Options {
+        files: vec![file.clone()],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    a.docs[0].doc.set_sels(sels);
+    a.after_event();
+    (a, file)
+}
+
+fn key(a: &mut App, code: KeyCode, mods: M) {
+    a.handle_event(Event::Key(KeyEvent::new(code, mods)));
+    a.after_event();
+}
+
+/// Keys in Vim notation: plain chars, `<Esc>`, `<CR>`, `<BS>`, `<Tab>`, `<C-x>`, arrows.
+fn keys(a: &mut App, s: &str) {
+    let mut rest = s;
+    while let Some(c) = rest.chars().next() {
+        let special = ["Esc", "CR", "BS", "Tab", "Down", "Up", "Left", "Right"];
+        if c == '<' {
+            if let Some(end) = rest.find('>') {
+                if special.contains(&&rest[1..end]) || rest[1..end].starts_with("C-") {
+                    let name = &rest[1..end];
+                    let (code, mods) = match name {
+                        "Esc" => (KeyCode::Esc, M::NONE),
+                        "CR" => (KeyCode::Enter, M::NONE),
+                        "BS" => (KeyCode::Backspace, M::NONE),
+                        "Tab" => (KeyCode::Tab, M::NONE),
+                        "Down" => (KeyCode::Down, M::NONE),
+                        "Up" => (KeyCode::Up, M::NONE),
+                        "Left" => (KeyCode::Left, M::NONE),
+                        "Right" => (KeyCode::Right, M::NONE),
+                        n if n.starts_with("C-") => (KeyCode::Char(n.chars().nth(2).unwrap()), M::CONTROL),
+                        n => panic!("unknown key {n}"),
+                    };
+                    key(a, code, mods);
+                    rest = &rest[end + 1..];
+                    continue;
+                }
+            }
+        }
+        key(a, KeyCode::Char(c), M::NONE);
+        rest = &rest[c.len_utf8()..];
+    }
+}
+
+fn text(a: &App) -> String {
+    a.docs[0].doc.rope().to_string()
+}
+
+fn shown(a: &App) -> String {
+    show(&a.docs[0].doc)
+}
+
+/// Each case: text with the caret (`|`), keys, result. The results are those of nvim 0.13.
+fn check(cases: &[(&str, &str, &str)]) {
+    let bad: Vec<String> = cases
+        .iter()
+        .map(|&(start, k, want)| (start, k, want, run(start, k)))
+        .filter(|(_, _, want, got)| got != want)
+        .map(|(start, k, want, got)| format!("{start:?} {k:?}: got {got:?}, Vim gives {want:?}"))
+        .collect();
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Runs `k` on `marked` and returns the text with the caret.
+fn run(marked: &str, k: &str) -> String {
+    let (mut a, _) = vim_app("run", marked);
+    keys(&mut a, k);
+    shown(&a)
+}
+
+#[test]
+fn put_over_a_selection_keeps_the_register_it_puts_from() {
+    check(&[
+        // `viw"0p` and `viw"ap` again and again: the replaced text goes to the unnamed register.
+        ("|one two three\n", "yiwwviw\"0pwviw\"0p", "one one on|e\n"),
+        ("|one two three\n", "\"ayiwwviw\"apwviw\"ap", "one one on|e\n"),
+        ("|one two three\n", "yiwwviwpwviwp", "one one tw|o\n"),
+        // The caret goes to the end of the new text, with whole lines to their first non-blank.
+        ("|one\ntwo three\n", "yiwjviwp", "one\non|e three\n"),
+        ("  |a\nb\n", "yyjVp", "  a\n  |a\n"),
+        // The last line without a line break gets none.
+        ("|a\nb", "yyjVp", "a\n|a"),
+        ("|a b\nc", "yiwjVp", "a b\n|a"),
+    ]);
+}
+
+#[test]
+fn changing_nothing_keeps_the_clipboard() {
+    check(&[("|foo f()\n", "yiw$ci(<C-[>p", "foo f(fo|o)\n"), ("|ab\n\nx\n", "ylj0sZ<Esc>p", "ab\nZ|a\nx\n")]);
+}
+
+#[test]
+fn chars_are_put_as_they_were_taken_and_over_all_lines_of_a_block() {
+    check(&[
+        // Chars that end with a line break are no whole lines.
+        ("abc |def\nxyz\n", "v$yjP", "abc def\nxy|def\nz\n"),
+        // `p` over a block works on all its lines.
+        ("|abc\nabc\nabc\n", "yl$<C-v>jp", "ab|a\naba\nabc\n"),
+        ("|abc\nabc\nabc\n", "yyj<C-v>jp", "abc\nbc\nbc\n|abc\n"),
+    ]);
+}
