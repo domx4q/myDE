@@ -15,9 +15,7 @@ use myde_tui::shapes::{self, Shape};
 use paint::Painter;
 use ratatui::Terminal;
 use ratatui::crossterm::event::Event;
-use std::ffi::OsString;
 use std::num::NonZeroU32;
-use std::path::PathBuf;
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -36,6 +34,7 @@ const TICK: Duration = Duration::from_millis(100);
 const HELP: &str = "myde-gui – myDE im eigenen Fenster
 
 Aufruf: myde-gui [DATEI…]
+       myde-gui -- DATEI…   auch Dateien, deren Name mit - beginnt
        myde-gui --version
 Schrift: MYDE_GUI_FONT=/pfad/schrift.ttf, Größe: MYDE_GUI_SIZE=18 (Pixel bei 100 % Skalierung)
 ";
@@ -305,8 +304,8 @@ fn waker(proxy: EventLoopProxy<()>) -> myde::app::Waker {
 }
 
 fn main() -> ExitCode {
-    // File names need not be UTF-8.
-    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    // File names need not be UTF-8. `--` ends the options, as in myde.
+    let (args, after_dashes) = myde::runtime::split_at_dashes(std::env::args_os().skip(1).collect());
     if args.iter().any(|a| a == "--help" || a == "-h") {
         print!("{HELP}");
         return ExitCode::SUCCESS;
@@ -329,6 +328,13 @@ fn main() -> ExitCode {
         );
         return ExitCode::FAILURE;
     }
+    let files = match myde::runtime::files_to_open(args, after_dashes) {
+        Ok(files) => files,
+        Err(e) => {
+            eprintln!("myde-gui: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
     let Some(font_path) = paint::find_font() else {
         eprintln!("myde-gui: keine Schrift gefunden (MYDE_GUI_FONT=/pfad/zu/schrift.ttf; apt: fonts-dejavu-core)");
         return ExitCode::FAILURE;
@@ -357,7 +363,7 @@ fn main() -> ExitCode {
     };
     shapes::enable();
     let mut app = App::new(Options {
-        files: args.iter().map(PathBuf::from).collect(),
+        files,
         state_dir: paths::state_dir(),
         config_dir: paths::config_dir(),
         system_clipboard: true,
