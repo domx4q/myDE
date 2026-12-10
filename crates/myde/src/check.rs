@@ -207,7 +207,9 @@ fn build_flags(cfg: &Config, dir: &Path) -> Item {
 
 /// `exe --version` → ✓ with its first line, else ⚠ with `effect`.
 fn version(name: &'static str, exe: &str, effect: &str, dir: &Path) -> Item {
-    version_with(name, exe, "--version", effect, dir)
+    // gopls only knows the subcommand and calls --version an error.
+    let gopls = Path::new(exe).file_name().is_some_and(|n| n == "gopls");
+    version_with(name, exe, if gopls { "version" } else { "--version" }, effect, dir)
 }
 
 /// `exe flag` → ✓ with its first line, else ⚠ with `effect`.
@@ -341,12 +343,18 @@ fn backups() -> Item {
 }
 
 fn settings(config_dir: &Path) -> Item {
-    let (_, cfg_err) = Config::load(config_dir);
+    let (cfg_err, no_effect) = match Config::read(config_dir) {
+        Ok((_, problem)) => (None, problem),
+        Err(e) => (Some(e), None),
+    };
     let (_, km_err) = myde_keymap::Keymap::load_file(&config_dir.join("keymap.xml"));
     let (_, tpl_err) = crate::templates::Templates::load(config_dir);
     let (_, glossary_err) = crate::glossary::load(config_dir);
     let ignored = std::env::var_os("MYDE_CONFIG_DIR").is_none().then(paths::exe_dir).flatten();
     match cfg_err.or(km_err).or(tpl_err).or(glossary_err) {
+        None if no_effect.is_some() => {
+            Item::warn("Einstellungen", no_effect.unwrap_or_default(), "wirkt nicht; alle anderen Einstellungen gelten")
+        }
         None => match paths::ignored_bundled_config(ignored.as_deref()) {
             Some(bad) => Item::warn(
                 "Einstellungen",
@@ -359,6 +367,7 @@ fn settings(config_dir: &Path) -> Item {
             ),
             None => Item::ok("Einstellungen", config_dir.display().to_string()),
         },
+        Some(e) if e.ends_with(myde_keymap::PARTIAL) => Item::warn("Einstellungen", e, ""),
         Some(e) => Item::fail("Einstellungen", e, format!("Standardwerte statt {}", config_dir.display())),
     }
 }
@@ -600,7 +609,9 @@ fn language_tools(cfg: &Config, dir: &Path) -> Vec<Item> {
     items.push(version_with("go", "go", "version", "Go-Dateien lassen sich nicht ausführen (apt: golang-go)", dir));
     #[cfg(feature = "lang-js")]
     {
-        let node = version("node", "node", "JavaScript/TypeScript lässt sich nicht ausführen (apt: nodejs)", dir);
+        // Both packages at once: tsc is only looked for below when node is there.
+        let effect = "JavaScript/TypeScript lässt sich nicht ausführen (apt: nodejs node-typescript)";
+        let node = version("node", "node", effect, dir);
         // Before Node 22.6 TypeScript runs only through tsc (Debian 13 has Node 20).
         let old = node.level == Level::Ok && myde_core::build::node_version(&node.result).is_some_and(|v| v < (22, 6));
         items.push(node);
@@ -625,7 +636,7 @@ fn server_items(cfg: &Config, dir: &Path) -> Vec<Item> {
     for lang in myde_core::lang::all().into_iter().filter(|l| l.server_runs_code) {
         let default = lang.server.first().copied().unwrap_or("");
         match cfg.lsp.languages.get(lang.id).map(|c| c.command.clone()) {
-            Some(cmd) if cmd.is_empty() => {
+            Some(cmd) if cmd.first().is_none_or(String::is_empty) => {
                 items.push(Item::ok(default, format!("abgeschaltet ([lsp.{}] command = [])", lang.id)))
             }
             Some(cmd) => {
@@ -675,11 +686,12 @@ fn server_items(cfg: &Config, dir: &Path) -> Vec<Item> {
     items
 }
 
-/// Debian packages of the tools myDE may call besides the C ones; `None`: not in Debian.
+/// Debian packages of the tools myDE may call besides the C ones, with what they need to be of
+/// use (packages are often installed only once); `None`: not in Debian.
 pub fn apt_package(prog: &str) -> Option<&'static str> {
     Some(match prog {
         "clangd" => "clangd",
-        "rust-analyzer" => "rust-analyzer",
+        "rust-analyzer" => "rust-analyzer rust-src",
         "pylsp" => "python3-pylsp python3-pyflakes",
         "gopls" => "gopls",
         "rustfmt" => "rustfmt",
@@ -811,8 +823,16 @@ const GUI_X11: &[(&str, &str)] = &[
 ];
 const GUI_WAYLAND: &[(&str, &str)] =
     &[("libwayland-client.so.0", "libwayland-client0"), ("libxkbcommon.so.0", "libxkbcommon0")];
-const LIB_DIRS: &[&str] =
-    &["/lib/x86_64-linux-gnu", "/usr/lib/x86_64-linux-gnu", "/usr/lib64", "/lib64", "/usr/lib", "/lib"];
+const LIB_DIRS: &[&str] = &[
+    "/lib/x86_64-linux-gnu",
+    "/usr/lib/x86_64-linux-gnu",
+    "/lib/aarch64-linux-gnu",
+    "/usr/lib/aarch64-linux-gnu",
+    "/usr/lib64",
+    "/lib64",
+    "/usr/lib",
+    "/lib",
+];
 const MONO_FONTS: &[&str] = &[
     "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
     "/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf",
@@ -858,8 +878,11 @@ pub fn gui_item(f: &GuiFacts) -> Item {
         }
         let (session, missing, table) =
             if f.x11 { ("X11", &f.missing_x11, GUI_X11) } else { ("Wayland", &f.missing_wayland, GUI_WAYLAND) };
-        let apt: Vec<&str> =
+        let mut apt: Vec<&str> =
             missing.iter().filter_map(|m| table.iter().find(|(l, _)| l == m).map(|(_, p)| *p)).collect();
+        if f.font.is_none() {
+            apt.push("fonts-dejavu-core");
+        }
         return Item::warn(
             NAME,
             format!("{head} · {session}: fehlt {}", missing.join(", ")),
@@ -1365,5 +1388,31 @@ mod qa_tests {
         assert_eq!(items[0].effect, "", "{:?}", items[0]);
         assert!(items[1].effect.contains("myde-gui"));
         assert!(!render(&items, false).contains("→  –"), "{}", render(&items, false));
+    }
+}
+
+#[cfg(test)]
+mod qa2_tests {
+    use super::*;
+
+    /// Libraries and font missing together: both packages in the first run, there may be no second.
+    #[test]
+    fn window_item_names_libraries_and_font_at_once() {
+        let item = gui_item(&GuiFacts {
+            glibc: Some("2.41".into()),
+            x11: true,
+            wayland: false,
+            missing_x11: vec!["libXi.so.6"],
+            missing_wayland: Vec::new(),
+            font: None,
+        });
+        assert_eq!(missing_packages(&[item]), ["libxi6", "fonts-dejavu-core"]);
+    }
+
+    #[test]
+    fn libraries_are_searched_on_both_release_architectures() {
+        for arch in ["x86_64", "aarch64"] {
+            assert!(LIB_DIRS.contains(&format!("/usr/lib/{arch}-linux-gnu").as_str()), "{arch}");
+        }
     }
 }

@@ -3,8 +3,9 @@
 use ropey::Rope;
 use unicode_width::UnicodeWidthChar;
 
+/// Letters, digits, `_`; also combining accents, so `ä` written as `a` + `\u{308}` is one word.
 pub fn is_word_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
+    c.is_alphanumeric() || c == '_' || ('\u{300}'..='\u{36f}').contains(&c)
 }
 
 pub fn last_line(rope: &Rope) -> usize {
@@ -40,6 +41,39 @@ pub fn first_non_ws(rope: &Rope, line: usize) -> usize {
 /// Display width of `c` when it starts at visual column `col`.
 pub fn char_cols(c: char, col: usize, tab: usize) -> usize {
     if c == '\t' { tab - col % tab } else { UnicodeWidthChar::width(c).unwrap_or(1) }
+}
+
+/// `c` is drawn with the character before it (combining marks, emoji joiners). Invisible
+/// characters on their own (zero width space, BOM) are not: one must be able to delete them.
+fn joins_previous(c: char) -> bool {
+    UnicodeWidthChar::width(c) == Some(0)
+        && !matches!(c, '\0' | '\u{ad}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2060}' | '\u{feff}')
+}
+
+/// `pos` lies inside a character made of several code points (`e` + accent, a joined emoji).
+fn inside_char(rope: &Rope, pos: usize) -> bool {
+    let Some(prev) = pos.checked_sub(1).map(|i| rope.char(i)) else { return false };
+    let Some(c) = rope.get_char(pos) else { return false };
+    prev != '\n' && c != '\n' && (joins_previous(c) || prev == '\u{200d}')
+}
+
+/// The caret position after the character at `pos`.
+pub fn next_char(rope: &Rope, pos: usize) -> usize {
+    let len = rope.len_chars();
+    let mut p = (pos + 1).min(len);
+    while p < len && inside_char(rope, p) {
+        p += 1;
+    }
+    p
+}
+
+/// The caret position before the character that ends at `pos`.
+pub fn prev_char(rope: &Rope, pos: usize) -> usize {
+    let mut p = pos.saturating_sub(1);
+    while inside_char(rope, p) {
+        p -= 1;
+    }
+    p
 }
 
 pub fn visual_col(rope: &Rope, pos: usize, tab: usize) -> usize {

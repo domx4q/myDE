@@ -34,7 +34,7 @@ cargo "+$msrv" clippy --locked -p myde-gui --no-default-features --features myde
 cargo "+$msrv" test --locked --workspace -q --target-dir target/msrv
 # The archive program: what release.sh builds by default (all functions).
 cargo build --release --target x86_64-unknown-linux-musl -p myde -q
-bin=target/x86_64-unknown-linux-musl/release/myde
+bin=${CARGO_TARGET_DIR:-target}/x86_64-unknown-linux-musl/release/myde
 size=$(stat -c %s "$bin")
 # A guard against accidental growth (e.g. a lost opt-level), not a budget any more.
 limit=$((20 * 1024 * 1024))

@@ -92,7 +92,12 @@ impl App {
     /// Re-reads the tree; the selection stays on the same path when it still exists.
     pub fn refresh_tree(&mut self) {
         let keep = self.tree.tree.rows.get(self.tree.selected).map(|e| e.rel.clone());
+        let before: Vec<PathBuf> = self.tree.tree.rows.iter().map(|e| e.rel.clone()).collect();
         self.tree.tree.refresh();
+        // Files came or went (also outside myDE): their Git colors follow.
+        if !self.tree.tree.rows.iter().map(|e| &e.rel).eq(&before) {
+            self.git_saved();
+        }
         self.tree.refreshed = Instant::now();
         self.tree.selected = keep
             .and_then(|r| self.tree.tree.index_of(&r))
@@ -134,7 +139,13 @@ impl App {
         let path = self.root.join(&e.rel);
         if !path.is_file() {
             self.refresh_tree();
-            return self.set_error(format!("{} gibt es nicht mehr", e.rel.display()));
+            let why = match std::fs::metadata(&path) {
+                Ok(m) if m.is_dir() => "ist ein Link auf einen Ordner – der Baum folgt ihm nicht",
+                Ok(_) => "ist keine normale Datei",
+                Err(_) if path.is_symlink() => "ist ein Link ins Leere",
+                Err(_) => "gibt es nicht mehr",
+            };
+            return self.set_error(format!("{} {why}", e.rel.display()));
         }
         self.open(&path);
         self.tree.focused = false;

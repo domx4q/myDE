@@ -162,6 +162,16 @@ pub fn is_declaration_in(rope: &Rope, s: &Structure, name_pos: usize) -> bool {
         .sum();
     let next = list.get(list.partition_point(|t| t.0 <= close)).map(|t| t.1);
     let (a, _) = trim(rope, close + 1, rope.len_chars());
+    // `int A::f(…) {`: the type stands before the class.
+    let mut name_pos = name_pos;
+    let mut qualified = false;
+    while name_pos > 2 && rope.char(name_pos - 1) == ':' && rope.char(name_pos - 2) == ':' {
+        qualified = true;
+        name_pos -= 2;
+        while name_pos > 0 && crate::text::is_word_char(rope.char(name_pos - 1)) {
+            name_pos -= 1;
+        }
+    }
     // Inside a function only a prototype: a type word stands before the name (not `return`).
     let (word, _) = {
         let mut p = name_pos;
@@ -180,7 +190,12 @@ pub fn is_declaration_in(rope: &Rope, s: &Structure, name_pos: usize) -> bool {
         q -= 1;
     }
     let pointer = q > 0 && rope.char(q - 1) == '*' && depth == 0;
-    (typed || pointer) && matches!(next, Some(';' | '{')) && a < rope.len_chars() && matches!(rope.char(a), ';' | '{')
+    // `A::A(…) {` has no type; outside functions nothing is called before a `{`.
+    let constructor = qualified && depth == 0 && next == Some('{');
+    (typed || pointer || constructor)
+        && matches!(next, Some(';' | '{'))
+        && a < rope.len_chars()
+        && matches!(rope.char(a), ';' | '{')
 }
 
 /// Dropping this argument could drop an effect: a call, `++`, `--` or an assignment.
@@ -307,5 +322,21 @@ mod tests {
         let lead = Rope::from_str("sum( // a\n    1, 2);\n");
         let (o, c) = call_parens(&lead, Lang::C, 0).unwrap();
         assert_eq!(texts(&lead, &parts(&lead, Lang::C, o, c)), ["1", "2"]);
+    }
+}
+
+#[cfg(test)]
+mod qa2_tests {
+    use super::*;
+
+    #[test]
+    fn qualified_cpp_definitions_are_declarations() {
+        let t = "int A::f(int a) { return B::g(a); }\nA::A(int x) { h::i(x); }\n";
+        let r = Rope::from_str(t);
+        let at = |w: &str| is_declaration(&r, Lang::C, t.find(w).unwrap());
+        assert!(at("f(int"));
+        assert!(at("A(int"));
+        assert!(!at("g(a)"));
+        assert!(!at("i(x)"));
     }
 }

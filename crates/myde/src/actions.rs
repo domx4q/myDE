@@ -737,7 +737,7 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
             } else {
                 app.status = None;
                 // A note from saving (e.g. switched to UTF-8) stays visible.
-                if app.save_all() && app.status.is_none() {
+                if app.save_all() && app.create_missing() && app.status.is_none() {
                     app.set_status("Alle Dateien gespeichert");
                 }
             }

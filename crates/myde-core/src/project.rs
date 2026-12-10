@@ -59,10 +59,57 @@ fn wildcard<P, S>(p: &[P], s: &[S], star: impl Fn(&P) -> bool, eq: impl Fn(&P, &
     p[pi..].iter().all(star)
 }
 
-/// `*` (any run without `/`), `?` (one character); everything else literal.
+enum Glob {
+    Star,
+    Any,
+    Char(char),
+    /// `[a-z_]`, `[!0-9]`: the ranges and whether they are excluded.
+    Class(Vec<(char, char)>, bool),
+}
+
+/// The class after a `[` and the characters it takes; `None` without a closing `]` (then `[` is
+/// an ordinary character).
+fn class(c: &[char]) -> Option<(Glob, usize)> {
+    let not = matches!(c.first(), Some('!' | '^'));
+    let start = usize::from(not);
+    // A `]` right at the start belongs to the class.
+    let end = (start + 1..c.len()).find(|&i| c[i] == ']')?;
+    let mut ranges = Vec::new();
+    let mut i = start;
+    while i < end {
+        let to = if i + 2 < end && c[i + 1] == '-' { i + 2 } else { i };
+        ranges.push((c[i], c[to]));
+        i = to + 1;
+    }
+    Some((Glob::Class(ranges, not), end + 1))
+}
+
+/// `*` (any run without `/`), `?` (one character), `[abc]`, `\x` (x itself); else literal.
 fn glob_str(p: &str, s: &str) -> bool {
     let (p, s): (Vec<char>, Vec<char>) = (p.chars().collect(), s.chars().collect());
-    wildcard(&p, &s, |c| *c == '*', |a, b| *a == '?' || a == b)
+    let mut globs = Vec::new();
+    let mut i = 0;
+    while i < p.len() {
+        let (g, n) = match p[i] {
+            '*' => (Glob::Star, 1),
+            '?' => (Glob::Any, 1),
+            '\\' if i + 1 < p.len() => (Glob::Char(p[i + 1]), 2),
+            '[' => class(&p[i + 1..]).map_or((Glob::Char('['), 1), |(g, n)| (g, n + 1)),
+            c => (Glob::Char(c), 1),
+        };
+        globs.push(g);
+        i += n;
+    }
+    wildcard(
+        &globs,
+        &s,
+        |g| matches!(g, Glob::Star),
+        |g, c| match g {
+            Glob::Star | Glob::Any => true,
+            Glob::Char(x) => x == c,
+            Glob::Class(ranges, not) => ranges.iter().any(|(a, b)| (a..=b).contains(&c)) != *not,
+        },
+    )
 }
 
 /// Path segments; a `**` segment matches any number of segments.
@@ -208,6 +255,19 @@ mod tests {
         assert!(yes("docs/a/b/c.tmp", false) && yes("docs/c.tmp", false) && !yes("c.tmp", false));
         assert!(yes("secret1.txt", false) && !yes("secret12.txt", false));
         assert!(yes("sub/local.c", false) && yes("sub/deeper/local.c", false) && !yes("local.c", false));
+    }
+
+    #[test]
+    fn character_classes_and_escapes() {
+        let hit = |pat: &str, name: &str| {
+            let mut ig = Ignore::default();
+            ig.add(Path::new(""), pat);
+            ig.ignored(Path::new(name), false)
+        };
+        assert!(hit("*.py[cod]", "m.pyc") && hit("*.py[cod]", "m.pyo") && !hit("*.py[cod]", "m.py"));
+        assert!(hit("[Dd]ebug", "debug") && hit("*.[0-9]", "x.7") && !hit("*.[!0-9]", "x.7"));
+        assert!(hit("a[]]", "a]") && hit("a[", "a[") && hit("a[-x]", "a-"));
+        assert!(hit("\\#x", "#x") && hit("\\!x", "!x") && hit("a\\*", "a*") && !hit("a\\*", "ab"));
     }
 
     #[test]

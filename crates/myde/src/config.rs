@@ -1,11 +1,10 @@
 //! User configuration (`config.toml`). Invalid files fall back to defaults with a message.
 
 use myde_core::Settings;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-#[cfg_attr(test, derive(serde::Serialize))]
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
 pub struct Config {
     pub editor: EditorConfig,
@@ -21,8 +20,7 @@ pub struct Config {
 
 /// `[sql]`: what Shift+F10 runs an SQL file with; a comment in the file (`-- postgres: db`,
 /// `-- sqlite: daten.db`) wins.
-#[cfg_attr(test, derive(serde::Serialize))]
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
 pub struct SqlConfig {
     /// `sqlite` or `postgres`.
@@ -39,9 +37,8 @@ impl Default for SqlConfig {
 }
 
 /// `[features]`: turns built-in functions off (Spec 11.1). Keys as in Cargo (`find-in-path`) work
-/// too; unknown keys are reported by `Config::load` without dropping the other settings.
-#[cfg_attr(test, derive(serde::Serialize))]
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+/// too.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
 pub struct FeaturesConfig {
     pub lsp: bool,
@@ -60,14 +57,71 @@ pub struct FeaturesConfig {
     pub vim: bool,
 }
 
-/// Keys in `[features]` that name no feature (a typo would otherwise keep a function on).
-pub(crate) fn unknown_features(text: &str) -> Option<String> {
+/// What in `text` (config.toml) has no effect: keys that name no setting (a typo would silently
+/// keep the default) and texts a setting cannot use. The other settings still apply.
+pub(crate) fn problems(text: &str) -> Option<String> {
     let table: toml::Table = toml::from_str(text).ok()?;
-    let features = table.get("features")?.as_table()?;
-    let known =
-        |k: &str| crate::features::Feature::ALL.iter().any(|f| f.name() == k || f.name().replace('-', "_") == k);
-    let bad: Vec<&str> = features.keys().map(String::as_str).filter(|k| !known(k)).collect();
-    (!bad.is_empty()).then(|| format!("config.toml [features]: unbekannt: {} (myde --features)", bad.join(", ")))
+    let known = toml::Table::try_from(Config::default()).ok()?;
+    let (mut unknown, mut wrong) = (Vec::new(), Vec::new());
+    for (name, value) in &table {
+        let (Some(keys), Some(entries)) = (known.get(name).and_then(|t| t.as_table()), value.as_table()) else {
+            unknown.push(if value.is_table() { format!("[{name}]") } else { name.clone() });
+            continue;
+        };
+        for (k, v) in entries {
+            match v.as_table() {
+                // [lsp.rust], [format.python]
+                Some(own) if name == "lsp" || name == "format" => {
+                    unknown.extend(unknown_language(name, k));
+                    unknown.extend(own.keys().filter(|o| *o != "command").map(|o| format!("[{name}.{k}] {o}")));
+                }
+                _ if !keys.contains_key(k) && !(name == "features" && keys.contains_key(&k.replace('-', "_"))) => {
+                    unknown.push(format!("[{name}] {k}"));
+                }
+                _ => wrong.extend(v.as_str().and_then(|s| text_problem(k, s))),
+            }
+        }
+    }
+    if !unknown.is_empty() {
+        wrong.insert(0, format!("unbekannt: {}", unknown.join(", ")));
+    }
+    (!wrong.is_empty()).then(|| format!("config.toml: {}", wrong.join("; ")))
+}
+
+/// Why the setting `key` cannot use the text `v`.
+pub(crate) fn text_problem(key: &str, v: &str) -> Option<String> {
+    match key {
+        "exam_end" if !v.trim().is_empty() && myde_core::clock::parse_hm(v).is_none() => {
+            Some(format!("exam_end „{v}“ ist keine Uhrzeit (HH:MM)"))
+        }
+        "engine"
+            if !["", "sqlite", "sqlite3", "postgres", "postgresql", "psql"]
+                .contains(&v.to_ascii_lowercase().as_str()) =>
+        {
+            Some(format!("engine „{v}“ gibt es nicht (sqlite oder postgres)"))
+        }
+        _ => None,
+    }
+}
+
+/// A TOML error in one line that starts with the place: a narrow status bar shows only the start.
+pub(crate) fn toml_error(text: &str, e: &toml::de::Error) -> String {
+    let Some(at) = e.span().map(|s| s.start.min(text.len())) else { return e.message().to_string() };
+    let before = text.get(..at).unwrap_or_default();
+    let line = before.matches('\n').count();
+    format!("Zeile {}: {} – {}", line + 1, text.lines().nth(line).unwrap_or_default().trim(), e.message())
+}
+
+/// `[lsp.py]`, `[format.shell]`: a language that does not exist by that name (its table would do
+/// nothing, silently). A language this build leaves out is no mistake.
+fn unknown_language(section: &str, id: &str) -> Option<String> {
+    match myde_core::Lang::from_name(id) {
+        Some(l) if l.id == id => None,
+        Some(l) => Some(format!("[{section}.{id}] – gemeint ist [{section}.{}]", l.id)),
+        None => {
+            myde_core::lang::CATALOG.iter().all(|(f, _)| myde_core::lang::built(f)).then(|| format!("[{section}.{id}]"))
+        }
+    }
 }
 
 impl Default for FeaturesConfig {
@@ -89,8 +143,7 @@ impl Default for FeaturesConfig {
     }
 }
 
-#[cfg_attr(test, derive(serde::Serialize))]
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
 pub struct NotesConfig {
     /// Turns a PDF into text: called with the file and `-` (text on stdout).
@@ -105,8 +158,7 @@ impl Default for NotesConfig {
     }
 }
 
-#[cfg_attr(test, derive(serde::Serialize))]
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
 pub struct EditorConfig {
     pub tab_width: usize,
@@ -144,8 +196,7 @@ impl Default for EditorConfig {
     }
 }
 
-#[cfg_attr(test, derive(serde::Serialize))]
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
 pub struct HistoryConfig {
     pub max_versions: usize,
@@ -158,8 +209,7 @@ impl Default for HistoryConfig {
     }
 }
 
-#[cfg_attr(test, derive(serde::Serialize))]
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
 pub struct FormatConfig {
     /// clang-format command; Ctrl+Alt+L formats with it.
@@ -179,8 +229,7 @@ impl Default for FormatConfig {
     }
 }
 
-#[cfg_attr(test, derive(serde::Serialize))]
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
 pub struct BuildConfig {
     /// Compiler of the automatic build (no Makefile/CMakeLists.txt).
@@ -203,16 +252,14 @@ impl Default for BuildConfig {
     }
 }
 
-#[cfg_attr(test, derive(serde::Serialize))]
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
 pub struct TerminalConfig {
     /// Shell for Alt+F12; empty: `$SHELL`, else `/bin/sh`.
     pub shell: Vec<String>,
 }
 
-#[cfg_attr(test, derive(serde::Serialize))]
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
 pub struct LspConfig {
     /// Server command for C (and C++) files; an empty list disables language features.
@@ -223,8 +270,7 @@ pub struct LspConfig {
 }
 
 /// A command for one language (`[lsp.rust]`, `[format.python]`).
-#[cfg_attr(test, derive(serde::Serialize))]
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
 pub struct CommandConfig {
     pub command: Vec<String>,
@@ -244,15 +290,26 @@ impl Default for LspConfig {
 }
 
 impl Config {
+    /// The settings in `dir`; a broken file gives the defaults and the error.
     pub fn load(dir: &Path) -> (Config, Option<String>) {
+        Config::read(dir).unwrap_or_else(|e| (Config::default(), Some(e)))
+    }
+
+    /// The settings with what in them has no effect; `Err` when the file cannot be used at all.
+    pub fn read(dir: &Path) -> Result<(Config, Option<String>), String> {
         match std::fs::read_to_string(dir.join("config.toml")) {
-            Ok(s) => match toml::from_str(&s) {
-                Ok(c) => (c, unknown_features(&s)),
-                Err(e) => (Config::default(), Some(format!("config.toml: {e}"))),
-            },
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Config::default(), None),
-            Err(e) => (Config::default(), Some(format!("config.toml: {e}"))),
+            Ok(s) => Config::parse(&s).map(|c| (c, problems(&s))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((Config::default(), None)),
+            Err(e) => Err(format!("config.toml: {e}")),
         }
+    }
+
+    pub(crate) fn parse(text: &str) -> Result<Config, String> {
+        toml::from_str(text).map_err(|e| {
+            let error = toml_error(text, &e);
+            // An unknown key in [lsp] or [format] is read as a language: its name says more.
+            problems(text).map_or_else(|| format!("config.toml {error}"), |p| format!("{p}; {error}"))
+        })
     }
 
     pub fn settings(&self) -> Settings {

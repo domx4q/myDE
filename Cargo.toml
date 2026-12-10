@@ -31,8 +31,9 @@ vt100 = "0.16"
 proptest = "1"
 
 # vt100 0.16 wants unicode-width >= 0.2.1, ratatui 0.29 pins =0.2.0; ratatui 0.30
-# would fix that but needs Rust 1.88. The copy relaxes that requirement and fixes a panic
-# after narrowing a row through a wide char (src/row.rs, "myDE patch").
+# would fix that but needs Rust 1.88. The copy relaxes that requirement; every other change is
+# marked "myDE patch": a panic after narrowing a row through a wide char, the newest rows lost in
+# a smaller window, line drawing and other sequences of terminfo's xterm-256color.
 [patch.crates-io]
 vt100 = { path = "vendor/vt100" }
 

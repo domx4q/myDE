@@ -115,8 +115,9 @@ impl App {
         if self.reading_active() {
             return self.reading_find_step(&matches, forward);
         }
-        let Some(from) = self.active_doc().map(|d| d.doc.sels().primary().from()) else { return };
-        let pos = if forward { from + 1 } else { from };
+        let Some(sel) = self.active_doc().map(|d| d.doc.sels().primary()) else { return };
+        // On from a selected hit; a hit right at a bare caret counts (Ctrl+Home, F3).
+        let pos = if forward && !sel.is_empty() { sel.from() + 1 } else { sel.from() };
         let Some(i) = search::next_index(&matches, pos, forward) else {
             self.set_status("Keine Treffer");
             return;
@@ -268,6 +269,61 @@ impl App {
         }
     }
 
+    /// Inserts (the first line of) `text` into the text field of the open dialog; false without one.
+    pub(crate) fn paste_into_dialog(&mut self, text: &str) -> bool {
+        // An empty clipboard must not delete the field's selection.
+        if text.is_empty() {
+            return false;
+        }
+        match &mut self.overlay {
+            Overlay::Goto(st) => {
+                if st.field.paste(text) {
+                    st.refilter();
+                }
+            }
+            Overlay::Settings(st) => match &mut st.editing {
+                Some((_, f)) => {
+                    f.paste(text);
+                }
+                None => {
+                    if st.filter.paste(text) {
+                        st.selected = 0;
+                    }
+                }
+            },
+            Overlay::GotoLine(f) => {
+                f.paste(text);
+            }
+            Overlay::FileOp(st) => {
+                st.field.paste(text);
+            }
+            #[cfg(feature = "debugger")]
+            Overlay::Evaluate(f) => {
+                f.paste(text);
+            }
+            #[cfg(feature = "git")]
+            Overlay::Commit(c) => {
+                c.message.paste(text);
+            }
+            #[cfg(feature = "run")]
+            Overlay::RunConfig(f) => {
+                f.fields[f.selected].paste(text);
+            }
+            #[cfg(feature = "lsp")]
+            Overlay::Rename(st) => {
+                st.field.paste(text);
+            }
+            #[cfg(feature = "lsp")]
+            Overlay::Signature(st) => {
+                if let Some(r) = st.rows.get_mut(st.selected) {
+                    r.field.paste(text);
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
     pub fn open_goto_line(&mut self) {
         if !self.docs.is_empty() {
             self.overlay = Overlay::GotoLine(TextField::default());
@@ -302,16 +358,27 @@ impl App {
             return;
         };
         let tab = self.settings.tab_width;
+        let here = self.current_place();
         let i = self.active;
         let Some(dv) = self.docs.get_mut(i) else { return };
+        // The reading view: its own lines, as the status bar counts them.
+        if let Some(r) = dv.reading.as_mut() {
+            return r.move_to(line - 1, false);
+        }
         let rope = dv.doc.rope();
         let pos = pos_at_col(rope, (line - 1).min(last_line(rope)), col.saturating_sub(1), tab);
         dv.doc.set_sels(Selections::caret(pos));
         dv.view.follow = true;
+        if let Some(here) = here.filter(|h| h.1 != pos) {
+            self.push_back(here);
+            self.forward.clear();
+        }
     }
 
     pub(crate) fn recovery_key(&mut self, k: &KeyEvent) -> bool {
         let Overlay::Recovery(st) = &mut self.overlay else { return false };
+        // A shortcut (Ctrl+D: duplicate line) must never throw the text away.
+        let plain = (k.modifiers & !KeyModifiers::SHIFT).is_empty();
         match k.code {
             KeyCode::Up | KeyCode::Down => {
                 let last = st.items.len().saturating_sub(1);
@@ -320,12 +387,12 @@ impl App {
                 st.diff = diff_lines(&st.disk[st.selected], &st.items[st.selected].text);
             }
             KeyCode::Enter => self.resolve_recovery(true),
-            KeyCode::Char('a' | 'A') => {
+            KeyCode::Char('a' | 'A') if plain => {
                 while matches!(self.overlay, Overlay::Recovery(_)) {
                     self.resolve_recovery(true);
                 }
             }
-            KeyCode::Delete | KeyCode::Char('d' | 'D') => self.resolve_recovery(false),
+            KeyCode::Delete | KeyCode::Char('d' | 'D') if plain => self.resolve_recovery(false),
             KeyCode::Esc => self.overlay = Overlay::None,
             _ => {}
         }

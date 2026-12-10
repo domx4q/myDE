@@ -84,12 +84,20 @@ Funktionen:
 Bauen braucht einmal Internet (crates.io), die fertigen Programme nicht mehr. Den Ordner
 `target/system-pkg/myde/` (oder das tar.gz) auf die anderen Rechner kopieren und dort
 `sudo ./install-system.sh` ausführen: `myde`, `myde-gui`, `myde-kitty` landen in `/usr/local/bin`, die
-kitty-Einstellung in `/usr/local/share/myde`, Lizenzen, Prüfsummen und Quellcode in
-`/usr/local/share/doc/myde`, dazu ein Startmenü-Eintrag. Einstellungen und Notizen bleiben je Benutzer
+kitty-Einstellung in `/usr/local/share/myde`, die Anleitung (`myDE-Anleitung.md`), Lizenzen, Prüfsummen
+und Quellcode in `/usr/local/share/doc/myde`, dazu ein Startmenü-Eintrag. Einstellungen und Notizen bleiben je Benutzer
 in `~/.config/myde`; Notizen für alle mit `MYDE_EMBED_NOTES=/pfad/notizen scripts/system-build.sh`
 ins Programm einbauen – dann hat sie jeder, der das Programm startet. Weniger Funktionen:
 `MYDE_FEATURES=klausur` (nur C, ohne Git und Vim) oder eine eigene Liste, siehe
-[Funktionen ein- und ausschalten](anleitung.md#funktionen-ein-und-ausschalten).
+[Funktionen ein- und ausschalten](anleitung.md#funktionen-ein--und-ausschalten).
+
+Erneut ausführen ersetzt die Programme durch die neuen. Entfernen: `myde`, `myde-gui` und `myde-kitty` in
+`/usr/local/bin`, die Ordner `/usr/local/share/myde` und `/usr/local/share/doc/myde` und
+`/usr/local/share/applications/myde.desktop` löschen.
+
+Anderer Ausgabeordner: `MYDE_PKG_OUT=/pfad scripts/system-build.sh` (ebenso `release.sh`). Andere Dateien
+dort bleiben liegen; gibt es dort schon einen Ordner `myde` mit eigenen oder geänderten Dateien, bricht
+das Skript vor dem Bauen ab.
 
 Die Programme sind an das glibc des Bau-Rechners gebunden, laufen also auf Rechnern mit demselben
 oder neuerem System (Debian 13). `PRUEFSUMME.txt` nennt Rust-Version und SHA-256: Derselbe Stand mit

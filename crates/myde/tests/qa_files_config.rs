@@ -138,20 +138,29 @@ fn release_never_deletes_other_files_in_the_output_folder() {
     let bin = root.join("fake-myde");
     fs::write(&bin, "x").unwrap();
     let out = root.join("out");
-    fs::create_dir_all(out.join("myde")).unwrap();
+    fs::create_dir_all(&out).unwrap();
     fs::write(out.join("meine-arbeit.c"), "wichtig").unwrap();
-    fs::write(out.join("myde/alt.txt"), "stale").unwrap();
-    fs::create_dir_all(root.join("xdg")).unwrap();
+    // The first package has a note that is gone before the second. (A myde/ folder the script did
+    // not make stays: qa2_deploy.rs.)
+    let note = root.join("xdg/myde/notes/alt.md");
+    fs::create_dir_all(note.parent().unwrap()).unwrap();
+    fs::write(&note, "stale").unwrap();
     let repo = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let r = Command::new(format!("{repo}/scripts/release.sh"))
-        .env("MYDE_BIN", &bin)
-        .env("MYDE_PKG_OUT", &out)
-        .env("XDG_CONFIG_HOME", root.join("xdg"))
-        .output()
-        .unwrap();
-    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    let release = || {
+        let r = Command::new(format!("{repo}/scripts/release.sh"))
+            .env("MYDE_BIN", &bin)
+            .env("MYDE_PKG_OUT", &out)
+            .env("XDG_CONFIG_HOME", root.join("xdg"))
+            .output()
+            .unwrap();
+        assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    };
+    release();
+    assert!(out.join("myde/notes/alt.md").exists());
+    fs::remove_file(&note).unwrap();
+    release();
     assert_eq!(fs::read_to_string(out.join("meine-arbeit.c")).unwrap(), "wichtig");
-    assert!(!out.join("myde/alt.txt").exists(), "the old package is replaced");
+    assert!(!out.join("myde/notes/alt.md").exists(), "the old package is replaced");
     assert!(out.join("myde.zip").is_file() && out.join("myde/myde").is_file());
 }
 

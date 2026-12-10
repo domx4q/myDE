@@ -1,6 +1,6 @@
 //! Popups next to the caret: completion list, parameter info, documentation.
 
-use crate::overlays::{cells, centered, draw_box, put_chars, share};
+use crate::overlays::{blank, cells, centered, draw_box, put_chars, share};
 use crate::shapes::{self, Shape};
 use crate::theme::Theme;
 use myde_core::textsel::TextSel;
@@ -35,6 +35,7 @@ pub fn kind_char(kind: u32) -> char {
 
 const MAX_ROWS: usize = 10;
 
+/// Returns the rows' area and the index of the first one, for clicks.
 pub fn render_lookup(
     buf: &mut Buffer,
     bounds: Rect,
@@ -42,9 +43,9 @@ pub fn render_lookup(
     rows: &[LookupRow],
     selected: usize,
     theme: &Theme,
-) {
+) -> Option<(Rect, usize)> {
     if rows.is_empty() || bounds.width < 10 {
-        return;
+        return None;
     }
     let label_w = rows.iter().map(|r| r.label.chars().count()).max().unwrap_or(0);
     let detail_w = rows.iter().map(|r| r.detail.chars().count()).max().unwrap_or(0).min(25);
@@ -60,7 +61,7 @@ pub fn render_lookup(
         (caret.1 - want.min(above), want.min(above))
     };
     if height == 0 {
-        return;
+        return None;
     }
     let x0 = caret.0.min(bounds.right().saturating_sub(width)).max(bounds.x);
     let first = selected.saturating_sub(height as usize - 1);
@@ -74,7 +75,7 @@ pub fn render_lookup(
             shapes::record(Shape::Pick { area, base: theme.dialog_bg, fill: theme.selection });
         }
         let base = Style::default().bg(bg).fg(theme.fg);
-        buf.set_stringn(x0, y, " ".repeat(width as usize), width as usize, base);
+        blank(buf, Rect::new(x0, y, width, 1), base);
         buf.set_stringn(x0 + 1, y, r.kind.to_string(), 1, base.fg(theme.kind(r.kind)));
         let detail: String = r.detail.chars().take(detail_w).collect();
         let dw = detail.chars().count() as u16;
@@ -82,6 +83,7 @@ pub fn render_lookup(
         buf.set_stringn(x0 + 3, y, r.label, label_room, base);
         buf.set_stringn(x0 + width - dw - 1, y, &detail, dw as usize, base.fg(theme.gutter_fg));
     }
+    Some((area, first))
 }
 
 pub fn render_signature(
@@ -101,7 +103,7 @@ pub fn render_signature(
     let base = Style::default().bg(theme.dialog_bg).fg(theme.fg);
     let area = Rect::new(x0, y, width, 1);
     shapes::record(Shape::Popup { area, bg: theme.dialog_bg, border: theme.dialog_border });
-    buf.set_stringn(x0, y, " ".repeat(width as usize), width as usize, base);
+    blank(buf, Rect::new(x0, y, width, 1), base);
     put_chars(buf, (x0 + 1, y), width - 2, label, |i| {
         let hot = active.is_some_and(|(a, b)| i >= a && i < b);
         if hot { base.fg(theme.keyword).add_modifier(Modifier::BOLD) } else { base }
@@ -167,6 +169,7 @@ pub fn render_doc(
 }
 
 /// Centered choice list (usages, code actions); the selected row is highlighted, `help` is the last line.
+/// Returns the rows' area and the index of the first one, for clicks.
 pub fn render_pick(
     buf: &mut Buffer,
     area: Rect,
@@ -175,14 +178,14 @@ pub fn render_pick(
     selected: usize,
     help: &str,
     theme: &Theme,
-) {
+) -> Option<(Rect, usize)> {
     let content = rows.iter().map(|r| r.chars().count()).max().unwrap_or(0);
     let want = cells(content.max(title.chars().count() + 4).max(help.chars().count())).saturating_add(4);
     let w = want.min(share(area.width, 90)).max(20.min(area.width));
     let h = cells(rows.len()).saturating_add(3).min(share(area.height, 70)).max(4.min(area.height));
     let inner = draw_box(buf, centered(area, w, h), title, theme);
     if inner.height < 2 || inner.width < 4 {
-        return;
+        return None;
     }
     let style = Style::default().bg(theme.dialog_bg).fg(theme.fg);
     let body = (inner.height - 1) as usize;
@@ -198,6 +201,7 @@ pub fn render_pick(
         buf.set_stringn(inner.x + 1, y, r.replace('\t', "    "), inner.width as usize - 1, s);
     }
     buf.set_stringn(inner.x, inner.bottom() - 1, help, inner.width as usize, style.fg(theme.gutter_fg));
+    Some((Rect { height: inner.height - 1, ..inner }, first))
 }
 
 #[cfg(test)]

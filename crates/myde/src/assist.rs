@@ -4,7 +4,7 @@ use crate::app::App;
 use crate::docview::Diag;
 use crate::lsp::Pending;
 use crate::overlay::Overlay;
-use myde_core::textpos::{from_lsp_in, to_lsp_in};
+use myde_core::textpos::{Enc, from_lsp_in, to_lsp_in};
 use myde_lsp::LspEvent;
 use myde_lsp::protocol::parse_selection_ranges;
 use myde_lsp::protocol::{parse_diagnostics, parse_hover, path_to_uri, pos_json};
@@ -19,7 +19,8 @@ impl App {
         while let Some(ev) = self.lsp.poll() {
             match ev {
                 LspEvent::Notification { method, params } => self.on_notification(&method, &params),
-                LspEvent::Request { id, method, params } if method == "workspace/applyEdit" => {
+                LspEvent::Request { id, method, mut params } if method == "workspace/applyEdit" => {
+                    self.lsp.tab_uris(&mut params);
                     // clangd sends tweak edits without versions: refuse them once the user typed on.
                     let changed = |v: &Vec<(PathBuf, u64)>| {
                         v.iter().any(|(p, ver)| self.docs.iter().any(|d| d.doc.path == *p && d.doc.version() != *ver))
@@ -72,6 +73,8 @@ impl App {
         let mut diags: Vec<Diag> = list
             .into_iter()
             .map(|d| {
+                // pylsp passes on pyflakes' columns, which count bytes.
+                let enc = if d.raw["source"] == "pyflakes" { Enc::Utf8 } else { enc };
                 let from = from_lsp_in(rope, d.range.0, enc);
                 Diag {
                     from,
@@ -116,6 +119,10 @@ impl App {
         let Some((path, range)) = parse_locations(&result).into_iter().next() else {
             return self.goto_declaration_offline();
         };
+        // clangd knows only the prototype while the defining file was never open.
+        if let Some((file, at)) = self.definition_of_prototype(&path, range.0, &from) {
+            return self.go_to_place_in(file, at, myde_core::textpos::Enc::Utf32);
+        }
         self.open(&path);
         let Some(i) = self.docs.iter().position(|d| d.doc.path == path) else { return };
         let pos = from_lsp_in(self.docs[i].doc.rope(), range.0, self.lsp.enc_of(&path));
@@ -165,14 +172,33 @@ impl App {
                     Pending::PrepareRename { word, from } if e.to_lowercase().contains("method not found") => {
                         self.prepare_rename_unknown(word, from)
                     }
+                    // clangd renames no macros, but it knows where they are used.
+                    Pending::PrepareRename { word, from }
+                        if e.contains("not a supported kind") && self.is_project_macro(&word) =>
+                    {
+                        self.prepare_rename_unknown(word, from)
+                    }
+                    Pending::PrepareRename { word, .. } if e.contains("not a supported kind") => {
+                        self.drop_rename_wait();
+                        self.set_error(format!(
+                            "„{word}“ lässt sich nicht umbenennen (Makro außerhalb des Projekts oder Namensraum)"
+                        ))
+                    }
                     Pending::PrepareRename { .. } | Pending::Rename { .. } => {
                         self.drop_rename_wait();
                         self.set_error(format!("Umbenennen nicht möglich: {e}"))
                     }
-                    // No places: the dialog asks clangd's rename directly.
-                    Pending::InplaceRename { old, from, version } => {
-                        self.on_inplace_references(Value::Null, old, from, version)
+                    Pending::InplaceRename { old, from, version, refs } => {
+                        self.on_places_refused(&e, old, from, version, refs)
                     }
+                    // Like an empty answer ("no identifier found", "content modified"): the key must
+                    // not seem dead.
+                    Pending::Definition { from } => self.on_definition(Value::Null, from),
+                    Pending::References { word, from } => self.on_references(Value::Null, word, from),
+                    Pending::Hover { word, doc, head, version } => {
+                        self.on_hover(Value::Null, word, (doc, head, version))
+                    }
+                    Pending::TypeInfo { from, version } => self.on_type_info(Value::Null, from, version),
                     Pending::CodeActions { .. } => self.set_error(format!("Aktion fehlgeschlagen: {e}")),
                     Pending::Command => {
                         self.rename_after_edit = false;
@@ -210,7 +236,9 @@ impl App {
             Pending::Definition { from } => self.on_definition(v, from),
             Pending::References { word, from } => self.on_references(v, word, from),
             Pending::PrepareRename { word, from } => self.on_prepare_rename(v, word, from),
-            Pending::InplaceRename { old, from, version } => self.on_inplace_references(v, old, from, version),
+            Pending::InplaceRename { old, from, version, refs } => {
+                self.on_inplace_references(v, old, from, version, refs)
+            }
             Pending::Rename { versions } => self.on_rename(v, versions),
             Pending::CodeActions { from, version } => self.on_code_actions(v, from, version),
             Pending::Extract { from, version } => self.on_extract(v, from, version),
@@ -228,7 +256,8 @@ impl App {
             Pending::Semantic { doc, version } => self.on_semantic(v, doc, version),
             Pending::SelectionRange { doc, version, pos } => self.on_selection_range(v, doc, version, pos),
             Pending::Structure { doc, version } => self.on_structure(v, doc, version),
-            Pending::Command | Pending::Initialize => {}
+            // `ReadFile` stays inside lsp.rs.
+            Pending::Command | Pending::Initialize | Pending::ReadFile(_) => {}
         }
     }
 }

@@ -8,6 +8,8 @@ pub struct Layer {
     pub name: String,
     pub parent: Option<String>,
     pub actions: Vec<(String, Vec<Shortcut>)>,
+    /// Keystrokes that were skipped, with their action: myDE does not know the key.
+    pub unknown: Vec<(String, String)>,
 }
 
 fn unescape(s: &str) -> String {
@@ -30,6 +32,20 @@ fn parse_attrs(s: &str) -> Result<Vec<(String, String)>, String> {
     Ok(out)
 }
 
+/// The `>` that closes the tag at the start of `s`; one inside quotes belongs to the value.
+fn tag_end(s: &str) -> Option<usize> {
+    let mut quote = None;
+    for (i, c) in s.char_indices() {
+        match (quote, c) {
+            (None, '>') => return Some(i),
+            (None, '"' | '\'') => quote = Some(c),
+            (Some(q), _) if q == c => quote = None,
+            _ => {}
+        }
+    }
+    None
+}
+
 pub fn parse_layer(src: &str) -> Result<Layer, String> {
     let mut layer = Layer::default();
     let mut current: Option<(String, Vec<Shortcut>)> = None;
@@ -42,7 +58,7 @@ pub fn parse_layer(src: &str) -> Result<Layer, String> {
             rest = &r[end + 3..];
             continue;
         }
-        let end = rest.find('>').ok_or("Tag nicht abgeschlossen")?;
+        let end = tag_end(rest).ok_or("Tag nicht abgeschlossen")?;
         let tag = &rest[1..end];
         rest = &rest[end + 1..];
         if tag.starts_with('?') || tag.starts_with('!') {
@@ -77,14 +93,12 @@ pub fn parse_layer(src: &str) -> Result<Layer, String> {
             }
             "keyboard-shortcut" => {
                 let (Some(cur), Some(first)) = (current.as_mut(), get("first-keystroke")) else { continue };
-                let Some(a) = KeyStroke::parse_java(&first) else { continue };
-                match get("second-keystroke") {
-                    None => cur.1.push((a, None)),
-                    Some(s) => {
-                        if let Some(b) = KeyStroke::parse_java(&s) {
-                            cur.1.push((a, Some(b)));
-                        }
-                    }
+                let second = get("second-keystroke");
+                match (KeyStroke::parse_java(&first), second.as_deref().map(KeyStroke::parse_java)) {
+                    (Some(a), None) => cur.1.push((a, None)),
+                    (Some(a), Some(Some(b))) => cur.1.push((a, Some(b))),
+                    (None, _) => layer.unknown.push((cur.0.clone(), first)),
+                    (_, Some(None)) => layer.unknown.push((cur.0.clone(), second.unwrap_or_default())),
                 }
             }
             _ => {}

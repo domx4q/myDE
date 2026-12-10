@@ -84,11 +84,15 @@ pub fn key_event(
                     c = one;
                 }
             }
-            // AltGr (reported as Alt or Ctrl+Alt) types characters like @ { \ on many layouts.
-            let altgr = mods.alt_key() && !c.is_alphanumeric() && text.is_some_and(|t| t.starts_with(c));
+            // AltGr sent as Ctrl+Alt types characters like @ { \ on many layouts. Alt alone is a
+            // shortcut (Alt+/), although winit reports a text for it too.
+            let altgr =
+                mods.control_key() && mods.alt_key() && !c.is_alphanumeric() && text.is_some_and(|t| t.starts_with(c));
             let m = if altgr { m - KeyModifiers::ALT - KeyModifiers::CONTROL } else { m };
             return Some(event(KeyCode::Char(c), m, kind));
         }
+        // With Alt or Ctrl a dead key (` ´ ^ on a German layout) is a shortcut, else it waits for a letter.
+        Key::Dead(Some(c)) if mods.control_key() || mods.alt_key() => KeyCode::Char(*c),
         Key::Named(n) => match n {
             NamedKey::Enter => KeyCode::Enter,
             NamedKey::Tab if mods.shift_key() => KeyCode::BackTab,
@@ -250,8 +254,8 @@ mod tests {
 
     #[test]
     fn altgr_characters_type() {
-        // German layout: AltGr+Q is @; winit may report Alt (or Ctrl+Alt) with the typed text.
-        for mods in [ModifiersState::ALT, ModifiersState::CONTROL | ModifiersState::ALT] {
+        // German layout: AltGr+Q is @. AltGr itself is no Alt for winit; a remote desktop may send Ctrl+Alt.
+        for mods in [ModifiersState::empty(), ModifiersState::CONTROL | ModifiersState::ALT] {
             let e = press(ch("@"), mods, Some("@")).unwrap();
             assert_eq!((e.code, e.modifiers), (KeyCode::Char('@'), KeyModifiers::NONE), "{mods:?}");
         }
@@ -357,5 +361,38 @@ mod qa_tests {
         assert_eq!(wheel_lines(&mut acc, 1.0), 1);
         assert_eq!(wheel_lines(&mut acc, 1e12), i32::MAX, "a huge delta saturates");
         assert_eq!(wheel(i32::MAX, 0, 0, ModifiersState::empty()).len(), 10, "at most 10 lines per event");
+    }
+}
+
+#[cfg(test)]
+mod qa2_tests {
+    use super::*;
+
+    fn press(key: Key, mods: ModifiersState, text: Option<&str>) -> Vec<(KeyCode, KeyModifiers)> {
+        key_events(&key, KeyLocation::Standard, ElementState::Pressed, mods, text)
+            .into_iter()
+            .map(|e| (e.code, e.modifiers))
+            .collect()
+    }
+
+    /// Alt+/ (complete word) typed a slash: winit reports the text of the key also with Alt.
+    #[test]
+    fn alt_with_a_symbol_is_a_shortcut() {
+        let alt = ModifiersState::ALT;
+        let slash = Key::Character("/".into());
+        assert_eq!(press(slash.clone(), alt, Some("/")), [(KeyCode::Char('/'), KeyModifiers::ALT)]);
+        // German layout: / is Shift+7.
+        let shift = alt | ModifiersState::SHIFT;
+        assert_eq!(press(slash, shift, Some("/")), [(KeyCode::Char('/'), KeyModifiers::ALT | KeyModifiers::SHIFT)]);
+    }
+
+    /// Alt+` (Git menu) did nothing where ` is a dead key (German layout).
+    #[test]
+    fn a_dead_key_with_alt_or_ctrl_is_a_shortcut() {
+        let dead = Key::Dead(Some('`'));
+        assert_eq!(press(dead.clone(), ModifiersState::ALT, None), [(KeyCode::Char('`'), KeyModifiers::ALT)]);
+        assert_eq!(press(dead.clone(), ModifiersState::CONTROL, None), [(KeyCode::Char('`'), KeyModifiers::CONTROL)]);
+        // Alone it waits for the next letter.
+        assert_eq!(press(dead, ModifiersState::empty(), None), []);
     }
 }

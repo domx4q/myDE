@@ -44,7 +44,7 @@ pub fn load(root: &Path) -> (Vec<RunConfig>, Option<String>) {
                 let err = twice.map(|(_, c)| format!(".myde/run.toml: Name „{}“ doppelt", c.name));
                 (f.config, err)
             }
-            Err(e) => (Vec::new(), Some(format!(".myde/run.toml: {e}"))),
+            Err(e) => (Vec::new(), Some(format!(".myde/run.toml: {}", crate::config::toml_error(&s, &e)))),
         },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Vec::new(), None),
         Err(e) => (Vec::new(), Some(format!(".myde/run.toml: {e}"))),

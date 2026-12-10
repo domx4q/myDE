@@ -71,6 +71,10 @@ impl Row {
     }
 
     pub fn resize(&mut self, len: u16, cell: crate::Cell) {
+        // myDE patch: a change of the height alone leaves the line wrapped.
+        if self.cells.len() == usize::from(len) {
+            return;
+        }
         self.cells.resize(usize::from(len), cell);
         // myDE patch: a narrower row can cut a wide character in half. Its first half left in
         // the last column made the next print there look for the second half past the row

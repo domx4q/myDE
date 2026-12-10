@@ -10,7 +10,7 @@ Inhalt: [Klausurrechner](#checkliste-für-den-klausurrechner) · [Probelauf](#pr
 [Notizen](#notizen) · [Wichtige Tasten](#wichtige-tasten) · [Debugger](#debugger-c-und-c) ·
 [Glossar](#glossar) · [Live Templates](#live-templates) · [Andere Sprachen](#andere-sprachen-alltags-ausgabe) ·
 [myde-gui](#eigenes-fenster-myde-gui-alltags-ausgabe) · [Git](#git-alltags-ausgabe) ·
-[Vim-Modus](#vim-modus-alltags-ausgabe) · [Funktionen ein- und ausschalten](#funktionen-ein-und-ausschalten)
+[Vim-Modus](#vim-modus-alltags-ausgabe) · [Funktionen ein- und ausschalten](#funktionen-ein--und-ausschalten)
 
 ## Checkliste für den Klausurrechner
 
@@ -65,10 +65,19 @@ Sind clangd oder clang-format nur mit Versionsnummer installiert (`clangd-19`,
 
 Einstellungen liegen in `config/` neben dem Programm (`config.toml`, `keymap.xml` im JetBrains-Format,
 `templates.toml` für eigene Live Templates). Fehlt der Ordner, liest myDE `~/.config/myde`.
+`keymap.xml` ergänzt JetBrains' Standard-Keymap. Baut sie auf einer anderen auf (`parent="Eclipse"`, Emacs …),
+gelten nur die Tasten, die in der Datei selbst stehen; myDE meldet das beim Start, ebenso unbekannte Tasten.
+Vertippte Namen und unbrauchbare Werte in `config.toml` nennt die Statusleiste beim Start, ebenso
+`./myde --check`; alle anderen Einstellungen gelten trotzdem. Lässt sich die Datei gar nicht lesen,
+gelten die Standardwerte, und die Meldung nennt die Zeile.
 Sicherungen (Absturz-Journal, Local History, Papierkorb) liegen in `~/.local/state/myde`;
 ist der Ordner nicht beschreibbar, in `state/` neben dem Programm.
 Dateien in UTF-8 oder Latin-1 (ISO-8859-1, z. B. alte Windows-Dateien mit Umlauten) bleiben beim
-Speichern in ihrer Kodierung; die Statusleiste zeigt sie an.
+Speichern in ihrer Kodierung; die Statusleiste zeigt sie an (`UTF-8 BOM`: mit der Markierung am
+Dateianfang, die der Windows-Editor schreibt; sie bleibt erhalten).
+Ändert ein anderes Programm eine offene Datei, lädt myDE sie neu; mit ungespeicherten Änderungen fragt
+es vorher. Löscht oder verschiebt ein anderes Programm sie, bleibt der Text im Tab, die Statusleiste
+meldet es, und Ctrl+S legt die Datei neu an.
 Nach einem Absturz: myDE neu starten, es bietet die Wiederherstellung an (oder `./myde --recover`).
 
 ## Terminal ohne kitty
@@ -95,10 +104,14 @@ und einzelne Shift-Tasten gar nicht. myDE merkt das beim Start und nimmt dann zu
 | Alt+Shift+E | Ctrl+Shift+E | Zuletzt besuchte Orte |
 | Alt+Shift+P | Ctrl+Shift+P | Typ anzeigen |
 
-`Ctrl+/` (Kommentar) und Backspace gehen auch dort. Einfügen im Terminal/Run-Fenster: `Shift+Einfg`.
+`Ctrl+/` (Kommentar) und Backspace gehen auch dort; auf deutscher Tastatur `Ctrl+7` (`Ctrl+#` tippt dort nur `#`).
+urxvt fängt `Ctrl+Shift` für eine eigene Zeicheneingabe ab: `URxvt.iso14755: false` in `~/.Xresources`.
+Einfügen im Terminal/Run-Fenster: `Shift+Einfg`.
 Vorsicht: `Ctrl+Shift+Z` kommt dort als `Ctrl+Z` an (Rückgängig) – für Redo `Alt+Shift+Z`.
 In xterm muss Alt ein Esc senden (`xterm -xrm 'XTerm*metaSendsEscape: true'`); in tmux `set -g escape-time 10`,
 sonst wird Esc + Großbuchstabe zu Alt+Shift. `Ctrl+Backspace` löscht dort nur ein Zeichen.
+xterm, urxvt und GNU screen kennen keine farbige Unterstreichung: Fehlerstellen sind dort selbst rot (Warnungen gelb).
+Für bessere Farben in screen vorher `export TERM=xterm-256color` setzen.
 Ohne Ersatz bleiben u. a. `Shift+Enter`, `Ctrl+Enter`, `Ctrl+Tab`, `Shift+Esc`, `Ctrl+Shift+J`,
 `Ctrl+Shift+Space`, `Ctrl+Shift+Enter`, `Ctrl+Shift+Backspace`, `Ctrl+0…9`, `Ctrl+Shift+0…9`,
 `Ctrl+Alt+Shift+T` (kommt als `Ctrl+Alt+T`: Umgeben mit), `Ctrl+Alt+M` (kommt als `Alt+Enter`), `Ctrl+Alt+H` (in manchen Terminals als `Alt+Backspace`) und die
@@ -114,7 +127,7 @@ behält einige Tasten für sich, bevor myDE sie sieht (im Probelauf prüfen):
 |---|---|---|
 | Shift+F10 | Kontextmenü | `Ctrl+F5` (startet beim ersten Mal die aktuelle Datei) |
 | F10 | Menüleiste | Header ↔ Quelle über `Alt+Shift+A` „Switch Header Source“ |
-| F11 | Vollbild | Lesezeichen über `Shift+F11` |
+| F11 | Vollbild | Lesezeichen setzen über `Alt+Shift+A` „Toggle Bookmark“, Liste: `Shift+F11` |
 | Ctrl+Shift+N / T / W / Q | neues Fenster / Tab / Tab schließen / beenden | `Alt+Shift+N`, `Alt+Shift+W`, `Alt+Shift+Q` |
 | Ctrl+Shift+C / V | kopieren / einfügen im Terminal | `Alt+Shift+C`; Einfügen in myDE: `Ctrl+V` |
 | Ctrl+- / Ctrl++ / Ctrl+0 | Schrift kleiner / größer / normal | Falten über `Alt+Shift+A` „Collapse Region“ |
@@ -125,19 +138,20 @@ ausschalten und unter *Tastenkürzel* „Tastenkürzel aktivieren“ abschalten.
 `Shift+F10` durchkommt, zeigt der Probelauf. Die Einstellung gilt nur für das eigene Konto.
 
 Diese Anleitung liegt im Archiv auch als Notiz `myDE-Anleitung.md` (`Alt+2`, doppeltes Shift bzw.
-`Alt+Shift+S` und „Anleitung“ tippen).
+`Alt+Shift+S` und „Anleitung“ tippen). Ist myDE für alle Benutzer installiert (`install-system.sh`):
+`myde /usr/local/share/doc/myde/myDE-Anleitung.md`.
 
 ## C ohne clangd
 
 Fehlt clangd (z. B. am Uni-Rechner), hilft sich myDE bei C-Dateien selbst; die Statusleiste zeigt
-„clangd fehlt, Fehler von gcc“:
+„ohne clangd: Fehler von gcc“:
 
 - **Fehler und Warnungen:** in jeder Tipppause prüft `gcc -fsyntax-only` den ungespeicherten Text (mit
   den `cflags` aus `[build]`). Markierung im Code, `F2`/`Shift+F2` und Probleme (`Alt+6`) wie mit clangd.
 - **Ctrl+B / Ctrl+Klick:** auf `#include "x.h"` öffnet die Datei; auf Funktionen, Typen, Makros und
   globalen Variablen des Projekts springt es zur Definition; auf lokalen Variablen und Parametern zur
   Deklaration (erstes Vorkommen in der Funktion).
-- **Completion:** Projekt-Symbole, gut 130 Funktionen der C-Bibliothek (mit Header und Prototyp),
+- **Completion:** Projekt-Symbole, rund 120 Funktionen der C-Bibliothek (mit Header und Prototyp),
   Schlüsselwörter und Wörter aus offenen Dateien.
 - **Parameter-Info** (`Ctrl+P`, auch nach `(` und `,`): Prototyp der Bibliotheks- oder eigenen Funktion,
   der aktuelle Parameter hervorgehoben.
@@ -158,19 +172,26 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
 - Eine Notiz öffnet sich rechts im **Notizbereich** neben dem Code, mit eigenen Tabs. `Alt+3` springt
   hinein, noch einmal `Alt+3` blendet ihn aus (die Notizen bleiben offen), `Esc` springt zurück zum Code,
   `Shift+Esc` blendet aus. Breite: Rand mit der Maus ziehen oder `Ctrl+Alt+Shift+←/→`.
-- Probleme (`Alt+6`), Run-Fenster (`Alt+4`) und Terminal (`Alt+F12`) liegen unten über die ganze Breite,
-  unter Code und Notizbereich.
+- Probleme (`Alt+6`), Run-Fenster (`Alt+4`) und Terminal (`Alt+F12`) liegen unten, rechts neben den
+  Bäumen, unter Code und Notizbereich.
 - Kopieren mit `Ctrl+C`: in den Problemen der gewählte Eintrag (`datei.c:3:5: Fehler: …`), im Run-Fenster
   die ganze Ausgabe (läuft ein Programm: `Ctrl+Shift+C`), in Doku- und Meldungsfenstern der ganze Text.
   Die Ausgabe des Run-Fensters ist ein vollständiges Protokoll: Baubefehl mit allen Flags, Startbefehl,
-  Ausgabe und Exit-Code – zum Abgeben, oder damit jemand sieht, woher eine Warnung kommt.
+  Ausgabe und Exit-Code – zum Abgeben, oder damit jemand sieht, woher eine Warnung kommt. Am
+  Fensterrand umgebrochene Zeilen kommen ungeteilt in die Zwischenablage.
 - Terminal (`Alt+F12`): mit der Maus ziehen, Doppelklick (Wort) oder Dreifachklick (Zeile) markiert;
-  `Ctrl+Shift+C` (ohne kitty `Alt+Shift+C`) kopiert die Markierung, ohne Markierung das ganze Terminal.
+  `Ctrl+Shift+C` (ohne kitty `Alt+Shift+C`) kopiert die Markierung, ohne Markierung das ganze Terminal;
+  umbrochene lange Zeilen kommen als eine Zeile an. Zurückblättern: Mausrad oder `Shift+PgUp`/`Shift+PgDn`
+  (in `less`, `vim` usw. bewegt das Mausrad den Text).
+- Maus in Listen (Completion, Menüs, Suchen-Popup): ein Klick wählt den Eintrag. Im Editor markiert
+  Doppelklick und Ziehen ganze Wörter, Dreifachklick und Ziehen ganze Zeilen.
 - Nur einen Teil kopieren (Doku `Ctrl+Q`, Fehlerbeschreibung `Ctrl+F1`, Run-Fenster): mit der Maus ziehen,
   Doppelklick markiert ein Wort, Dreifachklick die Zeile; `Ctrl+A` markiert alles. Mit der Tastatur:
   im Doku-Fenster `Shift+Pfeile`/`Shift+Pos1/Ende`, im Run-Fenster `Shift+↑/↓` (ganze Zeilen ab dem
   gewählten Fehler). `Ctrl+C` kopiert dann nur die Markierung, das erste `Esc` hebt sie auf.
   Im Run-Fenster öffnet ein einfacher Klick einen Fehler erst beim Loslassen, Ziehen öffnet nichts.
+- Fehlerstellen im Run-Fenster (Compiler, Sanitizer, Python, Node, Shell, SQL …) sind unterstrichen:
+  `↑/↓` wählt eine, `Enter`, `F4` oder ein Klick öffnet sie.
 - `.md`-Notizen erscheinen als Leseansicht: Überschriften, Listen, Tabellen und Codeblöcke formatiert.
   `Ctrl+C` in einem Codeblock kopiert den ganzen Block; `Shift+↑/↓` markiert Zeilen;
   `Ctrl+F` sucht, `Ctrl+F12` springt zu Überschriften.
@@ -188,17 +209,17 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
 
 | Taste | Funktion |
 |---|---|
-| Ctrl+Space | Completion |
-| Ctrl+P | Parameter-Info |
+| Ctrl+Space | Completion (C: `p.` auf einem Zeiger wird beim Übernehmen zu `p->`) |
+| Ctrl+P | Parameter-Info (folgt dem Caret von Argument zu Argument) |
 | Ctrl+Q | Doku (`Ctrl+C` im Fenster kopiert sie) |
 | Ctrl+F1 | ganze Fehlermeldung am Caret (`Ctrl+C` kopiert sie) |
 | Ctrl+B / Ctrl+Klick | zur Definition |
 | Alt+F7 | Verwendungen |
-| Shift+F6 | Umbenennen |
+| Shift+F6 | Umbenennen (C: auch Makros und geschlossene Dateien des Projekts) |
 | Alt+Enter | Schnellkorrektur |
 | Ctrl+Alt+V | Variable extrahieren (Ausdruck markieren, dann Namen tippen) |
 | Ctrl+Alt+M | Funktion extrahieren (Zeilen markieren, dann Namen tippen) |
-| Ctrl+Alt+H | Aufrufhierarchie (→ auf, ← zu, nochmals: aufgerufene Funktionen) |
+| Ctrl+Alt+H | Aufrufhierarchie (→ auf, ← zu, nochmals: aufgerufene Funktionen, in C erst ab clangd 20; Debian 13 hat 19) |
 | Ctrl+Shift+P | Typ anzeigen |
 | Ctrl+Alt+O | unbenutzte Includes entfernen |
 | Ctrl+Shift+F7 | Verwendungen markiert lassen (`Esc`: weg) |
@@ -217,14 +238,14 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
 | Ctrl+E | zuletzt geöffnete Dateien |
 | Ctrl+F12 | Struktur der Datei |
 | Ctrl+Shift+A | Aktion suchen, auch nach Taste („ctrl d“) |
-| Ctrl+Alt+S | Einstellungen (wirken sofort, landen in `config.toml`) |
+| Ctrl+Alt+S | Einstellungen (landen in `config.toml`, wirken sofort; Sprachserver und Funktionen nach Neustart) |
 | Ctrl+D im Projektbaum | Datei mit einer anderen vergleichen (im Editor: Ctrl+Shift+A „Compare Two Files“, „Compare Clipboard With Selection“); ab 120 Spalten nebeneinander |
 | Ctrl+Shift+A „TODO“ | alle `TODO`/`FIXME`-Kommentare des Projekts, Tippen filtert, Enter springt |
-| Ctrl+Alt+S › Editor › Klausurende | Restzeit neben der Uhr unten rechts (`11:30` → „noch 1:25“, rot ab 15 min) |
+| Ctrl+Alt+S › Editor › Klausurende | Restzeit neben der Uhr unten rechts (`11:30` → „noch 1:25“, rot unter 15 min) |
 | Shift+F1 | Glossar: Befehle und Syntax von Bash, SQL, C, Make, gdb suchen (siehe „Glossar“) |
 | Ctrl+Alt+Shift+Einfg | neue Scratch-Datei zum Ausprobieren (`Shift+F10` startet sie); Liste: Ctrl+Shift+A „Show Scratch Files“ |
-| Ctrl+F / Ctrl+R | Suchen / Ersetzen |
-| Ctrl+Shift+F / Ctrl+Shift+R | in Dateien suchen / ersetzen |
+| Ctrl+F / Ctrl+R | Suchen / Ersetzen; `Alt+C` Groß/Klein, `Alt+W` ganze Wörter, `Alt+X` Regex (im Ersatz dann `$1` Gruppe, `\n` Zeilenumbruch, `\t` Tab, `\\` und `\$` die Zeichen selbst) |
+| Ctrl+Shift+F / Ctrl+Shift+R | in Dateien suchen / ersetzen (geschlossene Dateien über 1 MB bleiben außen vor, die Fußzeile nennt ihre Zahl) |
 | Alt+1 | Projektbaum |
 | Alt+2 | Notizbaum |
 | Alt+3 | Notizbereich rechts |
@@ -272,13 +293,24 @@ GNOME Terminal nimmt einige Tasten selbst – siehe [GNOME Terminal einrichten](
 Optimierung (`-O0 -g`) und startet das Programm unter gdb. Ein- und Ausgabe des Programms laufen im
 Debug-Fenster („Konsole“) – dort auch `scanf`-Eingaben tippen. Hält das Programm an, springt der Editor
 zur Zeile (blau, `▶`); das Debug-Fenster zeigt Aufrufstapel und Variablen (`→`/Enter klappt structs und
-Arrays auf, `←` zu). `Tab` wechselt zwischen Aufrufen, Variablen und Konsole.
+Arrays auf, `←` zu). `Tab` wechselt zwischen Aufrufen, Variablen und Konsole. Mit der Maus: Klick wählt
+Aufruf oder Variable, Klick auf `▸` oder Doppelklick klappt auf, das Mausrad blättert.
+
+- `Alt+F8` wertet einen Ausdruck aus; structs, Arrays und `std::vector` erscheinen mit Inhalt (`{7, 8, 9}`).
+- `Ctrl+C` kopiert den Aufrufstapel, die gewählte Variable (`zahl = 4`) oder die Konsole. Solange das
+  Programm läuft, geht `Ctrl+C` an das Programm; dann kopiert `Ctrl+Shift+C` (ohne kitty `Alt+Shift+C`),
+  und `Shift+PgUp`/`Shift+PgDn` blättern.
+- „Haltepunkt ohne Wirkung“: In der Zeile (und danach) steht kein Programmcode, oder das Makefile baut
+  ohne `-g`.
+- Stürzt das Programm ab, hält es an der Stelle an und die Statuszeile nennt das Signal, z. B.
+  `Signal 11 (Segmentation fault)`.
+- Hinter dem Ende von `main` gibt es keinen Quelltext mehr: `F8` läuft dann bis zum Programmende.
 
 Braucht gdb ab Version 14 (Debian 13: 16; Debian 12 hat nur 13 – dann meldet `myde --check` das).
 
 ## Glossar
 
-`Shift+F1` (oder `Ctrl+Shift+A` → „Glossar“) sucht in rund 140 Einträgen zu Bash, SQL (SQLite und
+`Shift+F1` (oder `Ctrl+Shift+A` → „Glossar“) sucht in rund 160 Einträgen zu Bash, SQL (SQLite und
 PostgreSQL), C, Make und gdb – auch mit ungefährer Beschreibung: „zeilen zählen“ findet `wc -l`,
 „speicher reservieren“ `malloc`, „linke tabelle alle“ `LEFT JOIN`. Unten steht eine Vorschau, `Enter`
 zeigt den ganzen Eintrag, `Ctrl+C` kopiert ihn (oder einen markierten Teil). Eigene Einträge:
@@ -287,8 +319,9 @@ und `name` ersetzen einen eingebauten Eintrag.
 
 ## Live Templates
 
-Kürzel tippen, dann `Tab` (oder `Ctrl+J` für die Liste); `Tab` springt von Feld zu Feld, gleiche
-Felder ändern sich gemeinsam, `Esc` beendet. Welche Vorlagen es gibt, hängt von der Datei ab:
+Kürzel tippen, dann `Tab` (oder `Ctrl+J` für die Liste); `Tab` springt von Feld zu Feld (ist die
+Vorschlagsliste offen, übernimmt das erste `Tab` den Vorschlag), gleiche Felder ändern sich gemeinsam,
+`Esc` beendet. Welche Vorlagen es gibt, hängt von der Datei ab:
 
 | Sprache | Kürzel |
 |---|---|
@@ -300,7 +333,7 @@ Felder ändern sich gemeinsam, `Esc` beendet. Welche Vorlagen es gibt, hängt vo
 | Rust | `main` `fn` `fori` `for` `match` `st` `impl` `test` `pl` |
 | JavaScript, TypeScript | `fn` `af` (Pfeilfunktion) `cl` `fori` `forof` `if` `try` `cls` |
 | Shell | `sh` `if` `ife` `for` `fori` `while` `case` `fn` `args` |
-| SQL | `sel` `selj` `selg` `ins` `upd` `del` `ct` `fk` `view` |
+| SQL | `sel` `selj` `selg` `ins` `upd` `del` `ct` `fk` `view` · PostgreSQL: `pg` `ctpg` `insr` `ups` |
 | Makefile | `make` (Gerüst für ein C-Programm) `rule` |
 | Markdown | `code` `tbl` |
 
@@ -311,7 +344,7 @@ Eigene Vorlagen in `templates.toml` im Einstellungsordner (Format und Beispiele:
 
 Neben C kennt myDE C++, Rust, Python, Shell, Go, JavaScript/TypeScript, Java und SQL (Farben,
 `Ctrl+/`, Einrückung, `Ctrl+F12`, `Shift+F10`); Markdown, TOML, JSON, YAML, Makefile und CMake nur
-farbig. Die Voreinstellung `klausur` enthält nur C.
+farbig (dazu `Ctrl+/`, außer in Markdown). Die Voreinstellung `klausur` enthält nur C.
 
 **Shell:** `Shift+F10` startet das Skript mit der Shell aus der `#!`-Zeile (sonst bash). Fehler zeigt
 myDE schon beim Tippen, ohne das Skript auszuführen: mit shellcheck samt Hinweisen (z. B. fehlende
@@ -320,16 +353,21 @@ Anführungszeichen), sonst die Syntaxfehler von `bash -n`. Live Templates: `sh` 
 
 **SQL:** Schlüsselwörter in jeder Schreibweise (`select` wie `SELECT`), `--` und `/* */` als
 Kommentar, `Ctrl+F12` listet Tabellen, Views, Funktionen. `Shift+F10` führt die Datei mit sqlite3 aus:
-gegen `<name>.db` neben der Datei, sonst gegen die einzige Datenbank (`.db`, `.sqlite`) im Ordner,
+gegen `<name>.db` neben der Datei, sonst gegen die einzige Datenbank (`.db`, `.sqlite`, `.sqlite3`) im Ordner,
 sonst in einer frischen Datenbank im Speicher – eine Übung mit `CREATE TABLE`, `INSERT` und `SELECT`
 in einer Datei läuft also einfach so. **PostgreSQL:** eine Zeile `-- postgres: <datenbank>` oben in
 der Datei (Template `pg`) oder `[sql] engine = "postgres"` (Ctrl+Alt+S › SQL) – dann läuft
-`psql -X -v ON_ERROR_STOP=1 -d <datenbank> -f datei.sql` (stoppt beim ersten Fehler, ohne Pager).
+`psql -X -v ON_ERROR_STOP=1 -P pager=off -d <datenbank> -f datei.sql` (stoppt beim ersten Fehler, ohne Pager).
 Kein Server, unbekannter Benutzer oder fehlende Datenbank: das Run-Fenster nennt den Befehl, der
 hilft (`createuser`, `createdb`, `systemctl start postgresql`). `-- sqlite: daten.db` wählt eine
 SQLite-Datei. Live Templates: `sel`, `selj` (JOIN), `selg` (GROUP BY), `ins`, `upd`, `del`, `ct`
 (CREATE TABLE), `fk`, `view`; PostgreSQL: `pg`, `ctpg` (SERIAL), `insr` (RETURNING), `ups`
 (ON CONFLICT).
+
+**Einrückung:** Enter rückt nach `{`, `[`, in Python und YAML nach `:`, in Shell-Skripten nach `then`,
+`do`, `else` und `case … in` eine Stufe ein, außer in C und C++ auch nach `(`; ein Kommentar dahinter
+stört nicht. Ist eine Datei schon mit Tabs eingerückt (die erste eingerückte Zeile zählt), bleibt myDE
+dort bei Tabs. Python: nach `"""` steht das Ende `"""` schon da.
 
 **Makefile und Go:** Einrückung immer mit Tabs, egal was `use_tabs` sagt – make führt nur
 Befehlszeilen aus, die mit einem Tab beginnen. Enter nach `ziel: abhängigkeiten` setzt den Tab
@@ -348,16 +386,22 @@ Vorgaben und Pakete: `rust-analyzer` (apt: rust-analyzer rust-src, oder `rustup 
 rust-analyzer rust-src` – ohne rust-src sieht er nichts in `println!` & Co., Umbenennen bliebe
 unvollständig), `pylsp` (apt: python3-pylsp python3-pyflakes – ohne pyflakes keine Fehleranzeige),
 `gopls` (apt: gopls), `typescript-language-server --stdio` (npm), `bash-language-server start` (npm), `jdtls`,
-`sqls`. Mehrere Server laufen gleichzeitig; die Statuszeile zeigt den der aktiven Datei. Steht dort
-„fehlt“, ist der Server nicht installiert (bei rustup oft nur der Platzhalter ohne Komponente);
-„abgestürzt“ nennt die letzte Fehlermeldung des Servers. rust-analyzer prüft mit `cargo check` beim
-Speichern: Compilerfehler erscheinen erst dann. Ohne Server bietet `Ctrl+Space` die Wörter offener
-Dateien der Sprache und ihre Schlüsselwörter an; C++ prüft dann g++ wie gcc C. Nach `Shift+F6` darf
+`sqls`. Mehrere Server laufen gleichzeitig; die Statuszeile zeigt den der aktiven Datei. „Server aus“
+nennt den Eintrag, der ihn einschaltet; „fehlt“ heißt nicht installiert (bei rustup oft nur der
+Platzhalter ohne Komponente); „gibt es nicht“ und „ist nicht ausführbar“ meinen den Pfad in `command`;
+„abgestürzt“ nennt die letzte Fehlermeldung des Servers. rust-analyzer lädt auch einzelne `.rs`-Dateien
+ohne `Cargo.toml` und Projekte in tieferen Unterordnern (er startet dafür einmal neu). Er prüft mit
+`cargo check` beim Speichern: Compilerfehler erscheinen erst dann. Ohne Server bietet `Ctrl+Space` die
+Wörter offener Dateien der Sprache und ihre Schlüsselwörter an, `Ctrl+B` findet Funktionen und Typen
+der Sprache im Projekt; C++ prüft dann g++ wie gcc C. Nach `Shift+F6` darf
 man sofort tippen: bis der Server antwortet, wartet das Getippte („warte auf den Sprachserver“, `Esc`
-bricht ab) und landet dann in der Umbenennung.
+bricht ab) und landet dann in der Umbenennung. Steht der Name in einer Kurzform (Rust `P { x }`,
+TypeScript `{ x }`), fragt ein Dialog nach dem neuen Namen, und der Server schreibt dort `x: neu`.
 
 `Ctrl+Alt+L` formatiert C/C++ mit clang-format, sonst mit rustfmt, black, gofmt, prettier (ohne
 Projekt-Konfiguration), shfmt oder sqlformat – ersetzbar mit `[format.<sprache>] command = [...]`.
+Außerhalb von C/C++ immer die ganze Datei, auch bei einer Auswahl. rustfmt bekommt die `edition` aus
+der `Cargo.toml` der Datei.
 
 **Unterprojekte:** Liegen in einem Repository mehrere Projekte in Unterordnern, gehört jede Datei
 zum nächsten Ordner über ihr mit `Makefile`, `CMakeLists.txt`, `compile_flags.txt`,
@@ -365,7 +409,7 @@ zum nächsten Ordner über ihr mit `Makefile`, `CMakeLists.txt`, `compile_flags.
 CMake auf, dort landen `build/` und `.myde/run.toml`. Die Frage „compile_flags.txt anlegen?“ legt die
 Datei neben die gestartete Datei – der Ordner wird damit zum eigenen Unterprojekt. Ohne clangd liest
 die Fehleranzeige (`gcc -fsyntax-only`) dessen `compile_flags.txt` mit (nur `-I`, `-isystem`,
-`-iquote`, `-D`, `-U`, `-std=`, `-W…`, `-pthread`).
+`-iquote`, `-D`, `-U`, `-std=`, `-W…`, `-pthread`, `-m32`, `-m64`, `-ansi`, `-pedantic`).
 
 **Bibliotheken wie GTK** brauchen Flags von `pkg-config`, die der automatische Bau nicht kennt: ein
 Makefile im Projektordner verwenden. Vorlage: [`docs/beispiele/gtk/`](beispiele/gtk/) (Makefile
@@ -382,7 +426,8 @@ Argumente schreibt man wie in der Shell (`10 "zwei Wörter"`). `Shift+F9` (Debug
 **Compiler-Optionen eines Projekts** (`Alt+Shift+F10` → „Compiler-Optionen …“, oder Ctrl+Shift+A
 „Compiler-Optionen“): zusätzliche Optionen (`-m32`, `-std=c99`, `-O0`, `-DN=10`), weggelassene
 (`-O3`; `-fsanitize` nimmt jedes `-fsanitize=…`) und zusätzliche Linker-Optionen für den
-automatischen Bau, den Debugger und die Fehleranzeige. Das Formular zeigt den fertigen gcc-Befehl,
+automatischen Bau, den Debugger und die Fehleranzeige ohne clangd (clangd liest nur
+`compile_flags.txt`: `-DN=10` dort ebenfalls eintragen). Das Formular zeigt den fertigen gcc-Befehl,
 gespeichert wird in `.myde/build.toml` des (Unter-)Projekts; alle Felder leer löscht die Datei. Die
 globalen Optionen bleiben unter Ctrl+Alt+S › Bauen. `-m32` braucht `sudo apt install gcc-multilib`
 (fehlt es, sagt das Run-Fenster das). Mit Makefile/CMake gelten deren eigene Flags.
@@ -392,13 +437,15 @@ globalen Optionen bleiben unter Ctrl+Alt+S › Bauen. `-m32` braucht `sudo apt i
 | Datei | Befehl | apt |
 |---|---|---|
 | `.cpp` | `g++` wie der automatische C-Bau (folgt `"x.hpp"` zu `x.cpp`) | `g++` |
-| `.rs` im Cargo-Projekt | `cargo build`, dann `cargo run` | `cargo` |
-| einzelne `.rs` | `rustc` nach `build/` | `rustc` |
+| `.rs` im Cargo-Projekt | `cargo build`, dann `cargo run`; mehrere Programme (`src/bin/`, `examples/`): das der Datei | `cargo` |
+| einzelne `.rs` | `rustc --edition 2021` nach `build/` | `rustc` |
 | `.py` | `python3 datei.py` | `python3` |
-| `.sh` | Shell aus der `#!`-Zeile, sonst `bash` | – |
-| `.go` | `go run .` (mit `go.mod`) bzw. `go run datei.go` | `golang-go` |
+| `.sh` | Shell aus der `#!`-Zeile mit ihren Optionen (`#!/bin/bash -e`), sonst `bash` | – |
+| `.go` | `go run .` (mit `go.mod`); ohne `go.mod` oder mit mehreren `main()` im Ordner: `go run datei.go` samt den Dateien ohne `main()`, die sie braucht | `golang-go` |
 | `.js`, `.ts` | `node datei`; TypeScript vor Node 22.6 erst mit `tsc` nach `build/ts/` | `nodejs`, für `.ts` `node-typescript` |
-| `.java` | `java Datei.java` | `default-jdk` |
+| `.java` | `java Datei.java`; benutzt sie andere `.java` des Projekts: `javac` nach `build/java/`, dann `java` | `default-jdk` |
+
+`Ctrl+F9` baut nur; bei Dateien ohne Bauschritt (Python, Shell, Go, JavaScript, SQL) sagt die Statuszeile das.
 
 Eigene Vorlagen je Sprache in `templates.toml` mit `lang`, z. B. `lang = "rust"` (ohne Angabe: C).
 
@@ -436,8 +483,13 @@ geänderte (blau), neue (grün) und unversionierte Dateien (rotbraun); die Statu
 | Alt+` | Git-Menü (Commit, Push, Diff, Annotate, Zurücknehmen) |
 
 Annotate (Autor und Datum je Zeile, Klick zeigt den Commit) und den Diff der aktuellen Datei gibt es
-über das Git-Menü oder `Ctrl+Shift+A` („Annotate“, „Show Diff“). Braucht das Programm `git`; Passwörter
-fragt myDE nicht ab – für Push einen SSH-Agenten oder Credential-Helper einrichten.
+über das Git-Menü oder `Ctrl+Shift+A` („Annotate“, „Show Diff“). Schlägt ein Commit oder Push fehl, steht
+der Grund in der Statuszeile; alles, was git und seine Hooks gemeldet haben, zeigt dann die letzte Zeile des
+Git-Menüs („Ausgabe des letzten Fehlers“). Ein laufender Commit oder Push hält das Beenden einmal auf.
+
+Ein Merge wird nach dem Auflösen der Konflikte wie jeder Commit mit Ctrl+K abgeschlossen. Braucht das
+Programm `git`; Passwörter fragt myDE nicht ab – für Push einen SSH-Agenten oder Credential-Helper
+einrichten, für signierte Commits das GPG-Passwort vorher einmal im Terminal eingeben (`echo | gpg -s`).
 
 ## Vim-Modus (Alltags-Ausgabe)
 
@@ -459,7 +511,8 @@ in Normal und Visual ist der Caret ein Block.
 - Wie nvim: `Y` = `y$`, `gcc`/`gc` kommentieren, `gd` Deklaration, `K` Doku, `grn` umbenennen, `grr`
   Verwendungen, `gra` Alt+Enter, `gO` Struktur, `[d` `]d` Fehler, `gt` `gT` Tabs, `Ctrl+O`/`Ctrl+I`.
 - `:w` `:q` `:wq` `:x` `:wa` `:qa` `:12` `:e datei` `:bn` `:bp` `:noh` `:s/alt/neu/g` (mit `%`,
-  `'<,'>`, `3,7`). `:q` schließt den Tab. **`:q!` verwirft nichts** – myDE speichert immer.
+  `'<,'>`, `3,7`; leeres Muster = letzte Suche, `\r` im neuen Text = Zeilenumbruch). `:q` schließt den Tab.
+  **`:q!` verwirft nichts** – myDE speichert immer.
 - Ein Vim-Befehl samt getipptem Text ist ein Schritt für `u` (und `Ctrl+Z`).
 
 ## Funktionen ein- und ausschalten

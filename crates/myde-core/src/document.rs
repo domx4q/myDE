@@ -110,7 +110,7 @@ impl Document {
 
     /// Edits until `end_group` undo as one step (a Vim command with its typed text).
     pub fn begin_group(&mut self) {
-        self.history.begin_join();
+        self.history.begin_join(self.sels.clone());
     }
 
     pub fn end_group(&mut self) {
@@ -154,8 +154,27 @@ impl Document {
         self.stamp = Some(stamp);
     }
 
+    /// The file does not exist (a new one, or deleted by another program): the next save writes it
+    /// although nothing was typed.
+    pub fn mark_missing(&mut self) {
+        self.saved_version = u64::MAX;
+        self.stamp = None;
+    }
+
+    /// Creating the missing file failed: as before, nothing was typed that could get lost.
+    pub fn unmark_missing(&mut self) {
+        self.saved_version = self.version;
+    }
+
     pub fn drain_log(&mut self) -> Vec<Vec<Change>> {
         std::mem::take(&mut self.log)
+    }
+
+    /// The first indented line starts with a tab (looked for near the top only: asked on every edit).
+    pub fn indented_with_tabs(&self) -> bool {
+        let start = |l: usize| self.rope.line(l).chars().take(2).collect::<String>();
+        let indented = |s: &String| s.starts_with('\t') || s == "  ";
+        (0..self.rope.len_lines().min(500)).map(start).find(indented).is_some_and(|s| s.starts_with('\t'))
     }
 
     pub fn contents(&self) -> String {

@@ -32,18 +32,25 @@ impl LineEnding {
 
 /// How the file's bytes map to text. Not UTF-8 is read as Latin-1 (ISO-8859-1): every byte is one
 /// char, so saving writes exactly the bytes that were read (old Windows files with umlauts).
+/// A byte order mark (Windows Notepad) is no text: in the buffer, what is typed at the top of the
+/// file would land before it, and gcc stops at the stray bytes behind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Encoding {
     #[default]
     Utf8,
+    Utf8Bom,
     Latin1,
 }
+
+/// The byte order mark Windows programs write at the start of UTF-8 files.
+pub const BOM: char = '\u{feff}';
 
 impl Encoding {
     /// The bytes to write; None when the text has a char Latin-1 cannot hold.
     pub fn encode(&self, text: &str) -> Option<Vec<u8>> {
         match self {
             Encoding::Utf8 => Some(text.as_bytes().to_vec()),
+            Encoding::Utf8Bom => Some(format!("{BOM}{text}").into_bytes()),
             Encoding::Latin1 => text.chars().map(|c| u8::try_from(u32::from(c)).ok()).collect(),
         }
     }
@@ -51,6 +58,7 @@ impl Encoding {
     pub fn label(&self) -> &'static str {
         match self {
             Encoding::Utf8 => "UTF-8",
+            Encoding::Utf8Bom => "UTF-8 BOM",
             Encoding::Latin1 => "ISO-8859-1",
         }
     }
@@ -123,7 +131,13 @@ fn load_limited(path: &Path, max: u64) -> io::Result<Loaded> {
     }
     let mut encoding = Encoding::Utf8;
     let text = match String::from_utf8(bytes) {
-        Ok(s) => s,
+        Ok(s) => match s.strip_prefix(BOM) {
+            Some(rest) => {
+                encoding = Encoding::Utf8Bom;
+                rest.to_string()
+            }
+            None => s,
+        },
         // A binary file stays read-only and is shown lossy.
         Err(e) if read_only.is_some() => String::from_utf8_lossy(e.as_bytes()).into_owned(),
         Err(e) => {
@@ -131,8 +145,8 @@ fn load_limited(path: &Path, max: u64) -> io::Result<Loaded> {
             e.as_bytes().iter().map(|&b| char::from(b)).collect()
         }
     };
-    if meta.permissions().readonly() || !writable(path) {
-        read_only.get_or_insert_with(|| "Datei ist schreibgeschützt".to_string());
+    if write_protected(path) {
+        read_only.get_or_insert_with(|| PROTECTED.to_string());
     }
     let crlf = text.matches("\r\n").count();
     let lf = text.matches('\n').count() - crlf;
@@ -140,6 +154,19 @@ fn load_limited(path: &Path, max: u64) -> io::Result<Loaded> {
     let text = if crlf > 0 { text.replace("\r\n", "\n") } else { text };
     let mixed_endings = crlf > 0 && lf > 0;
     Ok(Loaded { text, line_ending, encoding, mixed_endings, read_only, stamp: Some(Stamp::of(&meta)) })
+}
+
+/// The error of a path without a file, also when a file took the place of its folder.
+pub fn is_missing(e: &io::Error) -> bool {
+    matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory)
+}
+
+/// `Loaded::read_only` of a file that may become writable again (`chmod +w`).
+pub const PROTECTED: &str = "Datei ist schreibgeschützt";
+
+/// No write bit at all (that counts for root too), or not writable for this user.
+pub fn write_protected(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|m| m.permissions().readonly()) || !writable(path)
 }
 
 /// Whether this user may write the file: the mode bits alone say nothing about the owner
@@ -178,7 +205,7 @@ pub fn save_atomic(path: &Path, data: &[u8]) -> io::Result<Stamp> {
     // rename below would replace it anyway, as the folder allows it. The text stays in the
     // buffer and the journal.
     if meta.is_some() && !writable(&target) {
-        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Datei ist schreibgeschützt"));
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, PROTECTED));
     }
     // A new file in a folder that does not exist yet (myde neu/aufgabe.c): made like `mkdir -p`.
     if meta.is_none() {

@@ -15,6 +15,8 @@ pub mod buildopts;
 pub mod calls;
 pub mod check;
 pub mod clipboard;
+#[cfg(feature = "lsp")]
+mod closed;
 pub mod compare;
 pub mod completion;
 pub mod config;
@@ -54,6 +56,8 @@ pub mod lsp;
 #[cfg(not(feature = "lsp"))]
 #[path = "lsp_off.rs"]
 pub mod lsp;
+#[cfg(feature = "lsp")]
+mod lspfiles;
 #[cfg(feature = "media")]
 pub mod media;
 pub mod nav;

@@ -42,11 +42,14 @@ pub fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
     f.write_all(data)
 }
 
+/// A folder from the environment; set but empty counts as not set.
+fn env_dir(var: &str) -> Option<PathBuf> {
+    std::env::var_os(var).filter(|p| !p.is_empty()).map(PathBuf::from)
+}
+
+/// The XDG specification ignores relative paths: they would put a folder into every project.
 fn xdg_dir(xdg_var: &str, fallback: &str) -> PathBuf {
-    match std::env::var_os(xdg_var) {
-        Some(p) if !p.is_empty() => PathBuf::from(p).join("myde"),
-        _ => home().join(fallback).join("myde"),
-    }
+    env_dir(xdg_var).filter(|p| p.is_absolute()).unwrap_or_else(|| home().join(fallback)).join("myde")
 }
 
 /// Folder of the running program, symlinks resolved (`~/.local/bin` for an installed myde).
@@ -136,9 +139,7 @@ pub fn pick_state_dir(home: PathBuf, beside: Option<PathBuf>) -> StateDir {
 }
 
 pub fn state_choice() -> StateDir {
-    let home = std::env::var_os("MYDE_STATE_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| xdg_dir("XDG_STATE_HOME", ".local/state"));
+    let home = env_dir("MYDE_STATE_DIR").unwrap_or_else(|| xdg_dir("XDG_STATE_HOME", ".local/state"));
     pick_state_dir(home, exe_dir().map(|d| d.join("state")))
 }
 
@@ -148,10 +149,9 @@ pub fn state_dir() -> PathBuf {
 
 /// `MYDE_CONFIG_DIR`, else `config/` beside the program, else `~/.config/myde`.
 pub fn config_dir() -> PathBuf {
-    if let Some(p) = std::env::var_os("MYDE_CONFIG_DIR") {
-        return PathBuf::from(p);
-    }
-    bundled_config(exe_dir().as_deref()).unwrap_or_else(|| xdg_dir("XDG_CONFIG_HOME", ".config"))
+    env_dir("MYDE_CONFIG_DIR")
+        .or_else(|| bundled_config(exe_dir().as_deref()))
+        .unwrap_or_else(|| xdg_dir("XDG_CONFIG_HOME", ".config"))
 }
 
 const MARKERS: [&str; 4] = [".git", "CMakeLists.txt", "Makefile", "compile_commands.json"];

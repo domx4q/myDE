@@ -177,15 +177,16 @@ impl GotoState {
         self.shown.get(self.selected).and_then(|&i| self.items.get(i))
     }
 
-    pub fn footer(&self) -> String {
+    /// `places`: the key that switches between all and changed places.
+    pub fn footer(&self, places: &str) -> String {
         let count = if self.more { format!("{}+", self.max_shown()) } else { self.shown.len().to_string() };
         let cut = if self.truncated { " (Dateiliste gekürzt)" } else { "" };
         let tabs = match self.tab {
-            t if GotoTab::CYCLE.contains(&t) => " · Tab Reiter",
-            GotoTab::Bookmarks => " · Entf entfernen",
-            GotoTab::Locations => " · Ctrl+Shift+E nur Änderungen",
-            GotoTab::Changes => " · Ctrl+Shift+E alle Orte",
-            _ => "",
+            t if GotoTab::CYCLE.contains(&t) => " · Tab Reiter".into(),
+            GotoTab::Bookmarks => " · Entf entfernen".into(),
+            GotoTab::Locations => format!(" · {places} nur Änderungen"),
+            GotoTab::Changes => format!(" · {places} alle Orte"),
+            _ => String::new(),
         };
         if self.tab == GotoTab::Glossary {
             return format!(" {count} Treffer · Enter ganzer Text zum Kopieren · Esc schließen");
@@ -462,6 +463,11 @@ impl App {
         }
         match item.target {
             Target::File(p) if st.compare.is_some() => self.compare_files(st.compare.as_deref().unwrap_or(&p), &p),
+            #[cfg(feature = "notes")]
+            Target::Note(rel) if st.compare.is_some() => {
+                let p = self.notes.notes.path(&rel);
+                self.compare_files(st.compare.as_deref().unwrap_or(&p), &p)
+            }
             Target::File(p) => self.goto_file(&p, st.line),
             Target::Place(p, line, col) => self.goto_place(&p, line, col),
             Target::Note(rel) => {
@@ -470,6 +476,13 @@ impl App {
                     if let Some(here) = here {
                         self.push_back(here);
                         self.forward.clear();
+                    }
+                    // `beispiel.c:12`; the reading view has no lines of the file.
+                    if let (Some(line), Some(dv)) = (st.line, self.docs.get_mut(self.active)) {
+                        let rope = dv.doc.rope();
+                        let at = rope.line_to_char(line.min(rope.len_lines().saturating_sub(1)));
+                        dv.doc.set_sels(myde_core::Selections::caret(at));
+                        dv.view.follow = true;
                     }
                 }
             }
@@ -717,7 +730,7 @@ mod tests {
             .collect();
         let st = GotoState::new(GotoTab::Files, items, false);
         assert_eq!((st.shown.len(), st.more), (MAX_SHOWN, true));
-        assert!(st.footer().contains("200+ Treffer"));
+        assert!(st.footer("").contains("200+ Treffer"));
     }
 
     #[test]

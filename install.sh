@@ -50,7 +50,7 @@ if ! command -v cc >/dev/null 2>&1; then
         "Fedora: sudo dnf install gcc   Arch: sudo pacman -S base-devel"
 fi
 
-features=${MYDE_FEATURES:-alltag}
+features=$(printf '%s' "${MYDE_FEATURES:-alltag}" | tr ',' ' ')
 echo "Baue myde ($features) – das dauert beim ersten Mal einige Minuten …"
 cargo build --release --locked --manifest-path "$repo/Cargo.toml" -p myde \
     --no-default-features --features "$features" ||

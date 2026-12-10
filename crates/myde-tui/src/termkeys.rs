@@ -65,7 +65,7 @@ fn ctrl_byte(c: char) -> Option<u8> {
         '\\' | '4' => Some(0x1c),
         ']' | '5' => Some(0x1d),
         '^' | '6' => Some(0x1e),
-        '_' | '-' | '7' => Some(0x1f),
+        '_' | '-' | '/' | '7' => Some(0x1f),
         '?' | '8' => Some(0x7f),
         _ => None,
     }
@@ -87,6 +87,7 @@ mod tests {
         assert_eq!(e(C::Char('c'), M::CONTROL), [3]);
         assert_eq!(e(C::Char('D'), M::CONTROL | M::SHIFT), [4]);
         assert_eq!(e(C::Char('['), M::CONTROL), [0x1b]);
+        assert_eq!(e(C::Char('/'), M::CONTROL), [0x1f], "undo in readline and nano");
         assert_eq!(e(C::Char('b'), M::ALT), b"\x1bb");
         assert_eq!(e(C::Char('@'), M::CONTROL | M::ALT), b"@", "AltGr");
         assert_eq!(e(C::Enter, M::NONE), b"\r");

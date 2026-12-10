@@ -4,11 +4,11 @@
 use crate::actions;
 use crate::app::App;
 use myde_core::search::{Query, find_all};
-use myde_core::text::{first_non_ws, indent_of, last_line, line_end, line_start, pos_at_col, visual_col};
+use myde_core::text::{char_cols, first_non_ws, indent_of, last_line, line_end, line_start, pos_at_col, visual_col};
 use myde_core::vim::{self as v, Act, Cmd, Ins, Key, Kind, Motion, Object, Op, Parse, Target, VKind};
 use myde_core::{Assoc, Change, Edit, Rope, Selection, Selections, Transaction, edit, lines};
 use myde_tui::field::{FieldKey, TextField};
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -45,10 +45,40 @@ const HL_DOCS: usize = 4;
 /// Longest search pattern that is still highlighted everywhere (see `vim_highlights`).
 const MAX_HL_PATTERN: usize = 1000;
 
+/// What `.`, counts and macros replay: a key or text pasted by the terminal.
+#[derive(Clone)]
+enum Input {
+    Key(KeyEvent),
+    Paste(Rc<str>),
+}
+
+impl Input {
+    /// Share of `MAX_MACRO_KEYS`: a long paste counts like its chars.
+    fn cost(&self) -> usize {
+        match self {
+            Input::Key(_) => 1,
+            Input::Paste(t) => t.len().max(1),
+        }
+    }
+}
+
 #[derive(Clone)]
 struct LastChange {
     cmd: Cmd,
-    typed: Vec<KeyEvent>,
+    typed: Vec<Input>,
+    /// A command of Visual mode: the size of its selection.
+    size: Option<VisualSize>,
+}
+
+/// Size of a Visual selection: `.` works on as much text from the caret on.
+#[derive(Clone, Copy)]
+struct VisualSize {
+    kind: VKind,
+    /// Lines below the first one.
+    down: usize,
+    /// Last column of a block or of chars on several lines (counted from the caret within one
+    /// line); `usize::MAX` after `$`.
+    col: usize,
 }
 
 #[derive(Default)]
@@ -57,8 +87,11 @@ pub struct VimState {
     pub mode: Mode,
     keys: Vec<Key>,
     pub cmdline: Option<CmdLine>,
-    regs: HashMap<char, (String, bool)>,
-    macros: HashMap<char, Vec<KeyEvent>>,
+    /// Register texts; the kind is how they were taken (chars, whole lines, a block).
+    regs: HashMap<char, (String, VKind)>,
+    /// What Vim last put into the clipboard (the unnamed register), with its kind.
+    clip: (String, VKind),
+    macros: HashMap<char, Vec<Input>>,
     last_find: Option<(char, bool, bool)>,
     /// Last search: pattern (regex syntax) and direction.
     search: Option<(String, bool)>,
@@ -68,19 +101,24 @@ pub struct VimState {
     marks: HashMap<(PathBuf, char), usize>,
     last_change: Option<LastChange>,
     /// The change whose insert session is running (recorded for `.` on Esc).
-    change: Option<Cmd>,
+    change: Option<(Cmd, Option<VisualSize>)>,
     /// Keys typed in the running insert session.
-    session: Vec<KeyEvent>,
+    session: Vec<Input>,
+    /// The insert session started anew after a click or in another tab.
+    moved: bool,
     /// Extra repetitions of the insert session on Esc (`3ix<Esc>`); `o`/`O` start each on a new line.
     insert_repeat: usize,
     insert_newline: bool,
     /// Replace mode: the chars each typed key replaced (`None`: it was appended), for Backspace,
     /// with the carets right after it (a key that moved them makes the chars belong elsewhere).
     replaced: Vec<(Vec<usize>, Vec<Option<char>>)>,
-    /// Visual block `I`/`A`: Esc keeps only the top caret.
+    /// Visual block `I` `A` `c`: Esc keeps only the top caret; `I` and `A` put it back here.
     block_insert: bool,
-    recording: Option<(char, Vec<KeyEvent>)>,
+    block_start: Option<usize>,
+    recording: Option<(char, Vec<Input>)>,
     last_macro: Option<char>,
+    /// A command could not be done (no match, no line below): a running macro stops, as in Vim.
+    failed: bool,
     depth: u32,
     budget: usize,
     /// Visual mode: anchor and caret; the caret's char is selected too.
@@ -241,6 +279,7 @@ impl App {
         self.vim = VimState {
             on,
             regs: std::mem::take(&mut self.vim.regs),
+            clip: std::mem::take(&mut self.vim.clip),
             macros: std::mem::take(&mut self.vim.macros),
             ..Default::default()
         };
@@ -260,7 +299,7 @@ impl App {
         }
         if self.vim.depth == 0 {
             if let Some((_, keys)) = &mut self.vim.recording {
-                keys.push(*k);
+                keys.push(Input::Key(*k));
             }
         }
         if self.vim.cmdline.is_some() {
@@ -268,10 +307,45 @@ impl App {
             return true;
         }
         self.vim_sync();
+        let doc = self.active_doc().map(|d| &d.doc.path);
+        if self.vim.group.is_some() && self.vim.group.as_ref() != doc && self.vim.depth == 0 {
+            // An IDE key changed the tab while inserting.
+            self.vim_end_group();
+            self.vim_begin_group();
+            self.restart_insert();
+        }
         match self.vim.mode {
             Mode::Insert => self.insert_key(k),
             Mode::Replace => self.replace_key(k),
             Mode::Normal | Mode::Visual(_) => self.normal_key(k),
+        }
+    }
+
+    /// A click ends a started command; text typed after it is an insert of its own.
+    pub(crate) fn vim_click(&mut self) {
+        self.vim.keys.clear();
+        if matches!(self.vim.mode, Mode::Insert | Mode::Replace) && !self.vim.session.is_empty() {
+            self.record_insert();
+            self.restart_insert();
+        }
+    }
+
+    /// The caret is at another place now: `.` and Esc must not repeat what was typed before.
+    fn restart_insert(&mut self) {
+        self.vim.session.clear();
+        self.vim.replaced.clear();
+        self.vim.insert_repeat = 0;
+        self.vim.change = None;
+        self.vim.moved = true;
+    }
+
+    fn record_insert(&mut self) {
+        let typed = self.vim.session.clone();
+        if self.vim.moved && !typed.is_empty() {
+            let cmd = Cmd { reg: None, count: None, kind: Kind::Act(Act::Insert(Ins::Before)) };
+            self.vim.last_change = Some(LastChange { cmd, typed, size: None });
+        } else if let Some((cmd, size)) = self.vim.change.take() {
+            self.vim.last_change = Some(LastChange { cmd, typed, size });
         }
     }
 
@@ -281,7 +355,7 @@ impl App {
             return true;
         }
         if self.vim.session.len() < MAX_SESSION {
-            self.vim.session.push(*k);
+            self.vim.session.push(Input::Key(*k));
         } else {
             self.vim.change = None;
         }
@@ -294,7 +368,7 @@ impl App {
             return true;
         }
         if self.vim.session.len() < MAX_SESSION {
-            self.vim.session.push(*k);
+            self.vim.session.push(Input::Key(*k));
         }
         let Some(dv) = self.active_doc() else { return false };
         let rope = dv.doc.rope().clone();
@@ -383,26 +457,45 @@ impl App {
         let changes = cmd.changes();
         let owner = changes && self.vim_begin_group();
         let version = self.active_doc().map(|d| d.doc.version());
+        let size = self.visual_size();
         let record = match cmd.kind {
             Kind::Move(m) => {
                 self.vim_move(m, cmd.count);
                 None
             }
             Kind::Op(op, t) => self.vim_op(op, t, &cmd).then_some(cmd),
-            Kind::Act(a) => self.vim_act(a, &cmd).then_some(cmd),
+            Kind::Act(a) => {
+                let done = self.vim_act(a, &cmd);
+                let may_fail =
+                    matches!(a, Act::Put(_) | Act::Join | Act::ReplaceChar(_) | Act::ToggleChar | Act::Increment(_));
+                self.vim.failed |= !done && may_fail;
+                done.then_some(cmd)
+            }
             Kind::Select(o, around) => {
                 self.vim_select(o, around);
                 None
             }
-            Kind::VisualOp(op, whole) => self.vim_visual_op(op, whole, &cmd),
+            Kind::VisualOp(op, whole) => {
+                // `X` deletes whole lines, but of a block only the block.
+                let block = op == Op::Delete && self.vim.mode == Mode::Visual(VKind::Block);
+                self.vim_visual_op(op, whole && !block, &cmd)
+            }
+            Kind::VisualToEnd(op) => {
+                let block = self.vim.mode == Mode::Visual(VKind::Block);
+                if block && op != Op::Yank {
+                    self.vim.goal = Some(usize::MAX);
+                    self.vim_settle();
+                }
+                self.vim_visual_op(op, !block, &cmd)
+            }
         };
         let inserting = matches!(self.vim.mode, Mode::Insert | Mode::Replace);
         if changes && !repeat {
             if let Some(r) = record {
                 if inserting {
-                    self.vim.change = Some(r);
+                    self.vim.change = Some((r, size));
                 } else if self.active_doc().map(|d| d.doc.version()) != version {
-                    self.vim.last_change = Some(LastChange { cmd: r, typed: Vec::new() });
+                    self.vim.last_change = Some(LastChange { cmd: r, typed: Vec::new(), size });
                 }
             }
         }
@@ -483,6 +576,12 @@ impl App {
             }
             Mode::Insert | Mode::Replace => {}
         }
+    }
+
+    /// An error that also stops a running macro.
+    fn vim_fail(&mut self, msg: impl Into<String>) {
+        self.vim.failed = true;
+        self.set_error(msg);
     }
 
     fn rope(&self) -> Option<Rope> {
@@ -612,19 +711,12 @@ impl App {
                 self.search_from(pos, &pat, fwd != rev, n)
             }
             Motion::Star(fwd) => {
-                let (a, b) = myde_core::text::word_at(&rope, pos);
-                let (a, b) = if a < b {
-                    (a, b)
-                } else {
-                    let e = line_end(&rope, line);
-                    let a = (pos..e).find(|&p| myde_core::text::is_word_char(ch(&rope, p)))?;
-                    myde_core::text::word_at(&rope, a)
-                };
-                let word = rope.slice(a..b).to_string();
-                let pat = format!(r"\b{}\b", regex_escape(&word));
+                let (a, b, word) = v::star_word(&rope, pos)?;
+                let text = regex_escape(&rope.slice(a..b).to_string());
+                let pat = if word { format!(r"\b{text}\b") } else { text };
                 self.vim.search = Some((pat.clone(), fwd));
                 self.vim.highlight = true;
-                self.search_from(if fwd { pos } else { a }, &pat, fwd, n)
+                self.search_from(a, &pat, fwd, n)
             }
             Motion::Mark(c, exact) => {
                 let path = self.active_doc()?.doc.path.clone();
@@ -710,10 +802,14 @@ impl App {
         let path = dv.doc.path.clone();
         let old = self.head();
         let old_line = dv.doc.rope().char_to_line(old.min(dv.doc.rope().len_chars()));
+        let end = line_end(dv.doc.rope(), v::last_text_line(dv.doc.rope()));
         let moved = if let Mode::Visual(_) = self.vim.mode {
             let t = self.resolve(m, self.vim.vis.1, count, false);
             if let Some(t) = t {
-                self.vim.vis.1 = t;
+                // At the end of the text the selection ends on the last char: the final line break
+                // is not part of it.
+                let end_of_text = self.rope().filter(|_| t >= end);
+                self.vim.vis.1 = end_of_text.map_or(t, |r| v::clamp_normal(&r, t));
             }
             t
         } else {
@@ -738,6 +834,12 @@ impl App {
             self.set_carets(out, primary);
             moved
         };
+        let stuck = |t: usize| match m {
+            Motion::Left | Motion::Right | Motion::WordBack(_) | Motion::WordEndBack(_) => t == old,
+            Motion::WordFwd(_) | Motion::WordEnd(_) => t == old || t >= end,
+            _ => false,
+        };
+        self.vim.failed |= moved.is_none_or(stuck);
         if let Some(t) = moved {
             if Self::jump_motion(m) {
                 if let Some(dv) = self.active_doc() {
@@ -855,7 +957,10 @@ impl App {
         for (k, h) in heads.iter().enumerate() {
             match self.op_range(op, t, *h, cmd.count) {
                 Some(r) => ranges.push(r),
-                None if k == primary => return false,
+                None if k == primary => {
+                    self.vim.failed = true;
+                    return false;
+                }
                 None => {}
             }
         }
@@ -864,7 +969,10 @@ impl App {
         }
         let head = heads[primary];
         let line = self.rope().map_or(0, |r| r.char_to_line(head.min(r.len_chars())));
-        let done = self.apply_op(op, ranges, cmd.reg);
+        let done = self.apply_op(op, ranges, cmd.reg, VKind::Char);
+        if done && t == Target::Lines && op == Op::Yank {
+            self.set_caret(head);
+        }
         if done && t == Target::Lines && matches!(op, Op::Lower | Op::Upper | Op::Toggle) {
             if let Some(r) = self.rope() {
                 // `guu` `gUU` `g~~`: the caret goes back to the first non-blank, as in Vim (case
@@ -875,10 +983,11 @@ impl App {
         done
     }
 
-    /// Runs an operator on ranges `(from, to, whole lines)`.
-    fn apply_op(&mut self, op: Op, ranges: Vec<(usize, usize, bool)>, reg: Option<char>) -> bool {
+    /// Runs an operator on ranges `(from, to, whole lines)`; `kind` is what they were selected as.
+    fn apply_op(&mut self, op: Op, ranges: Vec<(usize, usize, bool)>, reg: Option<char>, kind: VKind) -> bool {
         let Some(rope) = self.rope() else { return false };
         let linewise = ranges.iter().any(|r| r.2);
+        let kind = if linewise { VKind::Line } else { kind };
         // Whole lines become line numbers; char ranges stay; both sorted and merged.
         let mut spans: Vec<(usize, usize)> = Vec::new();
         let mut line_ranges: Vec<(usize, usize)> = Vec::new();
@@ -916,7 +1025,8 @@ impl App {
         } else {
             spans.iter().map(|&(a, b)| rope.slice(a..b).to_string()).collect::<Vec<_>>().join("\n")
         };
-        let first = spans.first().map_or(0, |s| s.0);
+        // Where the caret goes after `y` and case changes: the start of the motion or selection.
+        let start = ranges.iter().map(|r| r.0).min().unwrap_or(0);
         if op != Op::Change && spans.iter().all(|s| s.0 >= s.1) {
             // Nothing to work on (`x` on an empty line): registers stay as they are.
             return false;
@@ -924,20 +1034,11 @@ impl App {
         match op {
             Op::Yank => {
                 let n = line_ranges.iter().map(|r| r.1 - r.0 + 1).sum::<usize>();
-                self.set_reg(reg, text, linewise, true);
+                self.set_reg(reg, text, kind, true);
                 if linewise && n > 2 {
                     self.set_status(format!("{n} Zeilen kopiert"));
                 }
-                if linewise {
-                    let head = self.head();
-                    let l1 = line_ranges[0].0;
-                    if rope.char_to_line(head) != l1 {
-                        let col = visual_col(&rope, head, self.settings.tab_width);
-                        self.set_caret(pos_at_col(&rope, l1, col, self.settings.tab_width));
-                    }
-                } else {
-                    self.set_caret(first);
-                }
+                self.set_caret(start);
                 true
             }
             Op::Delete => {
@@ -947,7 +1048,7 @@ impl App {
                 let done = self.vim_edit(changes, &carets, Assoc::Before);
                 // A refused edit (read-only file) deleted nothing: the register keeps its text.
                 if done {
-                    self.set_reg(reg, text, linewise, false);
+                    self.set_reg(reg, text, kind, false);
                 }
                 if done && linewise {
                     let n = line_ranges.iter().map(|r| r.1 - r.0 + 1).sum::<usize>();
@@ -992,8 +1093,9 @@ impl App {
                         self.vim_edit(changes, &carets, Assoc::Before)
                     }
                 };
-                if done {
-                    self.set_reg(reg, text, linewise, false);
+                // `ci(` in empty brackets and `s` on an empty line take no text: what was copied stays.
+                if done && !text.is_empty() {
+                    self.set_reg(reg, text, kind, false);
                 }
                 self.begin_insert(1, false);
                 true
@@ -1050,14 +1152,8 @@ impl App {
                     .iter()
                     .map(|&(a, b)| Change { from: a, to: b, text: conv(&rope.slice(a..b).to_string()) })
                     .collect();
-                let done = self.vim_edit(changes, &[first], Assoc::Before);
-                // Whole lines: the caret on their first line (the span of a last line starts on
-                // the line before). Case changes add no line breaks, the line numbers stay.
-                if linewise {
-                    if let Some(r) = self.rope() {
-                        self.set_caret(line_start(&r, line_ranges[0].0.min(last_line(&r))));
-                    }
-                }
+                let done = self.vim_edit(changes, &[start], Assoc::Before);
+                self.set_caret(start);
                 done
             }
         }
@@ -1086,42 +1182,51 @@ impl App {
 
     // ---- registers ----
 
-    fn set_reg(&mut self, reg: Option<char>, text: String, linewise: bool, yank: bool) {
+    fn set_reg(&mut self, reg: Option<char>, text: String, kind: VKind, yank: bool) {
+        let linewise = kind == VKind::Line;
         match reg {
             Some('_') => return,
-            Some(c) if c.is_ascii_lowercase() => {
-                self.vim.regs.insert(c, (text.clone(), linewise));
-            }
             Some(c) if c.is_ascii_uppercase() => {
                 let e = self.vim.regs.entry(c.to_ascii_lowercase()).or_default();
-                if e.1 && !e.0.ends_with('\n') {
+                if e.1 == VKind::Line && !e.0.ends_with('\n') {
                     e.0.push('\n');
                 }
                 e.0.push_str(&text);
-                e.1 |= linewise;
+                if linewise {
+                    e.1 = kind;
+                }
             }
-            Some('0') => {
-                self.vim.regs.insert('0', (text.clone(), linewise));
+            Some(c) if c.is_ascii_lowercase() || c == '0' => {
+                self.vim.regs.insert(c, (text.clone(), kind));
             }
-            // Deletes (`x`, `dd`) would push every copied text out of the history.
-            _ if yank => self.clipboard.set(text.clone(), linewise),
-            _ => self.clipboard.set_quiet(text.clone(), linewise),
+            _ => {
+                self.vim.clip = (text.clone(), kind);
+                // Deletes (`x`, `dd`) would push every copied text out of the history.
+                if yank {
+                    self.clipboard.set(text.clone(), linewise);
+                } else {
+                    self.clipboard.set_quiet(text.clone(), linewise);
+                }
+            }
         }
         if yank && matches!(reg, None | Some('"' | '+' | '*')) {
-            self.vim.regs.insert('0', (text, linewise));
+            self.vim.regs.insert('0', (text, kind));
         }
     }
 
-    fn get_reg(&mut self, reg: Option<char>) -> Option<(String, bool)> {
+    fn get_reg(&mut self, reg: Option<char>) -> Option<(String, VKind)> {
         match reg {
             Some('_') => None,
             Some(c) if c.is_ascii_alphabetic() || c == '0' => self.vim.regs.get(&c.to_ascii_lowercase()).cloned(),
             _ => {
-                // Text from other programs may have CRLF breaks; the IDE paste drops the CR too.
                 let (t, lw) = self.clipboard.get();
+                if t == self.vim.clip.0 && lw == (self.vim.clip.1 == VKind::Line) {
+                    return Some(self.vim.clip.clone());
+                }
+                // Text from other programs may have CRLF breaks; the IDE paste drops the CR too.
                 let t = t.replace("\r\n", "\n");
-                let lw = lw || t.ends_with('\n');
-                Some((t, lw))
+                let kind = if lw || t.ends_with('\n') { VKind::Line } else { VKind::Char };
+                Some((t, kind))
             }
         }
     }
@@ -1140,9 +1245,12 @@ impl App {
                 let mut done = false;
                 if let Mode::Visual(_) = self.vim.mode {
                     self.vim.mode = Mode::Normal;
-                    let one_line =
-                        self.rope().is_some_and(|r| r.char_to_line(self.vim.vis.0) == r.char_to_line(self.vim.vis.1));
-                    if one_line {
+                    let Some(rope) = self.rope() else { return false };
+                    let (a, c) = self.vim.vis;
+                    let (l1, l2) = (rope.char_to_line(a.min(c)), rope.char_to_line(a.max(c)));
+                    let l2 = l2.max(l1 + 1).min(last_line(&rope));
+                    let tail = line_end(&rope, l2) - first_non_ws(&rope, l2);
+                    if rope.char_to_line(a) == rope.char_to_line(c) {
                         let p = self.vim.vis.1;
                         self.set_caret(p);
                         if self.on_last_text_line() {
@@ -1151,7 +1259,11 @@ impl App {
                     }
                     let before = self.active_doc().map(|d| d.doc.version());
                     actions::edit_op(self, |d, _| lines::join_lines(d));
-                    self.collapse_to_from();
+                    if let Some(r) = self.rope() {
+                        // The caret goes where the last line was joined.
+                        let p = line_end(&r, l1).saturating_sub(tail).max(line_start(&r, l1));
+                        self.set_caret(if p > line_start(&r, l1) && ch(&r, p - 1) == ' ' { p - 1 } else { p });
+                    }
                     return self.active_doc().map(|d| d.doc.version()) != before;
                 }
                 for _ in 0..n.saturating_sub(1).max(1) {
@@ -1217,7 +1329,8 @@ impl App {
                 self.vim.mode = Mode::Replace;
                 self.vim.replaced.clear();
                 self.vim.session.clear();
-                self.vim.insert_repeat = 0;
+                self.vim.insert_repeat = n - 1;
+                self.vim.insert_newline = false;
                 true
             }
             Act::ScrollTo(c) => {
@@ -1320,6 +1433,7 @@ impl App {
                 let rope = dv.doc.rope().clone();
                 let tab = self.settings.tab_width;
                 self.vim.mode = Mode::Normal;
+                let mut start = None;
                 if block {
                     // As in Vim: `I` leaves lines that end before the block alone, `A` pads them
                     // with blanks up to the block's right side (after `$` it appends at each end).
@@ -1344,6 +1458,7 @@ impl App {
                     if carets.is_empty() {
                         carets.push(primary.from());
                     }
+                    start = Some(if append { ranges[0].from() } else { carets[0] });
                     if pads.is_empty() {
                         self.set_carets(carets.into_iter().map(Selection::caret).collect(), 0);
                     } else {
@@ -1354,6 +1469,7 @@ impl App {
                 }
                 self.begin_insert(1, false);
                 self.vim.block_insert = block;
+                self.vim.block_start = start;
                 true
             }
         }
@@ -1372,9 +1488,11 @@ impl App {
     fn begin_insert(&mut self, n: usize, newline: bool) {
         self.vim.mode = Mode::Insert;
         self.vim.session.clear();
+        self.vim.moved = false;
         self.vim.insert_repeat = n.saturating_sub(1);
         self.vim.insert_newline = newline;
         self.vim.block_insert = false;
+        self.vim.block_start = None;
     }
 
     fn enter_insert(&mut self, at: Ins, n: usize) {
@@ -1421,17 +1539,17 @@ impl App {
         let keys = self.vim.session.clone();
         let reps = std::mem::take(&mut self.vim.insert_repeat);
         if reps > 0 && !keys.is_empty() && self.start_replay() {
-            let total = keys.len().saturating_mul(reps);
+            let total = keys.iter().map(Input::cost).sum::<usize>().saturating_mul(reps);
             if total > self.vim.budget {
                 self.set_error("Zu viel zu wiederholen (Zähler zu groß)");
             } else {
                 let mode = self.vim.mode;
                 for _ in 0..reps {
                     if self.vim.insert_newline {
-                        self.vim_feed(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+                        self.vim_feed(&Input::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
                     }
                     for k in &keys {
-                        self.vim_feed(*k);
+                        self.vim_feed(k);
                     }
                     self.vim.mode = mode;
                 }
@@ -1445,13 +1563,15 @@ impl App {
             }
             self.vim.block_insert = false;
         }
-        if let Some(cmd) = self.vim.change.take() {
-            self.vim.last_change = Some(LastChange { cmd, typed: self.vim.session.clone() });
-        }
+        let block_start = self.vim.block_start.take();
+        self.record_insert();
+        self.vim.moved = false;
         self.vim.mode = Mode::Normal;
         self.vim_end_group();
         // The caret steps back onto the last typed char.
-        if let Some(dv) = self.active_doc() {
+        if let Some(p) = block_start {
+            self.set_caret(p.min(self.rope().map_or(0, |r| r.len_chars())));
+        } else if let Some(dv) = self.active_doc() {
             let r = dv.doc.rope();
             let sels: Vec<Selection> = dv
                 .doc
@@ -1470,13 +1590,17 @@ impl App {
     }
 
     /// A replayed key (`.`, counts, macros) goes the normal way, but is not recorded again.
-    fn vim_feed(&mut self, k: KeyEvent) {
-        if self.vim.budget == 0 {
-            return;
+    fn vim_feed(&mut self, k: &Input) {
+        if self.vim.budget < k.cost() {
+            self.vim.budget = 0;
+            return self.set_error("Zu viel zu wiederholen");
         }
-        self.vim.budget -= 1;
+        self.vim.budget -= k.cost();
         self.vim.depth += 1;
-        self.handle_key(k);
+        match k {
+            Input::Key(k) => self.handle_key(*k),
+            Input::Paste(t) => self.handle_event(Event::Paste(t.to_string())),
+        }
         self.vim.depth -= 1;
     }
 
@@ -1492,20 +1616,32 @@ impl App {
     }
 
     fn repeat_change(&mut self, count: Option<usize>) {
-        let Some(lc) = self.vim.last_change.clone() else { return };
+        let Some(mut lc) = self.vim.last_change.clone() else { return };
         if !self.start_replay() {
             return;
         }
         let mut cmd = lc.cmd;
-        if count.is_some() {
-            cmd.count = count;
+        match (&mut lc.size, count) {
+            // `Vd`, then `3.`: three lines.
+            (Some(s), Some(n)) if s.kind == VKind::Line => s.down = n - 1,
+            (None, Some(_)) => {
+                // The new count also holds for the next `.`.
+                cmd.count = count;
+                if let Some(l) = &mut self.vim.last_change {
+                    l.cmd.count = count;
+                }
+            }
+            _ => {}
         }
         let owner = self.vim_begin_group();
         self.vim.depth += 1;
+        if let Some(size) = lc.size {
+            self.select_size(size);
+        }
         self.vim_run(cmd, true);
         if matches!(self.vim.mode, Mode::Insert | Mode::Replace) {
             for k in &lc.typed {
-                self.vim_feed(*k);
+                self.vim_feed(k);
             }
             self.leave_insert();
         }
@@ -1526,27 +1662,36 @@ impl App {
             c
         };
         let Some(keys) = self.vim.macros.get(&c).cloned() else {
-            return self.set_error(format!("Makro @{c} ist leer"));
+            return self.vim_fail(format!("Makro @{c} ist leer"));
         };
         if !self.start_replay() {
             return;
         }
         self.vim.last_macro = Some(c);
+        if self.vim.depth == 0 {
+            self.vim.failed = false;
+        }
         'outer: for _ in 0..n {
             for k in &keys {
+                if self.vim.failed {
+                    break 'outer;
+                }
                 if self.vim.budget == 0 {
                     self.set_error("Makro abgebrochen (zu viele Tasten)");
                     break 'outer;
                 }
-                self.vim_feed(*k);
+                self.vim_feed(k);
             }
         }
     }
 
     fn put(&mut self, before: bool, cmd: &Cmd) -> bool {
-        let Some((text, lw)) = self.get_reg(cmd.reg) else { return false };
+        let Some((mut text, kind)) = self.get_reg(cmd.reg) else { return false };
         if text.is_empty() {
             return false;
+        }
+        if kind == VKind::Line && !text.ends_with('\n') {
+            text.push('\n');
         }
         let n = cmd.n();
         if text.chars().count().saturating_mul(n) > MAX_TEXT {
@@ -1554,55 +1699,129 @@ impl App {
             return false;
         }
         let Some(rope) = self.rope() else { return false };
-        if let Mode::Visual(kind) = self.vim.mode {
-            // The selection is replaced; `p` keeps it in the register, `P` does not.
-            let (a, b) = {
-                let s = self.active_doc().map(|d| d.doc.sels().primary()).unwrap_or(Selection::caret(0));
-                (s.from(), s.to())
-            };
-            let old = rope.slice(a..b).to_string();
-            let mut body = text.repeat(n);
-            if lw && kind != VKind::Line {
-                body = format!("\n{}", body.trim_end_matches('\n'));
-                body.push('\n');
-            } else if !lw && kind == VKind::Line {
-                body.push('\n');
-            }
+        if let Mode::Visual(sel) = self.vim.mode {
             self.vim.mode = Mode::Normal;
-            let done = self.vim_edit(vec![Change { from: a, to: b, text: body }], &[a], Assoc::Before);
-            if !before {
-                self.set_reg(cmd.reg, old, kind == VKind::Line, false);
-            }
-            return done;
+            return self.put_over(&rope, sel, &text.repeat(n), kind, before);
         }
         let pos = self.head();
         let line = rope.char_to_line(pos);
-        if lw {
-            let mut body = text.repeat(n);
-            if !body.ends_with('\n') {
-                body.push('\n');
+        let at = if before || ch(&rope, pos) == '\n' { pos } else { pos + 1 };
+        match kind {
+            VKind::Line => {
+                let body = text.repeat(n);
+                let (at, body, target) = if before {
+                    (line_start(&rope, line), body, line)
+                } else if line < last_line(&rope) {
+                    (line_start(&rope, line + 1), body, line + 1)
+                } else {
+                    (rope.len_chars(), format!("\n{}", body.trim_end_matches('\n')), line + 1)
+                };
+                let done = self.vim_edit(vec![Change { from: at, to: at, text: body }], &[at], Assoc::Before);
+                if let Some(r) = self.rope() {
+                    self.set_caret(first_non_ws(&r, target.min(last_line(&r))));
+                }
+                done
             }
-            let (at, body, target) = if before {
-                (line_start(&rope, line), body, line)
-            } else if line < last_line(&rope) {
-                (line_start(&rope, line + 1), body, line + 1)
-            } else {
-                (rope.len_chars(), format!("\n{}", body.trim_end_matches('\n')), line + 1)
-            };
-            let done = self.vim_edit(vec![Change { from: at, to: at, text: body }], &[at], Assoc::Before);
-            if let Some(r) = self.rope() {
-                self.set_caret(first_non_ws(&r, target.min(last_line(&r))));
+            VKind::Char => {
+                let body = text.repeat(n);
+                let caret = if body.contains('\n') { at } else { at + body.chars().count() - 1 };
+                let done = self.vim_edit(vec![Change { from: at, to: at, text: body }], &[at], Assoc::Before);
+                self.set_caret(caret);
+                done
             }
-            done
-        } else {
-            let body = text.repeat(n);
-            let at = if before || ch(&rope, pos) == '\n' { pos } else { pos + 1 };
-            let len = body.chars().count();
-            let multi = body.contains('\n');
-            let done = self.vim_edit(vec![Change { from: at, to: at, text: body }], &[at], Assoc::Before);
-            self.set_caret(if multi { at } else { at + len - 1 });
-            done
+            VKind::Block => self.put_block(&rope, at, &text, n),
         }
+    }
+
+    /// `p` of a block: its rows go into the lines from `at` on, all at the same column.
+    fn put_block(&mut self, rope: &Rope, at: usize, text: &str, n: usize) -> bool {
+        let tab = self.settings.tab_width;
+        let (line, col) = (rope.char_to_line(at), visual_col(rope, at, tab));
+        let last = v::last_text_line(rope);
+        let cells = |s: &str| s.chars().fold(0, |c, x| c + char_cols(x, c, tab));
+        let width = text.split('\n').map(cells).max().unwrap_or(0);
+        let mut changes: Vec<Change> = Vec::new();
+        // Rows below the last line become new lines there.
+        let mut below = String::new();
+        for (i, row) in text.split('\n').enumerate() {
+            let l = line + i;
+            let full = format!("{row}{}", " ".repeat(width - cells(row)));
+            if l > last {
+                below.push_str(&format!("\n{}{}{row}", " ".repeat(col), full.repeat(n - 1)));
+                continue;
+            }
+            let (p, end) = (pos_at_col(rope, l, col, tab), line_end(rope, l));
+            let body = if p < end {
+                full.repeat(n)
+            } else {
+                format!("{}{}{row}", " ".repeat(col - visual_col(rope, end, tab)), full.repeat(n - 1))
+            };
+            changes.push(Change { from: p, to: p, text: body });
+        }
+        if !below.is_empty() {
+            let end = line_end(rope, last);
+            match changes.last_mut().filter(|c| c.from == end) {
+                Some(c) => c.text.push_str(&below),
+                None => changes.push(Change { from: end, to: end, text: below }),
+            }
+        }
+        self.vim_edit(changes, &[at], Assoc::Before)
+    }
+
+    /// `p` in Visual mode: `body` replaces the selection, whose text goes to the unnamed register
+    /// (never to the one put from: `viw"0p` works again and again); `P` keeps the register.
+    fn put_over(&mut self, rope: &Rope, sel: VKind, body: &str, kind: VKind, before: bool) -> bool {
+        let Some(dv) = self.active_doc() else { return false };
+        let ranges: Vec<(usize, usize)> = dv.doc.sels().ranges().iter().map(|s| (s.from(), s.to())).collect();
+        let (a, c) = self.vim.vis;
+        let (l1, l2) = (rope.char_to_line(a.min(c)), rope.char_to_line(a.max(c)));
+        let start = ranges[0].0;
+        let mut changes: Vec<Change> =
+            ranges.iter().map(|&(from, to)| Change { from, to, text: String::new() }).collect();
+        // The line the caret goes to (first non-blank); else the char position.
+        let mut line = None;
+        let mut caret = start;
+        if sel == VKind::Line {
+            let text = if kind == VKind::Line { &body[..body.len() - 1] } else { body };
+            changes = vec![Change { from: line_start(rope, l1), to: line_end(rope, l2), text: text.into() }];
+            line = Some(l1);
+        } else if kind == VKind::Line {
+            if sel == VKind::Block {
+                let end = line_end(rope, l2);
+                let text = format!("\n{}", &body[..body.len() - 1]);
+                match changes.last_mut().filter(|c| c.to == end) {
+                    Some(c) => c.text = text,
+                    None => changes.push(Change { from: end, to: end, text }),
+                }
+                line = Some(l2 + 1);
+            } else {
+                changes[0].text = format!("\n{body}");
+                line = Some(l1 + 1);
+            }
+        } else if sel == VKind::Block && !body.contains('\n') {
+            changes.iter_mut().for_each(|c| c.text = body.into());
+        } else if sel == VKind::Block && kind == VKind::Block && body.split('\n').count() <= changes.len() {
+            changes.iter_mut().zip(body.split('\n')).for_each(|(c, row)| c.text = row.into());
+        } else {
+            changes[0].text = body.into();
+            if !body.contains('\n') {
+                caret = start + body.chars().count() - 1;
+            }
+        }
+        let old = if sel == VKind::Line {
+            lines_text(rope, l1, l2)
+        } else {
+            ranges.iter().map(|&(from, to)| rope.slice(from..to).to_string()).collect::<Vec<_>>().join("\n")
+        };
+        let done = self.vim_edit(changes, &[start], Assoc::Before);
+        if done {
+            let target = self.rope().zip(line).map(|(r, l)| first_non_ws(&r, l.min(last_line(&r))));
+            self.set_caret(target.unwrap_or(caret));
+        }
+        if done && !before {
+            self.set_reg(None, old, sel, false);
+        }
+        done
     }
 
     fn replace_chars(&mut self, c: char, n: usize) -> bool {
@@ -1672,7 +1891,7 @@ impl App {
         self.vim.vis = (a, b.saturating_sub(1).max(a));
     }
 
-    /// Operator on the selection; returns the command `.` repeats (same number of lines or chars).
+    /// Operator on the selection; returns the command `.` repeats (on a selection of the same size).
     fn vim_visual_op(&mut self, op: Op, whole: bool, cmd: &Cmd) -> Option<Cmd> {
         let Mode::Visual(kind) = self.vim.mode else { return None };
         let rope = self.rope()?;
@@ -1680,6 +1899,9 @@ impl App {
         let (a, c) = self.vim.vis;
         let (from, to) = (a.min(c), a.max(c));
         let ranges: Vec<(usize, usize, bool)> = if linewise {
+            // As in Vim the caret then stays where it went up to, else it goes to the line start.
+            let l1 = rope.char_to_line(from);
+            let from = if rope.char_to_line(a) > l1 { from } else { line_start(&rope, l1) };
             vec![(from, to, true)]
         } else if kind == VKind::Block {
             self.active_doc()?.doc.sels().ranges().iter().map(|s| (s.from(), s.to(), false)).collect()
@@ -1687,10 +1909,24 @@ impl App {
             vec![(from, (to + 1).min(rope.len_chars()), false)]
         };
         self.vim.mode = Mode::Normal;
-        let (l1, l2) = (rope.char_to_line(from), rope.char_to_line(to));
-        self.apply_op(op, ranges, cmd.reg);
-        if op == Op::Change && kind == VKind::Block {
+        self.apply_op(op, ranges, cmd.reg, kind);
+        if matches!(op, Op::Indent | Op::Outdent) {
+            // `3>`: three steps (more than this is a typo).
+            let (l1, l2) = (rope.char_to_line(from), rope.char_to_line(to));
+            for _ in 1..cmd.n().min(100) {
+                let Some(r) = self.rope() else { break };
+                self.apply_op(op, vec![(line_start(&r, l1), line_start(&r, l2), true)], cmd.reg, kind);
+            }
+        }
+        if op == Op::Change && kind == VKind::Block && !linewise {
             self.vim.block_insert = true;
+            // Typing leaves lines alone that end before the block.
+            let tab = self.settings.tab_width;
+            let left = visual_col(&rope, a, tab).min(visual_col(&rope, c, tab));
+            let l1 = rope.char_to_line(from);
+            let carets = self.active_doc()?.doc.sels().ranges().to_vec();
+            let inside = |k: usize| visual_col(&rope, line_end(&rope, l1 + k), tab) >= left;
+            self.set_carets(carets.into_iter().enumerate().filter(|(k, _)| inside(*k)).map(|(_, s)| s).collect(), 0);
         }
         if kind == VKind::Block && self.vim.mode == Mode::Normal {
             if let Some(first) = self.active_doc().map(|d| d.doc.sels().ranges()[0]) {
@@ -1698,21 +1934,62 @@ impl App {
                 self.set_carets(vec![first], 0);
             }
         }
-        match kind {
-            _ if op == Op::Yank => None,
-            _ if linewise => Some(Cmd { reg: cmd.reg, count: Some(l2 - l1 + 1), kind: Kind::Op(op, Target::Lines) }),
-            VKind::Char if l1 == l2 => Some(Cmd {
-                reg: cmd.reg,
-                count: Some(to + 1 - from),
-                kind: Kind::Op(op, Target::Motion(Motion::Right)),
-            }),
-            _ => None,
-        }
+        (op != Op::Yank).then_some(*cmd)
+    }
+
+    fn visual_size(&self) -> Option<VisualSize> {
+        let Mode::Visual(kind) = self.vim.mode else { return None };
+        let rope = self.rope()?;
+        let tab = self.settings.tab_width;
+        let (from, to) = (self.vim.vis.0.min(self.vim.vis.1), self.vim.vis.0.max(self.vim.vis.1));
+        let down = rope.char_to_line(to) - rope.char_to_line(from);
+        let (a, b) = (visual_col(&rope, from, tab), visual_col(&rope, to, tab));
+        let col = match kind {
+            _ if self.vim.goal == Some(usize::MAX) => usize::MAX,
+            VKind::Block => a.abs_diff(b),
+            _ if down > 0 => b,
+            _ => to - from,
+        };
+        Some(VisualSize { kind, down, col })
+    }
+
+    /// Selects as much text from the caret on as a repeated Visual command had.
+    fn select_size(&mut self, s: VisualSize) {
+        let Some(rope) = self.rope() else { return };
+        let tab = self.settings.tab_width;
+        let p = self.head();
+        let line = rope.char_to_line(p);
+        let l = (line + s.down).min(v::last_text_line(&rope));
+        let end = match s.kind {
+            _ if s.col == usize::MAX => line_end(&rope, l),
+            VKind::Block => pos_at_col(&rope, l, visual_col(&rope, p, tab) + s.col, tab),
+            _ if s.down > 0 => pos_at_col(&rope, l, s.col, tab),
+            _ => v::clamp_normal(&rope, (p + s.col).min(line_end(&rope, l))),
+        };
+        self.vim.goal = (s.col == usize::MAX).then_some(s.col);
+        self.vim.vis = (p, end);
+        self.vim.mode = Mode::Visual(s.kind);
+        self.vim_settle();
     }
 
     // ---- command line ----
 
+    /// The terminal pastes into the editor or the command line: `.`, counts and macros repeat it.
+    pub(crate) fn vim_record_paste(&mut self, text: &str) {
+        if !self.vim.on || !self.vim_editing() {
+            return;
+        }
+        let paste = Input::Paste(text.into());
+        if let Some((_, keys)) = self.vim.recording.as_mut().filter(|_| self.vim.depth == 0) {
+            keys.push(paste.clone());
+        }
+        if matches!(self.vim.mode, Mode::Insert | Mode::Replace) {
+            self.vim.session.push(paste);
+        }
+    }
+
     pub(crate) fn vim_paste(&mut self, text: &str) -> bool {
+        self.vim_record_paste(text);
         let Some(c) = &mut self.vim.cmdline else { return false };
         c.field.paste(text);
         true
@@ -1768,13 +2045,18 @@ impl App {
         let last = v::last_text_line(&rope);
         let (range, rest) = match v::parse_range(line, cur, last, self.vim.last_visual) {
             Ok(r) => r,
-            Err(e) => return self.set_error(e),
+            Err(e) => return self.vim_fail(e),
         };
         let rest = rest.trim();
+        // `:99` goes to the last line; a command never runs on other lines than the ones named.
+        let range = match range {
+            Some((_, b)) if b > last && !rest.is_empty() => return self.vim_fail("Ungültiger Bereich"),
+            r => r.map(|(a, b)| (a.min(last), b.min(last))),
+        };
         if let Some(sub) = v::parse_substitute(rest) {
             return match sub {
                 Ok(s) => self.substitute(range.unwrap_or((cur, cur)), s),
-                Err(e) => self.set_error(e),
+                Err(e) => self.vim_fail(e),
             };
         }
         let (name, arg) = rest.split_once(char::is_whitespace).map_or((rest, ""), |(a, b)| (a, b.trim()));
@@ -1794,7 +2076,7 @@ impl App {
             // Writing lines or into another file is not supported: never save the whole buffer
             // to its own file instead of what was asked.
             "w" | "write" | "w!" | "wq" | "wq!" | "x" | "x!" | "xit" | "exit" if !arg.is_empty() || range.is_some() => {
-                self.set_error(format!(":{name} nur ohne Bereich und Dateiname – nichts gespeichert"));
+                self.vim_fail(format!(":{name} nur ohne Bereich und Dateiname – nichts gespeichert"));
             }
             "w" | "write" | "w!" => {
                 let i = self.active;
@@ -1822,26 +2104,35 @@ impl App {
                 if path.is_file() {
                     self.open(&path);
                 } else {
-                    self.set_error(format!("Datei nicht gefunden: {arg}"));
+                    self.vim_fail(format!("Datei nicht gefunden: {arg}"));
                 }
             }
-            _ => self.set_error(format!("Unbekannter Befehl: :{rest}")),
+            _ => self.vim_fail(format!("Unbekannter Befehl: :{rest}")),
         }
     }
 
-    fn substitute(&mut self, (l1, l2): (usize, usize), s: v::Substitute) {
+    fn substitute(&mut self, (l1, l2): (usize, usize), mut s: v::Substitute) {
         let Some(rope) = self.rope() else { return };
+        if s.pattern.is_empty() {
+            // `:%s//neu/g` after `*` or `/`: the last search.
+            match &self.vim.search {
+                Some((p, _)) => s.pattern.clone_from(p),
+                None => return self.vim_fail("Kein vorheriges Suchmuster"),
+            }
+        }
         let q = Query { text: s.pattern.clone(), case_sensitive: !s.ignore_case, whole_words: false, regex: true };
         let re = match q.compile() {
             Ok(Some(re)) => re,
             Ok(None) => return,
-            Err(e) => return self.set_error(format!("Ungültiges Suchmuster: {e}")),
+            Err(e) => return self.vim_fail(format!("Ungültiges Suchmuster: {e}")),
         };
         self.vim.search = Some((s.pattern.clone(), true));
         let mut changes = Vec::new();
         let mut size = 0usize;
         let mut count = 0;
         let mut last_line_hit = None;
+        // Line breaks in the new text (`\r`): the caret goes to the last line they made.
+        let mut added = 0;
         for l in l1..=l2.min(v::last_text_line(&rope)) {
             let ls = line_start(&rope, l);
             let text = rope.slice(ls..line_end(&rope, l)).to_string();
@@ -1862,15 +2153,16 @@ impl App {
             if hit {
                 out.push_str(&text[at..]);
                 size += out.len();
+                added += out.matches('\n').count();
                 if size > MAX_TEXT {
-                    return self.set_error("Ersetzen abgebrochen: Ergebnis zu groß");
+                    return self.vim_fail("Ersetzen abgebrochen: Ergebnis zu groß");
                 }
                 changes.push(Change { from: ls, to: ls + text.chars().count(), text: out });
                 last_line_hit = Some(l);
             }
         }
         let Some(hit_line) = last_line_hit else {
-            return self.set_error(format!("Muster nicht gefunden: {}", s.pattern));
+            return self.vim_fail(format!("Muster nicht gefunden: {}", s.pattern));
         };
         let lines = changes.len();
         let caret = line_start(&rope, hit_line);
@@ -1879,7 +2171,7 @@ impl App {
         self.vim_end_group();
         if done {
             if let Some(r) = self.rope() {
-                self.set_caret(first_non_ws(&r, hit_line.min(v::last_text_line(&r))));
+                self.set_caret(first_non_ws(&r, (hit_line + added).min(v::last_text_line(&r))));
             }
         }
         self.vim.mode = Mode::Normal;

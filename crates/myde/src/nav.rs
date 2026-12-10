@@ -6,7 +6,7 @@ use crate::overlay::{Overlay, PickKind, PickState};
 use myde_core::Selections;
 use myde_core::textpos::{Enc, LspPos, from_lsp_in};
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 impl App {
     /// Error or warning under the primary caret.
@@ -96,7 +96,18 @@ impl App {
         }
     }
 
+    /// The place can be shown: an open tab, a file or a note (an embedded one is no file).
+    fn place_exists(&self, path: &Path) -> bool {
+        self.docs.iter().any(|d| d.doc.path == path)
+            || path.is_file()
+            || self.note_rel(path).is_some_and(|rel| self.note_bytes(&rel).is_some())
+    }
+
     pub fn nav_back(&mut self) {
+        // Files deleted since are skipped: opening one would show an empty new file.
+        while self.back.last().is_some_and(|(p, _)| !self.place_exists(p)) {
+            self.back.pop();
+        }
         let Some(target) = self.back.pop() else { return };
         if let Some(here) = self.current_place() {
             self.forward.push(here);
@@ -105,6 +116,9 @@ impl App {
     }
 
     pub fn nav_forward(&mut self) {
+        while self.forward.last().is_some_and(|(p, _)| !self.place_exists(p)) {
+            self.forward.pop();
+        }
         let Some(target) = self.forward.pop() else { return };
         if let Some(here) = self.current_place() {
             self.back.push(here);
@@ -255,11 +269,13 @@ impl App {
                 }
             }
             #[cfg(feature = "git")]
-            PickKind::Vcs(ids) => {
-                if let Some(id) = ids.get(p.selected) {
+            PickKind::Vcs(ids) => match ids.get(p.selected) {
+                Some(&crate::git::SHOW_OUTPUT) => self.show_git_output(),
+                Some(id) => {
                     crate::actions::dispatch(self, id);
                 }
-            }
+                None => {}
+            },
         }
     }
 }

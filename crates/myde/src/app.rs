@@ -34,6 +34,9 @@ pub(crate) struct Layout {
     pub tab_hits: Vec<(u16, u16, usize)>,
     /// Hit rows of the search popup and the index shown in its first row.
     pub goto_rows: Option<(Rect, usize)>,
+    /// The same for a choice list and for the completion popup.
+    pub pick_rows: Option<(Rect, usize)>,
+    pub lookup_rows: Option<(Rect, usize)>,
     /// Hit rows of Find in Path and the index shown in its first row.
     pub find_rows: Option<(Rect, usize)>,
     /// Text area of the documentation popup (Ctrl+Q, Ctrl+F1); row 0 shows its `scroll` line.
@@ -69,6 +72,8 @@ pub(crate) struct Mouse {
     pub last_click: Option<(Instant, u16, u16)>,
     pub clicks: u8,
     pub drag_anchor: Option<usize>,
+    /// The word or line of a double or triple click: dragging on adds whole ones.
+    pub drag_unit: Option<(usize, usize)>,
     /// A press in the doc popup marks text while it is dragged.
     pub doc_drag: bool,
     /// The notes panel's border is being dragged (Spec 7.7).
@@ -98,6 +103,8 @@ pub struct App {
     pub last_query: Query,
     pub last_path_query: Query,
     pub hint: Option<String>,
+    /// A key was pressed since the start: the hint only fills free room.
+    pub(crate) hint_read: bool,
     /// The terminal has no kitty keyboard protocol: fallback keys are bound (Spec 7.11).
     pub legacy_keys: bool,
     pub crash_log: PathBuf,
@@ -275,6 +282,7 @@ impl App {
             last_query: Query::default(),
             last_path_query: Query::default(),
             hint: None,
+            hint_read: false,
             legacy_keys: false,
             crash_log: opts.state_dir.join("crash.log"),
             mru: Vec::new(),
@@ -466,14 +474,17 @@ impl App {
             // second close request closes it, the journal keeps the text for recovery at the next start.
             let dv = &self.docs[self.active];
             if dv.journal.is_none() {
+                if self.status.is_none() {
+                    let msg = format!("{} ist nicht gespeichert und nur im Speicher – erst Ctrl+S", dv.title());
+                    self.set_error(msg);
+                }
                 return;
             }
             if self.close_armed.as_ref() != Some(&dv.doc.path) {
                 self.close_armed = Some(dv.doc.path.clone());
                 let msg = self.status.take().map_or_else(|| "Nicht gespeichert".to_string(), |s| s.0);
-                self.set_error(format!(
-                    "{msg} – nochmals schließen: trotzdem schließen (Änderungen bleiben im Journal)"
-                ));
+                // The way out first: a narrow status bar cuts the end.
+                self.set_error(format!("Nochmals schließen: trotzdem schließen (Journal behält den Text) – {msg}"));
                 return;
             }
         }
@@ -526,9 +537,10 @@ impl App {
         self.docs.get(self.active)
     }
 
-    /// The editor settings for the active file: tabs in Makefiles and Go whatever `use_tabs` says.
+    /// The editor settings for the active file: tabs in Makefiles, Go and files already indented
+    /// with tabs, whatever `use_tabs` says.
     pub fn doc_settings(&self) -> Settings {
-        self.active_doc().map_or_else(|| self.settings.clone(), |d| self.settings.for_lang(d.doc.lang))
+        self.active_doc().map_or_else(|| self.settings.clone(), |d| self.settings.for_doc(&d.doc))
     }
 
     // ---- status ----
@@ -642,7 +654,7 @@ impl App {
                 true
             }
             Err(e) => {
-                self.set_error(format!("Speichern fehlgeschlagen ({}): {e}", path.display()));
+                self.set_error(format!("Speichern fehlgeschlagen: {e} – {}", path.display()));
                 false
             }
         }
@@ -664,6 +676,23 @@ impl App {
             ok &= self.save_doc(i);
         }
         ok
+    }
+
+    /// Ctrl+S on a tab without a file (a new empty one, or deleted by another program) creates it,
+    /// also when nothing was typed: "saved" must mean that the file is there.
+    pub fn create_missing(&mut self) -> bool {
+        let Some(dv) = self.docs.get_mut(self.active) else { return true };
+        let missing = fileio::stamp(&dv.doc.path).is_err_and(|e| fileio::is_missing(&e));
+        if !missing || dv.doc.is_dirty() || dv.doc.read_only.is_some() {
+            return true;
+        }
+        dv.doc.mark_missing();
+        let saved = self.save_doc(self.active);
+        if !saved {
+            // Without a journal an unsaved tab cannot be closed.
+            self.docs[self.active].doc.unmark_missing();
+        }
+        saved
     }
 
     /// Writes pending changes to the journals and invalidates highlighting. Call after every event.
@@ -760,6 +789,8 @@ impl App {
         }
         #[cfg(feature = "lsp")]
         self.safe_delete_after_event();
+        #[cfg(feature = "lsp")]
+        self.signature_after_event();
         for (_, path, log, active) in edited {
             self.places_after_edit(&path, &log, active);
         }
@@ -805,7 +836,7 @@ impl App {
         }
         if now.saturating_duration_since(self.last_stamp_check) >= STAMP_CHECK {
             self.last_stamp_check = now;
-            self.check_external();
+            self.check_external(now);
         }
         self.tick_tree(now);
         self.tick_notes(now);
@@ -815,72 +846,104 @@ impl App {
         self.tick_git(now);
     }
 
-    fn check_external(&mut self) {
+    fn check_external(&mut self, now: Instant) {
+        let (mut gone, mut hint) = (Vec::new(), "");
         for i in 0..self.docs.len() {
             let dv = &mut self.docs[i];
             // A PDF or image tab shows derived text: the file itself is never loaded into it.
             if dv.conflict || dv.note == Some(crate::notes::NoteLock::Derived) {
                 continue;
             }
-            let Ok(disk) = fileio::stamp(&dv.doc.path) else { continue };
-            if Some(disk) == dv.doc.stamp {
+            let disk = match fileio::stamp(&dv.doc.path) {
+                Ok(s) => Some(s),
+                Err(e) if fileio::is_missing(&e) => None,
+                Err(_) => continue,
+            };
+            if disk == dv.doc.stamp {
+                dv.lost = None;
+                // `chmod +w` changes neither time nor size.
+                if dv.doc.read_only.as_deref() == Some(fileio::PROTECTED) && !fileio::write_protected(&dv.doc.path) {
+                    dv.doc.read_only = None;
+                    let msg = format!("{} ist nicht mehr schreibgeschützt", dv.title());
+                    self.set_status(msg);
+                }
+                continue;
+            }
+            if dv.lost == Some(disk) {
                 continue;
             }
             if dv.doc.is_dirty() {
+                // A dialog popping up while typing would take the next letter (r, k) as its answer.
+                // A deleted file is asked about by the next save.
+                let typing = dv.last_edit.is_some_and(|t| now.saturating_duration_since(t) < STAMP_CHECK);
+                if disk.is_none() || typing {
+                    continue;
+                }
                 dv.conflict = true;
                 self.raise_conflict(i);
                 return;
             }
-            self.reload(i);
+            if disk.is_none() {
+                gone.push(dv.title());
+                dv.lost = Some(disk);
+                if dv.doc.read_only.is_none() {
+                    hint = " – Ctrl+S legt neu an";
+                }
+            } else if !self.reload(i) {
+                self.docs[i].lost = Some(disk);
+            }
+        }
+        if !gone.is_empty() {
+            self.set_error(format!("Extern gelöscht oder verschoben: {}{hint}", gone.join(", ")));
         }
     }
 
-    /// Replaces the buffer with the disk version; unsaved edits go to Local History first.
-    pub fn reload(&mut self, i: usize) {
-        let Some(dv) = self.docs.get_mut(i) else { return };
-        if dv.doc.is_dirty() && !dv.doc.path.exists() {
+    /// Replaces the buffer with the disk version; unsaved edits go to Local History first. `false`
+    /// when the buffer stays as it is.
+    pub fn reload(&mut self, i: usize) -> bool {
+        let Some(dv) = self.docs.get_mut(i) else { return false };
+        let l = match fileio::load(&dv.doc.path) {
+            Ok(l) => l,
+            Err(e) => {
+                self.set_error(format!("Neu laden fehlgeschlagen: {e}"));
+                return false;
+            }
+        };
+        let Some(stamp) = l.stamp else {
             // Deleted on disk: "reloading" would empty the buffer, the only copy left.
             let msg = format!("{} wurde gelöscht – Ctrl+S und K legt sie mit diesem Text neu an", dv.title());
             self.set_error(msg);
-            return;
-        }
+            return false;
+        };
         if dv.doc.is_dirty() {
             if let Err(e) = self.history.snapshot(&dv.doc.path, &dv.doc.contents(), now_ms()) {
                 if !self.confirm_unbacked(i, &e, 'R') {
-                    return;
+                    return false;
                 }
             }
         }
-        let Some(dv) = self.docs.get_mut(i) else { return };
+        let Some(dv) = self.docs.get_mut(i) else { return false };
         dv.conflict = false;
         dv.end_sessions();
-        let result = match fileio::load(&dv.doc.path) {
-            Ok(l) => {
-                dv.doc.read_only = None;
-                let _ = dv.doc.replace_all(&l.text);
-                dv.doc.line_ending = l.line_ending;
-                dv.doc.encoding = l.encoding;
-                dv.doc.read_only = l.read_only;
-                if dv.note == Some(crate::notes::NoteLock::Locked) {
-                    dv.doc.read_only = Some(crate::notes::NOTE_RO.to_string());
-                }
-                if let Some(s) = l.stamp {
-                    dv.doc.mark_saved(s);
-                }
-                // Not in Local History yet: the next save keeps it first.
-                dv.disk_kept = false;
-                if let Some(j) = dv.journal.take() {
-                    let _ = j.discard();
-                }
-                dv.last_edit = None;
-                Ok(format!("{} wurde extern geändert und neu geladen", dv.title()))
-            }
-            Err(e) => Err(format!("Neu laden fehlgeschlagen: {e}")),
-        };
-        match result {
-            Ok(m) => self.set_status(m),
-            Err(e) => self.set_error(e),
+        dv.doc.read_only = None;
+        let _ = dv.doc.replace_all(&l.text);
+        dv.doc.line_ending = l.line_ending;
+        dv.doc.encoding = l.encoding;
+        dv.doc.read_only = l.read_only;
+        if dv.note == Some(crate::notes::NoteLock::Locked) {
+            dv.doc.read_only = Some(crate::notes::NOTE_RO.to_string());
         }
+        dv.doc.mark_saved(stamp);
+        // Not in Local History yet: the next save keeps it first.
+        dv.disk_kept = false;
+        if let Some(j) = dv.journal.take() {
+            let _ = j.discard();
+        }
+        dv.last_edit = None;
+        let msg = format!("{} wurde extern geändert und neu geladen", dv.title());
+        self.git_saved();
+        self.set_status(msg);
+        true
     }
 
     /// Conflict resolved in favour of the buffer: overwrite the file.
@@ -923,23 +986,35 @@ impl App {
     pub fn request_quit(&mut self) {
         self.finish_inplace_renames();
         // Always try to save again: an earlier failure may be fixed by now.
-        if self.save_all() || self.quit_armed {
+        let saved = self.save_all();
+        if self.quit_armed || saved && !self.git_busy() {
             self.save_places();
             self.quit = true;
             return;
         }
         self.quit_armed = true;
+        if saved {
+            self.overlay = Overlay::Message(
+                "Git arbeitet noch (Commit oder Push).\nBeim Beenden kann er abbrechen.\n\nErneut Ctrl+Shift+Q: trotzdem beenden · Esc: zurück"
+                    .to_string(),
+            );
+            return;
+        }
         let unprotected: Vec<String> =
             self.docs.iter().filter(|d| d.doc.is_dirty() && d.journal.is_none()).map(DocView::title).collect();
+        let quit = self.key_hint("Exit", "Ctrl+Shift+Q");
         let text = if unprotected.is_empty() {
-            "Nicht alle Dateien konnten gespeichert werden.\nDie Änderungen bleiben im Journal und werden beim\nnächsten Start zur Wiederherstellung angeboten.\n\nErneut Ctrl+Shift+Q: trotzdem beenden · Esc: zurück".to_string()
+            format!(
+                "Nicht alle Dateien konnten gespeichert werden.\nDie Änderungen bleiben im Journal und werden beim\nnächsten Start zur Wiederherstellung angeboten.\n\nErneut {quit}: trotzdem beenden · Esc: zurück"
+            )
         } else {
             format!(
-                "ACHTUNG: Änderungen an {} sind NUR im Speicher\n(Speichern und Journal sind fehlgeschlagen, z. B. Platte voll).\nBitte nicht beenden: Ursache beheben und erneut speichern.\n\nErneut Ctrl+Shift+Q: trotzdem beenden (Änderungen gehen verloren) · Esc: zurück",
+                "ACHTUNG: Änderungen an {} sind NUR im Speicher\n(Speichern und Journal sind fehlgeschlagen, z. B. Platte voll).\nBitte nicht beenden: Ursache beheben und erneut speichern.\n\nErneut {quit}: trotzdem beenden (Änderungen gehen verloren) · Esc: zurück",
                 unprotected.join(", ")
             )
         };
-        self.overlay = Overlay::Message(text);
+        let git = if self.git_busy() { "Git arbeitet noch (Commit oder Push).\n" } else { "" };
+        self.overlay = Overlay::Message(format!("{git}{text}"));
     }
 
     /// Signal or lost terminal: save what we can, flush journals, exit.
@@ -1011,9 +1086,10 @@ impl App {
         if self.docs[i].note == Some(crate::notes::NoteLock::Locked) && !self.unlock_note(i) {
             return;
         }
-        // The disk version may be newer than the journal's base: keep it in Local History.
+        // The disk version may be newer than the journal's base: keep it in Local History, like
+        // the text of an older journal of the same file that was just restored.
         let doc = &self.docs[i].doc;
-        if doc.read_only.is_none() && doc.stamp.is_some() {
+        if doc.read_only.is_none() && (doc.stamp.is_some() || doc.is_dirty()) {
             if let Err(e) = self.history.snapshot(&doc.path, &doc.contents(), now_ms()) {
                 self.set_error(format!("Wiederherstellen abgebrochen, Local History: {e} – Journal bleibt erhalten"));
                 return;

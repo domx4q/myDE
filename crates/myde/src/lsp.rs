@@ -3,6 +3,7 @@
 //! talks to; requests go to the server of the file they name.
 
 use crate::docview::DocView;
+use crate::lspfiles::{RustProjects, Watch};
 use myde_core::Lang;
 use myde_core::textpos::Enc;
 use myde_lsp::protocol::{initialize_params, path_to_uri, semantic_legend, uri_to_path};
@@ -59,6 +60,8 @@ pub enum Pending {
         old: String,
         from: (PathBuf, usize),
         version: u64,
+        /// C++: the references, while clangd's own rename is asked for further places.
+        refs: Option<Value>,
     },
     /// Versions of all open documents when the rename was sent; any change makes the answer stale.
     Rename {
@@ -129,6 +132,8 @@ pub enum Pending {
         version: u64,
         pos: usize,
     },
+    /// A closed file was shown to clangd; its answer means the file is in clangd's index.
+    ReadFile(PathBuf),
     /// `textDocument/documentSymbol` for Ctrl+F12, asked in document `version`.
     Structure {
         doc: PathBuf,
@@ -147,6 +152,9 @@ const MAX_CRASHES: u32 = 5;
 
 pub use crate::docview::lsp_doc;
 
+/// When and how big a file was when the server read it.
+pub type Stamp = (Option<std::time::SystemTime>, u64);
+
 /// One server process (restarted on crashes) and the documents it knows.
 struct Server {
     /// The server answers `textDocument/inlayHint` (Spec 13.5).
@@ -154,7 +162,11 @@ struct Server {
     /// `renameProvider: true` without `prepareProvider` (pylsp): `prepareRename` is unknown there.
     no_prepare_rename: bool,
     /// Shown beside the name while ready: rust-analyzer without the standard library's sources.
-    note: Option<&'static str>,
+    note: Arc<OnceLock<&'static str>>,
+    /// What is wrong with a configured path (state `Missing`).
+    fault: Option<String>,
+    rust: RustProjects,
+    watch: Watch,
     /// Languages (ids) this server's command is configured for.
     langs: Vec<&'static str>,
     /// How the server counts characters (from `initialize`).
@@ -168,6 +180,13 @@ struct Server {
     generation: u64,
     pending: HashMap<u64, (Pending, Instant)>,
     synced: HashMap<PathBuf, u64>,
+    /// Folders opened through a symlink: (real path, path in the tabs). clangd answers with real
+    /// paths; taken as they are, the same file would open twice and be edited twice.
+    links: Vec<(PathBuf, PathBuf)>,
+    /// Closed files clangd was shown (`read_files`).
+    read: HashMap<PathBuf, Stamp>,
+    /// Questions (id, method, params) that wait until clangd has read them.
+    held: Vec<(u64, String, Value)>,
     /// Crashes since the server was last stable.
     restarts: u32,
     /// Last stderr line of the process that ended (shown when it is given up).
@@ -190,13 +209,19 @@ impl Server {
             legend: (Vec::new(), Vec::new()),
             inlays: false,
             no_prepare_rename: false,
-            note: None,
+            note: Arc::default(),
+            fault: None,
+            rust: RustProjects::default(),
+            watch: Watch::default(),
             client: None,
             cmd,
             root,
             generation: 0,
             pending: HashMap::new(),
             synced: HashMap::new(),
+            links: Vec::new(),
+            read: HashMap::new(),
+            held: Vec::new(),
             restarts: 0,
             reason: None,
             ready_since: None,
@@ -236,10 +261,27 @@ impl Server {
     /// generation then: they must not count as a crash of the next process.
     fn stop(&mut self) {
         self.client = None;
+        self.read.clear();
+        self.held.clear();
         self.generation += 1;
     }
 
+    /// The command is the program `name` (also by its path).
+    fn is(&self, name: &str) -> bool {
+        self.cmd.first().is_some_and(|c| c.rsplit('/').next() == Some(name))
+    }
+
     fn ensure_started(&mut self, docs: &[DocView]) {
+        if self.is("rust-analyzer") {
+            let mine: Vec<&DocView> = docs.iter().filter(|d| self.owns(d)).collect();
+            let mut new = false;
+            for dv in mine {
+                new |= self.rust.add(&self.root, &dv.doc.path);
+            }
+            if new && matches!(self.state, LspState::Starting | LspState::Ready) {
+                self.restart();
+            }
+        }
         if self.state == LspState::Off && docs.iter().any(|d| self.owns(d)) {
             self.start();
         }
@@ -248,10 +290,19 @@ impl Server {
     fn start(&mut self) {
         // Without them it sees nothing inside `println!` & co.: usages there are missing, a
         // rename leaves them behind (Debian: apt install rust-src).
-        if self.cmd.first().is_some_and(|c| c.rsplit('/').next() == Some("rust-analyzer")) {
-            self.note = rust_std_missing(&self.root).then_some("ohne rust-src");
+        // In a thread: a rustup proxy first downloads the toolchain the project asks for.
+        if self.is("rust-analyzer") {
+            self.note = Arc::default();
+            let (note, root) = (Arc::clone(&self.note), self.root.clone());
+            std::thread::spawn(move || {
+                if rust_std_missing(&root) {
+                    let _ = note.set("ohne rust-src");
+                }
+            });
         }
+        self.watch = Watch::default();
         self.generation += 1;
+        self.learn_link(&self.root.clone());
         let generation = self.generation;
         let tx = self.tx.clone();
         let waker = Arc::clone(&self.waker);
@@ -264,7 +315,7 @@ impl Server {
         match LspClient::spawn(&self.cmd, &self.root, sink) {
             Ok(mut c) => {
                 let mut params = initialize_params(&self.root);
-                if let Some(opts) = init_options(&self.cmd, &self.root) {
+                if let Some(opts) = init_options(&self.cmd, &self.root).or_else(|| self.rust.options(&self.root)) {
                     params["initializationOptions"] = opts;
                 }
                 let id = c.request("initialize", params);
@@ -273,8 +324,19 @@ impl Server {
                 self.state = LspState::Starting;
                 self.last_rx = Instant::now();
             }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => self.state = LspState::Missing,
-            Err(_) => self.schedule_restart(Instant::now()),
+            Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied) => {
+                self.state = LspState::Missing;
+                let path = self.cmd.first().filter(|c| c.contains('/'));
+                self.fault = match (path, e.kind()) {
+                    (Some(p), io::ErrorKind::NotFound) => Some(format!("{p} gibt es nicht")),
+                    (Some(p), _) => Some(format!("{p} ist nicht ausführbar")),
+                    _ => None,
+                };
+            }
+            Err(e) => {
+                self.reason = Some(e.to_string());
+                self.schedule_restart(Instant::now());
+            }
         }
     }
 
@@ -324,8 +386,15 @@ impl Server {
     /// Protocol housekeeping. Returns responses the app has to act on.
     fn handle(&mut self, ev: LspEvent, docs: &[DocView]) -> Option<(u64, Pending, Result<Value, String>)> {
         match ev {
-            LspEvent::Response { id, result } => {
+            LspEvent::Response { id, mut result } => {
                 let (p, _) = self.pending.remove(&id)?;
+                if let Pending::ReadFile(path) = &p {
+                    self.file_read(path);
+                    return None;
+                }
+                if let Ok(v) = &mut result {
+                    self.tab_uris(v);
+                }
                 if p != Pending::Initialize {
                     return Some((id, p, result));
                 }
@@ -335,7 +404,9 @@ impl Server {
                         let hints = &v["capabilities"]["inlayHintProvider"];
                         self.inlays = !hints.is_null() && hints != &json!(false);
                         self.no_prepare_rename = v["capabilities"]["renameProvider"] == json!(true);
-                        self.enc = Enc::from_name(v["capabilities"]["positionEncoding"].as_str());
+                        let enc = v["capabilities"]["positionEncoding"].as_str();
+                        // pylsp names none (UTF-16 then), but counts Python's characters.
+                        self.enc = if enc.is_none() && self.is("pylsp") { Enc::Utf32 } else { Enc::from_name(enc) };
                     }
                     Err(e) => {
                         // Refused to start (typescript-language-server without TypeScript): the
@@ -409,6 +480,11 @@ impl Server {
             return;
         }
         let mine: Vec<&DocView> = docs.iter().filter(|d| self.owns(d)).collect();
+        for dv in &mine {
+            if let Some(dir) = dv.doc.path.parent().filter(|_| !self.synced.contains_key(&dv.doc.path)) {
+                self.learn_link(dir);
+            }
+        }
         let Some(c) = &self.client else { return };
         let mut open = Vec::new();
         for dv in mine {
@@ -416,10 +492,7 @@ impl Server {
             let v = dv.doc.version();
             let uri = path_to_uri(&path);
             match self.synced.get(&path) {
-                None => c.notify(
-                    "textDocument/didOpen",
-                    json!({"textDocument": {"uri": uri, "languageId": dv.doc.lang.id, "version": v, "text": dv.doc.rope().to_string()}}),
-                ),
+                None => self.did_open(&path, language_id(&path, dv.doc.lang), v, dv.doc.rope().to_string()),
                 Some(&old) if old != v => c.notify(
                     "textDocument/didChange",
                     json!({"textDocument": {"uri": uri, "version": v}, "contentChanges": [{"text": dv.doc.rope().to_string()}]}),
@@ -433,7 +506,128 @@ impl Server {
         for p in closed {
             c.notify("textDocument/didClose", json!({"textDocument": {"uri": path_to_uri(&p)}}));
             self.synced.remove(&p);
+            // clangd keeps what it knew: a later change on disk has to be shown to it.
+            self.read.insert(p, (None, u64::MAX));
         }
+    }
+
+    fn did_open(&self, path: &Path, lang: &str, version: u64, text: String) {
+        let uri = path_to_uri(path);
+        // clangd takes a lone `.h` for Objective-C++: false errors, and the functions declared
+        // there are others than those of the C files (a rename would leave the header behind).
+        if self.is_clangd() && is_lone_c_header(path) {
+            let shown = path.to_string_lossy();
+            let dir = path.parent().unwrap_or(&self.root).to_string_lossy();
+            let cmd = json!({"workingDirectory": dir, "compilationCommand": ["clang", "-xc-header", shown]});
+            let changes = json!({"compilationDatabaseChanges": {shown: cmd}});
+            self.notify("workspace/didChangeConfiguration", json!({"settings": changes}));
+        }
+        self.notify(
+            "textDocument/didOpen",
+            json!({"textDocument": {"uri": uri, "languageId": lang, "version": version, "text": text}}),
+        );
+    }
+
+    fn is_clangd(&self) -> bool {
+        self.cmd.first().is_some_and(|c| c.rsplit('/').next().is_some_and(|n| n.starts_with("clangd")))
+    }
+
+    /// Shows clangd closed files for a moment: without a compile_commands.json it knows only what
+    /// was open once, and keeps that. Questions of `request_held` wait until it is done.
+    fn read_files(&mut self, files: Vec<(PathBuf, String, Stamp)>) {
+        for (path, text, stamp) in files {
+            if !self.is_ready() || self.synced.contains_key(&path) {
+                continue;
+            }
+            self.did_open(&path, language_id(&path, Lang::from_path(&path)), 0, text);
+            let params = json!({"textDocument": {"uri": path_to_uri(&path)}});
+            self.request("textDocument/documentSymbol", params, Pending::ReadFile(path.clone()));
+            self.read.insert(path, stamp);
+        }
+    }
+
+    /// clangd has read `path`: closed again unless it became a tab; after the last one the held
+    /// questions go out.
+    fn file_read(&mut self, path: &Path) {
+        if !self.synced.contains_key(path) {
+            self.notify("textDocument/didClose", json!({"textDocument": {"uri": path_to_uri(path)}}));
+        }
+        if self.reading() {
+            return;
+        }
+        for (id, method, params) in std::mem::take(&mut self.held) {
+            if let Some(c) = self.client.as_ref().filter(|_| self.pending.contains_key(&id)) {
+                c.send_request(id, &method, params);
+            }
+        }
+    }
+
+    fn reading(&self) -> bool {
+        self.pending.values().any(|(p, _)| matches!(p, Pending::ReadFile(_)))
+    }
+
+    /// Like `request`, but after the files clangd is still reading.
+    fn request_held(&mut self, method: &str, params: Value, kind: Pending) -> Option<u64> {
+        if !self.is_ready() || !self.reading() {
+            return self.request(method, params, kind);
+        }
+        let id = self.client.as_mut()?.reserve_id();
+        self.pending.insert(id, (kind, Instant::now()));
+        self.held.push((id, method.to_string(), params));
+        Some(id)
+    }
+
+    /// Remembers `dir` if it is reached through a symlink.
+    fn learn_link(&mut self, dir: &Path) {
+        let Ok(real) = std::fs::canonicalize(dir) else { return };
+        if real != dir && !self.links.iter().any(|l| l.0 == real) {
+            self.links.push((real, dir.to_path_buf()));
+            // The longest real path first: it fits best.
+            self.links.sort_by_key(|l| std::cmp::Reverse(l.0.as_os_str().len()));
+        }
+    }
+
+    /// Names every file in `v` as the tabs do (see `links`).
+    pub fn tab_uris(&self, v: &mut Value) {
+        if self.links.is_empty() {
+            return;
+        }
+        match v {
+            Value::String(s) => {
+                if let Some(uri) = self.tab_uri(s) {
+                    *s = uri;
+                }
+            }
+            Value::Array(list) => {
+                list.iter_mut().for_each(|x| self.tab_uris(x));
+                drop_repeated(list);
+            }
+            Value::Object(map) => {
+                map.values_mut().for_each(|x| self.tab_uris(x));
+                // `changes` of a WorkspaceEdit: the files are the keys.
+                let renamed: Vec<(String, String)> =
+                    map.keys().filter_map(|k| Some((k.clone(), self.tab_uri(k)?))).collect();
+                for (old, new) in renamed {
+                    match (map.remove(&old), map.get_mut(&new)) {
+                        (Some(Value::Array(more)), Some(Value::Array(list))) => {
+                            list.extend(more);
+                            drop_repeated(list);
+                        }
+                        (Some(x), _) => drop(map.insert(new, x)),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn tab_uri(&self, uri: &str) -> Option<String> {
+        let path = uri.starts_with("file:").then(|| uri_to_path(uri)).flatten()?;
+        if self.synced.contains_key(&path) {
+            return None;
+        }
+        self.links.iter().find_map(|(real, shown)| Some(path_to_uri(&shown.join(path.strip_prefix(real).ok()?))))
     }
 
     fn tick(&mut self, now: Instant) {
@@ -447,6 +641,11 @@ impl Server {
                 let dead = self.client.as_ref().is_some_and(|c| !c.is_alive());
                 if (waiting && silent) || dead {
                     self.schedule_restart(now);
+                } else if self.is_ready() && self.is("gopls") {
+                    let changes = self.watch.tick(&self.root, now);
+                    if !changes.is_empty() {
+                        self.notify("workspace/didChangeWatchedFiles", json!({"changes": changes}));
+                    }
                 }
             }
             _ => {}
@@ -459,13 +658,14 @@ impl Server {
         match self.state {
             LspState::Off | LspState::Disabled => None,
             LspState::Starting => Some(format!("{name} startet…")),
-            LspState::Ready => Some(match self.note {
+            LspState::Ready => Some(match self.note.get() {
                 Some(n) => format!("{name} {n}"),
                 None => name.to_string(),
             }),
             LspState::Restarting(_) => Some(format!("{name} startet neu…")),
             // Without clangd, gcc checks C files (Spec 15.2).
             LspState::Missing if name == "clangd" => Some("ohne clangd: Fehler von gcc".to_string()),
+            LspState::Missing if self.fault.is_some() => self.fault.clone(),
             LspState::Missing => Some(format!("{name} fehlt ({})", install_hint(name))),
             LspState::Crashed => Some(match &self.reason {
                 Some(why) => format!("{name} abgestürzt: {why}"),
@@ -475,12 +675,49 @@ impl Server {
     }
 }
 
+/// The language as the protocol names it: JSX is a language of its own there (as `typescript`
+/// every tag would be an error).
+fn language_id(path: &Path, lang: Lang) -> &'static str {
+    match path.extension().and_then(|e| e.to_str()) {
+        Some("tsx") => "typescriptreact",
+        Some("jsx") => "javascriptreact",
+        _ => lang.id,
+    }
+}
+
+/// clangd lists a file it knows under two paths twice: entries that became equal stay once. Only
+/// objects; numbers repeat (semantic tokens).
+fn drop_repeated(list: &mut Vec<Value>) {
+    let mut seen = std::collections::HashSet::new();
+    list.retain(|x| !x.is_object() || seen.insert(x.to_string()));
+}
+
+/// A `.h` file no compile database speaks for, beside C files and no C++ ones.
+fn is_lone_c_header(path: &Path) -> bool {
+    let databases = ["compile_flags.txt", "compile_commands.json", "build/compile_commands.json"];
+    if path.extension().is_none_or(|e| e != "h")
+        || path.ancestors().skip(1).any(|d| databases.iter().any(|f| d.join(f).exists()))
+    {
+        return false;
+    }
+    let Some(entries) = path.parent().and_then(|d| std::fs::read_dir(d).ok()) else { return false };
+    let (mut c, mut cpp) = (false, false);
+    for p in entries.flatten().map(|e| e.path()) {
+        let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
+        c |= ext == "c";
+        cpp |= matches!(ext, "cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx");
+    }
+    c && !cpp
+}
+
 /// `initializationOptions` a server needs from us. typescript-language-server finds TypeScript
 /// only in the project's `node_modules`; a global one (npm -g beside the server, Debian's
 /// node-typescript) is named as `tsserver.path`.
 fn init_options(cmd: &[String], root: &Path) -> Option<Value> {
     let prog = cmd.first()?;
-    if prog.rsplit('/').next() != Some("typescript-language-server") || root.join("node_modules/typescript").is_dir() {
+    // TypeScript 7 in the project has no tsserver.js: the server would refuse to start with it.
+    let own = root.join("node_modules/typescript/lib/tsserver.js");
+    if prog.rsplit('/').next() != Some("typescript-language-server") || own.is_file() {
         return None;
     }
     // Every `tsc` in PATH: TypeScript 7 (npm's newest) has no tsserver.js and may hide Debian's.
@@ -580,7 +817,7 @@ impl Lsp {
     }
 
     fn cmd_of(&self, lang: &str) -> Option<&Vec<String>> {
-        self.cmds.iter().find(|(l, _)| *l == lang).map(|(_, c)| c).filter(|c| !c.is_empty())
+        self.cmds.iter().find(|(l, _)| *l == lang).map(|(_, c)| c).filter(|c| c.first().is_some_and(|p| !p.is_empty()))
     }
 
     /// The server for language `lang`, created on first use.
@@ -659,7 +896,7 @@ impl Lsp {
         if self.gated.contains(&lang.id) {
             let name = lang.server.first().copied().unwrap_or("");
             return Some(format!(
-                "{name} aus (kann Projektcode ausführen) – einschalten: config.toml [lsp.{}] command = [\"{name}\"…]",
+                "Server aus: [lsp.{}] command = [\"{name}\"…] in config.toml schaltet ihn ein (kann Projektcode ausführen)",
                 lang.id
             ));
         }
@@ -690,6 +927,10 @@ impl Lsp {
 
     /// `path` was saved: the servers get the text it was saved with, then `didSave`.
     pub fn saved(&mut self, path: &Path, docs: &[DocView]) {
+        // Open files keep the old flags until they are edited, a lone header its stand-in.
+        if path.file_name().is_some_and(|n| n == "compile_flags.txt" || n == "compile_commands.json") {
+            self.servers.iter_mut().filter(|s| s.is_clangd()).for_each(Server::restart);
+        }
         self.sync(docs);
         for s in &self.servers {
             s.saved(path);
@@ -729,6 +970,35 @@ impl Lsp {
         let i = if params["textDocument"]["uri"].is_string() { self.server_of_params(&params)? } else { self.current };
         let id = self.servers.get_mut(i)?.request(method, params, kind)?;
         Some(((i as u64) << ID_SHIFT) | id)
+    }
+
+    /// The closed files clangd was shown; `None` if another server (or none yet) answers for `path`.
+    pub fn read_by(&self, path: &Path) -> Option<HashMap<PathBuf, Stamp>> {
+        let s = self.servers.get(self.server_of(path)?)?;
+        (s.is_ready() && s.is_clangd()).then(|| s.read.clone())
+    }
+
+    /// Like `request_for`, after the server has read `files` (closed ones it may not know).
+    pub fn request_reading(
+        &mut self,
+        path: &Path,
+        files: Vec<(PathBuf, String, Stamp)>,
+        method: &str,
+        params: Value,
+        kind: Pending,
+    ) -> Option<u64> {
+        let i = self.server_of(path)?;
+        let s = self.servers.get_mut(i)?;
+        s.read_files(files);
+        let id = s.request_held(method, params, kind)?;
+        Some(((i as u64) << ID_SHIFT) | id)
+    }
+
+    /// Names the files in a message of the current event's server as the tabs do.
+    pub fn tab_uris(&self, v: &mut Value) {
+        if let Some(s) = self.servers.get(self.current) {
+            s.tab_uris(v);
+        }
     }
 
     /// Sends a request whose params name no document (`workspace/executeCommand`) to the server
@@ -811,7 +1081,8 @@ mod tests {
         let opts = init_options(&cmd, &d).expect("options");
         assert_eq!(opts["tsserver"]["path"], json!(std::fs::canonicalize(&ts).unwrap().to_string_lossy()));
         // The project brings its own TypeScript: the server takes that one.
-        std::fs::create_dir_all(d.join("node_modules/typescript")).unwrap();
+        std::fs::create_dir_all(d.join("node_modules/typescript/lib")).unwrap();
+        std::fs::write(d.join("node_modules/typescript/lib/tsserver.js"), "").unwrap();
         assert_eq!(init_options(&cmd, &d), None);
         assert_eq!(init_options(&["clangd".to_string()], Path::new("/")), None);
         let _ = std::fs::remove_dir_all(&d);
@@ -838,5 +1109,19 @@ mod tests {
             }
             assert_eq!((s.state, s.restarts), (LspState::Off, 0), "started at once, not counted as a crash");
         }
+    }
+
+    #[test]
+    fn files_known_under_two_paths_are_listed_once() {
+        let mut s = Server::new(vec!["clangd".into()], vec!["c"], PathBuf::from("/link"), Arc::new(OnceLock::new()));
+        s.links = vec![(PathBuf::from("/real"), PathBuf::from("/link"))];
+        let (one, two) = (json!({"newText": "a"}), json!({"newText": "b"}));
+        let mut v = json!({"changes": {"file:///real/a.c": [one, two], "file:///link/a.c": [one]},
+                           "list": [{"uri": "file:///real/a.c"}, {"uri": "file:///link/a.c"}], "data": [0, 0, 1]});
+        s.tab_uris(&mut v);
+        assert_eq!(
+            v,
+            json!({"changes": {"file:///link/a.c": [one, two]}, "list": [{"uri": "file:///link/a.c"}], "data": [0, 0, 1]})
+        );
     }
 }

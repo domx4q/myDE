@@ -66,6 +66,9 @@ pub fn render_console(
             if cell.bold() {
                 s = s.add_modifier(Modifier::BOLD);
             }
+            if cell.dim() {
+                s = s.add_modifier(Modifier::DIM);
+            }
             if cell.italic() {
                 s = s.add_modifier(Modifier::ITALIC);
             }
@@ -103,7 +106,7 @@ mod tests {
     #[test]
     fn screen_rows_colors_marks_and_cursor() {
         let mut p = vt100::Parser::new(3, 30, 0);
-        p.process(b"hello \x1b[31mred\x1b[0m\r\nmain.c:3:1: error: x\r\n$ ");
+        p.process(b"hello \x1b[31mred\x1b[0m\x1b[2mdim\x1b[0m\r\nmain.c:3:1: error: x\r\n$ ");
         let area = Rect::new(0, 0, 30, 4);
         let mut buf = Buffer::empty(area);
         let t = Theme::darcula();
@@ -113,6 +116,7 @@ mod tests {
         assert!(lines[0].starts_with(" Run: main"));
         assert!(lines[1].starts_with("hello red"));
         assert_eq!(buf[(6, 1)].fg, Color::Indexed(1));
+        assert!(buf[(9, 1)].modifier.contains(Modifier::DIM) && !buf[(8, 1)].modifier.contains(Modifier::DIM));
         assert!(buf[(0, 2)].modifier.contains(Modifier::UNDERLINED));
         assert_eq!(buf[(0, 2)].fg, t.error);
         assert!(!buf[(12, 2)].modifier.contains(Modifier::UNDERLINED));

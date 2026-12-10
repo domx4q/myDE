@@ -236,8 +236,14 @@ pub struct FindPathState {
     pub hits: Vec<myde_core::pathsearch::Hit>,
     pub selected: usize,
     pub more: bool,
+    /// Files left out because of their size.
+    pub skipped: usize,
+    /// The file listing stopped at its limit.
+    pub truncated: bool,
     pub done: bool,
     pub running: Option<crate::findpath::Running>,
+    /// End of the text Enter just put in: the first hit from there on is selected next.
+    pub after: Option<(PathBuf, usize, usize)>,
     /// The field changed: search again at this time (debounce).
     pub due: Option<std::time::Instant>,
     pub first: usize,

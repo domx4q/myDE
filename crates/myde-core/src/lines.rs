@@ -3,6 +3,7 @@
 use crate::Settings;
 use crate::document::{Document, Edit};
 use crate::edit::{copy_text, per_sel, selected_lines};
+use crate::lexer::{Tok, lex_line, line_states};
 use crate::selection::{Selection, Selections};
 use crate::text::{first_non_ws, last_line, line_end, line_start, line_string, pos_at_col, visual_col, word_at};
 use crate::transaction::{Assoc, Change, Transaction};
@@ -120,12 +121,18 @@ pub fn join_lines(doc: &Document) -> Option<Edit> {
         if b > last {
             continue;
         }
+        // The text joined so far is empty or ends with a blank: it needs no other one.
+        let mut spaced = true;
         for l in a..b {
             let from = line_end(rope, l);
             let to = first_non_ws(rope, l + 1);
             let cur = line_string(rope, l);
+            // An empty line in between adds nothing: the words around it still need their blank.
+            if l == a || !cur.trim().is_empty() {
+                spaced = cur.is_empty() || cur.ends_with(char::is_whitespace);
+            }
             let next_empty = to == line_end(rope, l + 1);
-            let sep = if cur.is_empty() || cur.ends_with(char::is_whitespace) || next_empty { "" } else { " " };
+            let sep = if spaced || next_empty || rope.get_char(to) == Some(')') { "" } else { " " };
             if l == a {
                 carets.push(Selection::caret((from as isize + delta) as usize));
             }
@@ -198,10 +205,35 @@ pub fn comment_line(doc: &Document, st: &Settings) -> Option<Edit> {
     Some(Edit::new(tx, sels))
 }
 
+/// The block comment (with its marks) the single caret stands in.
+fn comment_around(doc: &Document, open: &str, close: &str) -> Option<(usize, usize)> {
+    let (rope, s) = (doc.rope(), doc.sels().primary());
+    if !s.is_empty() {
+        return None;
+    }
+    let (before, after) = (rope.slice(..s.head).to_string(), rope.slice(s.head..).to_string());
+    let start = before.rfind(open).filter(|&i| !before[i + open.len()..].contains(close))?;
+    let end = after.find(close).filter(|&i| !after[..i].contains(open))?;
+    let from = before[..start].chars().count();
+    // Not the `/*` in a string.
+    let line = rope.char_to_line(from);
+    let state = line_states(doc.lang, rope)[line];
+    let col = from - rope.line_to_char(line);
+    let (spans, _) = lex_line(doc.lang, &line_string(rope, line), state);
+    let comment = spans.iter().any(|t| t.tok == Tok::Comment && t.start <= col && col < t.end);
+    comment.then(|| (from, s.head + after[..end + close.len()].chars().count()))
+}
+
 pub fn comment_block(doc: &Document) -> Option<Edit> {
     let (open, close) = doc.lang.block_comment()?;
     let (ol, cl) = (len_of(open), len_of(close));
+    let around = if doc.sels().len() == 1 { comment_around(doc, open, close) } else { None };
     Some(per_sel(doc, |rope, s| {
+        if let Some((from, to)) = around {
+            let inner = rope.slice(from + ol as usize..to - cl as usize).to_string();
+            let off = (s.head - from) as isize - ol;
+            return (Change { from, to, text: inner }, off, off);
+        }
         if s.is_empty() {
             return (Change { from: s.head, to: s.head, text: format!("{open}{close}") }, ol, ol);
         }

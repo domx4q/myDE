@@ -27,7 +27,6 @@ impl App {
         None
     }
 
-    #[cfg(feature = "find-in-path")]
     pub(crate) fn note_bytes(&self, _rel: &str) -> Option<Vec<u8>> {
         None
     }

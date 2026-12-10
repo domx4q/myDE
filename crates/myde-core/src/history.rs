@@ -29,6 +29,8 @@ pub struct History {
     redo: Vec<Group>,
     /// A joined group (one Vim command): `Some(false)` until its first step, then `Some(true)`.
     join: Option<bool>,
+    /// The carets when the joined group began (`A` moves them before its first step).
+    join_before: Option<Selections>,
 }
 
 impl History {
@@ -70,6 +72,7 @@ impl History {
                 return;
             }
         }
+        let before = self.join_before.take().unwrap_or(before);
         self.undo.push(Group {
             steps: vec![(tx, inverse)],
             before,
@@ -84,14 +87,16 @@ impl History {
         }
     }
 
-    /// Every step until `end_join` becomes one undo group.
-    pub fn begin_join(&mut self) {
+    /// Every step until `end_join` becomes one undo group; undoing it goes back to `before`.
+    pub fn begin_join(&mut self, before: Selections) {
         self.break_group();
         self.join = Some(false);
+        self.join_before = Some(before);
     }
 
     pub fn end_join(&mut self) {
         self.join = None;
+        self.join_before = None;
         self.break_group();
     }
 
@@ -105,6 +110,7 @@ impl History {
         let mut g = self.undo.pop()?;
         g.open = false;
         self.join = self.join.map(|_| false);
+        self.join_before = None;
         let txs = g.steps.iter().rev().map(|(_, inv)| inv.clone()).collect();
         let sels = g.before.clone();
         self.redo.push(g);
@@ -114,6 +120,7 @@ impl History {
     pub fn redo(&mut self) -> Option<(Vec<Transaction>, Selections)> {
         let g = self.redo.pop()?;
         self.join = self.join.map(|_| false);
+        self.join_before = None;
         let txs = g.steps.iter().map(|(tx, _)| tx.clone()).collect();
         let sels = g.after.clone();
         self.undo.push(g);

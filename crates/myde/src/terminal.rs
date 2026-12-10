@@ -2,6 +2,7 @@
 //! tool-window keys.
 
 use crate::app::App;
+use crate::bottom::{marked_text, page_key};
 use myde_core::textsel::{self, TextSel};
 use myde_term::console::Console;
 use myde_term::proc::{Proc, Spec};
@@ -16,6 +17,7 @@ const TERM_GLOBAL: &[&str] = &[
     "ActivateBookmarksToolWindow",
     "ActivateFindToolWindow",
     "ActivateRunToolWindow",
+    "ActivateDebugToolWindow",
     "ActivateProblemsViewToolWindow",
     "HideActiveWindow",
 ];
@@ -90,6 +92,9 @@ impl App {
             return true;
         }
         let Some(c) = &mut self.term.console else { return false };
+        if page_key(c, k) {
+            return true;
+        }
         // Typing moves on: a mark from before would point at old text.
         self.term.sel = None;
         match paste {
@@ -105,11 +110,11 @@ impl App {
     /// Ctrl+Shift+C in the terminal: the marked text, else everything (scrollback included).
     pub(crate) fn copy_terminal(&mut self) {
         let Some(c) = &mut self.term.console else { return };
-        let lines = c.lines();
-        if let Some(s) = self.term.sel.filter(|s| !s.is_empty(&lines)) {
-            // Screen rows are padded with blanks: they are no part of the text.
-            let text: Vec<String> = s.text(&lines).split('\n').map(|l| l.trim_end().to_string()).collect();
-            return self.copy_text(text.join("\n"), "Markierung");
+        if let Some(s) = &self.term.sel {
+            let text = marked_text(c, s);
+            if !text.is_empty() {
+                return self.copy_text(text, "Markierung");
+            }
         }
         let text = c.text();
         let n = text.lines().count();
@@ -140,7 +145,7 @@ impl App {
         self.term.press = Some((row, col));
         if clicks >= 2 {
             let line = self.term.console.as_mut().and_then(|c| c.lines().get(row).cloned()).unwrap_or_default();
-            let (a, b) = if clicks == 2 { textsel::word_at(&line, col) } else { (0, line.trim_end().chars().count()) };
+            let (a, b) = if clicks == 2 { textsel::word_cells(&line, col) } else { (0, usize::MAX) };
             self.term.sel = Some(TextSel { anchor: (row, a), head: (row, b) });
         }
     }

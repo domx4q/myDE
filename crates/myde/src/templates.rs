@@ -49,7 +49,7 @@ impl Templates {
         match std::fs::read_to_string(config_dir.join("templates.toml")) {
             Ok(s) => match toml::from_str::<File>(&s) {
                 Ok(f) => errors = t.add(f.template),
-                Err(e) => errors.push(e.to_string()),
+                Err(e) => errors.push(crate::config::toml_error(&s, &e)),
             },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => errors.push(e.to_string()),
@@ -114,7 +114,8 @@ fn parent(lang: &str) -> Option<&'static str> {
 
 impl App {
     /// Start and text of the word before the primary caret, if a template may be expanded there:
-    /// C file, empty selection, not in a comment, string or `#include` line.
+    /// C file, empty selection, not in a comment, string or `#include`, `package` or `import` line, no
+    /// member (`p->x`).
     pub(crate) fn template_prefix(&mut self) -> Option<(usize, String)> {
         let (start, word) = {
             let dv = self.active_doc()?;
@@ -123,12 +124,18 @@ impl App {
             if self.templates.all_in(dv.doc.lang.id).next().is_none() || !p.is_empty() {
                 return None;
             }
-            if line_string(rope, rope.char_to_line(p.head)).trim_start().starts_with("#include") {
+            // Names of files and packages (`package main`) are no abbreviations.
+            let line = line_string(rope, rope.char_to_line(p.head));
+            if ["#include", "package ", "import "].iter().any(|w| line.trim_start().starts_with(w)) {
                 return None;
             }
             let mut start = p.head;
             while start > 0 && is_word_char(rope.char(start - 1)) {
                 start -= 1;
+            }
+            // `p->for` is a member, whatever it is called.
+            if crate::completion::after_member_access(rope, start) {
+                return None;
             }
             (start, rope.slice(start..p.head).to_string())
         };
@@ -203,6 +210,7 @@ impl App {
                 text: t.abbr.clone(),
                 snippet: false,
                 range: None,
+                extra: Vec::new(),
             })
             .collect()
     }

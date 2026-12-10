@@ -304,6 +304,13 @@ pub struct SettingsState {
     pub editing: Option<(usize, TextField)>,
 }
 
+impl SettingsState {
+    /// Number of rows the filter leaves.
+    pub(crate) fn rows(&self) -> usize {
+        visible(&all(), &self.filter.text).len()
+    }
+}
+
 /// A row of the dialog: a setting (index in `all()`) or the file itself.
 #[derive(Clone, Copy, PartialEq)]
 enum Row {
@@ -360,7 +367,12 @@ impl App {
                 KeyCode::Esc => st.editing = None,
                 KeyCode::Enter => {
                     let (i, input) = (*i, field.text.clone());
-                    match list[i].value(&self.saved_config).parse(&input, list[i].range) {
+                    let val = list[i].value(&self.saved_config).parse(&input, list[i].range);
+                    let problem = match &val {
+                        Ok(Val::Text(t)) => crate::config::text_problem(&list[i].key, t),
+                        _ => None,
+                    };
+                    match problem.map_or(val, Err) {
                         Ok(v) => {
                             if self.write_setting(&list[i], Some(v)) {
                                 if let Overlay::Settings(st) = &mut self.overlay {
@@ -510,15 +522,15 @@ impl App {
             Ok(t) => t,
             Err(e) => return self.set_error(format!("config.toml: {e} – {keep}")),
         };
-        match toml::from_str::<Config>(&text) {
+        match Config::parse(&text) {
             Ok(c) => {
                 self.apply_config(c);
-                match crate::config::unknown_features(&text) {
+                match crate::config::problems(&text) {
                     Some(m) => self.set_error(m),
                     None => self.set_status("Einstellungen übernommen"),
                 }
             }
-            Err(e) => self.set_error(format!("config.toml: {e} – {keep}")),
+            Err(e) => self.set_error(format!("{e} – {keep}")),
         }
     }
 

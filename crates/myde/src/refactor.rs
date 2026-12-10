@@ -38,6 +38,25 @@ pub struct RenameWait {
     since: Instant,
 }
 
+/// The name the server renames to before the user has typed one (nothing of it is applied).
+const PROBE: &str = "mydeProbe";
+
+/// Languages where one word can name a field and a variable (`P { x }`, `{ x }`): replacing it as
+/// a reference would rename both. The server's rename writes `x: new` there.
+fn has_shorthand(path: &Path) -> bool {
+    matches!(myde_core::Lang::from_path(path).id, "rust" | "javascript" | "typescript")
+}
+
+/// The places of the name from `references` or from a rename to `PROBE`; `None` when that rename
+/// writes more than the name somewhere: then only the server can do it.
+fn rename_places(result: &Value) -> Option<Vec<(PathBuf, LspRange)>> {
+    if result.get("changes").or(result.get("documentChanges")).is_none() {
+        return Some(parse_locations(result));
+    }
+    let edits = parse_workspace_edit(result).into_iter().flat_map(|(p, e)| e.into_iter().map(move |e| (p.clone(), e)));
+    edits.map(|(p, (range, text))| (text == PROBE).then_some((p, range))).collect()
+}
+
 /// "3 Stellen in 2 Dateien umbenannt", singular where it is one.
 fn renamed_text(places: usize, files: usize) -> String {
     let p = if places == 1 { "1 Stelle".to_string() } else { format!("{places} Stellen") };
@@ -162,7 +181,7 @@ impl App {
             return changes;
         }
         let lines: Vec<(usize, usize)> = touched.iter().map(|&(a, b)| (a + 1, b + 1)).collect();
-        let style = crate::format::style_arg(&dv.doc.path, &self.config.format.style, &self.settings);
+        let style = crate::format::style_arg(&dv.doc.path, &self.config.format.style, &self.settings.for_doc(&dv.doc));
         let Ok(repls) =
             crate::format::run_lines(&self.config.format.command, &style, &dv.doc.path, &new.to_string(), &lines)
         else {
@@ -197,9 +216,11 @@ impl App {
         let pos = to_lsp_in(rope, head, self.lsp.enc_of(&dv.doc.path));
         let params = json!({"textDocument": {"uri": path_to_uri(&dv.doc.path)}, "position": pos_json(pos),
                             "context": {"includeDeclaration": true}});
-        let pending = Pending::References { word, from: (dv.doc.path.clone(), head) };
+        let path = dv.doc.path.clone();
+        let files = self.unread_files(&path, &word);
+        let pending = Pending::References { word, from: (path.clone(), head) };
         self.lsp.sync(&self.docs);
-        if self.lsp.request("textDocument/references", params, pending).is_none() {
+        if self.lsp.request_reading(&path, files, "textDocument/references", params, pending).is_none() {
             self.set_status(self.not_ready());
         }
     }
@@ -365,10 +386,18 @@ impl App {
     fn ask_rename_places(&mut self, old: String, from: (PathBuf, usize)) {
         let enc = self.lsp.enc_of(&from.0);
         let Some(dv) = self.active_doc() else { return };
-        let params = json!({"textDocument": {"uri": path_to_uri(&from.0)}, "position": pos_json(to_lsp_in(dv.doc.rope(), from.1, enc)),
-                            "context": {"includeDeclaration": true}});
-        let pending = Pending::InplaceRename { old: old.clone(), from: from.clone(), version: dv.doc.version() };
-        match self.lsp.request("textDocument/references", params, pending) {
+        let mut params = json!({"textDocument": {"uri": path_to_uri(&from.0)}, "position": pos_json(to_lsp_in(dv.doc.rope(), from.1, enc))});
+        let method = if has_shorthand(&from.0) {
+            params["newName"] = json!(PROBE);
+            "textDocument/rename"
+        } else {
+            params["context"] = json!({"includeDeclaration": true});
+            "textDocument/references"
+        };
+        let pending =
+            Pending::InplaceRename { old: old.clone(), from: from.clone(), version: dv.doc.version(), refs: None };
+        let files = self.unread_files(&from.0, &old);
+        match self.lsp.request_reading(&from.0, files, method, params, pending) {
             Some(id) => {
                 if let Some(w) = &mut self.rename_wait {
                     w.id = id;
@@ -385,9 +414,38 @@ impl App {
         self.overlay = Overlay::Rename(RenameState { field: TextField::selected(name), doc, pos, old });
     }
 
+    /// The server gave an error instead of the places: the dialog asks its rename directly. Where
+    /// that was asked already it would only be refused again.
+    pub(crate) fn on_places_refused(
+        &mut self,
+        e: &str,
+        old: String,
+        from: (PathBuf, usize),
+        version: u64,
+        refs: Option<Value>,
+    ) {
+        if !has_shorthand(&from.0) {
+            return self.on_inplace_references(Value::Null, old, from, version, refs);
+        }
+        if let Some(w) = self.rename_wait.take() {
+            // rust-analyzer about a module: its file would have to be renamed too.
+            let why =
+                if e.contains("rename capability") { "die Datei des Moduls müsste mit umbenannt werden" } else { e };
+            let typed = if w.keys.is_empty() { "" } else { " – Getipptes verworfen" };
+            self.set_error(format!("Umbenennen nicht möglich: {why}{typed}"));
+        }
+    }
+
     /// The places of the name: those in this file become linked fields, the others wait for the
     /// commit. Without a place at the caret the dialog takes over.
-    pub(crate) fn on_inplace_references(&mut self, result: Value, old: String, from: (PathBuf, usize), version: u64) {
+    pub(crate) fn on_inplace_references(
+        &mut self,
+        result: Value,
+        old: String,
+        from: (PathBuf, usize),
+        version: u64,
+        refs: Option<Value>,
+    ) {
         if self.rename_wait.is_none() {
             return;
         }
@@ -403,10 +461,35 @@ impl App {
             return self.set_error(format!("{} ist schreibgeschützt", self.docs[i].title()));
         }
         let enc = self.lsp.enc_of(&from.0);
+        // The references of a virtual method lack the calls of its overrides, clangd's rename has
+        // them (but not the uses in macros).
+        if refs.is_none() && self.docs[i].doc.lang.id == "cpp" && self.lsp.read_by(&from.0).is_some() {
+            let pos = pos_json(to_lsp_in(self.docs[i].doc.rope(), from.1, enc));
+            let params = json!({"textDocument": {"uri": path_to_uri(&from.0)}, "position": pos,
+                                "newName": format!("{old}_myde")});
+            let pending =
+                Pending::InplaceRename { old: old.clone(), from: from.clone(), version, refs: Some(result.clone()) };
+            if let (Some(id), Some(w)) =
+                (self.lsp.request("textDocument/rename", params, pending), self.rename_wait.as_mut())
+            {
+                w.id = id;
+                return;
+            }
+        }
+        let Some(mut found) = rename_places(refs.as_ref().unwrap_or(&result)) else {
+            self.open_rename_dialog(old.clone(), &old, from);
+            return self.replay_rename_keys();
+        };
+        if refs.is_some() {
+            for (path, edits) in parse_workspace_edit(&result) {
+                found.extend(edits.into_iter().map(|(r, _)| (path.clone(), r)));
+            }
+        }
         let rope = self.docs[i].doc.rope();
         let mut places = Vec::new();
         let mut others: Vec<(PathBuf, Vec<LspRange>)> = Vec::new();
-        for (path, r) in parse_locations(&result) {
+        let (locations, bodies) = self.split_macro_uses(found, &old);
+        for (path, r) in locations.into_iter().chain(bodies) {
             if path == from.0 {
                 let (a, b) = (from_lsp_in(rope, r.0, enc), from_lsp_in(rope, r.1, enc));
                 // Only whole names: places inside a longer word could overlap.
@@ -415,6 +498,7 @@ impl App {
                 }
             } else {
                 match others.iter_mut().find(|(p, _)| *p == path) {
+                    Some((_, v)) if v.contains(&r) => {}
                     Some((_, v)) => v.push(r),
                     None => others.push((path, vec![r])),
                 }
@@ -435,6 +519,50 @@ impl App {
         self.completion = None;
         self.signature = None;
         self.replay_rename_keys();
+    }
+
+    /// clangd reports a name used in a macro's body at the macro's name: those places go, and the
+    /// ones in the `#define`s come back as the second list.
+    #[allow(clippy::type_complexity)]
+    fn split_macro_uses(
+        &self,
+        locations: Vec<(PathBuf, LspRange)>,
+        old: &str,
+    ) -> (Vec<(PathBuf, LspRange)>, Vec<(PathBuf, LspRange)>) {
+        if locations.iter().any(|(p, _)| !matches!(myde_core::Lang::from_path(p).id, "c" | "cpp")) {
+            return (locations, Vec::new());
+        }
+        let mut texts: HashMap<PathBuf, Rope> = HashMap::new();
+        let mut text = |p: &Path| {
+            let load = || match self.docs.iter().find(|d| d.doc.path == p) {
+                Some(d) => d.doc.rope().clone(),
+                None => Rope::from_str(&disk_text(p, myde_core::fileio::MAX_EDITABLE).unwrap_or_default()),
+            };
+            texts.entry(p.to_path_buf()).or_insert_with(load).clone()
+        };
+        let word = |rope: &Rope, p: &Path, r: &LspRange| {
+            let (a, b) = word_at(rope, from_lsp_in(rope, r.0, self.lsp.enc_of(p)));
+            rope.slice(a..b).to_string()
+        };
+        let named: Vec<String> = locations.iter().map(|(p, r)| word(&text(p), p, r)).collect();
+        let used: Vec<String> = named.iter().filter(|w| *w != old && !w.is_empty()).cloned().collect();
+        if used.is_empty() {
+            return (locations, Vec::new());
+        }
+        let bodies = self.macro_body_places(used, old);
+        if bodies.is_empty() {
+            return (locations, Vec::new());
+        }
+        let keep = locations.into_iter().zip(named).filter(|(_, w)| w == old).map(|(l, _)| l).collect();
+        let len = old.chars().count();
+        let range = |(p, l, c): (PathBuf, usize, usize)| {
+            let rope = text(&p);
+            let at = rope.line_to_char(l) + c;
+            let enc = self.lsp.enc_of(&p);
+            let r = (to_lsp_in(&rope, at, enc), to_lsp_in(&rope, at + len, enc));
+            (p, r)
+        };
+        (keep, bodies.into_iter().map(range).collect())
     }
 
     pub fn in_inplace_rename(&self) -> bool {
@@ -560,8 +688,10 @@ impl App {
         let params = json!({"textDocument": {"uri": path_to_uri(&st.doc)}, "position": pos_json(pos),
                             "newName": name});
         let versions = self.docs.iter().map(|d| (d.doc.path.clone(), d.doc.version())).collect();
+        let files = self.unread_files(&st.doc, &st.old);
         self.lsp.sync(&self.docs);
-        if self.lsp.request("textDocument/rename", params, Pending::Rename { versions }).is_none() {
+        let pending = Pending::Rename { versions };
+        if self.lsp.request_reading(&st.doc, files, "textDocument/rename", params, pending).is_none() {
             self.set_status(self.not_ready());
         }
     }
@@ -781,8 +911,12 @@ impl App {
     }
 }
 
-/// The type in a hover text: its `Type:` line, for a function its signature (last code line).
-fn hover_type(hover: &str) -> Option<String> {
+/// The type in a hover text. clangd: its `Type:` line, for a function its signature (last code
+/// line). Other servers (`c` false) start with the declaration, rust-analyzer after the module path.
+fn hover_type(hover: &str, c: bool) -> Option<String> {
+    if !c {
+        return hover.lines().map(str::trim).find(|l| l.contains([' ', '('])).map(String::from);
+    }
     if let Some(t) = hover.lines().find_map(|l| l.strip_prefix("Type: ")) {
         return Some(t.trim().to_string());
     }
@@ -811,7 +945,8 @@ impl App {
         if here != Some((from.0, from.1, version)) || !matches!(self.overlay, Overlay::None) {
             return;
         }
-        match myde_lsp::protocol::parse_hover(&result).as_deref().and_then(hover_type) {
+        let c = self.active_doc().is_some_and(|d| matches!(d.doc.lang.id, "c" | "cpp"));
+        match myde_lsp::protocol::parse_hover(&result).and_then(|h| hover_type(&h, c)) {
             Some(t) => self.overlay = Overlay::Doc(crate::overlay::DocState::new("Typ", vec![t])),
             None => self.set_status("Kein Typ an dieser Stelle"),
         }

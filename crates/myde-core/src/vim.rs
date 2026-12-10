@@ -171,8 +171,9 @@ pub enum Ins {
     Above,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum VKind {
+    #[default]
     Char,
     Line,
     Block,
@@ -222,8 +223,10 @@ pub enum Kind {
     Act(Act),
     /// Visual: select a text object.
     Select(Object, bool),
-    /// Visual: operator on the selection; true = whole lines (`D`, `Y`).
+    /// Visual: operator on the selection; true = whole lines (`X`, `S`).
     VisualOp(Op, bool),
+    /// Visual `D` `C` `Y`: whole lines; in a block `D` and `C` work up to the line ends.
+    VisualToEnd(Op),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -241,7 +244,7 @@ impl Cmd {
     /// Changes the text (for `.` and for one undo step).
     pub fn changes(&self) -> bool {
         match self.kind {
-            Kind::Op(op, _) | Kind::VisualOp(op, _) => op != Op::Yank,
+            Kind::Op(op, _) | Kind::VisualOp(op, _) | Kind::VisualToEnd(op) => op != Op::Yank,
             Kind::Act(a) => matches!(
                 a,
                 Act::Insert(_)
@@ -398,14 +401,14 @@ const VISUAL: &[(&str, Kind)] = &[
     ("x", K::VisualOp(Op::Delete, false)),
     ("\u{e000}", K::VisualOp(Op::Delete, false)),
     ("X", K::VisualOp(Op::Delete, true)),
-    ("D", K::VisualOp(Op::Delete, true)),
+    ("D", K::VisualToEnd(Op::Delete)),
     ("c", K::VisualOp(Op::Change, false)),
     ("s", K::VisualOp(Op::Change, false)),
-    ("C", K::VisualOp(Op::Change, true)),
+    ("C", K::VisualToEnd(Op::Change)),
     ("S", K::VisualOp(Op::Change, true)),
     ("R", K::VisualOp(Op::Change, true)),
     ("y", K::VisualOp(Op::Yank, false)),
-    ("Y", K::VisualOp(Op::Yank, true)),
+    ("Y", K::VisualToEnd(Op::Yank)),
     (">", K::VisualOp(Op::Indent, true)),
     ("<", K::VisualOp(Op::Outdent, true)),
     ("~", K::VisualOp(Op::Toggle, false)),
@@ -811,6 +814,7 @@ pub fn target(rope: &Rope, pos: usize, m: Motion, count: Option<usize>, op: bool
         M::LineUp if line > 0 => first_non_ws(rope, line.saturating_sub(n)),
         M::Line => first_non_ws(rope, (line + n - 1).min(last)),
         M::WordFwd(big) => repeat(&|p| word_fwd(rope, p, big)),
+        M::WordBack(_) | M::WordEndBack(_) if pos == 0 => return None,
         M::WordBack(big) => repeat(&|p| word_back(rope, p, big)),
         M::WordEnd(big) => repeat(&|p| word_end(rope, p, big)),
         M::WordEndBack(big) => repeat(&|p| word_end_back(rope, p, big)),
@@ -820,8 +824,8 @@ pub fn target(rope: &Rope, pos: usize, m: Motion, count: Option<usize>, op: bool
         M::FirstLine => first_non_ws(rope, count.map_or(0, |c| c - 1).min(last)),
         M::LastLine => first_non_ws(rope, count.map_or(last, |c| c - 1).min(last)),
         M::Find(c, fwd, till) => find_char(rope, pos, c, fwd, till, n, false)?,
-        M::ParaFwd => para(rope, line, n, true),
-        M::ParaBack => para(rope, line, n, false),
+        M::ParaFwd => para(rope, line, n, true)?,
+        M::ParaBack => para(rope, line, n, false)?,
         _ => return None,
     })
 }
@@ -830,30 +834,27 @@ fn is_empty_line(rope: &Rope, l: usize) -> bool {
     line_start(rope, l) == line_end(rope, l)
 }
 
-fn para(rope: &Rope, line: usize, n: usize, fwd: bool) -> usize {
+/// `}` and `{`: the next empty line, or the end of the text; `None` when the count goes further.
+fn para(rope: &Rope, line: usize, n: usize, fwd: bool) -> Option<usize> {
     let last = last_text_line(rope);
+    let edge = if fwd { last } else { 0 };
     let mut l = line;
-    for _ in 0..n {
-        if fwd {
-            while l < last && is_empty_line(rope, l) {
-                l += 1;
+    for k in 1..=n {
+        let mut text = !is_empty_line(rope, l);
+        loop {
+            // `>`: the caret may be on the empty line after the final line break.
+            if l == edge || (fwd && l > edge) {
+                return (k == n).then(|| if fwd { line_end(rope, l) } else { 0 });
             }
-            while l < last && !is_empty_line(rope, l) {
-                l += 1;
+            l = if fwd { l + 1 } else { l - 1 };
+            let empty = is_empty_line(rope, l);
+            if text && empty {
+                break;
             }
-            if !is_empty_line(rope, l) {
-                return line_end(rope, last);
-            }
-        } else {
-            while l > 0 && is_empty_line(rope, l) {
-                l -= 1;
-            }
-            while l > 0 && !is_empty_line(rope, l) {
-                l -= 1;
-            }
+            text |= !empty;
         }
     }
-    line_start(rope, l)
+    Some(line_start(rope, l))
 }
 
 /// `%`: the partner of the first bracket at or after the caret on its line.
@@ -876,7 +877,7 @@ pub fn object_range(
         Object::Word(big) => word_object(rope, pos, big, around).map(|(a, b)| (a, b, false)),
         Object::Pair(open) => pair_object(rope, pos, open, around, list),
         Object::Quote(q) => quote_object(rope, pos, q, around).map(|(a, b)| (a, b, false)),
-        Object::Para => Some(para_object(rope, pos, around)),
+        Object::Para => para_object(rope, pos, around),
     }
 }
 
@@ -920,6 +921,20 @@ fn word_object(rope: &Rope, pos: usize, big: bool, around: bool) -> Option<(usiz
         l -= 1;
     }
     Some((if l > s { l } else { a }, b))
+}
+
+/// The word `*` and `#` search: the one under the caret, else the next one on the line; without
+/// any the run of other chars there. From, to, and whether it is a word.
+pub fn star_word(rope: &Rope, pos: usize) -> Option<(usize, usize, bool)> {
+    let line = rope.char_to_line(pos);
+    let (s, e) = (line_start(rope, line), line_end(rope, line));
+    let run = |ok: &dyn Fn(char) -> bool| {
+        let p = (pos..e).find(|&p| ok(ch(rope, p)))?;
+        let a = (s..p).rev().take_while(|&q| ok(ch(rope, q))).last().unwrap_or(p);
+        Some((a, (p..e).find(|&q| !ok(ch(rope, q))).unwrap_or(e)))
+    };
+    let word = run(&is_word_char).map(|(a, b)| (a, b, true));
+    word.or_else(|| run(&|c| class(c, false) == 2).map(|(a, b)| (a, b, false)))
 }
 
 fn closing(open: char) -> char {
@@ -1039,7 +1054,7 @@ fn quote_object(rope: &Rope, pos: usize, q: char, around: bool) -> Option<(usize
     Some((if l > s { l } else { a }, b + 1))
 }
 
-fn para_object(rope: &Rope, pos: usize, around: bool) -> (usize, usize, bool) {
+fn para_object(rope: &Rope, pos: usize, around: bool) -> Option<(usize, usize, bool)> {
     let last = last_text_line(rope);
     let white = |l: usize| crate::text::line_string(rope, l).trim().is_empty();
     let line = rope.char_to_line(pos).min(last);
@@ -1057,6 +1072,9 @@ fn para_object(rope: &Rope, pos: usize, around: bool) -> (usize, usize, bool) {
             while b < last && white(b + 1) != w {
                 b += 1;
             }
+        } else if w {
+            // `dap` on the empty lines at the end: there is no paragraph after them.
+            return None;
         } else if a > 0 {
             a -= 1;
             while a > 0 && white(a - 1) != w {
@@ -1064,7 +1082,7 @@ fn para_object(rope: &Rope, pos: usize, around: bool) -> (usize, usize, bool) {
             }
         }
     }
-    (line_start(rope, a), line_end(rope, b), true)
+    Some((line_start(rope, a), line_end(rope, b), true))
 }
 
 /// Ctrl+A / Ctrl+X: the number at or after the caret on its line → (from, to, new text).
@@ -1104,7 +1122,8 @@ pub fn pattern(p: &str) -> String {
     p.replace("\\<", "\\b").replace("\\>", "\\b")
 }
 
-/// Vim replacement text → regex crate: `\1` → `${1}`, `&` → `${0}`, `\&` → `&`, `$` → `$$`.
+/// Vim replacement text → regex crate: `\1` → `${1}`, `&` → `${0}`, `\&` → `&`, `$` → `$$`;
+/// `\r` (Vim) and `\n` are a line break.
 pub fn replacement(r: &str) -> String {
     let mut out = String::new();
     let mut it = r.chars();
@@ -1112,7 +1131,7 @@ pub fn replacement(r: &str) -> String {
         match c {
             '\\' => match it.next() {
                 Some(d @ '0'..='9') => out.push_str(&format!("${{{d}}}")),
-                Some('n') => out.push('\n'),
+                Some('n' | 'r') => out.push('\n'),
                 Some('t') => out.push('\t'),
                 Some('$') => out.push_str("$$"),
                 Some(o) => out.push(o),
@@ -1128,6 +1147,7 @@ pub fn replacement(r: &str) -> String {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Substitute {
+    /// Empty: the last search pattern.
     pub pattern: String,
     pub replacement: String,
     pub global: bool,
@@ -1166,9 +1186,6 @@ pub fn parse_substitute(cmd: &str) -> Option<Result<Substitute, String>> {
     if let Some(bad) = flags.chars().find(|c| !matches!(c, 'g' | 'i' | 'I')) {
         return Some(Err(format!("Unbekannte Option für :s: {bad}")));
     }
-    if parts[0].is_empty() {
-        return Some(Err("Kein Suchmuster".into()));
-    }
     Some(Ok(Substitute {
         pattern: pattern(&parts[0]),
         replacement: replacement(parts.get(1).map_or("", |s| s)),
@@ -1181,7 +1198,7 @@ pub fn parse_substitute(cmd: &str) -> Option<Result<Substitute, String>> {
 pub type Lines = Option<(usize, usize)>;
 
 /// Line range at the start of an Ex command: `%`, `.`, `$`, `N`, `'<,'>`, `a,b`.
-/// Returns 0-based lines (if any) and the rest of the command.
+/// Returns 0-based lines (if any, also such after the last one) and the rest of the command.
 pub fn parse_range(
     cmd: &str,
     current: usize,
@@ -1218,7 +1235,7 @@ pub fn parse_range(
             line = Some(if sign == '+' { b.saturating_add(k) } else { b.saturating_sub(k) });
             rest = &rest[1 + digits..];
         }
-        Ok((line.map(|l| l.min(last)), rest))
+        Ok((line, rest))
     }
     let (a, rest) = addr(cmd, current, last, visual)?;
     let Some(a) = a else { return Ok((None, rest)) };
@@ -1427,7 +1444,7 @@ mod tests {
         assert_eq!(parse_range("2,4s", 0, 9, None).unwrap(), (Some((1, 3)), "s"));
         assert_eq!(parse_range(".,$d", 2, 9, None).unwrap(), (Some((2, 9)), "d"));
         assert_eq!(parse_range("'<,'>s", 0, 9, Some((4, 6))).unwrap(), (Some((4, 6)), "s"));
-        assert_eq!(parse_range("12", 0, 9, None).unwrap(), (Some((9, 9)), ""));
+        assert_eq!(parse_range("12", 0, 9, None).unwrap(), (Some((11, 11)), ""));
         assert_eq!(parse_range("w", 0, 9, None).unwrap(), (None, "w"));
         assert_eq!(parse_range(".+2", 1, 9, None).unwrap(), (Some((3, 3)), ""));
         assert_eq!(pattern("\\<ab\\>"), "\\bab\\b");

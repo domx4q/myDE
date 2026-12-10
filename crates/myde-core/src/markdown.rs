@@ -122,7 +122,8 @@ struct Builder {
     inl: Option<(InlKind, Inl)>,
     styles: Styles,
     links: Vec<(String, usize)>,
-    image: Option<String>,
+    /// Alternative text and address of the image being read.
+    image: Option<(String, String)>,
     code: Option<(Option<Lang>, String)>,
 }
 
@@ -162,7 +163,7 @@ impl Builder {
             code.push_str(t);
             return;
         }
-        if let Some(alt) = &mut self.image {
+        if let Some((alt, _)) = &mut self.image {
             alt.push_str(t);
             return;
         }
@@ -200,7 +201,12 @@ impl Builder {
                 // Notes are mostly C: a block without a name is C too.
                 let lang = match kind {
                     CodeBlockKind::Indented => Some(Lang::C),
-                    CodeBlockKind::Fenced(name) => match name.split_whitespace().next().unwrap_or("") {
+                    // Also `rust,ignore` and pandoc's `{.c .numberLines}`.
+                    CodeBlockKind::Fenced(name) => match name
+                        .split(|c: char| c.is_whitespace() || matches!(c, ',' | '{' | '}'))
+                        .find(|s| !s.is_empty())
+                        .map_or("", |n| n.trim_start_matches('.'))
+                    {
                         "" => Some(Lang::C),
                         n => Lang::from_name(n),
                     },
@@ -238,7 +244,7 @@ impl Builder {
                 let at = self.inl.as_ref().map_or(0, |(_, i)| i.len());
                 self.links.push((dest_url.to_string(), at));
             }
-            Tag::Image { .. } => self.image = Some(String::new()),
+            Tag::Image { dest_url, .. } => self.image = Some((String::new(), dest_url.to_string())),
             _ => {}
         }
     }
@@ -331,7 +337,9 @@ impl Builder {
                 }
             }
             TagEnd::Image => {
-                if let Some(alt) = self.image.take() {
+                if let Some((alt, url)) = self.image.take() {
+                    // `![](netz.png)`: the file name at least says which one.
+                    let alt = if alt.trim().is_empty() { url.rsplit('/').next().unwrap_or("") } else { &alt };
                     self.text(&format!("[Bild: {alt}]"), Look { dim: true, ..Look::default() });
                 }
             }
@@ -650,6 +658,17 @@ fn table_lines(head: &[Inl], rows: &[Vec<Inl>], w: usize) -> Vec<Line> {
     let total: usize = widths.iter().sum();
     let avail = w - sep;
     if total > avail {
+        // Nor than its longest word, if there is room: a column of text must not break "Name".
+        let mut words = least.clone();
+        for row in std::iter::once(head).chain(rows.iter().map(Vec::as_slice)) {
+            for (i, cell) in row.iter().enumerate() {
+                let longest = cell.split(|(c, _)| *c == ' ').map(|word| word.iter().map(|(c, _)| cw(*c)).sum());
+                words[i] = words[i].max(longest.max().unwrap_or(0));
+            }
+        }
+        if words.iter().sum::<usize>() <= avail {
+            least = words;
+        }
         let mut shrunk: Vec<usize> = (0..n).map(|i| (widths[i] * avail / total).max(least[i])).collect();
         while shrunk.iter().sum::<usize>() > avail {
             let i = (0..n).filter(|&i| shrunk[i] > least[i]).max_by_key(|&i| shrunk[i]).expect("room checked");
@@ -773,7 +792,18 @@ mod tests {
         assert_eq!(r.texts(), ["A │ Bee", "──┼────", "1 │ 2"]);
         assert!(look_of(&r, 0, "Bee").bold);
         let n = render("| Spalte eins | Zwei |\n|---|---|\n| a b c d e f g | h |\n", 14);
-        assert_eq!(n.texts(), ["Spalte   │ Zwe", "eins     │ i", "─────────┼────", "a b c d  │ h", "e f g    │"]);
+        assert_eq!(n.texts(), ["Spalte  │ Zwei", "eins    │", "────────┼─────", "a b c d │ h", "e f g   │"]);
+    }
+
+    #[test]
+    fn a_wide_column_does_not_break_the_words_of_the_others() {
+        let src = format!("| Name | Wert | Text |\n|---|---|---|\n| foo | 1 | {} |\n", "wort ".repeat(40));
+        let r = render(&src, 40);
+        assert!(r.texts()[0].starts_with("Name │ Wert │ Text"), "{:?}", r.texts());
+        assert!(r.texts().iter().all(|l| l.chars().count() <= 40), "{:?}", r.texts());
+        // No room for the words: they are broken as before, nothing gets lost or too wide.
+        let r = render(&src, 12);
+        assert!(r.texts().iter().all(|l| l.chars().count() <= 12), "{:?}", r.texts());
     }
 
     #[test]
@@ -836,6 +866,19 @@ mod tests {
 mod qa_tests {
     use super::*;
     use proptest::prelude::*;
+
+    #[test]
+    fn images_without_a_text_show_their_file() {
+        assert_eq!(render("![](bilder/netz.png) ![ ](a.svg)", 60).texts(), ["[Bild: netz.png] [Bild: a.svg]"]);
+    }
+
+    #[test]
+    fn code_blocks_with_attributes_keep_their_language() {
+        for name in ["c", "C title=\"x\"", "c,ignore", "{.c .numberLines}", "{c}", "h"] {
+            let r = render(&format!("~~~{name}\nint x;\n~~~\n"), 20);
+            assert!(r.lines[0].spans.iter().any(|(_, l)| l.tok.is_some()), "{name}");
+        }
+    }
 
     #[test]
     fn tabs_in_text_are_blanks() {

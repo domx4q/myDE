@@ -3,11 +3,11 @@
 
 use crate::actions;
 use crate::app::App;
-use crate::bottom::DEFAULT_SIZE;
+use crate::bottom::{DEFAULT_SIZE, marked_text};
 use crate::overlay::{ConfirmKind, ConfirmState, Overlay, PickKind, PickState};
 use crate::runconfig::{self, RunConfig};
 use myde_core::Lang;
-use myde_core::build::{self, Choice, Kind, Launch};
+use myde_core::build::{self, CMakeState, Choice, Kind, Launch};
 use myde_core::locations::{self, Loc, Severity};
 use myde_core::shellwords;
 use myde_core::symbols::SymKind;
@@ -116,6 +116,8 @@ pub struct RunState {
     /// Mouse press in the console (absolute row, column) and whether it was dragged since.
     press: Option<(usize, usize)>,
     dragged: bool,
+    /// Folders of a recursive make by absolute row (`build::make_dirs`), once the build ended.
+    make_dirs: Vec<(usize, Option<PathBuf>)>,
 }
 
 impl Default for RunState {
@@ -139,6 +141,7 @@ impl Default for RunState {
             sel: None,
             press: None,
             dragged: false,
+            make_dirs: Vec::new(),
         }
     }
 }
@@ -193,18 +196,24 @@ fn char_cols(console: &Console, row: u16) -> Vec<u16> {
     out
 }
 
-/// The file a place names: absolute, or relative to the project or the program's folder.
 /// Key of `path` in `config_choice`: the whole path (two subprojects may both have a main.c).
 pub(crate) fn choice_key(path: &Path) -> String {
     path.display().to_string()
 }
 
-fn resolve(path: &str, root: &Path, dirs: &[PathBuf]) -> Option<PathBuf> {
-    let p = Path::new(path);
-    if p.is_absolute() {
-        return p.is_file().then(|| p.to_path_buf());
-    }
-    std::iter::once(root).chain(dirs.iter().map(PathBuf::as_path)).map(|d| d.join(p)).find(|c| c.is_file())
+/// The file a place names: absolute, or relative to one of `dirs` (the first that has it).
+fn resolve(path: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
+    dirs.iter().map(|d| d.join(path)).find(|c| c.is_file())
+}
+
+/// The folder above the package in `dir` whose `Cargo.toml` holds its workspace, up to `root`:
+/// rustc names files relative to it.
+fn cargo_workspace(dir: &Path, root: &Path) -> Option<PathBuf> {
+    let has_table = |d: &Path| {
+        std::fs::read_to_string(d.join("Cargo.toml"))
+            .is_ok_and(|t| t.lines().any(|l| l.trim_start().starts_with("[workspace")))
+    };
+    dir.ancestors().take_while(|d| d.starts_with(root)).find(|d| has_table(d)).map(Path::to_path_buf)
 }
 
 impl App {
@@ -266,6 +275,12 @@ impl App {
 
     /// Starts `target`, after asking for compile_flags.txt the first time in an automatic build.
     pub(crate) fn start_or_ask(&mut self, target: Target, run: bool) {
+        if !run && target.steps.is_empty() {
+            return self.set_status(format!(
+                "{}: nichts zu bauen – Shift+F10 startet die Datei",
+                self.lang_of(&target.file).name
+            ));
+        }
         let c_file = self.lang_of(&target.file) == Lang::C;
         let scratch = self.is_scratch(&target.file);
         if target.kind == Kind::Auto
@@ -446,7 +461,12 @@ impl App {
             }),
             Kind::CMake => {
                 let mut steps = Vec::new();
-                if !root.join("build/CMakeCache.txt").is_file() {
+                let state = build::cmake_state(&root);
+                if state == CMakeState::Elsewhere {
+                    let argv = ["cmake", "-E", "rm", "-rf", "build/CMakeCache.txt", "build/CMakeFiles"];
+                    steps.push(Step { argv: argv.map(String::from).to_vec(), cwd: root.clone() });
+                }
+                if state != CMakeState::Ready {
                     let argv = [
                         "cmake",
                         "-S",
@@ -509,6 +529,7 @@ impl App {
         self.run.run_after = run;
         self.run.stopped = false;
         self.run.selected = None;
+        self.run.make_dirs.clear();
         // The automatic build and rustc write to build/ (Spec 7.3: created when needed).
         let out = self.build_root(&target.file).join("build");
         let auto = target.program.as_ref().is_some_and(|p| p.starts_with(&out));
@@ -527,14 +548,14 @@ impl App {
     fn next_step(&mut self) {
         let Some(step) = self.run.pending.pop_front() else { return self.build_done() };
         self.run.console.line_start();
-        self.run.console.print(&format!("\x1b[90m$ {}\x1b[0m\n", printable(&step.argv.join(" "))));
-        let spec = Spec {
-            argv: &step.argv,
-            cwd: &step.cwd,
-            env: &[("LC_MESSAGES", "C")],
-            env_remove: &["LC_ALL"],
-            stdin: None,
-        };
+        self.run.console.print(&format!("\x1b[90m$ {}\x1b[0m\n", printable(&shellwords::join(&step.argv))));
+        // English messages, but the character set stays (javac reads file names with it).
+        let all = std::env::var("LC_ALL").unwrap_or_default();
+        let mut env = vec![("LC_MESSAGES", "C")];
+        if !all.is_empty() {
+            env.push(("LC_CTYPE", &all));
+        }
+        let spec = Spec { argv: &step.argv, cwd: &step.cwd, env: &env, env_remove: &["LC_ALL"], stdin: None };
         match Proc::pipe(&spec, self.waker.clone()) {
             Ok(p) => self.run.console.attach(p, true),
             Err(e) => {
@@ -561,6 +582,13 @@ impl App {
         }
     }
 
+    /// The output of the ended build as it was printed, without the breaks at the window edge.
+    fn build_output(&mut self) -> Vec<String> {
+        let printed = self.run.console.printed();
+        self.run.make_dirs = build::make_dirs(printed.iter().map(|(i, l)| (*i, l.as_str())));
+        printed.into_iter().map(|l| l.1).collect()
+    }
+
     fn build_failed(&mut self, code: Option<i32>) {
         self.run.phase = Phase::Idle;
         self.run.pending.clear();
@@ -569,18 +597,24 @@ impl App {
             self.run.console.print("\x1b[90mAbgebrochen\x1b[0m\n");
             return;
         }
-        let lines = self.run.console.lines();
+        let lines = self.build_output();
         let (errors, warnings) = locations::count(&lines);
         // -m32 without the 32-bit libraries: gcc's message does not say what is missing.
+        let asked = lines.iter().any(|l| l.contains("-m32"));
         let m32 = lines.iter().any(|l| {
             l.contains("bits/libc-header-start.h")
                 || l.contains("gnu/stubs-32.h")
-                || (l.contains("cannot find") && (l.contains("-lasan") || l.contains("-lubsan") || l.contains("-lgcc")))
+                || (asked
+                    && l.contains("cannot find")
+                    && (l.contains("-lasan") || l.contains("-lubsan") || l.contains("-lgcc")))
                 || l.contains("skipping incompatible")
         });
         if m32 {
             let h = "-m32 braucht die 32-Bit-Bibliotheken: sudo apt install gcc-multilib";
             self.run.console.print(&format!("\x1b[33m{h}\x1b[0m\n"));
+        }
+        if let Some(tool) = lines.iter().find_map(|l| build::missing_in_make(l)) {
+            self.run.console.print(&format!("\x1b[33m{}\x1b[0m\n", build::missing_tool(tool)));
         }
         for h in self.undefined_hints(&lines) {
             // Names a file of the project: no escape sequences from its name.
@@ -601,7 +635,7 @@ impl App {
     }
 
     fn build_done(&mut self) {
-        let lines = self.run.console.lines();
+        let lines = self.build_output();
         let (_, warnings) = locations::count(&lines);
         if !self.run.run_after {
             self.run.phase = Phase::Idle;
@@ -661,8 +695,12 @@ impl App {
     /// The program to start after a make/CMake build, or `None` (question asked or none found).
     fn find_program(&mut self, t: &Target) -> Option<PathBuf> {
         let root = self.build_root(&t.file);
-        let dir = if t.kind == Kind::CMake { root.join("build") } else { root };
-        match build::choose(build::programs(&dir, 3), t.stem.as_deref()) {
+        let mut found = if t.kind == Kind::CMake { build::programs(&root.join("build"), 3) } else { Vec::new() };
+        // CMake may be told to put programs elsewhere (`CMAKE_RUNTIME_OUTPUT_DIRECTORY`).
+        if found.is_empty() {
+            found = build::programs(&root, 3);
+        }
+        match build::choose(found, t.stem.as_deref()) {
             Choice::One(p) => Some(p),
             Choice::Ask(list) => {
                 if let Some(c) = self.run.chosen.clone().filter(|c| list.contains(c)) {
@@ -742,7 +780,7 @@ impl App {
         let config = self.run.target.as_ref().and_then(|t| t.config.clone()).unwrap_or_default();
         let short =
             |a: &String| Path::new(a).strip_prefix(&self.root).map_or_else(|_| a.clone(), |p| p.display().to_string());
-        let mut shown = argv.iter().map(short).collect::<Vec<_>>().join(" ");
+        let mut shown = shellwords::join(&argv.iter().map(short).collect::<Vec<_>>());
         if !config.args.is_empty() {
             // `cargo run` passes on what follows `--`.
             if argv.first().is_some_and(|a| a == "cargo") {
@@ -803,6 +841,7 @@ impl App {
         if self.run.stopped && status.signal().is_none() {
             text.push_str(" (abgebrochen)");
         }
+        self.run.console.settle();
         self.run.console.line_start();
         self.run.console.print(&format!("{}{text}\x1b[0m\n", if error { "\x1b[31m" } else { "\x1b[90m" }));
         let psql = self
@@ -812,12 +851,25 @@ impl App {
             .and_then(|t| t.command.as_ref())
             .is_some_and(|c| c.first().is_some_and(|p| p == "psql"));
         if error && psql {
-            let lines = self.run.console.lines();
-            // Long messages wrap at the window width: rows joined as well as one by one.
-            let own = &lines[self.run.program_from.min(lines.len())..];
-            if let Some(h) = psql_hint(&[own.concat(), own.join(" ")]) {
+            // Line by line: `COPY … FROM` a missing file says "No such file" in one and "server" in
+            // the next.
+            let from = self.run.program_from;
+            let own: Vec<String> =
+                self.run.console.printed().into_iter().filter(|l| l.0 >= from).map(|l| l.1).collect();
+            if let Some(h) = psql_hint(&own) {
                 self.run.console.print(&format!("\x1b[33m{h}\x1b[0m\n"));
             }
+        }
+        // Node's own message does not say what to install.
+        let script = self.run.target.as_ref().is_some_and(|t| {
+            self.lang_of(&t.file).id == "typescript"
+                && t.command.as_ref().is_some_and(|c| c.len() == 2 && c[0] == "node")
+        });
+        if error && script && node_version().is_some_and(|v| v < build::NODE_STRIPS_WITH_FLAG) {
+            let h = format!("Dieses Node kennt kein TypeScript: {}", build::missing_tool("tsc"));
+            self.run.console.print(&format!("\x1b[33m{h}\x1b[0m\n"));
+            // No place chosen: it would scroll the hint away, and the file is fine.
+            return self.set_error(h);
         }
         if error {
             self.set_error(text);
@@ -831,11 +883,24 @@ impl App {
         let root = self.root.clone();
         let lines = self.run.console.lines();
         let compiler = |r: usize| lines.get(r).is_some_and(|l| l.trim_start().starts_with("-->"));
-        let place = self.places().into_iter().find(|(r, _, p)| *r >= from && p.starts_with(&root) && !compiler(*r));
+        let place = self
+            .places()
+            .into_iter()
+            .find(|(r, l, p)| *r >= from && p.starts_with(&root) && l.severity != Severity::Note && !compiler(*r));
         if let Some((row, ..)) = place {
             self.run.selected = Some(row);
             self.run.console.show_row(row);
         }
+    }
+
+    /// New size of the Run window: the output is laid out anew, remembered rows move with it.
+    pub(crate) fn resize_run(&mut self, rows: u16, cols: u16) {
+        let Some(moved) = self.run.console.reflow(rows, cols) else { return };
+        let to = |row: usize| moved.iter().rev().find(|m| m.0 <= row).map(|m| m.1);
+        self.run.selected = self.run.selected.and_then(to);
+        self.run.program_from = to(self.run.program_from).unwrap_or(0);
+        self.run.make_dirs.retain_mut(|d| to(d.0).map(|r| d.0 = r).is_some());
+        (self.run.sel, self.run.press) = (None, None);
     }
 
     /// `Stop` (Ctrl+F2).
@@ -849,33 +914,55 @@ impl App {
         true
     }
 
-    /// Folders a relative place may start from (besides the project): the program's, and the
-    /// build steps' (gcc names files relative to the subproject it runs in, and so do the
-    /// sanitizer reports of the program it built).
+    /// Folders a relative place may start from, best first: the build steps' (gcc names files
+    /// relative to the subproject it runs in, and so do the sanitizer reports of the program it
+    /// built), the program's, the project's and the started file's (Java names no folder).
     fn place_dirs(&self) -> Vec<PathBuf> {
-        let Some(t) = &self.run.target else { return vec![self.root.clone()] };
-        let mut dirs = vec![t.cwd.clone()];
-        for s in &t.steps {
-            if !dirs.contains(&s.cwd) {
+        let mut dirs = Vec::new();
+        if let Some(t) = &self.run.target {
+            for s in &t.steps {
+                if s.argv.first().is_some_and(|c| c == "cargo") {
+                    dirs.extend(cargo_workspace(&s.cwd, &self.root));
+                }
                 dirs.push(s.cwd.clone());
             }
+            dirs.push(t.cwd.clone());
         }
+        dirs.push(self.root.clone());
+        dirs.extend(self.run.target.as_ref().and_then(|t| t.file.parent()).map(Path::to_path_buf));
         dirs
     }
 
-    /// Places in the Run window whose file exists: (absolute row, place, file).
+    /// The place in `line` (from absolute row `row` on) whose file exists; `header`: see
+    /// `locations::find_next`.
+    fn place_in(&self, row: usize, line: &str, header: &mut Severity, dirs: &[PathBuf]) -> Option<(Loc, PathBuf)> {
+        if let Some(loc) = locations::find_next(line, header) {
+            let make = self.run.make_dirs.iter().rev().find(|d| d.0 <= row).and_then(|d| d.1.as_ref());
+            let in_make = |p: &str| make.map(|d| d.join(p)).filter(|f| f.is_file());
+            return locations::resolve(line, loc, &|p| in_make(p).or_else(|| resolve(p, dirs)));
+        }
+        let t = self.run.target.as_ref()?;
+        let sqlite = t.command.as_ref().is_some_and(|c| c.first().is_some_and(|p| p == "sqlite3"));
+        let n = locations::sqlite_line(line).filter(|_| sqlite)?;
+        let end = line.find(&format!("line {n}"))? + format!("line {n}").len();
+        let loc = Loc { start: 0, end, path: String::new(), line: n.max(1), col: 1, severity: Severity::Error };
+        Some((loc, t.file.clone()))
+    }
+
+    /// Places in the Run window whose file exists: (absolute row its line starts in, place, file).
     pub fn places(&mut self) -> Vec<(usize, Loc, PathBuf)> {
         let dirs = self.place_dirs();
-        let lines = self.run.console.lines();
+        let mut header = Severity::Other;
+        let lines = self.run.console.printed();
         lines
             .iter()
-            .enumerate()
-            .filter_map(|(i, l)| {
-                let loc = locations::find(l)?;
-                let p = resolve(&loc.path, &self.root, &dirs)?;
-                Some((i, loc, p))
-            })
+            .filter_map(|(i, l)| self.place_in(*i, l, &mut header, &dirs).map(|(loc, p)| (*i, loc, p)))
             .collect()
+    }
+
+    /// The printed line that absolute row `row` belongs to, with its first row.
+    fn line_at(&mut self, row: usize) -> (usize, String) {
+        self.run.console.printed().into_iter().rev().find(|l| l.0 <= row).unwrap_or_default()
     }
 
     /// Selects the next/previous place; `open`: shows it in the editor too.
@@ -906,7 +993,7 @@ impl App {
     /// Opens the place in `row`; the line's text goes to the status bar.
     pub(crate) fn open_place(&mut self, row: usize) {
         let Some((_, loc, path)) = self.places().into_iter().find(|p| p.0 == row) else { return };
-        let text = self.run.console.lines().get(row).map(|l| l.trim().to_string()).unwrap_or_default();
+        let text = self.line_at(row).1.trim().to_string();
         self.run.focused = false;
         // The automatic build's gcc counts bytes; other tools are taken to count chars.
         let bytes =
@@ -967,14 +1054,19 @@ impl App {
             KeyCode::PageUp if shift => self.run_mark_rows(-page),
             KeyCode::PageDown if shift => self.run_mark_rows(page),
             _ if ids.iter().any(|id| id == "$SelectAll") => {
-                let lines = self.run.console.lines();
-                self.run.sel = Some(TextSel::all(&lines));
+                let last = self.run.console.lines().len().saturating_sub(1);
+                self.run.sel = Some(TextSel { anchor: (0, 0), head: (last, usize::MAX) });
             }
             KeyCode::Up if plain => self.select_place(false, false),
             KeyCode::Down if plain => self.select_place(true, false),
             KeyCode::PageUp => self.run.console.scroll(page),
             KeyCode::PageDown => self.run.console.scroll(-page),
             KeyCode::Enter => {
+                if let Some(r) = self.run.selected {
+                    self.open_place(r);
+                }
+            }
+            _ if ids.iter().any(|id| id == "EditSource") => {
                 if let Some(r) = self.run.selected {
                     self.open_place(r);
                 }
@@ -991,11 +1083,11 @@ impl App {
     /// Ctrl+C in the Run window (Ctrl+Shift+C while a program runs): the marked text, else the
     /// whole output.
     fn copy_run_output(&mut self) {
-        let lines = self.run.console.lines();
-        if let Some(s) = self.run.sel.filter(|s| !s.is_empty(&lines)) {
-            // Screen rows are padded with blanks: they are no part of the text.
-            let text: Vec<String> = s.text(&lines).split('\n').map(|l| l.trim_end().to_string()).collect();
-            return self.copy_text(text.join("\n"), "Markierung");
+        if let Some(s) = &self.run.sel {
+            let text = marked_text(&mut self.run.console, s);
+            if !text.is_empty() {
+                return self.copy_text(text, "Markierung");
+            }
         }
         let text = self.run.console.text();
         let n = text.lines().count();
@@ -1026,7 +1118,7 @@ impl App {
             return;
         }
         let line = self.run.console.lines().get(row).cloned().unwrap_or_default();
-        let (a, b) = if clicks == 2 { textsel::word_at(&line, col) } else { (0, line.trim_end().chars().count()) };
+        let (a, b) = if clicks == 2 { textsel::word_cells(&line, col) } else { (0, usize::MAX) };
         self.run.sel = Some(TextSel { anchor: (row, a), head: (row, b) });
         self.run.dragged = true;
     }
@@ -1054,6 +1146,7 @@ impl App {
             return;
         }
         self.run.sel = None;
+        let row = self.line_at(row).0;
         if self.places().iter().any(|p| p.0 == row) {
             self.run.selected = Some(row);
             self.open_place(row);
@@ -1066,6 +1159,10 @@ impl App {
         let start = self.run.selected.unwrap_or_else(|| lines.iter().rposition(|l| !l.trim().is_empty()).unwrap_or(0));
         let s = self.run.sel.get_or_insert(TextSel::caret((start, 0)));
         s.step_whole_lines(&lines, delta);
+        // The end in screen cells: wide characters take two.
+        for end in [&mut s.anchor.1, &mut s.head.1] {
+            *end = if *end > 0 { usize::MAX } else { 0 };
+        }
         let head = s.head.0;
         self.run.console.show_row(head);
     }
@@ -1074,29 +1171,43 @@ impl App {
     pub(crate) fn run_marks(&mut self) -> Vec<Mark> {
         let top = self.run.console.top_row();
         let cols = self.run.console.size().1;
-        let rows: Vec<String> = self.run.console.screen().rows(0, cols).collect();
+        let screen = self.run.console.screen();
+        let rows: Vec<(String, bool)> =
+            screen.rows(0, cols).zip(0u16..).map(|(t, r)| (t, screen.row_wrapped(r))).collect();
         let dirs = self.place_dirs();
-        rows.iter()
-            .enumerate()
-            .filter_map(|(r, l)| {
-                let loc = locations::find(l)?;
-                resolve(&loc.path, &self.root, &dirs)?;
+        let mut header = Severity::Other;
+        let mut out = Vec::new();
+        let mut first = 0;
+        while first < rows.len() {
+            // A line wrapped at the edge is one line; its cells in all its rows.
+            let last = (first..rows.len()).find(|r| !rows[*r].1).unwrap_or(rows.len() - 1);
+            let mut line = String::new();
+            let mut cells: Vec<(u16, u16)> = Vec::new();
+            for (r, (text, _)) in rows.iter().enumerate().take(last + 1).skip(first) {
+                line.push_str(text);
+                let at = char_cols(&self.run.console, r as u16);
+                cells.extend(at.iter().take(text.chars().count()).map(|c| (r as u16, *c)));
+            }
+            if let Some((loc, _)) = self.place_in(top + first, &line, &mut header, &dirs) {
                 let color = match loc.severity {
                     Severity::Error => self.theme.error,
                     Severity::Warning => self.theme.warning,
                     _ => self.theme.fg,
                 };
-                let at = char_cols(&self.run.console, r as u16);
-                let col = |i: usize| at.get(i).copied().unwrap_or(cols);
-                Some(Mark {
-                    row: r as u16,
-                    from: col(loc.start),
-                    to: col(loc.end),
-                    color,
-                    selected: self.run.selected == Some(top + r),
-                })
-            })
-            .collect()
+                let selected = self.run.selected == Some(top + first);
+                for row in first as u16..=last as u16 {
+                    let hit = |i: &usize| cells.get(*i).filter(|c| c.0 == row).map(|c| c.1);
+                    let Some(from) = (loc.start..loc.end).find_map(|i| hit(&i)) else { continue };
+                    // The column behind the last one: a wide last character takes two.
+                    let to = hit(&loc.end).unwrap_or_else(|| {
+                        (loc.start..loc.end).rev().find_map(|i| hit(&i)).map_or(cols, |c| (c + 1).min(cols))
+                    });
+                    out.push(Mark { row, from, to, color, selected });
+                }
+            }
+            first = last + 1;
+        }
+        out
     }
 
     pub(crate) fn run_title(&self) -> String {
@@ -1117,7 +1228,7 @@ impl App {
             Phase::Running => " – läuft",
             Phase::Idle => "",
         };
-        let copy = if self.run.phase == Phase::Running { "Ctrl+Shift+C" } else { "Ctrl+C" };
+        let copy = if self.run.phase == Phase::Running { self.console_copy_key() } else { "Ctrl+C" };
         format!(" Run: {name}{state}   (Alt+4 · {copy} kopiert · Ctrl+F2 stoppt · Shift+Esc schließen)")
     }
 }
@@ -1135,6 +1246,11 @@ mod tests {
         assert!(h("psql: error: connection to server on socket \"/var/run/postgresql/.s.PGSQL.5432\" failed: No such file or directory").unwrap().contains("systemctl"));
         assert!(h("FATAL:  password authentication failed for user \"x\"").unwrap().contains("pgpass"));
         assert_eq!(h("ERROR:  relation \"kunde\" does not exist"), None, "a mistake in the SQL itself");
+        let copy = [
+            "psql:/p/b.sql:3: ERROR:  could not open file \"/p/x.csv\" for reading: No such file or directory",
+            "HINT:  COPY FROM instructs the PostgreSQL server process to read a file.",
+        ];
+        assert_eq!(psql_hint(&copy.map(String::from)), None, "the server runs");
     }
 
     #[test]

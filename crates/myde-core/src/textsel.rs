@@ -129,6 +129,39 @@ pub fn word_at(line: &str, col: usize) -> (usize, usize) {
     (from, to)
 }
 
+/// Screen cells `ch` takes in a console.
+fn cells(ch: char) -> usize {
+    unicode_width::UnicodeWidthChar::width(ch).unwrap_or(1)
+}
+
+/// The part of a console row in screen cells `from..to`: wide characters take two cells, combining
+/// ones none (they stay with their base character).
+pub fn cell_slice(line: &str, from: usize, to: usize) -> String {
+    let mut end = 0;
+    let mut inside = false;
+    line.chars()
+        .filter(|&ch| {
+            if cells(ch) > 0 {
+                let start = end;
+                end += cells(ch);
+                inside = end > from && start < to;
+            }
+            inside
+        })
+        .collect()
+}
+
+/// `word_at` in screen cells: the cells of the word that covers `cell`.
+pub fn word_cells(line: &str, cell: usize) -> (usize, usize) {
+    let ends = line.chars().scan(0, |end, ch| {
+        *end += cells(ch);
+        Some(*end)
+    });
+    let (a, b) = word_at(line, ends.take_while(|&end| end <= cell).count());
+    let width = |n: usize| line.chars().take(n).map(cells).sum();
+    (width(a), width(b))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

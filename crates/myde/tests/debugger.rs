@@ -501,8 +501,8 @@ fn debugger_names_a_missing_working_folder_instead_of_blaming_gdb() {
 
 #[test]
 fn run_to_cursor_in_a_file_with_a_line_break_in_its_name_starts_no_gdb_command() {
-    // A downloaded project can name a file `a<LF>shell …<LF>.c`; the breakpoint command goes
-    // to gdb's command line, which runs every line of it.
+    // A downloaded project can name a file `a<LF>shell …<LF>.c`; a breakpoint command on gdb's
+    // command line would run every line of it.
     if myde::debug::gdb_check().is_err() {
         return;
     }
@@ -519,7 +519,7 @@ fn run_to_cursor_in_a_file_with_a_line_break_in_its_name_starts_no_gdb_command()
     fs::write(&hostile, "int helfer(void) { return 1; }\n").unwrap();
     a.open(&hostile);
     a.run_to_cursor();
-    until(&mut a, "answer", |a| a.status().is_some_and(|s| s.contains("Steuerzeichen")) || marker.exists());
+    until(&mut a, "answer", |a| a.status().is_some_and(|s| s.contains("kein Programmcode")) || marker.exists());
     std::thread::sleep(std::time::Duration::from_millis(300));
     a.tick(std::time::Instant::now());
     assert!(!marker.exists(), "gdb ran a command from the file name");
