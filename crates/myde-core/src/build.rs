@@ -2,9 +2,11 @@
 //! follows `#include "x.h"` to the `x.c` next to it.
 
 use crate::symbols::{SymKind, scan};
+use regex::Regex;
 use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
+use std::sync::OnceLock;
 
 /// gcc ≥ 11 counts columns in display cells (a tab up to the next multiple of 8); this makes it
 /// count bytes, which myDE can map to chars.
@@ -231,14 +233,273 @@ fn project_dir(file: &Path, root: &Path, name: &str) -> Option<PathBuf> {
     file.ancestors().skip(1).take_while(|d| d.starts_with(root)).find(|d| d.join(name).is_file()).map(Path::to_path_buf)
 }
 
-/// Interpreter named in a shell script's `#!` line, if it is a shell.
-fn shell_of(first_line: &str) -> Option<&str> {
-    let mut words = first_line.strip_prefix("#!")?.split_whitespace();
+/// Interpreter named in a shell script's `#!` line with its options (`#!/bin/bash -e`), if it is
+/// a shell.
+fn shell_of(first_line: &str) -> Option<Vec<String>> {
+    let mut words = first_line.strip_prefix("#!")?.split_whitespace().take_while(|w| !w.starts_with('#'));
     let mut prog = words.next()?.rsplit('/').next()?;
     if prog == "env" {
         prog = words.find(|w| !w.starts_with('-'))?;
     }
-    ["sh", "bash", "zsh", "ksh", "dash"].contains(&prog).then_some(prog)
+    let shell = ["sh", "bash", "zsh", "ksh", "dash"].contains(&prog);
+    shell.then(|| std::iter::once(prog).chain(words).map(String::from).collect())
+}
+
+/// Text of a source beside the started file; `None` for what is no regular file or too large.
+fn source_text(p: &Path) -> Option<String> {
+    let m = std::fs::metadata(p).ok()?;
+    (m.is_file() && m.len() < 1 << 22).then(|| std::fs::read_to_string(p).ok()).flatten()
+}
+
+/// The other files of `file`'s folder with its extension, sorted, with their text.
+fn siblings(file: &Path) -> Vec<(PathBuf, String)> {
+    let mut out: Vec<(PathBuf, String)> = file
+        .parent()
+        .and_then(|d| std::fs::read_dir(d).ok())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p != file && p.extension() == file.extension())
+        .take(MAX_FILES)
+        .filter_map(|p| source_text(&p).map(|t| (p, t)))
+        .collect();
+    out.sort();
+    out
+}
+
+/// Programs of the Cargo package in `dir`: its name and (option, name, path) of every `[[bin]]`
+/// and `[[example]]`.
+fn cargo_bins(dir: &Path) -> (Option<String>, Vec<(&'static str, String, String)>) {
+    let text = source_text(&dir.join("Cargo.toml")).unwrap_or_default();
+    let mut package = None;
+    let mut bins: Vec<(&str, String, String)> = Vec::new();
+    let mut table = "";
+    for l in text.lines().map(str::trim) {
+        if l.starts_with('[') {
+            table = l.split('#').next().unwrap_or(l).trim();
+            match table {
+                "[[bin]]" => bins.push(("--bin", String::new(), String::new())),
+                "[[example]]" => bins.push(("--example", String::new(), String::new())),
+                _ => {}
+            }
+            continue;
+        }
+        let Some((key, value)) = l.split_once('=') else { continue };
+        let Some(value) = value.split(['"', '\'']).nth(1).map(str::to_string) else { continue };
+        match (table, key.trim(), bins.last_mut()) {
+            ("[package]", "name", _) => package = Some(value),
+            ("[[bin]]" | "[[example]]", "name", Some(b)) => b.1 = value,
+            ("[[bin]]" | "[[example]]", "path", Some(b)) => b.2 = value.trim_start_matches("./").to_string(),
+            _ => {}
+        }
+    }
+    (package, bins)
+}
+
+/// `--bin x` or `--example x` for the program `file` of the package in `dir` belongs to; empty
+/// when the package has only one (or Cargo knows better). Cargo refuses `cargo run` for a package
+/// with several programs, and an unfinished one must not keep the others from starting.
+fn cargo_program(file: &Path, dir: &Path) -> Vec<String> {
+    let rel = file.strip_prefix(dir).unwrap_or(file);
+    let flag = |f: &str, name: String| vec![f.to_string(), name];
+    let (package, bins) = cargo_bins(dir);
+    if let Some(b) = bins.iter().find(|b| !b.1.is_empty() && Path::new(&b.2) == rel) {
+        return flag(b.0, b.1.clone());
+    }
+    // `src/bin/x.rs`, or any file below `src/bin/x/` with a `main.rs`.
+    for (folder, option) in [("src/bin", "--bin"), ("examples", "--example")] {
+        let Some(first) = rel.strip_prefix(folder).ok().and_then(|r| r.components().next()) else { continue };
+        let entry = dir.join(folder).join(first);
+        if entry.join("main.rs").is_file() || entry == file {
+            return entry.file_stem().map(|n| flag(option, n.to_string_lossy().into_owned())).unwrap_or_default();
+        }
+    }
+    let several = bins.iter().any(|b| b.0 == "--bin") || dir.join("src/bin").is_dir();
+    match package {
+        Some(p) if several && rel == Path::new("src/main.rs") => flag("--bin", p),
+        _ => Vec::new(),
+    }
+}
+
+/// `text` of a Go or Java source without comments and strings.
+fn code(text: &str) -> String {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(r#"(?s)/\*.*?\*/|//[^\n]*|`[^`]*`|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'"#).expect("valid regex")
+    });
+    re.replace_all(text, "").into_owned()
+}
+
+/// Whether `code` contains `word` as a whole word.
+fn has_word(code: &str, word: &str) -> bool {
+    code.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == word)
+}
+
+/// Top-level names of a Go source: those it declares, and the types it adds methods to.
+fn go_names(code: &str) -> (Vec<&str>, Vec<&str>) {
+    fn ident(s: &str) -> &str {
+        s.split(|c: char| !c.is_alphanumeric() && c != '_').next().unwrap_or("")
+    }
+    let (mut names, mut types) = (Vec::new(), Vec::new());
+    let mut block = false;
+    for l in code.lines() {
+        if block {
+            block = !l.starts_with(')');
+            names.push(ident(l.strip_prefix('\t').unwrap_or("")));
+        } else if let Some(r) = l.strip_prefix("func (") {
+            let receiver = r.split([')', '[']).next().unwrap_or("");
+            types.push(receiver.rsplit([' ', '*']).next().unwrap_or(""));
+        } else if let Some(r) = l.strip_prefix("func ") {
+            names.push(ident(r));
+        } else if let Some(r) = ["type ", "var ", "const "].iter().find_map(|k| l.strip_prefix(k)) {
+            block = r.starts_with('(');
+            names.push(ident(r));
+        }
+    }
+    names.retain(|n| !["", "_", "main", "init"].contains(n));
+    (names, types)
+}
+
+/// Whether a Go file's name binds it to another system (`main_windows.go`, `x_darwin_arm64.go`).
+fn go_elsewhere(file: &Path) -> bool {
+    const OTHER: [&str; 12] = [
+        "windows",
+        "darwin",
+        "freebsd",
+        "netbsd",
+        "openbsd",
+        "dragonfly",
+        "solaris",
+        "plan9",
+        "android",
+        "ios",
+        "js",
+        "wasip1",
+    ];
+    let arch = [("x86_64", "amd64"), ("aarch64", "arm64"), ("x86", "386"), ("arm", "arm"), ("", "wasm")];
+    let stem = file.file_stem().unwrap_or_default().to_string_lossy();
+    stem.split('_')
+        .skip(1)
+        .collect::<Vec<_>>()
+        .iter()
+        .rev()
+        .take(2)
+        .any(|p| OTHER.contains(p) || arch.iter().any(|(host, name)| name == p && *host != std::env::consts::ARCH))
+}
+
+/// Go files started by name: `file` and the files of its folder it needs (same package, no
+/// `main()`). `None`: `go run .` takes the whole folder, as `module` allows while no other file
+/// has a `main()` (exercises side by side: `main redeclared`).
+fn go_files(file: &Path, module: bool) -> Option<Vec<String>> {
+    let has_main = |t: &str| t.lines().any(|l| l.starts_with("func main("));
+    let in_main = |t: &str| t.lines().any(|l| l.trim_end() == "package main");
+    let own = code(&source_text(file).unwrap_or_default());
+    // Tests and files for other systems or tools (`//go:build ignore`) are not part of it.
+    let others: Vec<(PathBuf, String)> = siblings(file)
+        .into_iter()
+        .filter(|(p, t)| !p.to_string_lossy().ends_with("_test.go") && !t.contains("//go:build ") && !go_elsewhere(p))
+        .map(|(p, t)| (p, code(&t)))
+        .filter(|(_, t)| in_main(t))
+        .collect();
+    if module && !(has_main(&own) && others.iter().any(|(_, t)| has_main(t))) {
+        return None;
+    }
+    let mut files = vec![file.display().to_string()];
+    let mut left: Vec<&(PathBuf, String)> = others.iter().filter(|(_, t)| in_main(&own) && !has_main(t)).collect();
+    let mut taken = own.clone();
+    // An unfinished exercise beside it must not keep this one from starting: only what is used
+    // and does not declare the same again.
+    while let Some(i) = left.iter().position(|(_, t)| {
+        let ((names, types), (known, _)) = (go_names(t), go_names(&taken));
+        !names.iter().any(|n| known.contains(n)) && names.iter().chain(&types).any(|n| has_word(&taken, n))
+    }) {
+        let (p, t) = left.remove(i);
+        files.push(p.display().to_string());
+        taken = format!("{taken}\n{t}");
+    }
+    Some(files)
+}
+
+/// A Java program of several files: `javac` follows the classes it uses from the folder its
+/// packages start in, `java` runs the result (before Java 22 `java X.java` knows only that file).
+/// `None`: a file that needs no other, or whose class is not named like it (javac insists on that).
+fn java_plan(file: &Path, root: &Path) -> Option<Plan> {
+    let text = code(&source_text(file)?);
+    let dir = file.parent()?;
+    let class = file.file_stem()?.to_str()?;
+    let statement = |l: &str, k: &str| Some(l.trim().strip_prefix(k)?.split(';').next()?.trim().to_string());
+    let package = text.lines().find_map(|l| statement(l, "package ")).unwrap_or_default();
+    let folders: PathBuf = package.split('.').filter(|p| !p.is_empty()).collect();
+    // `java X.java` starts the first class: one without `main` behind it is not the program.
+    let named = ["class", "interface", "enum", "record"].iter().any(|k| {
+        text.match_indices(&format!("{k} {class}")).any(|(i, m)| {
+            let rest = &text[i + m.len()..];
+            !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_') && has_word(rest, "main")
+        })
+    });
+    if !named || !dir.ends_with(&folders) {
+        return None;
+    }
+    let depth = folders.components().count();
+    let sources = dir.ancestors().nth(depth)?;
+    let beside = |p: &Path| p.file_stem().and_then(|s| s.to_str()).is_some_and(|s| has_word(&text, s));
+    // `import uni.Liste;`, `import static uni.Liste.neu;`, `import uni.*;`
+    let imported = |name: String| {
+        let name = name.trim_start_matches("static ").trim().to_string();
+        let mut path = sources.to_path_buf();
+        name.split('.').any(|part| {
+            let all = part == "*" && path != sources && path.is_dir();
+            path.push(part);
+            all || path.with_extension("java").is_file()
+        })
+    };
+    if !siblings(file).iter().any(|(p, _)| beside(p))
+        && !text.lines().filter_map(|l| statement(l, "import ")).any(imported)
+    {
+        return None;
+    }
+    let name = file.file_name()?.to_str()?;
+    let name = if name.starts_with('-') { format!("./{name}") } else { name.to_string() };
+    let up = if depth == 0 { ".".to_string() } else { vec![".."; depth].join("/") };
+    let out = root.join("build/java").display().to_string();
+    // Files beside the sources (`getResource`) are found as with `java X.java`.
+    let classes = format!("{out}:{}", sources.display());
+    let main = if package.is_empty() { class.to_string() } else { format!("{package}.{class}") };
+    let strings = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<String>>();
+    Some(Plan {
+        // `-Xprefer:source`: classes compiled by hand beside the sources would not get to `out`.
+        steps: vec![strings(&["javac", "-d", &out, "-Xprefer:source", "-sourcepath", &up, &name])],
+        launch: Launch::Command(strings(&["java", "-cp", &classes, &main])),
+        cwd: dir.to_path_buf(),
+    })
+}
+
+/// How far the `build/` of a CMake project in `root` is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CMakeState {
+    /// `cmake --build` works.
+    Ready,
+    /// Never configured, or an error stopped it: there is a cache, but nothing to build with.
+    Unconfigured,
+    /// Configured in another folder (the project was copied or moved): `cmake --build` would
+    /// build the original.
+    Elsewhere,
+}
+
+pub fn cmake_state(root: &Path) -> CMakeState {
+    let build = root.join("build");
+    let Ok(cache) = std::fs::read(build.join("CMakeCache.txt")) else { return CMakeState::Unconfigured };
+    let cache = String::from_utf8_lossy(&cache);
+    let made_in = cache.lines().find_map(|l| l.strip_prefix("CMAKE_CACHEFILE_DIR:INTERNAL="));
+    let real = |p: &Path| std::fs::canonicalize(p).ok();
+    if made_in.is_some_and(|d| real(Path::new(d)) != real(&build)) {
+        CMakeState::Elsewhere
+    } else if ["Makefile", "build.ninja"].iter().any(|f| build.join(f).is_file()) {
+        CMakeState::Ready
+    } else {
+        CMakeState::Unconfigured
+    }
 }
 
 /// The SQLite database an SQL file runs against: `<name>.db` beside it, else the only database
@@ -337,31 +598,43 @@ pub fn language_plan(lang: &str, file: &Path, root: &Path, first_line: &str) -> 
     match lang {
         "python" => Some(script("python3")),
         "javascript" | "typescript" => Some(script("node")),
-        "java" => Some(script("java")),
-        "shellscript" => Some(script(shell_of(first_line).unwrap_or("bash"))),
+        "java" => Some(java_plan(file, root).unwrap_or_else(|| script("java"))),
+        "shellscript" => {
+            let mut argv = shell_of(first_line).unwrap_or_else(|| vec!["bash".into()]);
+            argv.push(f);
+            Some(Plan { steps: Vec::new(), launch: Launch::Command(argv), cwd: dir })
+        }
         // sqlite3 against a database beside it; PostgreSQL: `sql_engine` and `sql_plan`.
         "sql" => Some(sql_plan(file, root, &SqlEngine::Sqlite(sql_database(file)))),
-        "go" => Some(match project_dir(file, root, "go.mod") {
-            Some(_) => Plan { steps: Vec::new(), launch: Launch::Command(strings(&["go", "run", "."])), cwd: dir },
-            None => Plan { steps: Vec::new(), launch: Launch::Command(vec!["go".into(), "run".into(), f]), cwd: dir },
-        }),
+        "go" => {
+            let mut run = strings(&["go", "run"]);
+            run.extend(go_files(file, project_dir(file, root, "go.mod").is_some()).unwrap_or_else(|| vec![".".into()]));
+            Some(Plan { steps: Vec::new(), launch: Launch::Command(run), cwd: dir })
+        }
         "rust" => Some(match project_dir(file, root, "Cargo.toml") {
             Some(cargo) => {
-                let mut run = strings(&["cargo", "run", "-q"]);
-                if dir.ends_with("src/bin") {
-                    run.extend(["--bin".into(), stem]);
+                let program = cargo_program(file, &cargo);
+                let with = |v: &[&str]| [strings(v), program.clone()].concat();
+                Plan {
+                    steps: vec![with(&["cargo", "build"])],
+                    launch: Launch::Command(with(&["cargo", "run", "-q"])),
+                    cwd: cargo,
                 }
-                Plan { steps: vec![strings(&["cargo", "build"])], launch: Launch::Command(run), cwd: cargo }
             }
             None => {
                 let rel = file.strip_prefix(root).unwrap_or(file).display().to_string();
                 let rel = if rel.starts_with('-') { format!("./{rel}") } else { rel };
                 let out = format!("build/{stem}");
-                Plan {
-                    steps: vec![vec!["rustc".into(), "-g".into(), rel, "-o".into(), out.clone()]],
-                    launch: Launch::Program(root.join(out)),
-                    cwd: root.to_path_buf(),
+                // Without the option rustc takes the 2015 edition (no `try_from`, no `async`).
+                let mut step = strings(&["rustc", "--edition", "2021", "-g"]);
+                // rustc names the crate after the file and refuses `Aufgabe 1` and `1.2`.
+                let allowed = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
+                if !stem.chars().all(allowed) {
+                    let name = stem.chars().map(|c| if allowed(c) && c != '-' { c } else { '_' }).collect();
+                    step.extend(["--crate-name".into(), name]);
                 }
+                step.extend([rel, "-o".into(), out.clone()]);
+                Plan { steps: vec![step], launch: Launch::Program(root.join(out)), cwd: root.to_path_buf() }
             }
         }),
         _ => None,
@@ -370,7 +643,7 @@ pub fn language_plan(lang: &str, file: &Path, root: &Path, first_line: &str) -> 
 
 /// Node from 23.6 runs TypeScript itself, from 22.6 with a flag.
 const NODE_STRIPS_TYPES: (u32, u32) = (23, 6);
-const NODE_STRIPS_WITH_FLAG: (u32, u32) = (22, 6);
+pub const NODE_STRIPS_WITH_FLAG: (u32, u32) = (22, 6);
 
 /// How to run TypeScript `file` with Node `node` (major, minor; `None`: unknown) and `tsc` there
 /// or not: Node itself when it can, else `tsc` into `build/ts/` first (Debian 13 has Node 20;
@@ -414,8 +687,25 @@ pub fn typescript_plan(file: &Path, node: Option<(u32, u32)>, tsc: bool) -> Plan
         "false",
     ];
     let mut step: Vec<String> = step.iter().map(|s| s.to_string()).collect();
+    if let Some(types) = node_types(&dir) {
+        step.extend(["--typeRoots".into(), types.display().to_string(), "--types".into(), "node".into()]);
+    }
     step.push(name);
-    Plan { steps: vec![step], launch: Launch::Command(node_with(&[&format!("build/ts/{stem}.js")])), cwd: dir }
+    let ext = match file.extension().and_then(|e| e.to_str()) {
+        Some("mts") => "mjs",
+        Some("cts") => "cjs",
+        _ => "js",
+    };
+    Plan { steps: vec![step], launch: Launch::Command(node_with(&[&format!("build/ts/{stem}.{ext}")])), cwd: dir }
+}
+
+/// The `@types` folder with Node's types for a file in `dir`: the project's, else Debian's
+/// (package nodejs). Without them tsc refuses `process` and `import … from "fs"`.
+fn node_types(dir: &Path) -> Option<PathBuf> {
+    dir.ancestors()
+        .map(|d| d.join("node_modules/@types"))
+        .chain([PathBuf::from("/usr/share/nodejs/@types")])
+        .find(|t| t.join("node").is_dir())
 }
 
 /// `node --version` output ("v20.19.2") as (major, minor).
@@ -515,16 +805,59 @@ pub fn exit_text(code: Option<i32>, signal: Option<i32>) -> (String, bool) {
 
 fn signal_name(s: i32) -> &'static str {
     match s {
+        1 => "Hangup",
         2 => "Interrupt",
+        3 => "Quit",
         4 => "Illegal instruction",
+        5 => "Trace/breakpoint trap",
         6 => "Aborted",
+        7 => "Bus error",
         8 => "Floating point exception",
         9 => "Killed",
+        10 => "User defined signal 1",
         11 => "Segmentation fault",
+        12 => "User defined signal 2",
         13 => "Broken pipe",
+        14 => "Alarm clock",
         15 => "Terminated",
+        24 => "CPU time limit exceeded",
+        25 => "File size limit exceeded",
+        31 => "Bad system call",
         _ => "unbekannt",
     }
+}
+
+/// The compiler or build tool a line of make output reports as missing (`make: gcc: No such file
+/// or directory`, `/bin/sh: 1: pkg-config: not found`).
+pub fn missing_in_make(line: &str) -> Option<&str> {
+    const TOOLS: [&str; 10] = ["cc", "gcc", "g++", "c++", "clang", "clang++", "cmake", "pkg-config", "python3", "nasm"];
+    let (head, why) = line.rsplit_once(": ")?;
+    let tool = head.rsplit_once(": ")?.1;
+    let make = head.starts_with("make") && why == "No such file or directory";
+    let shell = head.contains("sh: ") && ["not found", "command not found"].contains(&why);
+    ((make || shell) && TOOLS.contains(&tool)).then_some(tool)
+}
+
+/// Directories of a recursive make (`make -C src`): from which line on which one counts. Its
+/// compilers name files relative to it.
+pub fn make_dirs<'a>(lines: impl Iterator<Item = (usize, &'a str)>) -> Vec<(usize, Option<PathBuf>)> {
+    let mut stack: Vec<PathBuf> = Vec::new();
+    let mut out = Vec::new();
+    for (i, l) in lines.filter(|(_, l)| l.starts_with("make") || l.starts_with("gmake")) {
+        if let Some((_, d)) = l.split_once(": Entering directory '") {
+            stack.push(PathBuf::from(d.trim_end().trim_end_matches('\'')));
+        } else if let Some((_, d)) = l.split_once(": Leaving directory '") {
+            // `make -j` leaves them in any order.
+            let d = Path::new(d.trim_end().trim_end_matches('\''));
+            if let Some(i) = stack.iter().rposition(|s| s == d) {
+                stack.remove(i);
+            }
+        } else {
+            continue;
+        }
+        out.push((i, stack.last().cloned()));
+    }
+    out
 }
 
 /// Message for a build tool that is not installed, with its Debian package.
@@ -535,6 +868,7 @@ pub fn missing_tool(cmd: &str) -> String {
         "go" => "golang-go",
         "node" => "nodejs",
         "java" | "javac" => "default-jdk",
+        "tsc" => "node-typescript",
         "psql" => "postgresql-client",
         other => other,
     };
@@ -688,7 +1022,7 @@ mod tests {
         let b = language_plan("rust", &d.join("crate/src/bin/tool.rs"), &d, "").unwrap();
         assert_eq!(b.launch, Launch::Command(s(&["cargo", "run", "-q", "--bin", "tool"])));
         let single = language_plan("rust", &d.join("hello.rs"), &d, "").unwrap();
-        assert_eq!(single.steps, vec![s(&["rustc", "-g", "hello.rs", "-o", "build/hello"])]);
+        assert_eq!(single.steps, vec![s(&["rustc", "--edition", "2021", "-g", "hello.rs", "-o", "build/hello"])]);
         assert_eq!(single.launch, Launch::Program(d.join("build/hello")));
     }
 
@@ -902,5 +1236,190 @@ mod qa_tests {
             panic!()
         };
         assert_eq!(c[5], r#".read "/p/it's \"x\" a\\b.sql""#);
+    }
+}
+
+#[cfg(test)]
+mod qa2_tests {
+    use super::*;
+    use std::fs;
+
+    fn tmp(name: &str, files: &[(&str, &str)]) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("myde-qa2-build-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        for (f, t) in files {
+            fs::create_dir_all(d.join(f).parent().unwrap()).unwrap();
+            fs::write(d.join(f), t).unwrap();
+        }
+        d
+    }
+
+    fn command(lang: &str, file: &Path, root: &Path, first: &str) -> String {
+        match language_plan(lang, file, root, first).unwrap().launch {
+            Launch::Command(c) => c.join(" ").replace(&format!("{}/", root.display()), ""),
+            Launch::Program(p) => p.display().to_string(),
+        }
+    }
+
+    #[test]
+    fn cargo_starts_the_program_of_the_file() {
+        let toml = "[package]\nname = \"paket\" # x\n[dependencies]\nname = \"nein\"\n\
+                    [[bin]]\nname = 'eigen'\npath = 'src/e.rs'\n";
+        let d = tmp(
+            "cargo",
+            &[
+                ("Cargo.toml", toml),
+                ("src/main.rs", ""),
+                ("src/lib.rs", ""),
+                ("src/e.rs", ""),
+                ("src/bin/t.rs", ""),
+                ("src/bin/g/main.rs", ""),
+                ("src/bin/g/mod1/x.rs", ""),
+                ("examples/b.rs", ""),
+                ("examples/daten/nur_daten.rs", ""),
+            ],
+        );
+        for (file, want) in [
+            ("src/main.rs", " --bin paket"),
+            ("src/lib.rs", ""),
+            ("src/e.rs", " --bin eigen"),
+            ("src/bin/t.rs", " --bin t"),
+            ("src/bin/g/mod1/x.rs", " --bin g"),
+            ("examples/b.rs", " --example b"),
+            ("examples/daten/nur_daten.rs", ""),
+        ] {
+            assert_eq!(command("rust", &d.join(file), &d, ""), format!("cargo run -q{want}"), "{file}");
+        }
+        fs::write(d.join("Cargo.toml"), "[package]\nname = \"paket\"\n").unwrap();
+        fs::remove_dir_all(d.join("src/bin")).unwrap();
+        assert_eq!(command("rust", &d.join("src/main.rs"), &d, ""), "cargo run -q", "the only program");
+    }
+
+    #[test]
+    fn go_takes_the_folder_or_the_file_with_its_helpers() {
+        let main = "package main\n\nfunc main() { var l Liste; l.add(grenze) }\n";
+        let d = tmp(
+            "go",
+            &[
+                ("a.go", main),
+                ("h.go", "package main\n\ntype Liste struct{}\n\nconst (\n\tgrenze = 3\n)\n"),
+                ("methoden.go", "package main\n\nfunc (l *Liste) add(n int) {}\n"),
+                ("fremd.go", "package main\n\nfunc fremd() { // Liste\n"),
+                ("h_test.go", "package main\n"),
+                ("gen.go", "//go:build ignore\n\npackage main\n\nfunc main() {}\n"),
+            ],
+        );
+        assert_eq!(command("go", &d.join("a.go"), &d, ""), "go run a.go h.go methoden.go");
+        fs::write(d.join("go.mod"), "module m\n").unwrap();
+        assert_eq!(command("go", &d.join("a.go"), &d, ""), "go run .", "one main()");
+        fs::write(d.join("b.go"), main).unwrap();
+        assert_eq!(command("go", &d.join("a.go"), &d, ""), "go run a.go h.go methoden.go", "exercises side by side");
+        assert_eq!(command("go", &d.join("h.go"), &d, ""), "go run .", "a helper belongs to the folder");
+    }
+
+    #[test]
+    fn java_compiles_programs_of_several_files() {
+        let d = tmp(
+            "java",
+            &[
+                ("allein/Main.java", "class Main {}"),
+                ("zwei/Main.java", "public class Main { void main() { new Hilfe(); } }"),
+                ("zwei/Hilfe.java", "class Hilfe {}"),
+                ("zwei/Fremd.java", "class Fremd { void main() {} } // Hilfe"),
+                ("zwei/scratch_1.java", "public class Anders { void main() { new Hilfe(); } }"),
+                ("src/uni/a/App.java", "// x\npackage uni.a;\nimport uni.b.*;\nrecord App(int x) { void main() {} }"),
+                ("src/uni/a/Solo.java", "package uni.a;\nimport java.util.*;\nclass Solo { void main() {} }"),
+                ("src/uni/b/T.java", "package uni.b;\npublic class T {}"),
+                ("falsch/B.java", "package uni.a;\nclass B { void main() {} }"),
+            ],
+        );
+        assert_eq!(command("java", &d.join("allein/Main.java"), &d, ""), "java allein/Main.java");
+        assert_eq!(command("java", &d.join("zwei/Main.java"), &d, ""), "java -cp build/java:zwei Main");
+        assert_eq!(command("java", &d.join("zwei/Fremd.java"), &d, ""), "java zwei/Fremd.java");
+        assert_eq!(command("java", &d.join("zwei/scratch_1.java"), &d, ""), "java zwei/scratch_1.java");
+        assert_eq!(command("java", &d.join("src/uni/a/App.java"), &d, ""), "java -cp build/java:src uni.a.App");
+        assert_eq!(command("java", &d.join("src/uni/a/Solo.java"), &d, ""), "java src/uni/a/Solo.java");
+        assert_eq!(command("java", &d.join("falsch/B.java"), &d, ""), "java falsch/B.java");
+        let p = language_plan("java", &d.join("src/uni/a/App.java"), &d, "").unwrap();
+        assert_eq!(
+            (p.cwd, &p.steps[0][4..]),
+            (d.join("src/uni/a"), &["-sourcepath", "../..", "App.java"].map(String::from)[..])
+        );
+    }
+
+    #[test]
+    fn shebang_options_and_crate_names() {
+        let d = Path::new("/p");
+        let sh = |first: &str| command("shellscript", &d.join("s.sh"), d, first);
+        assert_eq!(sh("#!/bin/bash -eu"), "bash -eu s.sh");
+        assert_eq!(sh("#!/usr/bin/env -S bash -e\r"), "bash -e s.sh");
+        assert_eq!(sh("#!/usr/bin/perl -w"), "bash s.sh");
+        let step = |f: &str| language_plan("rust", &d.join(f), d, "").unwrap().steps[0].join(" ");
+        assert_eq!(step("a-b.rs"), "rustc --edition 2021 -g a-b.rs -o build/a-b");
+        assert_eq!(step("a 1-b.rs"), "rustc --edition 2021 -g --crate-name a_1_b a 1-b.rs -o build/a 1-b");
+    }
+
+    #[test]
+    fn typescript_modules_and_node_types() {
+        let d = tmp("ts", &[("node_modules/@types/node/index.d.ts", ""), ("src/a.mts", "")]);
+        let p = typescript_plan(&d.join("src/a.mts"), Some((20, 19)), true);
+        assert_eq!(p.launch, Launch::Command(vec!["node".into(), "build/ts/a.mjs".into()]));
+        let roots = d.join("node_modules/@types").display().to_string();
+        assert!(p.steps[0].join(" ").ends_with(&format!("--typeRoots {roots} --types node a.mts")), "{:?}", p.steps);
+    }
+
+    #[test]
+    fn cmake_folders_that_need_configuring() {
+        let d = tmp("cmake", &[("CMakeLists.txt", "")]);
+        assert_eq!(cmake_state(&d), CMakeState::Unconfigured);
+        fs::create_dir_all(d.join("build")).unwrap();
+        let cache = |dir: &Path| {
+            let text = format!("# x\nCMAKE_CACHEFILE_DIR:INTERNAL={}\n", dir.display());
+            fs::write(d.join("build/CMakeCache.txt"), text).unwrap();
+        };
+        cache(&d.join("build"));
+        assert_eq!(cmake_state(&d), CMakeState::Unconfigured, "stopped by an error");
+        fs::write(d.join("build/build.ninja"), "").unwrap();
+        assert_eq!(cmake_state(&d), CMakeState::Ready);
+        cache(Path::new("/gibt/es/nicht/build"));
+        assert_eq!(cmake_state(&d), CMakeState::Elsewhere);
+        cache(&std::env::temp_dir());
+        assert_eq!(cmake_state(&d), CMakeState::Elsewhere);
+    }
+
+    #[test]
+    fn make_output_names_missing_tools_and_folders() {
+        assert_eq!(missing_in_make("make: gcc: No such file or directory"), Some("gcc"));
+        assert_eq!(missing_in_make("make[1]: g++: No such file or directory"), Some("g++"));
+        assert_eq!(missing_in_make("/bin/sh: 1: pkg-config: not found"), Some("pkg-config"));
+        assert_eq!(missing_in_make("/bin/sh: line 1: cmake: command not found"), Some("cmake"));
+        assert_eq!(missing_in_make("gcc: error: x.c: No such file or directory"), None);
+        assert_eq!(missing_in_make("make: ./prog: No such file or directory"), None);
+        let out = [
+            "make -C a",
+            "make[1]: Entering directory '/p/a'",
+            "make[2]: Entering directory '/p/a/b c'",
+            "make[2]: Leaving directory '/p/a/b c'",
+            "make[1]: Leaving directory '/p/a'",
+        ];
+        let p = |s: &str| Some(PathBuf::from(s));
+        let want = [(1, p("/p/a")), (2, p("/p/a/b c")), (3, p("/p/a")), (4, None)];
+        assert_eq!(make_dirs(out.into_iter().enumerate()), want);
+    }
+
+    #[test]
+    fn a_parallel_make_leaves_folders_in_any_order() {
+        let out = [
+            "make[1]: Entering directory '/p/a'",
+            "make[1]: Entering directory '/p/b'",
+            "make[1]: Leaving directory '/p/a'",
+        ];
+        let dirs = make_dirs(out.into_iter().enumerate());
+        assert_eq!(dirs.last().unwrap(), &(2, Some(PathBuf::from("/p/b"))));
+    }
+
+    #[test]
+    fn a_comment_in_the_shebang_is_no_argument() {
+        assert_eq!(shell_of("#!/bin/bash -ex # strikt").unwrap(), ["bash", "-ex"]);
     }
 }

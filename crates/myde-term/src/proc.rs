@@ -305,7 +305,11 @@ impl Proc {
                 Some(p) => Stdio::from(File::open(p)?),
                 None => Stdio::from(slave.try_clone()?),
             };
-            cmd.env("TERM", "xterm-256color").stdin(stdin).stdout(slave.try_clone()?).stderr(slave);
+            // A run configuration may ask for another one (`TERM=dumb`: no colors).
+            if !spec.env.iter().any(|(k, _)| *k == "TERM") {
+                cmd.env("TERM", "xterm-256color");
+            }
+            cmd.stdin(stdin).stdout(slave.try_clone()?).stderr(slave);
             // SAFETY: only async-signal-safe calls between fork and exec.
             unsafe {
                 cmd.pre_exec(move || {

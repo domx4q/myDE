@@ -460,7 +460,7 @@ impl App {
             }
             #[cfg(feature = "run")]
             if self.run.open && !self.term.open && panel_h > 0 && self.problems.is_none() {
-                self.run.console.resize(panel_h - 1, panel.width);
+                self.resize_run(panel_h - 1, panel.width);
                 let marks = self.run_marks();
                 let title = self.run_title();
                 let top = self.run.console.top_row();
