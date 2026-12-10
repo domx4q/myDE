@@ -8,7 +8,7 @@ use myde_core::text::{char_cols, first_non_ws, indent_of, last_line, line_end, l
 use myde_core::vim::{self as v, Act, Cmd, Ins, Key, Kind, Motion, Object, Op, Parse, Target, VKind};
 use myde_core::{Assoc, Change, Edit, Rope, Selection, Selections, Transaction, edit, lines};
 use myde_tui::field::{FieldKey, TextField};
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -45,10 +45,27 @@ const HL_DOCS: usize = 4;
 /// Longest search pattern that is still highlighted everywhere (see `vim_highlights`).
 const MAX_HL_PATTERN: usize = 1000;
 
+/// What `.`, counts and macros replay: a key or text pasted by the terminal.
+#[derive(Clone)]
+enum Input {
+    Key(KeyEvent),
+    Paste(Rc<str>),
+}
+
+impl Input {
+    /// Share of `MAX_MACRO_KEYS`: a long paste counts like its chars.
+    fn cost(&self) -> usize {
+        match self {
+            Input::Key(_) => 1,
+            Input::Paste(t) => t.len().max(1),
+        }
+    }
+}
+
 #[derive(Clone)]
 struct LastChange {
     cmd: Cmd,
-    typed: Vec<KeyEvent>,
+    typed: Vec<Input>,
     /// A command of Visual mode: the size of its selection.
     size: Option<VisualSize>,
 }
@@ -74,7 +91,7 @@ pub struct VimState {
     regs: HashMap<char, (String, VKind)>,
     /// What Vim last put into the clipboard (the unnamed register), with its kind.
     clip: (String, VKind),
-    macros: HashMap<char, Vec<KeyEvent>>,
+    macros: HashMap<char, Vec<Input>>,
     last_find: Option<(char, bool, bool)>,
     /// Last search: pattern (regex syntax) and direction.
     search: Option<(String, bool)>,
@@ -86,7 +103,7 @@ pub struct VimState {
     /// The change whose insert session is running (recorded for `.` on Esc).
     change: Option<(Cmd, Option<VisualSize>)>,
     /// Keys typed in the running insert session.
-    session: Vec<KeyEvent>,
+    session: Vec<Input>,
     /// Extra repetitions of the insert session on Esc (`3ix<Esc>`); `o`/`O` start each on a new line.
     insert_repeat: usize,
     insert_newline: bool,
@@ -96,7 +113,7 @@ pub struct VimState {
     /// Visual block `I` `A` `c`: Esc keeps only the top caret; `I` and `A` put it back here.
     block_insert: bool,
     block_start: Option<usize>,
-    recording: Option<(char, Vec<KeyEvent>)>,
+    recording: Option<(char, Vec<Input>)>,
     last_macro: Option<char>,
     /// A command could not be done (no match, no line below): a running macro stops, as in Vim.
     failed: bool,
@@ -280,7 +297,7 @@ impl App {
         }
         if self.vim.depth == 0 {
             if let Some((_, keys)) = &mut self.vim.recording {
-                keys.push(*k);
+                keys.push(Input::Key(*k));
             }
         }
         if self.vim.cmdline.is_some() {
@@ -301,7 +318,7 @@ impl App {
             return true;
         }
         if self.vim.session.len() < MAX_SESSION {
-            self.vim.session.push(*k);
+            self.vim.session.push(Input::Key(*k));
         } else {
             self.vim.change = None;
         }
@@ -314,7 +331,7 @@ impl App {
             return true;
         }
         if self.vim.session.len() < MAX_SESSION {
-            self.vim.session.push(*k);
+            self.vim.session.push(Input::Key(*k));
         }
         let Some(dv) = self.active_doc() else { return false };
         let rope = dv.doc.rope().clone();
@@ -1480,17 +1497,17 @@ impl App {
         let keys = self.vim.session.clone();
         let reps = std::mem::take(&mut self.vim.insert_repeat);
         if reps > 0 && !keys.is_empty() && self.start_replay() {
-            let total = keys.len().saturating_mul(reps);
+            let total = keys.iter().map(Input::cost).sum::<usize>().saturating_mul(reps);
             if total > self.vim.budget {
                 self.set_error("Zu viel zu wiederholen (Zähler zu groß)");
             } else {
                 let mode = self.vim.mode;
                 for _ in 0..reps {
                     if self.vim.insert_newline {
-                        self.vim_feed(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+                        self.vim_feed(&Input::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
                     }
                     for k in &keys {
-                        self.vim_feed(*k);
+                        self.vim_feed(k);
                     }
                     self.vim.mode = mode;
                 }
@@ -1532,13 +1549,17 @@ impl App {
     }
 
     /// A replayed key (`.`, counts, macros) goes the normal way, but is not recorded again.
-    fn vim_feed(&mut self, k: KeyEvent) {
-        if self.vim.budget == 0 {
-            return;
+    fn vim_feed(&mut self, k: &Input) {
+        if self.vim.budget < k.cost() {
+            self.vim.budget = 0;
+            return self.set_error("Zu viel zu wiederholen");
         }
-        self.vim.budget -= 1;
+        self.vim.budget -= k.cost();
         self.vim.depth += 1;
-        self.handle_key(k);
+        match k {
+            Input::Key(k) => self.handle_key(*k),
+            Input::Paste(t) => self.handle_event(Event::Paste(t.to_string())),
+        }
         self.vim.depth -= 1;
     }
 
@@ -1579,7 +1600,7 @@ impl App {
         self.vim_run(cmd, true);
         if matches!(self.vim.mode, Mode::Insert | Mode::Replace) {
             for k in &lc.typed {
-                self.vim_feed(*k);
+                self.vim_feed(k);
             }
             self.leave_insert();
         }
@@ -1618,7 +1639,7 @@ impl App {
                     self.set_error("Makro abgebrochen (zu viele Tasten)");
                     break 'outer;
                 }
-                self.vim_feed(*k);
+                self.vim_feed(k);
             }
         }
     }
@@ -1912,7 +1933,22 @@ impl App {
 
     // ---- command line ----
 
+    /// The terminal pastes into the editor or the command line: `.`, counts and macros repeat it.
+    pub(crate) fn vim_record_paste(&mut self, text: &str) {
+        if !self.vim.on || !self.vim_editing() {
+            return;
+        }
+        let paste = Input::Paste(text.into());
+        if let Some((_, keys)) = self.vim.recording.as_mut().filter(|_| self.vim.depth == 0) {
+            keys.push(paste.clone());
+        }
+        if matches!(self.vim.mode, Mode::Insert | Mode::Replace) {
+            self.vim.session.push(paste);
+        }
+    }
+
     pub(crate) fn vim_paste(&mut self, text: &str) -> bool {
+        self.vim_record_paste(text);
         let Some(c) = &mut self.vim.cmdline else { return false };
         c.field.paste(text);
         true

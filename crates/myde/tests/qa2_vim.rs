@@ -241,3 +241,28 @@ fn ranges_and_carets_like_vim() {
         ("a\n|b\n\nc\nd\n", "d3}", "a\n|b\n\nc\nd\n"),
     ]);
 }
+
+#[test]
+fn text_pasted_by_the_terminal_is_repeated() {
+    let (mut a, _) = vim_app("paste", "|a\nb\nc\n");
+    let paste = |a: &mut App, t: &str| {
+        a.handle_event(Event::Paste(t.into()));
+        a.after_event();
+    };
+    keys(&mut a, "iX");
+    paste(&mut a, "(y\r\nz");
+    keys(&mut a, "<Esc>j0.");
+    assert_eq!(text(&a), "X(y\nza\nX(y\nzb\nc\n");
+    keys(&mut a, "uu2iX");
+    paste(&mut a, "-");
+    keys(&mut a, "<Esc>");
+    assert!(text(&a).contains("X-X-"), "{:?}", text(&a));
+    // In a macro, also on the command line.
+    let (mut a, _) = vim_app("paste2", "|a\na\na\n");
+    keys(&mut a, "qaA");
+    paste(&mut a, "yz");
+    keys(&mut a, "<Esc>:s/a/");
+    paste(&mut a, "new");
+    keys(&mut a, "/<CR>jq2@a");
+    assert_eq!(text(&a), "newyz\nnewyz\nnewyz\n");
+}

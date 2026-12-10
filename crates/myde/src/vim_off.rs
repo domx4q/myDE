@@ -25,6 +25,8 @@ impl App {
 
     pub(crate) fn vim_sync(&mut self) {}
 
+    pub(crate) fn vim_record_paste(&mut self, _text: &str) {}
+
     pub(crate) fn vim_paste(&mut self, _text: &str) -> bool {
         false
     }
