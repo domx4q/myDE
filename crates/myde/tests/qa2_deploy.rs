@@ -386,3 +386,50 @@ fn scripts_know_every_language_feature() {
         }
     }
 }
+
+const MANUAL: &str = include_str!("../../../docs/anleitung.md");
+
+/// The number before `what` in the manual is about `real` ("rund 160 Einträgen").
+fn about(what: &str, real: usize) {
+    let before = MANUAL.split(what).next().filter(|b| b.len() < MANUAL.len()).expect("named in the manual");
+    let n: usize = before.split_whitespace().last().and_then(|w| w.parse().ok()).expect("a number");
+    assert!(n.abs_diff(real) <= 5, "manual: {n} {what}, really {real}");
+}
+
+#[test]
+fn manual_counts_and_status_text_match_the_program() {
+    about("Einträgen zu Bash", include_str!("../glossary.toml").lines().filter(|l| l.starts_with("[[")).count());
+    about("Funktionen der C-Bibliothek", myde_core::libc::FUNCTIONS.len());
+    let status = MANUAL.split("die Statusleiste zeigt\n„").nth(1).and_then(|r| r.split('“').next()).expect("status");
+    assert!(include_str!("../src/lsp.rs").contains(&format!("\"{status}\"")), "{status}");
+}
+
+/// The table under "Live Templates" names every built-in abbreviation in the row of its language.
+#[test]
+fn manual_lists_every_built_in_template() {
+    let table = MANUAL.split("\n## Live Templates\n").nth(1).and_then(|r| r.split("\n## ").next()).expect("section");
+    let all: toml::Table = include_str!("../templates.toml").parse().unwrap();
+    let mut missing = Vec::new();
+    for t in all.values().filter_map(|v| v.as_array()).flatten() {
+        let (abbr, lang) = (t["abbr"].as_str().unwrap(), t.get("lang").and_then(|l| l.as_str()).unwrap_or("c"));
+        let label = match lang {
+            "c" => "C",
+            "cpp" => "C++",
+            "python" => "Python",
+            "java" => "Java",
+            "go" => "Go",
+            "rust" => "Rust",
+            "javascript" | "typescript" => "JavaScript, TypeScript",
+            "shellscript" => "Shell",
+            "sql" => "SQL",
+            "makefile" => "Makefile",
+            "markdown" => "Markdown",
+            other => panic!("language {other} has no row"),
+        };
+        let row = table.lines().find(|l| l.starts_with(&format!("| {label} |"))).expect(label);
+        if !row.contains(&format!("`{abbr}`")) {
+            missing.push(format!("{lang}: {abbr}"));
+        }
+    }
+    assert!(missing.is_empty(), "{missing:?}");
+}

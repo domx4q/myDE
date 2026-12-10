@@ -114,7 +114,7 @@ behält einige Tasten für sich, bevor myDE sie sieht (im Probelauf prüfen):
 |---|---|---|
 | Shift+F10 | Kontextmenü | `Ctrl+F5` (startet beim ersten Mal die aktuelle Datei) |
 | F10 | Menüleiste | Header ↔ Quelle über `Alt+Shift+A` „Switch Header Source“ |
-| F11 | Vollbild | Lesezeichen über `Shift+F11` |
+| F11 | Vollbild | Lesezeichen setzen über `Alt+Shift+A` „Toggle Bookmark“, Liste: `Shift+F11` |
 | Ctrl+Shift+N / T / W / Q | neues Fenster / Tab / Tab schließen / beenden | `Alt+Shift+N`, `Alt+Shift+W`, `Alt+Shift+Q` |
 | Ctrl+Shift+C / V | kopieren / einfügen im Terminal | `Alt+Shift+C`; Einfügen in myDE: `Ctrl+V` |
 | Ctrl+- / Ctrl++ / Ctrl+0 | Schrift kleiner / größer / normal | Falten über `Alt+Shift+A` „Collapse Region“ |
@@ -125,19 +125,20 @@ ausschalten und unter *Tastenkürzel* „Tastenkürzel aktivieren“ abschalten.
 `Shift+F10` durchkommt, zeigt der Probelauf. Die Einstellung gilt nur für das eigene Konto.
 
 Diese Anleitung liegt im Archiv auch als Notiz `myDE-Anleitung.md` (`Alt+2`, doppeltes Shift bzw.
-`Alt+Shift+S` und „Anleitung“ tippen).
+`Alt+Shift+S` und „Anleitung“ tippen). Ist myDE für alle Benutzer installiert (`install-system.sh`):
+`myde /usr/local/share/doc/myde/myDE-Anleitung.md`.
 
 ## C ohne clangd
 
 Fehlt clangd (z. B. am Uni-Rechner), hilft sich myDE bei C-Dateien selbst; die Statusleiste zeigt
-„clangd fehlt, Fehler von gcc“:
+„ohne clangd: Fehler von gcc“:
 
 - **Fehler und Warnungen:** in jeder Tipppause prüft `gcc -fsyntax-only` den ungespeicherten Text (mit
   den `cflags` aus `[build]`). Markierung im Code, `F2`/`Shift+F2` und Probleme (`Alt+6`) wie mit clangd.
 - **Ctrl+B / Ctrl+Klick:** auf `#include "x.h"` öffnet die Datei; auf Funktionen, Typen, Makros und
   globalen Variablen des Projekts springt es zur Definition; auf lokalen Variablen und Parametern zur
   Deklaration (erstes Vorkommen in der Funktion).
-- **Completion:** Projekt-Symbole, gut 130 Funktionen der C-Bibliothek (mit Header und Prototyp),
+- **Completion:** Projekt-Symbole, rund 120 Funktionen der C-Bibliothek (mit Header und Prototyp),
   Schlüsselwörter und Wörter aus offenen Dateien.
 - **Parameter-Info** (`Ctrl+P`, auch nach `(` und `,`): Prototyp der Bibliotheks- oder eigenen Funktion,
   der aktuelle Parameter hervorgehoben.
@@ -158,8 +159,8 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
 - Eine Notiz öffnet sich rechts im **Notizbereich** neben dem Code, mit eigenen Tabs. `Alt+3` springt
   hinein, noch einmal `Alt+3` blendet ihn aus (die Notizen bleiben offen), `Esc` springt zurück zum Code,
   `Shift+Esc` blendet aus. Breite: Rand mit der Maus ziehen oder `Ctrl+Alt+Shift+←/→`.
-- Probleme (`Alt+6`), Run-Fenster (`Alt+4`) und Terminal (`Alt+F12`) liegen unten über die ganze Breite,
-  unter Code und Notizbereich.
+- Probleme (`Alt+6`), Run-Fenster (`Alt+4`) und Terminal (`Alt+F12`) liegen unten, rechts neben den
+  Bäumen, unter Code und Notizbereich.
 - Kopieren mit `Ctrl+C`: in den Problemen der gewählte Eintrag (`datei.c:3:5: Fehler: …`), im Run-Fenster
   die ganze Ausgabe (läuft ein Programm: `Ctrl+Shift+C`), in Doku- und Meldungsfenstern der ganze Text.
   Die Ausgabe des Run-Fensters ist ein vollständiges Protokoll: Baubefehl mit allen Flags, Startbefehl,
@@ -198,7 +199,7 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
 | Alt+Enter | Schnellkorrektur |
 | Ctrl+Alt+V | Variable extrahieren (Ausdruck markieren, dann Namen tippen) |
 | Ctrl+Alt+M | Funktion extrahieren (Zeilen markieren, dann Namen tippen) |
-| Ctrl+Alt+H | Aufrufhierarchie (→ auf, ← zu, nochmals: aufgerufene Funktionen) |
+| Ctrl+Alt+H | Aufrufhierarchie (→ auf, ← zu, nochmals: aufgerufene Funktionen, in C erst ab clangd 20; Debian 13 hat 19) |
 | Ctrl+Shift+P | Typ anzeigen |
 | Ctrl+Alt+O | unbenutzte Includes entfernen |
 | Ctrl+Shift+F7 | Verwendungen markiert lassen (`Esc`: weg) |
@@ -217,10 +218,10 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
 | Ctrl+E | zuletzt geöffnete Dateien |
 | Ctrl+F12 | Struktur der Datei |
 | Ctrl+Shift+A | Aktion suchen, auch nach Taste („ctrl d“) |
-| Ctrl+Alt+S | Einstellungen (wirken sofort, landen in `config.toml`) |
+| Ctrl+Alt+S | Einstellungen (landen in `config.toml`, wirken sofort; Sprachserver und Funktionen nach Neustart) |
 | Ctrl+D im Projektbaum | Datei mit einer anderen vergleichen (im Editor: Ctrl+Shift+A „Compare Two Files“, „Compare Clipboard With Selection“); ab 120 Spalten nebeneinander |
 | Ctrl+Shift+A „TODO“ | alle `TODO`/`FIXME`-Kommentare des Projekts, Tippen filtert, Enter springt |
-| Ctrl+Alt+S › Editor › Klausurende | Restzeit neben der Uhr unten rechts (`11:30` → „noch 1:25“, rot ab 15 min) |
+| Ctrl+Alt+S › Editor › Klausurende | Restzeit neben der Uhr unten rechts (`11:30` → „noch 1:25“, rot unter 15 min) |
 | Shift+F1 | Glossar: Befehle und Syntax von Bash, SQL, C, Make, gdb suchen (siehe „Glossar“) |
 | Ctrl+Alt+Shift+Einfg | neue Scratch-Datei zum Ausprobieren (`Shift+F10` startet sie); Liste: Ctrl+Shift+A „Show Scratch Files“ |
 | Ctrl+F / Ctrl+R | Suchen / Ersetzen |
@@ -278,7 +279,7 @@ Braucht gdb ab Version 14 (Debian 13: 16; Debian 12 hat nur 13 – dann meldet `
 
 ## Glossar
 
-`Shift+F1` (oder `Ctrl+Shift+A` → „Glossar“) sucht in rund 140 Einträgen zu Bash, SQL (SQLite und
+`Shift+F1` (oder `Ctrl+Shift+A` → „Glossar“) sucht in rund 160 Einträgen zu Bash, SQL (SQLite und
 PostgreSQL), C, Make und gdb – auch mit ungefährer Beschreibung: „zeilen zählen“ findet `wc -l`,
 „speicher reservieren“ `malloc`, „linke tabelle alle“ `LEFT JOIN`. Unten steht eine Vorschau, `Enter`
 zeigt den ganzen Eintrag, `Ctrl+C` kopiert ihn (oder einen markierten Teil). Eigene Einträge:
@@ -287,8 +288,9 @@ und `name` ersetzen einen eingebauten Eintrag.
 
 ## Live Templates
 
-Kürzel tippen, dann `Tab` (oder `Ctrl+J` für die Liste); `Tab` springt von Feld zu Feld, gleiche
-Felder ändern sich gemeinsam, `Esc` beendet. Welche Vorlagen es gibt, hängt von der Datei ab:
+Kürzel tippen, dann `Tab` (oder `Ctrl+J` für die Liste); `Tab` springt von Feld zu Feld (ist die
+Vorschlagsliste offen, übernimmt das erste `Tab` den Vorschlag), gleiche Felder ändern sich gemeinsam,
+`Esc` beendet. Welche Vorlagen es gibt, hängt von der Datei ab:
 
 | Sprache | Kürzel |
 |---|---|
@@ -300,7 +302,7 @@ Felder ändern sich gemeinsam, `Esc` beendet. Welche Vorlagen es gibt, hängt vo
 | Rust | `main` `fn` `fori` `for` `match` `st` `impl` `test` `pl` |
 | JavaScript, TypeScript | `fn` `af` (Pfeilfunktion) `cl` `fori` `forof` `if` `try` `cls` |
 | Shell | `sh` `if` `ife` `for` `fori` `while` `case` `fn` `args` |
-| SQL | `sel` `selj` `selg` `ins` `upd` `del` `ct` `fk` `view` |
+| SQL | `sel` `selj` `selg` `ins` `upd` `del` `ct` `fk` `view` · PostgreSQL: `pg` `ctpg` `insr` `ups` |
 | Makefile | `make` (Gerüst für ein C-Programm) `rule` |
 | Markdown | `code` `tbl` |
 
@@ -311,7 +313,7 @@ Eigene Vorlagen in `templates.toml` im Einstellungsordner (Format und Beispiele:
 
 Neben C kennt myDE C++, Rust, Python, Shell, Go, JavaScript/TypeScript, Java und SQL (Farben,
 `Ctrl+/`, Einrückung, `Ctrl+F12`, `Shift+F10`); Markdown, TOML, JSON, YAML, Makefile und CMake nur
-farbig. Die Voreinstellung `klausur` enthält nur C.
+farbig (dazu `Ctrl+/`, außer in Markdown). Die Voreinstellung `klausur` enthält nur C.
 
 **Shell:** `Shift+F10` startet das Skript mit der Shell aus der `#!`-Zeile (sonst bash). Fehler zeigt
 myDE schon beim Tippen, ohne das Skript auszuführen: mit shellcheck samt Hinweisen (z. B. fehlende
@@ -320,11 +322,11 @@ Anführungszeichen), sonst die Syntaxfehler von `bash -n`. Live Templates: `sh` 
 
 **SQL:** Schlüsselwörter in jeder Schreibweise (`select` wie `SELECT`), `--` und `/* */` als
 Kommentar, `Ctrl+F12` listet Tabellen, Views, Funktionen. `Shift+F10` führt die Datei mit sqlite3 aus:
-gegen `<name>.db` neben der Datei, sonst gegen die einzige Datenbank (`.db`, `.sqlite`) im Ordner,
+gegen `<name>.db` neben der Datei, sonst gegen die einzige Datenbank (`.db`, `.sqlite`, `.sqlite3`) im Ordner,
 sonst in einer frischen Datenbank im Speicher – eine Übung mit `CREATE TABLE`, `INSERT` und `SELECT`
 in einer Datei läuft also einfach so. **PostgreSQL:** eine Zeile `-- postgres: <datenbank>` oben in
 der Datei (Template `pg`) oder `[sql] engine = "postgres"` (Ctrl+Alt+S › SQL) – dann läuft
-`psql -X -v ON_ERROR_STOP=1 -d <datenbank> -f datei.sql` (stoppt beim ersten Fehler, ohne Pager).
+`psql -X -v ON_ERROR_STOP=1 -P pager=off -d <datenbank> -f datei.sql` (stoppt beim ersten Fehler, ohne Pager).
 Kein Server, unbekannter Benutzer oder fehlende Datenbank: das Run-Fenster nennt den Befehl, der
 hilft (`createuser`, `createdb`, `systemctl start postgresql`). `-- sqlite: daten.db` wählt eine
 SQLite-Datei. Live Templates: `sel`, `selj` (JOIN), `selg` (GROUP BY), `ins`, `upd`, `del`, `ct`
@@ -365,7 +367,7 @@ zum nächsten Ordner über ihr mit `Makefile`, `CMakeLists.txt`, `compile_flags.
 CMake auf, dort landen `build/` und `.myde/run.toml`. Die Frage „compile_flags.txt anlegen?“ legt die
 Datei neben die gestartete Datei – der Ordner wird damit zum eigenen Unterprojekt. Ohne clangd liest
 die Fehleranzeige (`gcc -fsyntax-only`) dessen `compile_flags.txt` mit (nur `-I`, `-isystem`,
-`-iquote`, `-D`, `-U`, `-std=`, `-W…`, `-pthread`).
+`-iquote`, `-D`, `-U`, `-std=`, `-W…`, `-pthread`, `-m32`, `-m64`, `-ansi`, `-pedantic`).
 
 **Bibliotheken wie GTK** brauchen Flags von `pkg-config`, die der automatische Bau nicht kennt: ein
 Makefile im Projektordner verwenden. Vorlage: [`docs/beispiele/gtk/`](beispiele/gtk/) (Makefile
@@ -382,7 +384,8 @@ Argumente schreibt man wie in der Shell (`10 "zwei Wörter"`). `Shift+F9` (Debug
 **Compiler-Optionen eines Projekts** (`Alt+Shift+F10` → „Compiler-Optionen …“, oder Ctrl+Shift+A
 „Compiler-Optionen“): zusätzliche Optionen (`-m32`, `-std=c99`, `-O0`, `-DN=10`), weggelassene
 (`-O3`; `-fsanitize` nimmt jedes `-fsanitize=…`) und zusätzliche Linker-Optionen für den
-automatischen Bau, den Debugger und die Fehleranzeige. Das Formular zeigt den fertigen gcc-Befehl,
+automatischen Bau, den Debugger und die Fehleranzeige ohne clangd (clangd liest nur
+`compile_flags.txt`: `-DN=10` dort ebenfalls eintragen). Das Formular zeigt den fertigen gcc-Befehl,
 gespeichert wird in `.myde/build.toml` des (Unter-)Projekts; alle Felder leer löscht die Datei. Die
 globalen Optionen bleiben unter Ctrl+Alt+S › Bauen. `-m32` braucht `sudo apt install gcc-multilib`
 (fehlt es, sagt das Run-Fenster das). Mit Makefile/CMake gelten deren eigene Flags.
