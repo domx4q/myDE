@@ -1,10 +1,10 @@
 //! The bottom slot (Problems, Run, Terminal: one visible at a time): what all three share.
 
 use crate::app::App;
-#[cfg(any(feature = "terminal", feature = "debugger"))]
+#[cfg(any(feature = "run", feature = "terminal"))]
 use myde_core::textsel::{self, TextSel};
 use myde_keymap::Lookup;
-#[cfg(any(feature = "terminal", feature = "debugger"))]
+#[cfg(any(feature = "run", feature = "terminal", feature = "debugger"))]
 use myde_term::console::Console;
 use myde_tui::input;
 use ratatui::crossterm::event::KeyEvent;
