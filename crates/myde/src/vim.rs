@@ -98,6 +98,8 @@ pub struct VimState {
     block_start: Option<usize>,
     recording: Option<(char, Vec<KeyEvent>)>,
     last_macro: Option<char>,
+    /// A command could not be done (no match, no line below): a running macro stops, as in Vim.
+    failed: bool,
     depth: u32,
     budget: usize,
     /// Visual mode: anchor and caret; the caret's char is selected too.
@@ -408,7 +410,13 @@ impl App {
                 None
             }
             Kind::Op(op, t) => self.vim_op(op, t, &cmd).then_some(cmd),
-            Kind::Act(a) => self.vim_act(a, &cmd).then_some(cmd),
+            Kind::Act(a) => {
+                let done = self.vim_act(a, &cmd);
+                let may_fail =
+                    matches!(a, Act::Put(_) | Act::Join | Act::ReplaceChar(_) | Act::ToggleChar | Act::Increment(_));
+                self.vim.failed |= !done && may_fail;
+                done.then_some(cmd)
+            }
             Kind::Select(o, around) => {
                 self.vim_select(o, around);
                 None
@@ -510,6 +518,12 @@ impl App {
             }
             Mode::Insert | Mode::Replace => {}
         }
+    }
+
+    /// An error that also stops a running macro.
+    fn vim_fail(&mut self, msg: impl Into<String>) {
+        self.vim.failed = true;
+        self.set_error(msg);
     }
 
     fn rope(&self) -> Option<Rope> {
@@ -737,6 +751,7 @@ impl App {
         let path = dv.doc.path.clone();
         let old = self.head();
         let old_line = dv.doc.rope().char_to_line(old.min(dv.doc.rope().len_chars()));
+        let end = line_end(dv.doc.rope(), v::last_text_line(dv.doc.rope()));
         let moved = if let Mode::Visual(_) = self.vim.mode {
             let t = self.resolve(m, self.vim.vis.1, count, false);
             if let Some(t) = t {
@@ -765,6 +780,12 @@ impl App {
             self.set_carets(out, primary);
             moved
         };
+        let stuck = |t: usize| match m {
+            Motion::Left | Motion::Right | Motion::WordBack(_) | Motion::WordEndBack(_) => t == old,
+            Motion::WordFwd(_) | Motion::WordEnd(_) => t == old || t >= end,
+            _ => false,
+        };
+        self.vim.failed |= moved.is_none_or(stuck);
         if let Some(t) = moved {
             if Self::jump_motion(m) {
                 if let Some(dv) = self.active_doc() {
@@ -882,7 +903,10 @@ impl App {
         for (k, h) in heads.iter().enumerate() {
             match self.op_range(op, t, *h, cmd.count) {
                 Some(r) => ranges.push(r),
-                None if k == primary => return false,
+                None if k == primary => {
+                    self.vim.failed = true;
+                    return false;
+                }
                 None => {}
             }
         }
@@ -1590,14 +1614,20 @@ impl App {
             c
         };
         let Some(keys) = self.vim.macros.get(&c).cloned() else {
-            return self.set_error(format!("Makro @{c} ist leer"));
+            return self.vim_fail(format!("Makro @{c} ist leer"));
         };
         if !self.start_replay() {
             return;
         }
         self.vim.last_macro = Some(c);
+        if self.vim.depth == 0 {
+            self.vim.failed = false;
+        }
         'outer: for _ in 0..n {
             for k in &keys {
+                if self.vim.failed {
+                    break 'outer;
+                }
                 if self.vim.budget == 0 {
                     self.set_error("Makro abgebrochen (zu viele Tasten)");
                     break 'outer;
@@ -1955,7 +1985,7 @@ impl App {
         if let Some(sub) = v::parse_substitute(rest) {
             return match sub {
                 Ok(s) => self.substitute(range.unwrap_or((cur, cur)), s),
-                Err(e) => self.set_error(e),
+                Err(e) => self.vim_fail(e),
             };
         }
         let (name, arg) = rest.split_once(char::is_whitespace).map_or((rest, ""), |(a, b)| (a, b.trim()));
@@ -1975,7 +2005,7 @@ impl App {
             // Writing lines or into another file is not supported: never save the whole buffer
             // to its own file instead of what was asked.
             "w" | "write" | "w!" | "wq" | "wq!" | "x" | "x!" | "xit" | "exit" if !arg.is_empty() || range.is_some() => {
-                self.set_error(format!(":{name} nur ohne Bereich und Dateiname – nichts gespeichert"));
+                self.vim_fail(format!(":{name} nur ohne Bereich und Dateiname – nichts gespeichert"));
             }
             "w" | "write" | "w!" => {
                 let i = self.active;
@@ -2003,10 +2033,10 @@ impl App {
                 if path.is_file() {
                     self.open(&path);
                 } else {
-                    self.set_error(format!("Datei nicht gefunden: {arg}"));
+                    self.vim_fail(format!("Datei nicht gefunden: {arg}"));
                 }
             }
-            _ => self.set_error(format!("Unbekannter Befehl: :{rest}")),
+            _ => self.vim_fail(format!("Unbekannter Befehl: :{rest}")),
         }
     }
 
@@ -2016,7 +2046,7 @@ impl App {
         let re = match q.compile() {
             Ok(Some(re)) => re,
             Ok(None) => return,
-            Err(e) => return self.set_error(format!("Ungültiges Suchmuster: {e}")),
+            Err(e) => return self.vim_fail(format!("Ungültiges Suchmuster: {e}")),
         };
         self.vim.search = Some((s.pattern.clone(), true));
         let mut changes = Vec::new();
@@ -2051,7 +2081,7 @@ impl App {
             }
         }
         let Some(hit_line) = last_line_hit else {
-            return self.set_error(format!("Muster nicht gefunden: {}", s.pattern));
+            return self.vim_fail(format!("Muster nicht gefunden: {}", s.pattern));
         };
         let lines = changes.len();
         let caret = line_start(&rope, hit_line);

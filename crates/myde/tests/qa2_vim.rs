@@ -183,3 +183,17 @@ fn visual_block_changes_only_the_block() {
         ("|a\nb\n", "V2>", "        |a\nb\n"),
     ]);
 }
+
+#[test]
+fn a_command_that_fails_stops_the_macro() {
+    check(&[
+        // `9@a` on three lines: it stops where `j` finds no line below.
+        ("|a\nb\nc\n", "qaA,<Esc>jq9@a", "a,\nb,\nc|,\n"),
+        ("|a;\nb;\nc;\nd\n", "qa$xjq2@a", "a\nb\nc\n|d\n"),
+        ("|x=1\ny=2\nz\n", "qaf=xjq9@a", "x1\ny|=2\nz\n"),
+        ("|a b\na b\nc\n", "qa:s/a/b/<CR>jq9@a", "b b\nb b\n|c\n"),
+        ("|a,b,c\n", "qaf,r;q9@a", "a;b|;c\n"),
+        // A macro that calls itself ends the same way.
+        ("|foo\nfoo\nfoo\n", "qaqqaxj@aq@a", "oo\noo\n|oo\n"),
+    ]);
+}
