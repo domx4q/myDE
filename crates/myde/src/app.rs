@@ -249,7 +249,9 @@ impl App {
         let use_templates = crate::features::on(crate::features::Feature::Templates, &config);
         let (templates, tpl_err) =
             if use_templates { Templates::load(&opts.config_dir) } else { (Templates::default(), None) };
-        let files: Vec<PathBuf> = opts.files.iter().map(|f| myde_core::paths::clean(f)).collect();
+        // `a.c:12:5` copied from a compiler message opens a.c there.
+        let places: Vec<_> = opts.files.iter().map(|f| myde_core::paths::file_place(f)).collect();
+        let files: Vec<PathBuf> = places.iter().map(|(f, _)| myde_core::paths::clean(f)).collect();
         let root = match files.first() {
             Some(f) => project_root(f),
             None => std::env::current_dir().unwrap_or_default(),
@@ -355,8 +357,13 @@ impl App {
         if !app.feature_on(crate::features::Feature::EmbeddedNotes) {
             app.notes.notes.set_embedded(Vec::new());
         }
-        for f in files.iter().filter(|f| !f.is_dir()) {
+        for (f, (_, place)) in files.iter().zip(&places).filter(|(f, _)| !f.is_dir()) {
             app.open(f);
+            if let Some((line, col)) = *place {
+                let at = |n: usize| u32::try_from(n.saturating_sub(1)).unwrap_or(u32::MAX);
+                let pos = (at(line), at(col));
+                app.go_to_place_in(f.clone(), pos, myde_core::textpos::Enc::Utf32);
+            }
         }
         let ignored_err = std::env::var_os("MYDE_CONFIG_DIR")
             .is_none()

@@ -200,6 +200,25 @@ fn root_of(start: &Path, home: Option<&Path>) -> PathBuf {
     root.ancestors().skip(1).find(|a| member && workspace(a)).unwrap_or(root).to_path_buf()
 }
 
+/// `a.c:12` or `a.c:12:5` as in compiler messages: the file and its 1-based line and column.
+/// Unchanged when a file has that very name or the end is no line number.
+pub fn file_place(arg: &Path) -> (PathBuf, Option<(usize, usize)>) {
+    let num = |t: &str| t.bytes().all(|b| b.is_ascii_digit()).then(|| t.parse::<usize>().ok()).flatten();
+    let split = |s: &str| -> Option<(String, usize, usize)> {
+        let (rest, last) = s.rsplit_once(':')?;
+        let last = num(last)?;
+        let (file, line, col) = match rest.rsplit_once(':').and_then(|(f, l)| Some((f, num(l)?))) {
+            Some((file, line)) => (file, line, last),
+            None => (rest, last, 1),
+        };
+        (!file.is_empty()).then(|| (file.to_string(), line, col))
+    };
+    match arg.to_str().filter(|_| !arg.exists()).and_then(split) {
+        Some((file, line, col)) => (PathBuf::from(file), Some((line, col))),
+        None => (arg.to_path_buf(), None),
+    }
+}
+
 /// `name` is an executable file in one of the PATH folders.
 pub fn on_path(name: &str) -> bool {
     use std::os::unix::fs::PermissionsExt;
@@ -298,6 +317,18 @@ mod tests {
         assert_eq!(root_of(&d.join("home/uni/a.c"), Some(&d.join("home"))), d.join("home/uni"));
         assert_eq!(root_of(&d.join("home/uni/a.c"), Some(&d.join("home/uni"))), d.join("home/uni"), "above ~");
         assert_eq!(root_of(&d.join("js/src/a.js"), Some(&d.join("home"))), d.join("js"), "outside ~");
+    }
+
+    #[test]
+    fn file_place_reads_line_and_column_of_a_missing_name() {
+        let p = |s: &str| file_place(Path::new(s));
+        let at = |f: &str, l: usize, c: usize| (PathBuf::from(f), Some((l, c)));
+        assert_eq!(p("/nix/a.c:12"), at("/nix/a.c", 12, 1));
+        assert_eq!(p("/nix/a.c:12:5"), at("/nix/a.c", 12, 5));
+        assert_eq!(p("/nix/x:y:3"), at("/nix/x:y", 3, 1));
+        for same in ["/nix/a.c", "/nix/a.c:", "/nix/a.c:x", "/nix/a.c:-1", ":12", "/nix/a.c:12:"] {
+            assert_eq!(p(same), (PathBuf::from(same), None), "{same}");
+        }
     }
 
     #[test]

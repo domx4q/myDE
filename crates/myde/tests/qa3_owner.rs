@@ -392,3 +392,65 @@ mod with_server {
         assert!(matches!(a.overlay, Overlay::None));
     }
 }
+
+// ---- 7. Command line: `a.c:12:5`, a missing folder, `--` ----
+
+#[test]
+fn a_file_with_line_and_column_opens_there_unless_a_file_has_that_name() {
+    let d = tmp("place");
+    fs::write(d.join("a.c"), "eins\nzwei\ndrei\n").unwrap();
+    let open = |arg: &str| {
+        let a = App::new(Options {
+            files: vec![d.join(arg)],
+            state_dir: d.join(format!("state-{}", arg.len())),
+            config_dir: d.join("config"),
+            system_clipboard: false,
+        });
+        let doc = &a.docs[a.active].doc;
+        let head = doc.sels().primary().head;
+        let line = doc.rope().char_to_line(head);
+        (doc.path.file_name().unwrap().to_string_lossy().into_owned(), line, head - doc.rope().line_to_char(line))
+    };
+    assert_eq!(open("a.c:2"), ("a.c".to_string(), 1, 0));
+    assert_eq!(open("a.c:3:4"), ("a.c".to_string(), 2, 3));
+    assert_eq!(open("a.c:99"), ("a.c".to_string(), 3, 0), "past the end: the last line");
+    fs::write(d.join("a.c:2"), "eigene Datei\n").unwrap();
+    assert_eq!(open("a.c:2"), ("a.c:2".to_string(), 0, 0), "a file of that very name");
+}
+
+fn myde_cli(d: &Path, args: &[&str]) -> (Option<i32>, String) {
+    use std::os::unix::process::CommandExt;
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_myde"));
+    cmd.args(args)
+        .current_dir(d)
+        .env("MYDE_STATE_DIR", d.join("state"))
+        .env("MYDE_CONFIG_DIR", d.join("config"))
+        .stdin(std::process::Stdio::null());
+    // Without a terminal (own session) the editor itself cannot start.
+    // SAFETY: setsid is async-signal-safe.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    let out = cmd.output().unwrap();
+    (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
+#[test]
+fn a_missing_folder_is_an_error_and_double_dash_ends_the_options() {
+    let d = tmp("cli");
+    let (code, err) = myde_cli(&d, &["gibtsnicht/"]);
+    assert_eq!(code, Some(1), "{err}");
+    assert!(err.contains("gibtsnicht/: Ordner gibt es nicht"), "{err}");
+    assert!(!d.join("gibtsnicht").exists());
+    // `--`: what follows is a file, also `-v` or `--check`.
+    for name in ["-v", "--check"] {
+        let (_, err) = myde_cli(&d, &["--", name]);
+        assert!(!err.contains("Unbekannte Option") && !err.contains("Fehlende Pakete"), "{name}: {err}");
+    }
+    let help = std::process::Command::new(env!("CARGO_BIN_EXE_myde")).arg("--help").output().unwrap();
+    let help = String::from_utf8_lossy(&help.stdout);
+    assert!(help.contains("datei.c:12") && help.contains("myde -- "), "{help}");
+}

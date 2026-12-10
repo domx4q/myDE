@@ -62,6 +62,11 @@ Sind clangd oder clang-format nur mit Versionsnummer installiert (`clangd-19`,
 
     ./myde-kitty datei.c     # eigenes kitty-Fenster, alle Tasten (fehlt kitty: aktuelles Terminal)
     ./myde datei.c           # im aktuellen Terminal
+    ./myde datei.c:12:5      # an Zeile 12, Spalte 5 (wie in Compiler-Meldungen; Spalte darf fehlen)
+    ./myde -- -v             # nach `--` sind alles Dateien, auch Namen mit `-` am Anfang
+
+Gibt es eine Datei, die wirklich `datei.c:12` heißt, öffnet myDE diese. Ein fehlender Ordner (`myde
+gibtsnicht/`) ist ein Fehler, statt eine neue Datei anzulegen.
 
 Das Projekt (Baum, Suchen, Sprachserver) ist der nächste Ordner über der Datei mit `.git`, `Makefile`,
 `CMakeLists.txt` oder `compile_commands.json`. Gibt es keinen, zählen auch `Cargo.toml`, `go.mod`,
