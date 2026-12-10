@@ -43,7 +43,10 @@ fn offline(name: &str, files: &[(&str, &str)]) -> App {
 /// `examples/fake_lsp` answering with `script` (`$DIR`: the project's URI).
 fn scripted(name: &str, files: &[(&str, &str)], script: Value) -> (PathBuf, App) {
     let d = tmp(name);
-    let bin = Path::new(env!("CARGO_BIN_EXE_myde")).with_file_name("examples/fake_lsp");
+    // Under clangd's name: some steps are only taken for it.
+    let bin = d.join("clangd");
+    let fake = Path::new(env!("CARGO_BIN_EXE_myde")).with_file_name("examples/fake_lsp");
+    std::os::unix::fs::symlink(fake, &bin).unwrap();
     let mut script: Value =
         serde_json::from_str(&script.to_string().replace("$DIR", &path_to_uri(&d.join("p")))).unwrap();
     script["record"] = json!(d.join("record.txt").display().to_string());
@@ -342,6 +345,41 @@ fn usages_and_callers_come_from_closed_files_too() {
     key(&mut a, KeyCode::Esc, M::NONE);
     a.call_hierarchy();
     assert!(pump(&mut a, |a| rows(a).iter().any(|r| r.contains("main"))), "{:?} {}", rows(&a), status(&a));
+}
+
+#[test]
+fn the_question_waits_until_closed_files_are_read_and_only_once() {
+    let uses = json!([{"uri": "$DIR/main.c", "range": range(2, 11, 16)}]);
+    let files = [("sum.c", SUM_C), ("main.c", MAIN), ("fremd.c", "int fremd;\n")];
+    let (d, mut a) = scripted("order", &files, json!({"textDocument/references": uses}));
+    let log = || fs::read_to_string(d.join("record.txt")).unwrap();
+    for n in 1..3 {
+        caret(&mut a, "summe", 0);
+        a.find_usages();
+        let open = |a: &App| matches!(a.overlay, myde::overlay::Overlay::Pick(_));
+        assert!(pump(&mut a, open), "{}", log());
+        key(&mut a, KeyCode::Esc, M::NONE);
+        assert_eq!(log().matches("textDocument/references\t").count(), n);
+    }
+    let l = log();
+    let at = |s: &str| l.find(s).unwrap_or_else(|| panic!("{s}: {l}"));
+    let shown = at(&format!("textDocument/didOpen\t{}", MAIN.escape_default()));
+    assert!(shown < at("textDocument/didClose") && at("textDocument/didClose") < at("textDocument/references"), "{l}");
+    assert_eq!(l.matches("textDocument/didOpen").count(), 2, "sum.c and main.c, each once: {l}");
+}
+
+#[test]
+fn a_crash_while_closed_files_are_read_ends_the_rename_with_a_message() {
+    let script = json!({"exit_on": "textDocument/documentSymbol",
+                        "textDocument/prepareRename": range(1, 4, 9)});
+    let (_, mut a) = scripted("crash", &[("sum.c", SUM_C), ("main.c", MAIN)], script);
+    caret(&mut a, "summe", 0);
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    typ(&mut a, "neu");
+    assert!(pump(&mut a, |a| status(a).contains("Umbenennen abgebrochen")), "{}", status(&a));
+    assert_eq!(text(&a), SUM_C);
+    typ(&mut a, "x");
+    assert!(text(&a).contains("xsumme"), "the editor takes keys again");
 }
 
 #[test]

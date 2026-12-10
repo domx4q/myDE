@@ -111,7 +111,7 @@ fn local_declaration(rope: &Rope, lang: Lang, word: &str, at: usize) -> Option<u
         !stars || p == 0 || matches!(text[p - 1], ';' | '{' | '}' | '(' | ',') || text[p - 1].is_alphabetic()
     };
     let hits = myde_core::decl::word_hits(&lines, lang, word);
-    let at = hits.into_iter().map(|(l, c)| base.line_to_char(l) + c).filter(|&i| declared(i)).last()?;
+    let at = hits.into_iter().map(|(l, c)| base.line_to_char(l) + c).rfind(|&i| declared(i))?;
     // At file level: the function's own name is no local.
     let called = rope.slice(from + at..).chars().skip(word.chars().count()).find(|c| !c.is_whitespace()) == Some('(');
     (!called).then_some(from + at)
