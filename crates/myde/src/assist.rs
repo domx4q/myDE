@@ -166,6 +166,18 @@ impl App {
                     Pending::PrepareRename { word, from } if e.to_lowercase().contains("method not found") => {
                         self.prepare_rename_unknown(word, from)
                     }
+                    // clangd renames no macros, but it knows where they are used.
+                    Pending::PrepareRename { word, from }
+                        if e.contains("not a supported kind") && self.is_project_macro(&word) =>
+                    {
+                        self.prepare_rename_unknown(word, from)
+                    }
+                    Pending::PrepareRename { word, .. } if e.contains("not a supported kind") => {
+                        self.drop_rename_wait();
+                        self.set_error(format!(
+                            "„{word}“ lässt sich nicht umbenennen (Makro außerhalb des Projekts oder Namensraum)"
+                        ))
+                    }
                     Pending::PrepareRename { .. } | Pending::Rename { .. } => {
                         self.drop_rename_wait();
                         self.set_error(format!("Umbenennen nicht möglich: {e}"))

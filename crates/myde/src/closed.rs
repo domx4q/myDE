@@ -7,7 +7,7 @@ use crate::refactor::disk_text;
 use myde_core::decl::word_hits;
 use myde_core::text::is_word_char;
 use myde_core::{Lang, project};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 const MAX_FILES: usize = 5000;
@@ -112,6 +112,38 @@ impl App {
                 // Deleted: an empty text takes its names out of clangd's index.
                 let text = disk_text(&path, MAX_BYTES).unwrap_or_default();
                 out.push((path, text, now));
+            }
+        }
+        out
+    }
+
+    /// `word` is a macro of this project.
+    pub(crate) fn is_project_macro(&self, word: &str) -> bool {
+        self.c_files().iter().any(|(p, t)| macros(t, Lang::from_path(p)).iter().any(|m| m.name == word))
+    }
+
+    /// Where `word` stands in the bodies of the macros `used` and of those they use in turn
+    /// (file, line, column). clangd reports such a use at the macro's name.
+    pub(crate) fn macro_body_places(&self, used: Vec<String>, word: &str) -> Vec<(PathBuf, usize, usize)> {
+        let mut defined: HashMap<String, Vec<(PathBuf, Macro)>> = HashMap::new();
+        for (path, text) in self.c_files() {
+            for m in macros(&text, Lang::from_path(&path)) {
+                defined.entry(m.name.clone()).or_default().push((path.clone(), m));
+            }
+        }
+        let (mut todo, mut seen, mut out) = (used, HashSet::new(), Vec::new());
+        while let Some(name) = todo.pop() {
+            if !seen.insert(name.clone()) {
+                continue;
+            }
+            for (path, m) in defined.get(&name).into_iter().flatten() {
+                for (w, l, c) in &m.body {
+                    if w == word {
+                        out.push((path.clone(), *l, *c));
+                    } else if defined.contains_key(w) {
+                        todo.push(w.clone());
+                    }
+                }
             }
         }
         out

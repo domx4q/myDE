@@ -409,7 +409,8 @@ impl App {
         let rope = self.docs[i].doc.rope();
         let mut places = Vec::new();
         let mut others: Vec<(PathBuf, Vec<LspRange>)> = Vec::new();
-        for (path, r) in parse_locations(&result) {
+        let (locations, bodies) = self.split_macro_uses(parse_locations(&result), &old);
+        for (path, r) in locations.into_iter().chain(bodies) {
             if path == from.0 {
                 let (a, b) = (from_lsp_in(rope, r.0, enc), from_lsp_in(rope, r.1, enc));
                 // Only whole names: places inside a longer word could overlap.
@@ -418,6 +419,7 @@ impl App {
                 }
             } else {
                 match others.iter_mut().find(|(p, _)| *p == path) {
+                    Some((_, v)) if v.contains(&r) => {}
                     Some((_, v)) => v.push(r),
                     None => others.push((path, vec![r])),
                 }
@@ -438,6 +440,50 @@ impl App {
         self.completion = None;
         self.signature = None;
         self.replay_rename_keys();
+    }
+
+    /// clangd reports a name used in a macro's body at the macro's name: those places go, and the
+    /// ones in the `#define`s come back as the second list.
+    #[allow(clippy::type_complexity)]
+    fn split_macro_uses(
+        &self,
+        locations: Vec<(PathBuf, LspRange)>,
+        old: &str,
+    ) -> (Vec<(PathBuf, LspRange)>, Vec<(PathBuf, LspRange)>) {
+        if locations.iter().any(|(p, _)| !matches!(myde_core::Lang::from_path(p).id, "c" | "cpp")) {
+            return (locations, Vec::new());
+        }
+        let mut texts: HashMap<PathBuf, Rope> = HashMap::new();
+        let mut text = |p: &Path| {
+            let load = || match self.docs.iter().find(|d| d.doc.path == p) {
+                Some(d) => d.doc.rope().clone(),
+                None => Rope::from_str(&disk_text(p, myde_core::fileio::MAX_EDITABLE).unwrap_or_default()),
+            };
+            texts.entry(p.to_path_buf()).or_insert_with(load).clone()
+        };
+        let word = |rope: &Rope, p: &Path, r: &LspRange| {
+            let (a, b) = word_at(rope, from_lsp_in(rope, r.0, self.lsp.enc_of(p)));
+            rope.slice(a..b).to_string()
+        };
+        let named: Vec<String> = locations.iter().map(|(p, r)| word(&text(p), p, r)).collect();
+        let used: Vec<String> = named.iter().filter(|w| *w != old && !w.is_empty()).cloned().collect();
+        if used.is_empty() {
+            return (locations, Vec::new());
+        }
+        let bodies = self.macro_body_places(used, old);
+        if bodies.is_empty() {
+            return (locations, Vec::new());
+        }
+        let keep = locations.into_iter().zip(named).filter(|(_, w)| w == old).map(|(l, _)| l).collect();
+        let len = old.chars().count();
+        let range = |(p, l, c): (PathBuf, usize, usize)| {
+            let rope = text(&p);
+            let at = rope.line_to_char(l) + c;
+            let enc = self.lsp.enc_of(&p);
+            let r = (to_lsp_in(&rope, at, enc), to_lsp_in(&rope, at + len, enc));
+            (p, r)
+        };
+        (keep, bodies.into_iter().map(range).collect())
     }
 
     pub fn in_inplace_rename(&self) -> bool {

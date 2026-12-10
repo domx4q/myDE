@@ -345,6 +345,33 @@ fn usages_and_callers_come_from_closed_files_too() {
 }
 
 #[test]
+fn rename_follows_names_into_macro_bodies() {
+    let h =
+        "int summe(int a, int b);\n#define DREI(x) summe(x, 3)\n#define SECHS DREI(3)\n#define FREMD(summe) (summe)\n";
+    let main = "#include \"sum.h\"\nint main(void) {\n    return SECHS + FREMD(1);\n}\n";
+    let files = [("sum.c", SUM_C), ("sum.h", h), ("main.c", main)];
+    let Some((root, mut a)) = clangd("rename-macro-body", &files, false) else { return };
+    let msg = rename(&mut a, "summe", "plus");
+    let want = h.replace("int summe", "int plus").replace(" summe(x", " plus(x");
+    assert_eq!(now(&a, &root.join("sum.h")), want, "{msg}");
+    assert_eq!(now(&a, &root.join("main.c")), main);
+}
+
+#[test]
+fn macros_of_the_project_can_be_renamed() {
+    let h = "#define MAX 3\n#ifdef MAX\n#define DOPPELT (MAX * 2)\n#endif\n";
+    let c =
+        "#include \"m.h\"\n#include <limits.h>\n#if defined(MAX) && MAX > 2\nint a[MAX];\n#endif\nint b = INT_MAX;\n";
+    let Some((root, mut a)) = clangd("rename-macro", &[("m.c", c), ("m.h", h)], false) else { return };
+    let msg = rename(&mut a, "MAX]", "GRENZE");
+    assert_eq!(now(&a, &root.join("m.h")), h.replace("MAX", "GRENZE"), "{msg}");
+    assert_eq!(now(&a, &root.join("m.c")), c.replace("MAX", "GRENZE").replace("INT_GRENZE", "INT_MAX"));
+    caret(&mut a, "INT_MAX", 1);
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    assert!(pump(&mut a, |a| status(a).contains("lässt sich nicht umbenennen")), "{}", status(&a));
+}
+
+#[test]
 fn a_c_header_is_no_objective_cpp() {
     let h = "#include <stdlib.h>\nstatic inline int *neu(int class) {\n    int *p = malloc(class);\n    return p;\n}\nint fehler = nix;\n";
     let Some((_, mut a)) = clangd("header", &[("k.h", h), ("k.c", "#include \"k.h\"\n")], false) else { return };
