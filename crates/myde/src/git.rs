@@ -60,6 +60,23 @@ pub fn git(dir: &Path, args: &[&str], input: Option<Vec<u8>>, limit: Duration) -
     if matches!(args.first(), Some(&("status" | "cat-file" | "rev-parse" | "config"))) {
         cmd.env("GIT_NO_LAZY_FETCH", "1");
     }
+    // Started from a git hook or as git's editor, myDE inherits that repository and its
+    // temporary index; a chosen pair of GIT_DIR and GIT_WORK_TREE stays.
+    for v in ["GIT_INDEX_FILE", "GIT_PREFIX", "GIT_OBJECT_DIRECTORY", "GIT_QUARANTINE_PATH"] {
+        cmd.env_remove(v);
+    }
+    if std::env::var_os("GIT_WORK_TREE").is_none() {
+        cmd.env_remove("GIT_DIR");
+    }
+    // Set for the editor of `git commit --amend`: author and date of that commit, not of ours.
+    if std::env::var_os("GIT_AUTHOR_DATE").is_some() {
+        for v in ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_DATE"] {
+            cmd.env_remove(v);
+        }
+    }
+    // gpg would ask for the passphrase on this terminal: pinentry draws over myDE and the two
+    // share the keys, so half of the passphrase lands in the open file.
+    cmd.env_remove("GPG_TTY");
     cmd.args(args)
         .current_dir(dir)
         .env("GIT_TERMINAL_PROMPT", "0")
