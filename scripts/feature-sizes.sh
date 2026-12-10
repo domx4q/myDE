@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 target=x86_64-unknown-linux-musl
 dir=target/feature-sizes
 all=(lsp format templates run terminal find-in-path notes media debugger)
-langs=(lang-cpp lang-rust lang-python lang-shell lang-go lang-js lang-java lang-data)
+langs=(lang-cpp lang-rust lang-python lang-shell lang-go lang-js lang-java lang-data lang-sql)
 # Everyday functions outside the exam preset.
 extras=(git vim)
 # Features that need another one (Cargo would add it back).

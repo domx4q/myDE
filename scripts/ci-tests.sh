@@ -57,6 +57,6 @@ print("\n".join(sorted(names)))')
         if [ "$k" = 1 ]; then cargo test "${args[@]}" --workspace --doc; fi
         ;;
     docs)
-        cargo test "${args[@]}" -p myde --test legacy --test qa_cleancode --test dist --test qa_files_config --no-fail-fast
+        cargo test "${args[@]}" -p myde --test legacy --test qa_cleancode --test dist --test qa2_deploy --test qa_files_config --no-fail-fast
         ;;
 esac
