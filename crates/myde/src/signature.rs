@@ -258,6 +258,10 @@ impl App {
                 if list.iter().any(|t| t == "...") {
                     return self.set_status(format!("„{name}“ hat variable Argumente (...) – nicht änderbar"));
                 }
+                if list.iter().any(|t| t.contains('=')) {
+                    return self
+                        .set_status(format!("„{name}“ hat Parameter mit Vorgabewerten – Signatur bitte von Hand"));
+                }
                 if list.is_empty() && place.parts.is_empty() {
                     return self.set_status(format!("„{name}“ hat eine Deklaration ohne Parameterliste `()` – bitte erst `(void)` oder die Parameter eintragen"));
                 }

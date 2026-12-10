@@ -262,14 +262,15 @@ impl App {
     }
 
     fn extract_finish(&mut self, st: ExtractFn) {
-        let outputs: Vec<&Outer> = st.outer.iter().filter(|o| o.changed && o.needed && !o.ty.contains('[')).collect();
+        // Arrays and C++ references reach the original anyway.
+        let output = |o: &Outer| o.changed && o.needed && !o.ty.contains('[') && !o.ty.trim_end().ends_with('&');
+        let outputs: Vec<&Outer> = st.outer.iter().filter(|o| output(o)).collect();
         let single = outputs.len() == 1;
         let vars: Vec<Var> = st
             .outer
             .iter()
             .map(|o| {
-                let out = o.changed && o.needed && !o.ty.contains('[');
-                let pass = match (out, single) {
+                let pass = match (output(o), single) {
                     (false, _) => Pass::Value,
                     (true, true) => Pass::Return,
                     (true, false) => Pass::Pointer,

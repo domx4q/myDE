@@ -409,3 +409,26 @@ fn go_to_definition_finds_it_in_a_closed_file() {
     a.goto_declaration();
     assert!(pump(&mut a, |a| place(a).starts_with("sum.h")), "{}", place(&a));
 }
+
+#[test]
+fn extract_function_passes_cpp_references_on() {
+    let src = "int f(int &r) {\n    int s = 0;\n    int t = 0;\n    r += 1;\n    s += r;\n    t += s;\n    return r + s + t;\n}\n";
+    let Some((_, mut a)) = clangd("extract-ref", &[("a.cpp", src)], false) else { return };
+    assert!(pump(&mut a, |a| !a.docs[0].sem.is_empty()));
+    let (from, to) = (src.find("    r += 1").unwrap(), src.find("    return").unwrap());
+    a.docs[0].doc.set_sels(Selections::single(Selection::new(from, to)));
+    assert!(myde::actions::dispatch(&mut a, "ExtractMethod"));
+    assert!(pump(&mut a, |a| text(a) != src), "{}", status(&a));
+    let t = text(&a);
+    assert!(t.contains("(int & r, int *s, int *t)") && t.contains("(r, &s, &t);"), "{t}");
+}
+
+#[test]
+fn change_signature_refuses_default_values() {
+    let src = "int f(int a, int b = 5);\nint f(int a, int b) { return a + b; }\nint g() { return f(1, 2); }\n";
+    let Some((_, mut a)) = clangd("defaults", &[("a.cpp", src)], false) else { return };
+    assert!(pump(&mut a, |a| !a.docs[0].sem.is_empty()));
+    caret(&mut a, "f(1, 2)", 0);
+    a.change_signature();
+    assert!(pump(&mut a, |a| status(a).contains("Vorgabewerten")), "{}", status(&a));
+}
