@@ -207,6 +207,11 @@ impl App {
         }
     }
 
+    /// The server's range start `pos` is the start of the word being completed.
+    fn starts_word(&self, c: &CompletionState, pos: myde_core::textpos::LspPos) -> bool {
+        self.active_doc().is_some_and(|d| from_lsp_in(d.doc.rope(), pos, self.lsp.enc_of(&c.doc)) == c.anchor)
+    }
+
     /// The character behind the text an accepted entry replaces.
     fn char_after_completion(&self, replace: bool) -> Option<char> {
         let doc = &self.active_doc()?.doc;
@@ -215,15 +220,19 @@ impl App {
 
     pub fn accept_completion(&mut self, replace: bool) -> bool {
         // The caret may have moved without an action (mouse, paste): re-check before editing.
-        if self.completion_prefix().is_none() {
+        let Some(prefix) = self.completion_prefix() else {
             self.completion = None;
             return false;
-        }
+        };
         let Some(c) = self.completion.take() else { return false };
         let Some(&idx) = c.shown.get(c.selected) else { return false };
         let item = c.items[idx].clone();
         if item.kind == TEMPLATE_KIND {
             return self.expand_template(&item.text, c.anchor);
+        }
+        // The first entry is the word as typed (the shell's `do`, `else`): Enter makes the new line.
+        if !replace && c.selected == 0 && item.text == prefix && item.range.is_none_or(|r| self.starts_word(&c, r.0)) {
+            return false;
         }
         // Later lines of a multi-line item (clangd's `while`, `if` …) follow the caret line.
         let raw = match self.active_doc() {

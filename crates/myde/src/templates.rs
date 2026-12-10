@@ -114,7 +114,7 @@ fn parent(lang: &str) -> Option<&'static str> {
 
 impl App {
     /// Start and text of the word before the primary caret, if a template may be expanded there:
-    /// C file, empty selection, not in a comment, string or `#include` line.
+    /// C file, empty selection, not in a comment, string or `#include`, `package` or `import` line.
     pub(crate) fn template_prefix(&mut self) -> Option<(usize, String)> {
         let (start, word) = {
             let dv = self.active_doc()?;
@@ -123,7 +123,9 @@ impl App {
             if self.templates.all_in(dv.doc.lang.id).next().is_none() || !p.is_empty() {
                 return None;
             }
-            if line_string(rope, rope.char_to_line(p.head)).trim_start().starts_with("#include") {
+            // Names of files and packages (`package main`) are no abbreviations.
+            let line = line_string(rope, rope.char_to_line(p.head));
+            if ["#include", "package ", "import "].iter().any(|w| line.trim_start().starts_with(w)) {
                 return None;
             }
             let mut start = p.head;

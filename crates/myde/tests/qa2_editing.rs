@@ -103,3 +103,60 @@ fn word_completion_works_at_every_caret_and_undoes_at_once() {
     press(&mut a, KeyCode::Char('z'), M::CONTROL);
     assert_eq!(shown(&a), "alpha\nal|");
 }
+
+/// The popup of a language server offering `words` for the word before the caret.
+fn offer(a: &mut App, words: &[&str]) {
+    let item = |w: &&str| myde_core::textpos::CompletionItem {
+        label: w.to_string(),
+        detail: String::new(),
+        kind: 14,
+        filter: w.to_string(),
+        sort: w.to_string(),
+        text: w.to_string(),
+        snippet: false,
+        range: None,
+    };
+    let head = a.docs[0].doc.sels().primary().head;
+    let text = a.docs[0].doc.rope().to_string();
+    let word = text.chars().take(head).collect::<Vec<_>>();
+    let n = word.iter().rev().take_while(|c| c.is_alphanumeric()).count();
+    a.completion = Some(myde::completion::CompletionState {
+        doc: a.docs[0].doc.path.clone(),
+        anchor: head - n,
+        items: words.iter().map(item).collect(),
+        shown: Vec::new(),
+        selected: 0,
+        waiting: None,
+        incomplete: false,
+        serverless: false,
+    });
+    a.refilter_completion();
+}
+
+#[test]
+fn enter_after_a_word_typed_in_full_makes_the_new_line() {
+    // bash-language-server offers `do`, `then`, `else` … as typed: Enter only closed the popup.
+    let mut a = app("full", "t.txt", "for i in 1 2; do|");
+    offer(&mut a, &["do", "done"]);
+    press(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(shown(&a), "for i in 1 2; do\n|");
+    assert!(a.completion.is_none());
+    // Any other entry is taken as before.
+    let mut a = app("other", "t.txt", "do|");
+    offer(&mut a, &["do", "done"]);
+    press(&mut a, KeyCode::Down, M::NONE);
+    press(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(shown(&a), "done|");
+}
+
+#[cfg(feature = "lang-go")]
+#[test]
+fn package_main_is_no_template() {
+    for key in [KeyCode::Enter, KeyCode::Tab] {
+        let mut a = app("package", "t.go", "|");
+        keys(&mut a, "package main");
+        press(&mut a, key, M::NONE);
+        let blank = if key == KeyCode::Enter { "\n" } else { "\t" };
+        assert_eq!(shown(&a), format!("package main{blank}|"));
+    }
+}
