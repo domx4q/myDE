@@ -170,6 +170,48 @@ fn chmod_makes_an_open_file_editable() {
     assert_eq!(a.docs[0].doc.read_only, None);
 }
 
+#[test]
+fn the_tree_says_why_an_entry_does_not_open() {
+    let d = project("link", &["a.c", "real/b.c"]);
+    std::os::unix::fs::symlink("real", d.join("p/link")).unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    select_tree(&mut a, "link");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(status(&a).contains("Link auf einen Ordner"), "{:?}", a.status());
+}
+
+#[test]
+fn renaming_to_nothing_says_that_the_name_is_missing() {
+    let d = project("rename", &["a.c", "real/b.c"]);
+    let mut a = app_in(&d, &["a.c"]);
+    select_tree(&mut a, "real/b.c");
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    for _ in 0..5 {
+        key(&mut a, KeyCode::Backspace, M::NONE);
+        key(&mut a, KeyCode::Delete, M::NONE);
+    }
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(a.status(), Some("Name fehlt"));
+}
+
+#[test]
+fn pasting_in_the_tree_keeps_unusual_names() {
+    use std::os::unix::ffi::OsStrExt;
+    let d = project("paste", &["a.c", "real/b.c", " x "]);
+    let latin1 = std::ffi::OsStr::from_bytes(b"caf\xe9.c");
+    fs::write(d.join("p").join(latin1), "x").unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    for (start, k) in [("caf", 'x'), (" x", 'c')] {
+        select_tree(&mut a, "a.c");
+        a.tree.selected = a.tree.tree.rows.iter().position(|r| r.name.starts_with(start)).unwrap();
+        ctrl(&mut a, k);
+        select_tree(&mut a, "real");
+        ctrl(&mut a, 'v');
+    }
+    let got = names(&d.join("p/real"));
+    assert!(got.iter().any(|n| n == latin1) && got.iter().any(|n| n == " x "), "{got:?}");
+}
+
 /// The status bar at 80 columns after starting with this config.toml.
 fn config_message(text: &str) -> String {
     let d = project("cfg", &["a.c"]);

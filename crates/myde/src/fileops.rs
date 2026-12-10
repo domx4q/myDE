@@ -102,6 +102,8 @@ impl App {
                 }
                 self.reveal_in_tree(&p);
             }),
+            // Joined with the folder below, an empty name would mean the folder itself.
+            FileOpKind::Rename(_) if text.trim().is_empty() => Err("Name fehlt".into()),
             FileOpKind::Rename(src) => {
                 let parent = src.parent().map_or(String::new(), |p| self.rel_text(p));
                 let joined = format!(
@@ -126,7 +128,10 @@ impl App {
 
     /// Copies or moves `src` to `text` (relative to the root).
     fn relocate(&mut self, src: &Path, text: &str, copy: bool) -> Result<(), String> {
-        let to = fileops::resolve(&self.root, text)?;
+        self.relocate_to(src, fileops::resolve(&self.root, text)?, copy)
+    }
+
+    fn relocate_to(&mut self, src: &Path, to: PathBuf, copy: bool) -> Result<(), String> {
         if to == src {
             return Ok(());
         }
@@ -397,17 +402,16 @@ impl App {
             return self.set_error(format!("{} gibt es nicht mehr", src.display()));
         }
         let dir = self.target_dir();
-        let name = src.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
-        let dest = dir.join(&name);
-        let dir_rel = self.rel_text(&dir);
+        let name = src.file_name().unwrap_or_default();
+        let dest = dir.join(name);
         if dest.symlink_metadata().is_ok() {
-            let text = format!("{dir_rel}{}", fileops::second_name(&name));
+            let text = format!("{}{}", self.rel_text(&dir), fileops::second_name(&name.to_string_lossy()));
             let kind = if cut { FileOpKind::Move(src) } else { FileOpKind::Copy(src) };
             self.overlay = Overlay::FileOp(FileOpState { kind, field: TextField::new(&text) });
             return;
         }
-        let text = format!("{dir_rel}{name}");
-        match self.relocate(&src, &text, !cut) {
+        // The path itself, not its text: a name that is no UTF-8 or starts with a blank stays.
+        match self.relocate_to(&src, dest, !cut) {
             Ok(()) if cut => self.tree_clip = None,
             Ok(()) => {}
             Err(e) => self.set_error(e),
