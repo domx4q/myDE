@@ -1,6 +1,6 @@
 //! Popups next to the caret: completion list, parameter info, documentation.
 
-use crate::overlays::{cells, centered, draw_box, put_chars, share};
+use crate::overlays::{blank, cells, centered, draw_box, put_chars, share};
 use crate::shapes::{self, Shape};
 use crate::theme::Theme;
 use myde_core::textsel::TextSel;
@@ -75,7 +75,7 @@ pub fn render_lookup(
             shapes::record(Shape::Pick { area, base: theme.dialog_bg, fill: theme.selection });
         }
         let base = Style::default().bg(bg).fg(theme.fg);
-        buf.set_stringn(x0, y, " ".repeat(width as usize), width as usize, base);
+        blank(buf, Rect::new(x0, y, width, 1), base);
         buf.set_stringn(x0 + 1, y, r.kind.to_string(), 1, base.fg(theme.kind(r.kind)));
         let detail: String = r.detail.chars().take(detail_w).collect();
         let dw = detail.chars().count() as u16;
@@ -103,7 +103,7 @@ pub fn render_signature(
     let base = Style::default().bg(theme.dialog_bg).fg(theme.fg);
     let area = Rect::new(x0, y, width, 1);
     shapes::record(Shape::Popup { area, bg: theme.dialog_bg, border: theme.dialog_border });
-    buf.set_stringn(x0, y, " ".repeat(width as usize), width as usize, base);
+    blank(buf, Rect::new(x0, y, width, 1), base);
     put_chars(buf, (x0 + 1, y), width - 2, label, |i| {
         let hot = active.is_some_and(|(a, b)| i >= a && i < b);
         if hot { base.fg(theme.keyword).add_modifier(Modifier::BOLD) } else { base }

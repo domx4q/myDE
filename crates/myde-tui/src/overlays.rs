@@ -159,13 +159,26 @@ pub fn centered(area: Rect, w: u16, h: u16) -> Rect {
     Rect::new(area.x + (area.width - w) / 2, area.y + (area.height - h) / 2, w, h)
 }
 
+/// Empties the cells of a popup. Writing spaces is not enough: a style only adds to the cell, so the
+/// underline of an error below would stay.
+pub(crate) fn blank(buf: &mut Buffer, r: Rect, style: Style) {
+    let r = r.intersection(buf.area);
+    for y in r.y..r.bottom() {
+        // A wide char half under the left edge would be drawn over it.
+        if r.x > buf.area.x && buf[(r.x - 1, y)].symbol().width() > 1 {
+            buf[(r.x - 1, y)].set_symbol(" ");
+        }
+        for x in r.x..r.right() {
+            buf[(x, y)].reset();
+            buf[(x, y)].set_style(style);
+        }
+    }
+}
+
 /// Draws a bordered box with title; returns the inner area.
 pub(crate) fn draw_box(buf: &mut Buffer, r: Rect, title: &str, theme: &Theme) -> Rect {
     let style = dialog(theme);
-    // Clear the cells: text below would otherwise shine through empty parts of the dialog.
-    for y in r.y..r.bottom() {
-        buf.set_stringn(r.x, y, " ".repeat(r.width as usize), r.width as usize, style);
-    }
+    blank(buf, r, style);
     if r.width < 2 || r.height < 2 {
         return Rect::new(r.x, r.y, 0, 0);
     }
