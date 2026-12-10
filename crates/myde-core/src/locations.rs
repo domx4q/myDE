@@ -132,6 +132,9 @@ fn place(line: &str, c: &Captures, severity: Severity) -> Option<Loc> {
 
 /// The first place in `line`, if any.
 pub fn find(line: &str) -> Option<Loc> {
+    if !line.bytes().any(|b| b.is_ascii_digit()) {
+        return None;
+    }
     if let Some(c) = python_re().captures(line) {
         return place(line, &c, Severity::Error);
     }
@@ -149,7 +152,11 @@ pub fn find(line: &str) -> Option<Loc> {
         return place(line, &c, Severity::Other).map(|l| Loc { path: percent_decoded(&l.path), ..l });
     }
     // Not the shell itself: `/bin/sh: 1: gcc: not found` names a line of a make recipe.
-    let script = |c: &Captures| !matches!(c[1].rsplit('/').next(), Some("sh" | "bash" | "dash" | "zsh"));
+    // Nor a mere word before a place: `FAIL: 3: test.c:45: …`.
+    let script = |c: &Captures| {
+        !matches!(c[1].rsplit('/').next(), Some("sh" | "bash" | "dash" | "zsh"))
+            && (c[1].contains(['/', '.']) || !place_re().is_match(line))
+    };
     if let Some(c) = shell.captures(line).filter(script) {
         return place(line, &c, Severity::Error);
     }
@@ -192,7 +199,7 @@ pub fn find_next(line: &str, header: &mut Severity) -> Option<Loc> {
 /// because a file named like its last word may exist too.
 pub fn resolve(line: &str, loc: Loc, file: &dyn Fn(&str) -> Option<PathBuf>) -> Option<(Loc, PathBuf)> {
     /// Words tried to the left.
-    const MAX_WORDS: usize = 16;
+    const MAX_WORDS: usize = 8;
     let at = line.char_indices().nth(loc.start).map_or(line.len(), |(i, _)| i);
     let (head, tail) = line.split_at(at);
     // A decoded URL is not in the line as such.
@@ -418,5 +425,13 @@ mod qa2_tests {
         assert_eq!(sqlite_line("Error: near line 7: no such table: x"), Some(7));
         assert_eq!(sqlite_line("Parse error near line 2 of /p/q.sql: near \"selct\": syntax error"), Some(2));
         assert_eq!(sqlite_line("it is near line 7: x"), None);
+    }
+
+    #[test]
+    fn a_word_and_a_number_before_a_place_are_no_script() {
+        let l = find("FAIL: 3: test.c:45: expected 1").unwrap();
+        assert_eq!((l.path.as_str(), l.line), ("test.c", 45));
+        assert_eq!(find("skript: line 4: foo: command not found").unwrap().path, "skript");
+        assert_eq!(find("./t.sh: line 4: a.c:3: x").unwrap().path, "./t.sh");
     }
 }

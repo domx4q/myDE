@@ -7,6 +7,8 @@ use std::process::ExitStatus;
 use std::time::{Duration, Instant};
 
 pub const SCROLLBACK: usize = 5000;
+/// Rows kept at most when a narrower window wraps the lines of a full scrollback.
+const REFLOWED: usize = 4 * SCROLLBACK;
 /// Chunks fed to the screen per poll: endless output costs at most this per loop turn.
 const PER_POLL: usize = 64;
 /// vt100 panics on wrapping and wide chars with a single row or column.
@@ -149,19 +151,22 @@ fn new_parser(rows: u16, cols: u16) -> vt100::Parser<Replies> {
     vt100::Parser::new_with_callbacks(rows.max(MIN_SIZE), cols.max(MIN_SIZE), SCROLLBACK, Replies::default())
 }
 
-/// The sequence for the look of `cell`.
-fn style(cell: &vt100::Cell) -> String {
+type Look = (vt100::Color, vt100::Color, [bool; 5]);
+
+fn look(cell: &vt100::Cell) -> Look {
+    let flags = [cell.bold(), cell.dim(), cell.italic(), cell.underline(), cell.inverse()];
+    (cell.fgcolor(), cell.bgcolor(), flags)
+}
+
+/// The sequence for a look.
+fn style((fg, bg, flags): Look) -> String {
     let color = |base: u8, c: vt100::Color| match c {
         vt100::Color::Default => String::new(),
         vt100::Color::Idx(i) => format!(";{base};5;{i}"),
         vt100::Color::Rgb(r, g, b) => format!(";{base};2;{r};{g};{b}"),
     };
-    let mut s = String::from("\x1b[0");
-    let flags = [cell.bold(), cell.dim(), cell.italic(), cell.underline(), cell.inverse()];
-    for (_, code) in flags.iter().zip([";1", ";2", ";3", ";4", ";7"]).filter(|f| *f.0) {
-        s.push_str(code);
-    }
-    s + &color(38, cell.fgcolor()) + &color(48, cell.bgcolor()) + "m"
+    let on: String = [";1", ";2", ";3", ";4", ";7"].iter().zip(flags).filter(|f| f.1).map(|f| *f.0).collect();
+    format!("\x1b[0{on}{}{}m", color(38, fg), color(48, bg))
 }
 
 fn crlf(b: &[u8]) -> Vec<u8> {
@@ -346,10 +351,11 @@ impl Console {
     /// `resize` that lays out anew what was printed so far: vt100 cuts rows at the new edge and
     /// drops the lowest ones, for good. A program that draws its screen itself (alternate screen,
     /// cursor not at the end) gets the plain `resize`, it redraws. When rows moved: the first row
-    /// of every printed line before and after (none once the scrollback is full).
+    /// of every printed line before and after (none when the oldest had to go).
     pub fn reflow(&mut self, rows: u16, cols: u16) -> Option<Vec<(usize, usize)>> {
+        let (rows, cols) = (rows.max(MIN_SIZE), cols.max(MIN_SIZE));
         let (_, width) = self.size();
-        if self.size() == (rows.max(MIN_SIZE), cols.max(MIN_SIZE)) {
+        if self.size() == (rows, cols) {
             return None;
         }
         let old = self.rows();
@@ -365,33 +371,44 @@ impl Console {
             self.resize(rows, cols);
             return None;
         }
-        let mut next = Console::new(rows, cols);
-        let mut moved = Vec::new();
-        let mut look = String::new();
+        // Printed lines: first row, columns, text with its colors.
+        let mut lines: Vec<(usize, usize, String)> = Vec::new();
+        let mut now = (vt100::Color::Default, vt100::Color::Default, [false; 5]);
         let mut goes_on = false;
         for (i, (_, wrapped)) in old.iter().enumerate().take(last + 1) {
             if !goes_on {
-                if i > 0 {
-                    next.process(b"\r\n");
-                }
-                moved.push((i, next.cursor_row()));
+                lines.push((i, 0, String::new()));
             }
             goes_on = *wrapped;
             let top = i.min(n);
             self.parser.screen_mut().set_scrollback(n - top);
             let screen = self.parser.screen();
-            let cells: Vec<_> = (0..width).map_while(|c| screen.cell((i - top) as u16, c)).collect();
-            let end = cells.iter().rposition(|x| x.has_contents()).map_or(0, |c| c + 1);
-            let mut out = String::new();
+            // Rows above the screen are still as wide as they were printed.
+            let cells: Vec<_> = (0..u16::MAX).map_while(|c| screen.cell((i - top) as u16, c)).collect();
+            let end = cells.iter().rposition(|x| x.has_contents() || x.is_wide_continuation()).map_or(0, |c| c + 1);
+            let Some((_, columns, out)) = lines.last_mut() else { continue };
+            *columns += end;
             for x in cells[..end].iter().filter(|x| !x.is_wide_continuation()) {
-                let s = style(x);
-                if s != look {
-                    out.push_str(&s);
-                    look = s;
+                let l = look(x);
+                if l != now {
+                    out.push_str(&style(l));
+                    now = l;
                 }
                 out.push_str(if x.has_contents() { x.contents() } else { " " });
             }
-            next.process(out.as_bytes());
+        }
+        // A wide character may leave the last column of a row free.
+        let needed: usize = lines.iter().map(|l| l.1 / usize::from(cols - 1) + 1).sum();
+        let keep = needed.clamp(SCROLLBACK, REFLOWED);
+        let mut next = Console::new(rows, cols);
+        next.parser = vt100::Parser::new_with_callbacks(rows, cols, keep, Replies::default());
+        let mut moved = Vec::with_capacity(lines.len());
+        for (k, (i, _, text)) in lines.iter().enumerate() {
+            if k > 0 {
+                next.process(b"\r\n");
+            }
+            moved.push((*i, next.cursor_row()));
+            next.process(text.as_bytes());
         }
         self.parser.screen_mut().set_scrollback(0);
         let screen = self.parser.screen();
@@ -399,7 +416,7 @@ impl Console {
         if screen.hide_cursor() {
             next.process(b"\x1b[?25l");
         }
-        let full = next.history() >= SCROLLBACK;
+        let full = needed > REFLOWED;
         if view < n && !full {
             let top = moved.iter().rev().find(|m| m.0 <= view).map_or(0, |m| m.1);
             let n = next.history();
@@ -408,7 +425,7 @@ impl Console {
         // Only the screen: the parser may be in the middle of a sequence.
         *self.parser.screen_mut() = next.parser.screen().clone();
         if let Some(p) = &self.proc {
-            p.resize(rows.max(MIN_SIZE), cols.max(MIN_SIZE));
+            p.resize(rows, cols);
         }
         if full {
             moved.clear();
@@ -843,9 +860,48 @@ mod qa2_tests {
             c.print(&format!("{i} {long}\n"));
         }
         let t = Instant::now();
-        assert_eq!(c.reflow(40, 100), Some(Vec::new()));
+        let rows = c.reflow(40, 100).unwrap().len();
+        assert!(rows > SCROLLBACK, "{rows} lines kept");
+        assert!(c.text().ends_with(&format!("5999 {long}")));
+        assert_eq!(c.reflow(40, 5), Some(Vec::new()), "too many rows: the oldest go");
         assert!(c.text().ends_with(&format!("5999 {long}")));
         eprintln!("reflow: {:?}", t.elapsed());
         assert!(t.elapsed() < Duration::from_secs(3), "took {:?}", t.elapsed());
+    }
+
+    #[test]
+    fn reflow_to_a_narrow_window_and_back_loses_nothing() {
+        let long = "y".repeat(110);
+        let mut c = Console::new(40, 160);
+        for i in 0..4900 {
+            c.print(&format!("{i} {long}\n"));
+        }
+        let text = c.text();
+        c.show_row(3);
+        let moved = c.reflow(40, 60).unwrap();
+        assert_eq!((moved[3], c.top_row()), ((3, 6), 0));
+        c.reflow(40, 160).unwrap();
+        assert!(c.text() == text, "{} of {} bytes", c.text().len(), text.len());
+    }
+
+    #[test]
+    fn reflow_after_a_plain_resize_keeps_the_rows_above_the_screen() {
+        let argv: Vec<String> = ["sleep", "30"].map(String::from).to_vec();
+        let spec =
+            crate::proc::Spec { argv: &argv, cwd: std::path::Path::new("/"), env: &[], env_remove: &[], stdin: None };
+        let long = "z".repeat(110);
+        let mut c = Console::new(10, 160);
+        for i in 0..100 {
+            c.print(&format!("{i} {long}\n"));
+        }
+        c.print("lade 50%\r");
+        c.attach(Proc::pty(&spec, 10, 160, None).unwrap(), false);
+        assert_eq!(c.reflow(10, 100), None, "the program draws in its line");
+        c.stop();
+        while c.poll(Instant::now()).is_none() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        c.reflow(10, 160).unwrap();
+        assert!(c.text().matches(&long).count() >= 90, "{}", c.text());
     }
 }

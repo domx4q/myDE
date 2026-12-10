@@ -445,3 +445,97 @@ fn a_narrower_window_does_not_cut_the_output() {
         assert!(t.contains(&format!("\n{long}\nkurz\nProzess beendet mit Code 0")), "width {w}: {t}");
     }
 }
+
+const READ: &str = "System.out.println(java.nio.file.Files.readString(java.nio.file.Path.of(\"daten.txt\")).trim());";
+
+#[test]
+fn java_programs_that_ran_as_one_file_still_do() {
+    if !has("javac") {
+        return;
+    }
+    let app = format!(
+        "package uni;\npublic class App {{\n    public static void main(String[] a) throws Exception {{\n        \
+         {READ}\n        System.out.println(\"t\" + Teil.y());\n    }}\n}}\n"
+    );
+    let resource = "public class Main {\n    public static void main(String[] a) throws Exception {\n        \
+                    var in = Main.class.getResourceAsStream(\"daten.txt\");\n        \
+                    System.out.println(new String(in.readAllBytes()).trim() + Liste.n());\n    }\n}\n";
+    let (root, mut a) = repo(
+        "java-one",
+        &[
+            ("src/uni/App.java", app.as_str()),
+            ("src/uni/Teil.java", "package uni;\nclass Teil {\n    static int y() { return 6; }\n}\n"),
+            ("src/uni/daten.txt", "neben der Quelle\n"),
+            ("r/Main.java", resource),
+            ("r/Liste.java", "class Liste {\n    static int n() { return 5; }\n}\n"),
+            ("r/daten.txt", "ressource\n"),
+            (
+                "s/Aufgabe.java",
+                "class Start {\n    public static void main(String[] a) {\n        System.out.println(\"start\");\n    \
+                 }\n}\nclass Aufgabe {}\n",
+            ),
+            ("s/B.java", "class B {}\n"),
+        ],
+    );
+    // Compiled by hand before: classes beside the sources.
+    let by_hand = std::process::Command::new("javac").arg("Liste.java").current_dir(root.join("r")).status();
+    assert!(by_hand.unwrap().success());
+    let t = run(&mut a);
+    assert!(t.contains("\nneben der Quelle\nt6\n"), "{t}");
+    for (file, want) in [("r/Main.java", "\nressource5\n"), ("s/Aufgabe.java", "\nstart\n")] {
+        a.open(&root.join(file));
+        let t = run(&mut a);
+        assert!(t.contains(want), "{file}: {t}");
+    }
+}
+
+#[test]
+fn go_takes_only_the_files_a_program_needs() {
+    if !has("go") {
+        return;
+    }
+    let module = ("go.mod", "module m\n\ngo 1.21\n");
+    let cases: [&[(&str, &str)]; 3] = [
+        &[
+            ("main.go", "package main\n\nfunc main() { println(\"ok\", hilfe()) }\n"),
+            ("hilfe.go", "package main\n\n/*\nfunc main() {\n}\n*/\nfunc hilfe() int { return 1 }\n"),
+            module,
+        ],
+        &[
+            ("main_linux.go", "package main\n\nfunc main() { println(\"ok\", name) }\n"),
+            ("main_windows.go", "package main\n\nfunc main() { println(name) }\n"),
+            ("name_linux.go", "package main\n\nconst name = 1\n"),
+            ("name_windows.go", "package main\n\nconst name = 2\n"),
+            module,
+        ],
+        // Loose exercises; `a2.go` is unfinished.
+        &[
+            ("a1.go", "package main\n\nfunc add() int { return 1 }\n\nfunc main() { println(\"ok\", add()) }\n"),
+            ("a2.go", "package main\n\nfunc add() int { return 2 }\n\nfunc neu() int { return }\n"),
+        ],
+    ];
+    for files in cases {
+        let (_, mut a) = repo("go-need", files);
+        let t = run(&mut a);
+        assert!(t.contains("\nok 1\n"), "{}: {t}", files[0].0);
+    }
+}
+
+#[test]
+fn cargo_programs_with_their_own_names_and_paths() {
+    let bin = "[[bin]]\nname = \"werkzeug\"\npath = \"./src/main.rs\"\n[[example]]\nname = \"demo\"\npath = \"examples/d.rs\"\n";
+    let toml = format!("[package]\nname = \"pk\"\nversion = \"0.1.0\"\nedition = \"2021\"\n{bin}");
+    let (root, mut a) = repo(
+        "cargo-names",
+        &[
+            ("src/main.rs", "fn main() {\n    println!(\"haupt\");\n}\n"),
+            ("examples/d.rs", "fn main() {\n    println!(\"beispiel\");\n}\n"),
+            ("Cargo.toml", toml.as_str()),
+        ],
+    );
+    let t = run(&mut a);
+    assert!(t.contains("\nhaupt\n"), "{t}");
+    a.open(&root.join("examples/d.rs"));
+    let t = run(&mut a);
+    assert!(t.contains("\nbeispiel\n"), "{t}");
+}

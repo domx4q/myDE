@@ -2,9 +2,11 @@
 //! follows `#include "x.h"` to the `x.c` next to it.
 
 use crate::symbols::{SymKind, scan};
+use regex::Regex;
 use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
+use std::sync::OnceLock;
 
 /// gcc ≥ 11 counts columns in display cells (a tab up to the next multiple of 8); this makes it
 /// count bytes, which myDE can map to chars.
@@ -234,7 +236,7 @@ fn project_dir(file: &Path, root: &Path, name: &str) -> Option<PathBuf> {
 /// Interpreter named in a shell script's `#!` line with its options (`#!/bin/bash -e`), if it is
 /// a shell.
 fn shell_of(first_line: &str) -> Option<Vec<String>> {
-    let mut words = first_line.strip_prefix("#!")?.split_whitespace();
+    let mut words = first_line.strip_prefix("#!")?.split_whitespace().take_while(|w| !w.starts_with('#'));
     let mut prog = words.next()?.rsplit('/').next()?;
     if prog == "env" {
         prog = words.find(|w| !w.starts_with('-'))?;
@@ -266,17 +268,20 @@ fn siblings(file: &Path) -> Vec<(PathBuf, String)> {
     out
 }
 
-/// Programs of the Cargo package in `dir`: its name and the (name, path) of every `[[bin]]`.
-fn cargo_bins(dir: &Path) -> (Option<String>, Vec<(String, String)>) {
+/// Programs of the Cargo package in `dir`: its name and (option, name, path) of every `[[bin]]`
+/// and `[[example]]`.
+fn cargo_bins(dir: &Path) -> (Option<String>, Vec<(&'static str, String, String)>) {
     let text = source_text(&dir.join("Cargo.toml")).unwrap_or_default();
     let mut package = None;
-    let mut bins: Vec<(String, String)> = Vec::new();
+    let mut bins: Vec<(&str, String, String)> = Vec::new();
     let mut table = "";
     for l in text.lines().map(str::trim) {
         if l.starts_with('[') {
             table = l.split('#').next().unwrap_or(l).trim();
-            if table == "[[bin]]" {
-                bins.push(Default::default());
+            match table {
+                "[[bin]]" => bins.push(("--bin", String::new(), String::new())),
+                "[[example]]" => bins.push(("--example", String::new(), String::new())),
+                _ => {}
             }
             continue;
         }
@@ -284,8 +289,8 @@ fn cargo_bins(dir: &Path) -> (Option<String>, Vec<(String, String)>) {
         let Some(value) = value.split(['"', '\'']).nth(1).map(str::to_string) else { continue };
         match (table, key.trim(), bins.last_mut()) {
             ("[package]", "name", _) => package = Some(value),
-            ("[[bin]]", "name", Some(b)) => b.0 = value,
-            ("[[bin]]", "path", Some(b)) => b.1 = value,
+            ("[[bin]]" | "[[example]]", "name", Some(b)) => b.1 = value,
+            ("[[bin]]" | "[[example]]", "path", Some(b)) => b.2 = value.trim_start_matches("./").to_string(),
             _ => {}
         }
     }
@@ -299,8 +304,8 @@ fn cargo_program(file: &Path, dir: &Path) -> Vec<String> {
     let rel = file.strip_prefix(dir).unwrap_or(file);
     let flag = |f: &str, name: String| vec![f.to_string(), name];
     let (package, bins) = cargo_bins(dir);
-    if let Some(b) = bins.iter().find(|b| !b.0.is_empty() && Path::new(&b.1) == rel) {
-        return flag("--bin", b.0.clone());
+    if let Some(b) = bins.iter().find(|b| !b.1.is_empty() && Path::new(&b.2) == rel) {
+        return flag(b.0, b.1.clone());
     }
     // `src/bin/x.rs`, or any file below `src/bin/x/` with a `main.rs`.
     for (folder, option) in [("src/bin", "--bin"), ("examples", "--example")] {
@@ -310,61 +315,163 @@ fn cargo_program(file: &Path, dir: &Path) -> Vec<String> {
             return entry.file_stem().map(|n| flag(option, n.to_string_lossy().into_owned())).unwrap_or_default();
         }
     }
-    let several = !bins.is_empty() || dir.join("src/bin").is_dir();
+    let several = bins.iter().any(|b| b.0 == "--bin") || dir.join("src/bin").is_dir();
     match package {
         Some(p) if several && rel == Path::new("src/main.rs") => flag("--bin", p),
         _ => Vec::new(),
     }
 }
 
-/// Go files started by name: `file` and the helpers of its folder (same package, no `main()`).
-/// `None`: `go run .` takes the whole folder, as `module` allows while no other file has a
-/// `main()` (exercises side by side: `main redeclared`).
+/// `text` of a Go or Java source without comments and strings.
+fn code(text: &str) -> String {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(r#"(?s)/\*.*?\*/|//[^\n]*|`[^`]*`|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'"#).expect("valid regex")
+    });
+    re.replace_all(text, "").into_owned()
+}
+
+/// Whether `code` contains `word` as a whole word.
+fn has_word(code: &str, word: &str) -> bool {
+    code.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == word)
+}
+
+/// Top-level names of a Go source: those it declares, and the types it adds methods to.
+fn go_names(code: &str) -> (Vec<&str>, Vec<&str>) {
+    fn ident(s: &str) -> &str {
+        s.split(|c: char| !c.is_alphanumeric() && c != '_').next().unwrap_or("")
+    }
+    let (mut names, mut types) = (Vec::new(), Vec::new());
+    let mut block = false;
+    for l in code.lines() {
+        if block {
+            block = !l.starts_with(')');
+            names.push(ident(l.strip_prefix('\t').unwrap_or("")));
+        } else if let Some(r) = l.strip_prefix("func (") {
+            let receiver = r.split([')', '[']).next().unwrap_or("");
+            types.push(receiver.rsplit([' ', '*']).next().unwrap_or(""));
+        } else if let Some(r) = l.strip_prefix("func ") {
+            names.push(ident(r));
+        } else if let Some(r) = ["type ", "var ", "const "].iter().find_map(|k| l.strip_prefix(k)) {
+            block = r.starts_with('(');
+            names.push(ident(r));
+        }
+    }
+    names.retain(|n| !["", "_", "main", "init"].contains(n));
+    (names, types)
+}
+
+/// Whether a Go file's name binds it to another system (`main_windows.go`, `x_darwin_arm64.go`).
+fn go_elsewhere(file: &Path) -> bool {
+    const OTHER: [&str; 12] = [
+        "windows",
+        "darwin",
+        "freebsd",
+        "netbsd",
+        "openbsd",
+        "dragonfly",
+        "solaris",
+        "plan9",
+        "android",
+        "ios",
+        "js",
+        "wasip1",
+    ];
+    let arch = [("x86_64", "amd64"), ("aarch64", "arm64"), ("x86", "386"), ("arm", "arm"), ("", "wasm")];
+    let stem = file.file_stem().unwrap_or_default().to_string_lossy();
+    stem.split('_')
+        .skip(1)
+        .collect::<Vec<_>>()
+        .iter()
+        .rev()
+        .take(2)
+        .any(|p| OTHER.contains(p) || arch.iter().any(|(host, name)| name == p && *host != std::env::consts::ARCH))
+}
+
+/// Go files started by name: `file` and the files of its folder it needs (same package, no
+/// `main()`). `None`: `go run .` takes the whole folder, as `module` allows while no other file
+/// has a `main()` (exercises side by side: `main redeclared`).
 fn go_files(file: &Path, module: bool) -> Option<Vec<String>> {
     let has_main = |t: &str| t.lines().any(|l| l.starts_with("func main("));
     let in_main = |t: &str| t.lines().any(|l| l.trim_end() == "package main");
-    let own = source_text(file).unwrap_or_default();
+    let own = code(&source_text(file).unwrap_or_default());
     // Tests and files for other systems or tools (`//go:build ignore`) are not part of it.
     let others: Vec<(PathBuf, String)> = siblings(file)
         .into_iter()
-        .filter(|(p, t)| !p.to_string_lossy().ends_with("_test.go") && !t.contains("//go:build ") && in_main(t))
+        .filter(|(p, t)| !p.to_string_lossy().ends_with("_test.go") && !t.contains("//go:build ") && !go_elsewhere(p))
+        .map(|(p, t)| (p, code(&t)))
+        .filter(|(_, t)| in_main(t))
         .collect();
     if module && !(has_main(&own) && others.iter().any(|(_, t)| has_main(t))) {
         return None;
     }
-    let helpers = others.iter().filter(|(_, t)| in_main(&own) && !has_main(t)).map(|(p, _)| p.display().to_string());
-    Some(std::iter::once(file.display().to_string()).chain(helpers).collect())
+    let mut files = vec![file.display().to_string()];
+    let mut left: Vec<&(PathBuf, String)> = others.iter().filter(|(_, t)| in_main(&own) && !has_main(t)).collect();
+    let mut taken = own.clone();
+    // An unfinished exercise beside it must not keep this one from starting: only what is used
+    // and does not declare the same again.
+    while let Some(i) = left.iter().position(|(_, t)| {
+        let ((names, types), (known, _)) = (go_names(t), go_names(&taken));
+        !names.iter().any(|n| known.contains(n)) && names.iter().chain(&types).any(|n| has_word(&taken, n))
+    }) {
+        let (p, t) = left.remove(i);
+        files.push(p.display().to_string());
+        taken = format!("{taken}\n{t}");
+    }
+    Some(files)
 }
 
 /// A Java program of several files: `javac` follows the classes it uses from the folder its
 /// packages start in, `java` runs the result (before Java 22 `java X.java` knows only that file).
-/// `None`: a file on its own, or one whose class is not named like it (javac insists on that).
+/// `None`: a file that needs no other, or whose class is not named like it (javac insists on that).
 fn java_plan(file: &Path, root: &Path) -> Option<Plan> {
-    let text = source_text(file)?;
+    let text = code(&source_text(file)?);
     let dir = file.parent()?;
     let class = file.file_stem()?.to_str()?;
-    let package = text
-        .lines()
-        .find_map(|l| l.trim().strip_prefix("package ")?.split(';').next().map(|p| p.trim().to_string()))
-        .unwrap_or_default();
+    let statement = |l: &str, k: &str| Some(l.trim().strip_prefix(k)?.split(';').next()?.trim().to_string());
+    let package = text.lines().find_map(|l| statement(l, "package ")).unwrap_or_default();
     let folders: PathBuf = package.split('.').filter(|p| !p.is_empty()).collect();
+    // `java X.java` starts the first class: one without `main` behind it is not the program.
     let named = ["class", "interface", "enum", "record"].iter().any(|k| {
-        text.match_indices(&format!("{k} {class}"))
-            .any(|(i, m)| !text[i + m.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '_'))
+        text.match_indices(&format!("{k} {class}")).any(|(i, m)| {
+            let rest = &text[i + m.len()..];
+            !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_') && has_word(rest, "main")
+        })
     });
-    if !named || !dir.ends_with(&folders) || (package.is_empty() && siblings(file).is_empty()) {
+    if !named || !dir.ends_with(&folders) {
         return None;
     }
-    let sources = dir.ancestors().nth(folders.components().count())?;
-    let rel = file.strip_prefix(sources).ok()?.display().to_string();
-    let rel = if rel.starts_with('-') { format!("./{rel}") } else { rel };
+    let depth = folders.components().count();
+    let sources = dir.ancestors().nth(depth)?;
+    let beside = |p: &Path| p.file_stem().and_then(|s| s.to_str()).is_some_and(|s| has_word(&text, s));
+    // `import uni.Liste;`, `import static uni.Liste.neu;`, `import uni.*;`
+    let imported = |name: String| {
+        let name = name.trim_start_matches("static ").trim().to_string();
+        let mut path = sources.to_path_buf();
+        name.split('.').any(|part| {
+            let all = part == "*" && path != sources && path.is_dir();
+            path.push(part);
+            all || path.with_extension("java").is_file()
+        })
+    };
+    if !siblings(file).iter().any(|(p, _)| beside(p))
+        && !text.lines().filter_map(|l| statement(l, "import ")).any(imported)
+    {
+        return None;
+    }
+    let name = file.file_name()?.to_str()?;
+    let name = if name.starts_with('-') { format!("./{name}") } else { name.to_string() };
+    let up = if depth == 0 { ".".to_string() } else { vec![".."; depth].join("/") };
     let out = root.join("build/java").display().to_string();
+    // Files beside the sources (`getResource`) are found as with `java X.java`.
+    let classes = format!("{out}:{}", sources.display());
     let main = if package.is_empty() { class.to_string() } else { format!("{package}.{class}") };
     let strings = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<String>>();
     Some(Plan {
-        steps: vec![strings(&["javac", "-d", &out, "-sourcepath", ".", &rel])],
-        launch: Launch::Command(strings(&["java", "-cp", &out, &main])),
-        cwd: sources.to_path_buf(),
+        // `-Xprefer:source`: classes compiled by hand beside the sources would not get to `out`.
+        steps: vec![strings(&["javac", "-d", &out, "-Xprefer:source", "-sourcepath", &up, &name])],
+        launch: Launch::Command(strings(&["java", "-cp", &classes, &main])),
+        cwd: dir.to_path_buf(),
     })
 }
 
@@ -739,8 +846,12 @@ pub fn make_dirs<'a>(lines: impl Iterator<Item = (usize, &'a str)>) -> Vec<(usiz
     for (i, l) in lines.filter(|(_, l)| l.starts_with("make") || l.starts_with("gmake")) {
         if let Some((_, d)) = l.split_once(": Entering directory '") {
             stack.push(PathBuf::from(d.trim_end().trim_end_matches('\'')));
-        } else if l.contains(": Leaving directory '") {
-            stack.pop();
+        } else if let Some((_, d)) = l.split_once(": Leaving directory '") {
+            // `make -j` leaves them in any order.
+            let d = Path::new(d.trim_end().trim_end_matches('\''));
+            if let Some(i) = stack.iter().rposition(|s| s == d) {
+                stack.remove(i);
+            }
         } else {
             continue;
         }
@@ -1186,21 +1297,23 @@ mod qa2_tests {
 
     #[test]
     fn go_takes_the_folder_or_the_file_with_its_helpers() {
-        let main = "package main\n\nfunc main() {}\n";
+        let main = "package main\n\nfunc main() { var l Liste; l.add(grenze) }\n";
         let d = tmp(
             "go",
             &[
                 ("a.go", main),
-                ("h.go", "package main\n\nfunc h() {}\n"),
+                ("h.go", "package main\n\ntype Liste struct{}\n\nconst (\n\tgrenze = 3\n)\n"),
+                ("methoden.go", "package main\n\nfunc (l *Liste) add(n int) {}\n"),
+                ("fremd.go", "package main\n\nfunc fremd() { // Liste\n"),
                 ("h_test.go", "package main\n"),
                 ("gen.go", "//go:build ignore\n\npackage main\n\nfunc main() {}\n"),
             ],
         );
-        assert_eq!(command("go", &d.join("a.go"), &d, ""), "go run a.go h.go");
+        assert_eq!(command("go", &d.join("a.go"), &d, ""), "go run a.go h.go methoden.go");
         fs::write(d.join("go.mod"), "module m\n").unwrap();
         assert_eq!(command("go", &d.join("a.go"), &d, ""), "go run .", "one main()");
         fs::write(d.join("b.go"), main).unwrap();
-        assert_eq!(command("go", &d.join("a.go"), &d, ""), "go run a.go h.go", "exercises side by side");
+        assert_eq!(command("go", &d.join("a.go"), &d, ""), "go run a.go h.go methoden.go", "exercises side by side");
         assert_eq!(command("go", &d.join("h.go"), &d, ""), "go run .", "a helper belongs to the folder");
     }
 
@@ -1210,20 +1323,28 @@ mod qa2_tests {
             "java",
             &[
                 ("allein/Main.java", "class Main {}"),
-                ("zwei/Main.java", "public class Main {}"),
+                ("zwei/Main.java", "public class Main { void main() { new Hilfe(); } }"),
                 ("zwei/Hilfe.java", "class Hilfe {}"),
-                ("zwei/scratch_1.java", "public class Anders {}"),
-                ("src/uni/a/App.java", "// x\npackage uni.a;\n\nrecord App(int x) {}"),
-                ("falsch/B.java", "package uni.a;\nclass B {}"),
+                ("zwei/Fremd.java", "class Fremd { void main() {} } // Hilfe"),
+                ("zwei/scratch_1.java", "public class Anders { void main() { new Hilfe(); } }"),
+                ("src/uni/a/App.java", "// x\npackage uni.a;\nimport uni.b.*;\nrecord App(int x) { void main() {} }"),
+                ("src/uni/a/Solo.java", "package uni.a;\nimport java.util.*;\nclass Solo { void main() {} }"),
+                ("src/uni/b/T.java", "package uni.b;\npublic class T {}"),
+                ("falsch/B.java", "package uni.a;\nclass B { void main() {} }"),
             ],
         );
         assert_eq!(command("java", &d.join("allein/Main.java"), &d, ""), "java allein/Main.java");
-        assert_eq!(command("java", &d.join("zwei/Main.java"), &d, ""), "java -cp build/java Main");
+        assert_eq!(command("java", &d.join("zwei/Main.java"), &d, ""), "java -cp build/java:zwei Main");
+        assert_eq!(command("java", &d.join("zwei/Fremd.java"), &d, ""), "java zwei/Fremd.java");
         assert_eq!(command("java", &d.join("zwei/scratch_1.java"), &d, ""), "java zwei/scratch_1.java");
-        assert_eq!(command("java", &d.join("src/uni/a/App.java"), &d, ""), "java -cp build/java uni.a.App");
+        assert_eq!(command("java", &d.join("src/uni/a/App.java"), &d, ""), "java -cp build/java:src uni.a.App");
+        assert_eq!(command("java", &d.join("src/uni/a/Solo.java"), &d, ""), "java src/uni/a/Solo.java");
         assert_eq!(command("java", &d.join("falsch/B.java"), &d, ""), "java falsch/B.java");
         let p = language_plan("java", &d.join("src/uni/a/App.java"), &d, "").unwrap();
-        assert_eq!((p.cwd, p.steps[0].last().unwrap().as_str()), (d.join("src"), "uni/a/App.java"));
+        assert_eq!(
+            (p.cwd, &p.steps[0][4..]),
+            (d.join("src/uni/a"), &["-sourcepath", "../..", "App.java"].map(String::from)[..])
+        );
     }
 
     #[test]
@@ -1284,5 +1405,21 @@ mod qa2_tests {
         let p = |s: &str| Some(PathBuf::from(s));
         let want = [(1, p("/p/a")), (2, p("/p/a/b c")), (3, p("/p/a")), (4, None)];
         assert_eq!(make_dirs(out.into_iter().enumerate()), want);
+    }
+
+    #[test]
+    fn a_parallel_make_leaves_folders_in_any_order() {
+        let out = [
+            "make[1]: Entering directory '/p/a'",
+            "make[1]: Entering directory '/p/b'",
+            "make[1]: Leaving directory '/p/a'",
+        ];
+        let dirs = make_dirs(out.into_iter().enumerate());
+        assert_eq!(dirs.last().unwrap(), &(2, Some(PathBuf::from("/p/b"))));
+    }
+
+    #[test]
+    fn a_comment_in_the_shebang_is_no_argument() {
+        assert_eq!(shell_of("#!/bin/bash -ex # strikt").unwrap(), ["bash", "-ex"]);
     }
 }

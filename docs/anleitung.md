@@ -399,9 +399,9 @@ globalen Optionen bleiben unter Ctrl+Alt+S › Bauen. `-m32` braucht `sudo apt i
 | einzelne `.rs` | `rustc --edition 2021` nach `build/` | `rustc` |
 | `.py` | `python3 datei.py` | `python3` |
 | `.sh` | Shell aus der `#!`-Zeile mit ihren Optionen (`#!/bin/bash -e`), sonst `bash` | – |
-| `.go` | `go run .` (mit `go.mod`); ohne `go.mod` oder mit mehreren `main()` im Ordner: `go run datei.go` samt den Dateien ohne `main()` | `golang-go` |
+| `.go` | `go run .` (mit `go.mod`); ohne `go.mod` oder mit mehreren `main()` im Ordner: `go run datei.go` samt den Dateien ohne `main()`, die sie braucht | `golang-go` |
 | `.js`, `.ts` | `node datei`; TypeScript vor Node 22.6 erst mit `tsc` nach `build/ts/` | `nodejs`, für `.ts` `node-typescript` |
-| `.java` | `java Datei.java`; mit weiteren `.java` daneben oder `package`: `javac` nach `build/java/`, dann `java` | `default-jdk` |
+| `.java` | `java Datei.java`; benutzt sie andere `.java` des Projekts: `javac` nach `build/java/`, dann `java` | `default-jdk` |
 
 `Ctrl+F9` baut nur; bei Dateien ohne Bauschritt (Python, Shell, Go, JavaScript, SQL) sagt die Statuszeile das.
 
