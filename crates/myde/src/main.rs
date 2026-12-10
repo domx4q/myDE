@@ -2,7 +2,6 @@ use myde::actions::IMPLEMENTED;
 use myde::app::Options;
 use myde_core::{journal, paths};
 use myde_keymap::Keymap;
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -53,9 +52,7 @@ fn write_new_private(base: &Path, text: &str) -> std::io::Result<PathBuf> {
 
 fn main() -> ExitCode {
     // File names need not be UTF-8; options are.
-    let mut args: Vec<OsString> = std::env::args_os().skip(1).collect();
-    // `--` ends the options: what follows are files, also `-v` or `--check`.
-    let after_dashes = args.iter().position(|a| a == "--").map(|i| args.split_off(i).split_off(1));
+    let (args, after_dashes) = myde::runtime::split_at_dashes(std::env::args_os().skip(1).collect());
     let first = args.first().map(|a| a.to_string_lossy());
     // `myde --list-unbound | head`: end quietly like other tools instead of with a panic. Not for
     // the editor and --check, which write to pipes of their own programs.
@@ -129,13 +126,13 @@ fn main() -> ExitCode {
                 eprint!("Unbekannte Option {}\n\n{HELP}", a.to_string_lossy());
                 return ExitCode::FAILURE;
             }
-            let files: Vec<PathBuf> =
-                args.into_iter().chain(after_dashes.into_iter().flatten()).map(PathBuf::from).collect();
-            // A missing folder would open as a new file without the slash.
-            if let Some(f) = files.iter().find(|f| f.as_os_str().as_encoded_bytes().ends_with(b"/") && !f.exists()) {
-                eprintln!("myde: {}: Ordner gibt es nicht", f.display());
-                return ExitCode::FAILURE;
-            }
+            let files = match myde::runtime::files_to_open(args, after_dashes) {
+                Ok(files) => files,
+                Err(e) => {
+                    eprintln!("myde: {e}");
+                    return ExitCode::FAILURE;
+                }
+            };
             let opts = Options {
                 files,
                 state_dir: paths::state_dir(),

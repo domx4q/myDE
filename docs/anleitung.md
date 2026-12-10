@@ -483,7 +483,8 @@ Eigene Vorlagen je Sprache in `templates.toml` mit `lang`, z. B. `lang = "rust"`
 ## Eigenes Fenster (myde-gui, Alltags-Ausgabe)
 
 `myde-gui [DATEI…]` zeigt dieselbe Oberfläche in einem eigenen Fenster (X11 oder Wayland) – mit
-allen Tasten ohne kitty: `Ctrl+Shift+…`, Doppel-Shift, AltGr-Zeichen. Bauen:
+allen Tasten ohne kitty: `Ctrl+Shift+…`, Doppel-Shift, AltGr-Zeichen. Dateien nimmt es wie `myde`: nach
+`--` sind alles Dateien, ein fehlender Ordner (`gibtsnicht/`) ist ein Fehler. Bauen:
 
     cargo build --release -p myde-gui     # target/release/myde-gui (glibc), Alltags-Funktionen
     cargo build --release -p myde-gui --no-default-features --features myde/klausur   # Klausur-Funktionen

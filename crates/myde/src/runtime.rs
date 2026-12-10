@@ -11,6 +11,7 @@ use ratatui::crossterm::event::{
 use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen};
 use ratatui::{Frame, Terminal};
+use std::ffi::OsString;
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::panic::{self, AssertUnwindSafe};
@@ -142,6 +143,23 @@ pub fn guarded(app: &mut App, f: impl FnOnce(&mut App)) {
     if panic::catch_unwind(AssertUnwindSafe(|| f(app))).is_err() {
         let log = app.crash_log.display().to_string();
         app.set_error(format!("Interner Fehler – Zustand erhalten, Details in {log}"));
+    }
+}
+
+/// A command line split at the first `--`, which ends the options: before it options and files,
+/// after it only files (also `-v` or `--check`). For myde and myde-gui.
+pub fn split_at_dashes(mut args: Vec<OsString>) -> (Vec<OsString>, Vec<OsString>) {
+    let after = args.iter().position(|a| a == "--").map(|i| args.split_off(i).split_off(1));
+    (args, after.unwrap_or_default())
+}
+
+/// The files to open from both parts of `split_at_dashes` once the options are answered. Err for
+/// a missing folder (`gibtsnicht/`), which would open as a new file without the slash.
+pub fn files_to_open(before: Vec<OsString>, after: Vec<OsString>) -> Result<Vec<PathBuf>, String> {
+    let files: Vec<PathBuf> = before.into_iter().chain(after).map(PathBuf::from).collect();
+    match files.iter().find(|f| f.as_os_str().as_encoded_bytes().ends_with(b"/") && !f.exists()) {
+        Some(f) => Err(format!("{}: Ordner gibt es nicht", f.display())),
+        None => Ok(files),
     }
 }
 
@@ -343,5 +361,27 @@ mod qa_tests {
             assert_eq!(old, (1 << 20) + 1, "round {round}: the old log is kept");
             std::fs::remove_dir_all(&d).unwrap();
         }
+    }
+}
+
+#[cfg(test)]
+mod qa4_tests {
+    use super::*;
+
+    fn os(args: &[&str]) -> Vec<OsString> {
+        args.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn double_dash_ends_the_options_and_a_missing_folder_is_refused() {
+        assert_eq!(split_at_dashes(os(&["a", "--", "--check", "--"])), (os(&["a"]), os(&["--check", "--"])));
+        assert_eq!(split_at_dashes(os(&["--check"])), (os(&["--check"]), vec![]));
+        let (before, after) = split_at_dashes(os(&["a.c", "--", "-v"]));
+        assert_eq!(files_to_open(before, after), Ok(vec![PathBuf::from("a.c"), PathBuf::from("-v")]));
+        let missing = std::env::temp_dir().join(format!("myde-qa4-gibtsnicht-{}/", std::process::id()));
+        let missing = missing.to_str().unwrap();
+        assert_eq!(files_to_open(vec![], os(&[missing])), Err(format!("{missing}: Ordner gibt es nicht")));
+        let here = format!("{}/", std::env::temp_dir().display());
+        assert_eq!(files_to_open(os(&[&here]), vec![]), Ok(vec![PathBuf::from(&here)]));
     }
 }
