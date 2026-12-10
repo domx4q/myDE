@@ -1155,9 +1155,12 @@ impl App {
                 let mut done = false;
                 if let Mode::Visual(_) = self.vim.mode {
                     self.vim.mode = Mode::Normal;
-                    let one_line =
-                        self.rope().is_some_and(|r| r.char_to_line(self.vim.vis.0) == r.char_to_line(self.vim.vis.1));
-                    if one_line {
+                    let Some(rope) = self.rope() else { return false };
+                    let (a, c) = self.vim.vis;
+                    let (l1, l2) = (rope.char_to_line(a.min(c)), rope.char_to_line(a.max(c)));
+                    let l2 = l2.max(l1 + 1).min(last_line(&rope));
+                    let tail = line_end(&rope, l2) - first_non_ws(&rope, l2);
+                    if rope.char_to_line(a) == rope.char_to_line(c) {
                         let p = self.vim.vis.1;
                         self.set_caret(p);
                         if self.on_last_text_line() {
@@ -1166,7 +1169,11 @@ impl App {
                     }
                     let before = self.active_doc().map(|d| d.doc.version());
                     actions::edit_op(self, |d, _| lines::join_lines(d));
-                    self.collapse_to_from();
+                    if let Some(r) = self.rope() {
+                        // The caret goes where the last line was joined.
+                        let p = line_end(&r, l1).saturating_sub(tail).max(line_start(&r, l1));
+                        self.set_caret(if p > line_start(&r, l1) && ch(&r, p - 1) == ' ' { p - 1 } else { p });
+                    }
                     return self.active_doc().map(|d| d.doc.version()) != before;
                 }
                 for _ in 0..n.saturating_sub(1).max(1) {

@@ -140,3 +140,14 @@ fn a_block_is_put_back_as_a_block() {
         ("|ab\ncd\nef\ngh\n", "<C-v>jyjj<C-v>jp", "ab\ncd\n|af\nch\n"),
     ]);
 }
+
+#[test]
+fn join_keeps_words_apart_and_closes_brackets() {
+    check(&[
+        ("|b\n\n\nc\n", "VGJ", "b| c\n"),
+        ("f(|a,\n  b\n)\n", "JJ", "f(a, b|)\n"),
+        ("f(|a,\n  b\n)\n", "VGJ", "f(a, b|)\n"),
+        // The caret goes to the last line joined.
+        ("|a\nb\nc\nd\n", "VjjJ", "a b| c\nd\n"),
+    ]);
+}

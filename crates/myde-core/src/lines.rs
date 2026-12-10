@@ -121,12 +121,18 @@ pub fn join_lines(doc: &Document) -> Option<Edit> {
         if b > last {
             continue;
         }
+        // The text joined so far is empty or ends with a blank: it needs no other one.
+        let mut spaced = true;
         for l in a..b {
             let from = line_end(rope, l);
             let to = first_non_ws(rope, l + 1);
             let cur = line_string(rope, l);
+            // An empty line in between adds nothing: the words around it still need their blank.
+            if l == a || !cur.trim().is_empty() {
+                spaced = cur.is_empty() || cur.ends_with(char::is_whitespace);
+            }
             let next_empty = to == line_end(rope, l + 1);
-            let sep = if cur.is_empty() || cur.ends_with(char::is_whitespace) || next_empty { "" } else { " " };
+            let sep = if spaced || next_empty || rope.get_char(to) == Some(')') { "" } else { " " };
             if l == a {
                 carets.push(Selection::caret((from as isize + delta) as usize));
             }
