@@ -653,19 +653,12 @@ impl App {
                 self.search_from(pos, &pat, fwd != rev, n)
             }
             Motion::Star(fwd) => {
-                let (a, b) = myde_core::text::word_at(&rope, pos);
-                let (a, b) = if a < b {
-                    (a, b)
-                } else {
-                    let e = line_end(&rope, line);
-                    let a = (pos..e).find(|&p| myde_core::text::is_word_char(ch(&rope, p)))?;
-                    myde_core::text::word_at(&rope, a)
-                };
-                let word = rope.slice(a..b).to_string();
-                let pat = format!(r"\b{}\b", regex_escape(&word));
+                let (a, b, word) = v::star_word(&rope, pos)?;
+                let text = regex_escape(&rope.slice(a..b).to_string());
+                let pat = if word { format!(r"\b{text}\b") } else { text };
                 self.vim.search = Some((pat.clone(), fwd));
                 self.vim.highlight = true;
-                self.search_from(if fwd { pos } else { a }, &pat, fwd, n)
+                self.search_from(a, &pat, fwd, n)
             }
             Motion::Mark(c, exact) => {
                 let path = self.active_doc()?.doc.path.clone();
@@ -1979,9 +1972,14 @@ impl App {
         let last = v::last_text_line(&rope);
         let (range, rest) = match v::parse_range(line, cur, last, self.vim.last_visual) {
             Ok(r) => r,
-            Err(e) => return self.set_error(e),
+            Err(e) => return self.vim_fail(e),
         };
         let rest = rest.trim();
+        // `:99` goes to the last line; a command never runs on other lines than the ones named.
+        let range = match range {
+            Some((_, b)) if b > last && !rest.is_empty() => return self.vim_fail("Ungültiger Bereich"),
+            r => r.map(|(a, b)| (a.min(last), b.min(last))),
+        };
         if let Some(sub) = v::parse_substitute(rest) {
             return match sub {
                 Ok(s) => self.substitute(range.unwrap_or((cur, cur)), s),
@@ -2040,8 +2038,15 @@ impl App {
         }
     }
 
-    fn substitute(&mut self, (l1, l2): (usize, usize), s: v::Substitute) {
+    fn substitute(&mut self, (l1, l2): (usize, usize), mut s: v::Substitute) {
         let Some(rope) = self.rope() else { return };
+        if s.pattern.is_empty() {
+            // `:%s//neu/g` after `*` or `/`: the last search.
+            match &self.vim.search {
+                Some((p, _)) => s.pattern.clone_from(p),
+                None => return self.vim_fail("Kein vorheriges Suchmuster"),
+            }
+        }
         let q = Query { text: s.pattern.clone(), case_sensitive: !s.ignore_case, whole_words: false, regex: true };
         let re = match q.compile() {
             Ok(Some(re)) => re,
@@ -2053,6 +2058,8 @@ impl App {
         let mut size = 0usize;
         let mut count = 0;
         let mut last_line_hit = None;
+        // Line breaks in the new text (`\r`): the caret goes to the last line they made.
+        let mut added = 0;
         for l in l1..=l2.min(v::last_text_line(&rope)) {
             let ls = line_start(&rope, l);
             let text = rope.slice(ls..line_end(&rope, l)).to_string();
@@ -2073,8 +2080,9 @@ impl App {
             if hit {
                 out.push_str(&text[at..]);
                 size += out.len();
+                added += out.matches('\n').count();
                 if size > MAX_TEXT {
-                    return self.set_error("Ersetzen abgebrochen: Ergebnis zu groß");
+                    return self.vim_fail("Ersetzen abgebrochen: Ergebnis zu groß");
                 }
                 changes.push(Change { from: ls, to: ls + text.chars().count(), text: out });
                 last_line_hit = Some(l);
@@ -2090,7 +2098,7 @@ impl App {
         self.vim_end_group();
         if done {
             if let Some(r) = self.rope() {
-                self.set_caret(first_non_ws(&r, hit_line.min(v::last_text_line(&r))));
+                self.set_caret(first_non_ws(&r, (hit_line + added).min(v::last_text_line(&r))));
             }
         }
         self.vim.mode = Mode::Normal;

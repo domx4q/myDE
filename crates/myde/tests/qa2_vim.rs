@@ -197,3 +197,28 @@ fn a_command_that_fails_stops_the_macro() {
         ("|foo\nfoo\nfoo\n", "qaqqaxj@aq@a", "oo\noo\n|oo\n"),
     ]);
 }
+
+#[test]
+fn star_takes_the_word_at_or_after_the_caret() {
+    check(&[
+        ("main|(void) void main\n", "*", "main(void) |void main\n"),
+        ("foo| bar foo bar\n", "*", "foo bar foo |bar\n"),
+        ("a )) b |))\n", "*", "a |)) b ))\n"),
+    ]);
+}
+
+#[test]
+fn substitute_like_vim() {
+    check(&[
+        // An empty pattern is the last search: `*`, then `:%s//neu/g`.
+        ("|foo bar foo\n", "*:%s//X/g<CR>", "|X bar X\n"),
+        ("|a, b, c\n", ":s/, /,\\r/g<CR>", "a,\nb,\n|c\n"),
+        // Lines that do not exist are an error, not the last line.
+        ("a|b\nab\n", ":7s/a/X/<CR>", "a|b\nab\n"),
+        ("a|b\nab\n", ":1,9s/a/X/<CR>", "a|b\nab\n"),
+        ("a|b\nab\n", ":9<CR>", "ab\n|ab\n"),
+    ]);
+    let (mut a, _) = vim_app("sub", "|ab\n");
+    keys(&mut a, ":%s//x/<CR>");
+    assert_eq!((text(&a).as_str(), a.status()), ("ab\n", Some("Kein vorheriges Suchmuster")));
+}
