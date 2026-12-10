@@ -104,6 +104,8 @@ pub struct VimState {
     change: Option<(Cmd, Option<VisualSize>)>,
     /// Keys typed in the running insert session.
     session: Vec<Input>,
+    /// The insert session started anew after a click or in another tab.
+    moved: bool,
     /// Extra repetitions of the insert session on Esc (`3ix<Esc>`); `o`/`O` start each on a new line.
     insert_repeat: usize,
     insert_newline: bool,
@@ -305,10 +307,45 @@ impl App {
             return true;
         }
         self.vim_sync();
+        let doc = self.active_doc().map(|d| &d.doc.path);
+        if self.vim.group.is_some() && self.vim.group.as_ref() != doc && self.vim.depth == 0 {
+            // An IDE key changed the tab while inserting.
+            self.vim_end_group();
+            self.vim_begin_group();
+            self.restart_insert();
+        }
         match self.vim.mode {
             Mode::Insert => self.insert_key(k),
             Mode::Replace => self.replace_key(k),
             Mode::Normal | Mode::Visual(_) => self.normal_key(k),
+        }
+    }
+
+    /// A click ends a started command; text typed after it is an insert of its own.
+    pub(crate) fn vim_click(&mut self) {
+        self.vim.keys.clear();
+        if matches!(self.vim.mode, Mode::Insert | Mode::Replace) && !self.vim.session.is_empty() {
+            self.record_insert();
+            self.restart_insert();
+        }
+    }
+
+    /// The caret is at another place now: `.` and Esc must not repeat what was typed before.
+    fn restart_insert(&mut self) {
+        self.vim.session.clear();
+        self.vim.replaced.clear();
+        self.vim.insert_repeat = 0;
+        self.vim.change = None;
+        self.vim.moved = true;
+    }
+
+    fn record_insert(&mut self) {
+        let typed = self.vim.session.clone();
+        if self.vim.moved && !typed.is_empty() {
+            let cmd = Cmd { reg: None, count: None, kind: Kind::Act(Act::Insert(Ins::Before)) };
+            self.vim.last_change = Some(LastChange { cmd, typed, size: None });
+        } else if let Some((cmd, size)) = self.vim.change.take() {
+            self.vim.last_change = Some(LastChange { cmd, typed, size });
         }
     }
 
@@ -1447,6 +1484,7 @@ impl App {
     fn begin_insert(&mut self, n: usize, newline: bool) {
         self.vim.mode = Mode::Insert;
         self.vim.session.clear();
+        self.vim.moved = false;
         self.vim.insert_repeat = n.saturating_sub(1);
         self.vim.insert_newline = newline;
         self.vim.block_insert = false;
@@ -1522,9 +1560,8 @@ impl App {
             self.vim.block_insert = false;
         }
         let block_start = self.vim.block_start.take();
-        if let Some((cmd, size)) = self.vim.change.take() {
-            self.vim.last_change = Some(LastChange { cmd, typed: self.vim.session.clone(), size });
-        }
+        self.record_insert();
+        self.vim.moved = false;
         self.vim.mode = Mode::Normal;
         self.vim_end_group();
         // The caret steps back onto the last typed char.

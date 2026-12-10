@@ -4,7 +4,7 @@
 
 use myde::app::{App, Options};
 use myde_core::testutil::{parse, show};
-use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers as M};
+use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers as M, MouseButton, MouseEvent, MouseEventKind};
 use std::fs;
 use std::path::PathBuf;
 
@@ -265,4 +265,63 @@ fn text_pasted_by_the_terminal_is_repeated() {
     paste(&mut a, "new");
     keys(&mut a, "/<CR>jq2@a");
     assert_eq!(text(&a), "newyz\nnewyz\nnewyz\n");
+}
+
+/// An app like `vim_app` with a second tab `b.c`; the first one is active.
+fn two_tabs(name: &str) -> App {
+    let (mut a, f) = vim_app(name, "|abc\nabc\n");
+    let g = f.with_file_name("b.c");
+    fs::write(&g, "def\ndef\n").unwrap();
+    keys(&mut a, &format!(":e {}<CR>", g.display()));
+    key(&mut a, KeyCode::Left, M::ALT);
+    assert_eq!((a.active, a.docs.len()), (0, 2));
+    a
+}
+
+#[test]
+fn an_insert_continued_in_another_tab_repeats_only_there() {
+    for count in ["", "3"] {
+        let mut a = two_tabs("tabs");
+        keys(&mut a, &format!("{count}iX"));
+        key(&mut a, KeyCode::Right, M::ALT);
+        keys(&mut a, "Y<Esc>j0.");
+        let second = a.docs[1].doc.rope().to_string();
+        assert_eq!((a.active, text(&a).as_str(), second.as_str()), (1, "Xabc\nabc\n", "Ydef\nYdef\n"));
+        keys(&mut a, "uu");
+        assert_eq!(a.docs[1].doc.rope().to_string(), "def\ndef\n");
+    }
+}
+
+#[test]
+fn a_click_ends_a_started_command() {
+    let click = |a: &mut App, word: &str| {
+        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 20)).unwrap();
+        t.draw(|f| a.render(f)).unwrap();
+        let buf = t.backend().buffer().clone();
+        let rows: Vec<String> =
+            (0..20).map(|y| (0..80).map(|x| buf[(x, y)].symbol().chars().next().unwrap_or(' ')).collect()).collect();
+        let (y, x) = rows
+            .iter()
+            .enumerate()
+            .find_map(|(y, r)| r.find(word).map(|b| (y, r[..b].chars().count())))
+            .unwrap_or_else(|| panic!("{word} not in {rows:#?}"));
+        for kind in [MouseEventKind::Down(MouseButton::Left), MouseEventKind::Up(MouseButton::Left)] {
+            a.handle_event(Event::Mouse(MouseEvent { kind, column: x as u16, row: y as u16, modifiers: M::NONE }));
+            a.after_event();
+        }
+    };
+    let (mut a, _) = vim_app("click", "|one two\nsix ten\n");
+    keys(&mut a, "d");
+    click(&mut a, "six");
+    keys(&mut a, "w");
+    assert_eq!(shown(&a), "one two\nsix |ten\n");
+    // What is typed after a click is an insert of its own.
+    keys(&mut a, "gg2iX");
+    click(&mut a, "ten");
+    keys(&mut a, "Y<Esc>0.");
+    assert_eq!(shown(&a), "Xone two\n|Ysix Yten\n");
+    keys(&mut a, "ggiZ");
+    click(&mut a, "two");
+    keys(&mut a, "<Esc>G0.");
+    assert_eq!(text(&a), "ZXone two\nZYsix Yten\n".replace("\nZY", "\nZY"));
 }

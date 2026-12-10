@@ -395,6 +395,7 @@ impl App {
             // A click moves the caret without an action: popups and template fields would refer to the old place.
             self.completion = None;
             self.signature = None;
+            self.vim_click();
             if let Some(dv) = self.docs.get_mut(self.active) {
                 dv.template = None;
             }
