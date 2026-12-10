@@ -492,3 +492,88 @@ fn unknown_languages_in_the_settings_are_named() {
     }
     let _ = fs::remove_dir_all(d);
 }
+
+#[cfg(all(feature = "format", feature = "lang-python"))]
+mod formatter {
+    use super::*;
+
+    /// Formats `text` with the shell command `sh` as formatter.
+    fn formatted(name: &str, text: &str, sh: &str, marker: &str) -> (PathBuf, App) {
+        let d = tmp(name);
+        write(&d, "a.py", text);
+        let mut a = app(&d, &["a.py"], &format!("[format.python]\ncommand = [\"sh\", \"-c\", {sh:?}]\n"));
+        caret(&mut a, marker, 1);
+        key(&mut a, KeyCode::Char('l'), M::CONTROL | M::ALT);
+        (d, a)
+    }
+
+    fn caret_at(a: &App) -> String {
+        let doc = &a.docs[a.active].doc;
+        let h = doc.sels().primary().head;
+        let rope = doc.rope();
+        rope.slice(h - 1..(h + 3).min(rope.len_chars())).to_string()
+    }
+
+    /// Changes above and below: the caret jumped to the first one, the top of the file.
+    #[test]
+    fn the_caret_stays_at_its_code() {
+        let src = "a  = 1\nb = 2\nc  =  (mitte,  ende)\nd  = 4\n";
+        for (marker, want) in [("b =", "b = "), ("mitte", "mitt"), ("ende", "ende")] {
+            let (d, a) = formatted("caret", src, "tr -s ' '", marker);
+            assert_eq!(text(&a), "a = 1\nb = 2\nc = (mitte, ende)\nd = 4\n");
+            assert_eq!(caret_at(&a), want);
+            let _ = fs::remove_dir_all(d);
+        }
+    }
+
+    /// sqlformat prints no line break after the last line.
+    #[test]
+    fn the_last_line_break_stays() {
+        let (d, a) = formatted("eol", "a  = 1\n", "printf 'a = 1'", "a");
+        assert_eq!(text(&a), "a = 1\n");
+        let _ = fs::remove_dir_all(d);
+        let (d, a) = formatted("eol-crlf", "a = 1\n", "printf 'a = 1\\r\\n'", "a");
+        assert_eq!(a.status(), Some("Bereits formatiert"));
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_missing_formatter_is_named_with_its_source() {
+        let run = |cmd: &str, dir: &str| myde::format::pipe(&[cmd.to_string()], "x", Path::new(dir)).unwrap_err();
+        let m = run("/gibt/es/nicht/black", "/");
+        assert!(m.contains("/gibt/es/nicht/black gibt es nicht"), "{m}");
+        assert!(myde::format::missing("black").contains("apt install black"));
+        assert!(myde::format::missing("prettier").contains("npm install -g prettier"));
+        assert!(myde::format::missing("foo").contains("foo nicht gefunden"));
+        // A new file in a folder that does not exist yet: the program is there.
+        let d = tmp("newdir");
+        let mut a = app(&d, &["neu/a.py"], "[format.python]\ncommand = [\"tr\", \"-s\", \" \"]\n");
+        for c in "x  y".chars() {
+            key(&mut a, KeyCode::Char(c), M::NONE);
+        }
+        key(&mut a, KeyCode::Char('l'), M::CONTROL | M::ALT);
+        assert_eq!(text(&a), "x y", "{:?}", a.status());
+        let _ = fs::remove_dir_all(d);
+    }
+
+    /// `cargo fmt` takes the edition from Cargo.toml: with another one myDE formatted differently
+    /// (2024 sorts names in another way) or not at all (2015: `async` is a name).
+    #[cfg(feature = "lang-rust")]
+    #[test]
+    fn rustfmt_gets_the_edition_of_the_package() {
+        let d = tmp("edition");
+        let f = write(&d, "m/src/main.rs", "");
+        let edition = || myde::format::rust_edition(&f);
+        assert_eq!(edition(), "2021", "no Cargo.toml");
+        write(&d, "m/Cargo.toml", "[package]\nname = \"m\"\nedition = \"2024\"\n");
+        assert_eq!(edition(), "2024");
+        write(&d, "m/Cargo.toml", "[package]\nname = \"m\"\n");
+        assert_eq!(edition(), "2015");
+        write(&d, "m/Cargo.toml", "[package]\nname = \"m\"\nedition.workspace = true\n");
+        write(&d, "Cargo.toml", "[workspace]\nmembers = [\"m\"]\n[workspace.package]\nedition = \"2018\"\n");
+        assert_eq!(edition(), "2018");
+        write(&d, "m/Cargo.toml", "[package]\nedition = \"--config-path=/x\"\n");
+        assert_eq!(edition(), "2021", "only a year");
+        let _ = fs::remove_dir_all(d);
+    }
+}

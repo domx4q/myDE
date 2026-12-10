@@ -93,7 +93,7 @@ pub struct LangDef {
     /// names it. Only clangd (C, C++) starts on its own.
     pub server_runs_code: bool,
     /// Default formatter: reads the text on stdin, writes it formatted to stdout; `{file}` is
-    /// replaced by the file path (`[format.<id>] command` replaces it; C: clang-format).
+    /// replaced by the file path, `{edition}` by the Rust edition of its package (`[format.<id>] command` replaces it; C: clang-format).
     pub formatter: &'static [&'static str],
 }
 
@@ -368,7 +368,7 @@ static RUST_DEF: LangDef = LangDef {
     indent_after_colon: false,
     server: &["rust-analyzer"],
     server_runs_code: true,
-    formatter: &["rustfmt", "--emit", "stdout", "--edition", "2021"],
+    formatter: &["rustfmt", "--emit", "stdout", "--edition", "{edition}"],
 };
 
 #[cfg(feature = "lang-python")]

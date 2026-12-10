@@ -625,7 +625,7 @@ fn server_items(cfg: &Config, dir: &Path) -> Vec<Item> {
     for lang in myde_core::lang::all().into_iter().filter(|l| l.server_runs_code) {
         let default = lang.server.first().copied().unwrap_or("");
         match cfg.lsp.languages.get(lang.id).map(|c| c.command.clone()) {
-            Some(cmd) if cmd.is_empty() => {
+            Some(cmd) if cmd.first().is_none_or(String::is_empty) => {
                 items.push(Item::ok(default, format!("abgeschaltet ([lsp.{}] command = [])", lang.id)))
             }
             Some(cmd) => {

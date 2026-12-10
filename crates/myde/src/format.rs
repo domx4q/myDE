@@ -2,6 +2,7 @@
 
 use crate::app::App;
 use crate::clipboard::wait_with_timeout;
+use myde_core::diff;
 use myde_core::{Assoc, Change, Edit, Selection, Settings, Transaction};
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
@@ -232,12 +233,17 @@ impl App {
             Some(c) => c.command.clone(),
             None => lang.formatter.iter().map(|a| a.to_string()).collect(),
         };
-        if cmd.is_empty() {
+        if cmd.first().is_none_or(String::is_empty) {
             return self.set_status(format!("Kein Formatierer für {} ([format.{}] command)", lang.name, lang.id));
         }
         let file = dv.doc.path.display().to_string();
-        let argv: Vec<String> = cmd.iter().map(|a| a.replace("{file}", &file)).collect();
-        let cwd = dv.doc.path.parent().map_or_else(|| self.root.clone(), Path::to_path_buf);
+        let place = |a: &String| match a.as_str() {
+            "{edition}" => rust_edition(&dv.doc.path),
+            _ => a.replace("{file}", &file),
+        };
+        let argv: Vec<String> = cmd.iter().map(place).collect();
+        // The folder of a new file may not exist yet.
+        let cwd = dv.doc.path.ancestors().skip(1).find(|d| d.is_dir()).unwrap_or(&self.root).to_path_buf();
         let text = dv.doc.rope().to_string();
         let formatted = match pipe(&argv, &text, &cwd) {
             // A formatter that rewrites the file itself prints nothing: never empty the text.
@@ -247,24 +253,33 @@ impl App {
                     argv[0]
                 ));
             }
-            Ok(t) => t,
+            // Documents keep LF inside. sqlformat leaves out the last line break.
+            Ok(t) => {
+                let t = t.replace('\r', "");
+                if text.ends_with('\n') && !t.ends_with('\n') { t + "\n" } else { t }
+            }
             Err(e) => return self.set_error(e),
         };
         if formatted == text {
             return self.set_status("Bereits formatiert");
         }
         let Some(dv) = self.docs.get_mut(self.active) else { return };
-        // Only the part that differs is replaced: carets before and after it keep their place.
-        let old: Vec<char> = text.chars().collect();
-        let new: Vec<char> = formatted.replace('\r', "").chars().collect();
-        let head = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
-        let tail = old[head..].iter().rev().zip(new[head..].iter().rev()).take_while(|(a, b)| a == b).count();
-        let change = Change { from: head, to: old.len() - tail, text: new[head..new.len() - tail].iter().collect() };
-        let tx = Transaction::new(dv.doc.rope(), vec![change]);
-        let sels = dv
-            .doc
-            .sels()
-            .map(|s| Selection::new(tx.map_pos(s.anchor, Assoc::Before), tx.map_pos(s.head, Assoc::Before)));
+        // Only the lines that differ are replaced: everything else keeps its place, a caret in
+        // such a line stays at its code.
+        let changes: Vec<Change> = diff::hunks(&formatted, &text)
+            .iter()
+            .map(|h| diff::rollback(&formatted, &text, h))
+            .map(|(from, to, text)| Change { from, to, text })
+            .collect();
+        let tx = Transaction::new(dv.doc.rope(), changes.clone());
+        let map = |p: usize| match changes.iter().find(|c| c.from < p && p < c.to) {
+            Some(c) => {
+                let before = dv.doc.rope().slice(c.from..p).to_string();
+                tx.map_pos(c.from, Assoc::Before) + same_code(&before, &c.text)
+            }
+            None => tx.map_pos(p, Assoc::Before),
+        };
+        let sels = dv.doc.sels().map(|s| Selection::new(map(s.anchor), map(s.head)));
         dv.template = None;
         match dv.doc.apply(Edit::new(tx, sels)) {
             Ok(()) => {
@@ -276,6 +291,45 @@ impl App {
     }
 }
 
+/// The char offset in the formatted `new` that comes after as much code as `before` holds: a
+/// formatter moves spaces and line breaks, hardly anything else.
+fn same_code(before: &str, new: &str) -> usize {
+    let code = before.chars().filter(|c| !c.is_whitespace()).count();
+    let after = |n: usize| new.chars().enumerate().filter(|(_, c)| !c.is_whitespace()).nth(n).map(|(i, _)| i);
+    // At the start of a word: before that word, else right behind the last char.
+    let at_word = before.chars().last().is_none_or(char::is_whitespace);
+    let pos = if at_word { after(code) } else { after(code - 1).map(|i| i + 1) };
+    pos.unwrap_or(new.trim_end().chars().count())
+}
+
+/// The edition `cargo fmt` would use for `file`: that of its package, 2021 without one.
+pub fn rust_edition(file: &Path) -> String {
+    let manifest =
+        |d: &Path| -> Option<toml::Table> { toml::from_str(&std::fs::read_to_string(d.join("Cargo.toml")).ok()?).ok() };
+    let mut found = file.ancestors().skip(1).filter_map(manifest).skip_while(|t| !t.contains_key("package"));
+    let Some(own) = found.next() else { return "2021".into() };
+    let inherited = |t: &toml::Table| Some(t.get("workspace")?.get("package")?.get("edition")?.as_str()?.to_string());
+    let edition = match own["package"].get("edition") {
+        None => Some("2015".into()),
+        Some(toml::Value::String(e)) => Some(e.clone()),
+        Some(_) => inherited(&own).or_else(|| found.find_map(|t| inherited(&t))),
+    };
+    edition.filter(|e| e.len() == 4 && e.bytes().all(|b| b.is_ascii_digit())).unwrap_or_else(|| "2021".into())
+}
+
+/// Why the formatter `exe` could not be started, and where it comes from.
+pub fn missing(exe: &str) -> String {
+    if exe.contains('/') {
+        return format!("{exe} gibt es nicht ([format.…] command in config.toml)");
+    }
+    let source = match crate::check::apt_package(exe) {
+        Some(pkg) => format!("apt install {pkg}"),
+        None if exe == "prettier" => "npm install -g prettier".into(),
+        None => "installieren".into(),
+    };
+    format!("{exe} nicht gefunden – {source} oder [format.…] command ändern")
+}
+
 /// Runs `argv` with `input` on stdin and returns stdout; a failure gives the first error line.
 pub fn pipe(argv: &[String], input: &str, cwd: &Path) -> Result<String, String> {
     let Some((exe, args)) = argv.split_first() else { return Err("kein Formatierer".into()) };
@@ -284,7 +338,7 @@ pub fn pipe(argv: &[String], input: &str, cwd: &Path) -> Result<String, String> 
     let mut child = match c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
         Ok(ch) => ch,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Err(format!("{exe} nicht gefunden – installieren oder [format.…] command ändern"));
+            return Err(missing(exe));
         }
         Err(e) => return Err(format!("{exe}: {e}")),
     };
