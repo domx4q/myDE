@@ -274,3 +274,56 @@ fn a_hit_in_a_long_line_is_visible_in_the_list() {
     let s = screen(&mut a);
     assert_eq!(s.matches("Wort  nadel im Heu").count(), 2, "list and preview:\n{s}");
 }
+
+#[test]
+fn page_down_scrolls_the_reading_view() {
+    let d = tmp("page");
+    let lines: String = (0..200).map(|i| format!("- punkt{i:03}\n")).collect();
+    fs::write(d.join("config/notes/l.md"), lines).unwrap();
+    let mut a = app(&d, &[]);
+    assert!(a.open_note("l.md"));
+    assert!(screen(&mut a).contains("punkt000"));
+    key(&mut a, KeyCode::PageDown, M::NONE);
+    let s = screen(&mut a);
+    assert!(!s.contains("punkt000") && s.contains("punkt040"), "one page on:\n{s}");
+    key(&mut a, KeyCode::PageUp, M::NONE);
+    assert!(screen(&mut a).contains("punkt000"));
+    for _ in 0..20 {
+        key(&mut a, KeyCode::PageDown, M::NONE);
+    }
+    let s = screen(&mut a);
+    assert!(s.contains("punkt199") && s.contains("punkt180"), "the last page stays full:\n{s}");
+}
+
+#[test]
+fn back_returns_from_goto_line() {
+    let d = tmp("gline");
+    let mut a = app(&d, &[]);
+    let i = a.active;
+    fs::write(d.join("p/l.txt"), "x\n".repeat(50)).unwrap();
+    a.open(&d.join("p/l.txt"));
+    assert_ne!(a.active, i);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Char('g'), M::CONTROL);
+    typ(&mut a, "40");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(selected(&a).0, 78);
+    a.nav_back();
+    assert_eq!(selected(&a).0, 2);
+    a.nav_forward();
+    assert_eq!(selected(&a).0, 78);
+}
+
+#[test]
+fn goto_line_moves_in_the_reading_view() {
+    let d = tmp("gread");
+    fs::write(d.join("config/notes/l.md"), "- p\n".repeat(90)).unwrap();
+    let mut a = app(&d, &[]);
+    assert!(a.open_note("l.md"));
+    screen(&mut a);
+    key(&mut a, KeyCode::Char('g'), M::CONTROL);
+    typ(&mut a, "70");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(a.docs[a.active].reading.as_ref().unwrap().cursor, 69);
+    assert!(screen(&mut a).contains("70:1"), "as the status bar counts");
+}

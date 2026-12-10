@@ -303,12 +303,21 @@ impl App {
             return;
         };
         let tab = self.settings.tab_width;
+        let here = self.current_place();
         let i = self.active;
         let Some(dv) = self.docs.get_mut(i) else { return };
+        // The reading view: its own lines, as the status bar counts them.
+        if let Some(r) = dv.reading.as_mut() {
+            return r.move_to(line - 1, false);
+        }
         let rope = dv.doc.rope();
         let pos = pos_at_col(rope, (line - 1).min(last_line(rope)), col.saturating_sub(1), tab);
         dv.doc.set_sels(Selections::caret(pos));
         dv.view.follow = true;
+        if let Some(here) = here.filter(|h| h.1 != pos) {
+            self.push_back(here);
+            self.forward.clear();
+        }
     }
 
     pub(crate) fn recovery_key(&mut self, k: &KeyEvent) -> bool {

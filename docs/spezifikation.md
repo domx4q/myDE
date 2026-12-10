@@ -415,14 +415,14 @@ Jeder externe Aufruf hat ein Zeitlimit (10 s, clangd 20 s); ein hängendes Progr
 | Codeblock | ganze Breite grau hinterlegt, eine Spalte Rand; Sprache `c`, `h`, `C` oder keine → C-Farben (Mini-Lexer), sonst ohne; zu lange Zeilen umgebrochen, Folgezeilen beginnen mit `↪` |
 | Listen | `•` (Ebene 1), `◦` (Ebene 2+), nummeriert `1.`; Einrückung 2 je Ebene, Folgezeilen hängend eingerückt |
 | Zitat | `│ ` vor jeder Zeile, grau |
-| Tabelle | Rahmen mit `─│┼`, Spalten nach Inhalt; zu breit → Spalten anteilig schmaler, Zellen umgebrochen |
+| Tabelle | Rahmen mit `─│┼`, Spalten nach Inhalt; zu breit → Spalten anteilig schmaler (nicht unter dem längsten Wort, solange Platz ist), Zellen umgebrochen |
 | `---` | `─` über die ganze Breite |
 | Link | Text unterstrichen, danach grau ` (adresse)` (entfällt, wenn gleich dem Text) |
 | Bild | grau `[Bild: alt-text]` (ohne Text: Dateiname) |
 | HTML | als Text |
 
 Bedienung:
-- Zeilenzeiger (aktuelle Zeile dezent hinterlegt): `↑/↓`, `PgUp/PgDn`, `Ctrl+Home/Ctrl+End` Anfang/Ende, Mausrad blättert, Klick setzt den Zeiger.
+- Zeilenzeiger (aktuelle Zeile dezent hinterlegt): `↑/↓`, `PgUp/PgDn`, `Ctrl+Home/Ctrl+End` Anfang/Ende, `Ctrl+G` dargestellte Zeile, Mausrad blättert, Klick setzt den Zeiger.
 - `Shift+↑/↓` und Ziehen mit der Maus markieren ganze Zeilen. `Ctrl+C` (Action `$Copy`) kopiert die markierten Zeilen als Text ohne Markdown-Zeichen (Codeblock-Zeilen als reiner Code ohne Rand und `↪`; umgebrochene Zeilen eines Absatzes werden mit Leerzeichen verbunden). Ohne Markierung in einem Codeblock: ganzer Codeblock als reiner Code, Statusmeldung „Codeblock kopiert (N Zeilen)“; ohne Markierung sonst: die aktuelle Zeile.
 - `Ctrl+F`: Suchleiste wie im Editor (ohne Ersetzen), Treffer im dargestellten Text hervorgehoben, `Enter`/`F3` nächster, `Shift+F3` voriger, `Esc` schließt.
 - `Ctrl+F12`: Popup mit allen Überschriften (eingerückt nach Ebene), Auswahl springt dorthin.

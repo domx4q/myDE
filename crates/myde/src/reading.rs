@@ -200,8 +200,16 @@ impl App {
         match base {
             "EditorUp" => r.move_to(cur.saturating_sub(1), extend),
             "EditorDown" => r.move_to(cur + 1, extend),
-            "EditorPageUp" => r.move_to(cur.saturating_sub(page), extend),
-            "EditorPageDown" => r.move_to(cur + page, extend),
+            // The view goes along, not only the cursor to its edge.
+            "EditorPageUp" => {
+                r.top = r.top.saturating_sub(page);
+                r.move_to(cur.saturating_sub(page), extend);
+            }
+            "EditorPageDown" => {
+                let max_top = r.out.lines.len().saturating_sub(r.height.max(1));
+                r.top = (r.top + page).min(max_top);
+                r.move_to(cur + page, extend);
+            }
             "EditorTextStart" => r.move_to(0, extend),
             "EditorTextEnd" => r.move_to(last, extend),
             // Esc clears a selection; without one it does what it does elsewhere.

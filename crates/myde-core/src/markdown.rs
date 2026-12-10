@@ -658,6 +658,17 @@ fn table_lines(head: &[Inl], rows: &[Vec<Inl>], w: usize) -> Vec<Line> {
     let total: usize = widths.iter().sum();
     let avail = w - sep;
     if total > avail {
+        // Nor than its longest word, if there is room: a column of text must not break "Name".
+        let mut words = least.clone();
+        for row in std::iter::once(head).chain(rows.iter().map(Vec::as_slice)) {
+            for (i, cell) in row.iter().enumerate() {
+                let longest = cell.split(|(c, _)| *c == ' ').map(|word| word.iter().map(|(c, _)| cw(*c)).sum());
+                words[i] = words[i].max(longest.max().unwrap_or(0));
+            }
+        }
+        if words.iter().sum::<usize>() <= avail {
+            least = words;
+        }
         let mut shrunk: Vec<usize> = (0..n).map(|i| (widths[i] * avail / total).max(least[i])).collect();
         while shrunk.iter().sum::<usize>() > avail {
             let i = (0..n).filter(|&i| shrunk[i] > least[i]).max_by_key(|&i| shrunk[i]).expect("room checked");
@@ -783,7 +794,18 @@ mod tests {
         assert_eq!(r.texts(), ["A │ Bee", "──┼────", "1 │ 2"]);
         assert!(look_of(&r, 0, "Bee").bold);
         let n = render("| Spalte eins | Zwei |\n|---|---|\n| a b c d e f g | h |\n", 14);
-        assert_eq!(n.texts(), ["Spalte   │ Zwe", "eins     │ i", "─────────┼────", "a b c d  │ h", "e f g    │"]);
+        assert_eq!(n.texts(), ["Spalte  │ Zwei", "eins    │", "────────┼─────", "a b c d │ h", "e f g   │"]);
+    }
+
+    #[test]
+    fn a_wide_column_does_not_break_the_words_of_the_others() {
+        let src = format!("| Name | Wert | Text |\n|---|---|---|\n| foo | 1 | {} |\n", "wort ".repeat(40));
+        let r = render(&src, 40);
+        assert!(r.texts()[0].starts_with("Name │ Wert │ Text"), "{:?}", r.texts());
+        assert!(r.texts().iter().all(|l| l.chars().count() <= 40), "{:?}", r.texts());
+        // No room for the words: they are broken as before, nothing gets lost or too wide.
+        let r = render(&src, 12);
+        assert!(r.texts().iter().all(|l| l.chars().count() <= 12), "{:?}", r.texts());
     }
 
     #[test]
