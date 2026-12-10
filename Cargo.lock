@@ -793,7 +793,7 @@ dependencies = [
 
 [[package]]
 name = "myde"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "myde-core",
@@ -811,7 +811,7 @@ dependencies = [
 
 [[package]]
 name = "myde-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "proptest",
@@ -824,7 +824,7 @@ dependencies = [
 
 [[package]]
 name = "myde-gui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fontdue",
  "myde",
@@ -839,14 +839,14 @@ dependencies = [
 
 [[package]]
 name = "myde-keymap"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "proptest",
 ]
 
 [[package]]
 name = "myde-lsp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "myde-core",
  "proptest",
@@ -855,7 +855,7 @@ dependencies = [
 
 [[package]]
 name = "myde-term"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "proptest",
@@ -864,7 +864,7 @@ dependencies = [
 
 [[package]]
 name = "myde-tui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "myde-core",
  "myde-keymap",
