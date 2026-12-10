@@ -4,8 +4,8 @@ use crate::Settings;
 use crate::document::Document;
 use crate::selection::{Selection, Selections};
 use crate::text::{
-    first_non_ws, is_word_char, last_line, line_end as text_line_end, line_start as text_line_start, pos_at_col,
-    visual_col,
+    first_non_ws, is_word_char, last_line, line_end as text_line_end, line_start as text_line_start, next_char,
+    pos_at_col, prev_char, visual_col,
 };
 use ropey::Rope;
 
@@ -14,15 +14,16 @@ pub(crate) fn put(sel: Selection, head: usize, extend: bool) -> Selection {
 }
 
 pub fn left(doc: &Document, extend: bool) -> Selections {
+    let rope = doc.rope();
     doc.sels().map(|s| {
-        if !extend && !s.is_empty() { Selection::caret(s.from()) } else { put(s, s.head.saturating_sub(1), extend) }
+        if !extend && !s.is_empty() { Selection::caret(s.from()) } else { put(s, prev_char(rope, s.head), extend) }
     })
 }
 
 pub fn right(doc: &Document, extend: bool) -> Selections {
-    let len = doc.rope().len_chars();
+    let rope = doc.rope();
     doc.sels().map(|s| {
-        if !extend && !s.is_empty() { Selection::caret(s.to()) } else { put(s, (s.head + 1).min(len), extend) }
+        if !extend && !s.is_empty() { Selection::caret(s.to()) } else { put(s, next_char(rope, s.head), extend) }
     })
 }
 
@@ -51,13 +52,18 @@ pub fn to_line(doc: &Document, st: &Settings, line: usize, extend: bool) -> Sele
     })
 }
 
+/// Blank within a line: also no-break spaces (AltGr+Space) and other wide or narrow ones.
+fn is_blank(c: char) -> bool {
+    c.is_whitespace() && c != '\n'
+}
+
 pub fn next_word_end(rope: &Rope, pos: usize) -> usize {
     let len = rope.len_chars();
     let mut p = pos;
     if p < len && rope.char(p) == '\n' {
         return p + 1;
     }
-    while p < len && matches!(rope.char(p), ' ' | '\t') {
+    while p < len && is_blank(rope.char(p)) {
         p += 1;
     }
     if p < len && rope.char(p) == '\n' {
@@ -80,7 +86,7 @@ pub fn prev_word_start(rope: &Rope, pos: usize) -> usize {
     if p > 0 && rope.char(p - 1) == '\n' {
         return p - 1;
     }
-    while p > 0 && matches!(rope.char(p - 1), ' ' | '\t') {
+    while p > 0 && is_blank(rope.char(p - 1)) {
         p -= 1;
     }
     if p > 0 && rope.char(p - 1) == '\n' {
