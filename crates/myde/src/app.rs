@@ -526,9 +526,10 @@ impl App {
         self.docs.get(self.active)
     }
 
-    /// The editor settings for the active file: tabs in Makefiles and Go whatever `use_tabs` says.
+    /// The editor settings for the active file: tabs in Makefiles, Go and files already indented
+    /// with tabs, whatever `use_tabs` says.
     pub fn doc_settings(&self) -> Settings {
-        self.active_doc().map_or_else(|| self.settings.clone(), |d| self.settings.for_lang(d.doc.lang))
+        self.active_doc().map_or_else(|| self.settings.clone(), |d| self.settings.for_doc(&d.doc))
     }
 
     // ---- status ----

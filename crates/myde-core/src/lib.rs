@@ -81,6 +81,16 @@ impl Settings {
         s
     }
 
+    /// Like `for_lang`, and tabs where the file itself is indented with them: both in one block
+    /// break Python and look ragged everywhere else.
+    pub fn for_doc(&self, doc: &Document) -> Settings {
+        let mut s = self.for_lang(doc.lang);
+        if doc.indented_with_tabs() {
+            s.indent_unit = "\t".into();
+        }
+        s
+    }
+
     pub fn indent_width(&self) -> usize {
         if self.indent_unit == "\t" { self.tab_width } else { self.indent_unit.chars().count() }
     }

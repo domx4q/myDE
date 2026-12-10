@@ -331,6 +331,11 @@ SQLite-Datei. Live Templates: `sel`, `selj` (JOIN), `selg` (GROUP BY), `ins`, `u
 (CREATE TABLE), `fk`, `view`; PostgreSQL: `pg`, `ctpg` (SERIAL), `insr` (RETURNING), `ups`
 (ON CONFLICT).
 
+**Einrückung:** Enter rückt nach `{`, `[`, in Python und YAML nach `:`, in Shell-Skripten nach `then`,
+`do`, `else` und `case … in` eine Stufe ein, außer in C und C++ auch nach `(`; ein Kommentar dahinter
+stört nicht. Ist eine Datei schon mit Tabs eingerückt (die erste eingerückte Zeile zählt), bleibt myDE
+dort bei Tabs. Python: nach `"""` steht das Ende `"""` schon da.
+
 **Makefile und Go:** Einrückung immer mit Tabs, egal was `use_tabs` sagt – make führt nur
 Befehlszeilen aus, die mit einem Tab beginnen. Enter nach `ziel: abhängigkeiten` setzt den Tab
 selbst; beginnt eine Befehlszeile doch mit Leerzeichen (eingefügt oder aus einem anderen Editor),
