@@ -26,6 +26,8 @@ impl Lsp {
 
     pub fn sync(&mut self, _docs: &[DocView]) {}
 
+    pub fn saved(&mut self, _path: &std::path::Path, _docs: &[DocView]) {}
+
     pub fn tick(&mut self, _now: Instant) {}
 
     pub fn enc_of(&self, _path: &std::path::Path) -> myde_core::textpos::Enc {

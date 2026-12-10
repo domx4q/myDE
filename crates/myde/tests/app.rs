@@ -701,6 +701,32 @@ fn lsp_open_and_change_are_synced() {
     assert_eq!(a.lsp.label_for(&a.docs[0]).as_deref(), Some("fake_lsp"), "the server program by name");
 }
 
+/// rust-analyzer runs `cargo check` (the compiler's errors) only on `didSave`: every save tells
+/// the server, after the saved text itself.
+#[test]
+fn saving_tells_the_server_after_the_saved_text() {
+    let d = tmp("lsp-save");
+    fs::write(d.join("a.c"), "int x;").unwrap();
+    let rec = fake_lsp(&d, &json!({}));
+    let mut a = App::new(Options {
+        files: vec![d.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    assert!(pump(&mut a, |a| a.lsp.is_ready()));
+    ch(&mut a, 'y');
+    ctrl(&mut a, 's');
+    assert!(pump(&mut a, |_| recorded(&rec).contains("textDocument/didSave")), "{}", recorded(&rec));
+    let r = recorded(&rec);
+    let change = r.find("textDocument/didChange\tyint x;").expect("saved text sent");
+    assert!(change < r.find("textDocument/didSave").unwrap(), "{r}");
+    // Nothing changed: no second save, no second notice.
+    ctrl(&mut a, 's');
+    pump(&mut a, |_| false);
+    assert_eq!(recorded(&rec).matches("textDocument/didSave").count(), 1);
+}
+
 #[test]
 fn crashed_server_restarts() {
     let d = tmp("lsp-crash");

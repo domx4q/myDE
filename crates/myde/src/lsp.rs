@@ -376,6 +376,14 @@ impl Server {
         }
     }
 
+    /// `path` was written to disk: servers that check on save (rust-analyzer runs `cargo check`,
+    /// clangd rebuilds files including it) look again. Only for a document this server knows.
+    fn saved(&self, path: &Path) {
+        if self.is_ready() && self.synced.contains_key(path) {
+            self.notify("textDocument/didSave", json!({"textDocument": {"uri": path_to_uri(path)}}));
+        }
+    }
+
     /// Sends opened, changed and closed documents of this server's languages (full text).
     fn sync(&mut self, docs: &[DocView]) {
         if !self.is_ready() {
@@ -580,6 +588,14 @@ impl Lsp {
     pub fn sync(&mut self, docs: &[DocView]) {
         for s in &mut self.servers {
             s.sync(docs);
+        }
+    }
+
+    /// `path` was saved: the servers get the text it was saved with, then `didSave`.
+    pub fn saved(&mut self, path: &Path, docs: &[DocView]) {
+        self.sync(docs);
+        for s in &self.servers {
+            s.saved(path);
         }
     }
 
