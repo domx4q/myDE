@@ -170,6 +170,56 @@ fn chmod_makes_an_open_file_editable() {
     assert_eq!(a.docs[0].doc.read_only, None);
 }
 
+/// The status bar at 80 columns after starting with this config.toml.
+fn config_message(text: &str) -> String {
+    let d = project("cfg", &["a.c"]);
+    fs::create_dir_all(d.join("config")).unwrap();
+    // No language server, unless the text has its own table.
+    let lsp = if text.contains("[lsp]") { "" } else { "\n[lsp]\ncommand = []\n" };
+    fs::write(d.join("config/config.toml"), format!("{text}{lsp}")).unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    screen(&mut a, 80, 24).lines().last().unwrap().to_string()
+}
+
+#[test]
+fn settings_without_effect_are_named_at_the_start() {
+    for (text, part) in [
+        ("[editor]\ntab_witdh = 2\n", "[editor] tab_witdh"),
+        ("[edtior]\ntab_width = 2\n", "[edtior]"),
+        ("[lsp.python]\ncomand = [\"pylsp\"]\n", "[lsp.python] comand"),
+        ("[features]\nterminl = false\n", "[features] terminl"),
+        ("[editor]\nexam_end = \"25:99\"\n", "25:99"),
+        ("[sql]\nengine = \"mysql\"\n", "mysql"),
+        ("[editor]\ntab_width = \"2\"\n", "Zeile 2: tab_width"),
+    ] {
+        let bar = config_message(text);
+        assert!(bar.contains(part), "{text:?}: {bar}");
+    }
+    let fine = "[features]\nfind-in-path = true\n[lsp.rust]\ncommand = []\n[sql]\nengine = \"psql\"\n";
+    assert!(!config_message(fine).contains("config.toml"), "{}", config_message(fine));
+}
+
+#[test]
+fn the_shipped_config_has_only_known_settings() {
+    let text = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../dist/config.toml")).unwrap();
+    let bar = config_message(&text);
+    assert!(!bar.contains("config.toml"), "{bar}");
+}
+
+#[test]
+fn the_settings_dialog_refuses_a_time_that_does_not_exist() {
+    let d = project("dialog", &["a.c"]);
+    let mut a = app_in(&d, &["a.c"]);
+    key(&mut a, KeyCode::Char('s'), M::CONTROL | M::ALT);
+    assert!(matches!(a.overlay, Overlay::Settings(_)));
+    typ(&mut a, "klausurende");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    typ(&mut a, "25:99");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(status(&a).contains("keine Uhrzeit"), "{:?}", a.status());
+    assert!(!fs::read_to_string(d.join("config/config.toml")).unwrap().contains("25:99"));
+}
+
 #[test]
 fn recovery_shows_the_names_and_ends_with_the_newest_text() {
     use myde_core::Change;

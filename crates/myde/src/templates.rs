@@ -49,7 +49,7 @@ impl Templates {
         match std::fs::read_to_string(config_dir.join("templates.toml")) {
             Ok(s) => match toml::from_str::<File>(&s) {
                 Ok(f) => errors = t.add(f.template),
-                Err(e) => errors.push(e.to_string()),
+                Err(e) => errors.push(crate::config::toml_error(&s, &e)),
             },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => errors.push(e.to_string()),
