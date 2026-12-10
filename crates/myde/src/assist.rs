@@ -117,6 +117,10 @@ impl App {
         let Some((path, range)) = parse_locations(&result).into_iter().next() else {
             return self.goto_declaration_offline();
         };
+        // clangd knows only the prototype while the defining file was never open.
+        if let Some((file, at)) = self.definition_of_prototype(&path, range.0, &from) {
+            return self.go_to_place_in(file, at, myde_core::textpos::Enc::Utf32);
+        }
         self.open(&path);
         let Some(i) = self.docs.iter().position(|d| d.doc.path == path) else { return };
         let pos = from_lsp_in(self.docs[i].doc.rope(), range.0, self.lsp.enc_of(&path));

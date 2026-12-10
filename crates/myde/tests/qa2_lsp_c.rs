@@ -379,3 +379,33 @@ fn a_c_header_is_no_objective_cpp() {
     let d: Vec<_> = a.docs[0].diags.iter().map(|d| d.message.clone()).collect();
     assert!(d.len() == 1 && d[0].contains("nix"), "{d:?}");
 }
+
+// ---- Navigation and refactorings ----
+
+#[test]
+fn without_a_server_a_local_hides_a_global_namesake() {
+    let a_c = "int f(char *name, int n) {\n    int wert = n * 2;\n    wert++;\n    return wert + name[0] + frei;\n}\n";
+    let b_c = "int wert;\nint n;\nchar *name;\nint frei;\n";
+    let mut a = offline("locals", &[("a.c", a_c), ("b.c", b_c)]);
+    for (at, want) in [("wert +", "a.c:2:9"), ("n * 2", "a.c:1:23"), ("name[0]", "a.c:1:13"), ("frei", "b.c:4:5")] {
+        caret(&mut a, at, 0);
+        a.goto_declaration();
+        a.after_event();
+        assert_eq!(place(&a), want, "{at}");
+    }
+}
+
+#[test]
+fn go_to_definition_finds_it_in_a_closed_file() {
+    let files = [("main.c", MAIN), ("sum.h", SUM_H), ("sum.c", SUM_C)];
+    let Some((_, mut a)) = clangd("definition", &files, false) else { return };
+    assert!(pump(&mut a, |a| !a.docs[0].sem.is_empty()));
+    caret(&mut a, "summe", 0);
+    a.goto_declaration();
+    assert!(pump(&mut a, |a| place(a).starts_with("sum.")));
+    assert_eq!(place(&a), "sum.c:2:5");
+    // On the definition itself it goes to the prototype, not in a circle.
+    assert!(pump(&mut a, |a| !a.docs[a.active].sem.is_empty()));
+    a.goto_declaration();
+    assert!(pump(&mut a, |a| place(a).starts_with("sum.h")), "{}", place(&a));
+}

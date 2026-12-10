@@ -130,7 +130,7 @@ Diese Anleitung liegt im Archiv auch als Notiz `myDE-Anleitung.md` (`Alt+2`, dop
 ## C ohne clangd
 
 Fehlt clangd (z. B. am Uni-Rechner), hilft sich myDE bei C-Dateien selbst; die Statusleiste zeigt
-„clangd fehlt, Fehler von gcc“:
+„ohne clangd: Fehler von gcc“:
 
 - **Fehler und Warnungen:** in jeder Tipppause prüft `gcc -fsyntax-only` den ungespeicherten Text (mit
   den `cflags` aus `[build]`). Markierung im Code, `F2`/`Shift+F2` und Probleme (`Alt+6`) wie mit clangd.
@@ -194,7 +194,7 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
 | Ctrl+F1 | ganze Fehlermeldung am Caret (`Ctrl+C` kopiert sie) |
 | Ctrl+B / Ctrl+Klick | zur Definition |
 | Alt+F7 | Verwendungen |
-| Shift+F6 | Umbenennen |
+| Shift+F6 | Umbenennen (C: auch Makros und geschlossene Dateien des Projekts) |
 | Alt+Enter | Schnellkorrektur |
 | Ctrl+Alt+V | Variable extrahieren (Ausdruck markieren, dann Namen tippen) |
 | Ctrl+Alt+M | Funktion extrahieren (Zeilen markieren, dann Namen tippen) |

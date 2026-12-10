@@ -496,7 +496,7 @@ impl App {
 }
 
 /// The body `{…}` right after the parameter list closing at `close`, if any.
-fn definition_body(rope: &Rope, lang: Lang, close: usize) -> Option<(usize, usize)> {
+pub(crate) fn definition_body(rope: &Rope, lang: Lang, close: usize) -> Option<(usize, usize)> {
     let mut p = close + 1;
     while p < rope.len_chars() && rope.char(p).is_whitespace() {
         p += 1;

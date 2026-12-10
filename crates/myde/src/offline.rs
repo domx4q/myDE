@@ -4,13 +4,13 @@
 
 use crate::app::App;
 use crate::docview::Diag;
-use myde_core::Lang;
 use myde_core::symbols::{SymKind, first_ident};
 use myde_core::text::word_at;
 use myde_core::textpos::{CompletionItem, Enc, from_lsp_in};
+use myde_core::{Lang, Rope};
 use std::io::Write;
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -42,6 +42,10 @@ impl App {
         if word.is_empty() || word.starts_with(|c: char| c.is_ascii_digit()) {
             return self.set_status("Kein Name am Caret");
         }
+        if let Some(at) = local_declaration(rope, lang, &word, a) {
+            let l = rope.char_to_line(at);
+            return self.go_to_place_in(path, (l as u32, (at - rope.line_to_char(l)) as u32), Enc::Utf32);
+        }
         let syms = self.c_symbols();
         // In this file first, so a static helper wins over a namesake elsewhere.
         let found =
@@ -67,6 +71,52 @@ impl App {
     }
 }
 
+/// The last declaration of `word` before `at` in the function around it (`int x`, `char *x`): a
+/// local or parameter hides a global namesake. `None` outside functions and on the declaration.
+fn local_declaration(rope: &Rope, lang: Lang, word: &str, at: usize) -> Option<usize> {
+    // The function's `{`: the outermost one still open at `at`.
+    let mut open = Vec::new();
+    for &(p, c) in myde_core::decl::structure(rope, lang).0.iter().take_while(|t| t.0 < at) {
+        match c {
+            '{' => open.push(p),
+            '}' => drop(open.pop()),
+            _ => {}
+        }
+    }
+    let brace = *open.first()?;
+    // Its head: back to the end of what stands before.
+    let mut from = brace;
+    while from > 0 && !matches!(rope.char(from - 1), ';' | '}') {
+        from -= 1;
+    }
+    let text: Vec<char> = rope.slice(from..at).chars().collect();
+    let lines = rope.slice(from..at).to_string();
+    let base = Rope::from_str(&lines);
+    let declared = |i: usize| {
+        let mut p = i;
+        let back = |p: &mut usize, f: &dyn Fn(char) -> bool| {
+            let end = *p;
+            while *p > 0 && f(text[*p - 1]) {
+                *p -= 1;
+            }
+            text[*p..end].iter().collect::<String>()
+        };
+        let stars = back(&mut p, &|c| c.is_whitespace() || c == '*').contains('*');
+        let ty = back(&mut p, &myde_core::text::is_word_char);
+        if ty.is_empty() || ["return", "goto", "case", "else", "sizeof", "do"].contains(&ty.as_str()) {
+            return false;
+        }
+        back(&mut p, &char::is_whitespace);
+        // `= a * x` is a product: a type starts a statement or parameter, or follows another word.
+        !stars || p == 0 || matches!(text[p - 1], ';' | '{' | '}' | '(' | ',') || text[p - 1].is_alphabetic()
+    };
+    let hits = myde_core::decl::word_hits(&lines, lang, word);
+    let at = hits.into_iter().map(|(l, c)| base.line_to_char(l) + c).filter(|&i| declared(i)).last()?;
+    // At file level: the function's own name is no local.
+    let called = rope.slice(from + at..).chars().skip(word.chars().count()).find(|c| !c.is_whitespace()) == Some('(');
+    (!called).then_some(from + at)
+}
+
 /// `"x.h"` of a line `#include "x.h"`.
 fn included(line: &str) -> Option<&str> {
     let rest = line.trim_start().strip_prefix('#')?.trim_start().strip_prefix("include")?.trim_start();
@@ -75,6 +125,36 @@ fn included(line: &str) -> Option<&str> {
 }
 
 impl App {
+    /// The only definition in the project of the C function whose prototype stands at `at` of `path`,
+    /// unless `from` (the caret) is on it: from there Ctrl+B goes to the prototype.
+    pub(crate) fn definition_of_prototype(
+        &mut self,
+        path: &Path,
+        at: (u32, u32),
+        from: &(PathBuf, usize),
+    ) -> Option<(PathBuf, (u32, u32))> {
+        if Lang::from_path(path) != Lang::C || Lang::from_path(&from.0) != Lang::C {
+            return None;
+        }
+        let line = self.docs.iter().find(|d| d.doc.path == from.0).map(|d| d.doc.rope().char_to_line(from.1))?;
+        let rope = match self.docs.iter().find(|d| d.doc.path == path) {
+            Some(d) => d.doc.rope().clone(),
+            None => Rope::from_str(&crate::refactor::disk_text(path, WORD_SCAN_MAX as u64)?),
+        };
+        let (a, b) = word_at(&rope, from_lsp_in(&rope, at, self.lsp.enc_of(path)));
+        let (_, close) = myde_core::signature::call_parens(&rope, Lang::C, a)?;
+        if !myde_core::signature::is_declaration(&rope, Lang::C, a)
+            || crate::signature::definition_body(&rope, Lang::C, close).is_some()
+        {
+            return None;
+        }
+        let name = rope.slice(a..b).to_string();
+        let syms = self.c_symbols();
+        let mut found = syms.iter().filter(|(_, s)| s.kind == SymKind::Function && s.name == name);
+        let (file, def) = found.next().filter(|_| found.next().is_none())?;
+        (*file != from.0 || def.line != line).then(|| (file.clone(), (def.line as u32, def.col as u32)))
+    }
+
     /// The project's symbols from C files (Python `def`s and the like do not count in C).
     fn c_symbols(&mut self) -> Vec<(PathBuf, myde_core::symbols::Symbol)> {
         let mut syms = self.project_symbols();
