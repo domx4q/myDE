@@ -1,0 +1,263 @@
+//! QA round 2: C and C++ with clangd (a scripted server, and the real one where installed) and
+//! without it.
+#![cfg(feature = "lsp")]
+
+use myde::app::{App, Options};
+use myde_core::{Selection, Selections};
+use myde_lsp::protocol::path_to_uri;
+use myde_lsp::serde_json::{self, Value, json};
+use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers as M};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+const OFFLINE: &str = "[lsp]\ncommand = []\n";
+
+fn tmp(name: &str) -> PathBuf {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let d = std::env::temp_dir().join(format!("myde-qa2-lsp-{name}-{}-{nanos}", std::process::id()));
+    fs::create_dir_all(d.join("config")).unwrap();
+    fs::create_dir_all(d.join("p")).unwrap();
+    d
+}
+
+/// The files of project `d/p`, the first one open; `config` is the config.toml.
+fn app(d: &Path, root: &Path, files: &[(&str, &str)], config: &str) -> App {
+    for (f, text) in files {
+        fs::write(d.join("p").join(f), text).unwrap();
+    }
+    fs::write(d.join("config/config.toml"), config).unwrap();
+    App::new(Options {
+        files: vec![root.join(files[0].0)],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    })
+}
+
+fn offline(name: &str, files: &[(&str, &str)]) -> App {
+    let d = tmp(name);
+    app(&d, &d.join("p"), files, OFFLINE)
+}
+
+/// `examples/fake_lsp` answering with `script` (`$DIR`: the project's URI).
+fn scripted(name: &str, files: &[(&str, &str)], script: Value) -> (PathBuf, App) {
+    let d = tmp(name);
+    let bin = Path::new(env!("CARGO_BIN_EXE_myde")).with_file_name("examples/fake_lsp");
+    let mut script: Value =
+        serde_json::from_str(&script.to_string().replace("$DIR", &path_to_uri(&d.join("p")))).unwrap();
+    script["record"] = json!(d.join("record.txt").display().to_string());
+    fs::write(d.join("script.json"), script.to_string()).unwrap();
+    let config = format!(
+        "[lsp]\ncommand = [{:?}, {:?}]\n",
+        bin.display().to_string(),
+        d.join("script.json").display().to_string()
+    );
+    let mut a = app(&d, &d.join("p"), files, &config);
+    assert!(pump(&mut a, |a| a.lsp.is_ready()));
+    (d, a)
+}
+
+/// Real clangd on the project, opened as `root`; `None` where it is not installed.
+fn clangd(name: &str, files: &[(&str, &str)], link: bool) -> Option<(PathBuf, App)> {
+    if !std::process::Command::new("clangd").arg("--version").output().is_ok_and(|o| o.status.success()) {
+        eprintln!("clangd fehlt – Test übersprungen");
+        return None;
+    }
+    let d = tmp(name);
+    let root = if link { d.join("link") } else { d.join("p") };
+    if link {
+        std::os::unix::fs::symlink(d.join("p"), &root).unwrap();
+    }
+    let mut a = app(&d, &root, files, "");
+    assert!(pump(&mut a, |a| a.lsp.is_ready()));
+    Some((root, a))
+}
+
+fn pump(a: &mut App, cond: impl Fn(&App) -> bool) -> bool {
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(20) {
+        a.poll_lsp();
+        a.tick(Instant::now());
+        a.after_event();
+        if cond(a) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    false
+}
+
+fn key(a: &mut App, code: KeyCode, mods: M) {
+    a.handle_event(Event::Key(KeyEvent::new(code, mods)));
+    a.after_event();
+}
+
+fn typ(a: &mut App, s: &str) {
+    for c in s.chars() {
+        key(a, KeyCode::Char(c), M::NONE);
+    }
+}
+
+fn text(a: &App) -> String {
+    a.docs[a.active].doc.rope().to_string()
+}
+
+fn line(a: &App, n: usize) -> String {
+    text(a).lines().nth(n).unwrap_or("").to_string()
+}
+
+/// Puts the caret `off` chars after the start of the first `needle`.
+fn caret(a: &mut App, needle: &str, off: usize) {
+    let t = text(a);
+    let at = t[..t.find(needle).expect(needle)].chars().count() + off;
+    let i = a.active;
+    a.docs[i].doc.set_sels(Selections::caret(at));
+    a.after_event();
+}
+
+/// `file:line:column` of the caret (1-based).
+fn place(a: &App) -> String {
+    let d = &a.docs[a.active].doc;
+    let head = d.sels().primary().head;
+    let l = d.rope().char_to_line(head);
+    let name = d.path.file_name().unwrap().to_string_lossy().into_owned();
+    format!("{name}:{}:{}", l + 1, head - d.rope().line_to_char(l) + 1)
+}
+
+fn shown(a: &App) -> Vec<String> {
+    a.completion.as_ref().map_or_else(Vec::new, |c| c.shown.iter().map(|&i| c.items[i].label.clone()).collect())
+}
+
+fn answered(a: &App) -> bool {
+    a.completion.as_ref().is_some_and(|c| c.waiting.is_none())
+}
+
+fn range(l: u32, a: u32, b: u32) -> Value {
+    json!({"start": {"line": l, "character": a}, "end": {"line": l, "character": b}})
+}
+
+// ---- Completion ----
+
+fn entry(text: &str, r: Value) -> Value {
+    json!({"label": text, "filterText": text, "kind": 17, "textEdit": {"newText": text, "range": r}})
+}
+
+#[test]
+fn an_include_entry_brings_its_closing_sign_only_once() {
+    let script = json!({"textDocument/completion": [entry("k.h\"", range(0, 10, 12))]});
+    let (_, mut a) = scripted("include", &[("a.c", "\nint x;\n")], script);
+    typ(&mut a, "#include \"k");
+    assert_eq!(line(&a, 0), "#include \"k\"", "the closing quote was typed along");
+    assert!(pump(&mut a, answered));
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(line(&a, 0), "#include \"k.h\"");
+    assert_eq!(place(&a), "a.c:1:15", "behind the quote");
+}
+
+#[test]
+fn choosing_an_include_folder_asks_for_its_files() {
+    let script = json!({"textDocument/completion": [entry("sys/", range(0, 10, 10))]});
+    let (d, mut a) = scripted("include-dir", &[("a.c", "\nint x;\n")], script);
+    typ(&mut a, "#include <");
+    assert!(pump(&mut a, answered));
+    let asked = || fs::read_to_string(d.join("record.txt")).unwrap().matches("textDocument/completion\t").count();
+    let before = asked();
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(line(&a, 0), "#include <sys/");
+    assert!(pump(&mut a, |_| asked() > before));
+}
+
+#[test]
+fn real_clangd_completes_include_paths_behind_a_slash() {
+    let Some((_, mut a)) = clangd("include-real", &[("a.c", "\nint x;\n")], false) else { return };
+    typ(&mut a, "#include <sys/");
+    assert!(pump(&mut a, |a| shown(a).len() > 3), "{:?}", shown(&a));
+    typ(&mut a, "typ");
+    assert!(pump(&mut a, |a| shown(a) == ["types.h>"]), "{:?}", shown(&a));
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(line(&a, 0), "#include <sys/types.h>");
+    typ(&mut a, " // whi");
+    assert_eq!(shown(&a), [""; 0], "nothing in the comment behind it");
+}
+
+#[test]
+fn templates_are_no_members() {
+    let src = "struct s { int wert; } x;\nint f(void) {\n    \n}\n";
+    let mut a = offline("members", &[("a.c", src)]);
+    for member in ["x.w", "y->f"] {
+        caret(&mut a, "    \n", 4);
+        typ(&mut a, member);
+        assert_eq!(shown(&a), [""; 0], "{member}");
+        for _ in 0..member.len() {
+            key(&mut a, KeyCode::Backspace, M::NONE);
+        }
+    }
+    typ(&mut a, "whil");
+    assert!(shown(&a).contains(&"while".to_string()), "elsewhere they are offered: {:?}", shown(&a));
+}
+
+#[test]
+fn completing_a_name_before_its_parentheses_adds_none() {
+    let src = "int addiere(int a, int b);\nint f(void) {\n    return (1, 2);\n}\n";
+    let mut a = offline("parens", &[("a.c", src)]);
+    caret(&mut a, "(1, 2)", 0);
+    typ(&mut a, "addi");
+    assert_eq!(shown(&a), ["addiere"]);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(line(&a, 2), "    return addiere(1, 2);");
+}
+
+#[test]
+fn completion_reaches_every_caret_behind_the_same_word() {
+    let mut a = offline("carets", &[("a.c", "int zaehler;\nint f(void) {\n    \n    \n}\n")]);
+    let at = text(&a).find("    \n").unwrap();
+    a.docs[0].doc.set_sels(Selections::new(vec![Selection::caret(at + 4), Selection::caret(at + 9)], 0));
+    typ(&mut a, "zaeh");
+    assert_eq!(shown(&a), ["zaehler"]);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    typ(&mut a, "++;");
+    assert_eq!((line(&a, 2), line(&a, 3)), ("    zaehler++;".into(), "    zaehler++;".into()));
+}
+
+#[test]
+fn real_clangd_turns_a_dot_on_a_pointer_into_an_arrow() {
+    let src = "struct s { int wert; };\nint f(struct s *p) {\n    \n    return 0;\n}\n";
+    let Some((_, mut a)) = clangd("arrow", &[("a.c", src)], false) else { return };
+    // Before the file is parsed clangd only knows its words.
+    assert!(pump(&mut a, |a| !a.docs[0].sem.is_empty()));
+    caret(&mut a, "    \n", 4);
+    typ(&mut a, "p.");
+    assert!(pump(&mut a, |a| shown(a) == ["wert"]), "{:?}", shown(&a));
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(line(&a, 2), "    p->wert");
+}
+
+// ---- Parameter info ----
+
+fn parameter(a: &App) -> Option<(String, String)> {
+    let s = a.signature.as_ref()?.sig.as_ref()?;
+    let (from, to) = s.active.unwrap_or((0, 0));
+    let name = s.label.split('(').next().unwrap_or("").to_string();
+    Some((name, s.label.chars().skip(from).take(to - from).collect()))
+}
+
+#[test]
+fn parameter_info_follows_the_caret() {
+    let src = "int plus(int a, int b);\nint f(void) {\n    \n}\n";
+    let mut a = offline("sig", &[("a.c", src)]);
+    let at = |f: &str, p: &str| Some((f.to_string(), p.to_string()));
+    caret(&mut a, "    \n", 4);
+    typ(&mut a, "pow(plus(1, 2");
+    assert_eq!(parameter(&a), at("int plus", "int b"));
+    typ(&mut a, ")");
+    assert_eq!(parameter(&a), at("double pow", "double x"), "the call around the finished one");
+    typ(&mut a, ", 3");
+    assert_eq!(parameter(&a), at("double pow", "double y"));
+    for _ in 0..4 {
+        key(&mut a, KeyCode::Left, M::NONE);
+    }
+    assert_eq!(parameter(&a), at("int plus", "int b"), "{}", place(&a));
+    key(&mut a, KeyCode::End, M::NONE);
+    assert_eq!(parameter(&a), None, "behind every call: {}", place(&a));
+}

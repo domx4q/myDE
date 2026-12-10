@@ -760,6 +760,8 @@ impl App {
         }
         #[cfg(feature = "lsp")]
         self.safe_delete_after_event();
+        #[cfg(feature = "lsp")]
+        self.signature_after_event();
         for (_, path, log, active) in edited {
             self.places_after_edit(&path, &log, active);
         }

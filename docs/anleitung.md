@@ -188,8 +188,8 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
 
 | Taste | Funktion |
 |---|---|
-| Ctrl+Space | Completion |
-| Ctrl+P | Parameter-Info |
+| Ctrl+Space | Completion (C: `p.` auf einem Zeiger wird beim Übernehmen zu `p->`) |
+| Ctrl+P | Parameter-Info (folgt dem Caret von Argument zu Argument) |
 | Ctrl+Q | Doku (`Ctrl+C` im Fenster kopiert sie) |
 | Ctrl+F1 | ganze Fehlermeldung am Caret (`Ctrl+C` kopiert sie) |
 | Ctrl+B / Ctrl+Klick | zur Definition |

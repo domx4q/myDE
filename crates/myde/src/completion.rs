@@ -6,11 +6,11 @@ use crate::app::App;
 use crate::lsp::Pending;
 use myde_core::lexer::Tok;
 use myde_core::template;
-use myde_core::text::{indent_of, is_word_char, line_start, line_string};
+use myde_core::text::{indent_of, is_word_char, line_start};
 #[cfg(feature = "lsp")]
 use myde_core::textpos::to_lsp_in;
 use myde_core::textpos::{CompletionItem, Signature, from_lsp_in, strip_snippet};
-use myde_core::{Change, Edit, Selection, Selections, Transaction};
+use myde_core::{Change, Edit, Rope, Selection, Selections, Transaction};
 #[cfg(feature = "lsp")]
 use myde_lsp::protocol::{parse_completion, parse_signature_help, path_to_uri, pos_json};
 #[cfg(feature = "lsp")]
@@ -29,6 +29,11 @@ pub struct CompletionState {
     pub incomplete: bool,
     /// Items without a language server (Spec 15.2): a word typed in full closes the popup.
     pub serverless: bool,
+}
+
+/// The line of `head` up to it.
+pub(crate) fn text_before(rope: &Rope, head: usize) -> String {
+    rope.slice(line_start(rope, rope.char_to_line(head))..head).to_string()
 }
 
 fn is_word_start(s: &[char], i: usize) -> bool {
@@ -81,9 +86,35 @@ pub fn filter(items: &[CompletionItem], prefix: &str) -> Vec<usize> {
     scored.into_iter().take(200).map(|x| x.2).collect()
 }
 
+/// `before` (a line up to the caret) ends inside the path of an `#include`: after the opening `<` or
+/// `"`, before the closing one.
+pub(crate) fn in_include_path(before: &str) -> bool {
+    let directive = before.trim_start().strip_prefix('#').map(str::trim_start);
+    let Some(path) = directive.and_then(|d| d.strip_prefix("include")).map(str::trim_start) else { return false };
+    match path.chars().next() {
+        Some('<') => !path.contains('>'),
+        Some('"') => path.matches('"').count() == 1,
+        _ => false,
+    }
+}
+
+/// The word starting at `start` names a member (`p.x`, `p->x`, `std::x`), not a range's end (`0..n`).
+#[cfg(any(feature = "lsp", feature = "templates"))]
+pub(crate) fn after_member_access(rope: &Rope, start: usize) -> bool {
+    let before = |n: usize| start.checked_sub(n).map(|i| rope.char(i));
+    match before(1) {
+        Some('.') => before(2) != Some('.'),
+        Some('>') => before(2) == Some('-'),
+        Some(':') => before(2) == Some(':'),
+        _ => false,
+    }
+}
+
 pub struct SignatureState {
     pub doc: PathBuf,
     pub line: usize,
+    /// The call and argument asked about (as the text before the caret shows them).
+    pub call: Option<(String, usize)>,
     pub sig: Option<Signature>,
     pub waiting: Option<u64>,
 }
@@ -93,8 +124,11 @@ impl App {
         let dv = self.active_doc()?;
         let rope = dv.doc.rope();
         let head = dv.doc.sels().primary().head;
+        // File names have more than word characters (`my-lib.h`).
+        let include = in_include_path(&text_before(rope, head));
+        let part = |c: char| if include { !matches!(c, '/' | '<' | '"') } else { is_word_char(c) };
         let mut start = head;
-        while start > 0 && is_word_char(rope.char(start - 1)) {
+        while start > 0 && part(rope.char(start - 1)) {
             start -= 1;
         }
         Some((dv.doc.path.clone(), start, head))
@@ -139,6 +173,7 @@ impl App {
             templates
         };
         if waiting.is_none() && templates.is_empty() {
+            self.completion = None;
             if explicit {
                 self.set_status(format!("{} – keine Vorschläge", self.not_ready()));
             }
@@ -185,7 +220,7 @@ impl App {
         }
         let prefix = rope.slice(c.anchor..head).to_string();
         // Include paths may contain `/`, `.` and `-` (`sys/types.h`).
-        let include = line_string(rope, rope.char_to_line(head)).trim_start().starts_with("#include");
+        let include = in_include_path(&text_before(rope, head));
         let allowed = |ch: char| is_word_char(ch) || (include && matches!(ch, '/' | '.' | '-'));
         prefix.chars().all(allowed).then_some(prefix)
     }
@@ -232,7 +267,27 @@ impl App {
             }
             _ => item.text.clone(),
         };
-        let (text, caret) = if item.snippet { strip_snippet(&raw) } else { (raw.clone(), raw.chars().count()) };
+        let (mut text, mut caret) = if item.snippet { strip_snippet(&raw) } else { (raw.clone(), raw.chars().count()) };
+        let Some(dv) = self.active_doc() else { return false };
+        let rope = dv.doc.rope();
+        let mut end = dv.doc.sels().primary().head;
+        let at = |p: usize| rope.get_char(p);
+        let include = in_include_path(&text_before(rope, end));
+        let part = |c: char| if include { !matches!(c, '"' | '>' | '\n') } else { is_word_char(c) };
+        while replace && at(end).is_some_and(part) {
+            end += 1;
+        }
+        // `"stdio.h"` brings its closing sign: the one typed along with the opening sign goes.
+        if include && at(end).is_some_and(|c| matches!(c, '"' | '>') && text.ends_with(c)) {
+            end += 1;
+        }
+        // The call's parentheses are there already (another function's name was typed over).
+        if at(end) == Some('(') {
+            if let Some(name) = text.strip_suffix("()") {
+                (text, caret) = (name.to_string(), name.chars().count());
+            }
+        }
+        let folder = include && text.ends_with('/');
         let opens_call = text.chars().nth(caret.wrapping_sub(1)) == Some('(');
         // In a linked template field every caret gets the same replacement.
         let linked = self.in_template();
@@ -248,15 +303,14 @@ impl App {
                 .map(|r| from_lsp_in(rope, r.0, enc))
                 .filter(|&s| earliest <= s && s <= head)
                 .unwrap_or(c.anchor);
-            let mut end = head;
-            if replace {
-                while end < rope.len_chars() && is_word_char(rope.char(end)) {
-                    end += 1;
-                }
-            }
             let (back, fwd) = (head - start, end - head);
-            let heads: Vec<usize> =
-                if linked { d.sels().ranges().iter().map(|s| s.head).collect() } else { vec![head] };
+            let mut heads: Vec<usize> = d.sels().ranges().iter().map(|s| s.head).collect();
+            // Several carets behind the same word: each gets the entry, like the typed letters.
+            let same = |h: usize| h >= back && rope.slice(h - back..h) == rope.slice(start..head);
+            let all = linked || heads.iter().all(|&h| same(h));
+            if !all {
+                heads = vec![head];
+            }
             let n = text.chars().count() as isize;
             let (mut changes, mut sels, mut delta) = (Vec::new(), Vec::new(), 0isize);
             for h in heads {
@@ -268,11 +322,14 @@ impl App {
             if changes.windows(2).any(|w| w[1].from < w[0].to) {
                 return None;
             }
-            let primary = if linked { d.sels().primary_index() } else { 0 };
+            let primary = if all { d.sels().primary_index() } else { 0 };
             Some(Edit::new(Transaction::new(rope, changes), Selections::new(sels, primary)))
         });
         if opens_call {
             self.request_signature();
+        }
+        if folder {
+            self.request_completion(Some('/'), false);
         }
         true
     }
@@ -288,15 +345,14 @@ impl App {
         let rope = dv.doc.rope();
         let head = dv.doc.sels().primary().head;
         let prev = head.checked_sub(2).map(|i| rope.char(i));
-        let line_text = rope.slice(line_start(rope, rope.char_to_line(head))..head).to_string();
-        let include = line_text.trim_start().starts_with("#include");
+        let include = in_include_path(&text_before(rope, head));
         let trigger = c == '.'
             || (c == '>' && prev == Some('-'))
             || (c == ':' && prev == Some(':'))
-            || (include && (c == '<' || c == '"'));
+            || (include && matches!(c, '<' | '"' | '/'));
         // Include paths are lexed as strings, but completing them is wanted.
         let in_text = !include && self.caret_in_comment_or_string();
-        if is_word_char(c) || (include && self.completion.is_some() && matches!(c, '/' | '.' | '-')) {
+        if is_word_char(c) || (include && self.completion.is_some() && matches!(c, '.' | '-')) {
             if in_text {
                 self.completion = None;
             } else if self.completion.as_ref().is_some_and(|c| c.incomplete) || self.completion.is_none() {
@@ -309,10 +365,9 @@ impl App {
         } else {
             self.completion = None;
         }
+        // Closing a call is up to `signature_after_event`.
         if c == '(' || c == ',' {
             self.request_signature();
-        } else if c == ')' {
-            self.signature = None;
         }
     }
 
@@ -327,14 +382,38 @@ impl App {
         let head = dv.doc.sels().primary().head;
         let line = dv.doc.rope().char_to_line(head);
         let pos = to_lsp_in(dv.doc.rope(), head, self.lsp.enc_of(&doc));
+        let call = self.open_call();
         self.lsp.sync(&self.docs);
         let params = json!({"textDocument": {"uri": path_to_uri(&doc)}, "position": pos_json(pos)});
         if let Some(id) = self.lsp.request("textDocument/signatureHelp", params, Pending::Signature) {
             let sig = self.signature.take().filter(|s| s.doc == doc && s.line == line).and_then(|s| s.sig);
-            self.signature = Some(SignatureState { doc, line, sig, waiting: Some(id) });
+            self.signature = Some(SignatureState { doc, line, call, sig, waiting: Some(id) });
         } else {
             let sig = self.offline_signature();
-            self.signature = sig.map(|sig| SignatureState { doc, line, sig: Some(sig), waiting: None });
+            self.signature = sig.map(|sig| SignatureState { doc, line, call, sig: Some(sig), waiting: None });
+        }
+    }
+
+    /// The innermost call around the caret and the argument it stands in, from the text alone.
+    #[cfg(feature = "lsp")]
+    pub(crate) fn open_call(&self) -> Option<(String, usize)> {
+        let dv = self.active_doc()?;
+        let rope = dv.doc.rope();
+        let head = dv.doc.sels().primary().head;
+        // A call rarely spans more than a few lines; `;`, `{` and `}` end the search anyway.
+        let from = rope.line_to_char(rope.char_to_line(head).saturating_sub(10));
+        myde_core::libc::open_call(&rope.slice(from..head).to_string())
+    }
+
+    /// Parameter info follows the caret: another argument or the call around a finished one is
+    /// asked about, outside of every call it closes.
+    #[cfg(feature = "lsp")]
+    pub(crate) fn signature_after_event(&mut self) {
+        let Some(asked) = self.signature.as_ref().map(|s| &s.call) else { return };
+        match self.open_call() {
+            call if call == *asked => {}
+            None => self.signature = None,
+            Some(_) => self.request_signature(),
         }
     }
 

@@ -280,9 +280,10 @@ impl App {
         let lang = dv.doc.lang;
         // Field values are plain words, as with templates; after `.`/`->` only fields would fit,
         // which the scanner does not know.
+        // File names after `#include` are none of these words either.
         let rope = dv.doc.rope();
-        let before = |n: usize| word_start.checked_sub(n).map(|i| rope.char(i));
-        let member = before(1) == Some('.') || (before(1) == Some('>') && before(2) == Some('-'));
+        let member = crate::completion::after_member_access(rope, word_start)
+            || crate::completion::in_include_path(&crate::completion::text_before(rope, word_start));
         let c = lang == Lang::C;
         if member || self.in_template() || (!c && (!explicit || lang.keywords.is_empty())) {
             return Vec::new();
@@ -358,11 +359,7 @@ impl App {
         if dv.doc.lang != Lang::C {
             return None;
         }
-        let rope = dv.doc.rope();
-        let head = dv.doc.sels().primary().head;
-        // A call rarely spans more than a few lines; `;`, `{` and `}` end the search anyway.
-        let from = rope.line_to_char(rope.char_to_line(head).saturating_sub(10));
-        let (name, arg) = myde_core::libc::open_call(&rope.slice(from..head).to_string())?;
+        let (name, arg) = self.open_call()?;
         let label = match self
             .c_symbols()
             .into_iter()

@@ -78,7 +78,8 @@ pub fn initialize_params(root: &Path) -> Value {
             "workspace": { "applyEdit": true, "workspaceEdit": { "documentChanges": true } },
             "textDocument": {
                 "synchronization": { "didSave": true },
-                "completion": { "completionItem": { "snippetSupport": true } },
+                // editsNearCursor (clangd): members after `p.` of a pointer, too, whose edit makes it `p->`.
+                "completion": { "completionItem": { "snippetSupport": true }, "editsNearCursor": true },
                 "hover": { "contentFormat": ["plaintext"] },
                 "signatureHelp": { "signatureInformation": { "parameterInformation": { "labelOffsetSupport": true } } },
                 "publishDiagnostics": { "versionSupport": true },
