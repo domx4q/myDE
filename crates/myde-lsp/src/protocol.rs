@@ -160,7 +160,7 @@ pub fn parse_signature_help(v: &Value) -> Option<Signature> {
 }
 
 /// Hover text. Some servers send Markdown although only plain text was asked for: the lines that
-/// open and close a code block are left out.
+/// open and close a code block and the `**` around bold words are left out.
 pub fn parse_hover(v: &Value) -> Option<String> {
     let c = v.get("contents")?;
     let text = match c {
@@ -173,9 +173,18 @@ pub fn parse_hover(v: &Value) -> Option<String> {
             .join("\n\n"),
         _ => return None,
     };
-    let text = match str_of(c, "kind") {
-        Some("markdown") => text.lines().filter(|l| !l.trim_start().starts_with("```")).collect::<Vec<_>>().join("\n"),
-        _ => text,
+    let text = if str_of(c, "kind") == Some("markdown") {
+        let (mut out, mut code) = (Vec::new(), false);
+        for l in text.lines() {
+            if l.trim_start().starts_with("```") {
+                code = !code;
+            } else {
+                out.push(if code { l.to_string() } else { l.replace("**", "") });
+            }
+        }
+        out.join("\n")
+    } else {
+        text
     };
     let t = text.trim();
     (!t.is_empty()).then(|| t.to_string())

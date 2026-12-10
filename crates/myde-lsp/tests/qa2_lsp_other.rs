@@ -9,6 +9,9 @@ use myde_lsp::{LspClient, LspEvent};
 fn markdown_hover_shows_no_code_fences() {
     let v = json!({"contents": {"kind": "markdown", "value": "\n```typescript\nfunction f(a: number): void\n```\nErklärt f."}});
     assert_eq!(parse_hover(&v).as_deref(), Some("function f(a: number): void\nErklärt f."));
+    // bash-language-server; `**` inside code is an operator.
+    let v = json!({"contents": {"kind": "markdown", "value": "Function: **f**\n```python\na ** b\n```"}});
+    assert_eq!(parse_hover(&v).as_deref(), Some("Function: f\na ** b"));
     let v = json!({"contents": {"kind": "plaintext", "value": "```\nx"}});
     assert_eq!(parse_hover(&v).as_deref(), Some("```\nx"));
 }
