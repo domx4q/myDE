@@ -163,7 +163,8 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
 - Kopieren mit `Ctrl+C`: in den Problemen der gewählte Eintrag (`datei.c:3:5: Fehler: …`), im Run-Fenster
   die ganze Ausgabe (läuft ein Programm: `Ctrl+Shift+C`), in Doku- und Meldungsfenstern der ganze Text.
   Die Ausgabe des Run-Fensters ist ein vollständiges Protokoll: Baubefehl mit allen Flags, Startbefehl,
-  Ausgabe und Exit-Code – zum Abgeben, oder damit jemand sieht, woher eine Warnung kommt.
+  Ausgabe und Exit-Code – zum Abgeben, oder damit jemand sieht, woher eine Warnung kommt. Am
+  Fensterrand umgebrochene Zeilen kommen ungeteilt in die Zwischenablage.
 - Terminal (`Alt+F12`): mit der Maus ziehen, Doppelklick (Wort) oder Dreifachklick (Zeile) markiert;
   `Ctrl+Shift+C` (ohne kitty `Alt+Shift+C`) kopiert die Markierung, ohne Markierung das ganze Terminal.
 - Nur einen Teil kopieren (Doku `Ctrl+Q`, Fehlerbeschreibung `Ctrl+F1`, Run-Fenster): mit der Maus ziehen,
@@ -171,6 +172,8 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
   im Doku-Fenster `Shift+Pfeile`/`Shift+Pos1/Ende`, im Run-Fenster `Shift+↑/↓` (ganze Zeilen ab dem
   gewählten Fehler). `Ctrl+C` kopiert dann nur die Markierung, das erste `Esc` hebt sie auf.
   Im Run-Fenster öffnet ein einfacher Klick einen Fehler erst beim Loslassen, Ziehen öffnet nichts.
+- Fehlerstellen im Run-Fenster (Compiler, Sanitizer, Python, Node, Shell, SQL …) sind unterstrichen:
+  `↑/↓` wählt eine, `Enter`, `F4` oder ein Klick öffnet sie.
 - `.md`-Notizen erscheinen als Leseansicht: Überschriften, Listen, Tabellen und Codeblöcke formatiert.
   `Ctrl+C` in einem Codeblock kopiert den ganzen Block; `Shift+↑/↓` markiert Zeilen;
   `Ctrl+F` sucht, `Ctrl+F12` springt zu Überschriften.
@@ -392,13 +395,15 @@ globalen Optionen bleiben unter Ctrl+Alt+S › Bauen. `-m32` braucht `sudo apt i
 | Datei | Befehl | apt |
 |---|---|---|
 | `.cpp` | `g++` wie der automatische C-Bau (folgt `"x.hpp"` zu `x.cpp`) | `g++` |
-| `.rs` im Cargo-Projekt | `cargo build`, dann `cargo run` | `cargo` |
-| einzelne `.rs` | `rustc` nach `build/` | `rustc` |
+| `.rs` im Cargo-Projekt | `cargo build`, dann `cargo run`; mehrere Programme (`src/bin/`, `examples/`): das der Datei | `cargo` |
+| einzelne `.rs` | `rustc --edition 2021` nach `build/` | `rustc` |
 | `.py` | `python3 datei.py` | `python3` |
-| `.sh` | Shell aus der `#!`-Zeile, sonst `bash` | – |
-| `.go` | `go run .` (mit `go.mod`) bzw. `go run datei.go` | `golang-go` |
+| `.sh` | Shell aus der `#!`-Zeile mit ihren Optionen (`#!/bin/bash -e`), sonst `bash` | – |
+| `.go` | `go run .` (mit `go.mod`); ohne `go.mod` oder mit mehreren `main()` im Ordner: `go run datei.go` samt den Dateien ohne `main()` | `golang-go` |
 | `.js`, `.ts` | `node datei`; TypeScript vor Node 22.6 erst mit `tsc` nach `build/ts/` | `nodejs`, für `.ts` `node-typescript` |
-| `.java` | `java Datei.java` | `default-jdk` |
+| `.java` | `java Datei.java`; mit weiteren `.java` daneben oder `package`: `javac` nach `build/java/`, dann `java` | `default-jdk` |
+
+`Ctrl+F9` baut nur; bei Dateien ohne Bauschritt (Python, Shell, Go, JavaScript, SQL) sagt die Statuszeile das.
 
 Eigene Vorlagen je Sprache in `templates.toml` mit `lang`, z. B. `lang = "rust"` (ohne Angabe: C).
 
