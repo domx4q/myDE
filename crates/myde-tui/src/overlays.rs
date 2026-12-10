@@ -7,6 +7,7 @@ use myde_core::diff::{DiffLine, Tag};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 pub struct FindBar<'a> {
     pub query: &'a TextField,
@@ -279,13 +280,42 @@ pub fn render_form_info(
 }
 
 pub fn render_message(buf: &mut Buffer, area: Rect, title: &str, text: &str, theme: &Theme) {
-    let lines: Vec<&str> = text.lines().collect();
-    let w = cells(lines.iter().map(|l| l.chars().count()).max().unwrap_or(0).max(title.chars().count() + 4))
-        .saturating_add(4);
+    // Border and one blank cell on each side.
+    let max = area.width.saturating_sub(4).max(1) as usize;
+    let mut lines: Vec<&str> = text.lines().flat_map(|l| wrap(l, max)).collect();
+    if lines.len() + 2 > area.height as usize {
+        // Too low: the keys in the last lines matter more than the gaps.
+        lines.retain(|l| !l.is_empty());
+    }
+    let w = cells(lines.iter().map(|l| l.width()).max().unwrap_or(0).max(title.width() + 4)).saturating_add(4);
     let inner = draw_box(buf, centered(area, w, cells(lines.len()).saturating_add(2)), title, theme);
     for (i, l) in lines.iter().enumerate().take(inner.height as usize) {
         buf.set_stringn(inner.x + 1, inner.y + i as u16, l, inner.width.saturating_sub(1) as usize, dialog(theme));
     }
+}
+
+/// `line` in rows of at most `max` cells: broken at spaces, a longer word (a path) anywhere.
+fn wrap(line: &str, max: usize) -> Vec<&str> {
+    let mut rows = Vec::new();
+    let mut rest = line;
+    while rest.width() > max {
+        let mut used = 0;
+        let fit = rest.char_indices().find(|(_, c)| {
+            used += c.width().unwrap_or(0);
+            used > max
+        });
+        // At least one char per row, also if it is wider than the row.
+        let first = rest.chars().next().map_or(0, char::len_utf8);
+        let end = fit.map_or(rest.len(), |(i, _)| i).max(first);
+        let next_is_space = rest[end..].starts_with(' ');
+        let at = if next_is_space { end } else { rest[..end].rfind(' ').filter(|&i| i > 0).unwrap_or(end) };
+        rows.push(rest[..at].trim_end());
+        rest = rest[at..].trim_start();
+    }
+    if !rest.is_empty() || rows.is_empty() {
+        rows.push(rest);
+    }
+    rows
 }
 
 pub struct ListDialog<'a> {

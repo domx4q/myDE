@@ -86,42 +86,75 @@ pub struct StatusInfo<'a> {
     pub clock: Option<(&'a str, bool)>,
 }
 
+/// `s` in at most `room` cells; a cut one ends in "…".
+fn cut(s: &str, room: usize) -> String {
+    if UnicodeWidthStr::width(s) <= room || room == 0 {
+        return s.to_string();
+    }
+    let mut out = String::new();
+    let mut used = 1;
+    for c in s.chars() {
+        used += c.width().unwrap_or(0);
+        if used > room {
+            break;
+        }
+        out.push(c);
+    }
+    out.push('…');
+    out
+}
+
 pub fn render_status(buf: &mut Buffer, area: Rect, info: &StatusInfo, theme: &Theme) {
     let base = Style::default().bg(theme.status_bg).fg(theme.status_fg);
     buf.set_style(area, base);
-    let mut lsp = info.lsp.map(|l| format!("{l}  ")).unwrap_or_default();
+    let mut labels = info.lsp.map(|l| format!("{l}  ")).unwrap_or_default();
     if let Some(b) = info.branch {
-        lsp = format!("Git: {b}  {lsp}");
+        labels = format!("Git: {b}  {labels}");
     }
-    if let Some(m) = info.mode {
-        lsp = format!("{m}  {lsp}");
-    }
-    let fixed = match info.position {
-        Some((l, c)) => format!(
-            "{l}:{c}  {}  {}{} ",
-            info.line_ending,
-            info.encoding,
-            if info.read_only { "  [schreibgeschützt]" } else { "" }
-        ),
-        None => String::new(),
+    let mode = info.mode.map(|m| format!("{m}  ")).unwrap_or_default();
+    let ro = if info.read_only { "  [schreibgeschützt]" } else { "" };
+    let (fixed, short) = match info.position {
+        Some((l, c)) => (format!("{l}:{c}  {}  {}{ro} ", info.line_ending, info.encoding), format!("{l}:{c}{ro} ")),
+        None => Default::default(),
     };
     // The labels before the position take 30 cells or half the bar with it: a long one (a
     // switched-off server with its hint) is cut, else it pushed out the position and left no room
     // for any message.
-    let max_right = (area.width as usize / 2).saturating_sub(fixed.chars().count()).max(30);
-    if lsp.chars().count() > max_right {
-        let keep = max_right.saturating_sub(3);
-        lsp = if keep == 0 { String::new() } else { lsp.chars().take(keep).collect::<String>() + "…  " };
+    let width = UnicodeWidthStr::width;
+    let max_labels = (area.width as usize / 2).saturating_sub(width(fixed.as_str())).max(30);
+    if width(labels.as_str()) + width(mode.as_str()) > max_labels {
+        let keep = max_labels.saturating_sub(width(mode.as_str()) + 2);
+        labels = if keep < 2 { String::new() } else { cut(&labels, keep) + "  " };
     }
-    let right = lsp + &fixed;
-    // A message that would be cut beside the clock wins over it (the clock is back with the next
-    // key); only a warning clock (little time left) always stays.
+    // What the user just did matters more than standing labels: a message that would be cut
+    // replaces the clock (only a warning clock, little time left, always stays), then branch and
+    // server, then line ending and encoding. All of it is back with the next key.
+    let message = info.message.map(crate::one_line);
+    let warning = info.clock.filter(|(_, warn)| *warn).map_or(0, |(c, _)| width(c) + 2);
+    let room = |right: &str| (area.width as usize).saturating_sub(warning + width(right) + 3);
+    let wanted = message.as_deref().map_or(0, width);
+    let fits = |right: &str| match wanted {
+        0 => width(right) + warning <= area.width as usize,
+        n => n <= room(right),
+    };
+    let full = format!("{mode}{labels}{fixed}");
+    let plain = format!("{mode}{fixed}");
+    let least = format!("{mode}{short}");
+    let right = if fits(&full) {
+        full
+    } else if fits(&plain) || (!fits(&least) && room(&plain) >= 30) {
+        plain
+    } else {
+        least
+    };
     // Widths in cells (a branch or label may hold wide chars), at most the u16 range.
     let cells = |s: &str| u16::try_from(UnicodeWidthStr::width(s)).unwrap_or(u16::MAX);
     let rw = cells(&right);
     let room_without = area.width.saturating_sub(rw.saturating_add(3)) as usize;
-    let message = info.message.map(crate::one_line);
-    let fits = |extra: usize| message.as_deref().is_none_or(|m| UnicodeWidthStr::width(m) + extra <= room_without);
+    let fits = |extra: usize| match wanted {
+        0 => width(&right) + extra <= area.width as usize,
+        n => n + extra <= room_without,
+    };
     let shown_clock = info.clock.filter(|(c, warn)| *warn || fits(UnicodeWidthStr::width(*c) + 2));
     let clock = shown_clock.map(|(c, _)| format!(" {c} ")).unwrap_or_default();
     let cw = cells(&clock);
@@ -134,19 +167,7 @@ pub fn render_status(buf: &mut Buffer, area: Rect, info: &StatusInfo, theme: &Th
         let style = if info.error { base.fg(theme.error) } else { base };
         // Two cells before the right part; a cut message ends in "…" so it never runs into it.
         let room = area.width.saturating_sub(rw.saturating_add(3)) as usize;
-        let shown: String = if UnicodeWidthStr::width(m) > room && room > 0 {
-            let mut s = String::new();
-            for c in m.chars() {
-                if UnicodeWidthStr::width(s.as_str()) + c.width().unwrap_or(0) + 1 > room {
-                    break;
-                }
-                s.push(c);
-            }
-            s.push('…');
-            s
-        } else {
-            m.to_string()
-        };
+        let shown = cut(m, room);
         buf.set_stringn(area.x + 1, area.y, &shown, room, style);
     }
     if rw <= area.width {
@@ -292,8 +313,8 @@ mod tests {
         render_status(&mut buf, area, &info, &Theme::darcula());
         let line = &buffer_lines(&buf)[0];
         let cut = line.find('…').expect("cut message ends in …");
-        let label = line.find("ohne clangd").unwrap();
-        assert!(label >= cut + '…'.len_utf8() + 2, "gap before the label: {line:?}");
+        let right = line.find("5:21").unwrap();
+        assert!(right >= cut + '…'.len_utf8() + 2, "gap before the right part: {line:?}");
     }
 
     #[test]
