@@ -136,7 +136,10 @@ pub fn render_doc(
     sel: Option<&TextSel>,
     theme: &Theme,
 ) -> Rect {
-    let r = centered(area, share(area.width, 80), share(area.height, 70));
+    // As high as the text needs (a hover of three lines is no full-screen box), at most 70 %:
+    // two border rows and the footer around it.
+    let needed = u16::try_from(lines.len()).unwrap_or(u16::MAX).saturating_add(3).max(6);
+    let r = centered(area, share(area.width, 80), share(area.height, 70).min(needed));
     let inner = draw_box(buf, r, title, theme);
     if inner.height < 2 || inner.width < 4 {
         return Rect::default();

@@ -23,6 +23,13 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::time::Instant;
 
+/// "3 Stellen in 2 Dateien umbenannt", singular where it is one.
+fn renamed_text(places: usize, files: usize) -> String {
+    let p = if places == 1 { "1 Stelle".to_string() } else { format!("{places} Stellen") };
+    let f = if files == 1 { "1 Datei".to_string() } else { format!("{files} Dateien") };
+    format!("{p} in {f} umbenannt")
+}
+
 impl App {
     fn doc_index_or_open(&mut self, path: &Path) -> Option<usize> {
         // Tabs hold cleaned paths (`open` cleans them too).
@@ -404,7 +411,7 @@ impl App {
         match self.apply_workspace_edit(&edits) {
             Ok(n) => {
                 let (count, files) = (n + r.places.len(), edits.len() + 1);
-                self.set_status(format!("{count} Stellen in {files} Dateien umbenannt"));
+                self.set_status(renamed_text(count, files));
             }
             Err(e) => abort(self, &r, e),
         }
@@ -461,7 +468,7 @@ impl App {
         }
         let files = edit.iter().filter(|(_, e)| !e.is_empty()).count();
         match self.apply_workspace_edit(&edit) {
-            Ok(n) => self.set_status(format!("{n} Stellen in {files} Dateien umbenannt")),
+            Ok(n) => self.set_status(renamed_text(n, files)),
             Err(e) => self.set_error(e),
         }
     }
