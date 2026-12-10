@@ -156,7 +156,7 @@ myde (bin) ──► myde-tui ──► myde-core
   - Mehrzeilige Completion-Einträge (clangd-Snippets für `while`, `if`, `for` … kommen ohne jede Einrückung, z. B. `while (${1:expression}) {\n${0:statements}\n}`) erhalten auf den Folgezeilen die Einrückung der Cursorzeile, vom Server nicht eingerückte Zeilen eine Ebene je offener `{`: der Rumpf steht eine Ebene tiefer, `}` unter der Anweisung. Vorher landete `}` in Spalte 0 – das war der Fehler hinter „schließende Klammer auf 0“; die eigenen Vorlagen (`Tab`, Popup-Eintrag `T`) rückten schon richtig ein. Ist die Zeile mit Tabs eingerückt, gehen Vorlagen und Snippets eine Ebene per Tab tiefer (wie Complete Statement) statt Tabs und Leerzeichen zu mischen. `.clang-format` wird dafür nicht gelesen (nur von `Ctrl+Alt+L`).
 - **Quick-Doc (`Ctrl+Q`):** clangd-Hover; für Symbole aus Systemheadern zusätzlich `man -P cat 3 <name>` (falls verfügbar, Ausgabe gekürzt, ANSI entfernt).
 - **compile flags:** siehe 7.3 (Rückfrage beim ersten automatischen Bau, Inhalt `-Wall -Wextra -I.`; CMake-Projekte: `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`).
-- **Format:** `clang-format` direkt (`--output-replacements-xml`, Auswahl über `--offset/--length`), weil clangd als Fallback-Style nur Namen wie `LLVM` annimmt. Vorrang: `.clang-format` im Projekt → `[format] style` → LLVM mit Einrückung aus `[editor]` (Default 4 Leerzeichen).
+- **Format:** `clang-format` direkt (`--output-replacements-xml`, Auswahl über `--offset/--length`), weil clangd als Fallback-Style nur Namen wie `LLVM` annimmt. Vorrang: `.clang-format` im Projekt → `[format] style` → LLVM mit Einrückung aus `[editor]` (Default 4 Leerzeichen) und `ColumnLimit` aus `max_line_length` der `.editorconfig` (sonst 120).
 
 ## 6. Datensicherheit und Stabilität
 

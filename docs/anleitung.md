@@ -399,8 +399,9 @@ beim Öffnen und Neuladen einer Datei und wenn man eine `.editorconfig` in myDE 
 geändert wirkt sie ab dem nächsten Öffnen. `insert_final_newline = true` hängt beim Speichern (auch
 dem automatischen) einen Zeilenumbruch an, wenn die letzte Zeile keinen hat – auch im Editor: der
 Cursor bleibt stehen, `Ctrl+Z` nimmt ihn mit der letzten Änderung zurück. Leere und schreibgeschützte
-Dateien bleiben, wie sie sind; `false` entfernt keinen Zeilenumbruch. Diesen Schlüssel liest myDE bei
-jedem Speichern neu. Andere Schlüssel (`end_of_line`, `charset`, `trim_trailing_whitespace` …) liest
+Dateien bleiben, wie sie sind; `false` entfernt keinen Zeilenumbruch. `max_line_length` ist die
+Zeilenlänge beim Formatieren (s. u.). Diese beiden Schlüssel liest myDE bei jedem Speichern bzw.
+Formatieren neu. Andere Schlüssel (`end_of_line`, `charset`, `trim_trailing_whitespace` …) liest
 myDE nicht.
 
 **Makefile und Go:** Einrückung immer mit Tabs, egal was `use_tabs` oder eine `.editorconfig` sagt
@@ -444,6 +445,12 @@ liest die `.editorconfig` selbst, wenn sie für die Datei die Einrückung oder e
 festlegt – außer die Datei ist anders eingerückt, als sie sagt: dann bleibt es wie im Editor. Bei
 `.prettierrc*` oder `prettier.config.*` bekommt prettier keine
 Vorgabe und rückt mit seinen eigenen 2 Leerzeichen ein (diese Dateien liest es nicht, s. o.).
+`max_line_length` der `.editorconfig` bekommen clang-format (`ColumnLimit`, sonst 120), prettier
+(`--print-width`), black (`-l`) und rustfmt (`max_width`); `off` heißt die eigene Vorgabe des
+Formatierers, Werte über 1000 zählen als 1000. Hat das Projekt eine eigene Einstellung, gilt diese:
+`.clang-format`, `[format] style`, `.prettierrc*`, eine `pyproject.toml` mit `[tool.black]`,
+`rustfmt.toml` oder `.rustfmt.toml`. shfmt und gofmt kennen keine Zeilenlänge; ein Befehl aus
+`[format.<sprache>] command` bekommt nichts dazu. Im Editor selbst ändert sie nichts.
 
 **Unterprojekte:** Liegen in einem Repository mehrere Projekte in Unterordnern, gehört jede Datei
 zum nächsten Ordner über ihr mit `Makefile`, `CMakeLists.txt`, `compile_flags.txt`,

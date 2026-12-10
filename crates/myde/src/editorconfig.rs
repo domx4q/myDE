@@ -57,6 +57,12 @@ pub fn final_newline(file: &Path) -> bool {
     properties(file).get("insert_final_newline").is_some_and(|v| v == "true")
 }
 
+/// `max_line_length` for `file`, the formatters' line length; at most 1000. `None` without it and
+/// for `off` ("use the editor settings"): the formatter's own then.
+pub fn max_line_length(file: &Path) -> Option<usize> {
+    properties(file).get("max_line_length")?.parse::<usize>().ok().filter(|&n| n > 0).map(|n| n.min(1000))
+}
+
 /// One `[glob]` section with its `key = value` pairs.
 type Section = (String, Vec<(String, String)>);
 

@@ -83,10 +83,11 @@ pub fn style_arg(file: &Path, style: &str, settings: &Settings) -> String {
     }
     let use_tab = if settings.indent_unit == "\t" { "ForIndentation" } else { "Never" };
     format!(
-        "--style={{BasedOnStyle: LLVM, IndentWidth: {}, TabWidth: {}, UseTab: {use_tab}, ColumnLimit: 120, \
+        "--style={{BasedOnStyle: LLVM, IndentWidth: {}, TabWidth: {}, UseTab: {use_tab}, ColumnLimit: {}, \
          AllowShortFunctionsOnASingleLine: None, AllowShortIfStatementsOnASingleLine: Never}}",
         settings.indent_width(),
-        settings.tab_width
+        settings.tab_width,
+        crate::editorconfig::max_line_length(file).unwrap_or(120)
     )
 }
 
@@ -246,6 +247,7 @@ impl App {
         let cwd = dv.doc.path.ancestors().skip(1).find(|d| d.is_dir()).unwrap_or(&self.root).to_path_buf();
         if !own {
             argv.extend(indent_flags(&argv[0], &self.doc_settings(), &dv.doc.path));
+            argv.extend(width_flags(&argv[0], &dv.doc.path));
         }
         let text = dv.doc.rope().to_string();
         let formatted = match pipe(&argv, &text, &cwd) {
@@ -340,31 +342,55 @@ const SHFMT_KEYS: [&str; 11] = [
 /// indent flags and on stdin only for the name given with `--filename`; it gets flags when the
 /// file's own indentation beat the `.editorconfig`.
 fn indent_flags(exe: &str, st: &Settings, file: &Path) -> Vec<String> {
-    let has = |config: &dyn Fn(&str) -> bool| {
-        file.ancestors().skip(1).any(|d| {
-            std::fs::read_dir(d)
-                .is_ok_and(|mut es| es.any(|e| e.is_ok_and(|e| e.file_name().to_str().is_some_and(config))))
-        })
-    };
     let tabs = st.indent_unit == "\t";
     let width = st.indent_width().to_string();
-    let flags: &[&str] =
-        match exe.rsplit('/').next() {
-            Some("shfmt") => {
-                let ec = crate::editorconfig::properties(file);
-                if SHFMT_KEYS.iter().any(|k| ec.contains_key(*k))
-                    && crate::editorconfig::Indent::of(file).apply(st) == *st
-                {
-                    return vec!["--filename".into(), file.display().to_string()];
-                }
-                &["-i", if tabs { "0" } else { &width }]
+    let flags: &[&str] = match exe.rsplit('/').next() {
+        Some("shfmt") => {
+            let ec = crate::editorconfig::properties(file);
+            if SHFMT_KEYS.iter().any(|k| ec.contains_key(*k)) && crate::editorconfig::Indent::of(file).apply(st) == *st
+            {
+                return vec!["--filename".into(), file.display().to_string()];
             }
-            Some("prettier") if !has(&|n| n.starts_with(".prettierrc") || n.starts_with("prettier.config.")) => {
-                if tabs { &["--use-tabs", "--tab-width", &width] } else { &["--tab-width", &width] }
+            &["-i", if tabs { "0" } else { &width }]
+        }
+        Some("prettier") if !prettier_config(file) => {
+            if tabs {
+                &["--use-tabs", "--tab-width", &width]
+            } else {
+                &["--tab-width", &width]
             }
-            _ => &[],
-        };
+        }
+        _ => &[],
+    };
     flags.iter().map(|f| f.to_string()).collect()
+}
+
+/// The line length of the `.editorconfig` (`max_line_length`) for black, rustfmt and prettier. Not
+/// when the project configures the formatter: its flags beat the files it reads (black's
+/// `pyproject.toml` with `[tool.black]`, `rustfmt.toml`), and prettier keeps its own (see
+/// `indent_flags`).
+fn width_flags(exe: &str, file: &Path) -> Vec<String> {
+    let Some(n) = crate::editorconfig::max_line_length(file) else { return Vec::new() };
+    let black = |d: &Path| {
+        let toml = std::fs::read_to_string(d.join("pyproject.toml")).unwrap_or_default();
+        toml::from_str::<toml::Table>(&toml).is_ok_and(|t| t.get("tool").and_then(|t| t.get("black")).is_some())
+    };
+    let rustfmt = |d: &Path| d.join("rustfmt.toml").is_file() || d.join(".rustfmt.toml").is_file();
+    let mut above = file.ancestors().skip(1);
+    match exe.rsplit('/').next() {
+        Some("black") if !above.any(black) => vec!["-l".into(), n.to_string()],
+        Some("rustfmt") if !above.any(rustfmt) => vec!["--config".into(), format!("max_width={n}")],
+        Some("prettier") if !prettier_config(file) => vec!["--print-width".into(), n.to_string()],
+        _ => Vec::new(),
+    }
+}
+
+/// Whether the project has a prettier configuration (`.prettierrc*`, `prettier.config.*`).
+fn prettier_config(file: &Path) -> bool {
+    let config = |n: &str| n.starts_with(".prettierrc") || n.starts_with("prettier.config.");
+    file.ancestors().skip(1).any(|d| {
+        std::fs::read_dir(d).is_ok_and(|mut es| es.any(|e| e.is_ok_and(|e| e.file_name().to_str().is_some_and(config))))
+    })
 }
 
 /// The edition `cargo fmt` would use for `file`: that of its package, 2021 without one.
