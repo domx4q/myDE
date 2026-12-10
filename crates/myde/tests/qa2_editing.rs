@@ -86,3 +86,20 @@ fn a_byte_order_mark_stays_at_the_start_of_the_file() {
     myde::actions::dispatch(&mut a, "SaveAll");
     assert_eq!(fs::read_to_string(&path).unwrap(), "\u{feff}//\nint x;\nint y;\n");
 }
+
+#[test]
+fn word_completion_works_at_every_caret_and_undoes_at_once() {
+    let mut a = app("hippie", "t.c", "alpha alpen\nint x = al|;\nint y = al|;\n");
+    let alt_slash = |a: &mut App| press(a, KeyCode::Char('/'), M::ALT);
+    alt_slash(&mut a);
+    assert_eq!(shown(&a), "alpha alpen\nint x = alpen|;\nint y = alpen|;\n");
+    alt_slash(&mut a);
+    assert_eq!(shown(&a), "alpha alpen\nint x = alpha|;\nint y = alpha|;\n", "the next word");
+    // The only word there is: a second Alt+/ changes nothing, also not the undo steps.
+    let mut a = app("hippie1", "t.c", "alpha\nal|");
+    alt_slash(&mut a);
+    alt_slash(&mut a);
+    assert_eq!(shown(&a), "alpha\nalpha|");
+    press(&mut a, KeyCode::Char('z'), M::CONTROL);
+    assert_eq!(shown(&a), "alpha\nal|");
+}

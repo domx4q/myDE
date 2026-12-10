@@ -1,9 +1,30 @@
-//! Extend Selection (Ctrl+W): word → line → bracket content → brackets → … → document.
+//! Extend Selection (Ctrl+W): word → string → line → bracket content → brackets → … → document.
 
 use crate::brackets::enclosing;
 use crate::document::Document;
+use crate::lexer::{LexState, Span, Tok, lex_line};
 use crate::selection::Selection;
-use crate::text::{first_non_ws, last_line, line_end, line_start, word_at};
+use crate::text::{first_non_ws, last_line, line_end, line_start, line_string, word_at};
+
+/// The string on one line around `from..to`: its content, then with its quotes.
+fn string_around(doc: &Document, from: usize, to: usize) -> Vec<(usize, usize)> {
+    let rope = doc.rope();
+    let line = rope.char_to_line(from);
+    let ls = line_start(rope, line);
+    let text = line_string(rope, line);
+    let chars: Vec<char> = text.chars().collect();
+    let (spans, _) = lex_line(doc.lang, &text, LexState::Normal);
+    let around = |s: &&Span| s.tok == Tok::String && ls + s.start <= from && to <= ls + s.end;
+    let Some(s) = spans.iter().find(around) else { return Vec::new() };
+    // Prefixes (`f"…"`) stand before the quote.
+    let quote = (s.start..s.end).find(|&i| matches!(chars[i], '"' | '\'' | '`'));
+    match quote {
+        Some(q) if q + 1 < s.end && chars[s.end - 1] == chars[q] => {
+            vec![(ls + q + 1, ls + s.end - 1), (ls + s.start, ls + s.end)]
+        }
+        _ => Vec::new(),
+    }
+}
 
 /// `extra`: syntax ranges from the language server, used as additional candidates.
 pub fn expand(doc: &Document, brackets: &[(usize, char)], extra: &[(usize, usize)], sel: Selection) -> Selection {
@@ -29,6 +50,7 @@ pub fn expand(doc: &Document, brackets: &[(usize, char)], extra: &[(usize, usize
         f = o;
         t = c + 1;
     }
+    cands.extend(string_around(doc, from, to));
     cands.extend_from_slice(extra);
     cands.push((0, rope.len_chars()));
     cands

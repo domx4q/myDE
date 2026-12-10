@@ -1,7 +1,7 @@
 //! QA round 2, editing: typing, Enter, deleting and moving in every language. `|` is the caret.
 
 use myde_core::testutil::{doc_in, run_in, show};
-use myde_core::{Settings, edit, movement, statement};
+use myde_core::{Selections, Settings, brackets, edit, expand, lines, movement, statement};
 
 /// Types `keys` into file `name`, as the editor does (Enter for `\n`, Backspace for `\u{8}`).
 fn typed(name: &str, start: &str, keys: &str) -> String {
@@ -119,6 +119,44 @@ fn complete_statement_after_a_condition_with_its_statement() {
     assert_eq!(c("    for (;;) g()|"), "    for (;;) g();\n    |");
     assert_eq!(c("    if ((a) && (b)|"), "    if ((a) && (b)) {\n        |\n    }");
     assert_eq!(c("    if (f(x))|"), "    if (f(x)) {\n        |\n    }");
+}
+
+#[test]
+fn several_copied_lines_go_back_to_as_many_carets() {
+    let mut d = doc_in("t.c", "  a|b\nx|y");
+    let (text, whole) = edit::copy_text(&d);
+    d.apply(edit::paste(&d, &text, whole)).unwrap();
+    assert_eq!(show(&d), "  ab\n  a|b\nxy\nx|y", "each caret its own line");
+    assert_eq!(run_in("t.c", "a|\nb|", |d| Some(edit::paste(d, "x\n", true))), "x\na|\nx\nb|");
+}
+
+#[test]
+fn block_comment_at_a_caret_inside_one_removes_it() {
+    let c = |s: &str| run_in("t.c", s, lines::comment_block);
+    assert_eq!(c("a /* b| c */ d"), "a  b| c  d", "not a comment in a comment, which ends too early");
+    assert_eq!(c("a|"), "a/*|*/");
+    assert_eq!(c("a/*|*/"), "a|");
+    assert_eq!(c("/* x\n y|\n*/ z"), " x\n y|\n z");
+    assert_eq!(c("/* a */ |b /* c */"), "/* a */ /*|*/b /* c */", "between two comments");
+    assert_eq!(c("s = \"/*\"; |x; /* c */"), "s = \"/*\"; /*|*/x; /* c */", "opened in a string");
+}
+
+#[test]
+fn extend_selection_stops_at_the_string() {
+    let steps = |name: &str, s: &str| {
+        let mut d = doc_in(name, s);
+        let list = brackets::scan(d.rope(), d.lang);
+        let mut out = Vec::new();
+        for _ in 0..4 {
+            let sel = expand::expand(&d, &list, &[], d.sels().primary());
+            d.set_sels(Selections::new(vec![sel], 0));
+            out.push(d.rope().slice(sel.from()..sel.to()).to_string());
+        }
+        out
+    };
+    assert_eq!(steps("t.c", "x = f(\"a b|c\", 2);"), ["bc", "a bc", "\"a bc\"", "\"a bc\", 2"]);
+    assert_eq!(steps("t.c", "x = f(\"a \\\"b|c\", 2);"), ["bc", "a \\\"bc", "\"a \\\"bc\"", "\"a \\\"bc\", 2"]);
+    assert_eq!(steps("t.c", "f(\"a\", b|c, \"d\");")[..2], ["bc", "\"a\", bc, \"d\""], "not between two strings");
 }
 
 #[cfg(feature = "lang-python")]

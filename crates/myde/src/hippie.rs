@@ -5,7 +5,7 @@ use crate::app::App;
 use crate::overlay::{Overlay, PickKind, PickState};
 use myde_core::text::is_word_char;
 use myde_core::transaction::{Change, Transaction};
-use myde_core::{Edit, Selections};
+use myde_core::{Edit, Selection, Selections};
 use std::path::PathBuf;
 
 /// A running `Alt+/` cycle; it ends by itself when anything else changes the text or the caret.
@@ -68,15 +68,30 @@ impl App {
             }
         };
         let word = cycle.words[cycle.index].clone();
-        let end = cycle.start + word.chars().count();
+        let (back, n) = (head - cycle.start, word.chars().count());
+        let rope = dv.doc.rope();
+        let old = rope.slice(cycle.start..head);
+        if old == word.as_str() {
+            self.hippie = Some(cycle); // the only word: no empty undo step
+            return true;
+        }
+        // At every caret when all stand behind the same word.
+        let sels = dv.doc.sels();
+        let same = |s: &Selection| s.is_empty() && s.head >= back && rope.slice(s.head - back..s.head) == old;
+        let all = sels.ranges().iter().all(same);
+        let heads: Vec<usize> = if all { sels.ranges().iter().map(|s| s.head).collect() } else { vec![head] };
+        let primary = if all { sels.primary_index() } else { 0 };
+        let carets: Vec<usize> = heads.iter().enumerate().map(|(i, h)| h + (i + 1) * n - (i + 1) * back).collect();
+        let end = carets[primary];
         // Through `edit_op`: autosave, the Ctrl+W stack and the quit guard see the change too.
         crate::actions::edit_op(self, |d, _| {
-            let tx = Transaction::new(d.rope(), vec![Change { from: cycle.start, to: head, text: word.clone() }]);
-            Some(Edit::new(tx, Selections::caret(end)))
+            let changes = heads.iter().map(|&h| Change { from: h - back, to: h, text: word.clone() }).collect();
+            let sels = carets.iter().map(|&c| Selection::caret(c)).collect();
+            Some(Edit::new(Transaction::new(d.rope(), changes), Selections::new(sels, primary)))
         });
         let doc = &self.docs[self.active].doc;
         if doc.read_only.is_none() {
-            self.hippie = Some(Cycle { version: doc.version(), caret: end, ..cycle });
+            self.hippie = Some(Cycle { version: doc.version(), caret: end, start: end - n, ..cycle });
         }
         true
     }
