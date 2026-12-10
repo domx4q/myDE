@@ -63,6 +63,11 @@ Sind clangd oder clang-format nur mit Versionsnummer installiert (`clangd-19`,
     ./myde-kitty datei.c     # eigenes kitty-Fenster, alle Tasten (fehlt kitty: aktuelles Terminal)
     ./myde datei.c           # im aktuellen Terminal
 
+Das Projekt (Baum, Suchen, Sprachserver) ist der nächste Ordner über der Datei mit `.git`, `Makefile`,
+`CMakeLists.txt` oder `compile_commands.json`. Gibt es keinen, zählen auch `Cargo.toml`, `go.mod`,
+`package.json` und `pyproject.toml` (nicht im Home-Ordner selbst); bei einem Cargo-Workspace ist es der
+Workspace. Ohne all das ist es der Ordner der Datei.
+
 Einstellungen liegen in `config/` neben dem Programm (`config.toml`, `keymap.xml` im JetBrains-Format,
 `templates.toml` für eigene Live Templates). Fehlt der Ordner, liest myDE `~/.config/myde`.
 `keymap.xml` ergänzt JetBrains' Standard-Keymap. Baut sie auf einer anderen auf (`parent="Eclipse"`, Emacs …),

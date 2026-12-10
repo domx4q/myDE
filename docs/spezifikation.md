@@ -104,7 +104,7 @@ myde (bin) ──► myde-tui ──► myde-core
 - **Undo/Redo:** Transaktionen aus `Change { range, inserted, removed }`; Gruppierung aufeinanderfolgender Tipp-Edits (Wortgrenze oder 1 s Pause), Cursorzustand je Transaktion gespeichert. Linear (Redo-Zweig wird verworfen wie in JetBrains).
 - **Auswahl/Carets:** Liste von `Selection { anchor, head }`, sortiert und verschmolzen nach jedem Edit; alle Edit-Kommandos sind multi-caret-fähig.
 - **Edit-Kommandos:** reine Funktionen `fn(&Buffer, &Selections, args) -> Transaction` (duplizieren, Zeile löschen, verschieben, kommentieren, einrücken, Auto-Klammern, Smart-Enter, Smart-Home usw.).
-- **Projekt:** Wurzel = Ordner mit `.git`, `CMakeLists.txt`, `Makefile`, `compile_commands.json` oder das Startverzeichnis; Dateiliste mit `.gitignore`-Berücksichtigung (einfacher eigener Matcher).
+- **Projekt:** Wurzel = nächster Ordner mit `.git`, `CMakeLists.txt`, `Makefile`, `compile_commands.json`; gibt es keinen, der nächste mit `Cargo.toml`, `go.mod`, `package.json`, `pyproject.toml` (nicht `~` oder darüber; Mitglied eines Cargo-Workspace → der Workspace); sonst der Ordner der Datei bzw. das Startverzeichnis; Dateiliste mit `.gitignore`-Berücksichtigung (einfacher eigener Matcher).
 - **Suche:** `regex` über Buffer bzw. Dateien; Fuzzy-Matcher im JetBrains-Stil (CamelHumps, snake_case-Segmente, Präfix-Bonus).
 - **Persistenz:** siehe Abschnitt 6.
 

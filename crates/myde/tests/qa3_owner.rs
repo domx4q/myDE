@@ -147,7 +147,8 @@ mod running {
 #[test]
 fn a_given_up_language_server_names_the_action_that_restarts_it() {
     let d = tmp("lsp-restart");
-    fs::write(d.join("config/config.toml"), "[lsp]\ncommand = [\"sh\", \"-c\", \"echo kaputt >&2; exit 3\"]\n").unwrap();
+    fs::write(d.join("config/config.toml"), "[lsp]\ncommand = [\"sh\", \"-c\", \"echo kaputt >&2; exit 3\"]\n")
+        .unwrap();
     let mut a = app(&d, "a.c", "int x;\n");
     let label = |a: &App| a.lsp.label_for(&a.docs[0]).unwrap_or_default();
     let pump = |a: &mut App, done: &dyn Fn(&App) -> bool| {
@@ -174,4 +175,75 @@ fn a_given_up_language_server_names_the_action_that_restarts_it() {
     // The crash count starts again: the next crash is followed by another start.
     pump(&mut a, &|a| label(a).ends_with("neu…") || label(a).contains("abgestürzt"));
     assert!(label(&a).ends_with("startet neu…"), "{}", label(&a));
+}
+
+// ---- 4. Build files of other languages mark the project root ----
+
+#[cfg(feature = "run")]
+fn run_to_end(a: &mut App) -> String {
+    key(a, KeyCode::F(10), M::SHIFT);
+    let end = Instant::now() + Duration::from_secs(120);
+    while a.run.phase != myde::run::Phase::Idle || a.run.console.running() {
+        assert!(Instant::now() < end, "timeout: {}", a.run.console.text());
+        std::thread::sleep(Duration::from_millis(10));
+        a.tick(Instant::now());
+        a.after_event();
+    }
+    a.run.console.text()
+}
+
+#[cfg(feature = "run")]
+fn has(cmd: &str) -> bool {
+    let arg = if cmd == "go" { "version" } else { "--version" };
+    std::process::Command::new(cmd).arg(arg).output().is_ok_and(|o| o.status.success())
+}
+
+#[cfg(all(feature = "run", feature = "lang-rust"))]
+#[test]
+fn a_file_of_a_cargo_project_without_git_builds_with_cargo() {
+    let d = tmp("cargo");
+    fs::write(d.join("Cargo.toml"), "[package]\nname = \"paket\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
+    let mut a = app(&d, "src/main.rs", "mod hilfe;\nfn main() {\n    println!(\"{}\", hilfe::gruss());\n}\n");
+    fs::write(d.join("src/hilfe.rs"), "pub fn gruss() -> &'static str {\n    \"servus aus cargo\"\n}\n").unwrap();
+    assert_eq!(a.root, d);
+    if !has("cargo") {
+        return;
+    }
+    let out = run_to_end(&mut a);
+    assert!(out.contains("cargo build") && out.contains("servus aus cargo"), "{out}");
+}
+
+#[cfg(all(feature = "run", feature = "lang-go"))]
+#[test]
+fn a_go_file_in_a_subfolder_of_a_module_runs_as_the_module() {
+    let d = tmp("gomod");
+    fs::write(d.join("go.mod"), "module beispiel\n\ngo 1.21\n").unwrap();
+    fs::create_dir_all(d.join("lib")).unwrap();
+    fs::write(d.join("lib/lib.go"), "package lib\n\nfunc Gruss() string { return \"servus aus dem modul\" }\n")
+        .unwrap();
+    let main =
+        "package main\n\nimport (\n\t\"fmt\"\n\t\"beispiel/lib\"\n)\n\nfunc main() { fmt.Println(lib.Gruss()) }\n";
+    let mut a = app(&d, "cmd/hallo/main.go", main);
+    assert_eq!(a.root, d);
+    if !has("go") {
+        return;
+    }
+    let out = run_to_end(&mut a);
+    assert!(out.contains("servus aus dem modul"), "{out}");
+}
+
+#[test]
+fn python_and_javascript_projects_are_rooted_at_their_build_file() {
+    for (marker, file) in [("pyproject.toml", "pkg/sub/m.py"), ("package.json", "src/lib/a.js")] {
+        let d = tmp("manifest");
+        fs::write(d.join(marker), "").unwrap();
+        let a = app(&d, file, "\n");
+        assert_eq!(a.root, d, "{marker}");
+    }
+    // A C project keeps its root; a package.json in a folder beneath does not change it.
+    let d = tmp("cweb");
+    fs::write(d.join("Makefile"), "").unwrap();
+    fs::create_dir_all(d.join("web")).unwrap();
+    fs::write(d.join("web/package.json"), "{}").unwrap();
+    assert_eq!(app(&d, "main.c", "int main(void) { return 0; }\n").root, d);
 }
