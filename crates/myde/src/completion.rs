@@ -270,8 +270,10 @@ impl App {
         if item.kind == TEMPLATE_KIND {
             return self.expand_template(&item.text, c.anchor);
         }
-        // The first entry is the word as typed (the shell's `do`, `else`): Enter makes the new line.
-        if !replace && c.selected == 0 && item.text == prefix && item.range.is_none_or(|r| self.starts_word(&c, r.0)) {
+        // The first entry is the word as typed (the shell's `do`, `else`) and adds nothing elsewhere
+        // (an import): Enter makes the new line.
+        let as_typed = item.text == prefix && item.extra.is_empty();
+        if !replace && c.selected == 0 && as_typed && item.range.is_none_or(|r| self.starts_word(&c, r.0)) {
             return false;
         }
         // Later lines of a multi-line item (clangd's `while`, `if` …) follow the caret line.

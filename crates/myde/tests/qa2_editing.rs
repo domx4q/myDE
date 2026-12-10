@@ -162,6 +162,13 @@ fn enter_after_a_word_typed_in_full_makes_the_new_line() {
     press(&mut a, KeyCode::Down, M::NONE);
     press(&mut a, KeyCode::Enter, M::NONE);
     assert_eq!(shown(&a), "done|");
+    // So is one that does more than the word: it brings its import along.
+    let mut a = app("import", "t.txt", "x\nmap|");
+    offer(&mut a, &["map", "maps"]);
+    let at = (0, 0);
+    a.completion.as_mut().unwrap().items[0].extra.push(((at, at), "use map;\n".into()));
+    press(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(shown(&a), "use map;\nx\nmap|");
 }
 
 #[cfg(feature = "lang-go")]
