@@ -66,3 +66,77 @@ fn an_asan_error_stops_the_debugger_at_the_line_and_says_so() {
     assert!(status.contains("Sanitizer") && status.contains("heap-buffer-overflow"), "{status}");
     a.stop_debug();
 }
+
+// ---- 2. The Run window while a program runs: Alt+5, mouse wheel, Shift+PgUp/PgDn ----
+
+#[cfg(all(feature = "run", feature = "lang-shell"))]
+mod running {
+    use super::*;
+    use myde::run::Phase;
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use ratatui::crossterm::event::{MouseEvent, MouseEventKind as Mouse};
+
+    /// The Run window with `script` running until it printed `bereit`.
+    fn running(name: &str, script: &str) -> App {
+        let d = tmp(name);
+        let mut a = app(&d, "s.sh", script);
+        key(&mut a, KeyCode::F(10), M::SHIFT);
+        until(&mut a, "bereit", |a| a.run.console.text().contains("bereit"));
+        assert!(a.run.phase == Phase::Running && a.run_focused());
+        a
+    }
+
+    fn screen(a: &mut App) -> Vec<String> {
+        let mut t = Terminal::new(TestBackend::new(110, 32)).unwrap();
+        t.draw(|f| a.render(f)).unwrap();
+        let b = t.backend().buffer().clone();
+        (0..b.area.height).map(|y| (0..b.area.width).map(|x| b[(x, y)].symbol()).collect()).collect()
+    }
+
+    fn wheel(a: &mut App, down: bool) {
+        let title = screen(a).iter().position(|l| l.starts_with(" Run: ")).unwrap() as u16;
+        let kind = if down { Mouse::ScrollDown } else { Mouse::ScrollUp };
+        a.handle_event(Event::Mouse(MouseEvent { kind, column: 3, row: title + 2, modifiers: M::NONE }));
+    }
+
+    const CAT: &str = "stty -echo -icanon; printf '\\033[?1049hbereit '; exec cat -v\n";
+
+    #[cfg(feature = "debugger")]
+    #[test]
+    fn alt_5_leaves_a_running_program_for_the_debug_window() {
+        let mut a = running("alt5", "stty -echo -icanon; echo bereit; exec cat -v\n");
+        key(&mut a, KeyCode::Char('5'), M::ALT);
+        assert!(a.debug.open && a.debug.focused && !a.run.open);
+        std::thread::sleep(Duration::from_millis(200));
+        a.tick(Instant::now());
+        assert!(!a.run.console.text().contains("^[5"), "{}", a.run.console.text());
+    }
+
+    #[test]
+    fn the_wheel_scrolls_a_full_screen_program_in_the_run_window() {
+        let mut a = running("wheel", CAT);
+        wheel(&mut a, true);
+        until(&mut a, "down", |a| a.run.console.text().contains("^[[B^[[B^[[B"));
+        wheel(&mut a, false);
+        until(&mut a, "up", |a| a.run.console.text().contains("^[[A^[[A^[[A"));
+    }
+
+    #[test]
+    fn shift_page_up_scrolls_the_run_window_of_a_running_program() {
+        let mut a = running("pgup", "stty -echo -icanon; seq 80; echo bereit; exec cat -v\n");
+        screen(&mut a);
+        let end = a.run.console.top_row();
+        key(&mut a, KeyCode::PageUp, M::SHIFT);
+        assert!(a.run.console.top_row() < end);
+        key(&mut a, KeyCode::PageDown, M::SHIFT);
+        assert_eq!(a.run.console.top_row(), end);
+        std::thread::sleep(Duration::from_millis(200));
+        a.tick(Instant::now());
+        assert!(!a.run.console.text().contains("~"), "the program got nothing: {}", a.run.console.text());
+        // A full-screen program gets the key itself.
+        let mut a = running("pgup2", CAT);
+        key(&mut a, KeyCode::PageUp, M::SHIFT);
+        until(&mut a, "key", |a| a.run.console.text().contains("^[[5;2~"));
+    }
+}

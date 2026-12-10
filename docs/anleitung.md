@@ -192,6 +192,9 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
   Im Run-Fenster öffnet ein einfacher Klick einen Fehler erst beim Loslassen, Ziehen öffnet nichts.
 - Fehlerstellen im Run-Fenster (Compiler, Sanitizer, Python, Node, Shell, SQL …) sind unterstrichen:
   `↑/↓` wählt eine, `Enter`, `F4` oder ein Klick öffnet sie.
+- Läuft ein Programm im Run-Fenster, bekommt es alle Tasten außer `Esc`, den Fenstertasten (`Alt+1` bis
+  `Alt+6`, `Alt+F12`) und Run/Stop. Zurückblättern: Mausrad oder `Shift+PgUp`/`Shift+PgDn` (in `less`,
+  `vim` usw. bewegt das Mausrad den Text, `Shift+PgUp` bekommt das Programm).
 - `.md`-Notizen erscheinen als Leseansicht: Überschriften, Listen, Tabellen und Codeblöcke formatiert.
   `Ctrl+C` in einem Codeblock kopiert den ganzen Block; `Shift+↑/↓` markiert Zeilen;
   `Ctrl+F` sucht, `Ctrl+F12` springt zu Überschriften.

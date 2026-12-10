@@ -8,7 +8,7 @@ use myde_keymap::Lookup;
 use myde_term::console::Console;
 use myde_tui::input;
 use ratatui::crossterm::event::KeyEvent;
-#[cfg(any(feature = "terminal", feature = "debugger"))]
+#[cfg(any(feature = "run", feature = "terminal", feature = "debugger"))]
 use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 use std::time::Instant;
 
@@ -17,7 +17,7 @@ pub const DEFAULT_SIZE: (u16, u16) = (12, 200);
 
 /// Shift+PgUp/PgDn scroll a console whose program gets the other keys, like in xterm. A
 /// full-screen program has no scrollback and gets them itself.
-#[cfg(any(feature = "terminal", feature = "debugger"))]
+#[cfg(any(feature = "run", feature = "terminal", feature = "debugger"))]
 pub(crate) fn page_key(c: &mut Console, k: &KeyEvent) -> bool {
     let page = c.size().0 as isize;
     let delta = match k.code {

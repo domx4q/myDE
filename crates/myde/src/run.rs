@@ -41,6 +41,7 @@ pub(crate) use myde_core::build::{BYTE_COLUMNS, with_byte_columns};
 /// Keys that reach myDE while a program runs in the focused Run window (and Esc).
 const RUN_GLOBAL: &[&str] = &[
     "ActivateRunToolWindow",
+    "ActivateDebugToolWindow",
     "ActivateTerminalToolWindow",
     "ActivateProjectToolWindow",
     "ActivateBookmarksToolWindow",
@@ -1024,6 +1025,9 @@ impl App {
         if self.run.phase == Phase::Running {
             if ids.iter().any(|id| RUN_GLOBAL.contains(&id.as_str())) {
                 return false;
+            }
+            if crate::bottom::page_key(&mut self.run.console, k) {
+                return true;
             }
             let ctrl_shift = k.modifiers.contains(KeyModifiers::CONTROL | KeyModifiers::SHIFT);
             match k.code {
