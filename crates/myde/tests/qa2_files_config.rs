@@ -315,3 +315,37 @@ fn a_failed_save_names_the_reason_before_the_path() {
     let s = status(&a);
     assert!(s.starts_with("Speichern fehlgeschlagen: ") && s.ends_with("ordner/neu.c"), "{s}");
 }
+
+const EXE: &str = env!("CARGO_BIN_EXE_myde");
+
+#[test]
+fn text_options_end_quietly_in_a_closed_pipe() {
+    use std::os::unix::process::ExitStatusExt;
+    let (r, w) = std::os::unix::net::UnixStream::pair().unwrap();
+    drop(r);
+    let out = std::process::Command::new(EXE)
+        .arg("--help")
+        .stdout(std::os::fd::OwnedFd::from(w))
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+    assert_eq!(out.status.signal(), Some(13), "SIGPIPE like cat or ls");
+}
+
+#[test]
+fn a_relative_xdg_folder_is_ignored() {
+    let d = project("xdg", &[]);
+    fs::create_dir_all(d.join("home")).unwrap();
+    let out = std::process::Command::new(EXE)
+        .arg("--recover")
+        .current_dir(d.join("home"))
+        .env("HOME", d.join("home"))
+        .env("MYDE_STATE_DIR", "")
+        .env("XDG_STATE_HOME", "relativ")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert!(!d.join("home/relativ").exists());
+    assert!(d.join("home/.local/state/myde").exists());
+}
