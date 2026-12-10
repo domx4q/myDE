@@ -2,7 +2,7 @@
 //! tool-window keys.
 
 use crate::app::App;
-use crate::bottom::console_text;
+use crate::bottom::{console_text, page_key};
 use myde_core::textsel::{self, TextSel};
 use myde_term::console::Console;
 use myde_term::proc::{Proc, Spec};
@@ -92,20 +92,8 @@ impl App {
             return true;
         }
         let Some(c) = &mut self.term.console else { return false };
-        // Like in xterm; a full-screen program has no scrollback and gets the key itself.
-        if k.modifiers == KeyModifiers::SHIFT && !c.screen().alternate_screen() {
-            let page = c.size().0 as isize;
-            match k.code {
-                KeyCode::PageUp => {
-                    c.scroll(page);
-                    return true;
-                }
-                KeyCode::PageDown => {
-                    c.scroll(-page);
-                    return true;
-                }
-                _ => {}
-            }
+        if page_key(c, k) {
+            return true;
         }
         // Typing moves on: a mark from before would point at old text.
         self.term.sel = None;

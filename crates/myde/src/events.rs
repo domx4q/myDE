@@ -655,6 +655,10 @@ impl App {
             if let Some(c) = self.term.console.as_mut().filter(|_| self.term.open) {
                 return c.wheel(down);
             }
+            #[cfg(feature = "debugger")]
+            if self.debug.open {
+                return self.debug_wheel(down, x);
+            }
             #[cfg(feature = "run")]
             if self.run.open {
                 self.run.console.wheel(down);

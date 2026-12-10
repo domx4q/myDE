@@ -274,7 +274,18 @@ GNOME Terminal nimmt einige Tasten selbst – siehe [GNOME Terminal einrichten](
 Optimierung (`-O0 -g`) und startet das Programm unter gdb. Ein- und Ausgabe des Programms laufen im
 Debug-Fenster („Konsole“) – dort auch `scanf`-Eingaben tippen. Hält das Programm an, springt der Editor
 zur Zeile (blau, `▶`); das Debug-Fenster zeigt Aufrufstapel und Variablen (`→`/Enter klappt structs und
-Arrays auf, `←` zu). `Tab` wechselt zwischen Aufrufen, Variablen und Konsole.
+Arrays auf, `←` zu). `Tab` wechselt zwischen Aufrufen, Variablen und Konsole. Mit der Maus: Klick wählt
+Aufruf oder Variable, Klick auf `▸` oder Doppelklick klappt auf, das Mausrad blättert.
+
+- `Alt+F8` wertet einen Ausdruck aus; structs, Arrays und `std::vector` erscheinen mit Inhalt (`{7, 8, 9}`).
+- `Ctrl+C` kopiert den Aufrufstapel, die gewählte Variable (`zahl = 4`) oder die Konsole. Solange das
+  Programm läuft, geht `Ctrl+C` an das Programm; dann kopiert `Ctrl+Shift+C` (ohne kitty `Alt+Shift+C`),
+  und `Shift+PgUp`/`Shift+PgDn` blättern.
+- „Haltepunkt ohne Wirkung“: In der Zeile (und danach) steht kein Programmcode, oder das Makefile baut
+  ohne `-g`.
+- Stürzt das Programm ab, hält es an der Stelle an und die Statuszeile nennt das Signal, z. B.
+  `Signal 11 (Segmentation fault)`.
+- Hinter dem Ende von `main` gibt es keinen Quelltext mehr: `F8` läuft dann bis zum Programmende.
 
 Braucht gdb ab Version 14 (Debian 13: 16; Debian 12 hat nur 13 – dann meldet `myde --check` das).
 

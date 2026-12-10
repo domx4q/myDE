@@ -8,10 +8,29 @@ use myde_keymap::Lookup;
 use myde_term::console::Console;
 use myde_tui::input;
 use ratatui::crossterm::event::KeyEvent;
+#[cfg(any(feature = "terminal", feature = "debugger"))]
+use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 use std::time::Instant;
 
 /// Console size (rows, columns) before the first frame.
 pub const DEFAULT_SIZE: (u16, u16) = (12, 200);
+
+/// Shift+PgUp/PgDn scroll a console whose program gets the other keys, like in xterm. A
+/// full-screen program has no scrollback and gets them itself.
+#[cfg(any(feature = "terminal", feature = "debugger"))]
+pub(crate) fn page_key(c: &mut Console, k: &KeyEvent) -> bool {
+    let page = c.size().0 as isize;
+    let delta = match k.code {
+        KeyCode::PageUp => page,
+        KeyCode::PageDown => -page,
+        _ => return false,
+    };
+    let ours = k.modifiers == KeyModifiers::SHIFT && !c.screen().alternate_screen();
+    if ours {
+        c.scroll(delta);
+    }
+    ours
+}
 
 /// The text of `c` in the cells `sel` marks, or all of it. A long line the console wrapped is one
 /// line again, so a copied path or command stays whole.
@@ -89,11 +108,9 @@ impl App {
         if self.term.open {
             return self.term_press(x, y, clicks);
         }
+        #[cfg(feature = "debugger")]
         if self.debug.open {
-            self.tree.focused = false;
-            self.notes.focused = false;
-            self.debug.focused = true;
-            return;
+            return self.debug_press(x, y, clicks);
         }
         #[cfg(feature = "run")]
         if self.run.open {

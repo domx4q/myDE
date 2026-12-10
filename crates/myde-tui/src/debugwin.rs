@@ -39,7 +39,7 @@ pub fn frames_width(area: Rect) -> u16 {
 }
 
 /// First visible row so that `selected` shows in `body` rows.
-fn first(selected: usize, body: usize) -> usize {
+pub fn first(selected: usize, body: usize) -> usize {
     selected.saturating_sub(body.saturating_sub(1))
 }
 
