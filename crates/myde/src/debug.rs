@@ -232,9 +232,6 @@ pub fn gdb_argv(tty: &Path) -> Vec<String> {
         "-nx",
         "-iex",
         &format!("set inferior-tty {}", tty.display()),
-        // LeakSanitizer cannot run under ptrace; the other sanitizers still report.
-        "-iex",
-        "set environment ASAN_OPTIONS=detect_leaks=0",
         // Offline: never ask a server for debug info.
         "-iex",
         "set debuginfod enabled off",
@@ -247,6 +244,26 @@ pub fn gdb_argv(tty: &Path) -> Vec<String> {
     ]
     .map(String::from)
     .to_vec()
+}
+
+/// The program's environment for gdb's `set environment`: the user's shell, the run
+/// configuration's variables and, unless the user (`asan_set`) or the configuration already set
+/// them, ASan options. LeakSanitizer cannot run under ptrace; `abort_on_error` turns a report
+/// into SIGABRT, so gdb stops there with the faulty line in the stack instead of the program
+/// ending with code 1.
+fn program_env(shell: Option<String>, asan_set: bool, config: Vec<(String, String)>) -> Vec<String> {
+    let asan_set = asan_set || config.iter().any(|(k, _)| k == "ASAN_OPTIONS");
+    let asan = (!asan_set).then(|| "ASAN_OPTIONS=detect_leaks=0:abort_on_error=1".to_string());
+    let config = config.into_iter().map(|(k, v)| format!("{k}={v}"));
+    shell.map(|s| format!("SHELL={s}")).into_iter().chain(config).chain(asan).collect()
+}
+
+/// The last AddressSanitizer summary in the console text, paths relative to `root`:
+/// `AddressSanitizer: heap-buffer-overflow main.c:4 in main`.
+fn asan_summary(text: &str, root: &Path) -> Option<String> {
+    let line = text.lines().rev().find_map(|l| l.trim().strip_prefix("SUMMARY: "))?;
+    let line = line.starts_with("AddressSanitizer:").then_some(line)?;
+    Some(line.replace(&format!("{}/", root.display()), ""))
 }
 
 fn body_str(v: &Value, k: &str) -> String {
@@ -465,8 +482,8 @@ impl App {
         let mut argv = gdb_argv(&tty_path);
         // gdb starts the program through $SHELL: /bin/sh, whose quoting `shellwords::join` writes
         // (fish or zsh would change some arguments); the program still sees the user's shell.
-        let mut env_lines: Vec<String> = std::env::var("SHELL").map(|s| format!("SHELL={s}")).into_iter().collect();
-        env_lines.extend(config.env_pairs().into_iter().map(|(k, v)| format!("{k}={v}")));
+        let asan_set = std::env::var_os("ASAN_OPTIONS").is_some();
+        let env_lines = program_env(std::env::var("SHELL").ok(), asan_set, config.env_pairs());
         // Before `-i dap`; gdb takes `set environment` lines verbatim.
         let at = argv.len() - 2;
         let lines = env_lines.iter().flat_map(|e| ["-iex".to_string(), format!("set environment {e}")]);
@@ -808,10 +825,22 @@ impl App {
             }
             Pending::Evaluate(expr) | Pending::Members(expr, ..) => self.set_error(format!("{expr}: {message}")),
             Pending::Signal(_) => {
-                if let Ok(n) = body_str(body, "result").parse::<i32>() {
-                    let name = build::signal_name(n);
-                    self.set_status(format!("Debugger: Signal {n} ({name}) – F8 Schritt · F7 hinein · F9 weiter"));
-                }
+                let Ok(n) = body_str(body, "result").parse::<i32>() else { return };
+                // ASan aborts (SIGABRT) right after its report: take what is still on its way.
+                let asan = if n == 6 {
+                    self.debug.console.drain(Duration::from_millis(20), Duration::from_millis(200));
+                    self.debug.console.print("");
+                    asan_summary(&self.debug.console.text(), &self.root)
+                } else {
+                    None
+                };
+                self.set_status(match asan {
+                    Some(s) => format!("Debugger: Sanitizer-Fehler – {s} · Bericht in der Konsole"),
+                    None => {
+                        let name = build::signal_name(n);
+                        format!("Debugger: Signal {n} ({name}) – F8 Schritt · F7 hinein · F9 weiter")
+                    }
+                });
             }
             Pending::Breakpoints(path, lines) if success => {
                 self.report_unreachable(&path, &lines, body_list(body, "breakpoints"));
@@ -1465,6 +1494,27 @@ mod tests {
             .unwrap();
         let text = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
         assert!(text.contains("\"zwei Wörter\""), "{text}");
+    }
+
+    #[test]
+    fn asan_stops_unless_the_user_set_its_options() {
+        let cfg = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let ours = "ASAN_OPTIONS=detect_leaks=0:abort_on_error=1".to_string();
+        let env = program_env(Some("/bin/zsh".into()), false, cfg(&[("A", "1")]));
+        assert_eq!(env, v(&["SHELL=/bin/zsh", "A=1", &ours]));
+        assert_eq!(program_env(None, true, Vec::new()), Vec::<String>::new(), "the user's own");
+        let own = cfg(&[("ASAN_OPTIONS", "detect_leaks=0")]);
+        assert_eq!(program_env(None, false, own), v(&["ASAN_OPTIONS=detect_leaks=0"]), "the configuration's");
+    }
+
+    #[test]
+    fn the_asan_summary_names_the_error_and_the_place() {
+        let text = "x\n=================\n==1==ERROR: AddressSanitizer: heap-buffer-overflow\n    #0 main /p/a.c:4\n\
+                    SUMMARY: AddressSanitizer: heap-buffer-overflow /p/a.c:4 in main\n==1==ABORTING";
+        let s = asan_summary(text, Path::new("/p"));
+        assert_eq!(s.as_deref(), Some("AddressSanitizer: heap-buffer-overflow a.c:4 in main"));
+        assert_eq!(asan_summary("SUMMARY: UndefinedBehaviorSanitizer: x", Path::new("/p")), None);
+        assert_eq!(asan_summary("abort", Path::new("/p")), None);
     }
 
     #[test]

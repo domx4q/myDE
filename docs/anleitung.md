@@ -304,6 +304,10 @@ Aufruf oder Variable, Klick auf `▸` oder Doppelklick klappt auf, das Mausrad b
   ohne `-g`.
 - Stürzt das Programm ab, hält es an der Stelle an und die Statuszeile nennt das Signal, z. B.
   `Signal 11 (Segmentation fault)`.
+- Findet die Speicherprüfung (AddressSanitizer, `-fsanitize=address`) einen Fehler, hält das Programm
+  ebenfalls an: Der Aufrufstapel zeigt die Zeile in `main`, die Statuszeile die Zusammenfassung, z. B.
+  `Sanitizer-Fehler – AddressSanitizer: heap-buffer-overflow main.c:4 in main`, den ganzen Bericht die
+  Konsole. Wer `ASAN_OPTIONS` selbst setzt (Umgebung oder Run-Konfiguration), behält seine Einstellung.
 - Hinter dem Ende von `main` gibt es keinen Quelltext mehr: `F8` läuft dann bis zum Programmende.
 
 Braucht gdb ab Version 14 (Debian 13: 16; Debian 12 hat nur 13 – dann meldet `myde --check` das).
