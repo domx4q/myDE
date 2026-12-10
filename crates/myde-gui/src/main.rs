@@ -315,9 +315,11 @@ fn main() -> ExitCode {
     if matches!(args.first().and_then(|a| a.to_str()), Some("--version" | "-V")) {
         println!(
             "myde-gui {}\nCopyright (C) 2026 {}\n\
-             Lizenz: GPL-3.0-or-later – freie Software ohne jede Gewähr (LICENSE, Quellcode beiliegend)",
+             Lizenz: GPL-3.0-or-later – freie Software ohne jede Gewähr (LICENSE, Quellcode beiliegend)\n\
+             Quellcode und Fehler melden: {}",
             env!("CARGO_PKG_VERSION"),
-            env!("CARGO_PKG_AUTHORS")
+            env!("CARGO_PKG_AUTHORS"),
+            env!("CARGO_PKG_REPOSITORY")
         );
         return ExitCode::SUCCESS;
     }

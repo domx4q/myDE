@@ -63,9 +63,11 @@ fn main() -> ExitCode {
     match first.as_deref() {
         Some("--version" | "-V") => println!(
             "myde {}\nCopyright (C) 2026 {}\n\
-             Lizenz: GPL-3.0-or-later – freie Software ohne jede Gewähr (LICENSE, Quellcode beiliegend)",
+             Lizenz: GPL-3.0-or-later – freie Software ohne jede Gewähr (LICENSE, Quellcode beiliegend)\n\
+             Quellcode und Fehler melden: {}",
             env!("CARGO_PKG_VERSION"),
-            env!("CARGO_PKG_AUTHORS")
+            env!("CARGO_PKG_AUTHORS"),
+            env!("CARGO_PKG_REPOSITORY")
         ),
         Some("--help" | "-h") => print!("{HELP}"),
         Some("--list-unbound") => {
