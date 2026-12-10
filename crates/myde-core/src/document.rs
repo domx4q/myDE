@@ -110,7 +110,7 @@ impl Document {
 
     /// Edits until `end_group` undo as one step (a Vim command with its typed text).
     pub fn begin_group(&mut self) {
-        self.history.begin_join();
+        self.history.begin_join(self.sels.clone());
     }
 
     pub fn end_group(&mut self) {

@@ -748,7 +748,10 @@ impl App {
         let moved = if let Mode::Visual(_) = self.vim.mode {
             let t = self.resolve(m, self.vim.vis.1, count, false);
             if let Some(t) = t {
-                self.vim.vis.1 = t;
+                // At the end of the text the selection ends on the last char: the final line break
+                // is not part of it.
+                let end_of_text = self.rope().filter(|_| t >= end);
+                self.vim.vis.1 = end_of_text.map_or(t, |r| v::clamp_normal(&r, t));
             }
             t
         } else {
@@ -909,6 +912,9 @@ impl App {
         let head = heads[primary];
         let line = self.rope().map_or(0, |r| r.char_to_line(head.min(r.len_chars())));
         let done = self.apply_op(op, ranges, cmd.reg, VKind::Char);
+        if done && t == Target::Lines && op == Op::Yank {
+            self.set_caret(head);
+        }
         if done && t == Target::Lines && matches!(op, Op::Lower | Op::Upper | Op::Toggle) {
             if let Some(r) = self.rope() {
                 // `guu` `gUU` `g~~`: the caret goes back to the first non-blank, as in Vim (case
@@ -961,7 +967,8 @@ impl App {
         } else {
             spans.iter().map(|&(a, b)| rope.slice(a..b).to_string()).collect::<Vec<_>>().join("\n")
         };
-        let first = spans.first().map_or(0, |s| s.0);
+        // Where the caret goes after `y` and case changes: the start of the motion or selection.
+        let start = ranges.iter().map(|r| r.0).min().unwrap_or(0);
         if op != Op::Change && spans.iter().all(|s| s.0 >= s.1) {
             // Nothing to work on (`x` on an empty line): registers stay as they are.
             return false;
@@ -973,16 +980,7 @@ impl App {
                 if linewise && n > 2 {
                     self.set_status(format!("{n} Zeilen kopiert"));
                 }
-                if linewise {
-                    let head = self.head();
-                    let l1 = line_ranges[0].0;
-                    if rope.char_to_line(head) != l1 {
-                        let col = visual_col(&rope, head, self.settings.tab_width);
-                        self.set_caret(pos_at_col(&rope, l1, col, self.settings.tab_width));
-                    }
-                } else {
-                    self.set_caret(first);
-                }
+                self.set_caret(start);
                 true
             }
             Op::Delete => {
@@ -1096,14 +1094,8 @@ impl App {
                     .iter()
                     .map(|&(a, b)| Change { from: a, to: b, text: conv(&rope.slice(a..b).to_string()) })
                     .collect();
-                let done = self.vim_edit(changes, &[first], Assoc::Before);
-                // Whole lines: the caret on their first line (the span of a last line starts on
-                // the line before). Case changes add no line breaks, the line numbers stay.
-                if linewise {
-                    if let Some(r) = self.rope() {
-                        self.set_caret(line_start(&r, line_ranges[0].0.min(last_line(&r))));
-                    }
-                }
+                let done = self.vim_edit(changes, &[start], Assoc::Before);
+                self.set_caret(start);
                 done
             }
         }
@@ -1279,7 +1271,8 @@ impl App {
                 self.vim.mode = Mode::Replace;
                 self.vim.replaced.clear();
                 self.vim.session.clear();
-                self.vim.insert_repeat = 0;
+                self.vim.insert_repeat = n - 1;
+                self.vim.insert_newline = false;
                 true
             }
             Act::ScrollTo(c) => {
@@ -1844,6 +1837,9 @@ impl App {
         let (a, c) = self.vim.vis;
         let (from, to) = (a.min(c), a.max(c));
         let ranges: Vec<(usize, usize, bool)> = if linewise {
+            // As in Vim the caret then stays where it went up to, else it goes to the line start.
+            let l1 = rope.char_to_line(from);
+            let from = if rope.char_to_line(a) > l1 { from } else { line_start(&rope, l1) };
             vec![(from, to, true)]
         } else if kind == VKind::Block {
             self.active_doc()?.doc.sels().ranges().iter().map(|s| (s.from(), s.to(), false)).collect()

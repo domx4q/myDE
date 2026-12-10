@@ -222,3 +222,22 @@ fn substitute_like_vim() {
     keys(&mut a, ":%s//x/<CR>");
     assert_eq!((text(&a).as_str(), a.status()), ("ab\n", Some("Kein vorheriges Suchmuster")));
 }
+
+#[test]
+fn ranges_and_carets_like_vim() {
+    check(&[
+        // The final line break is not part of a selection up to the end of the text.
+        ("one\n|two\n", "vwd", "one\n|\n"),
+        ("one |two\n", "v$y0P", "tw|oone two\n"),
+        // `u` goes back to where the command started, also after `A` `I` `o`.
+        ("a |b c\n", "AX<Esc>u", "a |b c\n"),
+        ("a |b c\n", "ox<Esc>u", "a |b c\n"),
+        ("abc d|ef\nghi\n", "gUj", "ABC D|EF\nGHI\n"),
+        ("  abc\nd|ef\n", "ygg", "  |abc\ndef\n"),
+        ("a|bcdef\n", "3Rx<Esc>", "axx|xef\n"),
+        // Nothing there: nothing happens.
+        ("x\n\na\n|\n\n", "dap", "x\n\na\n|\n\n"),
+        ("|abc\n", "dge", "|abc\n"),
+        ("a\n|b\n\nc\nd\n", "d3}", "a\n|b\n\nc\nd\n"),
+    ]);
+}
