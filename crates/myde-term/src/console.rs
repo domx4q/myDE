@@ -149,6 +149,21 @@ fn new_parser(rows: u16, cols: u16) -> vt100::Parser<Replies> {
     vt100::Parser::new_with_callbacks(rows.max(MIN_SIZE), cols.max(MIN_SIZE), SCROLLBACK, Replies::default())
 }
 
+/// The sequence for the look of `cell`.
+fn style(cell: &vt100::Cell) -> String {
+    let color = |base: u8, c: vt100::Color| match c {
+        vt100::Color::Default => String::new(),
+        vt100::Color::Idx(i) => format!(";{base};5;{i}"),
+        vt100::Color::Rgb(r, g, b) => format!(";{base};2;{r};{g};{b}"),
+    };
+    let mut s = String::from("\x1b[0");
+    let flags = [cell.bold(), cell.dim(), cell.italic(), cell.underline(), cell.inverse()];
+    for (_, code) in flags.iter().zip([";1", ";2", ";3", ";4", ";7"]).filter(|f| *f.0) {
+        s.push_str(code);
+    }
+    s + &color(38, cell.fgcolor()) + &color(48, cell.bgcolor()) + "m"
+}
+
 fn crlf(b: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(b.len() + 16);
     for &c in b {
@@ -326,6 +341,79 @@ impl Console {
                 p.resize(rows, cols);
             }
         }
+    }
+
+    /// `resize` that lays out anew what was printed so far: vt100 cuts rows at the new edge and
+    /// drops the lowest ones, for good. A program that draws its screen itself (alternate screen,
+    /// cursor not at the end) gets the plain `resize`, it redraws. When rows moved: the first row
+    /// of every printed line before and after (none once the scrollback is full).
+    pub fn reflow(&mut self, rows: u16, cols: u16) -> Option<Vec<(usize, usize)>> {
+        let (_, width) = self.size();
+        if self.size() == (rows.max(MIN_SIZE), cols.max(MIN_SIZE)) {
+            return None;
+        }
+        let old = self.rows();
+        let (view, n, cursor) = (self.top_row(), self.history(), self.cursor_row());
+        let last = old.iter().rposition(|r| !r.0.is_empty()).unwrap_or(0).max(cursor);
+        // Cells are those of the visible rows.
+        self.parser.screen_mut().set_scrollback(0);
+        let screen = self.parser.screen();
+        let (row, col) = screen.cursor_position();
+        let inside = cursor != last || (col..width).any(|c| screen.cell(row, c).is_some_and(|x| x.has_contents()));
+        if screen.alternate_screen() || self.running() && inside {
+            self.parser.screen_mut().set_scrollback(n - view);
+            self.resize(rows, cols);
+            return None;
+        }
+        let mut next = Console::new(rows, cols);
+        let mut moved = Vec::new();
+        let mut look = String::new();
+        let mut goes_on = false;
+        for (i, (_, wrapped)) in old.iter().enumerate().take(last + 1) {
+            if !goes_on {
+                if i > 0 {
+                    next.process(b"\r\n");
+                }
+                moved.push((i, next.cursor_row()));
+            }
+            goes_on = *wrapped;
+            let top = i.min(n);
+            self.parser.screen_mut().set_scrollback(n - top);
+            let screen = self.parser.screen();
+            let cells: Vec<_> = (0..width).map_while(|c| screen.cell((i - top) as u16, c)).collect();
+            let end = cells.iter().rposition(|x| x.has_contents()).map_or(0, |c| c + 1);
+            let mut out = String::new();
+            for x in cells[..end].iter().filter(|x| !x.is_wide_continuation()) {
+                let s = style(x);
+                if s != look {
+                    out.push_str(&s);
+                    look = s;
+                }
+                out.push_str(if x.has_contents() { x.contents() } else { " " });
+            }
+            next.process(out.as_bytes());
+        }
+        self.parser.screen_mut().set_scrollback(0);
+        let screen = self.parser.screen();
+        next.process(&[screen.attributes_formatted(), screen.input_mode_formatted()].concat());
+        if screen.hide_cursor() {
+            next.process(b"\x1b[?25l");
+        }
+        let full = next.history() >= SCROLLBACK;
+        if view < n && !full {
+            let top = moved.iter().rev().find(|m| m.0 <= view).map_or(0, |m| m.1);
+            let n = next.history();
+            next.parser.screen_mut().set_scrollback(n.saturating_sub(top));
+        }
+        // Only the screen: the parser may be in the middle of a sequence.
+        *self.parser.screen_mut() = next.parser.screen().clone();
+        if let Some(p) = &self.proc {
+            p.resize(rows.max(MIN_SIZE), cols.max(MIN_SIZE));
+        }
+        if full {
+            moved.clear();
+        }
+        Some(moved)
     }
 
     pub fn stop(&mut self) {
@@ -717,5 +805,47 @@ mod qa2_tests {
         c.line_start();
         c.print("ende\n");
         assert_eq!(c.text(), "a\nb\nc\nende");
+    }
+
+    #[test]
+    fn reflow_keeps_text_looks_and_view() {
+        let mut c = Console::new(6, 30);
+        c.print("0123456789 \x1b[1;31mrot 你好你\x1b[0m  ende\n\nzwei\ndrei\nvier\nfünf: \x1b[32m");
+        let text = c.text();
+        assert_eq!(c.reflow(6, 30), None);
+        let moved = c.reflow(3, 11).unwrap();
+        assert_eq!(moved, [(0, 0), (1, 3), (2, 4), (3, 5), (4, 6), (5, 7)]);
+        assert_eq!(c.text(), text);
+        c.show_row(0);
+        c.reflow(3, 12).unwrap();
+        assert_eq!(c.top_row(), 0, "the view stays");
+        c.reflow(6, 30).unwrap();
+        let cell = c.screen().cell(0, 11).unwrap();
+        assert!(cell.contents() == "r" && cell.bold() && cell.fgcolor() == vt100::Color::Idx(1));
+        c.print("x");
+        assert_eq!(c.text(), format!("{text} x"), "goes on behind the prompt");
+        let (row, _) = c.screen().cursor_position();
+        assert_eq!(c.screen().cell(row, 6).unwrap().fgcolor(), vt100::Color::Idx(2), "in the current color");
+    }
+
+    #[test]
+    fn reflow_in_the_middle_of_a_sequence_and_with_a_full_scrollback() {
+        let mut c = Console::new(4, 20);
+        c.process(b"a\xc3");
+        c.reflow(4, 10).unwrap();
+        c.process(b"\xbc\x1b[3");
+        c.reflow(4, 12).unwrap();
+        c.process(b"1mb");
+        assert_eq!(c.text(), "aüb");
+        let long = "x".repeat(150);
+        let mut c = Console::new(40, 160);
+        for i in 0..6000 {
+            c.print(&format!("{i} {long}\n"));
+        }
+        let t = Instant::now();
+        assert_eq!(c.reflow(40, 100), Some(Vec::new()));
+        assert!(c.text().ends_with(&format!("5999 {long}")));
+        eprintln!("reflow: {:?}", t.elapsed());
+        assert!(t.elapsed() < Duration::from_secs(3), "took {:?}", t.elapsed());
     }
 }

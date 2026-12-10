@@ -428,3 +428,20 @@ fn errors_of_a_recursive_make_are_places() {
     key(&mut a, KeyCode::Enter, M::NONE);
     assert_eq!(active(&a), (root.join("src/teil/x.c"), 2), "{t}");
 }
+
+#[test]
+fn a_narrower_window_does_not_cut_the_output() {
+    let long = format!("anfang {} ende", "x".repeat(100));
+    let (_, mut a) = repo("narrow", &[("s.sh", &format!("printf '\\033[31m%s\\033[0m\\n' '{long}'\necho kurz\n"))]);
+    let draw = |a: &mut App, w: u16| {
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, 40)).unwrap();
+        term.draw(|f| a.render(f)).unwrap();
+    };
+    draw(&mut a, 160);
+    run(&mut a);
+    for w in [160, 90, 60, 160] {
+        draw(&mut a, w);
+        let t = a.run.console.text();
+        assert!(t.contains(&format!("\n{long}\nkurz\nProzess beendet mit Code 0")), "width {w}: {t}");
+    }
+}

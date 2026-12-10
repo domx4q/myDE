@@ -899,6 +899,16 @@ impl App {
         }
     }
 
+    /// New size of the Run window: the output is laid out anew, remembered rows move with it.
+    pub(crate) fn resize_run(&mut self, rows: u16, cols: u16) {
+        let Some(moved) = self.run.console.reflow(rows, cols) else { return };
+        let to = |row: usize| moved.iter().rev().find(|m| m.0 <= row).map(|m| m.1);
+        self.run.selected = self.run.selected.and_then(to);
+        self.run.program_from = to(self.run.program_from).unwrap_or(0);
+        self.run.make_dirs.retain_mut(|d| to(d.0).map(|r| d.0 = r).is_some());
+        (self.run.sel, self.run.press) = (None, None);
+    }
+
     /// `Stop` (Ctrl+F2).
     pub fn stop_run(&mut self) -> bool {
         if !self.run.console.running() {
