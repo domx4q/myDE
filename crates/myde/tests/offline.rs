@@ -167,6 +167,28 @@ fn gcc_checks_unsaved_text_while_clangd_is_missing() {
     wait(&mut a, "no diagnostics", |a| diags(a).iter().all(|d| d.1 != 1));
 }
 
+/// C++ without clangd: g++ checks it the same way (`[build] cxx`, `-x c++`).
+#[cfg(feature = "lang-cpp")]
+#[test]
+fn gpp_checks_cpp_while_clangd_is_missing() {
+    if !std::process::Command::new("g++").arg("--version").output().is_ok_and(|o| o.status.success()) {
+        return;
+    }
+    let d = tmp("syntax-cpp");
+    fs::write(d.join("main.cpp"), "#include <iostream>\nint main()\n{\n    std::cout << fehlt << std::endl;\n}\n")
+        .unwrap();
+    let mut a = App::new(Options {
+        files: vec![d.join("main.cpp")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    wait(&mut a, "diagnostics", |a| diags(a).iter().any(|d| d.1 == 1));
+    let ds = diags(&a);
+    assert!(ds.iter().any(|d| d.0 == 3 && d.2.contains("fehlt")), "{ds:?}");
+    assert!(ds.iter().all(|d| !d.2.contains("iostream")), "C++ headers found: {ds:?}");
+}
+
 fn type_text(a: &mut App, s: &str) {
     for c in s.chars() {
         key(a, if c == '\n' { KeyCode::Enter } else { KeyCode::Char(c) }, M::NONE);

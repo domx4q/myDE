@@ -102,7 +102,7 @@ impl App {
             }
         }
         let due = self.docs.iter().position(|dv| {
-            (dv.doc.lang == Lang::C || dv.doc.lang.id == SHELL)
+            (dv.doc.lang == Lang::C || dv.doc.lang.id == CPP || dv.doc.lang.id == SHELL)
                 && dv.note.is_none()
                 && dv.syntax_version != Some(dv.doc.version())
                 && dv.last_edit.is_none_or(|t| now.saturating_duration_since(t) >= IDLE)
@@ -115,7 +115,9 @@ impl App {
         let path = dv.doc.path.clone();
         let text = dv.doc.rope().to_string();
         let dir = path.parent().map(PathBuf::from).unwrap_or_else(|| self.root.clone());
-        let argv = if dv.doc.lang.id == SHELL { shell_check_argv(&text) } else { self.gcc_check_argv(&path, &dir) };
+        let cpp = dv.doc.lang.id == CPP;
+        let argv =
+            if dv.doc.lang.id == SHELL { shell_check_argv(&text) } else { self.gcc_check_argv(&path, &dir, cpp) };
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             if let Some(out) = check_output(&argv, &dir, text) {
@@ -167,6 +169,8 @@ fn check_output(argv: &[String], dir: &std::path::Path, text: String) -> Option<
 }
 
 const SHELL: &str = "shellscript";
+/// C++ without clangd: g++ checks it like gcc checks C.
+const CPP: &str = "cpp";
 
 /// Shell named in the `#!` line (`sh`, `bash`, `dash`, `ksh`), else bash.
 fn shell_dialect(text: &str) -> &'static str {
@@ -194,15 +198,15 @@ fn shell_check_argv(text: &str) -> Vec<String> {
 }
 
 impl App {
-    /// `gcc -fsyntax-only` for the unsaved text of C file `path`.
-    fn gcc_check_argv(&self, path: &std::path::Path, dir: &std::path::Path) -> Vec<String> {
+    /// `gcc -fsyntax-only` for the unsaved text of C file `path` (`cpp`: `g++` for C++).
+    fn gcc_check_argv(&self, path: &std::path::Path, dir: &std::path::Path, cpp: bool) -> Vec<String> {
         // Like clangd: the subproject's compile_flags.txt (include folders of GTK and the like).
         let project = myde_core::build::subproject(path, &self.root);
         // Its compiler options too, but of what it adds only flags that cannot run programs:
         // checking happens on opening a file of a foreign project.
         let (mut opts, _) = crate::buildopts::load(&project);
         opts.add = myde_core::build::safe_compile_flags(&opts.add.join("\n"), &project);
-        let mut argv = vec![self.config.build.cc.clone()];
+        let mut argv = vec![if cpp { self.config.build.cxx.clone() } else { self.config.build.cc.clone() }];
         argv.extend(opts.apply(&self.config.build).cflags);
         // At most 64 KB: a planted link to /dev/zero must not eat the memory.
         let mut flags = String::new();
@@ -215,7 +219,7 @@ impl App {
         argv.extend(["-fsyntax-only", "-fno-diagnostics-color", "-fmax-errors=50", "-iquote"].map(String::from));
         argv.push(dir.display().to_string());
         let mut argv = myde_core::build::with_byte_columns(argv);
-        argv.extend(["-x", "c", "-"].map(String::from));
+        argv.extend(["-x", if cpp { "c++" } else { "c" }, "-"].map(String::from));
         argv
     }
 
@@ -261,10 +265,17 @@ impl App {
 }
 
 impl App {
-    /// Completion without a server (C only): project symbols, library functions, keywords and
-    /// the words of open C files; `word_start` is where the word being typed begins. Names in
-    /// `taken` (the templates offered) are left out.
-    pub(crate) fn offline_completion(&mut self, word_start: usize, taken: &[CompletionItem]) -> Vec<CompletionItem> {
+    /// Completion without a server: for C project symbols, library functions, keywords and the
+    /// words of open C files; for the other languages (no server installed, e.g. Java on Debian)
+    /// keywords and words of open files of the language, on Ctrl+Space only (`explicit`), not
+    /// while typing. `word_start` is where the word being typed begins. Names in `taken` (the
+    /// templates offered) are left out.
+    pub(crate) fn offline_completion(
+        &mut self,
+        word_start: usize,
+        taken: &[CompletionItem],
+        explicit: bool,
+    ) -> Vec<CompletionItem> {
         let Some(dv) = self.active_doc() else { return Vec::new() };
         let lang = dv.doc.lang;
         // Field values are plain words, as with templates; after `.`/`->` only fields would fit,
@@ -272,7 +283,8 @@ impl App {
         let rope = dv.doc.rope();
         let before = |n: usize| word_start.checked_sub(n).map(|i| rope.char(i));
         let member = before(1) == Some('.') || (before(1) == Some('>') && before(2) == Some('-'));
-        if lang != Lang::C || member || self.in_template() {
+        let c = lang == Lang::C;
+        if member || self.in_template() || (!c && (!explicit || lang.keywords.is_empty())) {
             return Vec::new();
         }
         let item = |label: &str, detail: String, kind: u32, rank: char, call: Option<bool>| CompletionItem {
@@ -293,7 +305,9 @@ impl App {
         let mut out: Vec<CompletionItem> = Vec::new();
         let mut seen: std::collections::HashSet<String> = taken.iter().map(|t| t.label.clone()).collect();
         let root = self.root.clone();
-        for (p, s) in self.c_symbols() {
+        let symbols = if c { self.c_symbols() } else { Vec::new() };
+        let library: &[(&str, &str, &str)] = if c { myde_core::libc::FUNCTIONS } else { &[] };
+        for (p, s) in symbols {
             if !seen.insert(s.name.clone()) {
                 continue;
             }
@@ -306,7 +320,7 @@ impl App {
             let shown = p.strip_prefix(&root).unwrap_or(&p).display().to_string();
             out.push(item(&s.name, format!("{shown}:{}", s.line + 1), kind, '0', call));
         }
-        for (name, header, decl) in myde_core::libc::FUNCTIONS {
+        for (name, header, decl) in library {
             if seen.insert(name.to_string()) {
                 let args = !myde_core::libc::parameter_ranges(decl).is_empty();
                 out.push(item(name, format!("{decl}  <{header}>"), 3, '1', Some(args)));

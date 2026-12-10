@@ -344,13 +344,17 @@ geöffneten Projekts ausführen können (z. B. rust-analyzer `build.rs`, typescr
     [lsp.rust]
     command = ["rust-analyzer"]
 
-Vorgaben und Pakete: `rust-analyzer` (`rustup component add rust-analyzer` oder apt: rust-analyzer),
-`pylsp` (apt: python3-pylsp python3-pyflakes – ohne pyflakes keine Fehleranzeige), `gopls` (apt:
-gopls), `typescript-language-server --stdio` (npm), `bash-language-server start` (npm), `jdtls`,
+Vorgaben und Pakete: `rust-analyzer` (apt: rust-analyzer rust-src, oder `rustup component add
+rust-analyzer rust-src` – ohne rust-src sieht er nichts in `println!` & Co., Umbenennen bliebe
+unvollständig), `pylsp` (apt: python3-pylsp python3-pyflakes – ohne pyflakes keine Fehleranzeige),
+`gopls` (apt: gopls), `typescript-language-server --stdio` (npm), `bash-language-server start` (npm), `jdtls`,
 `sqls`. Mehrere Server laufen gleichzeitig; die Statuszeile zeigt den der aktiven Datei. Steht dort
 „fehlt“, ist der Server nicht installiert (bei rustup oft nur der Platzhalter ohne Komponente);
 „abgestürzt“ nennt die letzte Fehlermeldung des Servers. rust-analyzer prüft mit `cargo check` beim
-Speichern: Compilerfehler erscheinen erst dann.
+Speichern: Compilerfehler erscheinen erst dann. Ohne Server bietet `Ctrl+Space` die Wörter offener
+Dateien der Sprache und ihre Schlüsselwörter an; C++ prüft dann g++ wie gcc C. Nach `Shift+F6` darf
+man sofort tippen: bis der Server antwortet, wartet das Getippte („warte auf den Sprachserver“, `Esc`
+bricht ab) und landet dann in der Umbenennung.
 
 `Ctrl+Alt+L` formatiert C/C++ mit clang-format, sonst mit rustfmt, black, gofmt, prettier (ohne
 Projekt-Konfiguration), shfmt oder sqlformat – ersetzbar mit `[format.<sprache>] command = [...]`.
@@ -393,7 +397,7 @@ globalen Optionen bleiben unter Ctrl+Alt+S › Bauen. `-m32` braucht `sudo apt i
 | `.py` | `python3 datei.py` | `python3` |
 | `.sh` | Shell aus der `#!`-Zeile, sonst `bash` | – |
 | `.go` | `go run .` (mit `go.mod`) bzw. `go run datei.go` | `golang-go` |
-| `.js`, `.ts` | `node datei` (TypeScript ab Node 23.6) | `nodejs` |
+| `.js`, `.ts` | `node datei`; TypeScript vor Node 22.6 erst mit `tsc` nach `build/ts/` | `nodejs`, für `.ts` `node-typescript` |
 | `.java` | `java Datei.java` | `default-jdk` |
 
 Eigene Vorlagen je Sprache in `templates.toml` mit `lang`, z. B. `lang = "rust"` (ohne Angabe: C).
