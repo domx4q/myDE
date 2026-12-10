@@ -160,3 +160,15 @@ fn package_main_is_no_template() {
         assert_eq!(shown(&a), format!("package main{blank}|"));
     }
 }
+
+#[cfg(feature = "format")]
+#[test]
+fn formatting_a_selection_keeps_the_tabs_of_the_file() {
+    if std::process::Command::new("clang-format").arg("--version").output().is_err() {
+        return; // not installed
+    }
+    let mut a = app("tabs", "t.c", "void f(void) {\n\tg();\n«\tif(x)  g();»\n}\n");
+    myde::actions::dispatch(&mut a, "ReformatCode");
+    let text = a.docs[0].doc.rope().to_string();
+    assert_eq!(text, "void f(void) {\n\tg();\n\tif (x)\n\t\tg();\n}\n", "{:?}", a.status());
+}

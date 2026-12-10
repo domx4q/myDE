@@ -162,7 +162,7 @@ impl App {
             return changes;
         }
         let lines: Vec<(usize, usize)> = touched.iter().map(|&(a, b)| (a + 1, b + 1)).collect();
-        let style = crate::format::style_arg(&dv.doc.path, &self.config.format.style, &self.settings);
+        let style = crate::format::style_arg(&dv.doc.path, &self.config.format.style, &self.settings.for_doc(&dv.doc));
         let Ok(repls) =
             crate::format::run_lines(&self.config.format.command, &style, &dv.doc.path, &new.to_string(), &lines)
         else {

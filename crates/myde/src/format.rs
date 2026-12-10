@@ -191,7 +191,7 @@ impl App {
         let rope = dv.doc.rope();
         let p = dv.doc.sels().primary();
         let range = (!p.is_empty()).then(|| (rope.char_to_byte(p.from()), rope.char_to_byte(p.to())));
-        let style = crate::format::style_arg(&dv.doc.path, &self.config.format.style, &self.settings);
+        let style = crate::format::style_arg(&dv.doc.path, &self.config.format.style, &self.settings.for_doc(&dv.doc));
         let result = crate::format::run(&self.config.format.command, &style, &dv.doc.path, &rope.to_string(), range);
         let repls = match result {
             Ok(r) => r,
