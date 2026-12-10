@@ -454,3 +454,38 @@ fn a_missing_folder_is_an_error_and_double_dash_ends_the_options() {
     let help = String::from_utf8_lossy(&help.stdout);
     assert!(help.contains("datei.c:12") && help.contains("myde -- "), "{help}");
 }
+
+// ---- 10. Java: the run configuration's CLASSPATH reaches a program of several files ----
+
+#[cfg(all(feature = "run", feature = "lang-java"))]
+#[test]
+fn the_configured_classpath_reaches_a_java_program_of_several_files() {
+    if !has("javac") {
+        return;
+    }
+    let d = tmp("java-cp");
+    // A library compiled elsewhere, only on the configured CLASSPATH.
+    fs::create_dir_all(d.join("bib/fremd")).unwrap();
+    fs::write(
+        d.join("bib/fremd/Gruss.java"),
+        "package fremd;\npublic class Gruss {\n    public static String text() { return \"aus der Bibliothek\"; }\n}\n",
+    )
+    .unwrap();
+    let built =
+        std::process::Command::new("javac").arg("fremd/Gruss.java").current_dir(d.join("bib")).status().unwrap();
+    assert!(built.success());
+    fs::remove_file(d.join("bib/fremd/Gruss.java")).unwrap();
+    fs::create_dir_all(d.join("p/.myde")).unwrap();
+    let cp = d.join("bib").display().to_string();
+    fs::write(
+        d.join("p/.myde/run.toml"),
+        format!("[[config]]\nname = \"a\"\nfile = \"Main.java\"\nenv = [\"CLASSPATH={cp}\"]\n"),
+    )
+    .unwrap();
+    fs::write(d.join("p/Hilfe.java"), "class Hilfe {\n    static String x() { return fremd.Gruss.text(); }\n}\n")
+        .unwrap();
+    let main = "public class Main {\n    public static void main(String[] a) {\n        System.out.println(Hilfe.x());\n    }\n}\n";
+    let mut a = app(&d, "p/Main.java", main);
+    let out = run_to_end(&mut a);
+    assert!(out.contains("\naus der Bibliothek\n"), "{out}");
+}

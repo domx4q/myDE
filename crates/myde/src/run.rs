@@ -387,6 +387,14 @@ impl App {
         if let Some(c) = config.as_ref().filter(|_| !module) {
             t.cwd = c.cwd_in(&self.config_root(&t.file), &t.cwd);
         }
+        let classpath =
+            config.as_ref().and_then(|c| c.env_pairs().into_iter().find(|(k, v)| k == "CLASSPATH" && !v.is_empty()));
+        if let Some((_, cp)) = classpath.filter(|_| t.kind == Kind::Script) {
+            t.command
+                .iter_mut()
+                .chain(t.steps.iter_mut().map(|s| &mut s.argv))
+                .for_each(|a| build::add_java_classpath(a, &cp));
+        }
         t.config = config;
         t
     }

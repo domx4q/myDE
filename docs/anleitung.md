@@ -444,6 +444,8 @@ Umgebung (`NAME=wert`) und Arbeitsordner je Hauptdatei, gespeichert in `.myde/ru
 (Unter-)Projekt der aktiven Datei.
 In der Liste startet `Enter` und merkt die Wahl für `Shift+F10`, `F4` bearbeitet, `Entf` löscht.
 Argumente schreibt man wie in der Shell (`10 "zwei Wörter"`). `Shift+F9` (Debugger) nutzt sie auch.
+Java: `CLASSPATH=…` gilt auch für Programme aus mehreren Dateien (myDE hängt es an seinen eigenen
+Klassenpfad an, für `javac` wie für `java`).
 
 **Compiler-Optionen eines Projekts** (`Alt+Shift+F10` → „Compiler-Optionen …“, oder Ctrl+Shift+A
 „Compiler-Optionen“): zusätzliche Optionen (`-m32`, `-std=c99`, `-O0`, `-DN=10`), weggelassene
