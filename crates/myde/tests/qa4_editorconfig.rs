@@ -30,10 +30,15 @@ fn project(name: &str, files: &[(&str, &str)]) -> PathBuf {
 /// The arguments the fake formatter got after Ctrl+Alt+L on `file` in `d`, without the fixed
 /// `--no-config --stdin-filepath <file>` of prettier.
 fn args(d: &Path, config: &str, file: &str) -> String {
+    args_for(d, config, file, "x\n")
+}
+
+/// `args` for a file with `text`.
+fn args_for(d: &Path, config: &str, file: &str, text: &str) -> String {
     fs::write(d.join("config/config.toml"), format!("[lsp]\ncommand = []\n{config}")).unwrap();
     let path = d.join(file);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(&path, "x\n").unwrap();
+    fs::write(&path, text).unwrap();
     let mut a = App::new(Options {
         files: vec![path.clone()],
         state_dir: d.join(format!("state-{}", file.len() + config.len())),
@@ -110,6 +115,12 @@ fn prettier_takes_the_indentation_of_the_editorconfig() {
     let d = project("sh", &[(".editorconfig", "root = true\n[*.sh]\nindent_style = space\nindent_size = 2\n")]);
     assert_eq!(args(&d, "", "a.sh"), format!("--filename {}", d.join("a.sh").display()));
     // Nothing for shell scripts in it: the editor's indentation instead of shfmt's tabs.
+    // QA5: the formatter indents like the editor: a file indented with tabs keeps them.
+    let tabbed = "f() {\n\tx\n}\n";
+    assert_eq!(args_for(&d, "", "t.sh", tabbed), "-i 0");
+    let d = project("js-tabbed", &[(".editorconfig", "root = true\n[*]\nindent_style = space\nindent_size = 2\n")]);
+    assert_eq!(args_for(&d, "", "a.js", tabbed), "--use-tabs --tab-width 2");
+    assert_eq!(args_for(&d, "", "b.js", "f() {\n  x\n}\n"), "--tab-width 2");
     let d = project("sh-other", &[(".editorconfig", "root = true\n[*]\ncharset = utf-8\n[*.py]\nindent_size = 2\n")]);
     assert_eq!(args(&d, "", "a.sh"), "-i 4");
 }

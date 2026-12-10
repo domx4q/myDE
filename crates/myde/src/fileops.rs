@@ -193,6 +193,7 @@ impl App {
             if let Some(n) = map(&dv.doc.path) {
                 dv.doc.path = n;
                 dv.doc.stamp = myde_core::fileio::stamp(&dv.doc.path).ok();
+                dv.editorconfig = crate::editorconfig::Indent::of(&dv.doc.path);
                 let lang = myde_core::Lang::from_path(&dv.doc.path);
                 if lang != dv.doc.lang {
                     dv.doc.lang = lang;

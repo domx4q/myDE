@@ -544,10 +544,10 @@ impl App {
         self.docs.get(self.active)
     }
 
-    /// The editor settings for the active file: tabs in Makefiles, Go and files already indented
-    /// with tabs, whatever `use_tabs` says.
+    /// The editor settings for the active file (`DocView::settings`): its `.editorconfig`, tabs in
+    /// Makefiles, Go and files already indented with tabs, whatever `use_tabs` says.
     pub fn doc_settings(&self) -> Settings {
-        self.active_doc().map_or_else(|| self.settings.clone(), |d| self.settings.for_doc(&d.doc))
+        self.active_doc().map_or_else(|| self.settings.clone(), |d| d.settings(&self.settings))
     }
 
     // ---- status ----
@@ -595,6 +595,10 @@ impl App {
             dv.conflict = true;
             self.raise_conflict(i);
             return false;
+        }
+        // `.editorconfig` read per save (not per key): it may have changed since the file was opened.
+        if crate::editorconfig::final_newline(&dv.doc.path) {
+            dv.doc.ensure_final_newline();
         }
         let content = dv.doc.contents();
         let path = dv.doc.path.clone();
@@ -657,6 +661,11 @@ impl App {
                 self.save_places();
                 if self.is_config_file(&path) {
                     self.reload_config();
+                }
+                if path.file_name().is_some_and(|n| n == ".editorconfig") {
+                    for dv in &mut self.docs {
+                        dv.editorconfig = crate::editorconfig::Indent::of(&dv.doc.path);
+                    }
                 }
                 true
             }
@@ -941,6 +950,7 @@ impl App {
             dv.doc.read_only = Some(crate::notes::NOTE_RO.to_string());
         }
         dv.doc.mark_saved(stamp);
+        dv.editorconfig = crate::editorconfig::Indent::of(&dv.doc.path);
         // Not in Local History yet: the next save keeps it first.
         dv.disk_kept = false;
         if let Some(j) = dv.journal.take() {

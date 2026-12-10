@@ -170,11 +170,29 @@ impl Document {
         std::mem::take(&mut self.log)
     }
 
-    /// The first indented line starts with a tab (looked for near the top only: asked on every edit).
-    pub fn indented_with_tabs(&self) -> bool {
+    /// Whether the first indented line starts with a tab (`Some(false)`: with two blanks); `None`
+    /// without one. Looked for near the top only: asked on every edit.
+    pub fn indented_with_tabs(&self) -> Option<bool> {
         let start = |l: usize| self.rope.line(l).chars().take(2).collect::<String>();
         let indented = |s: &String| s.starts_with('\t') || s == "  ";
-        (0..self.rope.len_lines().min(500)).map(start).find(indented).is_some_and(|s| s.starts_with('\t'))
+        (0..self.rope.len_lines().min(500)).map(start).find(indented).map(|s| s.starts_with('\t'))
+    }
+
+    /// Ends a text that is not empty with a line break (`insert_final_newline`). The carets stay
+    /// and undo takes the break together with the last edit; true when it was added.
+    pub fn ensure_final_newline(&mut self) -> bool {
+        let len = self.rope.len_chars();
+        if self.read_only.is_some() || len == 0 || self.rope.char(len - 1) == '\n' {
+            return false;
+        }
+        let tx = Transaction::new(&self.rope, vec![Change { from: len, to: len, text: "\n".into() }]);
+        let inverse = tx.invert();
+        tx.apply(&mut self.rope);
+        self.map_marks(&tx);
+        self.log.push(tx.changes().to_vec());
+        self.history.append(tx, inverse, self.sels.clone(), Instant::now());
+        self.version += 1;
+        true
     }
 
     pub fn contents(&self) -> String {

@@ -386,10 +386,26 @@ SQLite-Datei. Live Templates: `sel`, `selj` (JOIN), `selg` (GROUP BY), `ins`, `u
 
 **Einrückung:** Enter rückt nach `{`, `[`, in Python und YAML nach `:`, in Shell-Skripten nach `then`,
 `do`, `else` und `case … in` eine Stufe ein, außer in C und C++ auch nach `(`; ein Kommentar dahinter
-stört nicht. Ist eine Datei schon mit Tabs eingerückt (die erste eingerückte Zeile zählt), bleibt myDE
-dort bei Tabs. Python: nach `"""` steht das Ende `"""` schon da.
+stört nicht. Python: nach `"""` steht das Ende `"""` schon da.
 
-**Makefile und Go:** Einrückung immer mit Tabs, egal was `use_tabs` sagt – make führt nur
+**`.editorconfig`:** Hat das Projekt eine `.editorconfig` (vom Ordner der Datei aufwärts bis
+`root = true`), gelten ihre `indent_style`, `indent_size` und `tab_width` des passenden Abschnitts
+(`[*]`, `[*.py]`, `[*.{js,ts}]`, `[src/**.js]` …) für Tab, Enter und das Formatieren – vor
+`[editor]` in der `config.toml`, wie in JetBrains-IDEs. `indent_size = tab` heißt Tabs (wie bei
+prettier); Breiten über 16 zählen als 16. Vorrang hat die Datei selbst: Ist sie schon mit Tabs
+eingerückt (die erste eingerückte Zeile zählt), bleibt myDE dort bei Tabs, ist sie mit Leerzeichen
+eingerückt, bei Leerzeichen – gemischt bricht Python ab (`TabError`). myDE liest die `.editorconfig`
+beim Öffnen und Neuladen einer Datei und wenn man eine `.editorconfig` in myDE speichert; außerhalb
+geändert wirkt sie ab dem nächsten Öffnen. `insert_final_newline = true` hängt beim Speichern (auch
+dem automatischen) einen Zeilenumbruch an, wenn die letzte Zeile keinen hat – auch im Editor: der
+Cursor bleibt stehen, `Ctrl+Z` nimmt ihn mit der letzten Änderung zurück. Leere und schreibgeschützte
+Dateien bleiben, wie sie sind; `false` entfernt keinen Zeilenumbruch. `max_line_length` ist die
+Zeilenlänge beim Formatieren (s. u.). Diese beiden Schlüssel liest myDE bei jedem Speichern bzw.
+Formatieren neu. Andere Schlüssel (`end_of_line`, `charset`, `trim_trailing_whitespace` …) liest
+myDE nicht.
+
+**Makefile und Go:** Einrückung immer mit Tabs, egal was `use_tabs` oder eine `.editorconfig` sagt
+(gofmt setzt ohnehin Tabs; ihre Breite gilt) – make führt nur
 Befehlszeilen aus, die mit einem Tab beginnen. Enter nach `ziel: abhängigkeiten` setzt den Tab
 selbst; beginnt eine Befehlszeile doch mit Leerzeichen (eingefügt oder aus einem anderen Editor),
 nennt myDE beim Speichern die Zeile.
@@ -423,14 +439,18 @@ TypeScript `{ x }`), fragt ein Dialog nach dem neuen Namen, und der Server schre
 `Ctrl+Alt+L` formatiert C/C++ mit clang-format, sonst mit rustfmt, black, gofmt, prettier (ohne
 Projekt-Konfiguration), shfmt oder sqlformat – ersetzbar mit `[format.<sprache>] command = [...]`.
 Außerhalb von C/C++ immer die ganze Datei, auch bei einer Auswahl. rustfmt bekommt die `edition` aus
-der `Cargo.toml` der Datei. shfmt und prettier rücken ein wie der Editor (Einrückungsbreite; Tabs, wenn die
-Datei mit Tabs eingerückt ist oder `use_tabs` gilt), außer das Projekt hat eine eigene Einstellung. Eine
-`.editorconfig` (vom Ordner der Datei aufwärts bis `root = true`) liest myDE für prettier selbst:
-`indent_style`, `indent_size` und `tab_width` des passenden Abschnitts (`[*]`, `[*.js]`, `[*.{js,ts}]`,
-`[src/**.js]` …) gelten statt der Werte des Editors; der Editor selbst rückt weiter nach seinen
-Einstellungen ein. shfmt liest die `.editorconfig` selbst, wenn sie für die Datei die Einrückung oder
-einen shfmt-Schlüssel festlegt. Bei `.prettierrc*` oder `prettier.config.*` bekommt prettier keine
+der `Cargo.toml` der Datei. shfmt und prettier rücken ein wie der Editor (Breite, Tabs oder
+Leerzeichen, mit der `.editorconfig`, s. o.), außer das Projekt hat eine eigene Einstellung. shfmt
+liest die `.editorconfig` selbst, wenn sie für die Datei die Einrückung oder einen shfmt-Schlüssel
+festlegt – außer die Datei ist anders eingerückt, als sie sagt: dann bleibt es wie im Editor. Bei
+`.prettierrc*` oder `prettier.config.*` bekommt prettier keine
 Vorgabe und rückt mit seinen eigenen 2 Leerzeichen ein (diese Dateien liest es nicht, s. o.).
+`max_line_length` der `.editorconfig` bekommen clang-format (`ColumnLimit`, sonst 120), prettier
+(`--print-width`), black (`-l`) und rustfmt (`max_width`); `off` heißt die eigene Vorgabe des
+Formatierers, Werte über 1000 zählen als 1000. Hat das Projekt eine eigene Einstellung, gilt diese:
+`.clang-format`, `[format] style`, `.prettierrc*`, eine `pyproject.toml` mit `[tool.black]`,
+`rustfmt.toml` oder `.rustfmt.toml`. shfmt und gofmt kennen keine Zeilenlänge; ein Befehl aus
+`[format.<sprache>] command` bekommt nichts dazu. Im Editor selbst ändert sie nichts.
 
 **Unterprojekte:** Liegen in einem Repository mehrere Projekte in Unterordnern, gehört jede Datei
 zum nächsten Ordner über ihr mit `Makefile`, `CMakeLists.txt`, `compile_flags.txt`,

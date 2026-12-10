@@ -81,14 +81,16 @@ impl Settings {
         s
     }
 
-    /// Like `for_lang`, and tabs where the file itself is indented with them: both in one block
-    /// break Python and look ragged everywhere else.
+    /// Tabs or spaces as the file itself is indented (both in one block break Python and look
+    /// ragged everywhere else), then `for_lang`.
     pub fn for_doc(&self, doc: &Document) -> Settings {
-        let mut s = self.for_lang(doc.lang);
-        if doc.indented_with_tabs() {
-            s.indent_unit = "\t".into();
+        let mut s = self.clone();
+        match doc.indented_with_tabs() {
+            Some(true) => s.indent_unit = "\t".into(),
+            Some(false) if s.indent_unit == "\t" => s.indent_unit = " ".repeat(s.tab_width),
+            _ => {}
         }
-        s
+        s.for_lang(doc.lang)
     }
 
     pub fn indent_width(&self) -> usize {

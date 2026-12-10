@@ -87,6 +87,24 @@ impl History {
         }
     }
 
+    /// Adds a step to the last group (a new one without), so undo never stops at it alone. Like
+    /// every edit it clears redo: a group recorded before it would not fit the text any more.
+    pub fn append(&mut self, tx: Transaction, inverse: Transaction, sels: Selections, now: Instant) {
+        self.redo.clear();
+        match self.undo.last_mut() {
+            Some(g) => g.steps.push((tx, inverse)),
+            None => self.undo.push(Group {
+                steps: vec![(tx, inverse)],
+                before: sels.clone(),
+                after: sels,
+                kind: EditKind::Other,
+                last: now,
+                last_char: None,
+                open: false,
+            }),
+        }
+    }
+
     /// Every step until `end_join` becomes one undo group; undoing it goes back to `before`.
     pub fn begin_join(&mut self, before: Selections) {
         self.break_group();

@@ -5,7 +5,7 @@ use myde_core::journal::Journal;
 use myde_core::lexer::{Highlighter, Sem};
 use myde_core::template::Session;
 use myde_core::text::last_line;
-use myde_core::{Document, Selections};
+use myde_core::{Document, Selections, Settings};
 use myde_tui::view::ViewState;
 use std::path::PathBuf;
 use std::time::Instant;
@@ -118,6 +118,8 @@ pub struct DocView {
     pub side: bool,
     /// Git: `HEAD` text, change blocks, annotations (Spec 11.5).
     pub git: crate::git::DocGit,
+    /// What the project's `.editorconfig` sets: read on open, reload, rename and when one is saved.
+    pub editorconfig: crate::editorconfig::Indent,
 }
 
 impl DocView {
@@ -138,6 +140,7 @@ impl DocView {
 
     pub fn new(doc: Document) -> Self {
         Self {
+            editorconfig: crate::editorconfig::Indent::of(&doc.path),
             hl: Highlighter::new(doc.lang),
             doc,
             view: ViewState::default(),
@@ -167,6 +170,12 @@ impl DocView {
             side: false,
             git: Default::default(),
         }
+    }
+
+    /// The indentation for this file, for typing and for formatters: config.toml's `base`, then
+    /// the `.editorconfig`, then the file's own (tabs or spaces), then the language's (Makefile, Go).
+    pub fn settings(&self, base: &Settings) -> Settings {
+        self.editorconfig.apply(base).for_doc(&self.doc)
     }
 
     pub fn title(&self) -> String {
