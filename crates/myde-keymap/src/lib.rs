@@ -43,6 +43,24 @@ pub fn legacy_unreachable(ks: KeyStroke) -> bool {
     }
 }
 
+/// End of the message for a user keymap that works except for what the message names.
+pub const PARTIAL: &str = " – die übrigen Tasten gelten";
+
+/// What myDE cannot take over from the user's keymap.
+fn skipped(user: &str) -> Option<String> {
+    let layer = parse_layer(user).ok()?;
+    if let Some((id, key)) = layer.unknown.first() {
+        let more = match layer.unknown.len() {
+            1 => String::new(),
+            n => format!(" und {} weitere", n - 1),
+        };
+        return Some(format!("unbekannte Taste „{key}“ ({id}){more}"));
+    }
+    // JetBrains' own Linux variants differ from "Default for XWin" in a few keys only.
+    let parent = layer.parent.filter(|p| p != "$default" && !p.starts_with("Default for "))?;
+    Some(format!("parent „{parent}“ gibt es in myDE nicht, es gilt $default"))
+}
+
 impl Keymap {
     /// For terminals without the kitty keyboard protocol (Spec 7.11): every action `used` accepts
     /// whose shortcuts all need keys such a terminal cannot send gets Alt+Shift with the letter of
@@ -124,11 +142,12 @@ impl Keymap {
         Self::from_layers(&[DEFAULT, XWIN, MYDE]).expect("built-in keymap is valid")
     }
 
-    /// Built-in layers plus the user's JetBrains keymap. On error: built-in keymap and message.
+    /// Built-in layers plus the user's JetBrains keymap. On error: built-in keymap and message; a
+    /// message ending in `PARTIAL` only names what was left out.
     pub fn load(user_xml: Option<&str>) -> (Self, Option<String>) {
         let Some(user) = user_xml else { return (Self::builtin(), None) };
         match Self::from_layers(&[DEFAULT, XWIN, MYDE, user]) {
-            Ok(km) => (km, None),
+            Ok(km) => (km, skipped(user).map(|e| format!("keymap.xml: {e}{PARTIAL}"))),
             Err(e) => (Self::builtin(), Some(format!("keymap.xml: {e}"))),
         }
     }

@@ -65,6 +65,8 @@ Sind clangd oder clang-format nur mit Versionsnummer installiert (`clangd-19`,
 
 Einstellungen liegen in `config/` neben dem Programm (`config.toml`, `keymap.xml` im JetBrains-Format,
 `templates.toml` für eigene Live Templates). Fehlt der Ordner, liest myDE `~/.config/myde`.
+`keymap.xml` ergänzt JetBrains' Standard-Keymap. Baut sie auf einer anderen auf (`parent="Eclipse"`, Emacs …),
+gelten nur die Tasten, die in der Datei selbst stehen; myDE meldet das beim Start, ebenso unbekannte Tasten.
 Sicherungen (Absturz-Journal, Local History, Papierkorb) liegen in `~/.local/state/myde`;
 ist der Ordner nicht beschreibbar, in `state/` neben dem Programm.
 Dateien in UTF-8 oder Latin-1 (ISO-8859-1, z. B. alte Windows-Dateien mit Umlauten) bleiben beim

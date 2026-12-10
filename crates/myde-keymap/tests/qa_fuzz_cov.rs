@@ -126,7 +126,9 @@ proptest! {
             prop_assert_eq!(parsed.len(), want, "{}", xml);
         }
         let (km, err) = Keymap::load(Some(&xml));
-        prop_assert!(err.is_none());
+        // A message exactly if a key was skipped, and then the rest still counts.
+        prop_assert_eq!(err.is_some(), !layer.unknown.is_empty());
+        prop_assert!(err.is_none_or(|e| e.ends_with(myde_keymap::PARTIAL)));
         for (id, parsed) in &layer.actions {
             for &(a, b) in parsed {
                 let found = match b {

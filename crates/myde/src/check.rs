@@ -359,6 +359,7 @@ fn settings(config_dir: &Path) -> Item {
             ),
             None => Item::ok("Einstellungen", config_dir.display().to_string()),
         },
+        Some(e) if e.ends_with(myde_keymap::PARTIAL) => Item::warn("Einstellungen", e, ""),
         Some(e) => Item::fail("Einstellungen", e, format!("Standardwerte statt {}", config_dir.display())),
     }
 }
