@@ -967,6 +967,7 @@ impl App {
         // gdb reports the end over its own pipe: the program's last output (`fertig`) may still
         // be on its way through the terminal and has to show before the end line.
         self.debug.console.drain(Duration::from_millis(50), Duration::from_millis(500));
+        self.debug.console.detach();
         self.debug.console.line_start();
         self.debug.console.print(&format!("\x1b[90m{text}\x1b[0m\n"));
         if !self.status.as_ref().is_some_and(|s| s.1) {

@@ -502,3 +502,17 @@ fn shift_page_up_scrolls_the_console_of_a_running_program() {
     let text = ended(&mut a);
     assert!(text.contains("Programm beendet (Code 0)"), "the program got nothing but Enter: {text}");
 }
+
+#[test]
+fn the_output_of_an_ended_session_keeps_its_line_ends_in_a_narrower_window() {
+    let prog = "#include <stdio.h>\nint main(void) {\n    printf(\"%090d ende\\n\", 1);\n    return 0;\n}\n";
+    let Some(mut a) = debug("dbgnarrow", "main.c", prog, &[]) else { return };
+    until(&mut a, "gdb", |a| a.debug_active());
+    assert!(ended(&mut a).contains("1 ende"));
+    for width in [110, 50, 110] {
+        let mut t = Terminal::new(TestBackend::new(width, 32)).unwrap();
+        t.draw(|f| a.render(f)).unwrap();
+        a.tick(Instant::now());
+    }
+    assert!(a.debug.console.text().contains("1 ende"), "{}", a.debug.console.text());
+}

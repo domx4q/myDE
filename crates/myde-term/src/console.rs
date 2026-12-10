@@ -233,6 +233,12 @@ impl Console {
         }
     }
 
+    /// Lets go of a terminal whose program ended elsewhere (`Proc::tty`, which never ends itself).
+    pub fn detach(&mut self) {
+        self.show_pending(true);
+        self.proc = None;
+    }
+
     /// The output of `p` goes to this screen; `pipe`: it prints `\n` without `\r`.
     pub fn attach(&mut self, p: Proc, pipe: bool) {
         self.show_pending(true);
