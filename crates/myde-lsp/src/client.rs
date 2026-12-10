@@ -36,7 +36,8 @@ pub fn classify(msg: Value) -> LspEvent {
     match (msg.get("id"), method) {
         (Some(id), Some(method)) => LspEvent::Request { id: id.clone(), method, params },
         (Some(id), None) => {
-            let result = match msg.get("error") {
+            // `"error": null` beside a result is no error.
+            let result = match msg.get("error").filter(|e| !e.is_null()) {
                 Some(e) => Err(e.get("message").and_then(Value::as_str).unwrap_or("Fehler").to_string()),
                 None => Ok(msg.get("result").cloned().unwrap_or(Value::Null)),
             };

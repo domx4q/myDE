@@ -203,6 +203,7 @@ impl App {
                 text: t.abbr.clone(),
                 snippet: false,
                 range: None,
+                extra: Vec::new(),
             })
             .collect()
     }

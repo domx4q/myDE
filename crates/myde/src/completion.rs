@@ -9,7 +9,7 @@ use myde_core::template;
 use myde_core::text::{indent_of, is_word_char, line_start, line_string};
 #[cfg(feature = "lsp")]
 use myde_core::textpos::to_lsp_in;
-use myde_core::textpos::{CompletionItem, Signature, from_lsp_in, strip_snippet};
+use myde_core::textpos::{CompletionItem, Signature, edits_to_changes_in, from_lsp_in, strip_snippet};
 use myde_core::{Change, Edit, Selection, Selections, Transaction};
 #[cfg(feature = "lsp")]
 use myde_lsp::protocol::{parse_completion, parse_signature_help, path_to_uri, pos_json};
@@ -56,6 +56,13 @@ fn humps(pattern: &[char], s: &[char]) -> bool {
     true
 }
 
+/// What the typed word is compared with: `$`, `#`, `?.` before a name (JavaScript, TypeScript) are
+/// never part of the word.
+fn filter_name(it: &CompletionItem) -> &str {
+    let name = it.filter.trim_start_matches(['$', '#', '?', '.']);
+    if name.is_empty() { &it.filter } else { name }
+}
+
 pub fn filter(items: &[CompletionItem], prefix: &str) -> Vec<usize> {
     let lower = prefix.to_lowercase();
     let pattern: Vec<char> = prefix.chars().collect();
@@ -63,13 +70,14 @@ pub fn filter(items: &[CompletionItem], prefix: &str) -> Vec<usize> {
         .iter()
         .enumerate()
         .filter_map(|(i, it)| {
-            let rank = if it.filter == prefix {
+            let name = filter_name(it);
+            let rank = if name == prefix {
                 0
-            } else if it.filter.starts_with(prefix) {
+            } else if name.starts_with(prefix) {
                 1
-            } else if it.filter.to_lowercase().starts_with(&lower) {
+            } else if name.to_lowercase().starts_with(&lower) {
                 2
-            } else if humps(&pattern, &it.filter.chars().collect::<Vec<_>>()) {
+            } else if humps(&pattern, &name.chars().collect::<Vec<_>>()) {
                 3
             } else {
                 return None;
@@ -162,6 +170,7 @@ impl App {
 
     #[cfg(feature = "lsp")]
     pub(crate) fn on_completion(&mut self, id: u64, result: Value) {
+        let linked = self.in_template();
         let Some(c) = &mut self.completion else { return };
         if c.waiting != Some(id) {
             return;
@@ -170,6 +179,8 @@ impl App {
         // Template entries were added when the request started; keep them after the server's items.
         let templates: Vec<CompletionItem> = c.items.drain(..).filter(|it| it.kind == TEMPLATE_KIND).collect();
         (c.items, c.incomplete) = parse_completion(&result);
+        // In linked fields the same text goes to every caret: no place for edits elsewhere.
+        c.items.retain(|it| !linked || it.extra.is_empty());
         c.items.extend(templates);
         self.refilter_completion();
     }
@@ -243,11 +254,15 @@ impl App {
             // The server's range may start before the word (`#include <sys/…`), but never on
             // another line; in linked fields not before the word (it would reach the next field).
             let earliest = if linked { c.anchor } else { line_start(rope, rope.char_to_line(head)) };
-            let start = item
-                .range
-                .map(|r| from_lsp_in(rope, r.0, enc))
-                .filter(|&s| earliest <= s && s <= head)
-                .unwrap_or(c.anchor);
+            let start =
+                item.range.map(|r| from_lsp_in(rope, r.0, enc)).filter(|&s| earliest <= s && s <= head).unwrap_or_else(
+                    || {
+                        // `$name`, `#name` without a range: the sign before the word is typed already.
+                        let sign = text.chars().next().filter(|s| matches!(s, '$' | '#'));
+                        let typed = earliest < c.anchor && sign == Some(rope.char(c.anchor - 1));
+                        c.anchor - usize::from(typed)
+                    },
+                );
             let mut end = head;
             if replace {
                 while end < rope.len_chars() && is_word_char(rope.char(end)) {
@@ -258,13 +273,18 @@ impl App {
             let heads: Vec<usize> =
                 if linked { d.sels().ranges().iter().map(|s| s.head).collect() } else { vec![head] };
             let n = text.chars().count() as isize;
-            let (mut changes, mut sels, mut delta) = (Vec::new(), Vec::new(), 0isize);
+            // Made for the text before the last letters were typed: before the word that is the same.
+            let mut changes = edits_to_changes_in(rope, &item.extra, enc)?;
+            let grown = |c: &Change| c.text.chars().count() as isize - (c.to - c.from) as isize;
+            let mut delta: isize = changes.iter().filter(|c| c.to <= start).map(grown).sum();
+            let mut sels = Vec::new();
             for h in heads {
                 let (from, to) = (h.saturating_sub(back), (h + fwd).min(rope.len_chars()));
                 sels.push(Selection::caret((from as isize + delta) as usize + caret));
                 delta += n - (to - from) as isize;
                 changes.push(Change { from, to, text: text.clone() });
             }
+            changes.sort_by_key(|c| c.from);
             if changes.windows(2).any(|w| w[1].from < w[0].to) {
                 return None;
             }
@@ -379,6 +399,7 @@ mod tests {
             text: label.into(),
             snippet: false,
             range: None,
+            extra: Vec::new(),
         }
     }
 

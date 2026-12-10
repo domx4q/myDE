@@ -301,6 +301,7 @@ impl App {
             },
             snippet: call == Some(true),
             range: None,
+            extra: Vec::new(),
         };
         let mut out: Vec<CompletionItem> = Vec::new();
         let mut seen: std::collections::HashSet<String> = taken.iter().map(|t| t.label.clone()).collect();
