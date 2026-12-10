@@ -170,11 +170,12 @@ impl Document {
         std::mem::take(&mut self.log)
     }
 
-    /// The first indented line starts with a tab (looked for near the top only: asked on every edit).
-    pub fn indented_with_tabs(&self) -> bool {
+    /// Whether the first indented line starts with a tab (`Some(false)`: with two blanks); `None`
+    /// without one. Looked for near the top only: asked on every edit.
+    pub fn indented_with_tabs(&self) -> Option<bool> {
         let start = |l: usize| self.rope.line(l).chars().take(2).collect::<String>();
         let indented = |s: &String| s.starts_with('\t') || s == "  ";
-        (0..self.rope.len_lines().min(500)).map(start).find(indented).is_some_and(|s| s.starts_with('\t'))
+        (0..self.rope.len_lines().min(500)).map(start).find(indented).map(|s| s.starts_with('\t'))
     }
 
     pub fn contents(&self) -> String {

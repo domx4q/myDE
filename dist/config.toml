@@ -6,6 +6,7 @@
 # tab_width = 4
 # indent_size = 4
 # use_tabs = false
+## Die .editorconfig eines Projekts geht vor; eine schon eingerückte Datei behält Tabs oder Leerzeichen.
 ## Anführungszeichen oder öffnende Klammer über einer Auswahl umschließt sie (wie JetBrains):
 # surround_selection = true
 ## Automatisch speichern nach so vielen Millisekunden ohne Tastendruck:

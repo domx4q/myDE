@@ -1,8 +1,54 @@
 //! What a project's `.editorconfig` (editorconfig.org) sets for a file: read as data only, for
-//! formatters that run without their own configuration. The editor itself does not use it.
+//! the editor's indentation and for formatters that run without their own configuration.
 
+use myde_core::Settings;
 use std::collections::HashMap;
 use std::path::Path;
+
+/// The indentation an `.editorconfig` sets for a file; `None` where it says nothing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Indent {
+    pub tabs: Option<bool>,
+    pub size: Option<usize>,
+    pub tab_width: Option<usize>,
+}
+
+impl Indent {
+    /// Reads the `.editorconfig` files for `file` (once per open or reload: not per key).
+    pub fn of(file: &Path) -> Indent {
+        let ec = properties(file);
+        let get = |k: &str| ec.get(k).map(String::as_str);
+        // At most 16, like config.toml: a huge number would make lines of millions of blanks.
+        let num = |k: &str| get(k).and_then(|v| v.parse::<usize>().ok()).filter(|&n| n > 0).map(|n| n.min(16));
+        // The way prettier maps it: `indent_size = tab` means tabs.
+        let tabs = if get("indent_size") == Some("tab") {
+            Some(true)
+        } else {
+            get("indent_style").and_then(|s| match s {
+                "tab" => Some(true),
+                "space" => Some(false),
+                _ => None,
+            })
+        };
+        Indent { tabs, size: num("indent_size"), tab_width: num("tab_width") }
+    }
+
+    /// `base` (config.toml) with what the `.editorconfig` sets: it wins, as in JetBrains IDEs.
+    pub fn apply(&self, base: &Settings) -> Settings {
+        let mut s = base.clone();
+        if let Some(n) = self.tab_width.or(self.size) {
+            s.tab_width = n;
+        }
+        if self.tabs.unwrap_or(base.indent_unit == "\t") {
+            s.indent_unit = "\t".into();
+        } else if let Some(n) = self.size.or(self.tab_width) {
+            s.indent_unit = " ".repeat(n);
+        } else if base.indent_unit == "\t" {
+            s.indent_unit = " ".repeat(base.tab_width);
+        }
+        s
+    }
+}
 
 /// One `[glob]` section with its `key = value` pairs.
 type Section = (String, Vec<(String, String)>);

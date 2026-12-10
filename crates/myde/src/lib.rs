@@ -27,7 +27,6 @@ pub mod debug;
 pub mod debug;
 pub mod dialogs;
 pub mod docview;
-#[cfg(feature = "format")]
 pub mod editorconfig;
 pub mod events;
 #[cfg(feature = "lsp")]
