@@ -116,10 +116,10 @@ fn write_new(path: &Path, data: &[u8]) -> std::io::Result<()> {
     })
 }
 
-/// The text of a note, or None for bytes that are not text (PDFs, images, …).
-fn displayable(bytes: &[u8]) -> Option<String> {
-    let text = String::from_utf8(bytes.to_vec()).ok()?;
-    (!text.contains('\0')).then_some(text)
+/// The text of a note as the editor reads files (not UTF-8: ISO-8859-1), or None for bytes that
+/// are not text (PDFs, images, …).
+fn displayable(bytes: Vec<u8>) -> Option<String> {
+    (!bytes.contains(&0)).then(|| crate::places::decode(bytes))
 }
 
 pub fn is_markdown(rel: &str) -> bool {
@@ -195,13 +195,22 @@ impl App {
         if self.feature_on(crate::features::Feature::Media) && self.open_media_note(rel, &name, path.clone(), &bytes) {
             return true;
         }
-        let Some(text) = displayable(&bytes) else {
+        let Some(text) = displayable(bytes) else {
             self.set_status(format!("{name} ist keine Textdatei und kann nicht angezeigt werden"));
             return false;
         };
         let doc = match myde_core::fileio::load(&path) {
-            Ok(l) if path.is_file() && l.read_only.is_none() => Document::from_loaded(path, l),
-            _ => Document::new(path, &text),
+            // With the file's stamp, also when it is write-protected: without one the next check
+            // would report the note as changed on disk.
+            Ok(l) if l.stamp.is_some() => Document::from_loaded(path, l),
+            // Embedded: LF only in the buffer, like a loaded file.
+            _ => {
+                let mut doc = Document::new(path, &text.replace("\r\n", "\n"));
+                if text.contains("\r\n") {
+                    doc.line_ending = myde_core::fileio::LineEnding::CrLf;
+                }
+                doc
+            }
         };
         let mut dv = DocView::new(doc);
         dv.doc.read_only = Some(NOTE_RO.to_string());
@@ -281,6 +290,10 @@ impl App {
                 let (image, pdf) = (crate::media::is_image(&n.rel), crate::media::is_pdf(&n.rel));
                 #[cfg(not(feature = "media"))]
                 let image = false;
+                // Only SVG pictures are text: the others are not even read (on every key typed).
+                if image && !n.rel.to_ascii_lowercase().ends_with(".svg") {
+                    return None;
+                }
                 // An open picture's tab shows an info line, not the note's text.
                 let open =
                     (!image).then(|| self.docs.iter().find(|d| d.doc.path == path).map(|d| d.doc.contents())).flatten();
@@ -289,7 +302,7 @@ impl App {
                     // PDFs: only prepared text; a search never starts pdftotext for every file.
                     #[cfg(feature = "media")]
                     None if media && pdf => self.prepared_pdf_text(&n.rel)?,
-                    None => displayable(&self.notes.notes.read(&n.rel)?)?,
+                    None => displayable(self.notes.notes.read(&n.rel)?)?,
                 };
                 Some((path, text))
             })

@@ -122,7 +122,8 @@ struct Builder {
     inl: Option<(InlKind, Inl)>,
     styles: Styles,
     links: Vec<(String, usize)>,
-    image: Option<String>,
+    /// Alternative text and address of the image being read.
+    image: Option<(String, String)>,
     code: Option<(Option<Lang>, String)>,
 }
 
@@ -162,7 +163,7 @@ impl Builder {
             code.push_str(t);
             return;
         }
-        if let Some(alt) = &mut self.image {
+        if let Some((alt, _)) = &mut self.image {
             alt.push_str(t);
             return;
         }
@@ -200,7 +201,12 @@ impl Builder {
                 // Notes are mostly C: a block without a name is C too.
                 let lang = match kind {
                     CodeBlockKind::Indented => Some(Lang::C),
-                    CodeBlockKind::Fenced(name) => match name.split_whitespace().next().unwrap_or("") {
+                    // Also `rust,ignore` and pandoc's `{.c .numberLines}`.
+                    CodeBlockKind::Fenced(name) => match name
+                        .split(|c: char| c.is_whitespace() || matches!(c, ',' | '{' | '}'))
+                        .find(|s| !s.is_empty())
+                        .map_or("", |n| n.trim_start_matches('.'))
+                    {
                         "" => Some(Lang::C),
                         n => Lang::from_name(n),
                     },
@@ -238,7 +244,7 @@ impl Builder {
                 let at = self.inl.as_ref().map_or(0, |(_, i)| i.len());
                 self.links.push((dest_url.to_string(), at));
             }
-            Tag::Image { .. } => self.image = Some(String::new()),
+            Tag::Image { dest_url, .. } => self.image = Some((String::new(), dest_url.to_string())),
             _ => {}
         }
     }
@@ -331,7 +337,9 @@ impl Builder {
                 }
             }
             TagEnd::Image => {
-                if let Some(alt) = self.image.take() {
+                if let Some((alt, url)) = self.image.take() {
+                    // `![](netz.png)`: the file name at least says which one.
+                    let alt = if alt.trim().is_empty() { url.rsplit('/').next().unwrap_or("") } else { &alt };
                     self.text(&format!("[Bild: {alt}]"), Look { dim: true, ..Look::default() });
                 }
             }
@@ -696,6 +704,8 @@ fn table_lines(head: &[Inl], rows: &[Vec<Inl>], w: usize) -> Vec<Line> {
 
 pub fn render(src: &str, width: usize) -> Rendered {
     let width = width.max(1);
+    // A byte order mark (Windows editors) would hide a heading, list or table in the first line.
+    let src = src.strip_prefix('\u{feff}').unwrap_or(src);
     let mut blocks = Vec::new();
     let lines = layout(&parse(src), width, false, 0, &mut blocks);
     let headings =
@@ -836,6 +846,19 @@ mod tests {
 mod qa_tests {
     use super::*;
     use proptest::prelude::*;
+
+    #[test]
+    fn images_without_a_text_show_their_file() {
+        assert_eq!(render("![](bilder/netz.png) ![ ](a.svg)", 60).texts(), ["[Bild: netz.png] [Bild: a.svg]"]);
+    }
+
+    #[test]
+    fn code_blocks_with_attributes_keep_their_language() {
+        for name in ["c", "C title=\"x\"", "c,ignore", "{.c .numberLines}", "{c}", "h"] {
+            let r = render(&format!("~~~{name}\nint x;\n~~~\n"), 20);
+            assert!(r.lines[0].spans.iter().any(|(_, l)| l.tok.is_some()), "{name}");
+        }
+    }
 
     #[test]
     fn tabs_in_text_are_blanks() {

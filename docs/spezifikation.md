@@ -398,7 +398,7 @@ Jeder externe Aufruf hat ein Zeitlimit (10 s, clangd 20 s); ein hängendes Progr
 
 **Öffnen.** Tab-Titel „Notiz: name.md“.
 - `.md`/`.markdown` → Leseansicht (unten).
-- Sonst, wenn gültiges UTF-8: schreibgeschützter Editor-Tab (`.c`/`.h` mit C-Farben, sonst ohne), Grund „Notiz – F4 zum Bearbeiten“.
+- Sonst, wenn Text (UTF-8, sonst ISO-8859-1; kein Null-Byte): schreibgeschützter Editor-Tab (`.c`/`.h` mit C-Farben, sonst ohne), Grund „Notiz – F4 zum Bearbeiten“.
 - Sonst Statusmeldung „name.pdf kann noch nicht angezeigt werden (PDFs und Bilder: M5d)“.
 - Eine schon offene Notiz wird nur aktiviert.
 
@@ -418,7 +418,7 @@ Jeder externe Aufruf hat ein Zeitlimit (10 s, clangd 20 s); ein hängendes Progr
 | Tabelle | Rahmen mit `─│┼`, Spalten nach Inhalt; zu breit → Spalten anteilig schmaler, Zellen umgebrochen |
 | `---` | `─` über die ganze Breite |
 | Link | Text unterstrichen, danach grau ` (adresse)` (entfällt, wenn gleich dem Text) |
-| Bild | grau `[Bild: alt-text]` |
+| Bild | grau `[Bild: alt-text]` (ohne Text: Dateiname) |
 | HTML | als Text |
 
 Bedienung:
@@ -431,7 +431,7 @@ Bedienung:
 
 **Suche.**
 - `Ctrl+Shift+N` und Search Everywhere (Double-Shift) listen auch Notizen (Ordner + eingebettet), Pfad als `Notiz: pfad`, und öffnen sie wie oben.
-- `Ctrl+Shift+F`: Schalter „Bereich: Projekt / Notizen“ (`Alt+N` wechselt, Anzeige in der Kopfzeile). Aus dem Notizfenster, einer Leseansicht oder einem Notiz-Tab geöffnet ist „Notizen“ voreingestellt, sonst „Projekt“. Notizen-Bereich durchsucht Ordner und eingebettete Notizen (gültiges UTF-8). `Ctrl+Shift+R` (Ersetzen) gilt immer nur im Projekt. Ein Treffer öffnet die Notiz: Leseansicht mit Zeiger auf der ersten dargestellten Zeile, die den Treffertext enthält (sonst Anfang); andere Notizen im Notiz-Tab mit Cursor am Treffer.
+- `Ctrl+Shift+F`: Schalter „Bereich: Projekt / Notizen“ (`Alt+N` wechselt, Anzeige in der Kopfzeile). Aus dem Notizfenster, einer Leseansicht oder einem Notiz-Tab geöffnet ist „Notizen“ voreingestellt, sonst „Projekt“. Notizen-Bereich durchsucht Ordner und eingebettete Notizen (Text wie beim Öffnen). `Ctrl+Shift+R` (Ersetzen) gilt immer nur im Projekt. Ein Treffer öffnet die Notiz: Leseansicht mit Zeiger auf der ersten dargestellten Zeile, die den Treffertext enthält (sonst Anfang); andere Notizen im Notiz-Tab mit Cursor am Treffer.
 
 **`myde --check`.** Neuer Punkt „Notizen“ (immer ✓): „N Dateien in <Ordner>, M eingebettet“ bzw. „keine“.
 
