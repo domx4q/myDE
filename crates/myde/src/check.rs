@@ -214,6 +214,10 @@ fn version(name: &'static str, exe: &str, effect: &str, dir: &Path) -> Item {
 fn version_with(name: &'static str, exe: &str, flag: &str, effect: &str, dir: &Path) -> Item {
     match run(Command::new(myde_core::paths::program(exe)).arg(flag), dir, LIMIT) {
         Ok(r) if r.status.success() => Item::ok(name, first_line(&r.out)),
+        // In PATH only as a link to rustup: the component is missing.
+        Ok(r) if paths::rustup_missing(&r.out) => {
+            Item::warn(name, "nur der rustup-Platzhalter", format!("{effect} (rustup component add {exe})"))
+        }
         Ok(r) => Item::warn(name, format!("gescheitert: {}", first_line(&r.out)), effect),
         Err(e) => Item::warn(name, problem(&e), effect),
     }
@@ -619,12 +623,28 @@ fn server_items(cfg: &Config, dir: &Path) -> Vec<Item> {
             None if items.iter().any(|i| i.name == default) => {}
             None => {
                 let on = format!("config.toml [lsp.{}] command = [\"{default}\"…]", lang.id);
+                let effect = format!("keine Sprachfunktionen für {} (danach: {on})", lang.name);
                 items.push(if installed(default) {
-                    Item::ok(default, format!("installiert, aus – einschalten: {on}"))
+                    // `--version` runs no project code; it finds a rustup link without the component.
+                    match version(default, default, &effect, dir) {
+                        v if v.level == Level::Ok => Item::ok(default, format!("installiert, aus – einschalten: {on}")),
+                        v => v,
+                    }
                 } else {
-                    optional_missing(default, &format!("keine Sprachfunktionen für {} (danach: {on})", lang.name))
+                    optional_missing(default, &effect)
                 });
             }
+        }
+    }
+    // Debian's python3-pylsp only suggests pyflakes: without it pylsp marks no error at all.
+    if items.iter().any(|i| i.name == "pylsp" && i.level == Level::Ok) {
+        let found = run(Command::new("python3").args(["-c", "import pyflakes"]), dir, LIMIT);
+        if !found.is_ok_and(|r| r.status.success()) {
+            items.push(Item::warn(
+                "pyflakes",
+                "nicht installiert",
+                "pylsp zeigt keine Fehler in Python-Dateien (apt: python3-pyflakes)",
+            ));
         }
     }
     items
@@ -635,7 +655,7 @@ pub fn apt_package(prog: &str) -> Option<&'static str> {
     Some(match prog {
         "clangd" => "clangd",
         "rust-analyzer" => "rust-analyzer",
-        "pylsp" => "python3-pylsp",
+        "pylsp" => "python3-pylsp python3-pyflakes",
         "gopls" => "gopls",
         "rustfmt" => "rustfmt",
         "black" => "black",

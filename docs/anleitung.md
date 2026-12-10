@@ -344,9 +344,13 @@ geöffneten Projekts ausführen können (z. B. rust-analyzer `build.rs`, typescr
     [lsp.rust]
     command = ["rust-analyzer"]
 
-Vorgaben und Pakete: `rust-analyzer` (rustup), `pylsp` (apt: python3-pylsp), `gopls` (apt: gopls),
-`typescript-language-server --stdio` (npm), `bash-language-server start` (npm), `jdtls`, `sqls`.
-Mehrere Server laufen gleichzeitig; die Statuszeile zeigt den der aktiven Datei.
+Vorgaben und Pakete: `rust-analyzer` (`rustup component add rust-analyzer` oder apt: rust-analyzer),
+`pylsp` (apt: python3-pylsp python3-pyflakes – ohne pyflakes keine Fehleranzeige), `gopls` (apt:
+gopls), `typescript-language-server --stdio` (npm), `bash-language-server start` (npm), `jdtls`,
+`sqls`. Mehrere Server laufen gleichzeitig; die Statuszeile zeigt den der aktiven Datei. Steht dort
+„fehlt“, ist der Server nicht installiert (bei rustup oft nur der Platzhalter ohne Komponente);
+„abgestürzt“ nennt die letzte Fehlermeldung des Servers. rust-analyzer prüft mit `cargo check` beim
+Speichern: Compilerfehler erscheinen erst dann.
 
 `Ctrl+Alt+L` formatiert C/C++ mit clang-format, sonst mit rustfmt, black, gofmt, prettier (ohne
 Projekt-Konfiguration), shfmt oder sqlformat – ersetzbar mit `[format.<sprache>] command = [...]`.

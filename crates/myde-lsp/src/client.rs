@@ -2,12 +2,14 @@
 
 use crate::rpc::{encode, read_message};
 use serde_json::{Value, json};
-use std::io::{self, BufReader, Write};
+use std::collections::VecDeque;
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum LspEvent {
@@ -50,6 +52,38 @@ pub struct LspClient {
     child: Child,
     next_id: u64,
     alive: Arc<AtomicBool>,
+    /// The last lines the server wrote to stderr (why it ended, e.g. a rustup proxy without
+    /// the component).
+    stderr: Arc<Mutex<VecDeque<String>>>,
+}
+
+/// stderr lines kept, and their length: enough for the reason of a crash, bounded for chatty
+/// servers.
+const STDERR_LINES: usize = 8;
+const STDERR_LINE_LEN: usize = 300;
+
+/// Reads stderr to its end (a full pipe would block the server) and keeps the last lines.
+fn keep_stderr(err: impl Read, tail: &Mutex<VecDeque<String>>) {
+    let mut r = BufReader::new(err);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        // Long lines are cut, never held whole: a server may write megabytes without a newline.
+        match (&mut r).take(64 * 1024).read_until(b'\n', &mut line) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        let text = String::from_utf8_lossy(&line);
+        let text: String = text.trim_end().chars().take(STDERR_LINE_LEN).collect();
+        if text.trim().is_empty() {
+            continue;
+        }
+        let Ok(mut t) = tail.lock() else { break };
+        if t.len() == STDERR_LINES {
+            t.pop_front();
+        }
+        t.push_back(text);
+    }
 }
 
 impl LspClient {
@@ -63,10 +97,18 @@ impl LspClient {
             .current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()?;
         let mut stdin = child.stdin.take().expect("stdin is piped");
         let stdout = child.stdout.take().expect("stdout is piped");
+        let err = child.stderr.take().expect("stderr is piped");
+        let stderr = Arc::new(Mutex::new(VecDeque::new()));
+        let (err_done, err_rx) = mpsc::channel::<()>();
+        let tail = Arc::clone(&stderr);
+        std::thread::spawn(move || {
+            keep_stderr(err, &tail);
+            let _ = err_done.send(());
+        });
         let (out, rx) = mpsc::channel::<Vec<u8>>();
         std::thread::spawn(move || {
             for buf in rx {
@@ -82,10 +124,19 @@ impl LspClient {
             while let Ok(Some(msg)) = read_message(&mut r) {
                 sink(classify(msg));
             }
+            // The last words on stderr arrive on their own pipe: wait a moment for them, so
+            // `stderr_tail` names the reason when `Exited` is handled. A grandchild that keeps
+            // stderr open must not delay the end for long.
+            let _ = err_rx.recv_timeout(Duration::from_millis(300));
             flag.store(false, Ordering::SeqCst);
             sink(LspEvent::Exited);
         });
-        Ok(Self { out, child, next_id: 1, alive })
+        Ok(Self { out, child, next_id: 1, alive, stderr })
+    }
+
+    /// The last lines the server wrote to stderr, oldest first.
+    pub fn stderr_tail(&self) -> Vec<String> {
+        self.stderr.lock().map(|t| t.iter().cloned().collect()).unwrap_or_default()
     }
 
     pub fn request(&mut self, method: &str, params: Value) -> u64 {
@@ -147,6 +198,23 @@ mod tests {
         })
         .unwrap();
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), LspEvent::Exited);
+    }
+
+    #[test]
+    fn last_stderr_lines_are_kept_when_the_server_ends() {
+        let (tx, rx) = mpsc::channel();
+        let script = "for i in $(seq 1 20); do echo \"log $i\" >&2; done; echo >&2; \
+                      printf 'error: Unknown binary %s\\n' \"$(head -c 1000 /dev/zero | tr '\\0' x)\" >&2";
+        let c = LspClient::spawn(&["sh".into(), "-c".into(), script.into()], Path::new("/"), move |e| {
+            let _ = tx.send(e);
+        })
+        .unwrap();
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), LspEvent::Exited);
+        let tail = c.stderr_tail();
+        assert_eq!(tail.len(), STDERR_LINES, "{tail:?}");
+        assert_eq!(tail[0], "log 14", "oldest kept line; blank lines skipped");
+        assert!(tail[STDERR_LINES - 1].starts_with("error: Unknown binary xxx"));
+        assert_eq!(tail[STDERR_LINES - 1].chars().count(), STDERR_LINE_LEN, "long lines cut");
     }
 
     #[test]

@@ -197,6 +197,12 @@ pub fn program(name: &str) -> PathBuf {
     versioned(name, &dirs, Path::new("/usr/lib")).unwrap_or_else(|| PathBuf::from(name))
 }
 
+/// An error line of a rustup proxy whose tool is not installed: `rust-analyzer` or `rustfmt` is
+/// in PATH as a link to rustup, but the component is missing (newer and older rustup wording).
+pub fn rustup_missing(line: &str) -> bool {
+    line.contains("Unknown binary '") || line.contains("is not installed for the toolchain")
+}
+
 fn versioned(name: &str, dirs: &[PathBuf], lib: &Path) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
     let is_exe = |p: &Path| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
@@ -223,6 +229,17 @@ fn versioned(name: &str, dirs: &[PathBuf], lib: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rustup_proxy_without_component_is_recognised() {
+        assert!(rustup_missing(
+            "error: Unknown binary 'rust-analyzer' in official toolchain 'stable-x86_64-unknown-linux-gnu'."
+        ));
+        assert!(rustup_missing(
+            "error: 'rustfmt' is not installed for the toolchain 'stable-x86_64-unknown-linux-gnu'"
+        ));
+        assert!(!rustup_missing("error: could not compile `foo`"));
+    }
 
     #[test]
     fn clean_resolves_dots_by_name() {
