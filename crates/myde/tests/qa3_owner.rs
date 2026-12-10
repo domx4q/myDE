@@ -179,7 +179,7 @@ fn a_given_up_language_server_names_the_action_that_restarts_it() {
 
 // ---- 4. Build files of other languages mark the project root ----
 
-#[cfg(feature = "run")]
+#[cfg(all(feature = "run", any(feature = "lang-rust", feature = "lang-go", feature = "lang-java")))]
 fn run_to_end(a: &mut App) -> String {
     key(a, KeyCode::F(10), M::SHIFT);
     let end = Instant::now() + Duration::from_secs(120);
@@ -192,7 +192,7 @@ fn run_to_end(a: &mut App) -> String {
     a.run.console.text()
 }
 
-#[cfg(feature = "run")]
+#[cfg(all(feature = "run", any(feature = "lang-rust", feature = "lang-go", feature = "lang-java")))]
 fn has(cmd: &str) -> bool {
     let arg = if cmd == "go" { "version" } else { "--version" };
     std::process::Command::new(cmd).arg(arg).output().is_ok_and(|o| o.status.success())
