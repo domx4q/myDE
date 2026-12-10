@@ -4407,6 +4407,25 @@ fn sanitizer_report_selects_the_project_line() {
     assert!(a.run.console.lines()[row].contains("main.c:6"), "{text}");
 }
 
+/// `cargo run` prints the compiler's warnings (`--> src/main.rs:14:9`) before the program's own
+/// output; the end of a run must not scroll back to them and hide the output.
+#[test]
+fn compiler_pointers_before_the_output_are_no_jump_target() {
+    if !has("gcc") {
+        return;
+    }
+    let src = "#include <stdio.h>\nint main(void)\n{\n    puts(\"  --> main.c:3:1\");\n    for (int i = 0; i < 60; i++)\n        printf(\"Zeile %d\\n\", i);\n    puts(\"ENDE\");\n    return 0;\n}\n";
+    let (_d, mut a) = c_project("run-cargo-warn", &[("main.c", src)], FAST);
+    shift_f10(&mut a);
+    wait_for(&mut a, "program end", |a| run_text(a).contains("Prozess beendet mit Code"));
+    let text = run_text(&mut a);
+    assert_eq!(a.run.selected, None, "{text}");
+    let mut t = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    t.draw(|f| a.render(f)).unwrap();
+    let rows = myde_tui::buffer_lines(t.backend().buffer());
+    assert!(rows.iter().any(|r| r.contains("ENDE")), "the end of the output stays visible:\n{}", rows.join("\n"));
+}
+
 #[test]
 fn run_window_renders_header_and_underlines_places() {
     if !has("gcc") {

@@ -813,10 +813,15 @@ impl App {
         } else {
             self.set_status(text);
         }
-        // Sanitizer reports: the first place in the project's own files.
+        // Sanitizer reports: the first place in the project's own files. `cargo run` repeats the
+        // compiler's warnings (`--> src/main.rs:3:9`) before the program's output: no reason to
+        // scroll the output away.
         let from = self.run.program_from;
         let root = self.root.clone();
-        if let Some((row, ..)) = self.places().into_iter().find(|(r, _, p)| *r >= from && p.starts_with(&root)) {
+        let lines = self.run.console.lines();
+        let compiler = |r: usize| lines.get(r).is_some_and(|l| l.trim_start().starts_with("-->"));
+        let place = self.places().into_iter().find(|(r, _, p)| *r >= from && p.starts_with(&root) && !compiler(*r));
+        if let Some((row, ..)) = place {
             self.run.selected = Some(row);
             self.run.console.show_row(row);
         }
