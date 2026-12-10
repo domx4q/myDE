@@ -667,9 +667,10 @@ impl Server {
             LspState::Missing if name == "clangd" => Some("ohne clangd: Fehler von gcc".to_string()),
             LspState::Missing if self.fault.is_some() => self.fault.clone(),
             LspState::Missing => Some(format!("{name} fehlt ({})", install_hint(name))),
+            // The action first: the status bar cuts long labels at the end.
             LspState::Crashed => Some(match &self.reason {
-                Some(why) => format!("{name} abgestürzt: {why}"),
-                None => format!("{name} abgestürzt"),
+                Some(why) => format!("{name} abgestürzt (Sprachserver neu starten): {why}"),
+                None => format!("{name} abgestürzt (Sprachserver neu starten)"),
             }),
         }
     }
@@ -909,6 +910,21 @@ impl Lsp {
         for s in &mut self.servers {
             s.restart();
         }
+    }
+
+    /// Action „Sprachserver neu starten“: the server of language `lang` starts again on the next
+    /// tick, with a new count of crashes. Its program name; `None` without a server for `lang`.
+    pub fn restart_lang(&mut self, lang: &'static str) -> Option<String> {
+        let i = self.server_for(lang)?;
+        let s = &mut self.servers[i];
+        // Installed meanwhile? A missing program is looked for again.
+        if s.state == LspState::Missing {
+            s.state = LspState::Off;
+        }
+        s.restart();
+        s.restarts = 0;
+        let name = s.cmd.first().map_or("", |c| c.rsplit('/').next().unwrap_or(c));
+        Some(name.to_string())
     }
 
     pub fn ensure_started(&mut self, docs: &[DocView]) {

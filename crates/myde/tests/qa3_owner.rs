@@ -140,3 +140,38 @@ mod running {
         until(&mut a, "key", |a| a.run.console.text().contains("^[[5;2~"));
     }
 }
+
+// ---- 3. A language server given up after its crashes can be started again ----
+
+#[cfg(feature = "lsp")]
+#[test]
+fn a_given_up_language_server_names_the_action_that_restarts_it() {
+    let d = tmp("lsp-restart");
+    fs::write(d.join("config/config.toml"), "[lsp]\ncommand = [\"sh\", \"-c\", \"echo kaputt >&2; exit 3\"]\n").unwrap();
+    let mut a = app(&d, "a.c", "int x;\n");
+    let label = |a: &App| a.lsp.label_for(&a.docs[0]).unwrap_or_default();
+    let pump = |a: &mut App, done: &dyn Fn(&App) -> bool| {
+        let end = Instant::now() + Duration::from_secs(10);
+        while !done(a) && Instant::now() < end {
+            a.tick(Instant::now());
+            a.after_event();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    for _ in 0..10 {
+        pump(&mut a, &|a| label(a).ends_with("neu…") || label(a).contains("abgestürzt"));
+        if label(&a).contains("abgestürzt") {
+            break;
+        }
+        a.tick(Instant::now() + Duration::from_secs(31));
+    }
+    assert!(label(&a).contains("abgestürzt") && label(&a).contains("Sprachserver neu starten"), "{}", label(&a));
+    assert!(myde::actions::IMPLEMENTED.contains(&"myDE.RestartLanguageServer"));
+    assert_eq!(myde::goto::action_name("myDE.RestartLanguageServer"), "Sprachserver neu starten");
+    myde::actions::dispatch(&mut a, "myDE.RestartLanguageServer");
+    a.after_event();
+    assert_eq!(a.status(), Some("sh startet neu"));
+    // The crash count starts again: the next crash is followed by another start.
+    pump(&mut a, &|a| label(a).ends_with("neu…") || label(a).contains("abgestürzt"));
+    assert!(label(&a).ends_with("startet neu…"), "{}", label(&a));
+}

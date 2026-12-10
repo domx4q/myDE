@@ -770,10 +770,10 @@ fn server_crashing_at_every_start_is_given_up() {
             a.tick(Instant::now() + Duration::from_secs(31));
         }
     }
-    assert_eq!(lsp_label(&a), "fake_lsp abgestürzt");
+    assert_eq!(lsp_label(&a), "fake_lsp abgestürzt (Sprachserver neu starten)");
     a.tick(Instant::now() + Duration::from_secs(120));
     a.after_event();
-    assert_eq!(lsp_label(&a), "fake_lsp abgestürzt", "no further start");
+    assert_eq!(lsp_label(&a), "fake_lsp abgestürzt (Sprachserver neu starten)", "no further start");
     assert_eq!(recorded(&rec).matches("textDocument/didOpen").count(), 5);
 }
 

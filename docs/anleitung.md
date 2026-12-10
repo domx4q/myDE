@@ -396,7 +396,9 @@ unvollständig), `pylsp` (apt: python3-pylsp python3-pyflakes – ohne pyflakes 
 `sqls`. Mehrere Server laufen gleichzeitig; die Statuszeile zeigt den der aktiven Datei. „Server aus“
 nennt den Eintrag, der ihn einschaltet; „fehlt“ heißt nicht installiert (bei rustup oft nur der
 Platzhalter ohne Komponente); „gibt es nicht“ und „ist nicht ausführbar“ meinen den Pfad in `command`;
-„abgestürzt“ nennt die letzte Fehlermeldung des Servers. rust-analyzer lädt auch einzelne `.rs`-Dateien
+„abgestürzt“ nennt die letzte Fehlermeldung des Servers; nach fünf Abstürzen in Folge bleibt er aus, bis
+`Ctrl+Shift+A` → „Sprachserver neu starten“ ihn für die Sprache der aktiven Datei wieder startet (auch
+nach dem Nachinstallieren eines fehlenden Servers). rust-analyzer lädt auch einzelne `.rs`-Dateien
 ohne `Cargo.toml` und Projekte in tieferen Unterordnern (er startet dafür einmal neu). Er prüft mit
 `cargo check` beim Speichern: Compilerfehler erscheinen erst dann. Ohne Server bietet `Ctrl+Space` die
 Wörter offener Dateien der Sprache und ihre Schlüsselwörter an, `Ctrl+B` findet Funktionen und Typen

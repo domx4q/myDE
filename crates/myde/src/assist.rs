@@ -14,6 +14,15 @@ use myde_lsp::serde_json::json;
 use std::path::PathBuf;
 
 impl App {
+    /// Action „Sprachserver neu starten“ for the language of the active file.
+    pub(crate) fn restart_language_server(&mut self) {
+        let lang = self.active_doc().filter(|d| crate::lsp::lsp_doc(d)).map(|d| d.doc.lang.id);
+        match lang.and_then(|l| self.lsp.restart_lang(l)) {
+            Some(name) => self.set_status(format!("{name} startet neu")),
+            None => self.set_status("Für diese Datei ist kein Sprachserver eingerichtet"),
+        }
+    }
+
     /// Processes all pending language server messages. Call once per event-loop round.
     pub fn poll_lsp(&mut self) {
         while let Some(ev) = self.lsp.poll() {

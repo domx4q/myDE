@@ -183,6 +183,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "GotoAction",
     "myDE.Glossary",
     "myDE.BuildOptions",
+    "myDE.RestartLanguageServer",
     "SearchEverywhere",
     "RecentFiles",
     "FileStructurePopup",
@@ -836,6 +837,11 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         #[cfg(feature = "run")]
         "myDE.BuildOptions" => {
             app.open_build_options();
+            true
+        }
+        #[cfg(feature = "lsp")]
+        "myDE.RestartLanguageServer" => {
+            app.restart_language_server();
             true
         }
         "SearchEverywhere" => {

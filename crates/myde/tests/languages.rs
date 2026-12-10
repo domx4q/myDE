@@ -640,7 +640,7 @@ mod servers {
             pump(&mut a, |a| label(a).ends_with("neu…") || label(a).contains("abgestürzt"));
             a.tick(std::time::Instant::now() + std::time::Duration::from_secs(31));
         }
-        assert_eq!(label(&a), "sh abgestürzt: kaputt: keine Lust");
+        assert_eq!(label(&a), "sh abgestürzt (Sprachserver neu starten): kaputt: keine Lust");
     }
 }
 
