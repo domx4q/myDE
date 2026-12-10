@@ -2,12 +2,20 @@
 # oldest supported Rust (1.85, the Debian 13 package), every function alone, the build of the exam
 # PCs (Debian 13 with Rust from apt) and known vulnerabilities in dependencies.
 # The full local gate (also the current clippy and the musl size limit) is scripts/check.sh.
+#
+# Only what a change can break runs (scripts/ci-changes.sh): text changes run the tests that read
+# texts, GitHub metadata runs nothing. A tree that already passed (the PR that was just merged)
+# is not checked again: the last job stores a marker artifact ci-ok-<tree>. Re-running a run
+# ignores the marker; starting the workflow by hand (workflow_dispatch) checks everything.
+# The tests run in parts on separate machines (scripts/ci-tests.sh). Branch rules require only
+# the last job "CI fertig", so jobs can be added or split without touching the rules.
 name: CI
 
 on:
   push:
     branches: [master]
   pull_request:
+  workflow_dispatch:
   schedule:
     - cron: "17 5 * * 1" # weekly: new advisories for unchanged dependencies
 
@@ -16,17 +24,103 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Every master commit gets its result; a new push to a pull request replaces the old run.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
   RUST: "1.85.1"
 
 jobs:
-  test:
-    name: Format, Clippy, Tests
-    if: github.event_name != 'schedule'
+  changes:
+    name: Änderungen
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read # look up the markers of earlier runs
+    outputs:
+      scope: ${{ steps.scope.outputs.scope }}
+      workflows: ${{ steps.scope.outputs.workflows }}
+      shards: ${{ steps.scope.outputs.shards }}
+      tree: ${{ steps.scope.outputs.tree }}
+      tested: ${{ steps.scope.outputs.tested }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Was muss geprüft werden?
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          ATTEMPT: ${{ github.run_attempt }}
+          REPO: ${{ github.repository }}
+        run: |
+          tree=$(git rev-parse 'HEAD^{tree}')
+          tested=false
+          if [ "$ATTEMPT" = 1 ] && { [ "$EVENT" = push ] || [ "$EVENT" = pull_request ]; }; then
+            # Markers from forks do not count: their workflow file is theirs.
+            n=$(gh api "repos/$REPO/actions/artifacts?name=ci-ok-$tree" --jq \
+              '[.artifacts[] | select(.expired | not)
+                | select(.workflow_run.head_repository_id == .workflow_run.repository_id)] | length')
+            if [ "$n" -gt 0 ]; then tested=true; fi
+          fi
+          case "$EVENT" in
+            pull_request) base=HEAD^1 ;; # the checkout is the merge into the target branch
+            push) base=$BEFORE; git fetch -q --depth=1 origin "$BEFORE" 2>/dev/null || base= ;;
+            *) base= ;;
+          esac
+          files=
+          if [ -n "$base" ]; then files=$(git diff --name-only "$base" HEAD); fi
+          result=$(printf '%s\n' "$files" | scripts/ci-changes.sh)
+          if [ "$tested" = true ]; then
+            echo "Dieser Stand ($tree) wurde schon erfolgreich geprüft."
+            result=$'scope=none\nworkflows=false'
+          elif [ "$EVENT" = schedule ]; then
+            result=$'scope=none\nworkflows=false'
+          fi
+          echo "Geänderte Dateien:"
+          printf '  %s\n' "${files:-(unbekannt: alles prüfen)}"
+          echo "$result"
+          scope=$(sed -n 's/^scope=//p' <<<"$result")
+          if [ "$scope" = full ]; then
+            shards='[{"part":"rest 1 2","name":"Format, Clippy, Tests","apt":true},
+              {"part":"rest 2 2","name":"Tests: Rest (2/2)","apt":true},
+              {"part":"editing 1 3","name":"Tests: Bearbeiten (1/3)","apt":false},
+              {"part":"editing 2 3","name":"Tests: Bearbeiten (2/3)","apt":false},
+              {"part":"editing 3 3","name":"Tests: Bearbeiten (3/3)","apt":false}]'
+          else
+            shards='[{"part":"docs","name":"Tests: Texte","apt":true}]'
+          fi
+          {
+            echo "$result"
+            echo "shards=$(tr -d '\n' <<<"$shards")"
+            echo "tree=$tree"
+            echo "tested=$tested"
+          } >>"$GITHUB_OUTPUT"
+
+  workflows:
+    name: Workflows prüfen
+    needs: changes
+    if: needs.changes.outputs.workflows == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color
+
+  tests:
+    name: ${{ matrix.name }}
+    needs: changes
+    if: needs.changes.outputs.scope == 'full' || needs.changes.outputs.scope == 'docs'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.shards) }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -38,20 +132,39 @@ jobs:
           rustup toolchain install "$RUST" --profile minimal -c clippy,rustfmt
           rustup default "$RUST"
       - name: Werkzeuge für die Tests
+        if: matrix.apt
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq zip unzip gdb shellcheck sqlite3 >/dev/null
+          # Most are on the runner image already; apt only for what is missing.
+          missing=()
+          for p in zip unzip gdb shellcheck sqlite3; do
+            dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q 'ok installed' || missing+=("$p")
+          done
+          echo "fehlt: ${missing[*]:-nichts}"
+          if [ "${#missing[@]}" -gt 0 ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq "${missing[@]}" >/dev/null
+          fi
+      # One cache for all parts; only master writes it, pull requests read master's.
       - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --all -- --check
-      - run: cargo clippy --locked --workspace --all-targets -- -D warnings -A clippy::nonminimal_bool -A clippy::format_collect
-      - name: Tests
+        with:
+          shared-key: tests
+          save-if: ${{ github.ref == 'refs/heads/master' && matrix.part == 'rest 1 2' }}
+      - if: matrix.part == 'rest 1 2'
+        run: cargo fmt --all -- --check
+      - if: matrix.part == 'rest 1 2'
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings -A clippy::nonminimal_bool -A clippy::format_collect
+      - name: Tests (${{ matrix.part }})
         run: |
-          umask 022
-          cargo test --locked --workspace --no-fail-fast
+          read -ra part <<<"$PART"
+          scripts/ci-tests.sh "${part[@]}"
+        env:
+          PART: ${{ matrix.part }}
+          MYDE_CARGO_ARGS: --locked
 
   features:
     name: Funktionen einzeln
-    if: github.event_name != 'schedule'
+    needs: changes
+    if: needs.changes.outputs.scope == 'full'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -62,6 +175,9 @@ jobs:
           rustup toolchain install "$RUST" --profile minimal -c clippy
           rustup default "$RUST"
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: features
+          save-if: ${{ github.ref == 'refs/heads/master' }}
       - run: scripts/check-features.sh
         env:
           MYDE_CARGO_ARGS: --locked
@@ -69,7 +185,8 @@ jobs:
 
   exam-pc:
     name: Klausur-PC (Debian 13, Rust aus apt)
-    if: github.event_name != 'schedule'
+    needs: changes
+    if: needs.changes.outputs.scope == 'full'
     runs-on: ubuntu-24.04
     container: debian:trixie
     steps:
@@ -97,11 +214,81 @@ jobs:
 
   audit:
     name: cargo audit
+    needs: changes
+    if: needs.changes.outputs.scope == 'full' || github.event_name == 'schedule'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-audit
       # Accepted advisories and why: .cargo/audit.toml
       - run: cargo audit
+
+  # A master commit whose tree was checked in its pull request skips the tests, so the build
+  # caches (pull requests only read master's) would never follow new dependencies or a new Rust.
+  # Fill a cache here only when master has none for the current Cargo.lock.
+  cache:
+    name: Cache auffrischen (${{ matrix.key }})
+    needs: changes
+    if: github.event_name == 'push' && needs.changes.outputs.scope != 'full'
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        key: [tests, features]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Rust ${{ env.RUST }}
+        run: |
+          rustup toolchain install "$RUST" --profile minimal -c clippy
+          rustup default "$RUST"
+      - uses: Swatinem/rust-cache@v2
+        id: look
+        with:
+          shared-key: ${{ matrix.key }}
+          lookup-only: true
+          save-if: false
+      - if: steps.look.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ${{ matrix.key }}
+      - if: steps.look.outputs.cache-hit != 'true' && matrix.key == 'tests'
+        run: |
+          cargo clippy --locked --workspace --all-targets
+          cargo test --locked --workspace --no-run
+      - if: steps.look.outputs.cache-hit != 'true' && matrix.key == 'features'
+        run: scripts/check-features.sh
+        env:
+          MYDE_CARGO_ARGS: --locked
+          MYDE_CLIPPY_EXTRA: -A clippy::nonminimal_bool -A clippy::format_collect
+
+  done:
+    name: CI fertig
+    needs: [changes, workflows, tests, features, exam-pc, audit]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Ergebnis aller Jobs
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
+          bad=$(jq '[.[] | select(.result != "success" and .result != "skipped")] | length' <<<"$NEEDS")
+          [ "$bad" = 0 ]
+      - name: Stand als geprüft merken
+        if: needs.changes.outputs.tested == 'false' && github.event_name != 'schedule'
+        env:
+          TREE: ${{ needs.changes.outputs.tree }}
+          SCOPE: ${{ needs.changes.outputs.scope }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: echo "$TREE geprüft ($SCOPE) in $RUN" >ci-ok.txt
+      - if: needs.changes.outputs.tested == 'false' && github.event_name != 'schedule'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-ok-${{ needs.changes.outputs.tree }}
+          path: ci-ok.txt
+          retention-days: 30

@@ -41,8 +41,10 @@ Regeln:
   Tests laden jeden eingebauten Eintrag.
 - `cargo fmt --all` vor dem Commit; Clippy ohne Warnungen.
 
-Die CI (GitHub Actions) prüft jeden Pull Request mit Rust 1.85 (Format, Clippy, Tests) und
-`cargo audit`.
+Die CI (GitHub Actions) prüft jeden Pull Request mit Rust 1.85 (Format, Clippy, Tests, jede
+Funktion einzeln, Bau auf dem Klausur-PC) und `cargo audit`. Sie prüft nur, was die Änderung
+betreffen kann: Bei reinen Text-Änderungen laufen nur die Tests, die Texte lesen
+(`scripts/ci-changes.sh`). Für die Zusammenführung zählt der Job „CI fertig“.
 
 ## Lizenz
 
