@@ -133,14 +133,14 @@ impl App {
         let waiting: Option<u64> = None;
         #[cfg(feature = "lsp")]
         let templates = if waiting.is_none() && trigger.is_none() {
-            let more = self.offline_completion(word_start, &templates);
+            let more = self.offline_completion(word_start, &templates, explicit);
             templates.into_iter().chain(more).collect()
         } else {
             templates
         };
         if waiting.is_none() && templates.is_empty() {
             if explicit {
-                self.set_status("clangd nicht bereit – keine Vorschläge");
+                self.set_status(format!("{} – keine Vorschläge", self.not_ready()));
             }
             return;
         }
@@ -156,7 +156,7 @@ impl App {
         });
         self.refilter_completion();
         if explicit && waiting.is_none() && self.completion.is_none() {
-            self.set_status("clangd nicht bereit – keine Vorschläge");
+            self.set_status(format!("{} – keine Vorschläge", self.not_ready()));
         }
     }
 

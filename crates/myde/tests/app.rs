@@ -2059,6 +2059,109 @@ fn inplace_rename_types_at_every_place_and_enter_renames_other_files() {
     assert!(a.status().unwrap().contains("3 Stellen in 2 Dateien"), "{:?}", a.status());
 }
 
+/// Typing the new name before the server answered Shift+F6 (pylsp, rust-analyzer take a moment):
+/// the keys wait for the rename instead of editing the old name in place.
+#[test]
+fn keys_typed_before_the_server_answers_go_into_the_rename() {
+    let d = tmp("inplace-early");
+    fs::write(d.join("a.c"), A_C).unwrap();
+    fs::write(d.join("b.c"), B_C).unwrap();
+    let (ua, ub) = (path_to_uri(&d.join("a.c")), path_to_uri(&d.join("b.c")));
+    let refs = json!([{"uri": ub, "range": lsp_range(0, 21, 26)}, {"uri": ua, "range": lsp_range(1, 21, 26)},
+                      {"uri": ua, "range": lsp_range(0, 4, 9)}]);
+    let (_, mut a) = lsp_app_at(
+        &d,
+        json!({"textDocument/prepareRename": {"range": lsp_range(0, 4, 9), "placeholder": "total"},
+               "textDocument/references": refs}),
+    );
+    a.docs[0].doc.set_sels(Selections::caret(5));
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    typ(&mut a, "sum");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(text(&a), A_C, "nothing typed into the old name");
+    assert!(a.status().unwrap().contains("warte auf"), "{:?}", a.status());
+    assert!(pump(&mut a, |a| doc_text(a, &d.join("b.c")).is_some()), "{:?}", a.status());
+    assert_eq!(text(&a), "int sum = 1;\nint f(void) { return sum; }\n");
+    assert_eq!(doc_text(&a, &d.join("b.c")).as_deref(), Some("int g(void) { return sum; }\n"));
+    assert!(a.status().unwrap().contains("3 Stellen in 2 Dateien"), "{:?}", a.status());
+
+    // Esc while waiting: no rename, nothing typed.
+    a.docs[0].doc.set_sels(Selections::caret(5));
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    key(&mut a, KeyCode::Esc, M::NONE);
+    typ(&mut a, "x");
+    pump(&mut a, |_| false);
+    assert!(a.docs[0].rename.is_none());
+    assert_eq!(text(&a), "int sxum = 1;\nint f(void) { return sum; }\n", "after Esc keys edit again");
+}
+
+/// pylsp announces `renameProvider: true` and knows no `prepareRename`: the word at the caret is
+/// the name, the places come from `references`.
+#[test]
+fn rename_without_prepare_rename_uses_the_word_at_the_caret() {
+    let d = tmp("inplace-noprepare");
+    fs::write(d.join("a.c"), A_C).unwrap();
+    let ua = path_to_uri(&d.join("a.c"));
+    let refs = json!([{"uri": ua, "range": lsp_range(1, 21, 26)}, {"uri": ua, "range": lsp_range(0, 4, 9)}]);
+    let (rec, mut a) = lsp_app_at(
+        &d,
+        json!({"capabilities": {"positionEncoding": "utf-32", "renameProvider": true},
+               "textDocument/prepareRename": {"__error": "Method Not Found: textDocument/prepareRename"},
+               "textDocument/references": refs}),
+    );
+    a.docs[0].doc.set_sels(Selections::caret(5));
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    typ(&mut a, "sum");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(pump(&mut a, |a| a.status().is_some_and(|s| s.contains("umbenannt"))), "{:?}", a.status());
+    assert_eq!(text(&a), "int sum = 1;\nint f(void) { return sum; }\n");
+    assert!(!recorded(&rec).contains("textDocument/prepareRename"), "not asked");
+}
+
+/// A server that does not say so but answers "Method not found": the same way.
+#[test]
+fn an_unknown_prepare_rename_falls_back_to_the_word() {
+    let d = tmp("inplace-unknown");
+    fs::write(d.join("a.c"), A_C).unwrap();
+    let ua = path_to_uri(&d.join("a.c"));
+    let refs = json!([{"uri": ua, "range": lsp_range(1, 21, 26)}, {"uri": ua, "range": lsp_range(0, 4, 9)}]);
+    let (_, mut a) = lsp_app_at(
+        &d,
+        json!({"textDocument/prepareRename": {"__error": "Method Not Found: textDocument/prepareRename"},
+               "textDocument/references": refs}),
+    );
+    a.docs[0].doc.set_sels(Selections::caret(5));
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    typ(&mut a, "sum\n");
+    assert!(pump(&mut a, |a| a.status().is_some_and(|s| s.contains("umbenannt"))), "{:?}", a.status());
+    assert_eq!(text(&a), "int sum = 1;\nint f(void) { return sum; }\n");
+}
+
+/// The server never answers (crashed): the waiting keys are dropped with a message, never typed.
+#[test]
+fn a_lost_rename_answer_drops_the_waiting_keys() {
+    let d = tmp("inplace-lost");
+    fs::write(d.join("a.c"), A_C).unwrap();
+    let (_, mut a) = lsp_app_at(&d, json!({"exit_on": "textDocument/prepareRename"}));
+    a.docs[0].doc.set_sels(Selections::caret(5));
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    typ(&mut a, "sum");
+    let gone = |a: &App| a.status().is_some_and(|s| s.contains("Umbenennen abgebrochen"));
+    for _ in 0..300 {
+        a.poll_lsp();
+        a.tick(Instant::now());
+        if gone(&a) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(gone(&a), "{:?}", a.status());
+    assert!(a.status().unwrap().contains("Getipptes verworfen"), "{:?}", a.status());
+    assert_eq!(text(&a), A_C);
+    typ(&mut a, "y");
+    assert_ne!(text(&a), A_C, "keys edit again");
+}
+
 #[test]
 fn inplace_rename_esc_and_undo_restore_the_old_name() {
     let (_, _, mut a) = inplace_app("inplace-esc");

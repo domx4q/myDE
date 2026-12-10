@@ -72,7 +72,7 @@ impl App {
         let pending = Pending::Highlight { doc: dv.doc.path.clone(), version: dv.doc.version(), head, pin };
         self.lsp.sync(&self.docs);
         if self.lsp.request("textDocument/documentHighlight", params, pending).is_none() && pin {
-            self.set_status("clangd nicht bereit");
+            self.set_status(self.not_ready());
         }
     }
 

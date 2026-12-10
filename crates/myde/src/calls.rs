@@ -90,7 +90,7 @@ impl App {
         let pending = Pending::PrepareCalls { from: (dv.doc.path.clone(), head) };
         self.lsp.sync(&self.docs);
         if self.lsp.request("textDocument/prepareCallHierarchy", params, pending).is_none() {
-            self.set_status("clangd nicht bereit");
+            self.set_status(self.not_ready());
         }
     }
 
@@ -138,7 +138,7 @@ impl App {
         // Loading only once asked: a row marked without a question could never be opened.
         n.loading = self.lsp.request_for(&path, method, params, pending).is_some();
         if !n.loading {
-            self.set_status("clangd nicht bereit");
+            self.set_status(self.not_ready());
         }
     }
 
@@ -154,7 +154,13 @@ impl App {
         let result = match result {
             Ok(v) => v,
             Err(e) if !incoming => {
-                return self.set_error(format!("Aufgerufene Funktionen braucht clangd 20 oder neuer ({e})"));
+                // C and C++ go to clangd, whose call hierarchy needs version 20.
+                let clangd = self.active_doc().is_some_and(|d| matches!(d.doc.lang.id, "c" | "cpp"));
+                return self.set_error(if clangd {
+                    format!("Aufgerufene Funktionen braucht clangd 20 oder neuer ({e})")
+                } else {
+                    format!("Aufgerufene Funktionen nicht abrufbar: {e}")
+                });
             }
             Err(e) => return self.set_error(format!("Aufrufer nicht abrufbar: {e}")),
         };

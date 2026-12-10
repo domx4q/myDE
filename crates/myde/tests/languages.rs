@@ -46,6 +46,36 @@ fn structure_of_a_python_file_without_a_server() {
     assert_eq!(popup_names(&a), ["A", "f", "main"]);
 }
 
+/// Java has no server on Debian: Ctrl+Space still offers the file's words and the keywords;
+/// typing alone opens nothing.
+#[cfg(all(feature = "lang-java", feature = "lsp"))]
+#[test]
+fn ctrl_space_without_a_server_offers_words_in_every_language() {
+    let d = tmp("java-words");
+    let text = "class Main {\n    static int quadrat(int z) { return z * z; }\n    void f() {\n        \n    }\n}\n";
+    let mut a = app(&d, "Main.java", text);
+    let at = text.find("        \n").unwrap() + 8;
+    a.docs[0].doc.set_sels(myde_core::Selections::caret(at));
+    for c in "quad".chars() {
+        key(&mut a, KeyCode::Char(c), M::NONE);
+    }
+    assert!(a.completion.is_none(), "no popup while typing");
+    key(&mut a, KeyCode::Char(' '), M::CONTROL);
+    let c = a.completion.as_ref().expect("popup on Ctrl+Space");
+    let shown: Vec<&str> = c.shown.iter().map(|&i| c.items[i].label.as_str()).collect();
+    assert_eq!(shown.first(), Some(&"quadrat"), "{shown:?}");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(a.docs[0].doc.rope().to_string().contains("        quadrat\n"));
+    // Keywords of the language too.
+    key(&mut a, KeyCode::Enter, M::NONE);
+    for c in "retu".chars() {
+        key(&mut a, KeyCode::Char(c), M::NONE);
+    }
+    key(&mut a, KeyCode::Char(' '), M::CONTROL);
+    let c = a.completion.as_ref().expect("popup on Ctrl+Space");
+    assert!(c.shown.iter().any(|&i| c.items[i].label == "return"));
+}
+
 #[cfg(feature = "lang-rust")]
 #[test]
 fn goto_symbol_finds_rust_functions_in_the_project() {

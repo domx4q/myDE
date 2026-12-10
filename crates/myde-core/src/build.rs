@@ -368,6 +368,62 @@ pub fn language_plan(lang: &str, file: &Path, root: &Path, first_line: &str) -> 
     }
 }
 
+/// Node from 23.6 runs TypeScript itself, from 22.6 with a flag.
+const NODE_STRIPS_TYPES: (u32, u32) = (23, 6);
+const NODE_STRIPS_WITH_FLAG: (u32, u32) = (22, 6);
+
+/// How to run TypeScript `file` with Node `node` (major, minor; `None`: unknown) and `tsc` there
+/// or not: Node itself when it can, else `tsc` into `build/ts/` first (Debian 13 has Node 20;
+/// apt: node-typescript), else plain `node` (its error says what is wrong).
+pub fn typescript_plan(file: &Path, node: Option<(u32, u32)>, tsc: bool) -> Plan {
+    let dir = file.parent().unwrap_or(Path::new(".")).to_path_buf();
+    let f = file.display().to_string();
+    let node_with = |args: &[&str]| {
+        let mut v: Vec<String> = vec!["node".into()];
+        v.extend(args.iter().map(|a| a.to_string()));
+        v
+    };
+    let new_node = node.is_some_and(|v| v >= NODE_STRIPS_TYPES);
+    let flag_node = node.is_some_and(|v| v >= NODE_STRIPS_WITH_FLAG);
+    if new_node || (!tsc && !flag_node) {
+        return Plan { steps: Vec::new(), launch: Launch::Command(node_with(&[&f])), cwd: dir };
+    }
+    if flag_node {
+        return Plan {
+            steps: Vec::new(),
+            launch: Launch::Command(node_with(&["--experimental-strip-types", &f])),
+            cwd: dir,
+        };
+    }
+    let name = file.file_name().map_or_else(|| f.clone(), |n| n.to_string_lossy().into_owned());
+    // A file named `-x.ts` must stay a file name for tsc.
+    let name = if name.starts_with('-') { format!("./{name}") } else { name };
+    let stem = file.file_stem().map_or_else(|| "main".into(), |s| s.to_string_lossy().into_owned());
+    let step = [
+        "tsc",
+        "--outDir",
+        "build/ts",
+        "--rootDir",
+        ".",
+        "--module",
+        "nodenext",
+        "--target",
+        "es2022",
+        "--skipLibCheck",
+        "--pretty",
+        "false",
+    ];
+    let mut step: Vec<String> = step.iter().map(|s| s.to_string()).collect();
+    step.push(name);
+    Plan { steps: vec![step], launch: Launch::Command(node_with(&[&format!("build/ts/{stem}.js")])), cwd: dir }
+}
+
+/// `node --version` output ("v20.19.2") as (major, minor).
+pub fn node_version(text: &str) -> Option<(u32, u32)> {
+    let mut it = text.trim().trim_start_matches('v').split('.');
+    Some((it.next()?.parse().ok()?, it.next()?.parse().ok()?))
+}
+
 /// `cc cflags… files… -o build/<main> ldflags…` with paths relative to `root`; also returns the
 /// absolute program path.
 pub fn auto_command(
@@ -562,6 +618,30 @@ mod tests {
         assert_eq!(run(&f)[4], ":memory:", "two databases: none guessed");
         fs::write(d.join("abfrage.db"), "").unwrap();
         assert_eq!(run(&f)[4], d.join("abfrage.db").display().to_string(), "the one named like the file");
+    }
+
+    #[test]
+    fn typescript_runs_with_node_itself_or_tsc_first() {
+        let f = Path::new("/p/src/a.ts");
+        let cmd = |p: &Plan| match &p.launch {
+            Launch::Command(c) => c.clone(),
+            Launch::Program(_) => panic!("command expected"),
+        };
+        let new = typescript_plan(f, Some((23, 6)), true);
+        assert_eq!((cmd(&new), new.steps.len()), (s(&["node", "/p/src/a.ts"]), 0));
+        let flag = typescript_plan(f, Some((22, 18)), true);
+        assert_eq!(cmd(&flag), s(&["node", "--experimental-strip-types", "/p/src/a.ts"]));
+        let old = typescript_plan(f, Some((20, 19)), true);
+        assert_eq!(old.cwd, Path::new("/p/src"));
+        assert_eq!(old.steps[0].first().map(String::as_str), Some("tsc"));
+        assert_eq!(old.steps[0].last().map(String::as_str), Some("a.ts"));
+        assert_eq!(cmd(&old), s(&["node", "build/ts/a.js"]));
+        // Without tsc: node, whose error names the problem.
+        assert_eq!(cmd(&typescript_plan(f, Some((20, 19)), false)), s(&["node", "/p/src/a.ts"]));
+        assert_eq!(cmd(&typescript_plan(f, None, false)), s(&["node", "/p/src/a.ts"]));
+        assert_eq!(typescript_plan(Path::new("/p/-x.ts"), Some((20, 1)), true).steps[0].last().unwrap(), "./-x.ts");
+        assert_eq!(node_version("v20.19.2\n"), Some((20, 19)));
+        assert_eq!(node_version("garbage"), None);
     }
 
     #[test]

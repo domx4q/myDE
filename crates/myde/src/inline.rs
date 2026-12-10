@@ -51,7 +51,7 @@ impl App {
         let pending = Pending::Inline { doc: dv.doc.path.clone(), version: dv.doc.version(), head };
         self.lsp.sync(&self.docs);
         if self.lsp.request("textDocument/documentHighlight", params, pending).is_none() {
-            self.set_status("clangd nicht bereit");
+            self.set_status(self.not_ready());
         }
     }
 
@@ -145,7 +145,7 @@ impl App {
         let params = json!({"textDocument": {"uri": path_to_uri(&doc)}, "range": range});
         let plan = Plan { doc, version, head, name, decl, extent: (extent.from, extent.to), end, value, reads };
         if self.lsp.request("textDocument/ast", params, Pending::InlineAst(Box::new(plan))).is_none() {
-            self.set_status("clangd nicht bereit");
+            self.set_status(self.not_ready());
         }
     }
 

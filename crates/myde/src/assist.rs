@@ -161,7 +161,12 @@ impl App {
                     // Like an empty answer: the popup must not wait for one that came.
                     Pending::Completion => self.on_completion(id, Value::Null),
                     Pending::Signature => self.on_signature(id, Value::Null),
+                    // A server that announced renaming but not prepareRename's absence.
+                    Pending::PrepareRename { word, from } if e.to_lowercase().contains("method not found") => {
+                        self.prepare_rename_unknown(word, from)
+                    }
                     Pending::PrepareRename { .. } | Pending::Rename { .. } => {
+                        self.drop_rename_wait();
                         self.set_error(format!("Umbenennen nicht möglich: {e}"))
                     }
                     // No places: the dialog asks clangd's rename directly.

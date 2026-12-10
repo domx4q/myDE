@@ -151,6 +151,10 @@ pub use crate::docview::lsp_doc;
 struct Server {
     /// The server answers `textDocument/inlayHint` (Spec 13.5).
     inlays: bool,
+    /// `renameProvider: true` without `prepareProvider` (pylsp): `prepareRename` is unknown there.
+    no_prepare_rename: bool,
+    /// Shown beside the name while ready: rust-analyzer without the standard library's sources.
+    note: Option<&'static str>,
     /// Languages (ids) this server's command is configured for.
     langs: Vec<&'static str>,
     /// How the server counts characters (from `initialize`).
@@ -185,6 +189,8 @@ impl Server {
             state,
             legend: (Vec::new(), Vec::new()),
             inlays: false,
+            no_prepare_rename: false,
+            note: None,
             client: None,
             cmd,
             root,
@@ -240,6 +246,11 @@ impl Server {
     }
 
     fn start(&mut self) {
+        // Without them it sees nothing inside `println!` & co.: usages there are missing, a
+        // rename leaves them behind (Debian: apt install rust-src).
+        if self.cmd.first().is_some_and(|c| c.rsplit('/').next() == Some("rust-analyzer")) {
+            self.note = rust_std_missing(&self.root).then_some("ohne rust-src");
+        }
         self.generation += 1;
         let generation = self.generation;
         let tx = self.tx.clone();
@@ -252,7 +263,11 @@ impl Server {
         };
         match LspClient::spawn(&self.cmd, &self.root, sink) {
             Ok(mut c) => {
-                let id = c.request("initialize", initialize_params(&self.root));
+                let mut params = initialize_params(&self.root);
+                if let Some(opts) = init_options(&self.cmd, &self.root) {
+                    params["initializationOptions"] = opts;
+                }
+                let id = c.request("initialize", params);
                 self.pending.insert(id, (Pending::Initialize, Instant::now()));
                 self.client = Some(c);
                 self.state = LspState::Starting;
@@ -319,9 +334,13 @@ impl Server {
                         self.legend = semantic_legend(v);
                         let hints = &v["capabilities"]["inlayHintProvider"];
                         self.inlays = !hints.is_null() && hints != &json!(false);
+                        self.no_prepare_rename = v["capabilities"]["renameProvider"] == json!(true);
                         self.enc = Enc::from_name(v["capabilities"]["positionEncoding"].as_str());
                     }
-                    Err(_) => {
+                    Err(e) => {
+                        // Refused to start (typescript-language-server without TypeScript): the
+                        // reason is in the answer, not on stderr.
+                        self.reason = Some(e.clone());
                         self.schedule_restart(Instant::now());
                         return None;
                     }
@@ -440,7 +459,10 @@ impl Server {
         match self.state {
             LspState::Off | LspState::Disabled => None,
             LspState::Starting => Some(format!("{name} startet…")),
-            LspState::Ready => Some(name.to_string()),
+            LspState::Ready => Some(match self.note {
+                Some(n) => format!("{name} {n}"),
+                None => name.to_string(),
+            }),
             LspState::Restarting(_) => Some(format!("{name} startet neu…")),
             // Without clangd, gcc checks C files (Spec 15.2).
             LspState::Missing if name == "clangd" => Some("ohne clangd: Fehler von gcc".to_string()),
@@ -453,12 +475,74 @@ impl Server {
     }
 }
 
+/// `initializationOptions` a server needs from us. typescript-language-server finds TypeScript
+/// only in the project's `node_modules`; a global one (npm -g beside the server, Debian's
+/// node-typescript) is named as `tsserver.path`.
+fn init_options(cmd: &[String], root: &Path) -> Option<Value> {
+    let prog = cmd.first()?;
+    if prog.rsplit('/').next() != Some("typescript-language-server") || root.join("node_modules/typescript").is_dir() {
+        return None;
+    }
+    // Every `tsc` in PATH: TypeScript 7 (npm's newest) has no tsserver.js and may hide Debian's.
+    let progs = std::iter::once(PathBuf::from(prog)).chain(on_path_all("tsc"));
+    let found = progs.filter_map(|p| tsserver_near(&p)).next();
+    let path = found.or_else(|| Some(PathBuf::from(DEBIAN_TSSERVER)).filter(|p| p.is_file()))?;
+    Some(json!({"tsserver": {"path": path.to_string_lossy()}}))
+}
+
+/// The toolchain of `dir` has no sources of the standard library (`rustc --print sysroot`, then
+/// `lib/rustlib/src/rust/library`). False when that cannot be told (no rustc).
+pub fn rust_std_missing(dir: &Path) -> bool {
+    let out = std::process::Command::new("rustc")
+        .args(["--print", "sysroot"])
+        .current_dir(dir)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output();
+    match out {
+        Ok(o) if o.status.success() => {
+            let root = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            !Path::new(&root).join("lib/rustlib/src/rust/library").is_dir()
+        }
+        _ => false,
+    }
+}
+
+/// Debian's node-typescript.
+const DEBIAN_TSSERVER: &str = "/usr/share/nodejs/typescript/lib/tsserver.js";
+
+/// Every `name` in PATH, in order.
+fn on_path_all(name: &str) -> Vec<PathBuf> {
+    let Some(path) = std::env::var_os("PATH") else { return Vec::new() };
+    std::env::split_paths(&path).map(|d| d.join(name)).filter(|p| p.is_file()).collect()
+}
+
+/// `typescript/lib/tsserver.js` beside or above the real file of `prog` (an npm `node_modules`
+/// folder, or the `typescript` package itself).
+fn tsserver_near(prog: &Path) -> Option<PathBuf> {
+    let prog = if prog.is_absolute() { prog.to_path_buf() } else { which(prog)? };
+    let real = std::fs::canonicalize(prog).ok()?;
+    real.ancestors().skip(1).find_map(|d| {
+        [d.join("typescript/lib/tsserver.js"), d.join("lib/tsserver.js")]
+            .into_iter()
+            .find(|f| f.is_file() && f.ancestors().nth(2).is_some_and(|t| t.ends_with("typescript")))
+    })
+}
+
+/// `prog` in PATH.
+fn which(prog: &Path) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path).map(|d| d.join(prog)).find(|p| p.is_file())
+}
+
 /// Where a missing language server comes from.
 fn install_hint(name: &str) -> String {
     match name {
         "clangd" => "apt install clangd".into(),
         "pylsp" => "apt install python3-pylsp python3-pyflakes".into(),
         "gopls" => "apt install gopls".into(),
+        // Debian has no rustup: there it is a package.
+        "rust-analyzer" if !myde_core::paths::on_path("rustup") => "apt install rust-analyzer rust-src".into(),
         "rust-analyzer" => "rustup component add rust-analyzer".into(),
         "typescript-language-server" | "bash-language-server" => format!("npm install -g {name}"),
         "jdtls" => "Eclipse JDT Language Server".into(),
@@ -543,6 +627,11 @@ impl Lsp {
         self.server_of(path).map_or(Enc::Utf32, |i| self.servers[i].enc)
     }
 
+    /// The server of `path` answers `prepareRename` (as far as it said).
+    pub fn has_prepare_rename(&self, path: &Path) -> bool {
+        self.server_of(path).is_none_or(|i| !self.servers[i].no_prepare_rename)
+    }
+
     /// The server of `path` offers inlay hints.
     pub fn has_inlays(&self, path: &Path) -> bool {
         self.server_of(path).is_some_and(|i| self.servers[i].inlays)
@@ -551,6 +640,14 @@ impl Lsp {
     /// Semantic token names of the server of `path`.
     pub fn legend_of(&self, path: &Path) -> Option<&(Vec<String>, Vec<String>)> {
         self.server_of(path).map(|i| &self.servers[i].legend).filter(|l| !l.0.is_empty())
+    }
+
+    /// Program name of the server for `path` ("clangd", "rust-analyzer"), for messages.
+    pub fn name_for(&self, path: &Path) -> String {
+        let lang = Lang::from_path(path);
+        // Switched off or none: the language's usual server ("clangd nicht bereit").
+        let name = self.cmd_of(lang.id).and_then(|c| c.first()).map(String::as_str).or(lang.server.first().copied());
+        name.map_or_else(|| "Sprachserver".into(), |c| c.rsplit('/').next().unwrap_or(c).to_string())
     }
 
     /// Status bar text for a document: its server's name and state.
@@ -686,6 +783,38 @@ mod tests {
         s.tick(later);
         assert_eq!(s.state, LspState::Ready);
         assert_eq!(s.pending.keys().copied().collect::<Vec<_>>(), vec![2]);
+    }
+
+    #[test]
+    fn a_global_typescript_is_found_for_typescript_language_server() {
+        let d = std::env::temp_dir().join(format!("myde-tsserver-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        // npm -g: the server and typescript side by side in node_modules.
+        let npm = d.join("lib/node_modules");
+        let cli = npm.join("typescript-language-server/lib/cli.mjs");
+        let ts = npm.join("typescript/lib/tsserver.js");
+        // Debian's node-typescript: /usr/bin/tsc -> /usr/share/nodejs/typescript/bin/tsc.
+        let deb_tsc = d.join("share/nodejs/typescript/bin/tsc");
+        let deb_ts = d.join("share/nodejs/typescript/lib/tsserver.js");
+        for f in [&cli, &ts, &deb_tsc, &deb_ts] {
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, "").unwrap();
+        }
+        assert_eq!(tsserver_near(&cli), Some(std::fs::canonicalize(&ts).unwrap()));
+        assert_eq!(tsserver_near(&deb_tsc), Some(std::fs::canonicalize(&deb_ts).unwrap()));
+        assert_eq!(tsserver_near(&d.join("nothing/here")), None);
+        // As npm links it: bin/typescript-language-server -> ../lib/node_modules/…/cli.mjs.
+        let bin = d.join("bin/typescript-language-server");
+        std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&cli, &bin).unwrap();
+        let cmd = vec![bin.display().to_string(), "--stdio".into()];
+        let opts = init_options(&cmd, &d).expect("options");
+        assert_eq!(opts["tsserver"]["path"], json!(std::fs::canonicalize(&ts).unwrap().to_string_lossy()));
+        // The project brings its own TypeScript: the server takes that one.
+        std::fs::create_dir_all(d.join("node_modules/typescript")).unwrap();
+        assert_eq!(init_options(&cmd, &d), None);
+        assert_eq!(init_options(&["clangd".to_string()], Path::new("/")), None);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

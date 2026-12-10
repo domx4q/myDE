@@ -24,6 +24,16 @@ use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::time::Instant;
 
+/// Version of the installed Node, asked once (TypeScript runs differently before 23.6).
+fn node_version() -> Option<(u32, u32)> {
+    static V: std::sync::OnceLock<Option<(u32, u32)>> = std::sync::OnceLock::new();
+    *V.get_or_init(|| {
+        let out =
+            std::process::Command::new("node").arg("--version").stdin(std::process::Stdio::null()).output().ok()?;
+        build::node_version(&String::from_utf8_lossy(&out.stdout))
+    })
+}
+
 /// Files scanned for the `undefined reference` hint.
 const MAX_FILES: usize = 20_000;
 pub(crate) use myde_core::build::{BYTE_COLUMNS, with_byte_columns};
@@ -401,6 +411,7 @@ impl App {
                     let engine = build::sql_engine(&path, &text, &self.config.sql.engine, &self.config.sql.database);
                     Some(build::sql_plan(&path, &root, &engine))
                 }
+                "typescript" => Some(build::typescript_plan(&path, node_version(), myde_core::paths::on_path("tsc"))),
                 id => build::language_plan(id, &path, &root, text.lines().next().unwrap_or("")),
             })
             .flatten();

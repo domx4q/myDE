@@ -599,7 +599,19 @@ fn language_tools(cfg: &Config, dir: &Path) -> Vec<Item> {
     #[cfg(feature = "lang-go")]
     items.push(version_with("go", "go", "version", "Go-Dateien lassen sich nicht ausführen (apt: golang-go)", dir));
     #[cfg(feature = "lang-js")]
-    items.push(version("node", "node", "JavaScript/TypeScript lässt sich nicht ausführen (apt: nodejs)", dir));
+    {
+        let node = version("node", "node", "JavaScript/TypeScript lässt sich nicht ausführen (apt: nodejs)", dir);
+        // Before Node 22.6 TypeScript runs only through tsc (Debian 13 has Node 20).
+        let old = node.level == Level::Ok && myde_core::build::node_version(&node.result).is_some_and(|v| v < (22, 6));
+        items.push(node);
+        if old && !paths::on_path("tsc") {
+            items.push(Item::warn(
+                "tsc",
+                "nicht installiert",
+                "TypeScript-Dateien laufen mit dieser Node-Version nur über tsc (apt: node-typescript)",
+            ));
+        }
+    }
     #[cfg(feature = "lang-java")]
     items.push(version("java", "java", "Java-Dateien lassen sich nicht ausführen (apt: default-jdk)", dir));
     items
@@ -635,6 +647,19 @@ fn server_items(cfg: &Config, dir: &Path) -> Vec<Item> {
                 });
             }
         }
+    }
+    // Without the standard library's sources rust-analyzer sees nothing inside println! & co.
+    if items.iter().any(|i| i.name == "rust-analyzer" && i.level == Level::Ok) && crate::lsp::rust_std_missing(dir) {
+        let rustup = paths::on_path("rustup");
+        items.push(Item::warn(
+            "rust-src",
+            "nicht installiert",
+            if rustup {
+                "rust-analyzer sieht nichts in println! & Co.: Umbenennen unvollständig (rustup component add rust-src)"
+            } else {
+                "rust-analyzer sieht nichts in println! & Co.: Umbenennen unvollständig (apt: rust-src)"
+            },
+        ));
     }
     // Debian's python3-pylsp only suggests pyflakes: without it pylsp marks no error at all.
     if items.iter().any(|i| i.name == "pylsp" && i.level == Level::Ok) {
