@@ -138,6 +138,7 @@ impl App {
 
     pub fn handle_key(&mut self, k: KeyEvent) {
         self.status = None;
+        self.hint_read = true;
         #[cfg(feature = "lsp")]
         if self.rename_wait_key(k) {
             return;

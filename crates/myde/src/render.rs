@@ -493,7 +493,7 @@ impl App {
                 (Some((m, e)), _, _) => (Some(m.as_str()), *e),
                 (None, Some((m, e)), _) => (Some(m.as_str()), *e),
                 (None, None, _) if hint.is_some() => (hint, false),
-                (None, None, Some(h)) => (Some(h.as_str()), false),
+                (None, None, Some(h)) if !self.hint_read => (Some(h.as_str()), false),
                 _ => (None, false),
             };
             let lsp_label = self.active_doc().and_then(|d| self.lsp.label_for(d));
@@ -517,7 +517,10 @@ impl App {
                 mode: vim_mode.as_deref(),
                 clock: clock.as_ref().map(|(t, w)| (t.as_str(), *w)),
             };
-            chrome::render_status(buf, status, &info, &self.theme);
+            let free = chrome::render_status(buf, status, &info, &self.theme);
+            if let (None, Some(h)) = (message, &self.hint) {
+                chrome::render_hint(buf, free, h);
+            }
             if let Some((line, at)) = self.vim_cmdline() {
                 if status.width > 2 {
                     // Vim command line over the status bar; a long line shows its end. Cells, not

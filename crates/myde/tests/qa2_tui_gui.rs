@@ -63,6 +63,12 @@ fn the_hint_without_kitty_fits_80_columns() {
     a.use_legacy_keys();
     let last = screen(&mut a, (80, 24)).pop().unwrap();
     assert!(last.contains("Alt+Shift+N Datei") && last.contains("Q Ende"), "{last:?}");
+    // It stays, but from the first key on only in the free room: the clock was never visible.
+    key(&mut a, KeyCode::Right, M::NONE);
+    let last = screen(&mut a, (80, 24)).pop().unwrap();
+    assert!(last.contains("Alt+Shift+N Datei") && last.contains('…'), "{last:?}");
+    let clock = last.trim_end().rsplit(' ').next().unwrap();
+    assert!(last.contains("1:2  LF  UTF-8") && clock.len() == 5 && clock.contains(':'), "{last:?}");
     let _ = fs::remove_dir_all(&d);
 }
 

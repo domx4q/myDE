@@ -103,6 +103,8 @@ pub struct App {
     pub last_query: Query,
     pub last_path_query: Query,
     pub hint: Option<String>,
+    /// A key was pressed since the start: the hint only fills free room.
+    pub(crate) hint_read: bool,
     /// The terminal has no kitty keyboard protocol: fallback keys are bound (Spec 7.11).
     pub legacy_keys: bool,
     pub crash_log: PathBuf,
@@ -280,6 +282,7 @@ impl App {
             last_query: Query::default(),
             last_path_query: Query::default(),
             hint: None,
+            hint_read: false,
             legacy_keys: false,
             crash_log: opts.state_dir.join("crash.log"),
             mru: Vec::new(),

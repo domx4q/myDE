@@ -104,7 +104,8 @@ fn cut(s: &str, room: usize) -> String {
     out
 }
 
-pub fn render_status(buf: &mut Buffer, area: Rect, info: &StatusInfo, theme: &Theme) {
+/// Returns the room for a message, left of the right part.
+pub fn render_status(buf: &mut Buffer, area: Rect, info: &StatusInfo, theme: &Theme) -> Rect {
     let base = Style::default().bg(theme.status_bg).fg(theme.status_fg);
     buf.set_style(area, base);
     let mut labels = info.lsp.map(|l| format!("{l}  ")).unwrap_or_default();
@@ -172,6 +173,15 @@ pub fn render_status(buf: &mut Buffer, area: Rect, info: &StatusInfo, theme: &Th
     }
     if rw <= area.width {
         buf.set_string(area.right() - rw, area.y, &right, base);
+    }
+    let x = (area.x + 1).min(area.right());
+    Rect { x, width: area.width.saturating_sub(rw.saturating_add(3)), ..area }
+}
+
+/// A standing hint in the room `render_status` left without a message: nothing gives way to it.
+pub fn render_hint(buf: &mut Buffer, free: Rect, hint: &str) {
+    if free.width > 1 && free.height > 0 {
+        buf.set_stringn(free.x, free.y, cut(hint, free.width as usize), free.width as usize, Style::default());
     }
 }
 
