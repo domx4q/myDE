@@ -305,6 +305,14 @@ fn behind_a_symlink_no_file_opens_twice() {
     a.goto_declaration();
     assert!(pump(&mut a, |a| place(a).starts_with("sum.")), "{}", place(&a));
     a.open(&root.join("main.c"));
+    // clangd knows the open files under both paths: each place is listed once.
+    a.find_usages();
+    assert!(pump(&mut a, |a| matches!(a.overlay, myde::overlay::Overlay::Pick(_))));
+    let myde::overlay::Overlay::Pick(p) = &a.overlay else { unreachable!() };
+    let mut once = p.rows.clone();
+    once.dedup();
+    assert_eq!(p.rows, once);
+    key(&mut a, KeyCode::Esc, M::NONE);
     rename(&mut a, "summe", "plus");
     assert_eq!(now(&a, &root.join("main.c")), MAIN.replace("summe", "plus"));
     assert_eq!(now(&a, &root.join("sum.c")), SUM_C.replace("summe", "plus"));

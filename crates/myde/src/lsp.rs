@@ -554,15 +554,23 @@ impl Server {
                     *s = uri;
                 }
             }
-            Value::Array(list) => list.iter_mut().for_each(|x| self.tab_uris(x)),
+            Value::Array(list) => {
+                list.iter_mut().for_each(|x| self.tab_uris(x));
+                drop_repeated(list);
+            }
             Value::Object(map) => {
                 map.values_mut().for_each(|x| self.tab_uris(x));
                 // `changes` of a WorkspaceEdit: the files are the keys.
                 let renamed: Vec<(String, String)> =
                     map.keys().filter_map(|k| Some((k.clone(), self.tab_uri(k)?))).collect();
                 for (old, new) in renamed {
-                    if let Some(x) = map.remove(&old) {
-                        map.insert(new, x);
+                    match (map.remove(&old), map.get_mut(&new)) {
+                        (Some(Value::Array(more)), Some(Value::Array(list))) => {
+                            list.extend(more);
+                            drop_repeated(list);
+                        }
+                        (Some(x), _) => drop(map.insert(new, x)),
+                        _ => {}
                     }
                 }
             }
@@ -615,6 +623,13 @@ impl Server {
             }),
         }
     }
+}
+
+/// clangd lists a file it knows under two paths twice: entries that became equal stay once. Only
+/// objects; numbers repeat (semantic tokens).
+fn drop_repeated(list: &mut Vec<Value>) {
+    let mut seen = std::collections::HashSet::new();
+    list.retain(|x| !x.is_object() || seen.insert(x.to_string()));
 }
 
 /// A `.h` file no compile database speaks for, beside C files and no C++ ones.
@@ -1031,5 +1046,19 @@ mod tests {
             }
             assert_eq!((s.state, s.restarts), (LspState::Off, 0), "started at once, not counted as a crash");
         }
+    }
+
+    #[test]
+    fn files_known_under_two_paths_are_listed_once() {
+        let mut s = Server::new(vec!["clangd".into()], vec!["c"], PathBuf::from("/link"), Arc::new(OnceLock::new()));
+        s.links = vec![(PathBuf::from("/real"), PathBuf::from("/link"))];
+        let (one, two) = (json!({"newText": "a"}), json!({"newText": "b"}));
+        let mut v = json!({"changes": {"file:///real/a.c": [one, two], "file:///link/a.c": [one]},
+                           "list": [{"uri": "file:///real/a.c"}, {"uri": "file:///link/a.c"}], "data": [0, 0, 1]});
+        s.tab_uris(&mut v);
+        assert_eq!(
+            v,
+            json!({"changes": {"file:///link/a.c": [one, two]}, "list": [{"uri": "file:///link/a.c"}], "data": [0, 0, 1]})
+        );
     }
 }
