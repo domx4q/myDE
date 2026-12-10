@@ -251,7 +251,16 @@ fn a_step_gdb_cannot_do_does_not_leave_the_session_running_forever() {
     let Some(mut a) = debug("stuck", "main.c", SHORT, &[4]) else { return };
     stopped_in(&mut a, "main");
     for _ in 0..4 {
-        until(&mut a, "stop", |a| a.debug.phase == Phase::Stopped && !a.debug.frames.is_empty());
+        until(&mut a, "stop or end", |a| {
+            !a.debug_active() || a.debug.phase == Phase::Stopped && !a.debug.frames.is_empty()
+        });
+        if !a.debug_active() {
+            // gdb 15 (Ubuntu 24.04) steps out of main straight to the end, never stopping in libc:
+            // there is no step it cannot do, and the session must simply be over.
+            let text = a.debug.console.text();
+            assert!(text.contains("Programm beendet (Code 2)"), "{text}");
+            return;
+        }
         if a.debug.frames[0].path.is_none() {
             break;
         }
