@@ -10,7 +10,7 @@ Inhalt: [Klausurrechner](#checkliste-für-den-klausurrechner) · [Probelauf](#pr
 [Notizen](#notizen) · [Wichtige Tasten](#wichtige-tasten) · [Debugger](#debugger-c-und-c) ·
 [Glossar](#glossar) · [Live Templates](#live-templates) · [Andere Sprachen](#andere-sprachen-alltags-ausgabe) ·
 [myde-gui](#eigenes-fenster-myde-gui-alltags-ausgabe) · [Git](#git-alltags-ausgabe) ·
-[Vim-Modus](#vim-modus-alltags-ausgabe) · [Funktionen ein- und ausschalten](#funktionen-ein-und-ausschalten)
+[Vim-Modus](#vim-modus-alltags-ausgabe) · [Funktionen ein- und ausschalten](#funktionen-ein--und-ausschalten)
 
 ## Checkliste für den Klausurrechner
 
