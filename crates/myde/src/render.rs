@@ -862,7 +862,11 @@ impl App {
                     } else {
                         "↑↓ wählen · Enter öffnen · Alt+C/W/X Optionen · Esc schließen"
                     };
-                    let footer = format!(" {count} Treffer{} · {keys}", if st.done { "" } else { " …" });
+                    let left_out = match st.left_out() {
+                        s if s.is_empty() => s,
+                        s => format!(" ({s} ausgelassen)"),
+                    };
+                    let footer = format!(" {count} Treffer{}{left_out} · {keys}", if st.done { "" } else { " …" });
                     let scope = match &st.scope {
                         _ if st.notes => "Bereich: Notizen (Alt+N)".to_string(),
                         Some(s) => format!("In: {}/", s.display()),

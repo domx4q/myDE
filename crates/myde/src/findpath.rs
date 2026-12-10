@@ -32,6 +32,10 @@ pub struct Progress {
     pub hits: Vec<Hit>,
     pub done: bool,
     pub more: bool,
+    /// Text files over `MAX_BYTES`, not searched.
+    pub skipped: usize,
+    /// The file listing stopped at `MAX_FILES`.
+    pub truncated: bool,
 }
 
 pub struct Running {
@@ -51,6 +55,15 @@ pub fn start(job: SearchJob, wake: Option<Waker>) -> Running {
     let (p, c) = (Arc::clone(&progress), Arc::clone(&cancel));
     std::thread::spawn(move || run(&job, &c, &p, &wake));
     Running { progress, cancel }
+}
+
+/// A text file too big to be searched (big binary files are no loss).
+fn too_big(path: &Path) -> bool {
+    use std::io::Read;
+    let mut head = Vec::new();
+    std::fs::metadata(path).is_ok_and(|m| m.len() > MAX_BYTES)
+        && std::fs::File::open(path).is_ok_and(|f| f.take(8192).read_to_end(&mut head).is_ok())
+        && !pathsearch::is_binary(&head)
 }
 
 fn read_text(path: &Path) -> Option<String> {
@@ -73,12 +86,9 @@ pub fn run(job: &SearchJob, cancel: &AtomicBool, progress: &Mutex<Progress>, wak
     } else if let Some(texts) = &job.texts {
         texts.iter().map(|(p, _)| p.clone()).collect()
     } else {
-        project::list_files(&job.root, MAX_FILES)
-            .files
-            .into_iter()
-            .filter(|r| in_scope(r))
-            .map(|r| job.root.join(r))
-            .collect()
+        let list = project::list_files(&job.root, MAX_FILES);
+        progress.lock().unwrap_or_else(|e| e.into_inner()).truncated = list.truncated;
+        list.files.into_iter().filter(|r| in_scope(r)).map(|r| job.root.join(r)).collect()
     };
     for (p, _) in job.buffers.iter().filter(|_| job.texts.is_none()) {
         let rel = p.strip_prefix(&job.root).unwrap_or(p);
@@ -96,7 +106,12 @@ pub fn run(job: &SearchJob, cancel: &AtomicBool, progress: &Mutex<Progress>, wak
             Some((_, t)) => Some(t.clone()),
             None => read_text(&f),
         };
-        let Some(text) = text else { continue };
+        let Some(text) = text else {
+            if too_big(&f) {
+                progress.lock().unwrap_or_else(|e| e.into_inner()).skipped += 1;
+            }
+            continue;
+        };
         let mut hits = pathsearch::search_text(&f, &text, &job.re, MAX_HITS + 1 - total);
         if hits.is_empty() {
             continue;
@@ -118,6 +133,19 @@ pub fn run(job: &SearchJob, cancel: &AtomicBool, progress: &Mutex<Progress>, wak
     progress.lock().unwrap_or_else(|e| e.into_inner()).done = true;
     if let Some(w) = wake {
         w();
+    }
+}
+
+impl FindPathState {
+    /// What the search left out, for the footer and before replacing everything; else empty.
+    pub fn left_out(&self) -> String {
+        let big = match self.skipped {
+            0 => None,
+            1 => Some("1 Datei über 1 MB".to_string()),
+            n => Some(format!("{n} Dateien über 1 MB")),
+        };
+        let cut = self.truncated.then(|| format!("Dateien nach den ersten {MAX_FILES}"));
+        big.into_iter().chain(cut).collect::<Vec<_>>().join(", ")
     }
 }
 
@@ -156,8 +184,11 @@ impl App {
             hits: Vec::new(),
             selected: 0,
             more: false,
+            skipped: 0,
+            truncated: false,
             done: false,
             running: None,
+            after: None,
             due: None,
             first: 0,
             preview: Vec::new(),
@@ -184,6 +215,9 @@ impl App {
         st.running = None;
         st.hits.clear();
         st.more = false;
+        st.skipped = 0;
+        st.truncated = false;
+        st.after = None;
         st.error = None;
         st.selected = 0;
         st.first = 0;
@@ -213,8 +247,19 @@ impl App {
             if p.hits.len() != st.hits.len() || p.done != st.done {
                 st.hits = p.hits.clone();
                 st.more = p.more;
+                st.skipped = p.skipped;
+                st.truncated = p.truncated;
                 st.done = p.done;
-                if st.done {
+                if let Some((path, line, col)) = &st.after {
+                    let at = (path, *line, *col);
+                    st.selected = st.hits.partition_point(|h| (&h.path, h.line, h.col) < at);
+                    if st.done && st.selected == st.hits.len() && st.selected > 0 {
+                        // The replaced places may match again: say that it starts over.
+                        st.selected = 0;
+                        drop(p);
+                        self.set_status("Letzter Treffer ersetzt – weiter beim ersten");
+                    }
+                } else if st.done {
                     // Fewer hits than before (one was just replaced): Enter and the preview need a hit.
                     st.selected = st.selected.min(st.hits.len().saturating_sub(1));
                 }
@@ -424,10 +469,19 @@ impl App {
             return self.set_status("Die Suche läuft noch – gleich nochmal versuchen");
         }
         let Some(h) = st.hits.get(st.selected).cloned() else { return };
-        let (_, skipped, _) = self.replace_hits(&[h]);
+        let before = self.open_background(&h.path).map_or(0, |i| self.docs[i].doc.rope().len_chars());
+        let (done, skipped, _) = self.replace_hits(std::slice::from_ref(&h));
         if skipped > 0 {
             self.set_error("Treffer übersprungen (inzwischen geändert)");
         }
+        // `foo` → `foobar` matches again: Enter must go on behind the new text.
+        let after = self.docs.iter().find(|d| done > 0 && d.doc.path == h.path).map(|d| {
+            let rope = d.doc.rope();
+            let old_end = rope.line_to_char(h.line) + h.col + h.matched.chars().count();
+            let end = old_end + rope.len_chars() - before;
+            let line = rope.char_to_line(end);
+            (h.path.clone(), line, end - rope.line_to_char(line))
+        });
         let keep = match &self.overlay {
             Overlay::FindPath(st) => st.selected,
             _ => 0,
@@ -435,6 +489,7 @@ impl App {
         self.start_find_path();
         if let Overlay::FindPath(st) = &mut self.overlay {
             st.selected = keep;
+            st.after = after;
         }
     }
 
@@ -452,10 +507,14 @@ impl App {
         let mut files: Vec<&Path> = st.hits.iter().map(|h| h.path.as_path()).collect();
         files.dedup();
         let text = format!(
-            "{} Treffer in {} {} ersetzen?\n\nJede Datei wird als Tab geöffnet; Ctrl+Z macht es dort rückgängig.\n\nEnter ersetzen · Esc zurück",
+            "{} Treffer in {} {} ersetzen?{}\n\nJede Datei wird als Tab geöffnet; Ctrl+Z macht es dort rückgängig.\n\nEnter ersetzen · Esc zurück",
             st.hits.len(),
             files.len(),
-            if files.len() == 1 { "Datei" } else { "Dateien" }
+            if files.len() == 1 { "Datei" } else { "Dateien" },
+            match st.left_out() {
+                s if s.is_empty() => s,
+                s => format!("\n\nNicht durchsucht: {s}"),
+            }
         );
         if let Overlay::FindPath(st) = std::mem::replace(&mut self.overlay, Overlay::None) {
             self.overlay = Overlay::Confirm(ConfirmState { text, kind: ConfirmKind::ReplaceAll(Box::new(st)) });

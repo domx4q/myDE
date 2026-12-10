@@ -167,6 +167,38 @@ fn f3_finds_a_match_right_at_the_caret() {
 }
 
 #[test]
+fn enter_in_replace_in_path_goes_to_the_next_hit() {
+    let d = tmp("next");
+    let mut a = app(&d, &[("a.c", "foo;\nfoo;\n"), ("b.c", "foo;\n")]);
+    key(&mut a, KeyCode::Char('r'), M::CONTROL | M::SHIFT);
+    typ(&mut a, "foo");
+    wait_find(&mut a);
+    key(&mut a, KeyCode::Tab, M::NONE);
+    typ(&mut a, "foobar");
+    for _ in 0..3 {
+        key(&mut a, KeyCode::Enter, M::NONE);
+        wait_find(&mut a);
+    }
+    let of = |a: &App, n: &str| {
+        a.docs.iter().find(|x| x.doc.path.ends_with(n)).map(|x| x.doc.rope().to_string()).unwrap_or_default()
+    };
+    assert_eq!((of(&a, "a.c"), of(&a, "b.c")), ("foobar;\nfoobar;\n".into(), "foobar;\n".into()));
+}
+
+#[test]
+fn files_too_big_for_find_in_path_are_named() {
+    let d = tmp("big");
+    let big = format!("nadel\n{}", "x\n".repeat(600_000));
+    let mut a = app(&d, &[("gross.c", &big), ("klein.c", "nadel\n")]);
+    key(&mut a, KeyCode::Char('f'), M::CONTROL | M::SHIFT);
+    typ(&mut a, "nadel");
+    wait_find(&mut a);
+    let s = screen(&mut a);
+    assert!(s.contains("1 Treffer"), "{s}");
+    assert!(s.contains("ausgelassen"), "{s}");
+}
+
+#[test]
 fn a_pdf_without_text_does_not_ask_for_an_installed_program() {
     let d = tmp("pdf");
     fs::write(d.join("config/notes/s.pdf"), "%PDF kaputt").unwrap();
