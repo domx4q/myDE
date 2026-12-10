@@ -14,6 +14,7 @@ set -euo pipefail
 # Packed modes come from the umask (Debian gives users 002).
 umask 022
 repo=$(cd "$(dirname "$0")/.." && pwd)
+. "$repo/scripts/pkg-out.sh"
 gui=1
 for arg in "$@"; do
     case $arg in
@@ -43,7 +44,10 @@ if [ -z "$have" ] || older "$have" "$need"; then
     fail "Rust $have ist zu alt, myDE braucht $need (Debian 13 bringt 1.85 mit)."
 fi
 
+# Before the long build: a folder in the way ends the script.
+out=$(pkg_out "$repo/target/system-pkg" myde-system.tar.gz)
 features=${MYDE_FEATURES:-alltag}
+features=${features//,/ }
 label=$features
 if [ -n "${MYDE_EMBED_NOTES:-}" ]; then
     [ -d "$MYDE_EMBED_NOTES" ] || fail "kein Notizordner $MYDE_EMBED_NOTES"
@@ -74,9 +78,8 @@ if [ "$gui" = 1 ]; then
         fail "Bauen von myde-gui fehlgeschlagen (Meldungen oben)." "ohne Fenster-Version: --no-gui"
 fi
 
-out=${MYDE_PKG_OUT:-$repo/target/system-pkg}
 pkg=$out/myde
-# Only what this script makes: MYDE_PKG_OUT may be a folder with other files (the desktop).
+# Only what this script made (pkg_out checked it): $out may be a folder with other files.
 rm -rf "$pkg" "$out/myde-system.tar.gz"
 mkdir -p "$pkg"
 progs=(myde)
@@ -90,8 +93,8 @@ install -m 644 "$repo/README.md" "$repo/LICENSE" "$pkg/"
 install -m 644 "$repo/docs/anleitung.md" "$pkg/myDE-Anleitung.md"
 # GPL: the source travels with the programs – the committed state they were built from.
 # Fixed names, times and owners in the packed files: the same input gives the same archive.
-pack() { # pack DIR NAME: tar.gz of DIR's content below NAME/ on stdout, without target/
-    tar -C "$1" --exclude=./target --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
+pack() { # pack DIR NAME: tar.gz of DIR's content below NAME/ on stdout, without target/ and .git
+    tar -C "$1" --exclude=./target --exclude=./.git --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
         --transform "s,^\\.,$2," -cf - . | gzip -n
 }
 if [ "$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)" = "$(cd "$repo" && pwd -P)" ]; then
@@ -104,11 +107,11 @@ else
     echo "Hinweis: kein Git-Repository – das Quellcode-Archiv enthält diesen Ordner (ohne target/)"
     pack "$repo" myde-quellcode >"$pkg/myde-quellcode.tar.gz"
 fi
-gnu=x86_64-unknown-linux-gnu
-python3 -I "$repo/scripts/third-party.py" "$pkg/THIRD-PARTY-LICENSES.txt" --features "$features" --target "$gnu"
+host=$(rustc -vV | sed -n 's/^host: //p')
+python3 -I "$repo/scripts/third-party.py" "$pkg/THIRD-PARTY-LICENSES.txt" --features "$features" --target "$host"
 if [ "$gui" = 1 ]; then
     python3 -I "$repo/scripts/third-party.py" "$pkg/THIRD-PARTY-LICENSES-gui.txt" -p myde-gui \
-        --features "${gui_features# }" --target "$gnu"
+        --features "${gui_features# }" --target "$host"
 fi
 {
     echo "myde $(git -C "$repo" describe --always --dirty 2>/dev/null || echo "(kein git)"), Funktionen: $label"

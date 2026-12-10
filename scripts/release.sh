@@ -10,7 +10,8 @@ set -euo pipefail
 # Packed modes come from the umask: a group-writable config/ would be ignored on the exam PC.
 umask 022
 repo=$(cd "$(dirname "$0")/.." && pwd)
-out=${MYDE_PKG_OUT:-$repo/target/release-pkg}
+. "$repo/scripts/pkg-out.sh"
+out=$(pkg_out "$repo/target/release-pkg" myde.tar.gz)
 user_cfg=${XDG_CONFIG_HOME:-$HOME/.config}/myde
 embed=0
 for arg in "$@"; do
@@ -68,6 +69,7 @@ if [ "$pdfs" -gt 0 ] && ! command -v pdftotext >/dev/null 2>&1; then
     echo "Hinweis: pdftotext fehlt – PDFs ohne vorbereiteten Text (apt: poppler-utils)"
 fi
 features=${MYDE_FEATURES:-alltag}
+features=${features//,/ }
 label=$features
 embed_dir=
 if [ "$embed" = 1 ]; then
@@ -80,7 +82,7 @@ if [ -z "$bin" ]; then
     bin=$(MYDE_FEATURES="$features" MYDE_EMBED_NOTES="$embed_dir" "$repo/scripts/repro.sh" | tail -1)
 fi
 pkg=$out/myde
-# Only what this script makes: MYDE_PKG_OUT may be a folder with other files (the desktop).
+# Only what this script made (pkg_out checked it): $out may be a folder with other files.
 rm -rf "$pkg" "$out/myde.zip" "$out/myde.tar.gz"
 mkdir -p "$pkg/config" "$pkg/notes"
 install -m 755 "$bin" "$pkg/myde"

@@ -36,7 +36,8 @@ Läuft unter Linux (x86_64 und aarch64). Windows und macOS werden nicht unterst�
     git clone https://github.com/domx4q/myDE.git && cd myDE
     ./install.sh
 
-Empfohlene Pakete (Debian/Ubuntu), damit alle Funktionen gehen:
+Empfohlene Pakete (Debian/Ubuntu) für C, Shell und SQL; was für die übrigen Sprachen fehlt, nennt
+`myde --check` in einer Zeile:
 
     sudo apt install gcc gdb make cmake clangd clang-format man-db manpages-dev kitty poppler-utils xdg-utils xclip shellcheck shfmt sqlite3 sqlformat
 

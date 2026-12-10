@@ -29,7 +29,7 @@ done
 }
 if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
     # Text console or ssh: kitty would only fail to open a window.
-    echo "keine grafische Sitzung – myDE startet im aktuellen Terminal (manche Tasten fehlen, siehe ./myde --check)" >&2
+    echo "keine grafische Sitzung – myDE startet im aktuellen Terminal (manche Tasten fehlen, siehe myde --check)" >&2
     exec "$editor" "$@"
 fi
 if command -v kitty >/dev/null 2>&1; then
@@ -45,8 +45,8 @@ if command -v kitty >/dev/null 2>&1; then
     if [ "$code" -eq 0 ] || [ $(($(date +%s) - start)) -gt 3 ]; then
         exit "$code"
     fi
-    echo "kitty ließ sich nicht starten – myDE startet im aktuellen Terminal (manche Tasten fehlen, siehe ./myde --check)" >&2
+    echo "kitty ließ sich nicht starten – myDE startet im aktuellen Terminal (manche Tasten fehlen, siehe myde --check)" >&2
     exec "$editor" "$@"
 fi
-echo "kitty nicht gefunden – myDE startet im aktuellen Terminal (manche Tasten fehlen, siehe ./myde --check)" >&2
+echo "kitty nicht gefunden – myDE startet im aktuellen Terminal (manche Tasten fehlen, siehe myde --check)" >&2
 exec "$editor" "$@"

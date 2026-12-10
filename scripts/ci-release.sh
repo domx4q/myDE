@@ -26,6 +26,7 @@ x86_64 | aarch64) ;;
 esac
 export MYDE_TARGET=$arch-unknown-linux-musl
 features=${MYDE_FEATURES:-alltag}
+features=${features//,/ }
 
 # The source is mounted from the host: owned by another user, which git refuses by default.
 git config --global --add safe.directory "$repo"
@@ -53,6 +54,8 @@ echo "== Archiv"
 out=$repo/target/ci-out
 dist=$out/dist
 mkdir -p "$dist"
+# Left by an earlier run; release.sh only replaces a folder whose archive is still beside it.
+rm -rf "${out:?}/$arch"
 # An empty settings folder: release.sh would otherwise pack the builder's own settings and notes.
 empty=$(mktemp -d)
 trap 'rm -rf "$empty"' EXIT
