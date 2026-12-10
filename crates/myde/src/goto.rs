@@ -476,6 +476,13 @@ impl App {
                         self.push_back(here);
                         self.forward.clear();
                     }
+                    // `beispiel.c:12`; the reading view has no lines of the file.
+                    if let (Some(line), Some(dv)) = (st.line, self.docs.get_mut(self.active)) {
+                        let rope = dv.doc.rope();
+                        let at = rope.line_to_char(line.min(rope.len_lines().saturating_sub(1)));
+                        dv.doc.set_sels(myde_core::Selections::caret(at));
+                        dv.view.follow = true;
+                    }
                 }
             }
             Target::Line(line) => {

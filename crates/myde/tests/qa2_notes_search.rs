@@ -296,6 +296,38 @@ fn page_down_scrolls_the_reading_view() {
 }
 
 #[test]
+fn the_selected_note_stays_selected_when_files_appear() {
+    let d = tmp("sel");
+    for f in ["m.md", "n.md"] {
+        fs::write(d.join("config/notes").join(f), "x\n").unwrap();
+    }
+    let mut a = app(&d, &[]);
+    key(&mut a, KeyCode::Char('2'), M::ALT);
+    key(&mut a, KeyCode::Down, M::NONE);
+    assert_eq!(a.notes.rows[a.notes.selected].rel, Path::new("n.md"));
+    fs::write(d.join("config/notes/a.md"), "neu\n").unwrap();
+    a.tick(Instant::now() + Duration::from_secs(60));
+    assert_eq!(a.notes.rows.len(), 3);
+    assert_eq!(a.notes.rows[a.notes.selected].rel, Path::new("n.md"));
+    // Gone: the selection stays inside the list.
+    fs::remove_file(d.join("config/notes/n.md")).unwrap();
+    a.tick(Instant::now() + Duration::from_secs(120));
+    assert_eq!(a.notes.selected, 1);
+}
+
+#[test]
+fn a_line_number_after_a_notes_name_is_used() {
+    let d = tmp("noteline");
+    fs::write(d.join("config/notes/beispiel.c"), "eins\nzwei\ndrei\n").unwrap();
+    let mut a = app(&d, &[]);
+    key(&mut a, KeyCode::Char('n'), M::CONTROL | M::SHIFT);
+    typ(&mut a, "beispiel.c:3");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(text(&a).starts_with("eins"), "{}", text(&a));
+    assert_eq!(selected(&a).0, 10);
+}
+
+#[test]
 fn back_returns_from_goto_line() {
     let d = tmp("gline");
     let mut a = app(&d, &[]);

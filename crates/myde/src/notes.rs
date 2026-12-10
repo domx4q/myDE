@@ -78,9 +78,13 @@ impl NotesState {
     }
 
     pub fn refresh(&mut self) {
+        let selected = self.rows.get(self.selected).map(|e| e.rel.clone());
         self.list = self.notes.list();
         self.rows = tree_rows(&self.list, &self.expanded);
-        self.selected = self.selected.min(self.rows.len().saturating_sub(1));
+        // The same note, not the same row: files appear and vanish while the window is open.
+        self.selected = selected
+            .and_then(|rel| self.rows.iter().position(|e| e.rel == rel))
+            .unwrap_or(self.selected.min(self.rows.len().saturating_sub(1)));
         self.refreshed = Instant::now();
     }
 
