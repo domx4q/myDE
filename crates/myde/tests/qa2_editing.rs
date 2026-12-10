@@ -75,3 +75,14 @@ fn python_class_template_is_valid_as_it_comes() {
     keys(&mut a, "cls\tPunkt\t\tpass");
     assert_eq!(shown(&a), "class Punkt:\n    def __init__(self, params):\n        pass|");
 }
+
+#[test]
+fn a_byte_order_mark_stays_at_the_start_of_the_file() {
+    let mut a = app("bom", "t.c", "\u{feff}int x;\nint y;\n|");
+    let path = a.docs[0].doc.path.clone();
+    assert_eq!(shown(&a).replace('|', ""), "int x;\nint y;\n", "no part of the text");
+    press(&mut a, KeyCode::Home, M::CONTROL);
+    keys(&mut a, "//\n");
+    myde::actions::dispatch(&mut a, "SaveAll");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "\u{feff}//\nint x;\nint y;\n");
+}

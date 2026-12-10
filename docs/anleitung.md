@@ -69,6 +69,7 @@ Sicherungen (Absturz-Journal, Local History, Papierkorb) liegen in `~/.local/sta
 ist der Ordner nicht beschreibbar, in `state/` neben dem Programm.
 Dateien in UTF-8 oder Latin-1 (ISO-8859-1, z. B. alte Windows-Dateien mit Umlauten) bleiben beim
 Speichern in ihrer Kodierung; die Statusleiste zeigt sie an.
+Eine BOM am Dateianfang (Windows) bleibt beim Speichern erhalten; im Text steht sie nicht.
 Nach einem Absturz: myDE neu starten, es bietet die Wiederherstellung an (oder `./myde --recover`).
 
 ## Terminal ohne kitty

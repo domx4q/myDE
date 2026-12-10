@@ -30,12 +30,18 @@ impl LineEnding {
     }
 }
 
+/// The byte order mark Windows programs write at the start of UTF-8 files.
+pub const BOM: char = '\u{feff}';
+
 /// How the file's bytes map to text. Not UTF-8 is read as Latin-1 (ISO-8859-1): every byte is one
 /// char, so saving writes exactly the bytes that were read (old Windows files with umlauts).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Encoding {
     #[default]
     Utf8,
+    /// With a byte order mark (Windows). The mark is no part of the text: typed or moved lines
+    /// would push it into the middle, where compilers reject it.
+    Utf8Bom,
     Latin1,
 }
 
@@ -44,6 +50,7 @@ impl Encoding {
     pub fn encode(&self, text: &str) -> Option<Vec<u8>> {
         match self {
             Encoding::Utf8 => Some(text.as_bytes().to_vec()),
+            Encoding::Utf8Bom => Some(format!("{BOM}{text}").into_bytes()),
             Encoding::Latin1 => text.chars().map(|c| u8::try_from(u32::from(c)).ok()).collect(),
         }
     }
@@ -51,6 +58,7 @@ impl Encoding {
     pub fn label(&self) -> &'static str {
         match self {
             Encoding::Utf8 => "UTF-8",
+            Encoding::Utf8Bom => "UTF-8 mit BOM",
             Encoding::Latin1 => "ISO-8859-1",
         }
     }
@@ -123,7 +131,13 @@ fn load_limited(path: &Path, max: u64) -> io::Result<Loaded> {
     }
     let mut encoding = Encoding::Utf8;
     let text = match String::from_utf8(bytes) {
-        Ok(s) => s,
+        Ok(mut s) => {
+            if s.starts_with(BOM) && read_only.is_none() {
+                encoding = Encoding::Utf8Bom;
+                s.remove(0);
+            }
+            s
+        }
         // A binary file stays read-only and is shown lossy.
         Err(e) if read_only.is_some() => String::from_utf8_lossy(e.as_bytes()).into_owned(),
         Err(e) => {
