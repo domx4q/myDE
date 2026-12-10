@@ -17,6 +17,10 @@ impl App {
 
     pub(crate) fn git_saved(&mut self) {}
 
+    pub(crate) fn git_busy(&self) -> bool {
+        false
+    }
+
     pub(crate) fn tick_git(&mut self, _now: Instant) {}
 
     pub(crate) fn git_color(&self, _path: &Path, _dir: bool) -> Option<Color> {

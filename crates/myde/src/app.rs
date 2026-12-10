@@ -873,7 +873,9 @@ impl App {
                     let _ = j.discard();
                 }
                 dv.last_edit = None;
-                Ok(format!("{} wurde extern geändert und neu geladen", dv.title()))
+                let msg = format!("{} wurde extern geändert und neu geladen", dv.title());
+                self.git_saved();
+                Ok(msg)
             }
             Err(e) => Err(format!("Neu laden fehlgeschlagen: {e}")),
         };
@@ -923,12 +925,20 @@ impl App {
     pub fn request_quit(&mut self) {
         self.finish_inplace_renames();
         // Always try to save again: an earlier failure may be fixed by now.
-        if self.save_all() || self.quit_armed {
+        let saved = self.save_all();
+        if self.quit_armed || saved && !self.git_busy() {
             self.save_places();
             self.quit = true;
             return;
         }
         self.quit_armed = true;
+        if saved {
+            self.overlay = Overlay::Message(
+                "Git arbeitet noch (Commit oder Push).\nBeim Beenden kann er abbrechen.\n\nErneut Ctrl+Shift+Q: trotzdem beenden · Esc: zurück"
+                    .to_string(),
+            );
+            return;
+        }
         let unprotected: Vec<String> =
             self.docs.iter().filter(|d| d.doc.is_dirty() && d.journal.is_none()).map(DocView::title).collect();
         let text = if unprotected.is_empty() {
@@ -939,7 +949,8 @@ impl App {
                 unprotected.join(", ")
             )
         };
-        self.overlay = Overlay::Message(text);
+        let git = if self.git_busy() { "Git arbeitet noch (Commit oder Push).\n" } else { "" };
+        self.overlay = Overlay::Message(format!("{git}{text}"));
     }
 
     /// Signal or lost terminal: save what we can, flush journals, exit.

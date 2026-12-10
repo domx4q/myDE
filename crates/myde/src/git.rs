@@ -3,7 +3,7 @@
 
 use crate::app::{App, Waker};
 use crate::docview::DocView;
-use crate::overlay::{DiffState, Overlay, PickKind, PickState};
+use crate::overlay::{DiffState, DocState, Overlay, PickKind, PickState};
 use myde_core::diff::{self, DiffLine, Hunk, Mark};
 use myde_core::git::{self as parse, Blame, Entry, FileState};
 use myde_core::text::{last_line, line_start};
@@ -25,10 +25,12 @@ use std::time::{Duration, Instant, SystemTime};
 const POLL: Duration = Duration::from_secs(2);
 /// Limit for quick commands (status, show, blame).
 const QUICK: Duration = Duration::from_secs(10);
-/// Limit for push (network) and `git add` (large or LFS files).
+/// Limit for background work on many or large files (status, staging, annotate).
 const SLOW: Duration = Duration::from_secs(120);
-/// Limit for commit: hooks (tests, linters) may take long.
-const HOOKS: Duration = Duration::from_secs(600);
+/// Limit for commit and push: hooks (tests, linters) and large uploads may take long.
+const LONG: Duration = Duration::from_secs(600);
+/// Annotate waits this long for its result, then goes on in the background.
+const SHORT: Duration = Duration::from_secs(1);
 /// Larger files get no diff preview.
 const PREVIEW_MAX: u64 = 2 * 1024 * 1024;
 
@@ -40,13 +42,16 @@ pub struct Out {
 }
 
 impl Out {
-    /// The telling line of the error output (or of stdout), for the status bar.
+    /// The telling line of git's output, for the status bar. A push hook writes to stdout, git's
+    /// own lines follow on stderr.
     fn reason(&self) -> String {
-        if self.stderr.trim().is_empty() {
-            reason(&String::from_utf8_lossy(&self.stdout))
-        } else {
-            reason(&self.stderr)
-        }
+        reason(&format!("{}\n{}", String::from_utf8_lossy(&self.stdout), self.stderr))
+    }
+
+    /// `short` for the status bar; on the lines after it all git and its hooks wrote, for the
+    /// Git menu.
+    fn failure(&self, short: String) -> String {
+        format!("{short}\n{}{}", self.stderr, String::from_utf8_lossy(&self.stdout))
     }
 }
 
@@ -146,11 +151,36 @@ pub fn git(dir: &Path, args: &[&str], input: Option<Vec<u8>>, limit: Duration) -
     Ok(Out { ok: status.success(), stdout, stderr })
 }
 
-/// A `fatal:`/`error:` line or a rejected ref, else the first line that is no hint.
+/// The line of git's error output that names the cause: a rejected ref, a `fatal:`/`error:` line
+/// (also of a German git), else the first line that is no hint or warning.
 fn reason(text: &str) -> String {
-    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("hint:")).collect();
-    let telling = lines.iter().find(|l| l.starts_with("fatal:") || l.starts_with("error:") || l.starts_with("! ["));
-    telling.or(lines.first()).map_or("git meldet einen Fehler", |l| l).to_string()
+    const ERRORS: &[&str] = &["fatal:", "error:", "Schwerwiegend:", "Fehler:", "! ["];
+    const NOISE: &[&str] = &["hint:", "Hinweis:", "warning:", "Warnung:", "To "];
+    // Only say that it failed: the cause is what ssh or a hook wrote before them.
+    const VAGUE: &[&str] = &[
+        "fatal: Could not read from remote repository",
+        "Schwerwiegend: Konnte nicht vom Remote-Repository lesen",
+        "error: failed to push some refs",
+        "Fehler: Fehler beim Versenden einiger Referenzen",
+    ];
+    let is = |l: &str, list: &[&str]| list.iter().any(|p| l.starts_with(p));
+    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty() && !is(l, NOISE)).collect();
+    let mut at = lines.iter().position(|l| is(l, ERRORS)).unwrap_or(0);
+    if at > 0 && is(lines[at], VAGUE) {
+        at -= 1;
+    }
+    lines.get(at).map_or("git meldet einen Fehler", |l| l).to_string()
+}
+
+/// Why `git rev-parse` found no repository, from its error output.
+fn no_repo(stderr: &str) -> String {
+    // The setting's name is the same in every language.
+    if stderr.contains("safe.directory") {
+        return "Git aus: das Repository gehört einem anderen Benutzer – freigeben mit \
+                git config --global --add safe.directory <Ordner>"
+            .into();
+    }
+    "Kein Git-Repository".into()
 }
 
 /// The repository's own settings start no program. Fails closed: settings git could not list
@@ -188,6 +218,8 @@ pub struct Repo {
     /// Working tree root and git directory (absolute, as git reports them).
     pub root: PathBuf,
     git_dir: PathBuf,
+    /// Holds `config`: `git_dir`, or the main repository's for a linked working tree.
+    common_dir: PathBuf,
     /// The project root as myDE shows it and its real path (they differ under a symlink).
     project: PathBuf,
     project_real: PathBuf,
@@ -197,11 +229,12 @@ impl Repo {
     /// Finds the repository around `project`; `None` without git or outside a repository.
     /// Err: why Git stays off ("Kein Git-Repository", "git nicht gefunden", settings that start programs).
     pub fn find(project: &Path) -> Result<Repo, String> {
-        const NONE: &str = "Kein Git-Repository";
         let out = git(project, &["rev-parse", "--show-toplevel", "--absolute-git-dir"], None, QUICK)?;
         let t = text(&out.stdout);
         let mut lines = t.lines();
-        let (Some(root), Some(git_dir), true) = (lines.next(), lines.next(), out.ok) else { return Err(NONE.into()) };
+        let (Some(root), Some(git_dir), true) = (lines.next(), lines.next(), out.ok) else {
+            return Err(no_repo(&out.stderr));
+        };
         // Reading settings starts nothing; `status` could, through the repository's own settings.
         check_settings(project)?;
         let project_real = std::fs::canonicalize(project).unwrap_or_else(|_| project.to_path_buf());
@@ -215,7 +248,10 @@ impl Repo {
                 root
             ));
         }
-        Ok(Repo { root: root.into(), git_dir: git_dir.into(), project: project.to_path_buf(), project_real })
+        let git_dir = PathBuf::from(git_dir);
+        let common = std::fs::read_to_string(git_dir.join("commondir"));
+        let common_dir = common.map_or_else(|_| git_dir.clone(), |c| git_dir.join(c.trim_end()));
+        Ok(Repo { root: root.into(), git_dir, common_dir, project: project.to_path_buf(), project_real })
     }
 
     /// A repository path (`/`-separated) as myDE shows it.
@@ -239,9 +275,10 @@ impl Repo {
     }
 
     /// `logs/HEAD` also moves on commits and resets that leave the index alone.
-    fn stamps(&self) -> [Option<SystemTime>; 4] {
-        let m = |f: &str| std::fs::metadata(self.git_dir.join(f)).and_then(|m| m.modified()).ok();
-        [m("HEAD"), m("index"), m("logs/HEAD"), m("config")]
+    fn stamps(&self) -> [Option<SystemTime>; 5] {
+        let m = |d: &Path, f: &str| std::fs::metadata(d.join(f)).and_then(|m| m.modified()).ok();
+        let g = &self.git_dir;
+        [m(g, "HEAD"), m(g, "index"), m(g, "logs/HEAD"), m(&self.common_dir, "config"), m(g, "config.worktree")]
     }
 
     fn head_text(&self, rel: &str) -> Option<String> {
@@ -283,8 +320,15 @@ type Bases = (u64, Vec<(PathBuf, Option<String>)>);
 /// A commit or push running in the background: its result for the status bar.
 struct Task {
     rx: Receiver<Result<String, String>>,
-    /// A commit: its message is dropped only once it succeeded.
-    commit: bool,
+    /// A commit: its message, dropped only once it succeeded.
+    commit: Option<String>,
+}
+
+/// An annotate running in the background: the file, the text it is for, git's answer.
+struct BlameJob {
+    path: PathBuf,
+    shown: String,
+    rx: Receiver<Result<Out, String>>,
 }
 
 #[derive(Default)]
@@ -296,15 +340,21 @@ pub struct GitState {
     pub dirs: HashMap<PathBuf, FileState>,
     /// Bumped whenever `HEAD` or the index may have changed: the tabs reload their `HEAD` text.
     generation: u64,
-    stamps: [Option<SystemTime>; 4],
+    stamps: [Option<SystemTime>; 5],
     /// `HEAD` texts being read for this generation.
     bases_job: Option<Receiver<Bases>>,
     checked: Option<Instant>,
     status_job: Option<Receiver<Result<Out, String>>>,
     status_wanted: bool,
     task: Option<Task>,
+    blame_job: Option<BlameJob>,
     /// Commit message kept when the dialog is closed.
     pub message: String,
+    /// The subject of an amend that was closed or refused: with it the next amend keeps the
+    /// commit's body.
+    amend_subject: String,
+    /// What git and its hooks wrote when the last commit or push failed (Git menu).
+    output: String,
 }
 
 /// Per tab: the `HEAD` text, its change blocks and the annotations.
@@ -392,6 +442,10 @@ pub struct CommitState {
     pub amend: bool,
     /// Amend: the old message's lines after the subject (kept, the field holds one line).
     pub body: String,
+    /// Amend: the subject the field was filled with.
+    old_subject: String,
+    /// As `GitState::amend_subject`.
+    amend_subject: String,
     pub diff: Vec<DiffLine>,
     pub note: Option<String>,
 }
@@ -421,6 +475,18 @@ const MENU: &[(&str, &str)] = &[
     ("Annotate", "Annotate (Autor und Datum je Zeile)"),
     ("Vcs.RollbackChangedLines", "Änderung zurücknehmen"),
 ];
+/// Last row of the menu after a failed commit or push; no action of the keymap.
+pub(crate) const SHOW_OUTPUT: &str = "myDE.GitOutput";
+
+impl GitState {
+    /// Keeps the dialog's message for the next time; an amend's unchanged old subject is none.
+    fn keep_message(&mut self, c: &CommitState) {
+        let amending = c.amend && !c.old_subject.is_empty();
+        self.amend_subject = if amending { &c.message.text } else { &c.amend_subject }.clone();
+        let unchanged = amending && c.message.text == c.old_subject;
+        self.message = if unchanged { String::new() } else { c.message.text.clone() };
+    }
+}
 
 impl App {
     /// At start: finds the repository and asks for the status.
@@ -445,6 +511,7 @@ impl App {
     /// The repository is no longer trusted: no signs, colors or git calls.
     fn git_off(&mut self, why: String) {
         self.git.repo = None;
+        self.git.blame_job = None;
         self.git.files.clear();
         self.git.dirs.clear();
         self.git.branch.clear();
@@ -458,26 +525,24 @@ impl App {
         self.feature_on(crate::features::Feature::Git)
     }
 
-    /// A file was saved: the status may have changed.
+    /// A commit or push is running: quitting now could cut it off.
+    pub(crate) fn git_busy(&self) -> bool {
+        self.git.task.is_some()
+    }
+
+    /// A file was saved, reloaded, created or removed: the status may have changed.
     pub(crate) fn git_saved(&mut self) {
         self.git.status_wanted = true;
     }
 
     pub(crate) fn tick_git(&mut self, now: Instant) {
-        let Some(repo) = &self.git.repo else { return };
-        if self.git.checked.is_none_or(|t| now.saturating_duration_since(t) >= POLL) {
+        self.poll_blame(Duration::ZERO);
+        // Also after Git was switched off: the commit it belongs to was started before.
+        self.poll_task();
+        // Also before each status: a checkout just now may have brought other settings.
+        if self.git.status_wanted || self.git.checked.is_none_or(|t| now.saturating_duration_since(t) >= POLL) {
             self.git.checked = Some(now);
-            let stamps = repo.stamps();
-            if stamps != self.git.stamps {
-                // A checkout or pull may bring other settings (also through included files).
-                if let Err(e) = check_settings(&repo.root) {
-                    self.git_off(e);
-                    return;
-                }
-                self.git.stamps = stamps;
-                self.git.generation += 1;
-                self.git.status_wanted = true;
-            }
+            self.recheck();
         }
         let generation = self.git.generation;
         let Some(repo) = &self.git.repo else { return };
@@ -518,7 +583,7 @@ impl App {
                     &root,
                     &["status", "--porcelain=v1", "-z", "--branch", "-uall", "--ignore-submodules=all"],
                     None,
-                    QUICK,
+                    SLOW,
                 )
             }));
         }
@@ -532,29 +597,53 @@ impl App {
                 }
             }
         }
-        if let Some(t) = &self.git.task {
-            if let Ok(r) = t.rx.try_recv() {
-                let commit = t.commit;
-                self.git.task = None;
-                self.git.status_wanted = true;
-                self.git.generation += 1;
-                match r {
-                    Ok(m) => {
-                        // "Commit …: …" also after a failed push in Ctrl+Alt+K: the commit is made.
-                        if commit {
-                            self.git.message.clear();
-                        }
-                        self.set_status(m)
-                    }
-                    // Commit made, push failed (Ctrl+Alt+K).
-                    Err(e) if commit && e.starts_with("Commit ") && !e.starts_with("Commit fehlgeschlagen") => {
-                        self.git.message.clear();
-                        self.set_error(e)
-                    }
-                    Err(e) => self.set_error(e),
-                }
+    }
+
+    /// Takes the result of a running commit or push.
+    fn poll_task(&mut self) {
+        let Some(t) = &self.git.task else { return };
+        let Ok(r) = t.rx.try_recv() else { return };
+        let message = self.git.task.take().and_then(|t| t.commit);
+        self.git.status_wanted = true;
+        self.git.generation += 1;
+        // "Commit …: …" also after a failed push in Ctrl+Alt+K: the commit is made.
+        let made = match &r {
+            Ok(_) => true,
+            Err(e) => e.starts_with("Commit ") && !e.starts_with("Commit fehlgeschlagen"),
+        };
+        // A message typed for the next commit meanwhile stays.
+        if made && message.is_some_and(|m| m == self.git.message) {
+            self.git.message.clear();
+            self.git.amend_subject.clear();
+        }
+        match r {
+            Ok(m) => self.set_status(m),
+            Err(e) => {
+                let e = self.keep_output(e);
+                self.set_error(e)
             }
         }
+    }
+
+    /// Splits a failure (`Out::failure`): the output is kept for the Git menu, the rest is for
+    /// the status bar.
+    fn keep_output(&mut self, e: String) -> String {
+        let (short, output) = e.split_once('\n').unwrap_or((&e, ""));
+        self.git.output = output.trim_end().to_string();
+        // One line is already in the status bar.
+        if self.git.output.lines().count() < 2 {
+            self.git.output.clear();
+            return short.to_string();
+        }
+        match self.keymap.label("Vcs.QuickListPopupAction") {
+            Some(k) => format!("{short} · {k}: ganze Ausgabe"),
+            None => short.to_string(),
+        }
+    }
+
+    pub(crate) fn show_git_output(&mut self) {
+        let lines = self.git.output.lines().map(str::to_string).collect();
+        self.overlay = Overlay::Doc(DocState::new("Ausgabe von git", lines));
     }
 
     fn apply_status(&mut self, st: parse::Status) {
@@ -598,7 +687,24 @@ impl App {
         (signs, labels)
     }
 
+    /// `HEAD`, the index or the settings changed: reads them anew. Settings that start programs
+    /// (a checkout or pull may bring them, also through included files) switch Git off.
+    fn recheck(&mut self) {
+        let Some(repo) = &self.git.repo else { return };
+        let stamps = repo.stamps();
+        if stamps == self.git.stamps {
+            return;
+        }
+        if let Err(e) = check_settings(&repo.root) {
+            return self.git_off(e);
+        }
+        self.git.stamps = stamps;
+        self.git.generation += 1;
+        self.git.status_wanted = true;
+    }
+
     fn repo_or_say(&mut self) -> bool {
+        self.recheck();
         if self.git.repo.is_some() {
             return true;
         }
@@ -705,11 +811,25 @@ impl App {
         let contents = dv.doc.contents();
         let contents = dv.doc.encoding.encode(&contents).unwrap_or_else(|| contents.into_bytes());
         let shown = dv.doc.rope().to_string();
-        match git(&repo.root, &["blame", "--porcelain", "--contents", "-", "--", &rel], Some(contents), QUICK) {
+        let (root, path) = (repo.root.clone(), dv.doc.path.clone());
+        let rx = spawn(self.waker.clone(), move || {
+            git(&root, &["blame", "--porcelain", "--contents", "-", "--", &rel], Some(contents), SLOW)
+        });
+        self.git.blame_job = Some(BlameJob { path, shown, rx });
+        self.set_status("Annotate …");
+        self.poll_blame(SHORT);
+    }
+
+    /// Takes the result of a running annotate, waiting for it at most `limit`.
+    fn poll_blame(&mut self, limit: Duration) {
+        let Some(job) = &self.git.blame_job else { return };
+        let Ok(r) = job.rx.recv_timeout(limit) else { return };
+        let Some(job) = self.git.blame_job.take() else { return };
+        match r {
             Ok(out) if out.ok => {
                 let b = parse::parse_blame(&text(&out.stdout));
-                if let Some(dv) = self.docs.get_mut(i) {
-                    dv.git.blame = Some(Annotations::new(shown, &b));
+                if let Some(dv) = self.docs.iter_mut().find(|d| d.doc.path == job.path) {
+                    dv.git.blame = Some(Annotations::new(job.shown, &b));
                 }
                 self.set_status("Annotate: Klick auf Datum/Autor zeigt den Commit · erneut Annotate schließt");
             }
@@ -730,7 +850,14 @@ impl App {
         let Some(repo) = &self.git.repo else { return true };
         match git(
             &repo.root,
-            &["show", "-s", "--format=%h  %an <%ae>%n%ad%n%n%B", "--date=format:%Y-%m-%d %H:%M", &sha],
+            &[
+                "show",
+                "-s",
+                "--no-show-signature",
+                "--format=%h  %an <%ae>%n%ad%n%n%B",
+                "--date=format:%Y-%m-%d %H:%M",
+                &sha,
+            ],
             None,
             QUICK,
         ) {
@@ -783,6 +910,8 @@ impl App {
             list_focus: false,
             amend: false,
             body: String::new(),
+            old_subject: String::new(),
+            amend_subject: self.git.amend_subject.clone(),
             diff: Vec::new(),
             note: None,
         };
@@ -808,7 +937,7 @@ impl App {
         let n = c.files.len();
         match k.code {
             KeyCode::Esc => {
-                self.git.message = c.message.text.clone();
+                self.git.keep_message(c);
                 self.overlay = Overlay::None;
                 return true;
             }
@@ -845,14 +974,27 @@ impl App {
             KeyCode::Char('m' | 'M') if alt && !ctrl => {
                 c.amend = !c.amend;
                 c.body.clear();
-                if c.amend && c.message.text.trim().is_empty() {
-                    let root = self.git.repo.as_ref().map(|r| r.root.clone()).unwrap_or_default();
-                    if let Ok(out) = git(&root, &["log", "-1", "--format=%B"], None, QUICK) {
-                        if out.ok {
-                            let full = text(&out.stdout);
-                            let (subject, body) = full.trim().split_once('\n').unwrap_or((full.trim(), ""));
-                            c.message = TextField::new(subject.trim());
-                            c.body = body.trim().to_string();
+                if !c.amend {
+                    // The old message belongs to the old commit, not to a new one.
+                    if c.message.text == c.old_subject {
+                        c.message = TextField::new("");
+                    } else if !c.old_subject.is_empty() {
+                        c.amend_subject = c.message.text.clone();
+                    }
+                    return true;
+                }
+                c.old_subject.clear();
+                let root = self.git.repo.as_ref().map(|r| r.root.clone()).unwrap_or_default();
+                if let Ok(out) = git(&root, &["log", "-1", "--no-show-signature", "--format=%B"], None, QUICK) {
+                    let full = text(&out.stdout);
+                    let (subject, body) = full.trim().split_once('\n').unwrap_or((full.trim(), ""));
+                    // A message typed for this commit replaces the whole old one.
+                    let empty = c.message.text.trim().is_empty();
+                    if out.ok && (empty || [subject.trim(), &c.amend_subject].contains(&c.message.text.as_str())) {
+                        c.old_subject = subject.trim().to_string();
+                        c.body = body.trim().to_string();
+                        if empty {
+                            c.message = TextField::new(&c.old_subject);
                         }
                     }
                 }
@@ -894,6 +1036,10 @@ impl App {
 
     /// Commits the ticked files in the background (then pushes with `push`).
     fn commit(&mut self, push: bool) {
+        // The settings may have changed while the dialog was open.
+        if !self.repo_or_say() {
+            return;
+        }
         let Overlay::Commit(c) = &mut self.overlay else { return };
         let subject = c.message.text.trim().to_string();
         if subject.is_empty() {
@@ -901,7 +1047,9 @@ impl App {
         }
         let msg = if c.amend && !c.body.is_empty() { format!("{subject}\n\n{}", c.body) } else { subject };
         let picked: Vec<Entry> = c.files.iter().filter(|f| f.on).map(|f| f.entry.clone()).collect();
-        if picked.is_empty() && !c.amend {
+        // A merge resolved to our side changes no file, but is still to be concluded.
+        let merge = || self.git.repo.as_ref().is_some_and(|r| merging(&r.root));
+        if picked.is_empty() && !c.amend && !merge() {
             return self.set_error("Keine Datei ausgewählt (Tab, dann Space)");
         }
         if self.git.task.is_some() {
@@ -911,7 +1059,7 @@ impl App {
         let Some(repo) = &self.git.repo else { return };
         let root = repo.root.clone();
         // Kept until the commit succeeded: a rejecting hook must not cost the message.
-        self.git.message = c.message.text.clone();
+        self.git.keep_message(c);
         self.overlay = Overlay::None;
         self.set_status(if push { "Commit und Push …" } else { "Commit …" });
         let rx = spawn(self.waker.clone(), move || {
@@ -922,7 +1070,8 @@ impl App {
                 Ok(m)
             }
         });
-        self.git.task = Some(Task { rx, commit: true });
+        self.quit_armed = false;
+        self.git.task = Some(Task { rx, commit: Some(self.git.message.clone()) });
     }
 
     /// `Vcs.Push` (Ctrl+Shift+K).
@@ -936,7 +1085,8 @@ impl App {
         let root = self.git.repo.as_ref().expect("checked").root.clone();
         self.set_status("Push …");
         let rx = spawn(self.waker.clone(), move || push_branch(&root));
-        self.git.task = Some(Task { rx, commit: false });
+        self.quit_armed = false;
+        self.git.task = Some(Task { rx, commit: None });
     }
 
     // ---- diff ----
@@ -951,7 +1101,12 @@ impl App {
         let Some(rel) = repo.rel(&dv.doc.path) else {
             return self.set_error("Datei liegt nicht im Repository");
         };
-        let base = dv.git.base.clone().unwrap_or_default();
+        // Not read yet (just opened, `git init` a moment ago): an unchanged file is no new one.
+        let base = match dv.git.generation == self.git.generation {
+            true => dv.git.base.clone(),
+            false => repo.head_text(&rel),
+        };
+        let base = base.unwrap_or_default();
         let diff = diff::diff_lines(&base, &dv.doc.rope().to_string());
         if diff.iter().all(|l| l.tag == diff::Tag::Equal) {
             return self.set_status("Keine Änderungen gegenüber HEAD");
@@ -967,14 +1122,16 @@ impl App {
         if !self.repo_or_say() {
             return;
         }
+        let output = (!self.git.output.is_empty()).then_some((SHOW_OUTPUT, "Ausgabe des letzten Fehlers"));
         let rows = MENU
             .iter()
+            .chain(&output)
             .map(|(id, label)| match self.keymap.label(id) {
                 Some(k) => format!("{label}   {k}"),
                 None => label.to_string(),
             })
             .collect();
-        let ids = MENU.iter().map(|m| m.0).collect();
+        let ids = MENU.iter().chain(&output).map(|m| m.0).collect();
         self.overlay = Overlay::Pick(PickState {
             title: format!("Git – {}", self.git.branch),
             rows,
@@ -1041,51 +1198,86 @@ pub fn commit_files(root: &Path, files: &[Entry], msg: &str, amend: bool) -> Res
             e.path
         ));
     }
-    // File names are names: a file `*.c` must not pick up the others (not via the environment:
-    // hooks would inherit it and lose their own patterns).
-    let literal = |p: &str| format!(":(literal){p}");
-    let new: Vec<String> = files.iter().filter(|e| e.state == FileState::Untracked).map(|e| literal(&e.path)).collect();
-    if !new.is_empty() {
-        let mut args = vec!["add", "--"];
-        args.extend(new.iter().map(String::as_str));
-        let out = git(root, &args, None, SLOW)?;
-        if !out.ok {
-            return Err(format!("git add: {}", out.reason()));
-        }
+    // The name was read with a replacement character: no file has it, git would skip it silently.
+    if let Some(e) = files.iter().find(|e| e.path.contains('\u{fffd}')) {
+        return Err(format!(
+            "Commit fehlgeschlagen: der Name {} ist kein UTF-8 – Datei abwählen und im Terminal committen",
+            e.path
+        ));
     }
-    let paths: Vec<String> =
-        files.iter().flat_map(|e| std::iter::once(&e.path).chain(&e.orig)).map(|p| literal(p)).collect();
+    // A copy's source (`status.renames = copies`) is a file of its own.
+    let old = |e: &Entry| e.orig.clone().filter(|_| e.state == FileState::Renamed);
+    let all: Vec<String> = files.iter().flat_map(|e| std::iter::once(e.path.clone()).chain(old(e))).collect();
+    let new = |p: &str| files.iter().any(|e| e.state == FileState::Untracked && e.path.trim_end_matches('/') == p);
+    // Gone from git although something is at that path: kept on disk (`git rm --cached`), replaced
+    // by a folder, or the old name of a rename used again. `commit --only` would add it again.
+    let gone: Vec<String> = files
+        .iter()
+        .filter_map(|e| if e.state == FileState::Deleted { Some(e.path.clone()) } else { old(e) })
+        .filter(|p| std::fs::symlink_metadata(root.join(p)).is_ok() && !new(p))
+        .collect();
     // During a merge (or cherry-pick, revert) git refuses a commit of some paths only: the ticked
     // files are staged and the whole index (the merge result) is committed.
-    let heads = ["--git-path", "MERGE_HEAD", "--git-path", "CHERRY_PICK_HEAD", "--git-path", "REVERT_HEAD"];
-    let out = git(root, &[&["rev-parse"][..], &heads].concat(), None, QUICK)?;
-    let merging = out.ok && text(&out.stdout).lines().any(|p| !p.is_empty() && root.join(p).exists());
-    if merging {
-        if !paths.is_empty() {
-            let mut args = vec!["add", "-A", "--"];
-            args.extend(paths.iter().map(String::as_str));
-            let out = git(root, &args, None, SLOW)?;
+    let merging = merging(root);
+    if merging || !gone.is_empty() {
+        if !merging {
+            let out = git(root, &["diff", "--cached", "--name-only", "--no-renames", "-z"], None, QUICK)?;
             if !out.ok {
-                return Err(format!("git add: {}", out.reason()));
+                return Err(out.failure(format!("Commit fehlgeschlagen: {}", out.reason())));
+            }
+            let staged = String::from_utf8_lossy(&out.stdout);
+            if let Some(other) = staged.split('\0').find(|p| !p.is_empty() && !all.iter().any(|a| a == p)) {
+                return Err(format!(
+                    "Commit fehlgeschlagen: {} lässt sich nur zusammen mit allem Vorgemerkten aus Git entfernen – \
+                     {other} auch anhaken oder im Terminal committen",
+                    gone[0]
+                ));
             }
         }
+        update_index(root, "--force-remove", &gone)?;
+        let rest: Vec<String> = all.into_iter().filter(|p| !gone.contains(p)).collect();
+        update_index(root, "--replace", &rest)?;
         let mut args = vec!["commit", "-m", msg];
         if amend {
             args.push("--amend");
         }
-        return finish_commit(root, &args, msg);
+        return finish_commit(root, &args, None, msg);
     }
+    let added: Vec<String> = files.iter().filter(|e| e.state == FileState::Untracked).map(|e| e.path.clone()).collect();
+    update_index(root, "--replace", &added)?;
     // `--only`: exactly these paths, also for an amend without files (nothing staged elsewhere slips in).
-    let mut args: Vec<String> = vec!["commit".into(), "--only".into(), "-m".into(), msg.into()];
+    let mut args = vec!["commit", "--only", "-m", msg];
     if amend {
-        args.push("--amend".into());
+        args.push("--amend");
     }
-    if !paths.is_empty() {
-        args.push("--".into());
-        args.extend(paths);
+    // File names are names: a file `*.c` must not pick up the others (not via the environment:
+    // hooks would inherit it and lose their own patterns). Through stdin: thousands of names do
+    // not fit on a command line.
+    let list: String = all.iter().map(|p| format!(":(literal){p}\0")).collect();
+    if !list.is_empty() {
+        args.extend(["--pathspec-from-file=-", "--pathspec-file-nul"]);
     }
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    finish_commit(root, &args, msg)
+    finish_commit(root, &args, (!list.is_empty()).then(|| list.into_bytes()), msg)
+}
+
+/// A merge, cherry-pick or revert waits for its commit.
+fn merging(root: &Path) -> bool {
+    let args = ["rev-parse", "--git-path", "MERGE_HEAD", "--git-path", "CHERRY_PICK_HEAD", "--git-path", "REVERT_HEAD"];
+    git(root, &args, None, QUICK)
+        .is_ok_and(|o| o.ok && text(&o.stdout).lines().any(|p| !p.is_empty() && root.join(p).exists()))
+}
+
+/// With `--replace` puts the files as they are on disk into the index (a file may take the place
+/// of a folder) and removes missing ones; with `--force-remove` takes them out, whatever is on
+/// disk. Unlike `git add` this accepts a file gone from both (deleted or renamed by a merge).
+fn update_index(root: &Path, how: &str, paths: &[String]) -> Result<(), String> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let list: String = paths.iter().map(|p| format!("{}\0", p.trim_end_matches('/'))).collect();
+    let args = ["update-index", "--add", "--remove", how, "-z", "--stdin"];
+    let out = git(root, &args, Some(list.into_bytes()), SLOW)?;
+    if out.ok { Ok(()) } else { Err(out.failure(format!("Commit fehlgeschlagen: {}", out.reason()))) }
 }
 
 /// The file still holds a conflict as git writes it: a `<<<<<<<` line and a `>>>>>>>` line.
@@ -1105,18 +1297,44 @@ fn has_conflict_markers(path: &Path) -> bool {
 }
 
 /// Runs the `git commit` in `args`. Ok: status text.
-fn finish_commit(root: &Path, args: &[&str], msg: &str) -> Result<String, String> {
-    let out = git(root, args, None, HOOKS)?;
+fn finish_commit(root: &Path, args: &[&str], input: Option<Vec<u8>>, msg: &str) -> Result<String, String> {
+    let out = git(root, args, input, LONG)?;
     if !out.ok {
-        return Err(format!("Commit fehlgeschlagen: {}", out.reason()));
+        return Err(out.failure(format!("Commit fehlgeschlagen: {}", commit_reason(root, &out))));
     }
     let sha = git(root, &["rev-parse", "--short", "HEAD"], None, QUICK).map(|o| text(&o.stdout)).unwrap_or_default();
     let subject = msg.lines().next().unwrap_or("");
     Ok(format!("Commit {}: {subject}", sha.trim()))
 }
 
+/// Why a commit failed, with the way out where git's own line does not name it.
+fn commit_reason(root: &Path, out: &Out) -> String {
+    let known = |who: &str| git(root, &["var", who], None, QUICK).is_ok_and(|o| o.ok);
+    if !known("GIT_AUTHOR_IDENT") || !known("GIT_COMMITTER_IDENT") {
+        return "Name oder E-Mail fehlt – im Terminal: git config --global user.name \"…\" und user.email \"…\"".into();
+    }
+    // gpg's status lines are the same in every language.
+    if out.stderr.contains("[GNUPG:] PINENTRY_LAUNCHED") {
+        return "gpg braucht das Passwort – einmal im Terminal signieren (echo | gpg -s), dann erneut".into();
+    }
+    if out.stderr.contains("[GNUPG:]") {
+        if let Some(l) = out.stderr.lines().rfind(|l| l.starts_with("gpg: ")) {
+            return l.to_string();
+        }
+    }
+    // Hooks write to stderr; git itself prints the status to stdout when nothing is left to
+    // commit (and `U<tab>name` for unmerged files, with an error).
+    if !out.stdout.is_empty() && !out.stdout.starts_with(b"U\t") {
+        return "nichts zu committen – die angehakten Dateien sind wie im letzten Commit".into();
+    }
+    out.reason()
+}
+
 /// `git push`; without an upstream `git push -u origin HEAD` when `origin` exists.
 pub fn push_branch(root: &Path) -> Result<String, String> {
+    if !git(root, &["symbolic-ref", "-q", "HEAD"], None, QUICK)?.ok {
+        return Err("Push: kein Zweig ausgecheckt (HEAD zeigt direkt auf einen Commit)".into());
+    }
     let upstream = git(root, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], None, QUICK)?;
     let args: &[&str] = if upstream.ok {
         &["push"]
@@ -1125,9 +1343,11 @@ pub fn push_branch(root: &Path) -> Result<String, String> {
     } else {
         return Err("Push: kein Upstream und kein Remote „origin“".into());
     };
-    let out = git(root, args, None, SLOW)?;
+    let out = git(root, args, None, LONG)?;
     if !out.ok {
-        return Err(format!("Push fehlgeschlagen: {}", out.reason()));
+        let why = out.reason();
+        let pull = if why.contains("(fetch first)") { " – erst im Terminal git pull" } else { "" };
+        return Err(out.failure(format!("Push fehlgeschlagen: {why}{pull}")));
     }
     Ok("Push erfolgreich".into())
 }
@@ -1220,5 +1440,39 @@ mod qa_tests {
         assert!(!has_conflict_markers(&f));
         assert!(!has_conflict_markers(&d.join("fehlt.c")));
         let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+mod qa2_tests {
+    use super::*;
+
+    #[test]
+    fn a_german_git_is_understood() {
+        let push = "To /srv/b.git\n ! [rejected]        main -> main (fetch first)\nFehler: Fehler beim Versenden einiger Referenzen nach '/srv/b.git'\nHinweis: Aktualisierungen\n";
+        assert_eq!(reason(push), "! [rejected]        main -> main (fetch first)");
+        assert_eq!(reason("Hinweis: x\nWarnung: y\nText\nSchwerwiegend: kaputt\n"), "Schwerwiegend: kaputt");
+    }
+
+    #[test]
+    fn what_ssh_or_a_hook_wrote_is_the_cause_of_a_failed_push() {
+        for end in [
+            "fatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\n",
+            "Schwerwiegend: Konnte nicht vom Remote-Repository lesen.\n\nBitte stellen Sie sicher\n",
+        ] {
+            let e = format!("git@example.org: Permission denied (publickey).\n{end}");
+            assert_eq!(reason(&e), "git@example.org: Permission denied (publickey).");
+        }
+        assert_eq!(reason("3 Tests rot\nerror: failed to push some refs to 'x'\n"), "3 Tests rot");
+        assert_eq!(reason("error: failed to push some refs to 'x'\n"), "error: failed to push some refs to 'x'");
+    }
+
+    #[test]
+    fn a_repository_of_another_user_is_named_as_such() {
+        let e = no_repo(
+            "fatal: detected dubious ownership in repository at '/x'\n\tgit config --global --add safe.directory /x\n",
+        );
+        assert!(e.starts_with("Git aus") && e.contains("safe.directory"), "{e}");
+        assert_eq!(no_repo("fatal: not a git repository"), "Kein Git-Repository");
     }
 }
