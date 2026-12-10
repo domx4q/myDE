@@ -160,6 +160,9 @@ pub struct App {
     /// Introduce Variable: the server's edit is pending; once applied, rename the new name.
     #[cfg(feature = "lsp")]
     pub(crate) rename_after_edit: bool,
+    /// Shift+F6 waits for the server: keys typed meanwhile, replayed once the rename starts.
+    #[cfg(feature = "lsp")]
+    pub(crate) rename_wait: Option<crate::refactor::RenameWait>,
     /// Usage highlighting: caret place (file, position, version), since when, already asked.
     #[cfg(feature = "lsp")]
     pub(crate) usage_rest: Option<((PathBuf, usize, u64), Instant, bool)>,
@@ -311,6 +314,8 @@ impl App {
             command_versions: None,
             #[cfg(feature = "lsp")]
             rename_after_edit: false,
+            #[cfg(feature = "lsp")]
+            rename_wait: None,
             #[cfg(feature = "lsp")]
             usage_rest: None,
             #[cfg(feature = "lsp")]
@@ -550,6 +555,12 @@ impl App {
         self.status.as_ref().map(|s| s.0.as_str())
     }
 
+    /// "clangd nicht bereit" with the server of the active file.
+    pub(crate) fn not_ready(&self) -> String {
+        let name = self.active_doc().map_or_else(|| "Sprachserver".into(), |d| self.lsp.name_for(&d.doc.path));
+        format!("{name} nicht bereit")
+    }
+
     // ---- saving, journal, external changes ----
 
     /// Saves document `i` if dirty. Returns false on failure or conflict.
@@ -766,6 +777,8 @@ impl App {
         self.lsp.tick(now);
         #[cfg(feature = "lsp")]
         self.drop_lost_requests();
+        #[cfg(feature = "lsp")]
+        self.tick_rename_wait(now);
         self.lsp.ensure_started(&self.docs);
         self.request_semantic(now);
         #[cfg(feature = "lsp")]

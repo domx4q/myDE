@@ -636,6 +636,19 @@ fn server_items(cfg: &Config, dir: &Path) -> Vec<Item> {
             }
         }
     }
+    // Without the standard library's sources rust-analyzer sees nothing inside println! & co.
+    if items.iter().any(|i| i.name == "rust-analyzer" && i.level == Level::Ok) && crate::lsp::rust_std_missing(dir) {
+        let rustup = paths::on_path("rustup");
+        items.push(Item::warn(
+            "rust-src",
+            "nicht installiert",
+            if rustup {
+                "rust-analyzer sieht nichts in println! & Co.: Umbenennen unvollständig (rustup component add rust-src)"
+            } else {
+                "rust-analyzer sieht nichts in println! & Co.: Umbenennen unvollständig (apt: rust-src)"
+            },
+        ));
+    }
     // Debian's python3-pylsp only suggests pyflakes: without it pylsp marks no error at all.
     if items.iter().any(|i| i.name == "pylsp" && i.level == Level::Ok) {
         let found = run(Command::new("python3").args(["-c", "import pyflakes"]), dir, LIMIT);

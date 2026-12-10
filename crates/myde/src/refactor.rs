@@ -21,7 +21,22 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use std::collections::HashMap;
 use std::path::Path;
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// Longest wait for the server's answers to Shift+F6 before the keys typed meanwhile are dropped.
+const RENAME_WAIT: Duration = Duration::from_secs(15);
+/// Keys kept while waiting (a name, Enter; more is a stuck key).
+const RENAME_KEYS: usize = 200;
+const RENAME_WAIT_TEXT: &str = "Umbenennen: warte auf den Sprachserver … (Esc bricht ab)";
+
+/// Shift+F6 asked the server (`prepareRename`, then `references`); typing must not edit the name
+/// before the rename starts, or the late answer no longer fits and only the caret's word changes.
+pub struct RenameWait {
+    /// The request waited for.
+    id: u64,
+    keys: Vec<KeyEvent>,
+    since: Instant,
+}
 
 /// "3 Stellen in 2 Dateien umbenannt", singular where it is one.
 fn renamed_text(places: usize, files: usize) -> String {
@@ -185,7 +200,7 @@ impl App {
         let pending = Pending::References { word, from: (dv.doc.path.clone(), head) };
         self.lsp.sync(&self.docs);
         if self.lsp.request("textDocument/references", params, pending).is_none() {
-            self.set_status("clangd nicht bereit");
+            self.set_status(self.not_ready());
         }
     }
 
@@ -245,18 +260,84 @@ impl App {
         let word = rope.slice(a..b).to_string();
         let pos = to_lsp_in(rope, head, self.lsp.enc_of(&dv.doc.path));
         let params = json!({"textDocument": {"uri": path_to_uri(&dv.doc.path)}, "position": pos_json(pos)});
-        let pending = Pending::PrepareRename { word, from: (dv.doc.path.clone(), head) };
+        let from = (dv.doc.path.clone(), head);
         self.lsp.sync(&self.docs);
-        if self.lsp.request("textDocument/prepareRename", params, pending).is_none() {
-            self.set_status("clangd nicht bereit");
+        // pylsp knows no prepareRename: the word at the caret is the name.
+        if !self.lsp.has_prepare_rename(&from.0) {
+            if word.is_empty() {
+                return self.set_status("Hier gibt es nichts umzubenennen");
+            }
+            self.rename_wait = Some(RenameWait { id: u64::MAX, keys: Vec::new(), since: Instant::now() });
+            self.set_status(RENAME_WAIT_TEXT);
+            return self.ask_rename_places(word, from);
+        }
+        let pending = Pending::PrepareRename { word, from };
+        match self.lsp.request("textDocument/prepareRename", params, pending) {
+            Some(id) => {
+                self.rename_wait = Some(RenameWait { id, keys: Vec::new(), since: Instant::now() });
+                self.set_status(RENAME_WAIT_TEXT);
+            }
+            None => self.set_status(self.not_ready()),
         }
     }
 
+    /// A key while Shift+F6 waits for the server: kept for the rename (Esc gives up).
+    pub(crate) fn rename_wait_key(&mut self, k: KeyEvent) -> bool {
+        let Some(w) = &mut self.rename_wait else { return false };
+        if k.code == KeyCode::Esc {
+            self.rename_wait = None;
+            self.set_status("Umbenennen abgebrochen");
+            return true;
+        }
+        if w.keys.len() < RENAME_KEYS {
+            w.keys.push(k);
+        }
+        self.set_status(RENAME_WAIT_TEXT);
+        true
+    }
+
+    /// The answer was lost (server crashed, restarted) or takes too long: the kept keys go.
+    pub(crate) fn tick_rename_wait(&mut self, now: Instant) {
+        let Some(w) = &self.rename_wait else { return };
+        let lost = !self.lsp.is_pending(w.id);
+        if lost || now.saturating_duration_since(w.since) >= RENAME_WAIT {
+            let typed = !w.keys.is_empty();
+            self.rename_wait = None;
+            let why = if lost { "keine Antwort vom Sprachserver" } else { "der Sprachserver antwortet nicht" };
+            self.set_error(if typed {
+                format!("Umbenennen abgebrochen: {why} – Getipptes verworfen, Name unverändert")
+            } else {
+                format!("Umbenennen abgebrochen: {why}")
+            });
+        }
+    }
+
+    /// The rename started (in place or as the dialog): the keys typed while waiting go there.
+    fn replay_rename_keys(&mut self) {
+        if let Some(w) = self.rename_wait.take() {
+            // The waiting note gives way to the rename's own hint.
+            self.status = None;
+            for k in w.keys {
+                self.handle_key(k);
+            }
+        }
+    }
+
+    /// The rename will not start: the kept keys go (the caller says why).
+    pub(crate) fn drop_rename_wait(&mut self) {
+        self.rename_wait = None;
+    }
+
     pub(crate) fn on_prepare_rename(&mut self, result: Value, word: String, from: (PathBuf, usize)) {
-        if self.current_place().as_ref() != Some(&from) || !matches!(self.overlay, Overlay::None) {
+        // Esc while waiting, or given up: the late answer starts nothing.
+        if self.rename_wait.is_none() {
             return;
         }
+        if self.current_place().as_ref() != Some(&from) || !matches!(self.overlay, Overlay::None) {
+            return self.drop_rename_wait();
+        }
         let Some((range, placeholder)) = parse_prepare_rename(&result) else {
+            self.drop_rename_wait();
             self.set_status("Hier gibt es nichts umzubenennen");
             return;
         };
@@ -267,12 +348,36 @@ impl App {
             Some(rope.slice(a..b.max(a)).to_string())
         });
         let old = placeholder.or(in_range).filter(|s| !s.is_empty()).unwrap_or(word);
+        self.ask_rename_places(old, from);
+    }
+
+    /// The server did not know `prepareRename` after all ("Method not found"): the word at the
+    /// caret is the name.
+    pub(crate) fn prepare_rename_unknown(&mut self, word: String, from: (PathBuf, usize)) {
+        if self.rename_wait.is_none() || self.current_place().as_ref() != Some(&from) || word.is_empty() {
+            self.drop_rename_wait();
+            return self.set_status("Hier gibt es nichts umzubenennen");
+        }
+        self.ask_rename_places(word, from);
+    }
+
+    /// Asks for the places of `old` (at `from`); the in-place rename starts with the answer.
+    fn ask_rename_places(&mut self, old: String, from: (PathBuf, usize)) {
+        let enc = self.lsp.enc_of(&from.0);
         let Some(dv) = self.active_doc() else { return };
         let params = json!({"textDocument": {"uri": path_to_uri(&from.0)}, "position": pos_json(to_lsp_in(dv.doc.rope(), from.1, enc)),
                             "context": {"includeDeclaration": true}});
         let pending = Pending::InplaceRename { old: old.clone(), from: from.clone(), version: dv.doc.version() };
-        if self.lsp.request("textDocument/references", params, pending).is_none() {
-            self.open_rename_dialog(old.clone(), &old, from);
+        match self.lsp.request("textDocument/references", params, pending) {
+            Some(id) => {
+                if let Some(w) = &mut self.rename_wait {
+                    w.id = id;
+                }
+            }
+            None => {
+                self.open_rename_dialog(old.clone(), &old, from);
+                self.replay_rename_keys();
+            }
         }
     }
 
@@ -283,14 +388,18 @@ impl App {
     /// The places of the name: those in this file become linked fields, the others wait for the
     /// commit. Without a place at the caret the dialog takes over.
     pub(crate) fn on_inplace_references(&mut self, result: Value, old: String, from: (PathBuf, usize), version: u64) {
-        if self.current_place().as_ref() != Some(&from) || !matches!(self.overlay, Overlay::None) {
+        if self.rename_wait.is_none() {
             return;
+        }
+        if self.current_place().as_ref() != Some(&from) || !matches!(self.overlay, Overlay::None) {
+            return self.drop_rename_wait();
         }
         let i = self.active;
         if self.docs[i].doc.version() != version {
-            return;
+            return self.drop_rename_wait();
         }
         if self.docs[i].doc.read_only.is_some() {
+            self.drop_rename_wait();
             return self.set_error(format!("{} ist schreibgeschützt", self.docs[i].title()));
         }
         let enc = self.lsp.enc_of(&from.0);
@@ -314,7 +423,8 @@ impl App {
         places.sort();
         places.dedup();
         let Some(primary) = places.iter().position(|&(a, b)| a <= from.1 && from.1 <= b) else {
-            return self.open_rename_dialog(old.clone(), &old, from);
+            self.open_rename_dialog(old.clone(), &old, from);
+            return self.replay_rename_keys();
         };
         let session = Session::linked(&places, primary);
         let dv = &mut self.docs[i];
@@ -324,6 +434,7 @@ impl App {
         dv.view.follow = true;
         self.completion = None;
         self.signature = None;
+        self.replay_rename_keys();
     }
 
     pub fn in_inplace_rename(&self) -> bool {
@@ -388,8 +499,8 @@ impl App {
             }
             app.set_error(msg);
         };
-        if !is_c_identifier(&name) {
-            return abort(self, &r, format!("„{name}“ ist kein gültiger C-Bezeichner – Umbenennen abgebrochen"));
+        if !is_identifier(&name, &path) {
+            return abort(self, &r, format!("{} – Umbenennen abgebrochen", invalid_name(&name, &path)));
         }
         let mut edits: Vec<FileEdits> = Vec::new();
         for (file, ranges) in &r.others {
@@ -440,8 +551,8 @@ impl App {
         if name == st.old {
             return;
         }
-        if !is_c_identifier(&name) {
-            self.set_error(format!("„{name}“ ist kein gültiger C-Bezeichner"));
+        if !is_identifier(&name, &st.doc) {
+            self.set_error(invalid_name(&name, &st.doc));
             return;
         }
         let Some(dv) = self.docs.iter().find(|d| d.doc.path == st.doc) else { return };
@@ -451,7 +562,7 @@ impl App {
         let versions = self.docs.iter().map(|d| (d.doc.path.clone(), d.doc.version())).collect();
         self.lsp.sync(&self.docs);
         if self.lsp.request("textDocument/rename", params, Pending::Rename { versions }).is_none() {
-            self.set_status("clangd nicht bereit");
+            self.set_status(self.not_ready());
         }
     }
 
@@ -484,6 +595,27 @@ pub(crate) fn disk_text(path: &Path, max: u64) -> Option<String> {
 fn is_c_identifier(name: &str) -> bool {
     name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// `name` can name something in the language of `path`: C and C++ ASCII only; Rust, Python, Go,
+/// Java and JS also take letters beyond ASCII (`größe`), JS and Java `$` too. The server checks
+/// the rest (keywords).
+fn is_identifier(name: &str, path: &Path) -> bool {
+    let lang = myde_core::Lang::from_path(path).id;
+    if matches!(lang, "c" | "cpp") {
+        return is_c_identifier(name);
+    }
+    let dollar = matches!(lang, "javascript" | "typescript" | "java");
+    let word = |c: char| c.is_alphanumeric() || c == '_' || (dollar && c == '$');
+    name.chars().next().is_some_and(|c| !c.is_numeric() && word(c)) && name.chars().all(word)
+}
+
+/// "kein gültiger C-Bezeichner" for C and C++, else "kein gültiger Name".
+fn invalid_name(name: &str, path: &Path) -> String {
+    match myde_core::Lang::from_path(path).id {
+        "c" | "cpp" => format!("„{name}“ ist kein gültiger C-Bezeichner"),
+        _ => format!("„{name}“ ist kein gültiger Name"),
+    }
 }
 
 /// Puts the old name back at every place that still holds the typed one; the caret goes to the
@@ -533,7 +665,7 @@ impl App {
         let pending = Pending::CodeActions { from: (dv.doc.path.clone(), p.head), version: dv.doc.version() };
         self.lsp.sync(&self.docs);
         if self.lsp.request("textDocument/codeAction", params, pending).is_none() {
-            self.set_status("clangd nicht bereit");
+            self.set_status(self.not_ready());
         }
     }
 
@@ -586,7 +718,7 @@ impl App {
             self.command_versions = Some(self.docs.iter().map(|d| (d.doc.path.clone(), d.doc.version())).collect());
             self.lsp.sync(&self.docs);
             if self.lsp.request_for(path, "workspace/executeCommand", cmd, Pending::Command).is_none() {
-                self.set_status("clangd nicht bereit");
+                self.set_status(self.not_ready());
                 return false;
             }
         }
@@ -612,7 +744,7 @@ impl App {
         let pending = Pending::Extract { from: (dv.doc.path.clone(), s.from()), version: dv.doc.version() };
         self.lsp.sync(&self.docs);
         if self.lsp.request("textDocument/codeAction", params, pending).is_none() {
-            self.set_status("clangd nicht bereit");
+            self.set_status(self.not_ready());
         }
     }
 
@@ -670,7 +802,7 @@ impl App {
         let pending = Pending::TypeInfo { from: (dv.doc.path.clone(), head), version: dv.doc.version() };
         self.lsp.sync(&self.docs);
         if self.lsp.request("textDocument/hover", params, pending).is_none() {
-            self.set_status("clangd nicht bereit");
+            self.set_status(self.not_ready());
         }
     }
 
@@ -700,7 +832,7 @@ impl App {
         let pending = Pending::Imports { doc: dv.doc.path.clone(), version: dv.doc.version(), count: unused.len() };
         self.lsp.sync(&self.docs);
         if self.lsp.request("textDocument/codeAction", params, pending).is_none() {
-            self.set_status("clangd nicht bereit");
+            self.set_status(self.not_ready());
         }
     }
 

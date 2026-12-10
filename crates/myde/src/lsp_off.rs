@@ -34,6 +34,11 @@ impl Lsp {
         myde_core::textpos::Enc::Utf32
     }
 
+    /// The language's usual server, for messages.
+    pub fn name_for(&self, path: &std::path::Path) -> String {
+        myde_core::Lang::from_path(path).server.first().map_or_else(|| "Sprachserver".into(), |s| s.to_string())
+    }
+
     pub fn label_for(&self, _dv: &DocView) -> Option<String> {
         None
     }

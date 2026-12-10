@@ -156,7 +156,7 @@ impl App {
         });
         self.refilter_completion();
         if explicit && waiting.is_none() && self.completion.is_none() {
-            self.set_status("clangd nicht bereit – keine Vorschläge");
+            self.set_status(format!("{} – keine Vorschläge", self.not_ready()));
         }
     }
 

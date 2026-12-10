@@ -87,7 +87,7 @@ impl App {
         };
         self.lsp.sync(&self.docs);
         if self.lsp.request(method, params, Pending::SafeDelete(Box::new(sd))).is_none() {
-            self.set_status("clangd nicht bereit");
+            self.set_status(self.not_ready());
         }
     }
 
