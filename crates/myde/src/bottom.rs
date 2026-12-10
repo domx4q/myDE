@@ -1,13 +1,44 @@
 //! The bottom slot (Problems, Run, Terminal: one visible at a time): what all three share.
 
 use crate::app::App;
+#[cfg(any(feature = "terminal", feature = "debugger"))]
+use myde_core::textsel::{self, TextSel};
 use myde_keymap::Lookup;
+#[cfg(any(feature = "terminal", feature = "debugger"))]
+use myde_term::console::Console;
 use myde_tui::input;
 use ratatui::crossterm::event::KeyEvent;
 use std::time::Instant;
 
 /// Console size (rows, columns) before the first frame.
 pub const DEFAULT_SIZE: (u16, u16) = (12, 200);
+
+/// The text of `c` in the cells `sel` marks, or all of it. A long line the console wrapped is one
+/// line again, so a copied path or command stays whole.
+#[cfg(any(feature = "terminal", feature = "debugger"))]
+pub(crate) fn console_text(c: &mut Console, sel: Option<&TextSel>) -> String {
+    let rows = c.wrapped_lines();
+    let (first, last) = match sel {
+        Some(s) => (s.anchor.0.min(s.head.0), s.anchor.0.max(s.head.0)),
+        None => (0, rows.len()),
+    };
+    let mut out = String::new();
+    let mut joined = true;
+    for (r, (line, wrapped)) in rows.iter().enumerate().take(last.saturating_add(1)).skip(first) {
+        if !joined {
+            out.push('\n');
+        }
+        let (from, to) = sel.map_or(Some((0, usize::MAX)), |s| s.cells_in(r)).unwrap_or_default();
+        let part = textsel::cell_slice(line, from, to);
+        // Screen rows are padded with blanks: at the line end they are no part of the text.
+        out.push_str(if *wrapped { &part } else { part.trim_end() });
+        joined = *wrapped;
+    }
+    if sel.is_none() {
+        out.truncate(out.trim_end().len());
+    }
+    out
+}
 
 impl App {
     /// Actions bound to `k` (without prefix keys).

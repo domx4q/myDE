@@ -165,7 +165,9 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
   Die Ausgabe des Run-Fensters ist ein vollständiges Protokoll: Baubefehl mit allen Flags, Startbefehl,
   Ausgabe und Exit-Code – zum Abgeben, oder damit jemand sieht, woher eine Warnung kommt.
 - Terminal (`Alt+F12`): mit der Maus ziehen, Doppelklick (Wort) oder Dreifachklick (Zeile) markiert;
-  `Ctrl+Shift+C` (ohne kitty `Alt+Shift+C`) kopiert die Markierung, ohne Markierung das ganze Terminal.
+  `Ctrl+Shift+C` (ohne kitty `Alt+Shift+C`) kopiert die Markierung, ohne Markierung das ganze Terminal;
+  umbrochene lange Zeilen kommen als eine Zeile an. Zurückblättern: Mausrad oder `Shift+PgUp`/`Shift+PgDn`
+  (in `less`, `vim` usw. bewegt das Mausrad den Text).
 - Nur einen Teil kopieren (Doku `Ctrl+Q`, Fehlerbeschreibung `Ctrl+F1`, Run-Fenster): mit der Maus ziehen,
   Doppelklick markiert ein Wort, Dreifachklick die Zeile; `Ctrl+A` markiert alles. Mit der Tastatur:
   im Doku-Fenster `Shift+Pfeile`/`Shift+Pos1/Ende`, im Run-Fenster `Shift+↑/↓` (ganze Zeilen ab dem

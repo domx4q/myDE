@@ -446,7 +446,7 @@ impl App {
                     let at = myde_tui::console::render_console(
                         buf,
                         panel,
-                        " Terminal   (Alt+F12 verstecken · Ctrl+Shift+C kopiert · Esc geht an die Shell)",
+                        " Terminal   (Alt+F12 verstecken · Ctrl+Shift+C kopiert · Shift+PgUp blättert · Esc geht an die Shell)",
                         c.screen(),
                         &[],
                         self.term.sel.as_ref().map(|s| (s, top)),
