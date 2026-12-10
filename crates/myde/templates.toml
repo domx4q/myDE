@@ -596,7 +596,7 @@ lang = "python"
 description = "Klasse mit __init__"
 text = """
 class $Name$:
-\tdef __init__(self$params$):
+\tdef __init__(self, $params$):
 \t\t$END$"""
 
 [[template]]

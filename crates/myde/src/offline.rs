@@ -332,6 +332,8 @@ impl App {
             }
         }
         let active = self.active;
+        // With several carets the word is typed at each of them.
+        let heads: Vec<usize> = self.docs[active].doc.sels().ranges().iter().map(|s| s.head).collect();
         // The scan runs on every typed word start: a file of megabytes (generated tables) would
         // make each such key slow, and its words are no help in completing anyway.
         let small = |d: &&crate::docview::DocView| d.doc.rope().len_chars() <= WORD_SCAN_MAX;
@@ -339,7 +341,8 @@ impl App {
             let text = d.doc.rope().to_string();
             // Char positions: `words` counts chars too.
             for (at, w) in myde_core::hippie::words(&text) {
-                let typed = i == active && at == word_start;
+                let typed =
+                    i == active && (at == word_start || heads.iter().any(|&h| at < h && h <= at + w.chars().count()));
                 let plain = w.chars().count() >= 3 && !w.starts_with(|c: char| c.is_ascii_digit());
                 if !typed && plain && seen.insert(w.to_string()) {
                     out.push(item(w, String::new(), 1, '3', None));

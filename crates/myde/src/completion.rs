@@ -207,6 +207,12 @@ impl App {
         }
     }
 
+    /// The character behind the text an accepted entry replaces.
+    fn char_after_completion(&self, replace: bool) -> Option<char> {
+        let doc = &self.active_doc()?.doc;
+        doc.rope().chars_at(doc.sels().primary().head).find(|&c| !replace || !is_word_char(c))
+    }
+
     pub fn accept_completion(&mut self, replace: bool) -> bool {
         // The caret may have moved without an action (mouse, paste): re-check before editing.
         if self.completion_prefix().is_none() {
@@ -233,7 +239,13 @@ impl App {
             _ => item.text.clone(),
         };
         let (text, caret) = if item.snippet { strip_snippet(&raw) } else { (raw.clone(), raw.chars().count()) };
-        let opens_call = text.chars().nth(caret.wrapping_sub(1)) == Some('(');
+        // A call whose brackets are already there (`|(3)`) gets only its name, the caret goes into them.
+        let name = text.find('(').filter(|&i| i > 0 && text.ends_with(')')).map(|i| text[..i].to_string());
+        let (text, caret) = match name.filter(|_| self.char_after_completion(replace) == Some('(')) {
+            Some(name) => (name.clone(), name.chars().count() + 1),
+            None => (text, caret),
+        };
+        let opens_call = caret > text.chars().count() || text.chars().nth(caret.wrapping_sub(1)) == Some('(');
         // In a linked template field every caret gets the same replacement.
         let linked = self.in_template();
         let enc = self.lsp.enc_of(&c.doc);
@@ -255,6 +267,10 @@ impl App {
                 }
             }
             let (back, fwd) = (head - start, end - head);
+            let word = rope.slice(start..head);
+            // Likewise at several carets when all stand behind the same word.
+            let same = |s: &Selection| s.is_empty() && s.head >= back && rope.slice(s.head - back..s.head) == word;
+            let linked = linked || d.sels().ranges().iter().all(same);
             let heads: Vec<usize> =
                 if linked { d.sels().ranges().iter().map(|s| s.head).collect() } else { vec![head] };
             let n = text.chars().count() as isize;
