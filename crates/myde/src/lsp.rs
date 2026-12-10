@@ -3,6 +3,7 @@
 //! talks to; requests go to the server of the file they name.
 
 use crate::docview::DocView;
+use crate::lspfiles::{RustProjects, Watch};
 use myde_core::Lang;
 use myde_core::textpos::Enc;
 use myde_lsp::protocol::{initialize_params, path_to_uri, semantic_legend, uri_to_path};
@@ -154,7 +155,11 @@ struct Server {
     /// `renameProvider: true` without `prepareProvider` (pylsp): `prepareRename` is unknown there.
     no_prepare_rename: bool,
     /// Shown beside the name while ready: rust-analyzer without the standard library's sources.
-    note: Option<&'static str>,
+    note: Arc<OnceLock<&'static str>>,
+    /// What is wrong with a configured path (state `Missing`).
+    fault: Option<String>,
+    rust: RustProjects,
+    watch: Watch,
     /// Languages (ids) this server's command is configured for.
     langs: Vec<&'static str>,
     /// How the server counts characters (from `initialize`).
@@ -190,7 +195,10 @@ impl Server {
             legend: (Vec::new(), Vec::new()),
             inlays: false,
             no_prepare_rename: false,
-            note: None,
+            note: Arc::default(),
+            fault: None,
+            rust: RustProjects::default(),
+            watch: Watch::default(),
             client: None,
             cmd,
             root,
@@ -239,7 +247,22 @@ impl Server {
         self.generation += 1;
     }
 
+    /// The command is the program `name` (also by its path).
+    fn is(&self, name: &str) -> bool {
+        self.cmd.first().is_some_and(|c| c.rsplit('/').next() == Some(name))
+    }
+
     fn ensure_started(&mut self, docs: &[DocView]) {
+        if self.is("rust-analyzer") {
+            let mine: Vec<&DocView> = docs.iter().filter(|d| self.owns(d)).collect();
+            let mut new = false;
+            for dv in mine {
+                new |= self.rust.add(&self.root, &dv.doc.path);
+            }
+            if new && matches!(self.state, LspState::Starting | LspState::Ready) {
+                self.restart();
+            }
+        }
         if self.state == LspState::Off && docs.iter().any(|d| self.owns(d)) {
             self.start();
         }
@@ -248,9 +271,17 @@ impl Server {
     fn start(&mut self) {
         // Without them it sees nothing inside `println!` & co.: usages there are missing, a
         // rename leaves them behind (Debian: apt install rust-src).
-        if self.cmd.first().is_some_and(|c| c.rsplit('/').next() == Some("rust-analyzer")) {
-            self.note = rust_std_missing(&self.root).then_some("ohne rust-src");
+        // In a thread: a rustup proxy first downloads the toolchain the project asks for.
+        if self.is("rust-analyzer") {
+            self.note = Arc::default();
+            let (note, root) = (Arc::clone(&self.note), self.root.clone());
+            std::thread::spawn(move || {
+                if rust_std_missing(&root) {
+                    let _ = note.set("ohne rust-src");
+                }
+            });
         }
+        self.watch = Watch::default();
         self.generation += 1;
         let generation = self.generation;
         let tx = self.tx.clone();
@@ -264,7 +295,7 @@ impl Server {
         match LspClient::spawn(&self.cmd, &self.root, sink) {
             Ok(mut c) => {
                 let mut params = initialize_params(&self.root);
-                if let Some(opts) = init_options(&self.cmd, &self.root) {
+                if let Some(opts) = init_options(&self.cmd, &self.root).or_else(|| self.rust.options(&self.root)) {
                     params["initializationOptions"] = opts;
                 }
                 let id = c.request("initialize", params);
@@ -273,8 +304,19 @@ impl Server {
                 self.state = LspState::Starting;
                 self.last_rx = Instant::now();
             }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => self.state = LspState::Missing,
-            Err(_) => self.schedule_restart(Instant::now()),
+            Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied) => {
+                self.state = LspState::Missing;
+                let path = self.cmd.first().filter(|c| c.contains('/'));
+                self.fault = match (path, e.kind()) {
+                    (Some(p), io::ErrorKind::NotFound) => Some(format!("{p} gibt es nicht")),
+                    (Some(p), _) => Some(format!("{p} ist nicht ausführbar")),
+                    _ => None,
+                };
+            }
+            Err(e) => {
+                self.reason = Some(e.to_string());
+                self.schedule_restart(Instant::now());
+            }
         }
     }
 
@@ -335,7 +377,9 @@ impl Server {
                         let hints = &v["capabilities"]["inlayHintProvider"];
                         self.inlays = !hints.is_null() && hints != &json!(false);
                         self.no_prepare_rename = v["capabilities"]["renameProvider"] == json!(true);
-                        self.enc = Enc::from_name(v["capabilities"]["positionEncoding"].as_str());
+                        let enc = v["capabilities"]["positionEncoding"].as_str();
+                        // pylsp names none (UTF-16 then), but counts Python's characters.
+                        self.enc = if enc.is_none() && self.is("pylsp") { Enc::Utf32 } else { Enc::from_name(enc) };
                     }
                     Err(e) => {
                         // Refused to start (typescript-language-server without TypeScript): the
@@ -418,7 +462,7 @@ impl Server {
             match self.synced.get(&path) {
                 None => c.notify(
                     "textDocument/didOpen",
-                    json!({"textDocument": {"uri": uri, "languageId": dv.doc.lang.id, "version": v, "text": dv.doc.rope().to_string()}}),
+                    json!({"textDocument": {"uri": uri, "languageId": language_id(dv), "version": v, "text": dv.doc.rope().to_string()}}),
                 ),
                 Some(&old) if old != v => c.notify(
                     "textDocument/didChange",
@@ -447,6 +491,11 @@ impl Server {
                 let dead = self.client.as_ref().is_some_and(|c| !c.is_alive());
                 if (waiting && silent) || dead {
                     self.schedule_restart(now);
+                } else if self.is_ready() && self.is("gopls") {
+                    let changes = self.watch.tick(&self.root, now);
+                    if !changes.is_empty() {
+                        self.notify("workspace/didChangeWatchedFiles", json!({"changes": changes}));
+                    }
                 }
             }
             _ => {}
@@ -459,13 +508,14 @@ impl Server {
         match self.state {
             LspState::Off | LspState::Disabled => None,
             LspState::Starting => Some(format!("{name} startet…")),
-            LspState::Ready => Some(match self.note {
+            LspState::Ready => Some(match self.note.get() {
                 Some(n) => format!("{name} {n}"),
                 None => name.to_string(),
             }),
             LspState::Restarting(_) => Some(format!("{name} startet neu…")),
             // Without clangd, gcc checks C files (Spec 15.2).
             LspState::Missing if name == "clangd" => Some("ohne clangd: Fehler von gcc".to_string()),
+            LspState::Missing if self.fault.is_some() => self.fault.clone(),
             LspState::Missing => Some(format!("{name} fehlt ({})", install_hint(name))),
             LspState::Crashed => Some(match &self.reason {
                 Some(why) => format!("{name} abgestürzt: {why}"),
@@ -475,12 +525,24 @@ impl Server {
     }
 }
 
+/// The language as the protocol names it: JSX is a language of its own there (as `typescript`
+/// every tag would be an error).
+fn language_id(dv: &DocView) -> &'static str {
+    match dv.doc.path.extension().and_then(|e| e.to_str()) {
+        Some("tsx") => "typescriptreact",
+        Some("jsx") => "javascriptreact",
+        _ => dv.doc.lang.id,
+    }
+}
+
 /// `initializationOptions` a server needs from us. typescript-language-server finds TypeScript
 /// only in the project's `node_modules`; a global one (npm -g beside the server, Debian's
 /// node-typescript) is named as `tsserver.path`.
 fn init_options(cmd: &[String], root: &Path) -> Option<Value> {
     let prog = cmd.first()?;
-    if prog.rsplit('/').next() != Some("typescript-language-server") || root.join("node_modules/typescript").is_dir() {
+    // TypeScript 7 in the project has no tsserver.js: the server would refuse to start with it.
+    let own = root.join("node_modules/typescript/lib/tsserver.js");
+    if prog.rsplit('/').next() != Some("typescript-language-server") || own.is_file() {
         return None;
     }
     // Every `tsc` in PATH: TypeScript 7 (npm's newest) has no tsserver.js and may hide Debian's.
@@ -580,7 +642,7 @@ impl Lsp {
     }
 
     fn cmd_of(&self, lang: &str) -> Option<&Vec<String>> {
-        self.cmds.iter().find(|(l, _)| *l == lang).map(|(_, c)| c).filter(|c| !c.is_empty())
+        self.cmds.iter().find(|(l, _)| *l == lang).map(|(_, c)| c).filter(|c| c.first().is_some_and(|p| !p.is_empty()))
     }
 
     /// The server for language `lang`, created on first use.
@@ -659,7 +721,7 @@ impl Lsp {
         if self.gated.contains(&lang.id) {
             let name = lang.server.first().copied().unwrap_or("");
             return Some(format!(
-                "{name} aus (kann Projektcode ausführen) – einschalten: config.toml [lsp.{}] command = [\"{name}\"…]",
+                "Server aus: [lsp.{}] command = [\"{name}\"…] in config.toml schaltet ihn ein (kann Projektcode ausführen)",
                 lang.id
             ));
         }
@@ -811,7 +873,8 @@ mod tests {
         let opts = init_options(&cmd, &d).expect("options");
         assert_eq!(opts["tsserver"]["path"], json!(std::fs::canonicalize(&ts).unwrap().to_string_lossy()));
         // The project brings its own TypeScript: the server takes that one.
-        std::fs::create_dir_all(d.join("node_modules/typescript")).unwrap();
+        std::fs::create_dir_all(d.join("node_modules/typescript/lib")).unwrap();
+        std::fs::write(d.join("node_modules/typescript/lib/tsserver.js"), "").unwrap();
         assert_eq!(init_options(&cmd, &d), None);
         assert_eq!(init_options(&["clangd".to_string()], Path::new("/")), None);
         let _ = std::fs::remove_dir_all(&d);

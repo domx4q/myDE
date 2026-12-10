@@ -2,7 +2,8 @@
 //!
 //! Usage: `fake_lsp <script.json>`. Script keys: a method name maps to the result returned for
 //! that request; `diagnostics` is published after every didOpen/didChange; `record` names a file
-//! that gets one line `method<TAB>text` per received message; `diagnostics_version` replaces the
+//! that gets one line `method<TAB>text` per received message (initialization options and watched
+//! file changes on a line of their own); `diagnostics_version` replaces the
 //! version they are published for; `exit_on` ends the server.
 //! `capabilities` replaces the initialize capabilities; a result `{"__error": msg}` becomes an error
 //! response; `then` maps a method to a request the server sends after answering it; client responses
@@ -44,6 +45,11 @@ fn main() {
             }
             if let Some(enc) = msg["params"]["capabilities"]["general"]["positionEncodings"].as_array() {
                 lines.push_str(&format!("positionEncodings\t{enc:?}\n"));
+            }
+            for key in ["initializationOptions", "changes"] {
+                if !msg["params"][key].is_null() {
+                    lines.push_str(&format!("{key}\t{}\n", msg["params"][key]));
+                }
             }
             if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(rec) {
                 let _ = f.write_all(lines.as_bytes());

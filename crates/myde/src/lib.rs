@@ -54,6 +54,8 @@ pub mod lsp;
 #[cfg(not(feature = "lsp"))]
 #[path = "lsp_off.rs"]
 pub mod lsp;
+#[cfg(feature = "lsp")]
+mod lspfiles;
 #[cfg(feature = "media")]
 pub mod media;
 pub mod nav;

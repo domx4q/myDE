@@ -131,6 +131,7 @@ pub fn parse_completion(v: &Value) -> (Vec<CompletionItem>, bool) {
                 sort: str_of(it, "sortText").map_or_else(|| label.clone(), str::to_string),
                 snippet: it.get("insertTextFormat").and_then(Value::as_u64) == Some(2),
                 range: edit.and_then(|e| e.get("range").or(e.get("insert"))).and_then(parse_range),
+                extra: it.get("additionalTextEdits").map(parse_text_edits).unwrap_or_default(),
                 label,
                 text,
             })
@@ -158,6 +159,8 @@ pub fn parse_signature_help(v: &Value) -> Option<Signature> {
     Some(Signature { label, active })
 }
 
+/// Hover text. Some servers send Markdown although only plain text was asked for: the lines that
+/// open and close a code block and the `**` around bold words are left out.
 pub fn parse_hover(v: &Value) -> Option<String> {
     let c = v.get("contents")?;
     let text = match c {
@@ -169,6 +172,19 @@ pub fn parse_hover(v: &Value) -> Option<String> {
             .collect::<Vec<_>>()
             .join("\n\n"),
         _ => return None,
+    };
+    let text = if str_of(c, "kind") == Some("markdown") {
+        let (mut out, mut code) = (Vec::new(), false);
+        for l in text.lines() {
+            if l.trim_start().starts_with("```") {
+                code = !code;
+            } else {
+                out.push(if code { l.to_string() } else { l.replace("**", "") });
+            }
+        }
+        out.join("\n")
+    } else {
+        text
     };
     let t = text.trim();
     (!t.is_empty()).then(|| t.to_string())

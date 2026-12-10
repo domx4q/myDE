@@ -96,6 +96,9 @@ pub struct CompletionItem {
     pub text: String,
     pub snippet: bool,
     pub range: Option<LspRange>,
+    /// Edits elsewhere that belong to the item: the import of a name, the receiver a postfix item
+    /// (`x.dbg` → `dbg!(x)`) removes.
+    pub extra: Vec<(LspRange, String)>,
 }
 
 /// Plain text of an LSP snippet plus the caret offset (first tab stop, else the end).

@@ -38,6 +38,25 @@ pub struct RenameWait {
     since: Instant,
 }
 
+/// The name the server renames to before the user has typed one (nothing of it is applied).
+const PROBE: &str = "mydeProbe";
+
+/// Languages where one word can name a field and a variable (`P { x }`, `{ x }`): replacing it as
+/// a reference would rename both. The server's rename writes `x: new` there.
+fn has_shorthand(path: &Path) -> bool {
+    matches!(myde_core::Lang::from_path(path).id, "rust" | "javascript" | "typescript")
+}
+
+/// The places of the name from `references` or from a rename to `PROBE`; `None` when that rename
+/// writes more than the name somewhere: then only the server can do it.
+fn rename_places(result: &Value) -> Option<Vec<(PathBuf, LspRange)>> {
+    if result.get("changes").or(result.get("documentChanges")).is_none() {
+        return Some(parse_locations(result));
+    }
+    let edits = parse_workspace_edit(result).into_iter().flat_map(|(p, e)| e.into_iter().map(move |e| (p.clone(), e)));
+    edits.map(|(p, (range, text))| (text == PROBE).then_some((p, range))).collect()
+}
+
 /// "3 Stellen in 2 Dateien umbenannt", singular where it is one.
 fn renamed_text(places: usize, files: usize) -> String {
     let p = if places == 1 { "1 Stelle".to_string() } else { format!("{places} Stellen") };
@@ -365,10 +384,16 @@ impl App {
     fn ask_rename_places(&mut self, old: String, from: (PathBuf, usize)) {
         let enc = self.lsp.enc_of(&from.0);
         let Some(dv) = self.active_doc() else { return };
-        let params = json!({"textDocument": {"uri": path_to_uri(&from.0)}, "position": pos_json(to_lsp_in(dv.doc.rope(), from.1, enc)),
-                            "context": {"includeDeclaration": true}});
+        let mut params = json!({"textDocument": {"uri": path_to_uri(&from.0)}, "position": pos_json(to_lsp_in(dv.doc.rope(), from.1, enc))});
+        let method = if has_shorthand(&from.0) {
+            params["newName"] = json!(PROBE);
+            "textDocument/rename"
+        } else {
+            params["context"] = json!({"includeDeclaration": true});
+            "textDocument/references"
+        };
         let pending = Pending::InplaceRename { old: old.clone(), from: from.clone(), version: dv.doc.version() };
-        match self.lsp.request("textDocument/references", params, pending) {
+        match self.lsp.request(method, params, pending) {
             Some(id) => {
                 if let Some(w) = &mut self.rename_wait {
                     w.id = id;
@@ -383,6 +408,21 @@ impl App {
 
     fn open_rename_dialog(&mut self, old: String, name: &str, (doc, pos): (PathBuf, usize)) {
         self.overlay = Overlay::Rename(RenameState { field: TextField::selected(name), doc, pos, old });
+    }
+
+    /// The server gave an error instead of the places: the dialog asks its rename directly. Where
+    /// that was asked already it would only be refused again.
+    pub(crate) fn on_places_refused(&mut self, e: &str, old: String, from: (PathBuf, usize), version: u64) {
+        if !has_shorthand(&from.0) {
+            return self.on_inplace_references(Value::Null, old, from, version);
+        }
+        if let Some(w) = self.rename_wait.take() {
+            // rust-analyzer about a module: its file would have to be renamed too.
+            let why =
+                if e.contains("rename capability") { "die Datei des Moduls müsste mit umbenannt werden" } else { e };
+            let typed = if w.keys.is_empty() { "" } else { " – Getipptes verworfen" };
+            self.set_error(format!("Umbenennen nicht möglich: {why}{typed}"));
+        }
     }
 
     /// The places of the name: those in this file become linked fields, the others wait for the
@@ -406,7 +446,11 @@ impl App {
         let rope = self.docs[i].doc.rope();
         let mut places = Vec::new();
         let mut others: Vec<(PathBuf, Vec<LspRange>)> = Vec::new();
-        for (path, r) in parse_locations(&result) {
+        let Some(found) = rename_places(&result) else {
+            self.open_rename_dialog(old.clone(), &old, from);
+            return self.replay_rename_keys();
+        };
+        for (path, r) in found {
             if path == from.0 {
                 let (a, b) = (from_lsp_in(rope, r.0, enc), from_lsp_in(rope, r.1, enc));
                 // Only whole names: places inside a longer word could overlap.
@@ -781,8 +825,12 @@ impl App {
     }
 }
 
-/// The type in a hover text: its `Type:` line, for a function its signature (last code line).
-fn hover_type(hover: &str) -> Option<String> {
+/// The type in a hover text. clangd: its `Type:` line, for a function its signature (last code
+/// line). Other servers (`c` false) start with the declaration, rust-analyzer after the module path.
+fn hover_type(hover: &str, c: bool) -> Option<String> {
+    if !c {
+        return hover.lines().map(str::trim).find(|l| l.contains([' ', '('])).map(String::from);
+    }
     if let Some(t) = hover.lines().find_map(|l| l.strip_prefix("Type: ")) {
         return Some(t.trim().to_string());
     }
@@ -811,7 +859,8 @@ impl App {
         if here != Some((from.0, from.1, version)) || !matches!(self.overlay, Overlay::None) {
             return;
         }
-        match myde_lsp::protocol::parse_hover(&result).as_deref().and_then(hover_type) {
+        let c = self.active_doc().is_some_and(|d| matches!(d.doc.lang.id, "c" | "cpp"));
+        match myde_lsp::protocol::parse_hover(&result).and_then(|h| hover_type(&h, c)) {
             Some(t) => self.overlay = Overlay::Doc(crate::overlay::DocState::new("Typ", vec![t])),
             None => self.set_status("Kein Typ an dieser Stelle"),
         }

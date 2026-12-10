@@ -354,16 +354,22 @@ Vorgaben und Pakete: `rust-analyzer` (apt: rust-analyzer rust-src, oder `rustup 
 rust-analyzer rust-src` – ohne rust-src sieht er nichts in `println!` & Co., Umbenennen bliebe
 unvollständig), `pylsp` (apt: python3-pylsp python3-pyflakes – ohne pyflakes keine Fehleranzeige),
 `gopls` (apt: gopls), `typescript-language-server --stdio` (npm), `bash-language-server start` (npm), `jdtls`,
-`sqls`. Mehrere Server laufen gleichzeitig; die Statuszeile zeigt den der aktiven Datei. Steht dort
-„fehlt“, ist der Server nicht installiert (bei rustup oft nur der Platzhalter ohne Komponente);
-„abgestürzt“ nennt die letzte Fehlermeldung des Servers. rust-analyzer prüft mit `cargo check` beim
-Speichern: Compilerfehler erscheinen erst dann. Ohne Server bietet `Ctrl+Space` die Wörter offener
-Dateien der Sprache und ihre Schlüsselwörter an; C++ prüft dann g++ wie gcc C. Nach `Shift+F6` darf
+`sqls`. Mehrere Server laufen gleichzeitig; die Statuszeile zeigt den der aktiven Datei. „Server aus“
+nennt den Eintrag, der ihn einschaltet; „fehlt“ heißt nicht installiert (bei rustup oft nur der
+Platzhalter ohne Komponente); „gibt es nicht“ und „ist nicht ausführbar“ meinen den Pfad in `command`;
+„abgestürzt“ nennt die letzte Fehlermeldung des Servers. rust-analyzer lädt auch einzelne `.rs`-Dateien
+ohne `Cargo.toml` und Projekte in tieferen Unterordnern (er startet dafür einmal neu). Er prüft mit
+`cargo check` beim Speichern: Compilerfehler erscheinen erst dann. Ohne Server bietet `Ctrl+Space` die
+Wörter offener Dateien der Sprache und ihre Schlüsselwörter an, `Ctrl+B` findet Funktionen und Typen
+der Sprache im Projekt; C++ prüft dann g++ wie gcc C. Nach `Shift+F6` darf
 man sofort tippen: bis der Server antwortet, wartet das Getippte („warte auf den Sprachserver“, `Esc`
-bricht ab) und landet dann in der Umbenennung.
+bricht ab) und landet dann in der Umbenennung. Steht der Name in einer Kurzform (Rust `P { x }`,
+TypeScript `{ x }`), fragt ein Dialog nach dem neuen Namen, und der Server schreibt dort `x: neu`.
 
 `Ctrl+Alt+L` formatiert C/C++ mit clang-format, sonst mit rustfmt, black, gofmt, prettier (ohne
 Projekt-Konfiguration), shfmt oder sqlformat – ersetzbar mit `[format.<sprache>] command = [...]`.
+Außerhalb von C/C++ immer die ganze Datei, auch bei einer Auswahl. rustfmt bekommt die `edition` aus
+der `Cargo.toml` der Datei.
 
 **Unterprojekte:** Liegen in einem Repository mehrere Projekte in Unterordnern, gehört jede Datei
 zum nächsten Ordner über ihr mit `Makefile`, `CMakeLists.txt`, `compile_flags.txt`,

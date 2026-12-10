@@ -4,7 +4,7 @@ use crate::app::App;
 use crate::docview::Diag;
 use crate::lsp::Pending;
 use crate::overlay::Overlay;
-use myde_core::textpos::{from_lsp_in, to_lsp_in};
+use myde_core::textpos::{Enc, from_lsp_in, to_lsp_in};
 use myde_lsp::LspEvent;
 use myde_lsp::protocol::parse_selection_ranges;
 use myde_lsp::protocol::{parse_diagnostics, parse_hover, path_to_uri, pos_json};
@@ -72,6 +72,8 @@ impl App {
         let mut diags: Vec<Diag> = list
             .into_iter()
             .map(|d| {
+                // pylsp passes on pyflakes' columns, which count bytes.
+                let enc = if d.raw["source"] == "pyflakes" { Enc::Utf8 } else { enc };
                 let from = from_lsp_in(rope, d.range.0, enc);
                 Diag {
                     from,
@@ -169,10 +171,15 @@ impl App {
                         self.drop_rename_wait();
                         self.set_error(format!("Umbenennen nicht möglich: {e}"))
                     }
-                    // No places: the dialog asks clangd's rename directly.
-                    Pending::InplaceRename { old, from, version } => {
-                        self.on_inplace_references(Value::Null, old, from, version)
+                    Pending::InplaceRename { old, from, version } => self.on_places_refused(&e, old, from, version),
+                    // Like an empty answer ("no identifier found", "content modified"): the key must
+                    // not seem dead.
+                    Pending::Definition { from } => self.on_definition(Value::Null, from),
+                    Pending::References { word, from } => self.on_references(Value::Null, word, from),
+                    Pending::Hover { word, doc, head, version } => {
+                        self.on_hover(Value::Null, word, (doc, head, version))
                     }
+                    Pending::TypeInfo { from, version } => self.on_type_info(Value::Null, from, version),
                     Pending::CodeActions { .. } => self.set_error(format!("Aktion fehlgeschlagen: {e}")),
                     Pending::Command => {
                         self.rename_after_edit = false;

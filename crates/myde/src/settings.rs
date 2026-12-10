@@ -513,7 +513,7 @@ impl App {
         match toml::from_str::<Config>(&text) {
             Ok(c) => {
                 self.apply_config(c);
-                match crate::config::unknown_features(&text) {
+                match crate::config::unknown_names(&text) {
                     Some(m) => self.set_error(m),
                     None => self.set_status("Einstellungen übernommen"),
                 }
