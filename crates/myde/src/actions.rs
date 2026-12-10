@@ -725,6 +725,12 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         "MoveLineDown" | "MoveStatementDown" => edit_op(app, |d, _| lines::move_lines(d, false)),
         "EditorJoinLines" => edit_op(app, |d, _| lines::join_lines(d)),
         "EditorToggleCase" => edit_op(app, |d, _| Some(lines::toggle_case(d))),
+        "CommentByLineComment" | "CommentByBlockComment"
+            if app.active_doc().is_some_and(|d| !d.doc.lang.comments_in(&d.doc.path)) =>
+        {
+            app.set_status("JSON kennt keine Kommentare");
+            true
+        }
         "CommentByLineComment" => edit_op(app, lines::comment_line),
         "CommentByBlockComment" => edit_op(app, |d, _| lines::comment_block(d)),
         "$Undo" => undo_redo(app, true),

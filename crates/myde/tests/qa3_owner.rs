@@ -247,3 +247,28 @@ fn python_and_javascript_projects_are_rooted_at_their_build_file() {
     fs::write(d.join("web/package.json"), "{}").unwrap();
     assert_eq!(app(&d, "main.c", "int main(void) { return 0; }\n").root, d);
 }
+
+// ---- 5. JSON has no comments; JSONC, JSON5 and tool configs do ----
+
+#[cfg(feature = "lang-data")]
+#[test]
+fn ctrl_slash_in_plain_json_says_json_has_no_comments() {
+    let text = |a: &App| a.docs[a.active].doc.rope().to_string();
+    for action in ["CommentByLineComment", "CommentByBlockComment"] {
+        let mut a = app(&tmp("json"), "daten.json", "{\"a\": 1}\n");
+        if action == "CommentByLineComment" {
+            key(&mut a, KeyCode::Char('/'), M::CONTROL);
+        } else {
+            myde::actions::dispatch(&mut a, action);
+        }
+        assert_eq!(text(&a), "{\"a\": 1}\n", "{action}");
+        assert_eq!(a.status(), Some("JSON kennt keine Kommentare"), "{action}");
+    }
+    for file in ["a.jsonc", "b.json5", "tsconfig.json", "tsconfig.build.json", "jsconfig.json", ".vscode/settings.json"]
+    {
+        // A folder of its own: the journal of the last one would ask to recover first.
+        let mut a = app(&tmp("jsonc"), file, "{\"a\": 1}\n");
+        key(&mut a, KeyCode::Char('/'), M::CONTROL);
+        assert_eq!(text(&a), "//{\"a\": 1}\n", "{file}");
+    }
+}

@@ -356,7 +356,9 @@ Eigene Vorlagen in `templates.toml` im Einstellungsordner (Format und Beispiele:
 
 Neben C kennt myDE C++, Rust, Python, Shell, Go, JavaScript/TypeScript, Java und SQL (Farben,
 `Ctrl+/`, Einrückung, `Ctrl+F12`, `Shift+F10`); Markdown, TOML, JSON, YAML, Makefile und CMake nur
-farbig (dazu `Ctrl+/`, außer in Markdown). Die Voreinstellung `klausur` enthält nur C.
+farbig (dazu `Ctrl+/`, außer in Markdown). JSON kennt keine Kommentare: in `.json` setzt `Ctrl+/` keine
+`//`; `.jsonc`, `.json5`, `tsconfig*.json`, `jsconfig*.json` und `.vscode/*.json` bekommen sie.
+Die Voreinstellung `klausur` enthält nur C.
 
 **Shell:** `Shift+F10` startet das Skript mit der Shell aus der `#!`-Zeile (sonst bash). Fehler zeigt
 myDE schon beim Tippen, ohne das Skript auszuführen: mit shellcheck samt Hinweisen (z. B. fehlende
