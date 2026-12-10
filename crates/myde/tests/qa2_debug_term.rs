@@ -281,12 +281,22 @@ fn a_program_that_dies_from_a_signal_did_not_end_with_code_0() {
 
 #[test]
 fn a_program_stopped_by_the_user_did_not_end_with_code_0() {
-    let prog = "#include <stdio.h>\nint main(void) {\n    puts(\"da\");\n    getchar();\n    return 0;\n}\n";
-    let Some(mut a) = debug("ctrlf2", "main.c", prog, &[]) else { return };
-    until(&mut a, "output", |a| a.debug.console.text().contains("da"));
-    key(&mut a, KeyCode::F(2), M::CONTROL);
-    let text = ended(&mut a);
-    assert!(text.contains("Debugger beendet") && !text.contains("Code"), "{text}");
+    // Waiting for input, printing without end, and halted at a breakpoint: gdb reports the kill as
+    // `exited` with code 0, before or after its answer.
+    let wait = "#include <stdio.h>\nint main(void) {\n    puts(\"da\");\n    getchar();\n    return 0;\n}\n";
+    let flood = "#include <stdio.h>\nint main(void) {\n    for (;;) puts(\"da\");\n}\n";
+    for (name, prog, lines) in [("wait", wait, &[][..]), ("flood", flood, &[]), ("halt", wait, &[4])] {
+        let Some(mut a) = debug(name, "main.c", prog, lines) else { return };
+        until(&mut a, "output", |a| a.debug.console.text().contains("da"));
+        if !lines.is_empty() {
+            stopped_in(&mut a, "main");
+        }
+        key(&mut a, KeyCode::F(2), M::CONTROL);
+        // The app may be busy for a moment: answer and events are then read together.
+        std::thread::sleep(Duration::from_millis(200));
+        let text = ended(&mut a);
+        assert!(text.contains("Debugger beendet") && !text.contains("Code"), "{name}: {}", &text[text.len() - 60..]);
+    }
 }
 
 #[test]

@@ -906,7 +906,8 @@ impl App {
                 }
             }
             "exited" => {
-                if let Some(s) = &mut self.debug.session {
+                // Killed by `disconnect` (Ctrl+F2): gdb calls that code 0.
+                if let Some(s) = self.debug.session.as_mut().filter(|s| s.ending_since.is_none()) {
                     s.exit_code = Some(body.get("exitCode").and_then(Value::as_i64).unwrap_or(0));
                 }
             }
@@ -1469,5 +1470,61 @@ mod tests {
         let a = gdb_argv(Path::new("/dev/pts/7"));
         assert!(a.contains(&"set inferior-tty /dev/pts/7".to_string()));
         assert_eq!(&a[a.len() - 2..], &["-i".to_string(), "dap".to_string()]);
+    }
+}
+
+#[cfg(test)]
+mod qa2_tests {
+    use super::*;
+    use crate::app::Options;
+
+    /// A running session whose gdb never says anything by itself.
+    fn session(name: &str) -> App {
+        let d = std::env::temp_dir().join(format!("myde-qa2-dbg-{name}-{}", std::process::id()));
+        let mut a = App::new(Options {
+            files: Vec::new(),
+            state_dir: d.join("state"),
+            config_dir: d.join("config"),
+            system_clipboard: false,
+        });
+        let (_, rx) = std::sync::mpsc::channel();
+        let argv = ["sleep".to_string(), "20".to_string()];
+        a.debug.session = Some(Session {
+            client: DapClient::spawn(&argv, Path::new("/"), &[], |_| {}).unwrap(),
+            rx,
+            pending: HashMap::new(),
+            thread: 1,
+            stops: 0,
+            pid: Some(1),
+            exit_code: None,
+            run_to: None,
+            args: None,
+            running_since: None,
+            ending_since: None,
+            answered: true,
+            initialized: true,
+        });
+        a.debug.phase = Phase::Running;
+        a
+    }
+
+    #[test]
+    fn a_killed_program_did_not_end_with_code_0() {
+        // gdb 15 and 16 report the kill before they answer `disconnect`; gdb 18 afterwards.
+        let mut a = session("kill");
+        a.stop_debug();
+        a.debug_event("exited", &json!({"exitCode": 0}));
+        a.debug_event("terminated", &Value::Null);
+        let text = a.debug.console.text();
+        assert!(text.contains("Debugger beendet") && !text.contains("Code"), "{text}");
+    }
+
+    #[test]
+    fn run_to_cursor_answered_after_f9_is_no_error() {
+        let mut a = session("runto");
+        let what = Pending::RunTo(PathBuf::from("/a.c"), 4);
+        a.debug_response(what, "setBreakpoints", true, "", &json!({"breakpoints": [{"verified": true}]}));
+        assert_eq!((a.status(), a.debug.phase), (None, Phase::Running));
+        assert!(a.debug.session.as_ref().unwrap().run_to.is_some(), "the next stop clears it");
     }
 }
