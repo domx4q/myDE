@@ -14,10 +14,16 @@ use ropey::Rope;
 /// Statements that take a block after their condition.
 const BLOCK_WORDS: [&str; 4] = ["if", "while", "for", "switch"];
 /// Python lines that end with `:`.
-const PY_WORDS: [&str; 11] = ["if", "elif", "else", "for", "while", "def", "class", "try", "except", "finally", "with"];
+const PY_WORDS: [&str; 12] =
+    ["if", "elif", "else", "for", "while", "def", "class", "try", "except", "finally", "with", "async"];
 /// Definitions that start a function wherever they stand.
 const FN_WORDS: [&str; 3] = ["fn", "func", "function"];
 const TYPE_WORDS: [&str; 4] = ["struct", "union", "enum", "class"];
+/// Other heads of a block without `;` after it (`impl Foo`, `interface Shape`); no words of C.
+const HEAD_WORDS: [&str; 7] = ["class", "interface", "enum", "namespace", "trait", "impl", "match"];
+/// What may stand before `class`, `struct` … in Java, JavaScript, TypeScript and Rust.
+const MODIFIERS: [&str; 10] =
+    ["public", "private", "protected", "static", "abstract", "final", "sealed", "export", "default", "pub"];
 
 /// What the line needs.
 enum Finish {
@@ -97,11 +103,32 @@ fn finish_line(
     let finish = if carried {
         Finish::Nothing
     } else if lang.id == "python" {
-        python(code.trim())
+        // `if x: return` has its `:` and its body already.
+        let mut depth = 0i32;
+        let one_line = spans.iter().filter(|sp| sp.tok == Tok::Punct && sp.start + 1 < code_end).any(|sp| {
+            match chars[sp.start] {
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' => depth -= 1,
+                _ => {}
+            }
+            chars[sp.start] == ':' && depth == 0 && chars[sp.start + 1] != '='
+        });
+        if one_line { Finish::Nothing } else { python(code.trim()) }
     } else if c_like(lang) {
         let brace = ls + code.chars().count().saturating_sub(1);
         let depth = depth_at(list, ls);
-        c_finish(lang, code.trim(), depth, || brackets::matching(list, brace).is_some())
+        // Where the first `(…)` ends: for `if (x) f()` before the end of the code.
+        let mut open = 0i32;
+        let condition_end = spans.iter().filter(|sp| sp.tok == Tok::Punct).find(|sp| {
+            open += match chars[sp.start] {
+                '(' => 1,
+                ')' => -1,
+                _ => return false,
+            };
+            open == 0
+        });
+        let only_condition = condition_end.is_none_or(|sp| sp.end == code_end);
+        c_finish(lang, code.trim(), depth, only_condition, || brackets::matching(list, brace).is_some())
     } else {
         Finish::Nothing
     };
@@ -141,8 +168,9 @@ fn words(code: &str) -> Vec<&str> {
     code.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| !w.is_empty()).collect()
 }
 
-fn c_finish(lang: Lang, code: &str, depth: i32, closed: impl FnOnce() -> bool) -> Finish {
-    if code.is_empty() || code.starts_with('#') {
+/// `only_condition`: nothing follows the first `(…)` of the line.
+fn c_finish(lang: Lang, code: &str, depth: i32, only_condition: bool, closed: impl FnOnce() -> bool) -> Finish {
+    if code.is_empty() || code.starts_with(['#', '@']) {
         return Finish::Nothing;
     }
     if code.ends_with('{') {
@@ -159,11 +187,15 @@ fn c_finish(lang: Lang, code: &str, depth: i32, closed: impl FnOnce() -> bool) -
     if w1 == "while" && after_brace.is_some() {
         return if ends(';') { Finish::Nothing } else { Finish::Statement };
     }
-    if BLOCK_WORDS.contains(&w1) || (w1 == "else" && w2 == "if") {
-        // `if (x) return 1` is a statement; a block only after the condition.
-        if ends(')') || (bare && !ends(';') && !ends('}')) {
+    let conditional = BLOCK_WORDS.contains(&w1) || (w1 == "else" && w2 == "if");
+    if conditional {
+        // `if (x) return 1` and `if (x) f()` are statements; a block only after the condition.
+        if (ends(')') && only_condition) || (bare && !ends(';') && !ends('}')) {
             return Finish::Block { semicolon: false };
         }
+    }
+    if lang.id != "c" && other_head(lang, rest, &w, depth) {
+        return Finish::Block { semicolon: false };
     }
     if rest == "else" || rest == "do" {
         return Finish::Block { semicolon: false };
@@ -182,7 +214,7 @@ fn c_finish(lang: Lang, code: &str, depth: i32, closed: impl FnOnce() -> bool) -
     }
     let function = w.iter().take(3).any(|x| FN_WORDS.contains(x))
         || (depth == 0 && matches!(lang.id, "c" | "cpp") && !code.contains('='));
-    if ends(')') && function {
+    if ends(')') && function && !conditional {
         return Finish::Block { semicolon: false };
     }
     // `int a[] = {1, 2}` still needs its `;`.
@@ -193,6 +225,38 @@ fn c_finish(lang: Lang, code: &str, depth: i32, closed: impl FnOnce() -> bool) -
         return Finish::Nothing;
     }
     Finish::Statement
+}
+
+/// Heads of a block that C does not have: `try`, `catch (…)`, `public class Foo`, `impl Foo`,
+/// `type T struct`, a Java method.
+fn other_head(lang: Lang, code: &str, w: &[&str], depth: i32) -> bool {
+    let word = |i: usize| w.get(i).copied().unwrap_or("");
+    let java = lang.id == "java";
+    match code {
+        "try" | "finally" => return !matches!(lang.id, "go" | "rust"),
+        "catch" => return matches!(lang.id, "javascript" | "typescript"),
+        "loop" | "unsafe" => return lang.id == "rust",
+        "select" => return lang.id == "go",
+        _ => {}
+    }
+    if code.ends_with([';', '}', ',', ':']) || code.contains('=') {
+        return false;
+    }
+    if word(0) == "catch" || (java && depth == 1 && word(0) != "super") {
+        return code.ends_with(')');
+    }
+    if lang.id == "go" {
+        return word(0) == "type" && matches!(w.last(), Some(&("struct" | "interface")));
+    }
+    let head = w.iter().copied().find(|x| !MODIFIERS.contains(x)).unwrap_or("");
+    let own = match head {
+        "impl" | "trait" | "match" => lang.id == "rust",
+        "interface" => java || lang.id == "typescript",
+        "namespace" => matches!(lang.id, "cpp" | "typescript"),
+        // With `struct` and C++'s `class` the caller deals (`;` after the block).
+        _ => lang.id != "cpp",
+    };
+    own && HEAD_WORDS.contains(&head) && w.len() > 1
 }
 
 fn python(code: &str) -> Finish {

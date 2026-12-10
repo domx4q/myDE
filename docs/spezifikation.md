@@ -771,7 +771,8 @@ Der Nutzer will myDE auch für Übungen und privat nutzen, unabhängig davon, ob
 
 **Complete Statement** (`Ctrl+Shift+Enter`, EditorCompleteStatement) – ein Rückgängig-Schritt, je Caret:
 - C-artige Sprachen (C, C++, Java, JavaScript/TypeScript, Rust, Go): fehlende `)` am Zeilenende ergänzen; Zeilen mit `if`/`while`/`for`/`switch`/`else if` bzw. `else`/`do` ohne `{` bekommen ` {`, eine eingerückte Leerzeile (Caret dort) und `}`; `struct`/`union`/`enum`/`class` ohne `{` ebenso, mit `};`; eine Zeile, die mit `)` endet, auf oberster Ebene (Funktionskopf) ebenfalls ` {`…`}`; jede andere Anweisung bekommt `;`, wenn sie nicht schon auf `;`, `{`, `}`, `,`, `:` endet, leer ist, mit `#` beginnt oder nur Kommentar ist. Ein Kommentar am Zeilenende bleibt hinten (das `;` kommt davor). Danach steht der Caret auf einer neuen, eingerückten Zeile darunter.
-- Python: Zeilen mit `if`/`elif`/`else`/`for`/`while`/`def`/`class`/`try`/`except`/`finally`/`with` bekommen `:`, dann neue eingerückte Zeile.
+- Python: Zeilen mit `if`/`elif`/`else`/`for`/`while`/`def`/`class`/`try`/`except`/`finally`/`with` bekommen `:`, dann neue eingerückte Zeile. Ein Block in einer Zeile (`if x: return`) bleibt, wie er ist.
+- Dazu `if (x) f()` als Anweisung (`;`), `try`/`catch`/`finally`, `interface`, `namespace`, `impl`, `trait`, `match`, `loop`, `type … struct`, Java-Methoden und Köpfe mit `public`/`export`/`pub` mit ` {`…`}`.
 - Andere Sprachen: nur neue Zeile (wie `Shift+Enter`).
 
 **Wortvervollständigung** (`Alt+/`, HippieCompletion; `Alt+Shift+/` rückwärts): ergänzt das Wort vor dem Caret mit Wörtern aus dem Text – zuerst rückwärts ab dem Caret, dann vorwärts, dann aus den anderen offenen Tabs; Groß/klein muss passen, jedes Wort einmal. Wiederholtes `Alt+/` ersetzt den Vorschlag durch den nächsten (`Alt+Shift+/` den vorigen); jede andere Taste beendet. Kein Treffer: „Keine Vervollständigung für „pre““. Kein Popup, ohne clangd.
