@@ -128,3 +128,15 @@ fn chars_are_put_as_they_were_taken_and_over_all_lines_of_a_block() {
         ("|abc\nabc\nabc\n", "yyj<C-v>jp", "abc\nbc\nbc\n|abc\n"),
     ]);
 }
+
+#[test]
+fn a_block_is_put_back_as_a_block() {
+    check(&[
+        ("a|bcd\nabcd\nabcd\n", "<C-v>jly$p", "abcd|bc\nabcdbc\nabcd\n"),
+        ("|x1\ny2\nz3\n", "<C-v>Gd$p", "1|x\n2y\n3z\n"),
+        ("a|bcd\nxy\n", "<C-v>j$y2P", "a|bcdbcdbcd\nxy  y  y\n"),
+        // Rows below the last line become new lines.
+        ("a|bcd\nabcd\nx", "<C-v>jlyG$p", "abcd\nabcd\nx|bc\n bc"),
+        ("|ab\ncd\nef\ngh\n", "<C-v>jyjj<C-v>jp", "ab\ncd\n|af\nch\n"),
+    ]);
+}

@@ -4,7 +4,7 @@
 use crate::actions;
 use crate::app::App;
 use myde_core::search::{Query, find_all};
-use myde_core::text::{first_non_ws, indent_of, last_line, line_end, line_start, pos_at_col, visual_col};
+use myde_core::text::{char_cols, first_non_ws, indent_of, last_line, line_end, line_start, pos_at_col, visual_col};
 use myde_core::vim::{self as v, Act, Cmd, Ins, Key, Kind, Motion, Object, Op, Parse, Target, VKind};
 use myde_core::{Assoc, Change, Edit, Rope, Selection, Selections, Transaction, edit, lines};
 use myde_tui::field::{FieldKey, TextField};
@@ -57,7 +57,7 @@ pub struct VimState {
     pub mode: Mode,
     keys: Vec<Key>,
     pub cmdline: Option<CmdLine>,
-    /// Register texts; the kind is how they were taken (chars or whole lines).
+    /// Register texts; the kind is how they were taken (chars, whole lines, a block).
     regs: HashMap<char, (String, VKind)>,
     /// What Vim last put into the clipboard (the unnamed register), with its kind.
     clip: (String, VKind),
@@ -868,7 +868,7 @@ impl App {
         }
         let head = heads[primary];
         let line = self.rope().map_or(0, |r| r.char_to_line(head.min(r.len_chars())));
-        let done = self.apply_op(op, ranges, cmd.reg);
+        let done = self.apply_op(op, ranges, cmd.reg, VKind::Char);
         if done && t == Target::Lines && matches!(op, Op::Lower | Op::Upper | Op::Toggle) {
             if let Some(r) = self.rope() {
                 // `guu` `gUU` `g~~`: the caret goes back to the first non-blank, as in Vim (case
@@ -879,11 +879,11 @@ impl App {
         done
     }
 
-    /// Runs an operator on ranges `(from, to, whole lines)`.
-    fn apply_op(&mut self, op: Op, ranges: Vec<(usize, usize, bool)>, reg: Option<char>) -> bool {
+    /// Runs an operator on ranges `(from, to, whole lines)`; `kind` is what they were selected as.
+    fn apply_op(&mut self, op: Op, ranges: Vec<(usize, usize, bool)>, reg: Option<char>, kind: VKind) -> bool {
         let Some(rope) = self.rope() else { return false };
         let linewise = ranges.iter().any(|r| r.2);
-        let kind = if linewise { VKind::Line } else { VKind::Char };
+        let kind = if linewise { VKind::Line } else { kind };
         // Whole lines become line numbers; char ranges stay; both sorted and merged.
         let mut spans: Vec<(usize, usize)> = Vec::new();
         let mut line_ranges: Vec<(usize, usize)> = Vec::new();
@@ -1595,14 +1595,50 @@ impl App {
                 }
                 done
             }
-            _ => {
+            VKind::Char => {
                 let body = text.repeat(n);
                 let caret = if body.contains('\n') { at } else { at + body.chars().count() - 1 };
                 let done = self.vim_edit(vec![Change { from: at, to: at, text: body }], &[at], Assoc::Before);
                 self.set_caret(caret);
                 done
             }
+            VKind::Block => self.put_block(&rope, at, &text, n),
         }
+    }
+
+    /// `p` of a block: its rows go into the lines from `at` on, all at the same column.
+    fn put_block(&mut self, rope: &Rope, at: usize, text: &str, n: usize) -> bool {
+        let tab = self.settings.tab_width;
+        let (line, col) = (rope.char_to_line(at), visual_col(rope, at, tab));
+        let last = v::last_text_line(rope);
+        let cells = |s: &str| s.chars().fold(0, |c, x| c + char_cols(x, c, tab));
+        let width = text.split('\n').map(cells).max().unwrap_or(0);
+        let mut changes: Vec<Change> = Vec::new();
+        // Rows below the last line become new lines there.
+        let mut below = String::new();
+        for (i, row) in text.split('\n').enumerate() {
+            let l = line + i;
+            let full = format!("{row}{}", " ".repeat(width - cells(row)));
+            if l > last {
+                below.push_str(&format!("\n{}{}{row}", " ".repeat(col), full.repeat(n - 1)));
+                continue;
+            }
+            let (p, end) = (pos_at_col(rope, l, col, tab), line_end(rope, l));
+            let body = if p < end {
+                full.repeat(n)
+            } else {
+                format!("{}{}{row}", " ".repeat(col - visual_col(rope, end, tab)), full.repeat(n - 1))
+            };
+            changes.push(Change { from: p, to: p, text: body });
+        }
+        if !below.is_empty() {
+            let end = line_end(rope, last);
+            match changes.last_mut().filter(|c| c.from == end) {
+                Some(c) => c.text.push_str(&below),
+                None => changes.push(Change { from: end, to: end, text: below }),
+            }
+        }
+        self.vim_edit(changes, &[at], Assoc::Before)
     }
 
     /// `p` in Visual mode: `body` replaces the selection, whose text goes to the unnamed register
@@ -1637,6 +1673,8 @@ impl App {
             }
         } else if sel == VKind::Block && !body.contains('\n') {
             changes.iter_mut().for_each(|c| c.text = body.into());
+        } else if sel == VKind::Block && kind == VKind::Block && body.split('\n').count() <= changes.len() {
+            changes.iter_mut().zip(body.split('\n')).for_each(|(c, row)| c.text = row.into());
         } else {
             changes[0].text = body.into();
             if !body.contains('\n') {
@@ -1654,7 +1692,7 @@ impl App {
             self.set_caret(target.unwrap_or(caret));
         }
         if done && !before {
-            self.set_reg(None, old, if sel == VKind::Line { sel } else { VKind::Char }, false);
+            self.set_reg(None, old, sel, false);
         }
         done
     }
@@ -1742,7 +1780,7 @@ impl App {
         };
         self.vim.mode = Mode::Normal;
         let (l1, l2) = (rope.char_to_line(from), rope.char_to_line(to));
-        self.apply_op(op, ranges, cmd.reg);
+        self.apply_op(op, ranges, cmd.reg, kind);
         if op == Op::Change && kind == VKind::Block {
             self.vim.block_insert = true;
         }
