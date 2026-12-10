@@ -621,6 +621,7 @@ impl App {
                 if let Some(n) = note {
                     self.set_error(n);
                 }
+                self.lsp.saved(&path, &self.docs);
                 self.git_saved();
                 self.save_bookmarks();
                 self.save_places();

@@ -701,6 +701,32 @@ fn lsp_open_and_change_are_synced() {
     assert_eq!(a.lsp.label_for(&a.docs[0]).as_deref(), Some("fake_lsp"), "the server program by name");
 }
 
+/// rust-analyzer runs `cargo check` (the compiler's errors) only on `didSave`: every save tells
+/// the server, after the saved text itself.
+#[test]
+fn saving_tells_the_server_after_the_saved_text() {
+    let d = tmp("lsp-save");
+    fs::write(d.join("a.c"), "int x;").unwrap();
+    let rec = fake_lsp(&d, &json!({}));
+    let mut a = App::new(Options {
+        files: vec![d.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    assert!(pump(&mut a, |a| a.lsp.is_ready()));
+    ch(&mut a, 'y');
+    ctrl(&mut a, 's');
+    assert!(pump(&mut a, |_| recorded(&rec).contains("textDocument/didSave")), "{}", recorded(&rec));
+    let r = recorded(&rec);
+    let change = r.find("textDocument/didChange\tyint x;").expect("saved text sent");
+    assert!(change < r.find("textDocument/didSave").unwrap(), "{r}");
+    // Nothing changed: no second save, no second notice.
+    ctrl(&mut a, 's');
+    pump(&mut a, |_| false);
+    assert_eq!(recorded(&rec).matches("textDocument/didSave").count(), 1);
+}
+
 #[test]
 fn crashed_server_restarts() {
     let d = tmp("lsp-crash");
@@ -4379,6 +4405,25 @@ fn sanitizer_report_selects_the_project_line() {
     assert!(text.contains("heap-buffer-overflow"), "{text}");
     let row = a.run.selected.expect("place selected");
     assert!(a.run.console.lines()[row].contains("main.c:6"), "{text}");
+}
+
+/// `cargo run` prints the compiler's warnings (`--> src/main.rs:14:9`) before the program's own
+/// output; the end of a run must not scroll back to them and hide the output.
+#[test]
+fn compiler_pointers_before_the_output_are_no_jump_target() {
+    if !has("gcc") {
+        return;
+    }
+    let src = "#include <stdio.h>\nint main(void)\n{\n    puts(\"  --> main.c:3:1\");\n    for (int i = 0; i < 60; i++)\n        printf(\"Zeile %d\\n\", i);\n    puts(\"ENDE\");\n    return 0;\n}\n";
+    let (_d, mut a) = c_project("run-cargo-warn", &[("main.c", src)], FAST);
+    shift_f10(&mut a);
+    wait_for(&mut a, "program end", |a| run_text(a).contains("Prozess beendet mit Code"));
+    let text = run_text(&mut a);
+    assert_eq!(a.run.selected, None, "{text}");
+    let mut t = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    t.draw(|f| a.render(f)).unwrap();
+    let rows = myde_tui::buffer_lines(t.backend().buffer());
+    assert!(rows.iter().any(|r| r.contains("ENDE")), "the end of the output stays visible:\n{}", rows.join("\n"));
 }
 
 #[test]

@@ -71,7 +71,7 @@ pub fn render_problems(
             _ => ("Hinweis", theme.gutter_fg),
         };
         buf.set_stringn(area.x + 1, y, label, 7, s.fg(color));
-        let text = format!("{}:{}  {}", r.line, r.col, r.message);
+        let text = format!("{}:{}  {}", r.line, r.col, crate::one_line(r.message));
         buf.set_stringn(area.x + 9, y, text, w.saturating_sub(9), s);
     }
 }

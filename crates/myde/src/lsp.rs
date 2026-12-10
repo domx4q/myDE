@@ -166,6 +166,8 @@ struct Server {
     synced: HashMap<PathBuf, u64>,
     /// Crashes since the server was last stable.
     restarts: u32,
+    /// Last stderr line of the process that ended (shown when it is given up).
+    reason: Option<String>,
     ready_since: Option<Instant>,
     last_rx: Instant,
     tx: Sender<(u64, LspEvent)>,
@@ -190,6 +192,7 @@ impl Server {
             pending: HashMap::new(),
             synced: HashMap::new(),
             restarts: 0,
+            reason: None,
             ready_since: None,
             last_rx: Instant::now(),
             tx,
@@ -261,9 +264,19 @@ impl Server {
     }
 
     fn schedule_restart(&mut self, now: Instant) {
+        let tail = self.client.as_ref().map(LspClient::stderr_tail).unwrap_or_default();
         self.stop();
         self.pending.clear();
         self.synced.clear();
+        if let Some(last) = tail.last() {
+            self.reason = Some(last.clone());
+        }
+        // A rustup proxy without its component ("rust-analyzer" installed by rustup, but not
+        // `rustup component add rust-analyzer`): no crash, the program is missing.
+        if tail.iter().any(|l| myde_core::paths::rustup_missing(l)) {
+            self.state = LspState::Missing;
+            return;
+        }
         self.forgive(now);
         self.ready_since = None;
         self.restarts += 1;
@@ -317,6 +330,7 @@ impl Server {
                     c.notify("initialized", json!({}));
                 }
                 self.state = LspState::Ready;
+                self.reason = None;
                 self.ready_since = Some(Instant::now());
                 self.sync(docs);
                 None
@@ -359,6 +373,14 @@ impl Server {
     fn respond(&self, id: Value, result: Value) {
         if let Some(c) = &self.client {
             c.respond(id, result);
+        }
+    }
+
+    /// `path` was written to disk: servers that check on save (rust-analyzer runs `cargo check`,
+    /// clangd rebuilds files including it) look again. Only for a document this server knows.
+    fn saved(&self, path: &Path) {
+        if self.is_ready() && self.synced.contains_key(path) {
+            self.notify("textDocument/didSave", json!({"textDocument": {"uri": path_to_uri(path)}}));
         }
     }
 
@@ -423,7 +445,10 @@ impl Server {
             // Without clangd, gcc checks C files (Spec 15.2).
             LspState::Missing if name == "clangd" => Some("ohne clangd: Fehler von gcc".to_string()),
             LspState::Missing => Some(format!("{name} fehlt ({})", install_hint(name))),
-            LspState::Crashed => Some(format!("{name} abgestürzt")),
+            LspState::Crashed => Some(match &self.reason {
+                Some(why) => format!("{name} abgestürzt: {why}"),
+                None => format!("{name} abgestürzt"),
+            }),
         }
     }
 }
@@ -432,7 +457,7 @@ impl Server {
 fn install_hint(name: &str) -> String {
     match name {
         "clangd" => "apt install clangd".into(),
-        "pylsp" => "apt install python3-pylsp".into(),
+        "pylsp" => "apt install python3-pylsp python3-pyflakes".into(),
         "gopls" => "apt install gopls".into(),
         "rust-analyzer" => "rustup component add rust-analyzer".into(),
         "typescript-language-server" | "bash-language-server" => format!("npm install -g {name}"),
@@ -563,6 +588,14 @@ impl Lsp {
     pub fn sync(&mut self, docs: &[DocView]) {
         for s in &mut self.servers {
             s.sync(docs);
+        }
+    }
+
+    /// `path` was saved: the servers get the text it was saved with, then `didSave`.
+    pub fn saved(&mut self, path: &Path, docs: &[DocView]) {
+        self.sync(docs);
+        for s in &self.servers {
+            s.saved(path);
         }
     }
 

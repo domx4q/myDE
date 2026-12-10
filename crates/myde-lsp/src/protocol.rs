@@ -77,7 +77,7 @@ pub fn initialize_params(root: &Path) -> Value {
             "general": { "positionEncodings": ["utf-32", "utf-16"] },
             "workspace": { "applyEdit": true, "workspaceEdit": { "documentChanges": true } },
             "textDocument": {
-                "synchronization": { "didSave": false },
+                "synchronization": { "didSave": true },
                 "completion": { "completionItem": { "snippetSupport": true } },
                 "hover": { "contentFormat": ["plaintext"] },
                 "signatureHelp": { "signatureInformation": { "parameterInformation": { "labelOffsetSupport": true } } },

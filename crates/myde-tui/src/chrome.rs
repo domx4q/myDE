@@ -120,7 +120,8 @@ pub fn render_status(buf: &mut Buffer, area: Rect, info: &StatusInfo, theme: &Th
     let cells = |s: &str| u16::try_from(UnicodeWidthStr::width(s)).unwrap_or(u16::MAX);
     let rw = cells(&right);
     let room_without = area.width.saturating_sub(rw.saturating_add(3)) as usize;
-    let fits = |extra: usize| info.message.is_none_or(|m| UnicodeWidthStr::width(m) + extra <= room_without);
+    let message = info.message.map(crate::one_line);
+    let fits = |extra: usize| message.as_deref().is_none_or(|m| UnicodeWidthStr::width(m) + extra <= room_without);
     let shown_clock = info.clock.filter(|(c, warn)| *warn || fits(UnicodeWidthStr::width(*c) + 2));
     let clock = shown_clock.map(|(c, _)| format!(" {c} ")).unwrap_or_default();
     let cw = cells(&clock);
@@ -129,7 +130,7 @@ pub fn render_status(buf: &mut Buffer, area: Rect, info: &StatusInfo, theme: &Th
         buf.set_stringn(area.right() - cw, area.y, &clock, cw as usize, style);
     }
     let area = Rect { width: area.width.saturating_sub(cw), ..area };
-    if let Some(m) = info.message {
+    if let Some(m) = message.as_deref() {
         let style = if info.error { base.fg(theme.error) } else { base };
         // Two cells before the right part; a cut message ends in "…" so it never runs into it.
         let room = area.width.saturating_sub(rw.saturating_add(3)) as usize;

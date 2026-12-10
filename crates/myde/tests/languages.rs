@@ -563,6 +563,55 @@ mod servers {
         let mut b = app(&d, "lib.rs", "pub fn f() {}\n");
         assert!(pump(&mut b, |_| recorded(&rec).contains("languageId\trust")));
     }
+
+    /// rustup puts a `rust-analyzer` link in PATH even without the component; it only prints an
+    /// error. That is a missing server with the way to install it, not a crash loop.
+    #[cfg(feature = "lang-rust")]
+    #[test]
+    fn rustup_proxy_without_the_component_is_a_missing_server() {
+        let d = tmp("rustup-proxy");
+        let bin = d.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let ra = bin.join("rust-analyzer");
+        fs::write(
+            &ra,
+            "#!/bin/sh\necho \"error: Unknown binary 'rust-analyzer' in official toolchain 'stable-x86_64-unknown-linux-gnu'.\" >&2\nexit 1\n",
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&ra, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(d.join("config/config.toml"), format!("[lsp.rust]\ncommand = [{:?}]\n", ra.to_str().unwrap()))
+            .unwrap();
+        let mut a = app(&d, "main.rs", "fn main() {}\n");
+        let label = |a: &App| a.lsp.label_for(&a.docs[0]).unwrap_or_default();
+        assert!(pump(&mut a, |a| label(a).contains("fehlt")), "{}", label(&a));
+        assert_eq!(label(&a), "rust-analyzer fehlt (rustup component add rust-analyzer)");
+        a.tick(std::time::Instant::now() + std::time::Duration::from_secs(120));
+        a.after_event();
+        assert!(label(&a).contains("fehlt"), "not started again: {}", label(&a));
+    }
+
+    /// A server that keeps dying shows its last error line once it is given up.
+    #[cfg(feature = "lang-rust")]
+    #[test]
+    fn a_given_up_server_names_its_last_error() {
+        let d = tmp("ra-crash");
+        fs::write(
+            d.join("config/config.toml"),
+            "[lsp.rust]\ncommand = [\"sh\", \"-c\", \"echo 'kaputt: keine Lust' >&2; exit 3\"]\n",
+        )
+        .unwrap();
+        let mut a = app(&d, "main.rs", "fn main() {}\n");
+        let label = |a: &App| a.lsp.label_for(&a.docs[0]).unwrap_or_default();
+        for _ in 0..10 {
+            if label(&a).contains("abgestürzt") {
+                break;
+            }
+            pump(&mut a, |a| label(a).ends_with("neu…") || label(a).contains("abgestürzt"));
+            a.tick(std::time::Instant::now() + std::time::Duration::from_secs(31));
+        }
+        assert_eq!(label(&a), "sh abgestürzt: kaputt: keine Lust");
+    }
 }
 
 // ---- Ctrl+Alt+L per language ----
