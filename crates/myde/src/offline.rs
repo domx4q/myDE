@@ -538,7 +538,7 @@ impl App {
 fn declaration_at(path: &std::path::Path, line: usize, docs: &[crate::docview::DocView]) -> Option<String> {
     let text = match docs.iter().find(|d| d.doc.path == path) {
         Some(d) => d.doc.rope().to_string(),
-        None => std::fs::read_to_string(path).ok()?,
+        None => myde_core::fileio::read_text(path, myde_core::fileio::MAX_EDITABLE).ok()?,
     };
     let mut decl = String::new();
     let mut depth = 0i32;

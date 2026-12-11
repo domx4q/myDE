@@ -164,6 +164,12 @@ pub fn is_missing(e: &io::Error) -> bool {
 /// `fs::read_to_string` for a file looked up by its name (settings, project files) of at most
 /// `max` bytes: a FIFO in its place would block opening forever, a device would never end.
 pub fn read_text(path: &Path, max: u64) -> io::Result<String> {
+    String::from_utf8(read_bytes(path, max)?)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "kein gültiges UTF-8"))
+}
+
+/// `fs::read` for a file looked up by its name, like [`read_text`].
+pub fn read_bytes(path: &Path, max: u64) -> io::Result<Vec<u8>> {
     let f = fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path)?;
     let meta = f.metadata()?;
     if meta.is_dir() {
@@ -177,7 +183,7 @@ pub fn read_text(path: &Path, max: u64) -> io::Result<String> {
     if bytes.len() as u64 > max {
         return Err(io::Error::new(io::ErrorKind::InvalidData, format!("Datei zu groß (über {} KB)", max / 1024)));
     }
-    String::from_utf8(bytes).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "kein gültiges UTF-8"))
+    Ok(bytes)
 }
 
 /// `Loaded::read_only` of a file that may become writable again (`chmod +w`).

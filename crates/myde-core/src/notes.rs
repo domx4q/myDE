@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 
 /// More notes than this are not listed (a mistaken folder must not freeze the window).
 const MAX_NOTES: usize = 5000;
+/// Largest note file read (a lecture PDF is far smaller).
+const NOTE_MAX: u64 = 1 << 30;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Note {
@@ -115,7 +117,7 @@ impl Notes {
 
     pub fn read(&self, rel: &str) -> Option<Vec<u8>> {
         if safe_rel(rel) {
-            if let Ok(data) = std::fs::read(self.path(rel)) {
+            if let Ok(data) = crate::fileio::read_bytes(&self.path(rel), NOTE_MAX) {
                 return Some(data);
             }
         }
@@ -134,10 +136,7 @@ impl Notes {
             let (pdf, text) = (dir.join(rel), dir.join(&text_rel));
             let mtime = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
             let (pdf_time, text_time) = (mtime(&pdf)?, mtime(&text)?);
-            return (text_time >= pdf_time)
-                .then(|| std::fs::read(&text).ok())
-                .flatten()
-                .and_then(|b| String::from_utf8(b).ok());
+            return (text_time >= pdf_time).then(|| crate::fileio::read_text(&text, NOTE_MAX).ok()).flatten();
         }
         let data = self.embedded().iter().find(|(r, _)| *r == text_rel).map(|(_, d)| d.clone())?;
         String::from_utf8(data).ok()

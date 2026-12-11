@@ -605,3 +605,45 @@ fn r9_the_find_bar_does_not_hold_back_the_program_list() {
     assert!(d.join("prog_a").exists() && d.join("prog_b").exists(), "built: {}", a.run.console.text());
     assert!(matches!(&a.overlay, Overlay::Pick(_)), "the list is offered: {:?}", a.status());
 }
+
+// ---- Reads per frame: the Run window read Cargo.toml files on every frame ----
+
+/// The places of a cargo build in a workspace below the project are relative to the workspace.
+/// It was looked up (Cargo.toml files read) on every frame of the Run window; now once per
+/// start, so the places stay what they were when the build ran.
+#[cfg(feature = "run")]
+#[test]
+fn run_window_places_find_the_cargo_workspace_once_per_start() {
+    if !has("cargo") {
+        return;
+    }
+    let d = tmp("ws-once", "");
+    let files = [
+        ("rust/a/src/main.rs", "fn main() {\n    let _x: i32 = \"a\";\n}\n"),
+        ("rust/Cargo.toml", "[workspace]\nmembers = [\"a\"]\nresolver = \"2\"\n"),
+        ("rust/a/Cargo.toml", "[package]\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"),
+    ];
+    fs::create_dir_all(d.join(".git")).unwrap();
+    for (f, text) in files {
+        fs::create_dir_all(d.join(f).parent().unwrap()).unwrap();
+        fs::write(d.join(f), text).unwrap();
+    }
+    let mut a = App::new(Options {
+        files: vec![d.clone()],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    a.open(&d.join(files[0].0));
+    key(&mut a, KeyCode::F(10), M::SHIFT);
+    let end = Instant::now() + std::time::Duration::from_secs(60);
+    while (a.run.phase != myde::run::Phase::Idle || a.run.console.running()) && Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        tick(&mut a);
+    }
+    let main = d.join("rust/a/src/main.rs");
+    assert!(a.places().iter().any(|p| p.2 == main), "{}", a.run.console.text());
+    // Not read again for the next frames.
+    fs::write(d.join("rust/Cargo.toml"), "# weg\n").unwrap();
+    assert!(a.places().iter().any(|p| p.2 == main), "{}", a.run.console.text());
+}

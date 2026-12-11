@@ -249,7 +249,7 @@ impl Repo {
             ));
         }
         let git_dir = PathBuf::from(git_dir);
-        let common = std::fs::read_to_string(git_dir.join("commondir"));
+        let common = myde_core::fileio::read_text(&git_dir.join("commondir"), 1 << 16);
         let common_dir = common.map_or_else(|_| git_dir.clone(), |c| git_dir.join(c.trim_end()));
         Ok(Repo { root: root.into(), git_dir, common_dir, project: project.to_path_buf(), project_real })
     }

@@ -131,6 +131,9 @@ pub struct RunState {
     pub(crate) tool: Option<String>,
     /// Plan without `[run.<id>]` of config.toml: Ctrl+F9 and Shift+F9 build as always.
     pub(crate) automatic: bool,
+    /// Workspace folder of each cargo step of the target (`cargo_workspace`), found once per
+    /// start: the places are looked up on every frame.
+    workspaces: Vec<Option<PathBuf>>,
 }
 
 impl RunState {
@@ -166,6 +169,7 @@ impl Default for RunState {
             make_dirs: Vec::new(),
             tool: None,
             automatic: false,
+            workspaces: Vec::new(),
         }
     }
 }
@@ -616,6 +620,12 @@ impl App {
         // The automatic build and rustc write to build/ (Spec 7.3: created when needed).
         let out = self.build_root(&target.file).join("build");
         let auto = target.program.as_ref().is_some_and(|p| p.starts_with(&out));
+        let cargo = |s: &&Step| s.argv.first().is_some_and(|c| c == "cargo");
+        self.run.workspaces = target
+            .steps
+            .iter()
+            .map(|s| Some(s).filter(cargo).and_then(|s| cargo_workspace(&s.cwd, &self.root)))
+            .collect();
         self.run.target = Some(target);
         self.show_run(run);
         if auto {
@@ -1019,10 +1029,8 @@ impl App {
     fn place_dirs(&self) -> Vec<PathBuf> {
         let mut dirs = Vec::new();
         if let Some(t) = &self.run.target {
-            for s in &t.steps {
-                if s.argv.first().is_some_and(|c| c == "cargo") {
-                    dirs.extend(cargo_workspace(&s.cwd, &self.root));
-                }
+            for (i, s) in t.steps.iter().enumerate() {
+                dirs.extend(self.run.workspaces.get(i).cloned().flatten());
                 dirs.push(s.cwd.clone());
             }
             dirs.push(t.cwd.clone());

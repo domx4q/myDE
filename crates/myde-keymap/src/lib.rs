@@ -15,6 +15,8 @@ const DEFAULT: &str =
 const XWIN: &str =
     include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/reference/jetbrains-keymaps/Default for XWin.xml"));
 const MYDE: &str = include_str!("../keymaps/myde.xml");
+/// Largest keymap.xml read (the built-in ones are below 100 KB).
+const MAX_KEYMAP: u64 = 4 << 20;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Lookup {
@@ -212,7 +214,16 @@ impl Keymap {
         if std::fs::metadata(path).is_ok_and(|m| !m.is_file()) {
             return (Self::builtin(), Some("keymap.xml: keine normale Datei".to_string()));
         }
-        match std::fs::read_to_string(path) {
+        // Bounded: a huge file is no keymap and must not fill the memory.
+        let read = std::fs::File::open(path).and_then(|f| {
+            let mut s = String::new();
+            std::io::Read::read_to_string(&mut std::io::Read::take(f, MAX_KEYMAP + 1), &mut s)?;
+            if s.len() as u64 > MAX_KEYMAP {
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "Datei zu groß"));
+            }
+            Ok(s)
+        });
+        match read {
             Ok(s) => Self::load(Some(&s)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Self::builtin(), None),
             Err(e) => (Self::builtin(), Some(format!("keymap.xml: {e}"))),
