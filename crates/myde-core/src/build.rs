@@ -247,7 +247,8 @@ fn shell_of(first_line: &str) -> Option<Vec<String>> {
 
 /// Text of a source beside the started file; `None` for what is no regular file or too large.
 fn source_text(p: &Path) -> Option<String> {
-    crate::fileio::read_text(p, 1 << 22).ok()
+    // Below 4 MiB, as before the switch to read_text (whose limit is inclusive).
+    crate::fileio::read_text(p, (1 << 22) - 1).ok()
 }
 
 /// The other files of `file`'s folder with its extension, sorted, with their text.
