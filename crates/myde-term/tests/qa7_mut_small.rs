@@ -414,3 +414,45 @@ fn no_answers_while_the_input_is_not_read() {
     }
     assert!(c.text().contains("N=0."), "{:?}", c.text());
 }
+
+/// Controlling terminal of this process (field 7 of /proc/self/stat), 0 for none.
+fn own_tty() -> i64 {
+    let stat = std::fs::read_to_string("/proc/self/stat").unwrap();
+    stat.rsplit_once(") ").unwrap().1.split(' ').nth(4).unwrap().parse().unwrap()
+}
+
+/// Run by `myde_never_takes_a_terminal_as_its_own` as session leader without a terminal.
+#[test]
+#[ignore = "helper, started by myde_never_takes_a_terminal_as_its_own"]
+fn helper_session_leader_without_terminal() {
+    if std::env::var_os("QA7_SETSID").is_none() || own_tty() != 0 {
+        println!("SKIP");
+        return;
+    }
+    let argv = sh("echo bereit");
+    let mut p = Proc::pty(&spec(&argv), 5, 40, None).unwrap();
+    until(&mut p, "bereit");
+    assert_eq!(own_tty(), 0, "the program's terminal became myDE's own");
+    println!("OHNE-TERMINAL");
+}
+
+/// A myDE that leads a session without a terminal (a systemd unit, `setsid myde`) must not get
+/// the first terminal it opens as its controlling one: closing it would hang up myDE.
+#[test]
+fn myde_never_takes_a_terminal_as_its_own() {
+    let exe = std::env::current_exe().unwrap();
+    let out = match std::process::Command::new("setsid")
+        .arg("-w")
+        .arg(exe)
+        .args(["--ignored", "--exact", "helper_session_leader_without_terminal", "--nocapture"])
+        .env("QA7_SETSID", "1")
+        .stdin(std::process::Stdio::null())
+        .output()
+    {
+        Ok(out) => out,
+        Err(_) => return, // no setsid
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{text}{}", String::from_utf8_lossy(&out.stderr));
+    assert!(text.contains("OHNE-TERMINAL") || text.contains("SKIP"), "{text}");
+}
