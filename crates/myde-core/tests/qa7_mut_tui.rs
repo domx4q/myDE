@@ -538,6 +538,50 @@ mod extract_region {
         assert!(changes[0].text.contains("(*a) = s . a + p -> a + (*a);"), "{:?}", changes[0].text);
     }
 
+    /// Labels: only a `goto` from outside to a label inside refuses the lines (from before them
+    /// too); a `goto` to another label or a `?:` with the same name does not.
+    #[test]
+    fn labels_and_their_gotos() {
+        let before = "void f(int n) {\n    goto skip;\n    n++;\nskip:\n    n--;\n}\n";
+        assert_eq!(reg(before, 3, 4), Err(ExtractError::Label));
+        let alone = "void f(int n) {\n    n++;\nskip:\n    n--;\n}\n";
+        assert!(reg(alone, 2, 3).is_ok());
+        let other = "void f(int n) {\n    if (n) goto end;\nskip:\n    n--;\nend:\n    n++;\n}\n";
+        assert!(reg(other, 2, 3).is_ok());
+        let ternary = "void f(int n, int a) {\n    n = n ? a : 0;\n    if (n) goto a;\na:\n    n--;\n}\n";
+        assert!(reg(ternary, 1, 1).is_ok(), "a in ?: is no label");
+        assert_eq!(reg(before, 2, 1), Err(ExtractError::OutsideFunction), "first after last");
+    }
+
+    /// Two blocks are two statements: as the body of a braceless `if` they are refused.
+    #[test]
+    fn two_blocks_are_two_statements() {
+        let t = "void f(int x) {\n    if (x)\n        { a(); } { b(); }\n}\n";
+        assert_eq!(reg(t, 2, 2), Err(ExtractError::Partial));
+    }
+
+    /// An `else` inside braces belongs to an `if` inside them.
+    #[test]
+    fn an_else_inside_braces_is_skipped() {
+        let t = "void f(int a, int b, int n) {\n    while (n)\n        if (a) { if (b) n--; else n++; } else\n            n -= 2;\n}\n";
+        assert_eq!(reg(t, 3, 3).map(|r| r.1.map(|p| &t[p..p + 5])), Ok(Some("while")));
+    }
+
+    /// `--k` is the name k (no `->`), also as a pointer output; one at column 0 too.
+    #[test]
+    fn decrements_and_column_zero() {
+        use myde_core::extract::{Pass, Var, build, names};
+        let t = "void f(int *k, int n) {\n    n = --k;\nk = 1;\n}\n";
+        let rope = Rope::from_str(t);
+        let r = region(&rope, Lang::C, 1, 2).unwrap();
+        let n: Vec<String> = names(&rope, Lang::C, &r).into_iter().map(|(n, _)| n).collect();
+        assert_eq!(n, ["n", "k"]);
+        let vars = [Var { name: "k".into(), ty: "int".into(), pass: Pass::Pointer }];
+        let (changes, _) = build(&rope, Lang::C, &r, &vars, "teil", "    ");
+        assert!(changes[0].text.contains("n = --(*k);"), "{:?}", changes[0].text);
+        assert!(changes[0].text.contains("(*k) = 1;"), "{:?}", changes[0].text);
+    }
+
     /// `continue` needs its loop selected; another block among the lines does not count.
     #[test]
     fn jumps_need_their_own_loop() {
