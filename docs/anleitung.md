@@ -177,7 +177,8 @@ Eigene Notizen (Markdown `.md`, C-Beispiele `.c`/`.h`, Text, PDFs, Bilder) komme
 Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weiter oben:
 
 1. `notes/` im geöffneten Projekt (neben deinen C-Dateien),
-2. `notes/` neben dem Programm, sonst `~/.config/myde/notes/`,
+2. `notes/` neben dem Programm, sonst `notes/` im Einstellungsordner (`~/.config/myde/notes/`, mit
+   `MYDE_CONFIG_DIR` dort),
 3. die ins Programm eingebetteten Notizen (`scripts/release.sh --embed-notes`).
 
 - Links teilen sich Projektbaum (`Alt+1`, oben) und Notizbaum (`Alt+2`, unten) die Spalte; ist nur einer
@@ -336,7 +337,7 @@ PostgreSQL), C, Make und gdb – auch mit ungefährer Beschreibung: „zeilen z�
 „speicher reservieren“ `malloc`, „linke tabelle alle“ `LEFT JOIN`. Unten steht eine Vorschau, `Enter`
 zeigt den ganzen Eintrag, `Ctrl+C` kopiert ihn (oder einen markierten Teil). Eigene Einträge:
 `glossary.toml` im Einstellungsordner, Format wie in `crates/myde/glossary.toml`; gleiches `topic`
-und `name` ersetzen einen eingebauten Eintrag.
+und `name` ersetzen einen eingebauten Eintrag, mit `disabled = true` statt `text` verschwindet er.
 
 ## Live Templates
 
@@ -359,7 +360,9 @@ Vorschlagsliste offen, übernimmt das erste `Tab` den Vorschlag), gleiche Felder
 | Markdown | `code` `tbl` |
 
 Eigene Vorlagen in `templates.toml` im Einstellungsordner (Format und Beispiele: die eingebauten in
-`crates/myde/templates.toml`); gleiches Kürzel und gleiche Sprache ersetzen eine eingebaute.
+`crates/myde/templates.toml`); gleiches Kürzel und gleiche Sprache ersetzen eine eingebaute, und
+`disabled = true` schaltet eine ab (ohne `lang` die von C; `lang = "cpp"` nur für C++). In myDE
+gespeichert gilt die Datei sofort.
 
 ## Andere Sprachen (Alltags-Ausgabe)
 
@@ -604,11 +607,16 @@ Kaputte Dateien ändern nichts: myDE nimmt dann die eingebauten Werte und sagt, 
 
 | Datei | Was |
 |---|---|
-| `config.toml` | Einstellungen (Vorlage mit allen Standardwerten: `dist/config.toml`); in myDE gespeichert gilt sie sofort |
-| `keymap.xml` | Tasten, JetBrains-Format; ersetzt einzelne Belegungen |
-| `templates.toml` | Live Templates; gleicher Name ersetzt ein eingebautes |
-| `glossary.toml` | Glossar; gleicher Begriff ersetzt einen eingebauten |
-| `notes/` | Notizen |
+| `config.toml` | Einstellungen (Vorlage mit allen Standardwerten: `dist/config.toml`); in myDE gespeichert gilt sie sofort, nur `[features]` und `[lsp]` erst nach Neustart (die Statusleiste sagt es) |
+| `keymap.xml` | Tasten, JetBrains-Format; ersetzt einzelne Belegungen, `<action id="…"/>` ohne Taste nimmt einer Aktion alle Tasten (auch myDEs eigene und die Ersatztasten ohne kitty); gilt nach Neustart, beim Speichern in myDE wird sie geprüft |
+| `templates.toml` | Live Templates; gleiches Kürzel und gleiche Sprache ersetzen ein eingebautes, `disabled = true` schaltet es ab; in myDE gespeichert gilt sie sofort |
+| `glossary.toml` | Glossar; gleiches `topic` und gleicher `name` ersetzen einen eingebauten Eintrag, `disabled = true` entfernt ihn |
+| `notes/` | Notizen (gilt `notes/` neben dem Programm nicht, dann die im Einstellungsordner) |
+
+Außerhalb des Einstellungsordners: `.myde/build.toml` (Compiler-Optionen) und `.myde/run.toml`
+(Run-Konfigurationen) gelten je (Unter-)Projekt, eine `.editorconfig` im Projekt geht bei der Einrückung
+vor. Sicherungen (Journal, Local History, Papierkorb) liegen in `MYDE_STATE_DIR`, sonst
+`~/.local/state/myde`, sonst `state/` neben dem Programm.
 
 ### Ausführen und Debuggen
 
@@ -621,3 +629,31 @@ Kaputte Dateien ändern nichts: myDE nimmt dann die eingebauten Werte und sagt, 
 ### Eigene Aktionen
 
 ### Verhalten des Editors
+
+Schalter in `[editor]` der `config.toml` (auch unter Ctrl+Alt+S › Editor); ohne Eintrag gilt, was in der
+Spalte „Standard“ steht – genau wie bisher:
+
+| Schalter | Standard | Was |
+|---|---|---|
+| `auto_pair_brackets` | `true` | zu `(` `[` `{` gleich die schließende Klammer; getippt wird über sie hinweg, Backspace in `()` löscht beide |
+| `auto_pair_quotes` | `true` | dasselbe für `"` und `'` |
+| `surround_selection` | `true` | Klammer oder Anführungszeichen über einer Auswahl umschließt sie |
+| `smart_home` | `true` | Pos1 springt erst zum ersten Zeichen der Zeile, noch einmal an den Anfang (`false`: immer an den Anfang) |
+| `completion_auto_popup` | `true` | Vorschlagsliste öffnet sich beim Tippen (`false`: nur mit `Ctrl+Leertaste`; eine offene Liste filtert weiter) |
+| `highlight_usages` | `true` | Stellen des Namens am Cursor hinterlegen |
+| `inlay_hints` | `true` | Parameternamen vor Argumenten (umschalten auch mit Ctrl+Shift+A) |
+| `tab_width`, `indent_size`, `use_tabs` | `4`, `4`, `false` | Einrückung, wenn Datei und `.editorconfig` nichts vorgeben |
+| `autosave_idle_ms` | `2000` | Speichern nach so vielen ms ohne Tastendruck (abschalten geht nicht: das Speichern schützt die Klausur) |
+| `clock`, `exam_end` | `true`, `""` | Uhr und Restzeit in der Statusleiste |
+| `vim` | `false` | Vim-Modus beim Start |
+
+Tasten: jede Aktion lässt sich in `keymap.xml` neu belegen oder ohne Taste eintragen – z. B. nimmt
+`<action id="SearchEverywhere"/>` auch das doppelte Shift und `Alt+Shift+S` weg. Die Namen der Aktionen
+stehen in `docs/reference/jetbrains-keymaps/$default.xml` und für myDEs eigene in
+`crates/myde-keymap/keymaps/myde.xml`.
+
+Fest eingebaut (nicht einstellbar): die Einrückung nach Enter und das Ausrücken beim Tippen von `}`
+(folgen der Einrückung oben), Backspace in Einrückung löscht eine Stufe, Soft Wrap startet aus
+(`Alt+Z` je Tab), die aktuelle Zeile ist hinterlegt, Zeilennummern sind immer da, Leerzeichen werden nicht
+sichtbar gemacht, `Ctrl+Q` liest Handbuchseiten mit `man`. Die Projektwurzel bestimmen `.git`,
+`Makefile`, `CMakeLists.txt` und `compile_commands.json` (siehe „Starten“).
