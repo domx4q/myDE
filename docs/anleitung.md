@@ -315,6 +315,10 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
 | Ctrl+Shift+* dann 1…5 | alles bis Ebene n aufklappen (1: Funktionen offen, innere Blöcke zu) |
 | Ctrl+. | Auswahl falten / so eine Faltung aufklappen |
 
+Mit mehreren Schreibmarken bekommt jede den eingefügten Text (oder je eine Zeile davon, wenn es
+gleich viele sind), ebenso bei Completion und `Alt+/`; mehr als 10 MB auf einmal lehnt myDE ab
+(„Zu viel Text zum Einfügen (über 10 MB)“, wie Vims `1000p`).
+
 GNOME Terminal nimmt einige Tasten selbst – siehe [GNOME Terminal einrichten](#gnome-terminal-einrichten).
 
 ## Debugger (C und C++)

@@ -5,6 +5,20 @@ use myde_core::history::EditKind;
 use myde_core::{Document, Edit, ReadOnly, Settings};
 use std::time::Instant;
 
+/// Text one command may insert (`1000p` of a large clipboard, a paste at 10 000 carets must not
+/// fill the memory).
+pub(crate) const MAX_TEXT: usize = 10 << 20;
+pub(crate) const TOO_MUCH: &str = "Zu viel Text zum Einfügen (über 10 MB)";
+
+/// Refuses (with the message) an insertion of `chars` in all above `MAX_TEXT`.
+pub(crate) fn too_much(app: &mut App, chars: usize) -> bool {
+    let over = chars > MAX_TEXT;
+    if over {
+        app.set_error(TOO_MUCH);
+    }
+    over
+}
+
 /// Applies an edit to the active document. Returns false when no document is open.
 ///
 /// During a template session an edit that reaches outside the current field ends the session
@@ -500,6 +514,10 @@ fn cut(app: &mut App) -> bool {
 fn paste(app: &mut App) -> bool {
     let (text, whole) = app.clipboard.get();
     app.clipboard.remember(&text, whole);
+    let all = app.active_doc().map_or(0, |dv| edit::paste_len(&dv.doc, &text, whole));
+    if too_much(app, all) {
+        return true;
+    }
     edit_op(app, |d, _| Some(edit::paste(d, &text, whole)))
 }
 

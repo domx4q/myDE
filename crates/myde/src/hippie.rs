@@ -83,6 +83,9 @@ impl App {
         let all = apart && sels.ranges().iter().all(same);
         let heads: Vec<usize> = if all { sels.ranges().iter().map(|s| s.head).collect() } else { vec![head] };
         let primary = if all { sels.primary_index() } else { 0 };
+        if crate::actions::too_much(self, n.saturating_mul(heads.len())) {
+            return true;
+        }
         let carets: Vec<usize> = heads.iter().enumerate().map(|(i, h)| h + (i + 1) * n - (i + 1) * back).collect();
         let end = carets[primary];
         // Through `edit_op`: autosave, the Ctrl+W stack and the quit guard see the change too.
@@ -117,6 +120,10 @@ impl App {
     pub(crate) fn paste_from_history(&mut self, i: usize) {
         let Some((text, whole)) = self.clipboard.history().get(i).cloned() else { return };
         self.clipboard.set(text.clone(), whole);
+        let all = self.active_doc().map_or(0, |dv| myde_core::edit::paste_len(&dv.doc, &text, whole));
+        if crate::actions::too_much(self, all) {
+            return;
+        }
         crate::actions::edit_op(self, |d, _| Some(myde_core::edit::paste(d, &text, whole)));
     }
 

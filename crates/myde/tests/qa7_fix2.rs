@@ -250,3 +250,75 @@ fn a_rename_answer_with_a_malformed_part_is_refused_as_a_whole() {
     assert_eq!(a.docs[0].doc.rope().to_string(), A_C);
     let _ = fs::remove_dir_all(&d);
 }
+
+fn carets_at_line_starts(a: &mut App, lines: usize) {
+    let rope = a.docs[a.active].doc.rope().clone();
+    let sels = (0..lines).map(|l| myde_core::Selection::caret(rope.line_to_char(l))).collect();
+    a.docs[a.active].doc.set_sels(myde_core::Selections::new(sels, 0));
+}
+
+/// C1: a paste puts the whole clipboard at every caret; past 10 MB in all it is refused with
+/// Vim's message, as `1000p` is, instead of building gigabytes.
+#[test]
+fn a_paste_at_many_carets_is_capped_like_vim_put() {
+    let d = tmp("paste-cap");
+    let text = "x\n".repeat(11);
+    let mut a = app_with(&d, &[("a.txt", &text)]);
+    let big = "y".repeat(1 << 20);
+    a.clipboard.set(big.clone(), false);
+    carets_at_line_starts(&mut a, 11);
+    myde::actions::dispatch(&mut a, "$Paste");
+    a.after_event();
+    assert_eq!(a.docs[0].doc.rope().to_string(), text, "nothing pasted");
+    assert!(a.status().is_some_and(|s| s.contains("über 10 MB")), "{:?}", a.status());
+    // From the history list (Ctrl+Shift+V) the same.
+    key(&mut a, KeyCode::Right, M::NONE); // a key clears the message
+    assert!(a.status().is_none(), "{:?}", a.status());
+    myde::actions::dispatch(&mut a, "PasteMultiple");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(a.docs[0].doc.rope().to_string(), text, "nothing pasted");
+    assert!(a.status().is_some_and(|s| s.contains("über 10 MB")), "{:?}", a.status());
+    // Below the limit, and one line per caret: pasted as before.
+    a.clipboard.set("1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11".into(), false);
+    carets_at_line_starts(&mut a, 11);
+    myde::actions::dispatch(&mut a, "$Paste");
+    a.after_event();
+    assert!(a.docs[0].doc.rope().to_string().starts_with("1x\n2x\n"), "{:?}", a.status());
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// C1: Alt+/ completes at every caret behind the same prefix: a huge word times many carets is
+/// refused the same way.
+#[test]
+fn hippie_completion_at_many_carets_is_capped() {
+    let d = tmp("hippie-cap");
+    let text = format!("w{}\nw\nw\nw\nw\n", "a".repeat(2_700_000));
+    let mut a = app_with(&d, &[("a.txt", &text)]);
+    let rope = a.docs[0].doc.rope().clone();
+    let sels = (1..5).map(|l| myde_core::Selection::caret(rope.line_to_char(l) + 1)).collect();
+    a.docs[0].doc.set_sels(myde_core::Selections::new(sels, 0));
+    myde::actions::dispatch(&mut a, "HippieCompletion");
+    a.after_event();
+    assert_eq!(a.docs[0].doc.rope().len_chars(), text.chars().count(), "nothing inserted");
+    assert!(a.status().is_some_and(|s| s.contains("über 10 MB")), "{:?}", a.status());
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// C1: a completion entry goes to every caret behind the same word: a huge entry times many
+/// carets is refused the same way.
+#[cfg(feature = "lsp")]
+#[test]
+fn a_completion_at_many_carets_is_capped() {
+    let d = tmp("compl-cap");
+    let big = format!("pr{}", "a".repeat(1 << 20));
+    let script = json!({"textDocument/completion": {"isIncomplete": false, "items": [
+        {"label": "print_big", "filterText": "print_big", "insertText": big, "kind": 3}]}});
+    let mut a = lsp_app(&d, &[("a.c", &"\n".repeat(10))], &script);
+    carets_at_line_starts(&mut a, 11);
+    typ(&mut a, "pr");
+    assert!(pump(&mut a, |a| a.completion.as_ref().is_some_and(|c| !c.items.is_empty())));
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(a.docs[0].doc.rope().to_string(), "pr\n".repeat(10) + "pr", "nothing inserted");
+    assert!(a.status().is_some_and(|s| s.contains("über 10 MB")), "{:?}", a.status());
+    let _ = fs::remove_dir_all(&d);
+}

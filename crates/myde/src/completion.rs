@@ -315,6 +315,7 @@ impl App {
         // In a linked template field every caret gets the same replacement.
         let linked = self.in_template();
         let enc = self.lsp.enc_of(&c.doc);
+        let mut too_much = false;
         actions::edit_op(self, |d, _| {
             let rope = d.rope();
             let head = d.sels().primary().head;
@@ -336,6 +337,10 @@ impl App {
             let same = |s: &Selection| s.is_empty() && s.head >= back && rope.slice(s.head - back..s.head) == word;
             let all = linked || d.sels().ranges().iter().all(same);
             let heads: Vec<usize> = if all { d.sels().ranges().iter().map(|s| s.head).collect() } else { vec![head] };
+            too_much = text.chars().count().saturating_mul(heads.len()) > actions::MAX_TEXT;
+            if too_much {
+                return None;
+            }
             // Made for the text before the last letters were typed: before the word that is the same.
             let extra = edits_to_changes_in(rope, &item.extra, enc)?;
             // With the place of the caret in the new text, if one goes there.
@@ -360,6 +365,10 @@ impl App {
             let primary = if all { d.sels().primary_index() } else { 0 };
             Some(Edit::new(Transaction::new(rope, changes), Selections::new(sels, primary)))
         });
+        if too_much {
+            self.set_error(actions::TOO_MUCH);
+            return true;
+        }
         if opens_call {
             self.request_signature();
         }
