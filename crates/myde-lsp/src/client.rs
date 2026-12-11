@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -53,6 +53,8 @@ pub struct LspClient {
     child: Child,
     next_id: u64,
     alive: Arc<AtomicBool>,
+    /// Bytes handed to the writer thread that the server has not read yet.
+    backlog: Arc<AtomicUsize>,
     /// The last lines the server wrote to stderr (why it ended, e.g. a rustup proxy without
     /// the component).
     stderr: Arc<Mutex<VecDeque<String>>>,
@@ -62,6 +64,10 @@ pub struct LspClient {
 /// servers.
 const STDERR_LINES: usize = 8;
 const STDERR_LINE_LEN: usize = 300;
+/// Bytes queued for a server that does not read its input before it counts as dead (the app
+/// restarts it): every change of a document sends the full text, without a bound that fills
+/// memory while the server hangs.
+const MAX_BACKLOG: usize = 256 * 1024 * 1024;
 
 /// Reads stderr to its end (a full pipe would block the server) and keeps the last lines.
 fn keep_stderr(err: impl Read, tail: &Mutex<VecDeque<String>>) {
@@ -111,9 +117,13 @@ impl LspClient {
             let _ = err_done.send(());
         });
         let (out, rx) = mpsc::channel::<Vec<u8>>();
+        let backlog = Arc::new(AtomicUsize::new(0));
+        let written = Arc::clone(&backlog);
         std::thread::spawn(move || {
             for buf in rx {
-                if stdin.write_all(&buf).and_then(|()| stdin.flush()).is_err() {
+                let ok = stdin.write_all(&buf).and_then(|()| stdin.flush()).is_ok();
+                written.fetch_sub(buf.len(), Ordering::Relaxed);
+                if !ok {
                     break;
                 }
             }
@@ -132,7 +142,7 @@ impl LspClient {
             flag.store(false, Ordering::SeqCst);
             sink(LspEvent::Exited);
         });
-        Ok(Self { out, child, next_id: 1, alive, stderr })
+        Ok(Self { out, child, next_id: 1, alive, backlog, stderr })
     }
 
     /// The last lines the server wrote to stderr, oldest first.
@@ -165,7 +175,24 @@ impl LspClient {
     }
 
     fn send(&self, v: &Value) {
-        let _ = self.out.send(encode(v));
+        if !self.is_alive() {
+            return;
+        }
+        let buf = encode(v);
+        if self.backlog.fetch_add(buf.len(), Ordering::Relaxed) + buf.len() > MAX_BACKLOG {
+            self.backlog.fetch_sub(buf.len(), Ordering::Relaxed);
+            self.alive.store(false, Ordering::SeqCst);
+            return;
+        }
+        let len = buf.len();
+        if self.out.send(buf).is_err() {
+            self.backlog.fetch_sub(len, Ordering::Relaxed);
+        }
+    }
+
+    /// Bytes sent that the server has not read yet.
+    pub fn backlog(&self) -> usize {
+        self.backlog.load(Ordering::Relaxed)
     }
 
     pub fn is_alive(&self) -> bool {
