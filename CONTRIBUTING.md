@@ -42,9 +42,30 @@ Regeln:
 - `cargo fmt --all` vor dem Commit; Clippy ohne Warnungen.
 
 Die CI (GitHub Actions) prüft jeden Pull Request mit Rust 1.85 (Format, Clippy, Tests, jede
-Funktion einzeln, Bau auf dem Klausur-PC) und `cargo audit`. Sie prüft nur, was die Änderung
-betreffen kann: Bei reinen Text-Änderungen laufen nur die Tests, die Texte lesen
-(`scripts/ci-changes.sh`). Für die Zusammenführung zählt der Job „CI fertig“.
+Funktion einzeln, Bau auf dem Klausur-PC, Mutationstests der geänderten Zeilen) und `cargo audit`.
+Sie prüft nur, was die Änderung betreffen kann: Bei reinen Text-Änderungen laufen nur die Tests,
+die Texte lesen (`scripts/ci-changes.sh`). Für die Zusammenführung zählt der Job „CI fertig“.
+
+### Mutationstests
+
+Mutationstests prüfen die Tests selbst: [cargo-mutants](https://mutants.rs) ändert den Code an
+einer Stelle (aus `<` wird `<=`, eine Funktion gibt nur noch einen Standardwert zurück) und baut
+und testet jede dieser Mutanten. Fällt dabei kein Test durch, hat die Mutante „überlebt“ – das
+Verhalten an dieser Stelle prüft niemand.
+
+    cargo install --locked cargo-mutants@27.1.0
+    scripts/mutants.sh --diff                     # nur die Zeilen, die seit origin/master geändert sind
+    scripts/mutants.sh --file crates/myde-core/src/journal.rs
+    scripts/mutants.sh --crate myde-keymap        # ein ganzes Crate (myde allein dauert Stunden)
+
+Ergebnisse stehen in `target/mutants/<crate>/mutants.out/` (`missed.txt` sind die Überlebenden).
+Eine Mutante kann aus einer begrenzten Schleife eine endlose Speicheranforderung machen: Wo
+`systemd-run --user` geht, deckelt das Skript den Lauf auf 8 GB (`MYDE_MUTANTS_MEM`).
+Für `myde` lässt das Skript die langsamsten Testdateien weg (Liste `SLOW` im Skript); eine
+Mutante, die dann überlebt, mit `--all-tests` gegenprüfen. Für jede überlebende Mutante gilt:
+einen Test schreiben, der sie tötet – oder, wenn sie sich gar nicht anders verhält
+(gleichwertig), sie mit Begründung in `.cargo/mutants.toml` ausschließen. Die CI lässt
+`--diff` für jeden Pull Request mit Rust-Änderungen laufen und schlägt bei Überlebenden fehl.
 
 ## Lizenz
 

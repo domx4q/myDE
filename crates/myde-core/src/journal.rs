@@ -461,6 +461,59 @@ mod qa7_tests {
         // Unblock a hanging scan so the thread ends: a writer lets the open return.
         let _ = OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(d.join("ffff-1-2.log"));
         assert_eq!(found, Ok(1), "the scan must skip the FIFO and still find the real journal");
+    }
+}
+
+#[cfg(test)]
+mod qa7_mut_data_tests {
+    use super::*;
+
+    fn record(payload: &[u8]) -> Vec<u8> {
+        let mut rec = Vec::new();
+        put_u32(&mut rec, payload.len() as u32);
+        put_u32(&mut rec, crc32(payload));
+        rec.extend_from_slice(payload);
+        rec
+    }
+
+    #[test]
+    fn a_journal_must_start_with_its_base_text() {
+        // Edits without the text they apply to cannot be replayed: everything after them is
+        // ignored, also a base record further on (it would restore a text missing those edits).
+        let d = std::env::temp_dir().join(format!("myde-qa7-journal-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let mut edit = vec![KIND_EDIT];
+        put_u32(&mut edit, 1);
+        put_u32(&mut edit, 0);
+        put_u32(&mut edit, 0);
+        put_str(&mut edit, "lost ");
+        let mut base = vec![KIND_BASE];
+        put_bytes(&mut base, b"/p/a.c");
+        put_str(&mut base, "text");
+        let p = d.join("edit-first.log");
+        fs::write(&p, [record(&edit), record(&base)].concat()).unwrap();
+        assert!(read(&p).unwrap().is_none());
+        // The same records in the right order are a journal.
+        fs::write(&p, [record(&base), record(&edit)].concat()).unwrap();
+        assert_eq!(read(&p).unwrap().unwrap().text, "lost text");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn edits_that_overlap_or_run_backwards_end_the_replay_instead_of_panicking() {
+        // A record with a valid checksum can still hold such changes (a bug, a planted file):
+        // applying them would panic in the recovery at startup.
+        let d = std::env::temp_dir().join(format!("myde-qa7-journal-bad-{}", std::process::id()));
+        for (name, changes) in [
+            ("backwards", vec![Change { from: 3, to: 1, text: String::new() }]),
+            ("overlap", vec![Change { from: 2, to: 4, text: "x".into() }, Change { from: 1, to: 3, text: "y".into() }]),
+        ] {
+            let mut j = Journal::create(&d, Path::new("/p/a.c"), "abcdef").unwrap();
+            j.append(&changes).unwrap();
+            j.append(&[Change { from: 0, to: 0, text: "later ".into() }]).unwrap();
+            assert_eq!(read(j.path()).unwrap().unwrap().text, "abcdef", "{name}");
+            j.discard().unwrap();
+        }
         let _ = fs::remove_dir_all(&d);
     }
 }
