@@ -78,7 +78,9 @@ impl App {
         // At every caret when all stand behind the same word.
         let sels = dv.doc.sels();
         let same = |s: &Selection| s.is_empty() && s.head >= back && rope.slice(s.head - back..s.head) == old;
-        let all = sels.ranges().iter().all(same);
+        // Carets closer than the prefix would replace overlapping text: then only the primary one.
+        let apart = sels.ranges().windows(2).all(|w| w[1].head >= w[0].head + back);
+        let all = apart && sels.ranges().iter().all(same);
         let heads: Vec<usize> = if all { sels.ranges().iter().map(|s| s.head).collect() } else { vec![head] };
         let primary = if all { sels.primary_index() } else { 0 };
         let carets: Vec<usize> = heads.iter().enumerate().map(|(i, h)| h + (i + 1) * n - (i + 1) * back).collect();
