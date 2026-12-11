@@ -182,3 +182,16 @@ fn an_unreadable_folder_is_not_reported_as_deleted() {
     let status = a.status().unwrap_or_default().to_string();
     assert!(!status.contains("gelöscht"), "{status}");
 }
+
+#[test]
+fn saving_an_editorconfig_updates_the_other_tabs_at_once() {
+    // Not only on the next tab switch (that saves the active tab and would hide a missed update).
+    let d = tmp("editorconfig-save");
+    fs::write(d.join(".editorconfig"), "root = true\n[*]\nindent_size = 2\n").unwrap();
+    fs::write(d.join("a.c"), "x;\n").unwrap();
+    let mut a = app_in(&d, &["a.c", ".editorconfig"]);
+    assert_eq!(a.docs[0].editorconfig.size, Some(2));
+    a.docs[1].doc.replace_all("root = true\n[*]\nindent_size = 5\n").unwrap();
+    assert!(a.save_doc(1));
+    assert_eq!(a.docs[0].editorconfig.size, Some(5));
+}
