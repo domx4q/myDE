@@ -103,3 +103,115 @@ fn pid_running_and_detach() {
     c.detach();
     assert!(!c.running());
 }
+
+/// Runs `f` on its own thread; an endless loop fails the test instead of hanging it.
+fn within<T: Send + 'static>(secs: u64, f: impl FnOnce() -> T + Send + 'static) -> T {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    rx.recv_timeout(Duration::from_secs(secs)).expect("hung or panicked")
+}
+
+#[test]
+fn printing_and_polling_always_end() {
+    let text = within(5, || {
+        let mut c = Console::new(5, 20);
+        c.print("");
+        c.print("eins\nzwei");
+        c.line_start();
+        c.poll(Instant::now());
+        // Output of a program, also more than one slice of the screen's budget.
+        let argv = sh("printf 'drei\\n'; i=0; while [ $i -lt 300 ]; do printf 'x'; i=$((i+1)); done");
+        c.attach(Proc::pipe(&spec(&argv), None).unwrap(), true);
+        let end = Instant::now() + Duration::from_secs(4);
+        while c.poll(Instant::now()).is_none() {
+            assert!(Instant::now() < end, "no end: {:?}", c.text());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        c.text()
+    });
+    assert!(text.starts_with("eins\nzwei\ndrei\nxxx"), "{text:?}");
+    assert_eq!(text.matches('x').count(), 300);
+}
+
+#[test]
+fn size_is_the_window_but_at_least_two_by_two() {
+    assert_eq!(Console::new(5, 20).size(), (5, 20));
+    assert_eq!(Console::new(0, 1).size(), (2, 2));
+    let mut c = Console::new(5, 20);
+    c.resize(7, 33);
+    assert_eq!(c.size(), (7, 33));
+    c.reflow(9, 12);
+    assert_eq!(c.size(), (9, 12));
+}
+
+/// `drain` returns once nothing came for `quiet`, long before `limit`.
+#[test]
+fn drain_ends_when_the_terminal_is_quiet() {
+    let (tty, _path) = Proc::tty(5, 30, None).unwrap();
+    let mut c = Console::new(5, 30);
+    c.attach(tty, false);
+    let t = Instant::now();
+    c.drain(Duration::from_millis(50), Duration::from_secs(5));
+    assert!(t.elapsed() < Duration::from_secs(2), "took {:?}", t.elapsed());
+    let mut idle = Console::new(5, 30);
+    idle.drain(Duration::from_secs(5), Duration::from_secs(5));
+}
+
+/// With a program running: lines are laid out anew only while its cursor sits at the end of
+/// the output; drawing inside earlier rows gets the plain resize, and the view stays where it was.
+#[test]
+fn reflow_while_a_program_runs() {
+    let argv = sh("sleep 30");
+    let mut c = Console::new(5, 40);
+    c.print(&(0..20).map(|i| format!("zeile {i} mit etwas mehr Text\n")).collect::<String>());
+    c.attach(Proc::pty(&spec(&argv), 5, 40, None).unwrap(), false);
+    assert!(c.reflow(5, 30).is_some(), "the cursor waits behind the output");
+    c.print("\x1b[2;1H");
+    c.scroll(2);
+    let top = c.top_row();
+    assert_eq!(c.reflow(5, 25), None, "the program draws in earlier rows");
+    assert_eq!(c.top_row(), top, "the view stays");
+    c.stop();
+    run_to_end(&mut c);
+}
+
+/// At the newest output the view stays there after a reflow.
+#[test]
+fn reflow_at_the_bottom_stays_at_the_bottom() {
+    let mut c = Console::new(5, 40);
+    c.print(&(0..30).map(|i| format!("zeile {i} mit etwas mehr Text\n")).collect::<String>());
+    c.reflow(5, 12).unwrap();
+    assert_eq!(c.screen().scrollback(), 0);
+    assert!(c.text().ends_with("zeile 29 mit etwas mehr Text"), "{:?}", c.text());
+}
+
+/// Wide characters leave the last column of a narrow row free: such lines need more rows than
+/// their width suggests, and none of them may be lost.
+#[test]
+fn reflow_of_wide_characters_into_a_narrow_window_keeps_every_line() {
+    let mut c = Console::new(10, 40);
+    for i in 0..1000 {
+        c.print(&format!("{}\n", ["你", "好"][i % 2].repeat(10)));
+    }
+    let before = c.text();
+    let t = Instant::now();
+    let moved = c.reflow(10, 3).unwrap();
+    assert_eq!(moved.len(), 1001, "every line still there");
+    assert_eq!(c.text().replace('\n', ""), before.replace('\n', ""));
+    assert!(t.elapsed() < Duration::from_secs(5), "took {:?}", t.elapsed());
+}
+
+/// Exactly as many rows as a reflow keeps at most: it is not full, the moved rows are reported.
+#[test]
+fn reflow_at_exactly_the_row_limit_is_not_full() {
+    let mut c = Console::new(10, 40);
+    let mut text = "abc\n".repeat(4999);
+    text.push_str("abc");
+    c.print(&text);
+    let t = Instant::now();
+    let moved = c.reflow(10, 2).unwrap();
+    assert_eq!(moved.len(), 5000, "4 rows per line, 20000 in all: just within the limit");
+    assert!(t.elapsed() < Duration::from_secs(5), "took {:?}", t.elapsed());
+}
