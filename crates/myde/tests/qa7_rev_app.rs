@@ -265,7 +265,7 @@ fn a_build_ending_meanwhile_does_not_replace_an_open_dialog() {
 
 /// Shift+F10 ran a Python script; Shift+F9 in a C header (no main) then planned "the last
 /// program" again and ran the script in the Run window without a debugger and without a word.
-#[cfg(feature = "debugger")]
+#[cfg(all(feature = "debugger", feature = "lang-python"))]
 #[test]
 fn debugging_from_a_header_never_runs_a_script_target() {
     let has = |c: &str| std::process::Command::new(c).arg("--version").output().is_ok_and(|o| o.status.success());
