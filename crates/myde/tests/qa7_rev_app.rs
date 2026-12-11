@@ -263,6 +263,40 @@ fn a_build_ending_meanwhile_does_not_replace_an_open_dialog() {
     let _ = fs::remove_dir_all(&d);
 }
 
+/// Shift+F10 ran a Python script; Shift+F9 in a C header (no main) then planned "the last
+/// program" again and ran the script in the Run window without a debugger and without a word.
+#[cfg(feature = "debugger")]
+#[test]
+fn debugging_from_a_header_never_runs_a_script_target() {
+    let has = |c: &str| std::process::Command::new(c).arg("--version").output().is_ok_and(|o| o.status.success());
+    if !has("gdb") || !has("python3") {
+        return;
+    }
+    let d = tmp("debug-header");
+    fs::write(d.join("compile_flags.txt"), "-Wall\n").unwrap();
+    fs::write(d.join("h.h"), "int x;\n").unwrap();
+    let mut a = app_with(&d, "s.py", "print('hallo')\n");
+    let wait = |a: &mut App| {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while (a.run.phase != myde::run::Phase::Idle || a.run.console.running()) && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            a.tick(std::time::Instant::now());
+            a.after_event();
+        }
+    };
+    key(&mut a, KeyCode::F(10), M::SHIFT);
+    wait(&mut a);
+    assert!(a.run.console.text().contains("hallo"), "{}", a.run.console.text());
+    a.open(&d.join("h.h"));
+    a.run.console.print("--\n");
+    key(&mut a, KeyCode::F(9), M::SHIFT);
+    wait(&mut a);
+    let after = a.run.console.text();
+    assert!(!after.rsplit("--").next().unwrap_or("").contains("hallo"), "the script ran again: {after}");
+    assert!(a.status().is_some_and(|s| s.contains("C und C++") || s.contains("main()")), "{:?}", a.status());
+    let _ = fs::remove_dir_all(&d);
+}
+
 #[cfg(feature = "run")]
 /// `f(root)` in a thread; `None` when it did not return within 3 s (it hangs).
 fn within_3s<T: Send + 'static>(root: &Path, f: fn(&Path) -> T) -> Option<T> {
