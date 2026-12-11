@@ -161,9 +161,15 @@ if [ ${#crates[@]} -eq 0 ]; then
     exit 0
 fi
 
+# myde-core has no default features: without its lang-* features the language definitions are not
+# even compiled, and every mutant in them "survives" (55 in lang.rs alone). Named one by one
+# rather than --all-features, so a feature added later is not switched on unseen.
+core_features=$(sed -n '/^\[features\]/,/^\[/s/^\(lang-[a-z]*\) *=.*/\1/p' crates/myde-core/Cargo.toml | paste -sd, -)
+
 # What selects the mutants of crate $1 (shared by --max counting and the run).
 select_args() {
     sel=(-p "$1")
+    if [ "$1" = myde-core ] && [ -n "$core_features" ]; then sel+=(--features "$core_features"); fi
     # shellcheck disable=SC2086 # file names under crates/ have no spaces
     for f in ${files[$1]}; do sel+=(--file "$f"); done
     if [ "$mode" = diff ]; then

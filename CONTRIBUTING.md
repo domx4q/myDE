@@ -62,7 +62,9 @@ Ergebnisse stehen in `target/mutants/<crate>/mutants.out/` (`missed.txt` sind di
 Eine Mutante kann aus einer begrenzten Schleife eine endlose Speicheranforderung machen: Wo
 `systemd-run --user` geht, deckelt das Skript den Lauf auf 8 GB (`MYDE_MUTANTS_MEM`).
 Für `myde` lässt das Skript die langsamsten Testdateien weg (Liste `SLOW` im Skript); eine
-Mutante, die dann überlebt, mit `--all-tests` gegenprüfen. Für jede überlebende Mutante gilt:
+Mutante, die dann überlebt, mit `--all-tests` gegenprüfen. `myde-core` baut es mit allen
+`lang-*`-Features (ohne sie wären die Sprachdefinitionen gar nicht übersetzt und jede Mutante darin
+„überlebte“). Für jede überlebende Mutante gilt:
 einen Test schreiben, der sie tötet – oder, wenn sie sich gar nicht anders verhält
 (gleichwertig), sie mit Begründung in `.cargo/mutants.toml` ausschließen. Die CI lässt
 `--diff` für jeden Pull Request mit Rust-Änderungen laufen und schlägt bei Überlebenden fehl.
