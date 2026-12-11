@@ -454,6 +454,10 @@ impl App {
     // ---- running commands ----
 
     fn vim_run(&mut self, cmd: Cmd, repeat: bool) {
+        // The text may have changed under an open command line (a reload): Visual ends stay in it.
+        if let (Mode::Visual(_), Some(len)) = (self.vim.mode, self.active_doc().map(|d| d.doc.rope().len_chars())) {
+            self.vim.vis = (self.vim.vis.0.min(len), self.vim.vis.1.min(len));
+        }
         let changes = cmd.changes();
         let owner = changes && self.vim_begin_group();
         let version = self.active_doc().map(|d| d.doc.version());

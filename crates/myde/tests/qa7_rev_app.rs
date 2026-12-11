@@ -191,6 +191,23 @@ mod vim {
         }
     }
 
+    /// Visual mode up to the end, `/` opens the search line, the file shrinks on disk and is
+    /// reloaded meanwhile: Enter searched from the stale Visual end past the text (ropey panicked).
+    #[test]
+    fn search_from_visual_mode_after_the_text_shrank_meanwhile() {
+        let (d, mut a) = vim_app("abc def\nghi abc\nlast line here\n");
+        keys(&mut a, "vG$/");
+        fs::write(d.join("a.txt"), "abc\n").unwrap();
+        a.tick(std::time::Instant::now() + std::time::Duration::from_secs(2));
+        a.after_event();
+        assert_eq!(text(&a), "abc\n", "reloaded");
+        keys(&mut a, "abc");
+        key(&mut a, KeyCode::Enter, M::NONE);
+        let len = a.docs[0].doc.rope().len_chars();
+        assert!(a.docs[0].doc.sels().ranges().iter().all(|s| s.head <= len && s.anchor <= len));
+        let _ = fs::remove_dir_all(&d);
+    }
+
     /// `p` of lines ending in an empty line below a last line without a line break keeps the
     /// empty line (all trailing line breaks were dropped).
     #[test]
