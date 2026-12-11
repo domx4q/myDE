@@ -449,3 +449,31 @@ fn sf_r7_the_lsp_reset_restarts_the_server() {
         recorded(&rec)
     );
 }
+
+// ---- SF-R8: the terminal reset saved everything, kept the focus without a shell, hid the error ----
+
+/// The reset of a failing terminal went through Alt+F12's toggle: it saved all files as a side
+/// effect, set the focus even when the new shell did not start, and the status said "neu
+/// gestartet" over the start error.
+#[cfg(feature = "terminal")]
+#[test]
+fn sf_r8_the_terminal_reset_neither_saves_nor_hides_a_failed_shell_start() {
+    use myde::health::Part;
+    let (d, mut a) = app("sf-r8");
+    key(&mut a, KeyCode::F(12), M::ALT);
+    assert!(a.terminal_focused());
+    a.term.focused = false;
+    key(&mut a, KeyCode::Home, M::CONTROL);
+    typed(&mut a, "zz");
+    a.term.focused = true;
+    a.config.terminal.shell = vec!["/nonexistent/myde-qa7-shell".into()];
+    a.health.inject(Part::Terminal, 1);
+    tick(&mut a);
+    let status = a.status().unwrap_or_default().to_string();
+    assert!(status.starts_with("Terminal: interner Fehler"), "{status}");
+    assert!(status.contains("/nonexistent/myde-qa7-shell"), "the start error stays visible: {status}");
+    assert!(!a.terminal_focused() && !a.term.open, "no focus on a terminal without a shell");
+    assert!(!saved_text(&d).starts_with("zz"), "the reset saves nothing");
+    typed(&mut a, "y");
+    assert!(a.docs[0].doc.rope().to_string().starts_with("zzy"), "keys go to the editor");
+}

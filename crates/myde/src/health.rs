@@ -241,11 +241,17 @@ impl App {
         // A part that cannot even be reset is switched off: retrying would recurse for as long as
         // the failures stay spread over more than `window_secs` (slow panics overflowed the stack).
         let view_only = matches!(part, Part::Run | Part::Debugger) && !self.health.polling;
+        self.status = None;
         if !self.reset_isolated(part, view_only) {
             return self.disable_part(part);
         }
         let log = self.crash_log.display().to_string();
-        let done = if view_only { "Ansicht zurückgesetzt" } else { "neu gestartet" };
+        // A reset that could not bring the part back (the new shell does not start) says why.
+        let done = match self.status.take() {
+            Some((why, true)) => why,
+            _ if view_only => "Ansicht zurückgesetzt".to_string(),
+            _ => "neu gestartet".to_string(),
+        };
         self.set_error(format!("{}: interner Fehler – {done}, Details in {log}", part.label()));
     }
 
@@ -370,14 +376,17 @@ impl App {
                 }
             }
             // Dropping the console ends the shell (SIGHUP, then SIGKILL, reaped). An open terminal
-            // gets a new shell at once: closed, the keys typed on would land in the file.
+            // gets a new shell at once: closed, the keys typed on would land in the file. If it does
+            // not start, the terminal stays closed and the error is the reset's message.
             Part::Terminal => {
                 let (open, focused) = (self.term.open, self.term.focused);
                 self.term = Default::default();
                 #[cfg(feature = "terminal")]
                 if open {
-                    self.toggle_terminal();
-                    self.term.focused = focused;
+                    match self.start_shell() {
+                        Ok(()) => (self.term.open, self.term.focused) = (true, focused),
+                        Err(e) => self.set_error(format!("neue Shell startet nicht: {e}")),
+                    }
                 }
                 let _ = (open, focused);
             }
