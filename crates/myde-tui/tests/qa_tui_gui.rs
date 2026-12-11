@@ -49,7 +49,7 @@ fn texts() -> Vec<String> {
     v
 }
 
-/// Areas: empty, tiny, normal, huge, and placed at the far corner of a bigger buffer.
+/// Areas: empty, tiny, normal, huge, and placed at the far corner and in the middle of a bigger buffer.
 fn areas() -> Vec<(Rect, Rect)> {
     let mut v = Vec::new();
     for (w, h) in [
@@ -69,9 +69,11 @@ fn areas() -> Vec<(Rect, Rect)> {
         (120, 800),
     ] {
         v.push((Rect::new(0, 0, w, h), Rect::new(0, 0, w, h)));
-        // The same size in the bottom right corner of a larger screen.
+        // The same size in the bottom right corner of a larger screen (a draw past the screen's
+        // edge panics) and in its middle (a draw just right of or below the area shows).
         let screen = Rect::new(0, 0, w + 7, h + 5);
         v.push((screen, Rect::new(7, 5, w, h)));
+        v.push((Rect::new(0, 0, w + 14, h + 10), Rect::new(7, 5, w, h)));
     }
     v
 }
@@ -318,9 +320,13 @@ fn every_widget_survives_every_area_and_stays_inside() {
                 for wrap in [false, true] {
                     let mut view = ViewState::default();
                     view.wrap = wrap;
+                    // Hints (one cell per char) at a line start, inside and at the end of the text.
+                    let hints: Vec<(usize, String)> =
+                        [0, 1, d.rope().len_chars()].into_iter().map(|p| (p, format!("{s}: "))).collect();
+                    view.inlays = hints.iter().map(|(p, h)| (*p, h.chars().count())).collect();
                     let mut hl = Highlighter::new(d.lang);
                     let blame = vec![s.to_string()];
-                    let deco = Deco { blame: &blame, marks: &[0], exec: Some(1), ..Deco::default() };
+                    let deco = Deco { blame: &blame, marks: &[0], exec: Some(1), inlays: &hints, ..Deco::default() };
                     let cur = editor::render_editor(b, a, &d, &mut view, &mut hl, &deco, &t, &Settings::default());
                     if let Some((x, y)) = cur {
                         assert!(a.contains((x, y).into()), "cursor ({x}, {y}) outside {a:?}");
