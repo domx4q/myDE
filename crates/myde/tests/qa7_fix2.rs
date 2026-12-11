@@ -3,6 +3,12 @@
 
 use myde::app::{App, Options};
 use myde::overlay::Overlay;
+#[cfg(feature = "lsp")]
+use myde_core::Selections;
+#[cfg(feature = "lsp")]
+use myde_lsp::protocol::path_to_uri;
+#[cfg(feature = "lsp")]
+use myde_lsp::serde_json::{Value, json};
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers as M};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -90,5 +96,132 @@ fn a_deferred_conflict_stays_visible_in_the_status_bar() {
     key(&mut a, KeyCode::Right, M::NONE);
     let s = status_line(&mut a, 100, 24);
     assert!(!s.contains("Konflikt"), "{s:?}");
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[cfg_attr(not(feature = "lsp"), allow(dead_code))]
+fn pump(a: &mut App, cond: impl Fn(&App) -> bool) -> bool {
+    for _ in 0..500 {
+        a.tick(std::time::Instant::now());
+        a.poll_lsp();
+        a.after_event();
+        if cond(a) {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    false
+}
+
+/// `examples/fake_lsp` answering with `script`, the files written and the first one open.
+#[cfg(feature = "lsp")]
+fn lsp_app(d: &Path, files: &[(&str, &str)], script: &Value) -> App {
+    let bin = Path::new(env!("CARGO_BIN_EXE_myde")).with_file_name("examples/fake_lsp");
+    fs::write(d.join("script.json"), script.to_string()).unwrap();
+    let cfg = format!(
+        "[lsp]\ncommand = [{:?}, {:?}]\n",
+        bin.display().to_string(),
+        d.join("script.json").display().to_string()
+    );
+    fs::write(d.join("config/config.toml"), cfg).unwrap();
+    for (name, text) in files {
+        fs::write(d.join(name), text).unwrap();
+    }
+    let mut a = App::new(Options {
+        files: vec![d.join(files[0].0)],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    assert!(pump(&mut a, |a| a.lsp.is_ready()));
+    a
+}
+
+#[cfg(feature = "lsp")]
+fn lsp_range(l: u32, a: u32, b: u32) -> Value {
+    json!({"start": {"line": l, "character": a}, "end": {"line": l, "character": b}})
+}
+
+#[cfg(feature = "lsp")]
+const A_C: &str = "int total = 1;\nint f(void) { return total; }\n";
+#[cfg(feature = "lsp")]
+const B_C: &str = "int g(void) { return total; }\n";
+
+/// a.c open, b.c closed; the server renames `total` to `sum` in both. Shift+F6, "sum", Enter:
+/// the request is out, its answer not yet read.
+#[cfg(feature = "lsp")]
+fn send_rename(d: &Path, edit: Value) -> App {
+    let script = json!({"textDocument/prepareRename": {"range": lsp_range(0, 4, 9), "placeholder": "total"},
+                        "textDocument/rename": edit});
+    let mut a = lsp_app(d, &[("a.c", A_C), ("b.c", B_C)], &script);
+    // Written long before the rename, as files are: one changed right before it counts as changed.
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(10);
+    fs::File::options().append(true).open(d.join("b.c")).unwrap().set_modified(old).unwrap();
+    a.docs[0].doc.set_sels(Selections::caret(5));
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    assert!(pump(&mut a, |a| matches!(a.overlay, Overlay::Rename(_))));
+    typ(&mut a, "sum");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(!matches!(a.overlay, Overlay::Rename(_)));
+    a
+}
+
+#[cfg(feature = "lsp")]
+fn rename_edit(d: &Path) -> Value {
+    let (ua, ub) = (path_to_uri(&d.join("a.c")), path_to_uri(&d.join("b.c")));
+    json!({"changes": {
+        ua: [{"range": lsp_range(0, 4, 9), "newText": "sum"}, {"range": lsp_range(1, 21, 26), "newText": "sum"}],
+        ub: [{"range": lsp_range(0, 21, 26), "newText": "sum"}]}})
+}
+
+#[cfg(feature = "lsp")]
+fn refused(a: &App) -> bool {
+    a.status().is_some_and(|s| s.contains("Umbenennen abgebrochen"))
+}
+
+/// O2a: b.c was closed when the rename went out and is open and changed when the answer comes:
+/// the server's positions for b.c are stale, so nothing of the rename is applied.
+#[cfg(feature = "lsp")]
+#[test]
+fn a_rename_refuses_a_file_opened_and_changed_meanwhile() {
+    let d = tmp("rename-open");
+    let mut a = send_rename(&d, rename_edit(&d));
+    a.open(&d.join("b.c"));
+    let b = a.active;
+    a.docs[b].doc.set_sels(Selections::caret(0));
+    typ(&mut a, "/* x */ ");
+    assert!(pump(&mut a, refused), "{:?}", a.status());
+    assert!(a.status().unwrap().contains("b.c"), "{:?}", a.status());
+    assert_eq!(a.docs[0].doc.rope().to_string(), A_C);
+    let b = a.docs.iter().position(|x| x.doc.path.ends_with("b.c")).unwrap();
+    assert_eq!(a.docs[b].doc.rope().to_string(), format!("/* x */ {B_C}"));
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// O2a: b.c (closed) was changed on disk after the rename went out: refused as a whole.
+#[cfg(feature = "lsp")]
+#[test]
+fn a_rename_refuses_a_closed_file_changed_on_disk_meanwhile() {
+    let d = tmp("rename-disk");
+    let mut a = send_rename(&d, rename_edit(&d));
+    let changed = format!("/* neu */\n{B_C}");
+    fs::write(d.join("b.c"), &changed).unwrap();
+    assert!(pump(&mut a, refused), "{:?}", a.status());
+    assert_eq!(a.docs[0].doc.rope().to_string(), A_C);
+    assert!(a.docs.iter().all(|x| !x.doc.path.ends_with("b.c")), "b.c not opened");
+    assert_eq!(fs::read_to_string(d.join("b.c")).unwrap(), changed);
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// Unchanged files: the rename still goes through (the guard must not refuse everything).
+#[cfg(feature = "lsp")]
+#[test]
+fn a_rename_of_unchanged_closed_files_still_applies() {
+    let d = tmp("rename-ok");
+    let mut a = send_rename(&d, rename_edit(&d));
+    assert!(pump(&mut a, |a| a.status().is_some_and(|s| s.contains("umbenannt"))), "{:?}", a.status());
+    assert_eq!(a.docs[0].doc.rope().to_string(), "int sum = 1;\nint f(void) { return sum; }\n");
+    let b = a.docs.iter().position(|x| x.doc.path.ends_with("b.c")).unwrap();
+    assert_eq!(a.docs[b].doc.rope().to_string(), "int g(void) { return sum; }\n");
     let _ = fs::remove_dir_all(&d);
 }

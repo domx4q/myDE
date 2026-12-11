@@ -67,8 +67,11 @@ pub enum Pending {
         refs: Option<Value>,
     },
     /// Versions of all open documents when the rename was sent; any change makes the answer stale.
+    /// Closed files: the stamps of those handed to the server, and the send time for the others.
     Rename {
         versions: Vec<(PathBuf, u64)>,
+        stamps: Vec<(PathBuf, Stamp)>,
+        sent: std::time::SystemTime,
     },
     CodeActions {
         from: (PathBuf, usize),

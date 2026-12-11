@@ -456,6 +456,9 @@ der Sprache im Projekt; C++ prüft dann g++ wie gcc C. Nach `Shift+F6` darf
 man sofort tippen: bis der Server antwortet, wartet das Getippte („warte auf den Sprachserver“, `Esc`
 bricht ab) und landet dann in der Umbenennung. Steht der Name in einer Kurzform (Rust `P { x }`,
 TypeScript `{ x }`), fragt ein Dialog nach dem neuen Namen, und der Server schreibt dort `x: neu`.
+Ändert sich, während der Server rechnet, eine betroffene Datei (geöffnet und bearbeitet oder auf der
+Platte geändert), bricht die Umbenennung ganz ab („Umbenennen abgebrochen: b.c wurde inzwischen
+geändert – bitte erneut“); ebenso, wenn die Antwort des Servers fehlerhafte Änderungen enthält.
 
 `Ctrl+Alt+L` formatiert C/C++ mit clang-format, sonst mit rustfmt, black, gofmt, prettier (ohne
 Projekt-Konfiguration), shfmt oder sqlformat – ersetzbar mit `[format.<sprache>] command = [...]`.

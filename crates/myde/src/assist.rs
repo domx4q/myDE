@@ -287,7 +287,7 @@ impl App {
             Pending::InplaceRename { old, from, version, refs } => {
                 self.on_inplace_references(v, old, from, version, refs)
             }
-            Pending::Rename { versions } => self.on_rename(v, versions),
+            Pending::Rename { versions, stamps, sent } => self.on_rename(v, versions, &stamps, sent),
             Pending::CodeActions { from, version } => self.on_code_actions(v, from, version),
             Pending::Extract { from, version } => self.on_extract(v, from, version),
             Pending::PrepareCalls { from } => self.on_prepare_calls(v, from),
