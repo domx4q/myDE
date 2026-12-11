@@ -586,3 +586,46 @@ fn positions_map_before_inside_and_after_a_replacement() {
     assert_eq!(del.map_pos(7, Assoc::Before), 4);
     assert_eq!(map_through(&[vec![ch(0, 3, "")], vec![ch(0, 0, "xy")]], 7, Assoc::Before), 6);
 }
+
+// ---- edit.rs: survivors of the second pass ----
+
+#[test]
+fn a_brace_far_below_its_opener_and_after_nested_pairs_finds_it() {
+    // The opener is several lines up: the whole range above is searched.
+    assert_eq!(typed("x\ny\nz\n    {\n    |", '}'), "x\ny\nz\n    {\n    }|");
+    // Closed pairs in between are skipped, the aligned outer opener counts.
+    assert_eq!(typed("    {\n        {\n        }\n    |", '}'), "    {\n        {\n        }\n    }|");
+    assert_eq!(typed("    {\n        f(a, (b));\n    |", '}'), "    {\n        f(a, (b));\n    }|");
+}
+
+#[test]
+fn backspace_between_quotes_in_c_takes_one_pair_only() {
+    // C has no triple quotes.
+    assert_eq!(bs("x = \"\"\"|\"\"\""), "x = \"\"|\"\"");
+    assert_eq!(bs("'a'|'b'"), "'a|'b'");
+    // Typing a third quote in C is no docstring either.
+    assert_eq!(typed("x = \"\"|", '"'), "x = \"\"\"|\"");
+}
+
+#[cfg(feature = "lang-rust")]
+#[test]
+fn backspace_after_a_closed_rust_string_takes_one_quote() {
+    assert_eq!(run_in("t.rs", "\"a\"|\"b\"", |d| Some(backspace(d, &st()))), "\"a|\"b\"");
+}
+
+#[cfg(feature = "lang-python")]
+#[test]
+fn python_backspace_takes_three_closers_only_after_three_openers() {
+    let bsp = |s: &str| run_in("t.py", s, |d| Some(backspace(d, &st())));
+    assert_eq!(bsp("x = \"\"\"|\"\"\" + y"), "x = \"\"| + y");
+    assert_eq!(bsp("\"|\"\"\""), "|\"\"");
+    // A colon right after a string still opens the block.
+    assert_eq!(run_in("t.py", "if x == \"a\":|", |d| Some(enter(d, &st()))), "if x == \"a\":\n    |");
+}
+
+#[test]
+fn shell_block_words_mean_nothing_in_c() {
+    let en = |s: &str| run(s, |d| Some(enter(d, &st())));
+    assert_eq!(en("} else|"), "} else\n|");
+    assert_eq!(en("do|"), "do\n|");
+}
