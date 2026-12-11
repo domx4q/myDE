@@ -184,6 +184,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "myDE.Glossary",
     "myDE.BuildOptions",
     "myDE.RestartLanguageServer",
+    "myDE.RestartComponents",
     "SearchEverywhere",
     "RecentFiles",
     "FileStructurePopup",
@@ -647,6 +648,11 @@ pub fn dispatch(app: &mut App, id: &str) -> bool {
     if !app.action_on(id) {
         return false;
     }
+    // A component switched off after internal errors (crate::health): say so, the key is used.
+    if let Some(msg) = app.health_blocks(id) {
+        app.set_error(msg);
+        return true;
+    }
     if let Some(name) = id.strip_prefix(crate::tools::PREFIX) {
         return app.run_tool(name);
     }
@@ -859,6 +865,10 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         #[cfg(feature = "lsp")]
         "myDE.RestartLanguageServer" => {
             app.restart_language_server();
+            true
+        }
+        "myDE.RestartComponents" => {
+            app.restart_components();
             true
         }
         "SearchEverywhere" => {

@@ -580,6 +580,10 @@ impl App {
     }
 
     pub(crate) fn start_target(&mut self, target: Target, run: bool) {
+        // Also reached from dialogs opened before the Run window was switched off (crate::health).
+        if let Some(msg) = self.health_blocks("Run") {
+            return self.set_error(msg);
+        }
         let (rows, cols) = self.console_size();
         // A fresh screen; the old one and its process (killed on drop) go away.
         self.run.console = Console::new(rows, cols);

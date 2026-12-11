@@ -92,6 +92,13 @@ Dateianfang, die der Windows-Editor schreibt; sie bleibt erhalten).
 es vorher. Löscht oder verschiebt ein anderes Programm sie, bleibt der Text im Tab, die Statusleiste
 meldet es, und Ctrl+S legt die Datei neu an.
 Nach einem Absturz: myDE neu starten, es bietet die Wiederherstellung an (oder `./myde --recover`).
+Ein interner Fehler in einem Teil von myDE (Terminal, Run-Fenster, Debugger, Sprachserver, Git,
+Projektbaum, Notizen, eigene Aktionen, Suchen in Dateien) beendet nichts: der Teil startet neu, die
+Statusleiste nennt ihn („Terminal: interner Fehler – neu gestartet, Details in …crash.log“). Nach drei
+Fehlern in einer Minute bleibt er aus: sein Fenster schließt, die Statusleiste zeigt z. B. „⚠ Terminal aus“,
+Editor, Speichern, Journal und Beenden laufen weiter. Wieder einschalten: Ctrl+Shift+A „Komponenten neu
+starten“. Kann myDE den Bildschirm gar nicht mehr zeichnen, schließt es Dialog und Fenster; hilft das nicht,
+steht nur noch ein Notbildschirm da – Ctrl+S speichert, Ctrl+Shift+Q beendet auch dann.
 
 ## Terminal ohne kitty
 
@@ -854,6 +861,18 @@ Argument, auch mit Leerzeichen; andere `{…}` bleiben stehen. Das Programm läu
   die Statuszeile und `myde --check` nennen den Grund.
 - `output = "run"` ohne Run-Fenster (Funktion `run` abgeschaltet oder nicht eingebaut): eine Meldung,
   dann `output = "message"` nehmen.
+
+### Interne Fehler einer Komponente
+
+In `[robust]` der `config.toml`; ohne Eintrag gilt der Standard (siehe „Starten“):
+
+| Schalter | Standard | Was |
+|---|---|---|
+| `isolate` | `true` | ein Teil mit internem Fehler startet neu und bleibt nach zu vielen Fehlern aus (`false`: nur die Meldung in der Statusleiste, wie früher) |
+| `max_failures` | `3` | so viele Fehler eines Teils schalten ihn ab (1 bis 100) |
+| `window_secs` | `60` | in so vielen Sekunden (1 bis 86400) |
+
+Andere Werte meldet die Statusleiste; dann gilt der Standard.
 
 ### Verhalten des Editors
 

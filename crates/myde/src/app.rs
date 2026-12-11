@@ -3,6 +3,7 @@
 use crate::clipboard::Clipboard;
 use crate::config::Config;
 use crate::docview::DocView;
+use crate::health::Part;
 use crate::lsp::Lsp;
 use crate::overlay::{HistoryState, Overlay, RecoveryState};
 use crate::templates::Templates;
@@ -194,6 +195,8 @@ pub struct App {
     pub(crate) places: crate::places::PlacesState,
     /// A running Alt+/ cycle.
     pub(crate) hippie: Option<crate::hippie::Cycle>,
+    /// Failures and switched-off components (crate::health).
+    pub health: crate::health::Health,
 }
 
 /// Wakes the event loop from a background thread.
@@ -363,6 +366,7 @@ impl App {
             places: crate::places::PlacesState::load(places_file),
             hippie: None,
             last_shift: None,
+            health: Default::default(),
         };
         // Switched off in the settings: the built-in notes are not shown.
         #[cfg(feature = "embedded-notes")]
@@ -427,7 +431,7 @@ impl App {
                 self.docs.push(DocView::new(doc));
                 self.restore_breakpoints(self.docs.len() - 1);
                 self.restore_bookmarks(self.docs.len() - 1);
-                self.lsp.ensure_started(&self.docs);
+                self.isolate(Part::Lsp, |a| a.lsp.ensure_started(&a.docs));
                 self.activate(self.docs.len() - 1);
             }
             Err(e) => self.set_error(format!("{}: {e}", path.display())),
@@ -446,7 +450,7 @@ impl App {
                 self.docs.push(DocView::new(Document::from_loaded(path.to_path_buf(), l)));
                 self.restore_breakpoints(self.docs.len() - 1);
                 self.restore_bookmarks(self.docs.len() - 1);
-                self.lsp.ensure_started(&self.docs);
+                self.isolate(Part::Lsp, |a| a.lsp.ensure_started(&a.docs));
                 Some(self.docs.len() - 1)
             }
             Err(e) => {
@@ -842,23 +846,27 @@ impl App {
             return self.after_event();
         }
         self.vim_sync();
-        self.lsp.sync(&self.docs);
+        self.isolate(Part::Lsp, |a| a.lsp.sync(&a.docs));
     }
 
+    /// Background work of every component; each runs isolated (crate::health), so a failing one
+    /// never stops autosave, the journal or the others.
     pub fn tick(&mut self, now: Instant) {
-        self.lsp.tick(now);
-        #[cfg(feature = "lsp")]
-        self.drop_lost_requests();
-        #[cfg(feature = "lsp")]
-        self.tick_rename_wait(now);
-        self.lsp.ensure_started(&self.docs);
-        self.request_semantic(now);
-        #[cfg(feature = "lsp")]
-        self.tick_usages(now);
-        #[cfg(feature = "lsp")]
-        self.request_inlays(now);
-        #[cfg(feature = "lsp")]
-        self.tick_syntax(now);
+        self.isolate(Part::Lsp, |a| {
+            a.lsp.tick(now);
+            #[cfg(feature = "lsp")]
+            a.drop_lost_requests();
+            #[cfg(feature = "lsp")]
+            a.tick_rename_wait(now);
+            a.lsp.ensure_started(&a.docs);
+            a.request_semantic(now);
+            #[cfg(feature = "lsp")]
+            a.tick_usages(now);
+            #[cfg(feature = "lsp")]
+            a.request_inlays(now);
+            #[cfg(feature = "lsp")]
+            a.tick_syntax(now);
+        });
         let idle = Duration::from_millis(self.config.editor.autosave_idle_ms);
         for i in 0..self.docs.len() {
             let due = self.docs[i].last_edit.is_some_and(|t| now.saturating_duration_since(t) >= idle);
@@ -879,13 +887,13 @@ impl App {
             self.last_stamp_check = now;
             self.check_external(now);
         }
-        self.tick_tree(now);
-        self.tick_notes(now);
+        self.isolate(Part::Tree, |a| a.tick_tree(now));
+        self.isolate(Part::Notes, |a| a.tick_notes(now));
         #[cfg(feature = "find-in-path")]
-        self.poll_find_path(now);
+        self.isolate(Part::FindInPath, |a| a.poll_find_path(now));
         self.poll_consoles(now);
-        self.tick_tools();
-        self.tick_git(now);
+        self.isolate(Part::Tools, App::tick_tools);
+        self.isolate(Part::Git, |a| a.tick_git(now));
     }
 
     fn check_external(&mut self, now: Instant) {

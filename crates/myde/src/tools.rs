@@ -366,6 +366,13 @@ impl App {
             self.set_error(format!("{name}: Run-Fenster abgeschaltet ([features] run) – output = \"message\" geht"));
             return true;
         }
+        // Switched off after internal errors: nobody would read the program's output.
+        if self.health.is_disabled(crate::health::Part::Run) {
+            self.set_error(format!(
+                "{name}: Run-Fenster nach internen Fehlern abgeschaltet – output = \"message\" geht"
+            ));
+            return true;
+        }
         let stdin = match input.map(|t| write_input(&t)) {
             Some(Ok(p)) => Some(p),
             Some(Err(e)) => {

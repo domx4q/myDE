@@ -46,6 +46,7 @@ pub mod git;
 pub mod git;
 pub mod glossary;
 pub mod goto;
+pub mod health;
 pub mod hippie;
 #[cfg(feature = "lsp")]
 pub mod inlays;

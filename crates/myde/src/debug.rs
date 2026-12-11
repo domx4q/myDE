@@ -206,6 +206,15 @@ impl Default for DebugState {
     }
 }
 
+impl DebugState {
+    /// After an internal error (crate::health): the session ends (gdb and the program are
+    /// killed with it), the window starts empty; breakpoints of closed tabs stay.
+    pub(crate) fn reset(&mut self) {
+        let closed = std::mem::take(&mut self.closed);
+        *self = Self { open: self.open, focused: self.focused, closed, ..Self::default() };
+    }
+}
+
 /// Compiler flags for debugging: no optimization (`-O0`), debug info (`-g`).
 pub fn debug_cflags(cflags: &[String]) -> Vec<String> {
     let mut out: Vec<String> = cflags.iter().filter(|f| !f.starts_with("-O")).cloned().collect();
@@ -465,6 +474,10 @@ impl App {
 
     /// The build is done: `program` starts under gdb (instead of in the Run window).
     pub(crate) fn launch_debug(&mut self, program: PathBuf) {
+        // Switched off while the build ran (crate::health).
+        if let Some(msg) = self.health_blocks("Debug") {
+            return self.set_error(msg);
+        }
         let cwd = self.run.target.as_ref().map_or_else(|| self.root.clone(), |t| t.cwd.clone());
         let config = self.run.target.as_ref().and_then(|t| t.config.clone()).unwrap_or_default();
         // Else gdb fails to start (`NotFound`) and the message blames gdb.

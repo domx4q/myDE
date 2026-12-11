@@ -115,7 +115,8 @@ impl Gui {
     /// Lays the app out on the grid; true when the window has to be painted again.
     fn layout(&mut self) -> bool {
         let Gui { app, term, .. } = self;
-        let drawn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| term.draw(|f| app.render(f)).map(|_| ())));
+        let drawn =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| term.draw(|f| app.render_safe(f)).map(|_| ())));
         if drawn.is_err() {
             self.app.set_error("Darstellungsfehler – Details im crash.log");
             let _ = self.term.clear();
@@ -131,7 +132,9 @@ impl Gui {
 
     /// Autosave, journal sync, server timeouts; repaints only what changed.
     fn tick(&mut self) {
-        guarded(&mut self.app, App::poll_lsp);
+        guarded(&mut self.app, |a| {
+            a.isolate(myde::health::Part::Lsp, App::poll_lsp);
+        });
         guarded(&mut self.app, |a| a.tick(Instant::now()));
         guarded(&mut self.app, App::after_event);
         if self.layout() {
@@ -433,4 +436,72 @@ fn main() -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod qa7_tests {
+    use super::*;
+    use myde::health::{Part, RenderFault};
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    /// A window-less Gui on a fresh project; `None` without any font on this machine.
+    fn gui(name: &str) -> Option<(PathBuf, Gui)> {
+        let (font, painter, _) = paint::load_font(&[], 16.0).ok()?;
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let d = std::env::temp_dir().join(format!("myde-gui-qa7-{name}-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(d.join("config")).unwrap();
+        std::fs::write(d.join("config/config.toml"), "[lsp]\ncommand = []\n").unwrap();
+        std::fs::write(d.join("a.c"), "int main() {}\n").unwrap();
+        let app = App::new(Options {
+            files: vec![d.join("a.c")],
+            state_dir: d.join("state"),
+            config_dir: d.join("config"),
+            system_clipboard: false,
+        });
+        let gui = Gui {
+            app,
+            term: Terminal::new(GridBackend::new(80, 24)).unwrap(),
+            painter,
+            font,
+            px: 16.0,
+            view: None,
+            mods: ModifiersState::empty(),
+            pointer: (0, 0),
+            held: None,
+            wheel: 0.0,
+            stop: Arc::new(AtomicBool::new(false)),
+            error: None,
+            next_tick: Instant::now(),
+            shapes: Vec::new(),
+        };
+        Some((d, gui))
+    }
+
+    fn row(g: &Gui, y: u16) -> String {
+        let grid = g.term.backend();
+        (0..grid.cols).filter_map(|x| grid.cell(x, y)).map(|c| c.symbol()).collect::<String>().trim_end().to_string()
+    }
+
+    #[test]
+    fn the_window_keeps_working_through_a_failing_part_and_a_broken_render() {
+        let Some((d, mut g)) = gui("softfail") else { return };
+        // A part that fails in the window's tick is reset; the tick goes on.
+        g.app.health.inject(Part::Lsp, 1);
+        g.tick();
+        assert!(g.app.status().unwrap_or_default().starts_with("Sprachserver: interner Fehler"));
+        // Every frame panics: after the second one the emergency screen is on the grid.
+        g.app.health.inject_render(Some(RenderFault::Frames(u32::MAX)));
+        g.tick();
+        g.tick();
+        assert!(g.app.health.emergency());
+        assert_eq!(row(&g, 0), "myDE: Darstellungsfehler.");
+        // Saving and quitting stay reachable.
+        g.send(Event::Key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE)));
+        g.send(Event::Key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL)));
+        assert_eq!(std::fs::read_to_string(d.join("a.c")).unwrap(), "xint main() {}\n");
+        g.tick();
+        assert_eq!(row(&g, 0), "myDE: Darstellungsfehler.");
+        g.send(Event::Key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL | KeyModifiers::SHIFT)));
+        assert!(g.app.should_exit());
+    }
 }

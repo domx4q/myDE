@@ -215,14 +215,16 @@ pub fn run(opts: Options) -> io::Result<()> {
         if stop.load(Ordering::Relaxed) {
             app.force_quit();
         }
-        guarded(&mut app, App::poll_lsp);
+        guarded(&mut app, |a| {
+            a.isolate(crate::health::Part::Lsp, App::poll_lsp);
+        });
         guarded(&mut app, |a| a.tick(Instant::now()));
         guarded(&mut app, App::after_event);
         if app.should_exit() {
             break;
         }
         let draw = |f: &mut Frame| {
-            app.render(f);
+            app.render_safe(f);
             colors.adapt(f.buffer_mut());
         };
         match panic::catch_unwind(AssertUnwindSafe(|| term.draw(draw).map(|_| ()))) {

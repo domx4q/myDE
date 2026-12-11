@@ -32,6 +32,51 @@ pub struct Config {
     pub gui: GuiConfig,
     /// `[tools.<name>]`: own actions (External Tools): a command, a key, Ctrl+Shift+A.
     pub tools: ToolsConfig,
+    /// `[robust]`: what happens when a component (terminal, Run window, language server …) fails inside.
+    pub robust: RobustConfig,
+}
+
+/// `[robust]`: a component that fails inside (a bug) is reset; failing again and again it is
+/// switched off until Ctrl+Shift+A „Komponenten neu starten“ (crate::health).
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct RobustConfig {
+    /// `false`: no reset, no switching off; the status bar only reports the failure.
+    pub isolate: bool,
+    /// This many failures of one component within `window_secs` switch it off (signed: a negative
+    /// value falls back like any odd one instead of making the whole file unreadable).
+    pub max_failures: i64,
+    pub window_secs: i64,
+}
+
+impl Default for RobustConfig {
+    fn default() -> Self {
+        Self { isolate: true, max_failures: 3, window_secs: 60 }
+    }
+}
+
+const MAX_FAILURES: std::ops::RangeInclusive<i64> = 1..=100;
+const WINDOW_SECS: std::ops::RangeInclusive<i64> = 1..=86_400;
+
+impl RobustConfig {
+    /// Failures that switch a component off and the time they count; odd values give the defaults.
+    pub fn limits(&self) -> (usize, std::time::Duration) {
+        let d = Self::default();
+        let max = if MAX_FAILURES.contains(&self.max_failures) { self.max_failures } else { d.max_failures };
+        let secs = if WINDOW_SECS.contains(&self.window_secs) { self.window_secs } else { d.window_secs };
+        (max as usize, std::time::Duration::from_secs(secs as u64))
+    }
+}
+
+/// Why `[robust] key = value` keeps the default.
+fn robust_problem(key: &str, value: &toml::Value) -> Option<String> {
+    let n = value.as_integer()?;
+    let (ok, range) = match key {
+        "max_failures" => (MAX_FAILURES.contains(&n), "1 bis 100"),
+        "window_secs" => (WINDOW_SECS.contains(&n), "1 bis 86400"),
+        _ => return None,
+    };
+    (!ok).then(|| format!("[robust] {key} = {n} geht nicht ({range}) – Standard gilt"))
 }
 
 /// `[run]`: environment of every run and debug session; `[run.<id>] command = […]` replaces the
@@ -286,6 +331,7 @@ pub(crate) fn problems(text: &str) -> Option<String> {
                 // [theme] keyword = "#CC7832"
                 None if name == "theme" => wrong.extend(theme_problem(k, v)),
                 None if name == "gui" && k == "size" => wrong.extend(gui_size_problem(v)),
+                None if name == "robust" && keys.contains_key(k) => wrong.extend(robust_problem(k, v)),
                 _ if !keys.contains_key(k) && !(name == "features" && keys.contains_key(&k.replace('-', "_"))) => {
                     unknown.push(format!("[{name}] {k}"));
                 }
