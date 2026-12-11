@@ -122,6 +122,12 @@ pub fn line_start(doc: &Document, extend: bool) -> Selections {
     })
 }
 
+/// Home without Smart Home: always the start of the line.
+pub fn plain_line_start(doc: &Document, extend: bool) -> Selections {
+    let rope = doc.rope();
+    doc.sels().map(|s| put(s, text_line_start(rope, rope.char_to_line(s.head)), extend))
+}
+
 pub fn line_end(doc: &Document, extend: bool) -> Selections {
     let rope = doc.rope();
     doc.sels().map(|s| put(s, text_line_end(rope, rope.char_to_line(s.head)), extend))

@@ -327,6 +327,14 @@ pub struct EditorConfig {
     pub use_tabs: bool,
     /// A quote or opening bracket typed over a selection surrounds it (Smart Keys).
     pub surround_selection: bool,
+    /// `(`, `[`, `{` get their closer (and it is stepped over, Backspace takes both).
+    pub auto_pair_brackets: bool,
+    /// The same for `"` and `'`.
+    pub auto_pair_quotes: bool,
+    /// Home goes to the first non-blank character first (off: always to the line start).
+    pub smart_home: bool,
+    /// The completion list opens while typing (off: only with Ctrl+Space).
+    pub completion_auto_popup: bool,
     pub autosave_idle_ms: u64,
     /// Vim mode at start (feature `vim`, Spec 11.6).
     pub vim: bool,
@@ -347,6 +355,10 @@ impl Default for EditorConfig {
             indent_size: 4,
             use_tabs: false,
             surround_selection: true,
+            auto_pair_brackets: true,
+            auto_pair_quotes: true,
+            smart_home: true,
+            completion_auto_popup: true,
             autosave_idle_ms: 2000,
             vim: false,
             highlight_usages: true,
@@ -480,6 +492,8 @@ impl Config {
             tab_width: self.editor.tab_width.clamp(1, 16),
             indent_unit,
             surround_selection: self.editor.surround_selection,
+            auto_pair_brackets: self.editor.auto_pair_brackets,
+            auto_pair_quotes: self.editor.auto_pair_quotes,
         }
     }
 }
@@ -520,7 +534,7 @@ mod tests {
         let (c, e) = Config::load(&d);
         assert!(e.is_none());
         assert_eq!((c.editor.tab_width, c.editor.autosave_idle_ms), (8, 2000));
-        assert_eq!(c.settings(), Settings { tab_width: 8, indent_unit: "\t".into(), surround_selection: true });
+        assert_eq!(c.settings(), Settings { tab_width: 8, indent_unit: "\t".into(), ..Settings::default() });
         std::fs::write(d.join("config.toml"), "[editor\n").unwrap();
         let (c, e) = Config::load(&d);
         assert_eq!(c, Config::default());

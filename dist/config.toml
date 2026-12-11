@@ -9,6 +9,14 @@
 ## Die .editorconfig eines Projekts geht vor; eine schon eingerückte Datei behält Tabs oder Leerzeichen.
 ## Anführungszeichen oder öffnende Klammer über einer Auswahl umschließt sie (wie JetBrains):
 # surround_selection = true
+## Zu ( [ { die schließende Klammer gleich mit setzen (getippt wird dann darüber hinweg,
+## Backspace in () löscht beide); dasselbe für " und ':
+# auto_pair_brackets = true
+# auto_pair_quotes = true
+## Pos1 springt erst zum ersten Zeichen der Zeile, dann zum Zeilenanfang (false: immer Zeilenanfang):
+# smart_home = true
+## Vorschlagsliste beim Tippen von selbst öffnen (false: nur mit Ctrl+Leertaste):
+# completion_auto_popup = true
 ## Automatisch speichern nach so vielen Millisekunden ohne Tastendruck:
 # autosave_idle_ms = 2000
 ## Vim-Modus beim Start (nur Alltags-Ausgabe; umschalten: Ctrl+Shift+A „Vim Emulator“):

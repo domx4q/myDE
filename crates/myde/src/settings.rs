@@ -244,6 +244,16 @@ pub fn all() -> Vec<Setting> {
         s("Editor", "editor", "surround_selection", "Auswahl mit Klammer/Anführungszeichen umschließen", |c| {
             Bool(c.editor.surround_selection)
         }),
+        s("Editor", "editor", "auto_pair_brackets", "Schließende Klammer mit einfügen", |c| {
+            Bool(c.editor.auto_pair_brackets)
+        }),
+        s("Editor", "editor", "auto_pair_quotes", "Schließendes Anführungszeichen mit einfügen", |c| {
+            Bool(c.editor.auto_pair_quotes)
+        }),
+        s("Editor", "editor", "smart_home", "Pos1 erst zum ersten Zeichen der Zeile", |c| Bool(c.editor.smart_home)),
+        s("Editor", "editor", "completion_auto_popup", "Vorschläge beim Tippen zeigen", |c| {
+            Bool(c.editor.completion_auto_popup)
+        }),
         s("Editor", "editor", "autosave_idle_ms", "Automatisch speichern nach (ms)", |c| {
             Int(c.editor.autosave_idle_ms)
         }),

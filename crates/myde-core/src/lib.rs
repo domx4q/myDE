@@ -63,11 +63,22 @@ pub struct Settings {
     pub indent_unit: String,
     /// A quote or opening bracket typed over a selection surrounds it (JetBrains Smart Keys).
     pub surround_selection: bool,
+    /// Typing `(`, `[` or `{` adds its closer; typing that closer steps over it, Backspace in `(|)`
+    /// deletes both (JetBrains "Insert pair bracket").
+    pub auto_pair_brackets: bool,
+    /// The same for `"` and `'` (JetBrains "Insert pair quote").
+    pub auto_pair_quotes: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { tab_width: 4, indent_unit: "    ".into(), surround_selection: true }
+        Self {
+            tab_width: 4,
+            indent_unit: "    ".into(),
+            surround_selection: true,
+            auto_pair_brackets: true,
+            auto_pair_quotes: true,
+        }
     }
 }
 
