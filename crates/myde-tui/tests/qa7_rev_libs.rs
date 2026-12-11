@@ -7,6 +7,7 @@ use myde_core::{Document, Selection, Selections, Settings};
 use myde_tui::chrome::{self, StatusInfo};
 use myde_tui::console;
 use myde_tui::editor::{self, Deco};
+use myde_tui::overlays;
 use myde_tui::theme::Theme;
 use myde_tui::view::ViewState;
 use ratatui::buffer::Buffer;
@@ -73,6 +74,29 @@ fn editor_combining_flood_in_every_mode() {
             assert!(longest <= 64, "wrap {wrap} caret {caret}: {longest}-byte cell");
         }
     }
+}
+
+/// `overlays::wrap` computed `rest.width()` (the whole remaining text) once per output
+/// row: O(n²/width). The app shows tool output of up to 64 KiB (`tools.rs` MAX_MESSAGE) and debugger
+/// results (unbounded) in `render_message`, and redraws it every frame (every tick).
+#[test]
+fn message_with_long_unbroken_text_draws_fast() {
+    // 16 KiB in one line. Measured with 64 KiB (the tool-output cap), debug: 80x24 0.6 s, 12x24
+    // 5.6 s, 5x10 51 s per frame; release: 80x24 81 ms, 40x24 0.1 s, 12x24 0.5 s per frame.
+    let text: String = "abcdefghij".repeat(1_639);
+    let t = Theme::darcula();
+    let mut slow = Vec::new();
+    for (w, h) in [(80u16, 24u16), (12, 24)] {
+        let area = Rect::new(0, 0, w, h);
+        let mut buf = Buffer::empty(area);
+        let start = Instant::now();
+        overlays::render_message(&mut buf, area, "myDE", &text, &t);
+        let took = start.elapsed();
+        if took >= Duration::from_millis(100) {
+            slow.push(format!("{w}x{h}: one frame took {took:?}"));
+        }
+    }
+    assert!(slow.is_empty(), "{slow:#?}");
 }
 
 /// Very long lines (1 MB, minified code): a frame must stay fast with the caret at the end,

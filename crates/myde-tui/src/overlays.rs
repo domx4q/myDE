@@ -312,15 +312,19 @@ pub fn render_message(buf: &mut Buffer, area: Rect, title: &str, text: &str, the
 fn wrap(line: &str, max: usize) -> Vec<&str> {
     let mut rows = Vec::new();
     let mut rest = line;
-    while rest.width() > max {
+    // Measured up to the end of each row only: the width of all the rest per row made long
+    // messages cost quadratic time on every frame.
+    loop {
         let mut used = 0;
-        let fit = rest.char_indices().find(|(_, c)| {
+        let Some((fit, _)) = rest.char_indices().find(|(_, c)| {
             used += c.width().unwrap_or(0);
             used > max
-        });
+        }) else {
+            break;
+        };
         // At least one char per row, also if it is wider than the row.
         let first = rest.chars().next().map_or(0, char::len_utf8);
-        let end = fit.map_or(rest.len(), |(i, _)| i).max(first);
+        let end = fit.max(first);
         let next_is_space = rest[end..].starts_with(' ');
         let at = if next_is_space { end } else { rest[..end].rfind(' ').filter(|&i| i > 0).unwrap_or(end) };
         rows.push(rest[..at].trim_end());
