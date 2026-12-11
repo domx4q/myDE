@@ -792,13 +792,17 @@ mod qa7_tests {
     }
 
     fn app_with(config: &str) -> (std::path::PathBuf, App) {
+        app_on(config, "main.c")
+    }
+
+    fn app_on(config: &str, file: &str) -> (std::path::PathBuf, App) {
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         let d = std::env::temp_dir().join(format!("myde-qa7-reload-{}-{nanos}", std::process::id()));
         std::fs::create_dir_all(d.join("config")).unwrap();
         std::fs::write(d.join("config/config.toml"), config).unwrap();
-        std::fs::write(d.join("main.c"), "int x;\n").unwrap();
+        std::fs::write(d.join(file), "int x;\n").unwrap();
         let a = App::new(crate::app::Options {
-            files: vec![d.join("main.c")],
+            files: vec![d.join(file)],
             state_dir: d.join("state"),
             config_dir: d.join("config"),
             system_clipboard: false,
@@ -835,6 +839,42 @@ mod qa7_tests {
         assert!(a.vim.on);
         a.reload_config();
         assert!(a.vim.on, "the setting did not change: the toggled mode stays");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(feature = "lsp")]
+    #[test]
+    fn a_reload_keeps_toggled_inlay_hints_and_applies_a_changed_setting() {
+        let (d, mut a) = app_with("[editor]\ninlay_hints = true\n");
+        a.toggle_inlays();
+        assert!(!a.inlay_hints);
+        a.reload_config();
+        assert!(!a.inlay_hints, "unchanged setting: the toggled state stays");
+        a.toggle_inlays();
+        std::fs::write(d.join("config/config.toml"), "[editor]\ninlay_hints = false\n").unwrap();
+        a.reload_config();
+        assert!(!a.inlay_hints, "a changed setting applies");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(feature = "lsp")]
+    #[test]
+    fn findings_stay_when_the_lint_tables_did_not_change() {
+        // A file no language server serves: its findings come from [lint] alone.
+        let (d, mut a) = app_on("[editor]\ntab_width = 4\n", "notes.txt");
+        let diag = || crate::docview::Diag {
+            from: 0,
+            to: 1,
+            severity: 1,
+            message: "x".into(),
+            lsp: myde_lsp::serde_json::Value::Null,
+        };
+        a.docs[0].diags.push(diag());
+        a.reload_config();
+        assert_eq!(a.docs[0].diags.len(), 1, "same [lint]: nothing to check again");
+        std::fs::write(d.join("config/config.toml"), "[lint.plaintext]\ncommand = [\"true\"]\n").unwrap();
+        a.reload_config();
+        assert!(a.docs[0].diags.is_empty(), "another [lint]: findings go");
         let _ = std::fs::remove_dir_all(&d);
     }
 }
