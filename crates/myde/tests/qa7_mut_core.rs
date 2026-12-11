@@ -162,3 +162,31 @@ fn a_text_setting_is_checked_before_it_is_written() {
     assert!(a.status().unwrap().contains("keine Uhrzeit"), "{:?}", a.status());
     assert_eq!(config_text(&d), TEMPLATE);
 }
+
+#[test]
+fn editing_the_file_directly_keeps_what_is_in_it() {
+    let (d, mut a) = app("direct");
+    open(&mut a, "direkt");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(matches!(a.overlay, Overlay::None));
+    assert_eq!(config_text(&d), TEMPLATE, "an existing config.toml is opened, never emptied");
+    // A missing one is created.
+    let (d, mut a) = app("direct-new");
+    fs::remove_file(d.join("config/config.toml")).unwrap();
+    open(&mut a, "direkt");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(config_text(&d), "");
+}
+
+#[test]
+fn a_config_toml_that_cannot_be_read_is_not_replaced() {
+    let (d, mut a) = app("unreadable");
+    let path = d.join("config/config.toml");
+    // Not UTF-8 (a Latin-1 umlaut in a comment): read_to_string fails, writing would work.
+    let bytes = b"# Gr\xf6\xdfe\n[editor]\ntab_width = 8\n".to_vec();
+    fs::write(&path, &bytes).unwrap();
+    open(&mut a, "tabs statt");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(a.status().unwrap().starts_with("config.toml: "), "{:?}", a.status());
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+}
