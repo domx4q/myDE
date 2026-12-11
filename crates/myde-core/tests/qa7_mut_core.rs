@@ -796,8 +796,9 @@ fn next_occurrence_selects_as_long_as_the_selection_wherever_it_stands() {
     assert_eq!(sels_after("ab «cd» x cd", select_next_occurrence), "ab «cd» x «cd»");
     // Several carets: Alt+J does nothing (no word to start from).
     assert_eq!(sels_after("fo|o b|ar", select_next_occurrence), "fo|o b|ar");
-    // A caret outside a word selects nothing.
+    // A caret outside a word selects nothing: no new selection at all.
     assert_eq!(sels_after("a | b", select_next_occurrence), "a | b");
+    assert!(select_next_occurrence(&doc("a | b")).is_none());
 }
 
 #[test]
