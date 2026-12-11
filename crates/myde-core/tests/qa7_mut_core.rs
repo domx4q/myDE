@@ -393,3 +393,140 @@ fn block_comment_around_the_caret_is_removed() {
     assert_eq!(run("«/*»", comment_block), "«/*/**/»", "too short to be a comment");
     assert_eq!(run("a| b|", comment_block), "a/*|*/ b/*|*/");
 }
+
+// ---- history.rs ----
+
+use myde_core::history::{EditKind, History};
+use myde_core::{Change, Rope, Selections, Transaction};
+use std::time::{Duration, Instant};
+
+/// Records typing `c` at `pos` (carets before/after) at `t`.
+fn rec(h: &mut History, pos: usize, c: char, kind: EditKind, t: Instant) {
+    let r = Rope::from_str(&" ".repeat(pos));
+    let tx = Transaction::new(&r, vec![Change { from: pos, to: pos, text: c.to_string() }]);
+    let typed = (kind == EditKind::Typing).then_some(c);
+    h.record(tx.clone(), tx.invert(), Selections::caret(pos), Selections::caret(pos + 1), kind, typed, t);
+}
+
+fn undo_steps(h: &mut History) -> Vec<usize> {
+    std::iter::from_fn(|| h.undo().map(|(txs, _)| txs.len())).collect()
+}
+
+#[test]
+fn typing_within_the_merge_window_is_one_step_and_restores_both_carets() {
+    let mut h = History::default();
+    let t = Instant::now();
+    rec(&mut h, 0, 'a', EditKind::Typing, t);
+    rec(&mut h, 1, 'b', EditKind::Typing, t + Duration::from_millis(900));
+    rec(&mut h, 2, 'c', EditKind::Typing, t + Duration::from_millis(1800));
+    let (txs, before) = h.undo().unwrap();
+    // Undone in reverse order: the inverse of the last step first.
+    assert_eq!(txs.len(), 3);
+    assert_eq!(txs[0].changes()[0].from, 2);
+    assert_eq!(txs[2].changes()[0].from, 0);
+    assert_eq!(before, Selections::caret(0));
+    let (txs, after) = h.redo().unwrap();
+    assert_eq!(txs.iter().map(|t| t.changes()[0].from).collect::<Vec<_>>(), [0, 1, 2]);
+    assert_eq!(after, Selections::caret(3));
+    assert!(h.redo().is_none());
+}
+
+#[test]
+fn typing_does_not_merge_with_other_edits_or_after_a_word_break() {
+    let mut h = History::default();
+    let t = Instant::now();
+    rec(&mut h, 0, 'a', EditKind::Other, t);
+    rec(&mut h, 1, 'b', EditKind::Typing, t);
+    rec(&mut h, 2, 'c', EditKind::Other, t);
+    assert_eq!(undo_steps(&mut h), [1, 1, 1]);
+    let mut h = History::default();
+    // A blank merges into the word before it; the next word starts a new step.
+    rec(&mut h, 0, 'a', EditKind::Typing, t);
+    rec(&mut h, 1, ' ', EditKind::Typing, t);
+    rec(&mut h, 2, ' ', EditKind::Typing, t);
+    rec(&mut h, 3, 'b', EditKind::Typing, t);
+    assert_eq!(undo_steps(&mut h), [1, 3]);
+}
+
+#[test]
+fn a_redone_or_broken_group_takes_no_more_typing() {
+    let mut h = History::default();
+    let t = Instant::now();
+    rec(&mut h, 0, 'a', EditKind::Typing, t);
+    h.undo().unwrap();
+    h.redo().unwrap();
+    rec(&mut h, 1, 'b', EditKind::Typing, t);
+    h.break_group();
+    rec(&mut h, 2, 'c', EditKind::Typing, t);
+    assert_eq!(undo_steps(&mut h), [1, 1, 1]);
+}
+
+#[test]
+fn a_new_edit_drops_what_could_be_redone() {
+    let mut h = History::default();
+    let t = Instant::now();
+    rec(&mut h, 0, 'a', EditKind::Other, t);
+    h.undo().unwrap();
+    rec(&mut h, 0, 'b', EditKind::Other, t);
+    assert!(h.redo().is_none());
+    h.undo().unwrap();
+    let r = Rope::from_str("");
+    let tx = Transaction::new(&r, vec![Change { from: 0, to: 0, text: "\n".into() }]);
+    h.append(tx.clone(), tx.invert(), Selections::caret(0), t);
+    assert!(h.redo().is_none(), "append clears redo too");
+}
+
+#[test]
+fn an_appended_step_undoes_with_the_last_group_or_alone() {
+    let t = Instant::now();
+    let r = Rope::from_str("");
+    let nl = Transaction::new(&r, vec![Change { from: 0, to: 0, text: "\n".into() }]);
+    let mut h = History::default();
+    h.append(nl.clone(), nl.invert(), Selections::caret(0), t);
+    let (txs, sels) = h.undo().unwrap();
+    assert_eq!((txs.len(), sels), (1, Selections::caret(0)));
+    assert!(h.undo().is_none());
+    let mut h = History::default();
+    rec(&mut h, 0, 'a', EditKind::Typing, t);
+    h.append(nl.clone(), nl.invert(), Selections::caret(1), t);
+    assert_eq!(undo_steps(&mut h), [2]);
+    // An appended group is closed: typing after it starts a new one.
+    let mut h = History::default();
+    h.append(nl.clone(), nl.invert(), Selections::caret(0), t);
+    rec(&mut h, 0, 'a', EditKind::Typing, t);
+    assert_eq!(undo_steps(&mut h), [1, 1]);
+}
+
+#[test]
+fn history_keeps_the_newest_thousand_steps() {
+    let mut h = History::default();
+    let t = Instant::now();
+    for i in 0..1001 {
+        rec(&mut h, i, 'x', EditKind::Other, t);
+    }
+    let mut n = 0;
+    let mut first = None;
+    while let Some((txs, _)) = h.undo() {
+        first = Some(txs[0].changes()[0].from);
+        n += 1;
+    }
+    assert_eq!((n, first), (1000, Some(1)), "the oldest step went");
+}
+
+#[test]
+fn a_joined_group_starts_at_the_carets_of_begin_join() {
+    let mut h = History::default();
+    let t = Instant::now();
+    rec(&mut h, 0, 'a', EditKind::Typing, t);
+    h.begin_join(Selections::caret(7));
+    rec(&mut h, 1, 'b', EditKind::Typing, t);
+    rec(&mut h, 2, ' ', EditKind::Other, t);
+    rec(&mut h, 3, 'c', EditKind::Typing, t);
+    h.end_join();
+    rec(&mut h, 4, 'd', EditKind::Typing, t);
+    let (txs, _) = h.undo().unwrap();
+    assert_eq!(txs.len(), 1, "after end_join a new group");
+    let (txs, before) = h.undo().unwrap();
+    assert_eq!((txs.len(), before), (3, Selections::caret(7)));
+    assert_eq!(undo_steps(&mut h), [1]);
+}
