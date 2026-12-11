@@ -230,6 +230,8 @@ pub fn scan(dir: &Path) -> Vec<Recovered> {
     let Ok(entries) = fs::read_dir(dir) else { return Vec::new() };
     let mut out: Vec<Recovered> = entries
         .flatten()
+        // Opening a FIFO would wait for a writer forever (a device would never end).
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|x| x == "log"))
         .filter(|p| !in_use(p))
@@ -436,5 +438,29 @@ mod qa_tests {
             let _ = read(&p);
             let _ = fs::remove_dir_all(&d);
         }
+    }
+}
+
+#[cfg(test)]
+mod qa7_tests {
+    use super::*;
+
+    #[test]
+    fn a_fifo_among_the_journals_does_not_block_the_scan() {
+        // Opening a FIFO for reading waits for a writer: the start of myDE hung before its screen.
+        let d = std::env::temp_dir().join(format!("myde-qa7-journal-fifo-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        Journal::create(&d, Path::new("/p/a.c"), "text").unwrap();
+        let c = std::ffi::CString::new(d.join("ffff-1-2.log").as_os_str().as_bytes()).unwrap();
+        // SAFETY: `c` is a NUL-terminated path that outlives the call.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let dir = d.clone();
+        std::thread::spawn(move || tx.send(scan(&dir).len()));
+        let found = rx.recv_timeout(std::time::Duration::from_secs(3));
+        // Unblock a hanging scan so the thread ends: a writer lets the open return.
+        let _ = OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(d.join("ffff-1-2.log"));
+        assert_eq!(found, Ok(1), "the scan must skip the FIFO and still find the real journal");
+        let _ = fs::remove_dir_all(&d);
     }
 }
