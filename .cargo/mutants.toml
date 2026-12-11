@@ -44,6 +44,16 @@ exclude_re = [
     # scratch.rs new_scratch: AlreadyExists from create_new only comes in a race (the name was
     # checked just before), so "continue" vs "error" cannot be told apart by a test.
     'scratch\.rs:.*replace match guard e\.kind\(\) == std::io::ErrorKind::AlreadyExists with false in App::new_scratch',
+    # myde-core fileops.rs
+    # removable: R_OK, W_OK and X_OK are distinct bits, | and ^ give the same mode.
+    'myde-core/src/fileops\.rs:.*replace \| with \^ in removable',
+    # move_to: on any other rename error than EXDEV the copy fallback fails as well (or the
+    # removable check refuses): an error either way, the source stays; only the text differs.
+    'myde-core/src/fileops\.rs:.*replace match guard e\.raw_os_error\(\) == Some\(EXDEV\) with true in move_to',
+    # Trash::put: the entry name only shows what it holds; cut at 200 or 199 bytes, and a
+    # collision counter going 0, -1, … instead of 2, 3, … still gives distinct names.
+    'myde-core/src/fileops\.rs:.*replace > with >= in Trash::put',
+    'myde-core/src/fileops\.rs:.*replace \+= with -= in Trash::put',
     # journal
     # fsync only matters for a power loss; no test can tell a synced file from a cached one.
     'journal\.rs:.*replace Journal::sync -> io::Result<\(\)> with Ok\(\(\)\)',
