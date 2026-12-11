@@ -142,3 +142,45 @@ fn toml_headers_end_at_their_bracket() {
     assert_eq!(texts.first().map(String::as_str), Some("[[bin]]"), "{texts:?}");
     assert_eq!(toks(toml, line, Tok::Comment), ["# zwei"]);
 }
+
+/// C: a string carried over from the line before ends with this line unless a `\` carries it on
+/// again.
+#[test]
+fn a_carried_c_string_stops_without_a_new_backslash() {
+    let open = LexState::Str(myde_core::lexer::StrEnd::Double);
+    assert_eq!(strings(Lang::C, "abc", open).1, LexState::Normal);
+    assert_eq!(strings(Lang::C, "abc \\", open).1, open);
+    assert_eq!(strings(Lang::C, "abc\" x", open), (vec!["abc\"".to_string()], LexState::Normal));
+}
+
+/// Only `#[…]` and `#![…]` are attributes, not any `#` before a bracket.
+#[cfg(feature = "lang-rust")]
+#[test]
+fn only_hash_bracket_starts_an_attribute() {
+    let rs = lang("rust");
+    assert!(toks(rs, "x #y[0] #!z", Tok::Preproc).is_empty());
+}
+
+/// Annotations start with a letter or `_`.
+#[cfg(feature = "lang-java")]
+#[test]
+fn annotations_start_with_a_letter_or_underscore() {
+    let java = lang("java");
+    assert_eq!(toks(java, "@_Ann @Over.ride @1 class X {}", Tok::Preproc), ["@_Ann", "@Over.ride"]);
+}
+
+/// Variables: `${…}` ends at its brace (a quote inside is a char outside shell), special variables
+/// are two chars, `$` before anything else is just a `$`.
+#[cfg(all(feature = "lang-shell", feature = "lang-data"))]
+#[test]
+fn dollar_variables_end_where_they_should() {
+    let make = myde_core::lang::all().into_iter().find(|l| l.id == "makefile").unwrap();
+    let vars = |lang: Lang, line: &str| -> Vec<String> {
+        toks(lang, line, Tok::Type).into_iter().filter(|t| t.starts_with('$')).collect()
+    };
+    assert_eq!(vars(make, "X = ${A'} y"), ["${A'}"]);
+    assert_eq!(vars(make, "X = ${HOME}/x"), ["${HOME}"]);
+    let sh = shell();
+    assert_eq!(toks(sh, "echo ${x'} y", Tok::Type), ["${x'}"]);
+    assert_eq!(toks(sh, "echo $? $. $#", Tok::Type), ["$?", "$#"]);
+}
