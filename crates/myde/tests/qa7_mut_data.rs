@@ -97,3 +97,21 @@ fn after_closing_a_tab_ctrl_tab_still_knows_the_others() {
     a.switch_recent();
     assert_ne!(a.active, before, "the recent list lost the open tabs");
 }
+
+#[test]
+fn ctrl_s_leaves_a_vanished_read_only_file_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    if unsafe { libc::geteuid() } == 0 {
+        return; // root may write anything: the tab would not be read-only
+    }
+    let d = tmp("missing-ro");
+    let p = d.join("vorgabe.c");
+    fs::write(&p, "int x;\n").unwrap();
+    fs::set_permissions(&p, fs::Permissions::from_mode(0o444)).unwrap();
+    let mut a = app_in(&d, &["vorgabe.c"]);
+    assert!(a.docs[0].doc.read_only.is_some());
+    fs::remove_file(&p).unwrap();
+    assert!(a.create_missing());
+    assert!(!p.exists());
+    assert!(!a.docs[0].doc.is_dirty(), "a read-only tab must not turn into unsaved changes");
+}
