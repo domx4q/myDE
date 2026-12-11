@@ -65,7 +65,8 @@ fn reachable_actions_get_no_fallback_even_beside_a_ctrl_shift_key() {
     let user = r#"<keymap name="u"><action id="Own.Both"><keyboard-shortcut first-keystroke="control shift K"/><keyboard-shortcut first-keystroke="alt F11"/></action><action id="Own.Only"><keyboard-shortcut first-keystroke="control shift Y"/></action></keymap>"#;
     let (mut km, err) = Keymap::load(Some(user));
     assert_eq!(err, None);
-    let added = km.add_legacy_fallbacks(&|_| true, &[]);
+    // Only the own actions: a built-in one with Ctrl+Shift+K would take Alt+Shift+K first.
+    let added = km.add_legacy_fallbacks(&|id| id.starts_with("Own."), &[]);
     assert!(!added.iter().any(|(a, _)| a == "Own.Both"), "{added:?}");
     assert!(added.iter().any(|(a, k)| a == "Own.Only" && *k == ks("alt shift Y")), "{added:?}");
 }
