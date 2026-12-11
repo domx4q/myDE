@@ -396,3 +396,19 @@ fn after_deleting_an_open_file_ctrl_tab_still_knows_the_others() {
     a.switch_recent();
     assert_ne!(a.active, before, "the recent list lost the open tabs");
 }
+
+#[test]
+fn deleting_another_open_file_keeps_the_active_tab() {
+    use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    let d = tmp("trash-active");
+    for f in ["a.c", "b.c", "c.c"] {
+        fs::write(d.join(f), f).unwrap();
+    }
+    let mut a = app_in(&d, &["a.c", "b.c", "c.c"]);
+    a.activate(1);
+    a.ask_delete(d.join("c.c"));
+    a.handle_event(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    a.after_event();
+    assert_eq!(a.docs.len(), 2, "{:?}", a.status());
+    assert_eq!(a.docs[a.active].doc.path, d.join("b.c"));
+}
