@@ -229,14 +229,15 @@ jobs:
 
   # Mutation tests of the lines a pull request changes (scripts/mutants.sh, CONTRIBUTING.md): a
   # mutant that survives is changed code no test pins down. Fails the pull request; to only warn,
-  # remove the job from `needs` of "CI fertig". A change with more mutants than --max is left to a
-  # local run (a notice says so) instead of running for hours.
+  # remove the job from `needs` of "CI fertig". A myde mutant costs about 10 minutes here (all test
+  # programs are built and run again), so a change with more than 45 mutants is left to a local
+  # run (a notice says so) instead of running for hours.
   mutants:
     name: Mutationstests (${{ matrix.shard }}/3)
     needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.scope == 'full'
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
@@ -266,7 +267,7 @@ jobs:
           tool: cargo-mutants@27.1.0
       # The checkout is the merge into the target branch: HEAD^1 is that branch.
       - name: Mutanten in den geänderten Zeilen
-        run: scripts/mutants.sh --diff HEAD^1 -j 1 --max 150 -- --shard "$SHARD/3" --cargo-arg=--locked --annotations github
+        run: scripts/mutants.sh --diff HEAD^1 -j 1 --max 45 -- --shard "$SHARD/3" --cargo-arg=--locked --annotations github
         env:
           SHARD: ${{ matrix.shard }}
       - name: Ergebnisse sichern

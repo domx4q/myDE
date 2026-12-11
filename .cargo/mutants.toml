@@ -15,6 +15,9 @@ copy_vcs = true
 #   crates/myde-core/src/fileio.rs:26:9: replace LineEnding::label -> &'static str with ""
 # Name the function instead of the line where possible: line numbers move with every edit.
 exclude_re = [
+    # fileio::load_limited: `if crlf > 0` only skips a replace that finds nothing; `>= 0` gives
+    # the same text. Its line is named because load_limited has four more `>` (update on move).
+    'fileio\.rs:154:24: replace > with >= in load_limited',
     # fileio::save_atomic
     # A temp name of exactly 255 bytes gets the hashed short name instead: saving works either way.
     'fileio\.rs:.*replace > with >= in save_atomic',
