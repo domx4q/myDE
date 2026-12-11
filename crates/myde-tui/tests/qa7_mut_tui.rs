@@ -480,6 +480,7 @@ mod field {
         assert_eq!(after(TextField::new("aéb"), Backspace), ("aé".into(), 2, true));
         assert_eq!(after(TextField::new("foo bar  "), WordBackspace), ("foo ".into(), 4, true));
         assert_eq!(after(TextField::new("foo"), WordBackspace), ("".into(), 0, true));
+        assert_eq!(after(TextField::new("  "), WordBackspace), ("".into(), 0, true), "only spaces");
     }
 }
 
@@ -597,6 +598,7 @@ mod find_in_path {
         assert_eq!(l[4], "   │ ⇄ puts                                             │   ");
         assert_eq!(l[5], "   │ kaputt                                             │   ");
         assert_eq!(l[6], "   │ p = printf(n);                               a.c:1 │   ");
+        assert_eq!(l[12], "   │F                                                   │   ", "no preview rule");
         assert_eq!(hits.cursor, (13, 3));
         assert_eq!(hits.rows, Rect::new(4, 6, 52, 6));
         let found: Vec<bool> = (8..16).map(|x| buf[(x, 6)].bg == t.search_match).collect();
@@ -611,6 +613,19 @@ mod find_in_path {
                 &Shape::Field { area: Rect::new(7, 4, 26, 1), color: t.dialog_border },
             ]
         );
+    }
+
+    /// A long hit stops one cell before its place.
+    #[test]
+    fn a_long_hit_stops_before_its_place() {
+        let q = TextField::new("x");
+        let text = "x".repeat(80);
+        let rows = [PathRow { text: &text, hl: (0, 1), place: "a.c:1" }];
+        let area = Rect::new(0, 0, 60, 16);
+        let mut buf = Buffer::empty(area);
+        render_find_path(&mut buf, area, &view(&q, None, &rows), &Theme::darcula());
+        let row = buffer_lines(&buf).into_iter().find(|l| l.contains("a.c:1")).unwrap();
+        assert_eq!(row, format!("   │ {} a.c:1 │   ", "x".repeat(44)));
     }
 
     /// The popup needs 20 inner columns and room for the fields plus three rows; one less shows
@@ -895,6 +910,15 @@ mod diff_view {
             ]
         );
         assert_eq!(diff_rows(Rect::new(0, 0, 10, 9)), 6);
+        // In a wide frame the help row keeps nothing of a diff line behind its text.
+        let help = drawn(100, 6, 0)[5].clone();
+        assert!(help.trim_end_matches('│').trim_end().ends_with("Esc zurück"), "{help:?}");
+        // Not even the background of an inserted line under it.
+        let (diff, t) = (diff(), Theme::darcula());
+        let mut buf = Buffer::empty(Rect::new(0, 0, 100, 6));
+        render_diff(&mut buf, Rect::new(0, 0, 100, 6), &DiffView { title: "D", diff: &diff, top: 8 }, &t);
+        assert_eq!(buffer_lines(&buf)[3].trim_end_matches([' ', '│']), "│11    - old");
+        assert_ne!(buf[(95, 4)].bg, t.diff_insert, "the help row");
     }
 
     /// From 120 inner columns old and new stand side by side, the changed lines beside each other.
@@ -906,6 +930,17 @@ mod diff_view {
         assert_eq!(l[3], format!("  │{:<half$}│{:<61}│", "11 - old", "11 + new"));
         assert_eq!(l[4], format!("  │{:<half$}│{:<61}│", "12   z", "12   z"));
         assert!(drawn(122, 6, 9)[3].contains("old") && drawn(122, 6, 9)[3].contains("new"));
+        // A long line fills each side up to the separator and the frame.
+        let long = vec![DiffLine { tag: Tag::Equal, text: "y".repeat(100) }];
+        let mut buf = Buffer::empty(Rect::new(0, 0, 124, 4));
+        render_diff(
+            &mut buf,
+            Rect::new(0, 0, 124, 4),
+            &DiffView { title: "D", diff: &long, top: 0 },
+            &Theme::darcula(),
+        );
+        let row = &buffer_lines(&buf)[1];
+        assert_eq!(*row, format!("│1   {}│1   {}│", "y".repeat(56), "y".repeat(57)));
         let narrow = drawn(121, 6, 9);
         assert!(narrow[3].contains("- old") && !narrow[3].contains("new"), "{:?}", narrow[3]);
     }
