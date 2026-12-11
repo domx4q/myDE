@@ -525,6 +525,19 @@ mod extract_region {
         assert_eq!(n, ["s", "p", "c"]);
     }
 
+    /// A pointer output becomes `(*a)`, but not where the same name is a field after `. ` or
+    /// `-> ` with spaces.
+    #[test]
+    fn pointer_outputs_skip_spaced_fields() {
+        use myde_core::extract::{Pass, Var, build};
+        let t = "void f(struct S s, struct S *p, int a) {\n    a = s . a + p -> a + a;\n}\n";
+        let rope = Rope::from_str(t);
+        let r = region(&rope, Lang::C, 1, 1).unwrap();
+        let vars = [Var { name: "a".into(), ty: "int".into(), pass: Pass::Pointer }];
+        let (changes, _) = build(&rope, Lang::C, &r, &vars, "teil", "    ");
+        assert!(changes[0].text.contains("(*a) = s . a + p -> a + (*a);"), "{:?}", changes[0].text);
+    }
+
     /// `continue` needs its loop selected; another block among the lines does not count.
     #[test]
     fn jumps_need_their_own_loop() {
