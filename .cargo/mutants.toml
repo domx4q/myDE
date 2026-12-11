@@ -38,9 +38,9 @@ exclude_re = [
     'app\.rs:860:58: replace >= with < in App::tick',
     # check_external: whether an edit exactly STAMP_CHECK (1 s) ago still counts as typing: a
     # heuristic against dialogs grabbing keys, the nanosecond at the edge decides nothing.
-    'app\.rs:910:92: replace < with <= in App::check_external',
+    'app\.rs:.*replace < with <= in App::check_external',
     # runtime.rs write_crash: rotating the crash log at exactly 1 MiB or one byte later.
-    'runtime\.rs:133:53: replace > with >= in write_crash',
+    'runtime\.rs:.*replace > with >= in write_crash',
     # journal
     # fsync only matters for a power loss; no test can tell a synced file from a cached one.
     'journal\.rs:.*replace Journal::sync -> io::Result<\(\)> with Ok\(\(\)\)',
