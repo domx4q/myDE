@@ -602,6 +602,20 @@ mod qa7_mut_data_tests {
     }
 
     #[test]
+    fn a_full_trash_drops_only_as_many_old_entries_as_needed() {
+        let d = tmp_in(&std::env::temp_dir(), "prune");
+        let t = Trash::new(d.join("trash"), 10);
+        let mut stored = Vec::new();
+        for (i, name) in ["a.c", "b.c", "c.c"].iter().enumerate() {
+            fs::write(d.join(name), "12345").unwrap();
+            stored.push(t.put(&d.join(name), i as u64, &[]).unwrap());
+        }
+        assert!(!stored[0].stored.exists(), "15 bytes above the limit of 10: the oldest goes");
+        assert!(stored[1].stored.exists() && stored[2].stored.exists());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn moving_to_another_file_system_copies_then_deletes() {
         // /dev/shm is a tmpfs; skipped where it is missing or on the same file system.
         let (a, b) = (std::env::temp_dir(), Path::new("/dev/shm"));
