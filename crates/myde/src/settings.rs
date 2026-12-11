@@ -770,6 +770,18 @@ mod qa7_tests {
     }
 
     #[test]
+    fn values_show_as_the_dialog_lists_them() {
+        assert_eq!(Val::Bool(true).show(), "ja");
+        assert_eq!(Val::Bool(false).show(), "nein");
+        assert_eq!(Val::Int(2000).show(), "2000");
+        assert_eq!(Val::Text(String::new()).show(), "(leer)");
+        assert_eq!(Val::Text("gdb".into()).show(), "gdb");
+        assert_eq!(Val::List(vec![]).show(), "(leer)");
+        assert_eq!(Val::List(vec!["a b".into(), "c".into()]).show(), "'a b' c");
+        assert_eq!(Val::Int(7).edit_text(), "7");
+    }
+
+    #[test]
     fn resetting_a_key_that_is_only_an_example_changes_nothing() {
         let text = "[editor]\n# tab_width = 8\n";
         assert_eq!(reset_line(text, "editor", "tab_width", "4").unwrap(), text);
