@@ -125,6 +125,15 @@ pub struct RunState {
     pub(crate) automatic: bool,
 }
 
+impl RunState {
+    /// After an internal error in the window's keys or clicks (crate::health): marking, selected
+    /// place and scrolling start anew and the keys go back to the editor; the program keeps running.
+    pub(crate) fn reset_view(&mut self) {
+        (self.selected, self.sel, self.press, self.dragged, self.focused) = (None, None, None, false, false);
+        self.console.scroll(isize::MIN);
+    }
+}
+
 impl Default for RunState {
     fn default() -> Self {
         Self {

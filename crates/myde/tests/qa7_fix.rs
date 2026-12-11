@@ -303,3 +303,40 @@ fn sf_r4_the_lsp_reset_leaves_a_given_up_server_alone() {
     assert_eq!(lsp_label(&a), "fake_lsp abgestürzt (Sprachserver neu starten)");
     assert_eq!(recorded(&rec).matches("textDocument/didOpen").count(), 5, "no further start");
 }
+
+// ---- SF-R5: a panic in a Run window key was blamed on Run and killed the user's program ----
+
+/// Keys and clicks of the Run window reach shared code (a place jump opens a file and moves the
+/// caret). A panic there reset the whole Run part and killed the running program. Now only the
+/// window's view is reset (focus back to the editor); the program goes on. Failures of the
+/// background polling still stop it (qa7_softfail `a_failing_run_window_stops_its_program`).
+#[cfg(feature = "run")]
+#[test]
+fn sf_r5_a_panic_in_a_run_window_key_keeps_the_program_running() {
+    use myde::health::Part;
+    let (d, mut a) = app("sf-r5");
+    fs::write(d.join("s.sh"), "echo bereit\nsleep 30\n").unwrap();
+    a.open(&d.join("s.sh"));
+    key(&mut a, KeyCode::F(10), M::SHIFT);
+    let end = Instant::now() + std::time::Duration::from_secs(20);
+    while !a.run.console.text().contains("bereit") {
+        assert!(Instant::now() < end, "never started: {:?}", a.status());
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        tick(&mut a);
+    }
+    if !a.run_focused() {
+        key(&mut a, KeyCode::Char('4'), M::ALT);
+    }
+    assert!(a.run_focused());
+    let pid = a.run.console.pid().expect("the script runs");
+    a.health.inject(Part::Run, 1);
+    key(&mut a, KeyCode::Up, M::NONE);
+    let status = a.status().unwrap_or_default().to_string();
+    assert!(status.starts_with("Run-Fenster: interner Fehler"), "{status}");
+    assert!(a.run.console.running(), "the program keeps running");
+    assert_eq!(a.run.console.pid(), Some(pid));
+    assert_eq!(a.run.phase, myde::run::Phase::Running);
+    assert!(!a.run_focused(), "the keys went back to the editor");
+    assert!(a.run.open, "the window stays");
+    a.run.console.stop();
+}

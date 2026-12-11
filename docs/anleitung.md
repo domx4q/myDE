@@ -94,7 +94,9 @@ meldet es, und Ctrl+S legt die Datei neu an.
 Nach einem Absturz: myDE neu starten, es bietet die Wiederherstellung an (oder `./myde --recover`).
 Ein interner Fehler in einem Teil von myDE (Terminal, Run-Fenster, Debugger, Sprachserver, Git,
 Projektbaum, Notizen, eigene Aktionen, Suchen in Dateien) beendet nichts: der Teil startet neu, die
-Statusleiste nennt ihn („Terminal: interner Fehler – neu gestartet, Details in …crash.log“). Nach drei
+Statusleiste nennt ihn („Terminal: interner Fehler – neu gestartet, Details in …crash.log“). Ein Fehler
+bei einer Taste oder einem Klick im Run-Fenster oder Debugger setzt nur dessen Ansicht zurück (die Tasten
+gehen an den Editor), das laufende Programm bleibt. Nach drei
 Fehlern in einer Minute (oder wenn schon der Neustart scheitert) bleibt er aus: sein Fenster schließt, die Statusleiste zeigt z. B. „⚠ Terminal aus“,
 Editor, Speichern, Journal und Beenden laufen weiter. Wieder einschalten: Ctrl+Shift+A „Komponenten neu
 starten“. Kann myDE den Bildschirm gar nicht mehr zeichnen, schließt es Dialog und Fenster; hilft das nicht,

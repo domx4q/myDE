@@ -207,6 +207,13 @@ impl Default for DebugState {
 }
 
 impl DebugState {
+    /// After an internal error in the window's keys or clicks (crate::health): the console view
+    /// starts anew and the keys go back to the editor; gdb and the program keep running.
+    pub(crate) fn reset_view(&mut self) {
+        (self.focused, self.view) = (false, View::default());
+        self.console.scroll(isize::MIN);
+    }
+
     /// After an internal error (crate::health): the session ends (gdb and the program are
     /// killed with it), the window starts empty; breakpoints of closed tabs stay.
     pub(crate) fn reset(&mut self) {

@@ -89,9 +89,9 @@ impl App {
         #[cfg(feature = "terminal")]
         self.isolate(crate::health::Part::Terminal, |a| a.poll_terminal(now));
         #[cfg(feature = "run")]
-        self.isolate(crate::health::Part::Run, |a| a.poll_run(now));
+        self.isolate_poll(crate::health::Part::Run, |a| a.poll_run(now));
         #[cfg(feature = "debugger")]
-        self.isolate(crate::health::Part::Debugger, |a| a.poll_debug(now));
+        self.isolate_poll(crate::health::Part::Debugger, |a| a.poll_debug(now));
         let _ = now;
     }
 

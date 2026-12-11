@@ -137,6 +137,8 @@ pub struct Health {
     emergency: bool,
     /// An event came since the last frame (the emergency screen tries a real frame again).
     pub(crate) poked: bool,
+    /// A `poll_*` of the Run window or the debugger runs (see [`App::isolate_poll`]).
+    polling: bool,
 }
 
 impl Health {
@@ -214,6 +216,17 @@ impl App {
         !self.health.is_disabled(part) && self.isolate(part, f).unwrap_or(true)
     }
 
+    /// The background work (`poll_*`) of `part`. Only a panic there resets the Run window or the
+    /// debugger fully; one in their keys, pastes and clicks, which often reach shared code (a
+    /// place jump opens a file), resets just their view: the user's program keeps running.
+    #[cfg(any(feature = "run", feature = "debugger"))]
+    pub(crate) fn isolate_poll<R>(&mut self, part: Part, f: impl FnOnce(&mut App) -> R) -> Option<R> {
+        let was = std::mem::replace(&mut self.health.polling, true);
+        let r = self.isolate(part, f);
+        self.health.polling = was;
+        r
+    }
+
     /// Counts a failure of `part`; resets it, or switches it off after too many.
     fn part_failed(&mut self, part: Part) {
         let i = part as usize;
@@ -227,23 +240,32 @@ impl App {
         }
         // A part that cannot even be reset is switched off: retrying would recurse for as long as
         // the failures stay spread over more than `window_secs` (slow panics overflowed the stack).
-        if !self.reset_isolated(part) {
+        let view_only = matches!(part, Part::Run | Part::Debugger) && !self.health.polling;
+        if !self.reset_isolated(part, view_only) {
             return self.disable_part(part);
         }
         let log = self.crash_log.display().to_string();
-        self.set_error(format!("{}: interner Fehler – neu gestartet, Details in {log}", part.label()));
+        let done = if view_only { "Ansicht zurückgesetzt" } else { "neu gestartet" };
+        self.set_error(format!("{}: interner Fehler – {done}, Details in {log}", part.label()));
     }
 
-    /// Resets `part`; false when that panicked too.
-    fn reset_isolated(&mut self, part: Part) -> bool {
+    /// Resets `part` (only its window's view with `view_only`); false when that panicked too.
+    fn reset_isolated(&mut self, part: Part, view_only: bool) -> bool {
         let injected = &mut self.health.inject_reset[part as usize];
         let fault = *injected > 0;
         *injected = injected.saturating_sub(1);
+        let _ = view_only;
         panic::catch_unwind(AssertUnwindSafe(|| {
             if fault {
                 panic!("myDE: eingeschleuster Fehler beim Zurücksetzen ({part:?})");
             }
-            self.reset_part(part)
+            match part {
+                #[cfg(feature = "run")]
+                Part::Run if view_only => self.run.reset_view(),
+                #[cfg(feature = "debugger")]
+                Part::Debugger if view_only => self.debug.reset_view(),
+                _ => self.reset_part(part),
+            }
         }))
         .is_ok()
     }
@@ -252,7 +274,7 @@ impl App {
         self.health.disabled[part as usize] = true;
         self.close_window(part);
         // Its processes end; a reset that fails here leaves only state nobody uses any more.
-        let _ = self.reset_isolated(part);
+        let _ = self.reset_isolated(part, false);
         let msg = self.disabled_message(part);
         self.set_error(msg);
     }
@@ -281,7 +303,7 @@ impl App {
         self.health.disabled = [false; PARTS];
         self.health.fails = Default::default();
         for p in &off {
-            let _ = self.reset_isolated(*p);
+            let _ = self.reset_isolated(*p, false);
         }
         if off.is_empty() {
             return self.set_status("Alle Komponenten laufen");
