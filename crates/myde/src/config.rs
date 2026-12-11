@@ -332,6 +332,12 @@ pub(crate) fn problems(text: &str) -> Option<String> {
                 None if name == "theme" => wrong.extend(theme_problem(k, v)),
                 None if name == "gui" && k == "size" => wrong.extend(gui_size_problem(v)),
                 None if name == "robust" && keys.contains_key(k) => wrong.extend(robust_problem(k, v)),
+                // Clamped in `settings`: say so instead of silently using another width.
+                None if name == "editor" && (k == "tab_width" || k == "indent_size") => wrong.extend(
+                    v.as_integer()
+                        .filter(|n| !(1..=16).contains(n))
+                        .map(|n| format!("[editor] {k} {n} liegt nicht zwischen 1 und 16")),
+                ),
                 _ if !keys.contains_key(k) && !(name == "features" && keys.contains_key(&k.replace('-', "_"))) => {
                     unknown.push(format!("[{name}] {k}"));
                 }
@@ -798,5 +804,81 @@ mod tests {
         let on: toml::Table = toml::from_str(&on.join("\n")).unwrap();
         let defaults: toml::Table = toml::from_str(&toml::to_string(&Config::default()).unwrap()).unwrap();
         assert_eq!(on, defaults);
+    }
+}
+
+#[cfg(test)]
+mod qa7_tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_exam_end_is_no_problem_but_a_wrong_one_is() {
+        assert_eq!(problems("[editor]\nexam_end = \"\"\n"), None);
+        assert_eq!(problems("[editor]\nexam_end = \"  \"\n"), None);
+        assert_eq!(problems("[editor]\nexam_end = \"14:30\"\n"), None);
+        assert!(problems("[editor]\nexam_end = \"halb drei\"\n").unwrap().contains("exam_end"));
+    }
+
+    #[test]
+    fn a_size_key_outside_gui_and_other_gui_keys_are_checked_as_usual() {
+        assert_eq!(problems("[editor]\nsize = 12\n").as_deref(), Some("config.toml: unbekannt: [editor] size"));
+        assert_eq!(problems("[gui]\nsiz = 12\n").as_deref(), Some("config.toml: unbekannt: [gui] siz"));
+        assert!(problems("[gui]\nsize = 200\n").unwrap().contains("[gui] size 200"));
+    }
+
+    #[test]
+    fn associations_are_only_checked_in_files() {
+        let unknown = problems("[editor]\nassociations = { \"*.x\" = \"c\" }\n");
+        assert_eq!(unknown.as_deref(), Some("config.toml: unbekannt: [editor] associations"));
+        let other = problems("[files]\nsonst = { \"*.x\" = \"c\" }\n");
+        assert_eq!(other.as_deref(), Some("config.toml: unbekannt: [files] sonst"));
+    }
+
+    #[test]
+    fn a_misspelt_feature_is_unknown_and_dashes_only_stand_for_underscores() {
+        assert_eq!(problems("[features]\nfind-in-path = false\n"), None);
+        assert_eq!(problems("[features]\nlspp = false\n").as_deref(), Some("config.toml: unbekannt: [features] lspp"));
+    }
+
+    #[test]
+    fn an_indent_outside_1_to_16_is_reported_and_clamped() {
+        for k in ["tab_width", "indent_size"] {
+            for n in [0, 17, 400] {
+                let p = problems(&format!("[editor]\n{k} = {n}\n"));
+                assert_eq!(p, Some(format!("config.toml: [editor] {k} {n} liegt nicht zwischen 1 und 16")));
+            }
+            for n in [1, 16] {
+                assert_eq!(problems(&format!("[editor]\n{k} = {n}\n")), None);
+            }
+        }
+        let c: Config = toml::from_str("[editor]\ntab_width = 0\nindent_size = 400\n").unwrap();
+        assert_eq!((c.settings().tab_width, c.settings().indent_unit.len()), (1, 16));
+    }
+
+    #[test]
+    #[cfg(feature = "lang-python")]
+    fn a_language_by_its_alias_names_the_right_table() {
+        let p = problems("[lsp.py]\ncommand = [\"pylsp\"]\n").unwrap();
+        assert!(p.contains("[lsp.py] – gemeint ist [lsp.python]"), "{p}");
+        assert_eq!(problems("[lsp.python]\ncommand = [\"pylsp\"]\n"), None);
+    }
+
+    #[test]
+    fn a_config_toml_that_cannot_be_read_is_an_error_not_the_defaults() {
+        let d = std::env::temp_dir().join(format!("myde-qa7-cfg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("config.toml")).unwrap();
+        let r = Config::read(&d);
+        std::fs::remove_dir_all(&d).unwrap();
+        assert!(r.unwrap_err().starts_with("config.toml: "));
+    }
+
+    #[test]
+    fn a_tool_may_run_for_exactly_the_longest_timeout() {
+        let tool = |timeout: u64| format!("[tools.t]\ncommand = [\"sort\"]\ntimeout = {timeout}\n");
+        assert_eq!(problems(&tool(TOOL_TIMEOUT_MAX)), None);
+        assert_eq!(problems(&tool(1)), None);
+        assert!(problems(&tool(TOOL_TIMEOUT_MAX + 1)).unwrap().contains("timeout"));
+        assert!(problems(&tool(0)).unwrap().contains("timeout"));
     }
 }

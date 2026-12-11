@@ -267,3 +267,103 @@ mod qa4_tests {
         assert!(!root, "root only counts before the first section");
     }
 }
+
+#[cfg(test)]
+mod qa7_tests {
+    use super::*;
+
+    /// The section match with a fresh budget, as for one file (tests of single globs).
+    fn section_matches(glob: &str, rel: &[char]) -> bool {
+        super::section_matches(glob, rel, &mut MAX_WORK.clone())
+    }
+
+    #[test]
+    fn a_zero_indent_says_nothing_and_a_huge_one_stops_at_16() {
+        let d = std::env::temp_dir().join(format!("myde-qa7-ec-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let of = |text: &str| {
+            std::fs::write(d.join(".editorconfig"), text).unwrap();
+            Indent::of(&d.join("a.c"))
+        };
+        let zero = of("root = true\n[*]\nindent_size = 0\ntab_width = 0\n");
+        let big = of("root = true\n[*]\nindent_size = 17\ntab_width = 1\n");
+        std::fs::remove_dir_all(&d).unwrap();
+        assert_eq!(zero, Indent::default());
+        assert_eq!(big, Indent { tabs: None, size: Some(16), tab_width: Some(1) });
+    }
+
+    #[test]
+    fn a_zero_line_length_says_nothing() {
+        let d = std::env::temp_dir().join(format!("myde-qa7-ml-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let of = |text: &str| {
+            std::fs::write(d.join(".editorconfig"), text).unwrap();
+            max_line_length(&d.join("a.c"))
+        };
+        let (zero, one) =
+            (of("root = true\n[*]\nmax_line_length = 0\n"), of("root = true\n[*]\nmax_line_length = 1\n"));
+        std::fs::remove_dir_all(&d).unwrap();
+        assert_eq!((zero, one), (None, Some(1)));
+    }
+
+    #[test]
+    fn only_root_equals_true_before_the_sections_makes_a_root() {
+        assert!(!parse("root = false\n[*]\n").0);
+        assert!(!parse("charset = true\n[*]\n").0);
+        assert!(parse("root = true\n").0);
+    }
+
+    #[test]
+    fn escaped_and_unmatched_braces_are_plain_characters() {
+        let m = |glob: &str, path: &str| section_matches(glob, &path.chars().collect::<Vec<_>>());
+        assert!(m(r"\{a,b\}.c", "{a,b}.c") && !m(r"\{a,b\}.c", "a.c"));
+        assert!(m("a}.c", "a}.c"));
+        assert!(m("}{a,b}.c", "}b.c") && !m("}{a,b}.c", "}{a,b}.c"));
+        // The closing `]` of a set is no member of it.
+        assert!(!m("[ab].c", "].c") && m("[!ab].c", "].c") && !m("[!ab].c", "a.c"));
+    }
+
+    /// A project's `.editorconfig` is read on every open: no glob in it may hang the editor.
+    #[test]
+    fn many_stars_take_linear_time() {
+        let name: Vec<char> = "a".repeat(60).chars().collect();
+        assert!(!section_matches(&("*a".repeat(30) + "b"), &name));
+        assert!(!section_matches(&("**a".repeat(30) + "b"), &name));
+        assert!(section_matches(&"*a".repeat(30), &name));
+    }
+
+    #[test]
+    fn a_huge_section_header_is_ignored_instead_of_overflowing_the_stack() {
+        let name: Vec<char> = "a".repeat(60).chars().collect();
+        assert!(!section_matches(&"*".repeat(400_000), &name));
+        assert!(!section_matches(&("{".to_string() + &"aaaaaaaa,".repeat(3000) + "a}"), &name));
+        assert!(section_matches(&"*".repeat(1000), &name), "a long but sane glob still counts");
+    }
+
+    #[test]
+    fn long_alternatives_stay_within_the_work_budget() {
+        // 512 alternatives of 959 characters each fit in the budget of one file: they match.
+        let glob = "{a,b}".repeat(9) + &"?".repeat(950);
+        let name: Vec<char> = ("a".repeat(9) + &"x".repeat(950)).chars().collect();
+        assert!(section_matches(&glob, &name));
+        // 8192 of them (about 8 M characters) do not: the section matches nothing, quickly.
+        let glob = "{a,b}".repeat(13) + &"?".repeat(950);
+        let name: Vec<char> = ("a".repeat(13) + &"x".repeat(950)).chars().collect();
+        let t = std::time::Instant::now();
+        assert!(!section_matches(&glob, &name));
+        assert!(t.elapsed().as_secs() < 2, "{:?}", t.elapsed());
+        // 8 alternatives of the same length are fine.
+        let glob = "{a,b}".repeat(3) + &"?".repeat(950);
+        let name: Vec<char> = ("a".repeat(3) + &"x".repeat(950)).chars().collect();
+        assert!(section_matches(&glob, &name));
+    }
+
+    #[test]
+    fn a_glob_with_too_many_alternatives_matches_nothing_instead_of_filling_memory() {
+        let name: Vec<char> = "ab".repeat(40).chars().collect();
+        assert!(!section_matches(&"{a,b}".repeat(40), &name));
+        assert!(section_matches(&"{a,b}".repeat(10), &"ab".repeat(5).chars().collect::<Vec<_>>()));
+    }
+}
