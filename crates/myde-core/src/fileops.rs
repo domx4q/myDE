@@ -612,6 +612,15 @@ mod qa7_mut_data_tests {
         }
         assert!(!stored[0].stored.exists(), "15 bytes above the limit of 10: the oldest goes");
         assert!(stored[1].stored.exists() && stored[2].stored.exists());
+        // 6 bytes, limit 3: one entry is not enough, the two oldest go.
+        let t = Trash::new(d.join("trash2"), 3);
+        let mut stored = Vec::new();
+        for (i, name) in ["a.c", "b.c", "c.c"].iter().enumerate() {
+            fs::write(d.join(name), "12").unwrap();
+            stored.push(t.put(&d.join(name), i as u64, &[]).unwrap());
+        }
+        assert!(!stored[0].stored.exists() && !stored[1].stored.exists());
+        assert!(stored[2].stored.exists());
         let _ = fs::remove_dir_all(&d);
     }
 
