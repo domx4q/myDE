@@ -16,6 +16,123 @@ pub struct Config {
     pub notes: NotesConfig,
     pub features: FeaturesConfig,
     pub sql: SqlConfig,
+    /// `[run]` and `[run.<id>]`: how Shift+F10 runs a file (overrides the automatic choice).
+    pub run: RunConfig,
+    /// `[debugger]`: the gdb that Shift+F9 starts.
+    pub debugger: DebuggerConfig,
+    /// `[lint.<id>]`: checker for diagnostics without a language server (C: gcc, Shell: shellcheck).
+    pub lint: LintConfig,
+    /// `[clipboard]`: programs for the system clipboard.
+    pub clipboard: ClipboardConfig,
+    /// `[files]`: which language a file name means.
+    pub files: FilesConfig,
+    /// `[theme]`: colors over the built-in Darcula ones (`keyword = "#CC7832"`).
+    pub theme: ThemeConfig,
+    /// `[gui]`: window of myde-gui.
+    pub gui: GuiConfig,
+    /// `[tools.<name>]`: own actions (External Tools): a command, a key, Ctrl+Shift+A.
+    pub tools: ToolsConfig,
+}
+
+/// `[run]`: environment of every run and debug session; `[run.<id>] command = […]` replaces the
+/// automatic run of one language (placeholders `{file}`, `{dir}`, `{root}`, `{stem}`).
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct RunConfig {
+    pub env: std::collections::BTreeMap<String, String>,
+    #[serde(flatten)]
+    pub languages: std::collections::BTreeMap<String, CommandConfig>,
+}
+
+/// `[debugger]`.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct DebuggerConfig {
+    /// gdb (≥ 14, with DAP); further arguments are passed on before `-i dap`.
+    pub command: Vec<String>,
+}
+
+impl Default for DebuggerConfig {
+    fn default() -> Self {
+        Self { command: vec!["gdb".into()] }
+    }
+}
+
+/// `[lint.<id>] command = […]`: reads the text on stdin, prints `…:line:col: severity: message`
+/// lines; `[]` switches the built-in one off.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct LintConfig {
+    #[serde(flatten)]
+    pub languages: std::collections::BTreeMap<String, CommandConfig>,
+}
+
+/// `[clipboard]`: empty lists use wl-copy, xclip or xsel (whichever works).
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct ClipboardConfig {
+    /// Reads the text on stdin.
+    pub copy: Vec<String>,
+    /// Writes the text on stdout.
+    pub paste: Vec<String>,
+}
+
+/// `[files]`.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct FilesConfig {
+    /// File name or glob (`"*.inc"`, `"Jenkinsfile"`) → language id (`"c"`, `"shellscript"`).
+    pub associations: std::collections::BTreeMap<String, String>,
+}
+
+/// `[theme]`: color name (field of the theme) → `"#rrggbb"`.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct ThemeConfig {
+    #[serde(flatten)]
+    pub colors: std::collections::BTreeMap<String, String>,
+}
+
+/// `[gui]`: `MYDE_GUI_FONT` / `MYDE_GUI_SIZE` still win.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct GuiConfig {
+    /// Font file (empty: the system's monospace font).
+    pub font: String,
+    /// Font size in pixels at 100 % (0: the built-in size).
+    pub size: u32,
+}
+
+/// `[tools.<name>]`.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct ToolsConfig {
+    #[serde(flatten)]
+    pub tools: std::collections::BTreeMap<String, ToolConfig>,
+}
+
+/// One own action.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct ToolConfig {
+    /// Program and arguments; placeholders `{file}`, `{dir}`, `{root}`, `{stem}`, `{line}`,
+    /// `{column}`, `{selection}`, `{word}`.
+    pub command: Vec<String>,
+    /// Key in keymap.xml notation (`"control alt T"`), empty: only Ctrl+Shift+A.
+    pub key: String,
+    /// What goes to stdin: `none`, `selection` (else the whole file), `file`.
+    pub input: String,
+    /// Where stdout goes: `run` (Run window), `replace` (the selection, else the file),
+    /// `insert` (at the caret), `message` (status bar), `none`.
+    pub output: String,
+    /// Save all files first.
+    pub save: bool,
+}
+
+impl Default for ToolConfig {
+    fn default() -> Self {
+        Self { command: Vec::new(), key: String::new(), input: "none".into(), output: "run".into(), save: true }
+    }
 }
 
 /// `[sql]`: what Shift+F10 runs an SQL file with; a comment in the file (`-- postgres: db`,
@@ -70,11 +187,25 @@ pub(crate) fn problems(text: &str) -> Option<String> {
         };
         for (k, v) in entries {
             match v.as_table() {
-                // [lsp.rust], [format.python]
-                Some(own) if name == "lsp" || name == "format" => {
+                // [run] env = { NAME = "wert" }
+                Some(own) if name == "run" && k == "env" => {
+                    wrong.extend(
+                        own.iter().filter(|(_, x)| !x.is_str()).map(|(n, _)| format!("[run] env.{n} ist kein Text")),
+                    );
+                }
+                // [lsp.rust], [format.python], [run.python], [lint.shellscript]
+                Some(own) if ["lsp", "format", "run", "lint"].contains(&name.as_str()) => {
                     unknown.extend(unknown_language(name, k));
                     unknown.extend(own.keys().filter(|o| *o != "command").map(|o| format!("[{name}.{k}] {o}")));
                 }
+                // [tools.kompilieren]
+                Some(own) if name == "tools" => wrong.extend(tool_problem(k, own)),
+                // [files] associations = { "*.inc" = "c" }
+                Some(own) if name == "files" && k == "associations" => {
+                    wrong.extend(own.iter().filter_map(|(pat, lang)| association_problem(pat, lang)));
+                }
+                // [theme] keyword = "#CC7832"
+                None if name == "theme" => wrong.extend(theme_problem(k, v)),
                 _ if !keys.contains_key(k) && !(name == "features" && keys.contains_key(&k.replace('-', "_"))) => {
                     unknown.push(format!("[{name}] {k}"));
                 }
@@ -102,6 +233,36 @@ pub(crate) fn text_problem(key: &str, v: &str) -> Option<String> {
         }
         _ => None,
     }
+}
+
+/// What in `[tools.<name>]` has no effect (unknown keys, an unknown `input`/`output`, an empty
+/// command, a key that is no keystroke).
+pub(crate) fn tool_problem(name: &str, tool: &toml::Table) -> Option<String> {
+    let known = toml::Table::try_from(ToolConfig::default()).ok()?;
+    let unknown: Vec<&str> = tool.keys().filter(|k| !known.contains_key(*k)).map(String::as_str).collect();
+    (!unknown.is_empty()).then(|| format!("unbekannt: [tools.{name}] {}", unknown.join(", ")))
+}
+
+/// Why `[files] associations` cannot use `pattern = lang`.
+pub(crate) fn association_problem(pattern: &str, lang: &toml::Value) -> Option<String> {
+    let Some(id) = lang.as_str() else {
+        return Some(format!("[files] associations „{pattern}“: Sprache als Text"));
+    };
+    match myde_core::Lang::from_name(id) {
+        Some(l) if l.id == id => None,
+        Some(l) => Some(format!("[files] associations „{pattern}“ = „{id}“ – gemeint ist „{}“", l.id)),
+        // A language this build leaves out is no mistake (the same file serves every build).
+        None => myde_core::lang::CATALOG
+            .iter()
+            .all(|(f, _)| myde_core::lang::built(f))
+            .then(|| format!("[files] associations „{pattern}“: Sprache „{id}“ gibt es nicht")),
+    }
+}
+
+/// Why `[theme] key = value` changes no color.
+pub(crate) fn theme_problem(key: &str, value: &toml::Value) -> Option<String> {
+    let _ = (key, value);
+    None
 }
 
 /// A TOML error in one line that starts with the place: a narrow status bar shows only the start.

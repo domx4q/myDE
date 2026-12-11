@@ -594,3 +594,30 @@ Ohne Angabe bauen `install.sh`, `release.sh`, `repro.sh` und `system-build.sh` a
 Sprachen außer C weg (`lang-cpp`, `lang-rust`, …).
 Editor, Tabs, Suchen in der Datei, Projektbaum, Goto, Speichern, Journal und Local History sind immer
 dabei.
+
+## Nachträglich anpassen (ohne neues Programm)
+
+Ist myDE einmal installiert, lässt sich fast alles über Dateien im Einstellungsordner ändern – ohne neu
+zu bauen oder zu installieren. Der Ordner ist `MYDE_CONFIG_DIR`, sonst `config/` neben dem Programm,
+sonst `~/.config/myde`; `myde --check` zeigt, welcher gilt, und meldet Fehler in allen Dateien darin.
+Kaputte Dateien ändern nichts: myDE nimmt dann die eingebauten Werte und sagt, was nicht stimmt.
+
+| Datei | Was |
+|---|---|
+| `config.toml` | Einstellungen (Vorlage mit allen Standardwerten: `dist/config.toml`); in myDE gespeichert gilt sie sofort |
+| `keymap.xml` | Tasten, JetBrains-Format; ersetzt einzelne Belegungen |
+| `templates.toml` | Live Templates; gleicher Name ersetzt ein eingebautes |
+| `glossary.toml` | Glossar; gleicher Begriff ersetzt einen eingebauten |
+| `notes/` | Notizen |
+
+### Ausführen und Debuggen
+
+### Prüfung ohne Sprachserver
+
+### Dateitypen und Zwischenablage
+
+### Farben und Schrift
+
+### Eigene Aktionen
+
+### Verhalten des Editors

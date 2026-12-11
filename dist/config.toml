@@ -63,6 +63,49 @@
 # engine = "sqlite"
 # database = ""
 
+[run]
+## Umgebungsvariablen für jedes Ausführen und Debuggen, z. B. env = { ASAN_OPTIONS = "detect_leaks=0" }
+# env = {}
+## Eigener Befehl statt des automatischen für eine Sprache (je zwei Zeilen, am Dateiende):
+## [run.python]  /  command = ["python3", "-X", "dev", "{file}"]
+## Platzhalter: {file} {dir} {root} {stem}. Makefile/CMakeLists.txt und Run-Konfigurationen gehen vor.
+
+[debugger]
+## gdb ab Version 14; weitere Argumente kommen vor „-i dap“.
+# command = ["gdb"]
+
+[lint]
+## Prüfung ohne Sprachserver: Text über stdin, Ausgabe „…:Zeile:Spalte: error: Text“.
+## Eigene oder andere Prüfung (zwei Zeilen, am Dateiende): [lint.python]  /  command = ["pyflakes", "-"]
+## command = [] schaltet die eingebaute ab (C: gcc -fsyntax-only, Shell: shellcheck).
+
+[clipboard]
+## Programme für die Zwischenablage; [] nimmt wl-copy, xclip oder xsel.
+# copy = []
+# paste = []
+
+[files]
+## Dateiname oder Muster → Sprache, z. B. associations = { "*.inc" = "c", "Jenkinsfile" = "shellscript" }
+# associations = {}
+
+[theme]
+## Farben statt der eingebauten (Darcula), z. B. keyword = "#CC7832", bg = "#1E1F22".
+## Namen: siehe Anleitung, Abschnitt „Nachträglich anpassen“.
+
+[gui]
+## myde-gui: Schriftdatei und Größe in Pixeln (0: eingebaut); MYDE_GUI_FONT/MYDE_GUI_SIZE gehen vor.
+# font = ""
+# size = 0
+
+[tools]
+## Eigene Aktionen: in Ctrl+Shift+A, mit Taste (je ein Block, am Dateiende):
+## [tools.wc]
+## command = ["wc", "-l", "{file}"]
+## key = "control alt W"
+## output = "message"
+## Platzhalter: {file} {dir} {root} {stem} {line} {column} {selection} {word}
+## input: none | selection | file; output: run | replace | insert | message | none; save = true
+
 [notes]
 ## PDFs in den Notizen als Text (apt: poppler-utils) und Betrachter für F4 (apt: xdg-utils).
 # pdf_text = ["pdftotext", "-layout"]
