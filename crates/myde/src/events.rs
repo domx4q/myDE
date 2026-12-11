@@ -153,6 +153,14 @@ impl App {
     pub fn handle_key(&mut self, k: KeyEvent) {
         self.status = None;
         self.hint_read = true;
+        // The emergency screen promises saving and quitting; it draws no dialog that could take
+        // these keys first (crate::health).
+        if self.health.emergency() {
+            if let Some(id) = self.key_actions(&k).into_iter().find(|id| id == "SaveAll" || id == "Exit") {
+                actions::dispatch(self, &id);
+                return;
+            }
+        }
         #[cfg(feature = "lsp")]
         if self.rename_wait_key(k) {
             return;

@@ -492,9 +492,11 @@ impl App {
             String::new(),
             self.status().unwrap_or_default().to_string(),
         ];
+        // Only a message is drawn; any other dialog is named, it takes the keys but SaveAll and Exit.
         let message: Vec<String> = match &self.overlay {
             Overlay::Message(m) => m.lines().map(str::to_string).collect(),
-            _ => Vec::new(),
+            Overlay::None => Vec::new(),
+            o => vec![format!("Dialog offen: {} – Esc schließt", dialog_name(o))],
         };
         let lines = lines.into_iter().chain([String::new()]).chain(message);
         // Long lines (the crash.log path) wrap: a narrow terminal still shows all of it.
@@ -507,5 +509,23 @@ impl App {
         for (y, row) in (area.y..area.bottom()).zip(rows) {
             buf.set_stringn(area.x, y, row, width, ratatui::style::Style::default());
         }
+    }
+}
+
+/// The emergency screen's name of a dialog it does not draw.
+fn dialog_name(o: &Overlay) -> &'static str {
+    match o {
+        Overlay::Find(_) => "Suchleiste",
+        Overlay::GotoLine(_) => "Gehe zu Zeile",
+        Overlay::Goto(_) => "Suchen/Gehe zu",
+        Overlay::Settings(_) => "Einstellungen",
+        Overlay::Recovery(_) => "Wiederherstellung",
+        Overlay::History(_) => "Lokale Historie",
+        Overlay::ExternalChange(_) => "Datei außerhalb geändert",
+        Overlay::Confirm(_) => "Rückfrage",
+        Overlay::FileOp(_) => "Dateioperation",
+        Overlay::Diff(_) => "Vergleich",
+        Overlay::Doc(_) => "Dokumentation",
+        _ => "Dialog",
     }
 }

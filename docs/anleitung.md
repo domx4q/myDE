@@ -98,7 +98,8 @@ Statusleiste nennt ihn („Terminal: interner Fehler – neu gestartet, Details 
 Fehlern in einer Minute bleibt er aus: sein Fenster schließt, die Statusleiste zeigt z. B. „⚠ Terminal aus“,
 Editor, Speichern, Journal und Beenden laufen weiter. Wieder einschalten: Ctrl+Shift+A „Komponenten neu
 starten“. Kann myDE den Bildschirm gar nicht mehr zeichnen, schließt es Dialog und Fenster; hilft das nicht,
-steht nur noch ein Notbildschirm da – Ctrl+S speichert, Ctrl+Shift+Q beendet auch dann.
+steht nur noch ein Notbildschirm da – Ctrl+S speichert, Ctrl+Shift+Q beendet auch dann, selbst wenn
+ein (dort unsichtbarer) Dialog offen ist; der Notbildschirm nennt ihn, Esc schließt ihn.
 
 ## Terminal ohne kitty
 
