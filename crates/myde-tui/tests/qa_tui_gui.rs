@@ -8,6 +8,7 @@ use myde_core::markdown::{Line, Look};
 use myde_core::textsel::TextSel;
 use myde_core::{Document, Selection, Selections, Settings};
 use myde_tui::chrome::{self, StatusInfo, TabInfo};
+use myde_tui::console;
 use myde_tui::debugwin::{self, DebugWin, Pane, VarRow};
 use myde_tui::editor::{self, Deco};
 use myde_tui::field::TextField;
@@ -323,6 +324,27 @@ fn every_widget_survives_every_area_and_stays_inside() {
                     let cur = editor::render_editor(b, a, &d, &mut view, &mut hl, &deco, &t, &Settings::default());
                     if let Some((x, y)) = cur {
                         assert!(a.contains((x, y).into()), "cursor ({x}, {y}) outside {a:?}");
+                    }
+                }
+            });
+            check(&format!("hint {tag}"), screen, area, |b, a| chrome::render_hint(b, a, s));
+            check(&format!("console {tag}"), screen, area, |b, a| {
+                // A program screen smaller and one larger than the area, a wide char at its edge.
+                for (rows, cols) in [(3, 12), (60, 500)] {
+                    let mut p = vt100::Parser::new(rows, cols, 0);
+                    p.process(
+                        format!("{s}\r\n\x1b[1;31m{s}\x1b[0m\r\n{}日", " ".repeat(usize::from(cols) - 1)).as_bytes(),
+                    );
+                    let marks = [
+                        console::Mark { row: 0, from: 0, to: u16::MAX, color: t.error, selected: true },
+                        console::Mark { row: 900, from: 3, to: 1, color: t.error, selected: false },
+                    ];
+                    let sel = TextSel { anchor: (0, 2), head: (1, 400) };
+                    for focused in [false, true] {
+                        let cur = console::render_console(b, a, s, p.screen(), &marks, Some((&sel, 0)), focused, &t);
+                        if let Some((x, y)) = cur {
+                            assert!(a.contains((x, y).into()), "cursor ({x}, {y}) outside {a:?}");
+                        }
                     }
                 }
             });
