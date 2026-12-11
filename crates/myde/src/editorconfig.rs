@@ -3,7 +3,7 @@
 //! their own configuration.
 
 use myde_core::Settings;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 /// The indentation an `.editorconfig` sets for a file; `None` where it says nothing.
@@ -119,16 +119,31 @@ fn parse(text: &str) -> (bool, Vec<Section>) {
 /// Whether the section `glob` covers `rel`, the file's path below the `.editorconfig`. A glob
 /// without `/` matches the file name in every folder, one with `/` the path from there.
 fn section_matches(glob: &str, rel: &[char]) -> bool {
+    // Longer ones are no real section (a broken or generated file): matching costs time and
+    // stack per character.
+    if glob.chars().count() > MAX_GLOB {
+        return false;
+    }
     let glob = match glob.strip_prefix('/') {
         Some(g) => g.to_string(),
         None if glob.contains('/') => glob.to_string(),
         None => format!("**/{glob}"),
     };
-    alternatives(&glob).iter().any(|g| glob_match(&g.chars().collect::<Vec<_>>(), rel))
+    let mut budget = MAX_ALTERNATIVES;
+    alternatives(&glob, &mut budget).iter().any(|g| glob_match(&g.chars().collect::<Vec<_>>(), rel))
 }
 
-/// The globs `{a,b}` stands for (nested too); braces without a comma are plain characters.
-fn alternatives(glob: &str) -> Vec<String> {
+/// Characters of a section glob, and the globs its braces may stand for (`{a,b}{a,b}…` doubles
+/// them with every pair): beyond these the section is ignored or only its first ones count.
+const MAX_GLOB: usize = 1024;
+const MAX_ALTERNATIVES: usize = 1024;
+
+/// The globs `{a,b}` stands for (nested too), at most `budget` more of them; braces without a
+/// comma are plain characters.
+fn alternatives(glob: &str, budget: &mut usize) -> Vec<String> {
+    if *budget == 0 {
+        return Vec::new();
+    }
     let c: Vec<char> = glob.chars().collect();
     let text = |from: usize, to: usize| c[from..to].iter().collect::<String>();
     let (mut i, mut open, mut depth, mut cuts) = (0, 0, 0, Vec::new());
@@ -149,7 +164,7 @@ fn alternatives(glob: &str) -> Vec<String> {
                     let (head, tail) = (text(0, open), text(i + 1, c.len()));
                     return cuts
                         .windows(2)
-                        .flat_map(|w| alternatives(&format!("{head}{}{tail}", text(w[0] + 1, w[1]))))
+                        .flat_map(|w| alternatives(&format!("{head}{}{tail}", text(w[0] + 1, w[1])), budget))
                         .collect();
                 }
             }
@@ -157,20 +172,32 @@ fn alternatives(glob: &str) -> Vec<String> {
         }
         i += 1;
     }
+    *budget -= 1;
     vec![glob.to_string()]
 }
 
 /// `*` (not over `/`), `**` (also over `/`; `**/` also for no folder), `?`, `[ab]`, `[a-z]`,
 /// `[!a]` and `\` before a plain character.
 fn glob_match(p: &[char], s: &[char]) -> bool {
-    match p {
+    matches(p, s, &mut HashSet::new())
+}
+
+/// `glob_match` that remembers the rests of pattern and path (by their lengths) that do not
+/// match: without that `*a*a*a…b` tries every way to split the path.
+fn matches(p: &[char], s: &[char], failed: &mut HashSet<(usize, usize)>) -> bool {
+    if failed.contains(&(p.len(), s.len())) {
+        return false;
+    }
+    let hit = match p {
         [] => s.is_empty(),
         ['*', '*', rest @ ..] => {
-            rest.strip_prefix(&['/']).is_some_and(|r| glob_match(r, s))
-                || (0..=s.len()).any(|i| glob_match(rest, &s[i..]))
+            rest.strip_prefix(&['/']).is_some_and(|r| matches(r, s, failed))
+                || (0..=s.len()).any(|i| matches(rest, &s[i..], failed))
         }
-        ['*', rest @ ..] => (0..=s.len()).take_while(|&i| i == 0 || s[i - 1] != '/').any(|i| glob_match(rest, &s[i..])),
-        ['?', rest @ ..] => s.first().is_some_and(|&c| c != '/') && glob_match(rest, &s[1..]),
+        ['*', rest @ ..] => {
+            (0..=s.len()).take_while(|&i| i == 0 || s[i - 1] != '/').any(|i| matches(rest, &s[i..], failed))
+        }
+        ['?', rest @ ..] => s.first().is_some_and(|&c| c != '/') && matches(rest, &s[1..], failed),
         ['[', rest @ ..] if rest.contains(&']') => {
             let not = rest.first() == Some(&'!');
             let set = &rest[not as usize..];
@@ -186,10 +213,14 @@ fn glob_match(p: &[char], s: &[char]) -> bool {
                     i += 1;
                 }
             }
-            c != '/' && hit != not && end < set.len() && glob_match(&set[end + 1..], &s[1..])
+            c != '/' && hit != not && end < set.len() && matches(&set[end + 1..], &s[1..], failed)
         }
-        ['\\', c, rest @ ..] | [c, rest @ ..] => s.first() == Some(c) && glob_match(rest, &s[1..]),
+        ['\\', c, rest @ ..] | [c, rest @ ..] => s.first() == Some(c) && matches(rest, &s[1..], failed),
+    };
+    if !hit {
+        failed.insert((p.len(), s.len()));
     }
+    hit
 }
 
 #[cfg(test)]
