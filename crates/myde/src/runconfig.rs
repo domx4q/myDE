@@ -32,8 +32,9 @@ pub fn path(root: &Path) -> PathBuf {
 /// Configurations of the project; a broken file gives none and a message, two with one name
 /// a message too (the list stays usable for starting, never for writing).
 pub fn load(root: &Path) -> (Vec<RunConfig>, Option<String>) {
-    match std::fs::read_to_string(path(root)) {
-        Ok(s) => match toml::from_str::<RunFile>(&s) {
+    let mut s = String::new();
+    match crate::buildopts::read_small(&path(root), &mut s) {
+        Ok(_) => match toml::from_str::<RunFile>(&s) {
             Ok(mut f) => {
                 for c in &mut f.config {
                     if let Ok(file) = normalize(root, &c.file) {

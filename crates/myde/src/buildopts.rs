@@ -21,13 +21,19 @@ pub fn path(root: &Path) -> PathBuf {
     root.join(".myde/build.toml")
 }
 
+/// Reads a project settings file into `text`: a regular file only (a FIFO would block forever)
+/// and at most 64 KB (a planted link to /dev/zero must not eat the memory).
+pub(crate) fn read_small(path: &Path, text: &mut String) -> std::io::Result<usize> {
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(std::io::Error::other("keine normale Datei"));
+    }
+    std::io::Read::read_to_string(&mut std::io::Read::take(std::fs::File::open(path)?, 1 << 16), text)
+}
+
 /// The options of the subproject `root`; none without a file, none and a message when broken.
 pub fn load(root: &Path) -> (BuildOptions, Option<String>) {
     let mut text = String::new();
-    // At most 64 KB: a planted link to /dev/zero must not eat the memory.
-    let read = std::fs::File::open(path(root))
-        .and_then(|f| std::io::Read::read_to_string(&mut std::io::Read::take(f, 1 << 16), &mut text));
-    match read {
+    match read_small(&path(root), &mut text) {
         Ok(_) => match toml::from_str::<BuildOptions>(&text) {
             Ok(o) => (o, None),
             Err(e) => {

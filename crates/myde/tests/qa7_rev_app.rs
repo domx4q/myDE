@@ -205,6 +205,37 @@ fn find_matches_do_not_move_to_the_tab_that_takes_a_closed_one_s_place() {
     let _ = fs::remove_dir_all(&d);
 }
 
+#[cfg(feature = "run")]
+/// `f(root)` in a thread; `None` when it did not return within 3 s (it hangs).
+fn within_3s<T: Send + 'static>(root: &Path, f: fn(&Path) -> T) -> Option<T> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let root = root.to_path_buf();
+    std::thread::spawn(move || {
+        let _ = tx.send(f(&root));
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(3)).ok()
+}
+
+/// A project's `.myde/run.toml` and `.myde/build.toml` that are FIFOs (a packed exam folder can
+/// carry anything): reading them blocked the UI thread forever on Shift+F10 / Ctrl+F9.
+#[cfg(feature = "run")]
+#[test]
+fn project_settings_that_are_fifos_do_not_hang() {
+    let d = tmp("fifo");
+    fs::create_dir_all(d.join(".myde")).unwrap();
+    for name in ["run.toml", "build.toml"] {
+        let p = d.join(".myde").join(name);
+        let c = std::ffi::CString::new(p.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: a valid NUL-terminated path.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o644) }, 0, "mkfifo");
+    }
+    let run = within_3s(&d, myde::runconfig::load).expect("run.toml: hangs");
+    assert!(run.0.is_empty() && run.1.is_some(), "{run:?}");
+    let build = within_3s(&d, myde::buildopts::load).expect("build.toml: hangs");
+    assert!(build.1.is_some(), "{build:?}");
+    let _ = fs::remove_dir_all(&d);
+}
+
 #[cfg(feature = "vim")]
 mod vim {
     use super::*;
