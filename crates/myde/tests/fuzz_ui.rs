@@ -301,3 +301,233 @@ fn random_ui_events_never_crash() {
 fn random_ui_events_never_crash_in_vim_mode() {
     fuzz(true, 0x1234_5678_9abc_def1);
 }
+
+/// A language server that answers every request with positions past the end of the file,
+/// reversed and overlapping ranges, huge numbers, unknown files and odd shapes, while tabs are
+/// closed and reopened under pending requests: nothing may panic, carets stay in the text.
+#[cfg(feature = "lsp")]
+#[test]
+fn hostile_language_server_and_tab_close_never_crash() {
+    use myde_lsp::serde_json::{Value, json};
+    let env = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<u64>().ok());
+    let steps = env("MYDE_FUZZ_STEPS").unwrap_or(300);
+    let mut r = Rng(env("MYDE_FUZZ_SEED").unwrap_or(0x5eed_1a5b_0b0e_7a11) | 1);
+    let d = tmp("hostile-lsp");
+    let names = ["a.c", "b.c", "c.h"];
+    let files: Vec<PathBuf> = names.iter().map(|n| d.join(n)).collect();
+    fs::write(&files[0], "int f(int a) {\n    return a;\n}\n\nint main(void) {\n    return f(1);\n}\n").unwrap();
+    fs::write(&files[1], "日本 👍🏽 é\n\tx\n").unwrap();
+    fs::write(&files[2], "").unwrap();
+    let uri = |p: &Path| myde_lsp::protocol::path_to_uri(p);
+    let (ua, ub) = (uri(&files[0]), uri(&files[1]));
+    let pos = |l: u64, c: u64| json!({"line": l, "character": c});
+    let rng = |a: Value, b: Value| json!({"start": a, "end": b});
+    let ranges = [
+        rng(pos(0, 0), pos(0, 3)),
+        rng(pos(9999, 0), pos(9999, 5)),
+        rng(pos(0, 9999), pos(1, 99999)),
+        rng(pos(5, 4), pos(0, 1)),
+        rng(pos(4_294_967_295, 4_294_967_295), pos(4_294_967_295, 4_294_967_295)),
+        rng(pos(0, 1), pos(0, 2)),
+        rng(pos(0, 2), pos(0, 1)),
+    ];
+    let uris = [ua.clone(), ub.clone(), "file:///nonexistent/dir/x.c".into(), "not a uri".into(), String::new()];
+    let loc = |i: usize, j: usize| json!({"uri": uris[i % uris.len()], "range": ranges[j % ranges.len()]});
+    let edits = |k: usize| -> Value {
+        (0..3).map(|j| json!({"range": ranges[(k + j) % ranges.len()], "newText": "zz\n"})).collect()
+    };
+    let all = |f: &dyn Fn(usize) -> Value| -> Value { json!({"__seq": (0..ranges.len()).map(f).collect::<Vec<_>>()}) };
+    let wedit =
+        |k: usize| json!({"changes": {ua.clone(): edits(k), ub.clone(): edits(k + 1), "file:///nowhere.c": edits(k)}});
+    let item = |k: usize| {
+        json!({"name": "f", "kind": 12, "uri": uris[k % uris.len()], "range": ranges[k % ranges.len()],
+                                 "selectionRange": ranges[(k + 1) % ranges.len()]})
+    };
+    let script = json!({
+        "capabilities": {
+            "positionEncoding": "utf-16",
+            "textDocumentSync": 2,
+            "definitionProvider": true, "declarationProvider": true, "typeDefinitionProvider": true,
+            "implementationProvider": true, "referencesProvider": true, "documentHighlightProvider": true,
+            "hoverProvider": true, "documentSymbolProvider": true, "codeActionProvider": true,
+            "selectionRangeProvider": true, "callHierarchyProvider": true, "inlayHintProvider": true,
+            "executeCommandProvider": {"commands": ["x"]},
+            "renameProvider": {"prepareProvider": true},
+            "completionProvider": {"triggerCharacters": [".", ">"]},
+            "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
+            "semanticTokensProvider": {"legend": {"tokenTypes": ["function", "variable"], "tokenModifiers": []}, "full": true}
+        },
+        "textDocument/definition": all(&|k| if k % 2 == 0 { loc(k, k) } else { json!([loc(k, k), loc(k + 1, k + 2)]) }),
+        "textDocument/declaration": all(&|k| json!([{"targetUri": uris[k % uris.len()], "targetRange": ranges[k],
+                                                     "targetSelectionRange": ranges[(k + 3) % ranges.len()]}])),
+        "textDocument/typeDefinition": all(&|k| loc(k + 1, k)),
+        "textDocument/implementation": all(&|k| json!([loc(k, k), loc(k, k + 1)])),
+        "textDocument/references": all(&|k| (0..4).map(|j| loc(k + j, k * j)).collect()),
+        "textDocument/documentHighlight": all(&|k| json!([{"range": ranges[k]}, {"range": ranges[(k + 2) % ranges.len()], "kind": 99}])),
+        "textDocument/hover": all(&|k| json!({"contents": {"kind": "markdown", "value": "`x`\n\n```c\nint f(\n```"}, "range": ranges[k]})),
+        "textDocument/completion": all(&|k| json!({"isIncomplete": k % 2 == 0, "items": [
+            {"label": "foo", "textEdit": {"range": ranges[k], "newText": "foo"},
+             "additionalTextEdits": edits(k + 1)},
+            {"label": "", "insertText": "${1:a}$0${2", "insertTextFormat": 2},
+            {"label": "bar", "textEdit": {"insert": ranges[k], "replace": ranges[(k + 1) % ranges.len()], "newText": "bar()"}}]})),
+        "textDocument/signatureHelp": all(&|k| json!({"signatures": [{"label": "f(int a)",
+            "parameters": [{"label": [99, 3]}, {"label": [2, 4_294_967_295u64]}, {"label": "zz"}]}],
+            "activeSignature": k * 3, "activeParameter": k * 5})),
+        "textDocument/prepareRename": all(&|k| match k % 3 { 0 => ranges[k].clone(), 1 => json!({"range": ranges[k], "placeholder": "f"}), _ => json!({"defaultBehavior": true}) }),
+        "textDocument/rename": all(&|k| if k % 2 == 0 { wedit(k) } else {
+            json!({"documentChanges": [{"textDocument": {"uri": ua, "version": 999}, "edits": edits(k)}]}) }),
+        "textDocument/codeAction": all(&|k| json!([{"title": "fix", "edit": wedit(k)},
+            {"title": "cmd", "command": {"title": "c", "command": "x", "arguments": []}}])),
+        "textDocument/documentSymbol": all(&|k| if k % 2 == 0 {
+            json!([{"name": "f", "kind": 999, "range": ranges[k], "selectionRange": ranges[(k + 1) % ranges.len()],
+                    "children": [{"name": "", "kind": 12, "range": ranges[(k + 2) % ranges.len()], "selectionRange": ranges[k]}]}])
+        } else { json!([{"name": "g", "kind": 12, "location": loc(k, k)}]) }),
+        "textDocument/selectionRange": all(&|k| json!([{"range": ranges[k], "parent": {"range": ranges[(k + 1) % ranges.len()]}}])),
+        "textDocument/semanticTokens/full": all(&|k| json!({"data": [0, 0, 5, 0, 0, 9999, 9999, 99, 99, 99,
+            0, 4_294_967_295u64, 3, 1, 0, k, 1, 2, 0, 0, 0, 0, 4_294_967_295u64, 0, 0]})),
+        "textDocument/inlayHint": all(&|k| json!([{"position": ranges[k]["start"], "label": "x:"},
+            {"position": ranges[k]["end"], "label": [{"value": "y"}, {"value": ""}]}])),
+        "textDocument/prepareCallHierarchy": all(&|k| json!([item(k)])),
+        "callHierarchy/incomingCalls": all(&|k| json!([{"from": item(k + 1), "fromRanges": [ranges[k], ranges[(k + 4) % ranges.len()]]}])),
+        "callHierarchy/outgoingCalls": all(&|k| json!([{"to": item(k + 2), "fromRanges": [ranges[k]]}])),
+        "workspace/executeCommand": Value::Null,
+        "diagnostics": (0..ranges.len()).map(|k| json!({"range": ranges[k], "message": "m\u{0}\nn", "severity": k * 3})).collect::<Value>(),
+        "then": {"textDocument/hover": {"method": "workspace/applyEdit", "params": {"edit": wedit(3)}}},
+        "record": d.join("record.txt").display().to_string()
+    });
+    // Beside the built myde, not beside the test: with `build.build-dir` the tests run elsewhere.
+    let bin = Path::new(env!("CARGO_BIN_EXE_myde")).with_file_name("examples/fake_lsp");
+    fs::write(d.join("script.json"), script.to_string()).unwrap();
+    fs::write(
+        d.join("config/config.toml"),
+        format!(
+            "[lsp]\ncommand = [{:?}, {:?}]\n",
+            bin.display().to_string(),
+            d.join("script.json").display().to_string()
+        ),
+    )
+    .unwrap();
+    let mut a = App::new(Options {
+        files: files.clone(),
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    let lsp_ids = [
+        "GotoDeclaration",
+        "GotoImplementation",
+        "GotoTypeDeclaration",
+        "FindUsages",
+        "ShowUsages",
+        "HighlightUsagesInFile",
+        "QuickJavaDoc",
+        "CodeCompletion",
+        "SmartTypeCompletion",
+        "ParameterInfo",
+        "RenameElement",
+        "ShowIntentionActions",
+        "CallHierarchy",
+        "FileStructurePopup",
+        "GotoSymbol",
+        "EditorSelectWord",
+        "EditorUnSelectWord",
+        "ToggleInlayHints",
+        "ExpressionTypeInfo",
+        "GotoNextError",
+        "GotoPreviousError",
+        "ShowErrorDescription",
+        "Back",
+        "Forward",
+        "Inline",
+        "IntroduceVariable",
+        "SafeDelete",
+        "$Undo",
+        "$Redo",
+    ];
+    let mut size = (80, 24);
+    let mut term = Terminal::new(TestBackend::new(size.0, size.1)).unwrap();
+    for step in 0..steps {
+        let mut ev = String::new();
+        match r.next() % 100 {
+            0..=39 => {
+                let k = random_key(&mut r);
+                if !matches!(k.code, KeyCode::F(_)) && !(k.modifiers.contains(M::ALT) && k.code == KeyCode::Char('f')) {
+                    ev = format!("{k:?}");
+                    a.handle_event(Event::Key(k));
+                }
+            }
+            40..=64 => {
+                let id = r.pick(&lsp_ids);
+                ev = id.to_string();
+                myde::actions::dispatch(&mut a, id);
+            }
+            65..=69 => {
+                // Accept whatever popup is open (completion, rename, intentions, usages, symbols).
+                ev = "Enter".into();
+                a.handle_event(Event::Key(KeyEvent::new(KeyCode::Enter, M::NONE)));
+            }
+            70..=77 => {
+                // Close the tab while requests may be pending; sometimes reopen another file.
+                ev = "close".into();
+                myde::actions::dispatch(&mut a, "CloseContent");
+                if r.next() % 2 == 0 {
+                    a.open(&files[r.next() as usize % files.len()]);
+                }
+            }
+            78..=81 => {
+                ev = "tab".into();
+                myde::actions::dispatch(&mut a, r.pick(&["NextTab", "PreviousTab"]));
+            }
+            82..=88 => {
+                let m = random_mouse(&mut r, size);
+                ev = format!("{m:?}");
+                a.handle_event(Event::Mouse(m));
+            }
+            89..=91 => {
+                size = r.pick(&[(1, 1), (2, 2), (12, 4), (40, 10), (80, 24), (2000, 40), (120, 300)]);
+                ev = format!("resize {size:?}");
+                term = Terminal::new(TestBackend::new(size.0, size.1)).unwrap();
+                a.handle_event(Event::Resize(size.0, size.1));
+            }
+            92..=93 => {
+                ev = "paste".into();
+                a.handle_event(Event::Paste(r.pick(&["日本\t👍\u{301}\n", "\u{0}\u{1b}[31m", "f(", "a."]).repeat(3)));
+            }
+            _ => {
+                ev = "Esc".into();
+                a.handle_event(Event::Key(KeyEvent::new(KeyCode::Esc, M::NONE)));
+            }
+        }
+        // Let the server's answers arrive, sometimes before, sometimes after the next event.
+        if r.next() % 3 != 0 {
+            std::thread::sleep(std::time::Duration::from_millis(r.next() % 8));
+        }
+        a.poll_lsp();
+        a.tick(std::time::Instant::now());
+        a.after_event();
+        if a.docs.is_empty() {
+            a.open(&files[0]);
+        }
+        for dv in &a.docs {
+            let len = dv.doc.rope().len_chars();
+            assert!(
+                dv.doc.sels().ranges().iter().all(|s| s.head <= len && s.anchor <= len),
+                "step {step} ({ev}): caret out of text"
+            );
+        }
+        term.draw(|f| a.render(f)).unwrap();
+    }
+    // The server must really have been asked, or this test proves nothing.
+    let record = fs::read_to_string(d.join("record.txt")).unwrap_or_default();
+    if std::env::var_os("MYDE_FUZZ_TRACE").is_some() {
+        let mut seen = std::collections::BTreeMap::new();
+        for l in record.lines() {
+            *seen.entry(l.split('\t').next().unwrap_or("")).or_insert(0) += 1;
+        }
+        eprintln!("{seen:?}");
+    }
+    for m in ["textDocument/didOpen", "textDocument/definition", "textDocument/completion"] {
+        assert!(record.contains(m), "the server never got {m}");
+    }
+    let _ = fs::remove_dir_all(&d);
+}

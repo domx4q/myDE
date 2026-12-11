@@ -512,6 +512,9 @@ globalen Optionen bleiben unter Ctrl+Alt+S › Bauen. `-m32` braucht `sudo apt i
 | `.js`, `.ts` | `node datei`; TypeScript vor Node 22.6 erst mit `tsc` nach `build/ts/` | `nodejs`, für `.ts` `node-typescript` |
 | `.java` | `java Datei.java`; benutzt sie andere `.java` des Projekts: `javac` nach `build/java/`, dann `java` | `default-jdk` |
 
+Baut ein Makefile/CMake mehrere Programme, fragt eine Liste, welches starten soll; endet der Bau,
+während ein anderer Dialog offen ist, bleibt der Dialog und die Statuszeile nennt `Shift+F10` für die Liste.
+
 `Ctrl+F9` baut nur; bei Dateien ohne Bauschritt (Python, Shell, Go, JavaScript, SQL) sagt die Statuszeile das.
 Einen anderen Befehl je Sprache und Umgebungsvariablen für alle Programme stellt `config.toml` ein, siehe
 [Ausführen und Debuggen](#ausführen-und-debuggen).

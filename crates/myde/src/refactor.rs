@@ -33,7 +33,7 @@ const RENAME_WAIT_TEXT: &str = "Umbenennen: warte auf den Sprachserver … (Esc 
 /// before the rename starts, or the late answer no longer fits and only the caret's word changes.
 pub struct RenameWait {
     /// The request waited for.
-    id: u64,
+    pub(crate) id: u64,
     keys: Vec<KeyEvent>,
     since: Instant,
 }
@@ -262,7 +262,7 @@ impl App {
                 .cloned()
                 .unwrap_or_default(),
         };
-        format!("{name}:{}  {}", line + 1, text.trim())
+        format!("{name}:{}  {}", u64::from(line) + 1, text.trim())
     }
 }
 
@@ -992,5 +992,31 @@ impl App {
             format!("{count} unbenutzte Includes entfernt")
         };
         self.set_status(what);
+    }
+}
+
+#[cfg(test)]
+mod qa7_tests {
+    use crate::app::{App, Options};
+
+    /// A usage on any u32 line (past the end of the file) gets a row without overflowing.
+    #[test]
+    fn usage_row_of_the_last_u32_line() {
+        let d = std::env::temp_dir().join(format!("myde-qa7-usage-row-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("config")).unwrap();
+        std::fs::write(d.join("config/config.toml"), "[lsp]\ncommand = []\n").unwrap();
+        std::fs::write(d.join("a.c"), "int x;\n").unwrap();
+        std::fs::write(d.join("b.c"), "int y;\n").unwrap();
+        let a = App::new(Options {
+            files: vec![d.join("a.c")],
+            state_dir: d.join("state"),
+            config_dir: d.join("config"),
+            system_clipboard: false,
+        });
+        let rows =
+            a.usage_rows(&[(d.join("a.c"), (u32::MAX, 0)), (d.join("b.c"), (u32::MAX, 0)), (d.join("b.c"), (0, 0))]);
+        assert_eq!(rows, ["a.c:4294967296  ", "b.c:4294967296  ", "b.c:1  int y;"]);
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

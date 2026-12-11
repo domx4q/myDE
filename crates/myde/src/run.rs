@@ -780,6 +780,13 @@ impl App {
                 if let Some(c) = self.run.chosen.clone().filter(|c| list.contains(c)) {
                     return Some(c);
                 }
+                // The build ended while another dialog is open (a commit message, a form): never
+                // replace it and lose what was typed there.
+                if !matches!(self.overlay, Overlay::None) {
+                    let key = self.key_hint("Run", "Shift+F10");
+                    self.set_status(format!("Mehrere Programme gebaut – {key} nach dem Dialog: auswählen"));
+                    return None;
+                }
                 let rows = list.iter().map(|p| p.strip_prefix(&self.root).unwrap_or(p).display().to_string()).collect();
                 self.overlay = Overlay::Pick(PickState {
                     title: "Welches Programm starten?".into(),

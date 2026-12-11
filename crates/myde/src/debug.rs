@@ -460,6 +460,11 @@ impl App {
         let Some(mut target) = self.plan_configured(&path).or_else(|| self.replan_last()) else {
             return self.set_status("Keine main()-Funktion in dieser Datei");
         };
+        // "The last program" from a header may be a script run before: never start it without gdb.
+        let target_lang = Lang::from_path(&target.file);
+        if target_lang != Lang::C && target_lang.id != "cpp" {
+            return self.set_status("Debuggen: nur C und C++ (gdb) – keine main()-Funktion in dieser Datei");
+        }
         if target.kind == Kind::Auto {
             let root = self.build_root(&target.file);
             let b = self.build_config_for(&target.file);

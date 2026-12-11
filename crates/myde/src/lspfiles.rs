@@ -124,6 +124,36 @@ impl RustProjects {
         // With these options it does not look for projects: name those it would have found.
         let dirs = std::fs::read_dir(root).into_iter().flatten().flatten();
         linked.extend(dirs.map(|d| d.path().join("Cargo.toml")).filter(|m| m.is_file()));
-        Some(json!({"linkedProjects": linked, "detachedFiles": self.detached}))
+        // Paths go in as strings: `json!` of a path that is no UTF-8 panics (such ones stay out).
+        let strs = |v: &[PathBuf]| v.iter().filter_map(|p| p.to_str().map(str::to_string)).collect::<Vec<_>>();
+        Some(json!({"linkedProjects": strs(&linked), "detachedFiles": strs(&self.detached)}))
+    }
+}
+
+#[cfg(test)]
+mod qa7_tests {
+    use super::*;
+    use std::os::unix::ffi::OsStrExt;
+
+    /// A Rust file (and a project) below a folder whose name is no UTF-8: the server's options
+    /// leave them out instead of panicking in `json!` (which would repeat on every start).
+    #[test]
+    fn rust_options_skip_paths_that_are_no_utf8() {
+        let root = std::env::temp_dir().join(format!("myde-qa7-ra-{}", std::process::id()));
+        let odd = root.join(std::ffi::OsStr::from_bytes(b"x\xff"));
+        std::fs::create_dir_all(odd.join("sub/src")).unwrap();
+        std::fs::write(odd.join("a.rs"), "fn main() {}\n").unwrap();
+        std::fs::write(odd.join("sub/Cargo.toml"), "[package]\n").unwrap();
+        std::fs::write(odd.join("sub/src/main.rs"), "fn main() {}\n").unwrap();
+        std::fs::create_dir_all(root.join("ok")).unwrap();
+        std::fs::write(root.join("ok/b.rs"), "fn main() {}\n").unwrap();
+        let mut p = RustProjects::default();
+        assert!(p.add(&root, &odd.join("a.rs")));
+        assert!(p.add(&root, &odd.join("sub/src/main.rs")));
+        assert!(p.add(&root, &root.join("ok/b.rs")));
+        let o = p.options(&root).unwrap();
+        assert_eq!(o["detachedFiles"], json!([root.join("ok/b.rs").to_str().unwrap()]));
+        assert_eq!(o["linkedProjects"], json!([]));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

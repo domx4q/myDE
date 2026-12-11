@@ -227,7 +227,12 @@ impl App {
     /// Closes the (already saved) tabs at or below `p` without asking.
     fn close_docs_under(&mut self, p: &Path) {
         let active = self.docs.get(self.active).map(|d| (d.doc.path.clone(), d.side));
+        let open = self.docs.len();
         self.docs.retain(|d| !d.doc.path.starts_with(p));
+        // As closing a tab does: dialogs keyed to a tab index (Ctrl+F's matches) end with it.
+        if self.docs.len() < open {
+            self.overlay = Overlay::None;
+        }
         self.mru.retain(|m| !m.starts_with(p));
         let side = active.as_ref().is_some_and(|a| a.1);
         // Like closing a tab: the same area keeps the focus while it has tabs (Spec 7.7).

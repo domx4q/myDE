@@ -289,12 +289,12 @@ impl App {
                     self.copy_text(text, "Meldung");
                     return true;
                 }
-                self.overlay = Overlay::None;
-                if matches!(k.code, KeyCode::Esc | KeyCode::Enter) {
+                // Only quitting again right away confirms a quit warning: any other key disarms it.
+                if !self.key_actions(k).iter().any(|id| id == "Exit") {
                     self.quit_armed = false;
-                    return true;
                 }
-                false
+                self.overlay = Overlay::None;
+                matches!(k.code, KeyCode::Esc | KeyCode::Enter)
             }
         }
     }
