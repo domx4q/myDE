@@ -47,6 +47,98 @@ pub struct Theme {
     pub vcs_deleted: Color,
     pub vcs_untracked: Color,
     pub vcs_conflict: Color,
+    /// Struct members, enum constants (language server).
+    pub field: Color,
+    /// Own types and macros (language server).
+    pub type_name: Color,
+    pub macro_name: Color,
+}
+
+/// The color names `[theme]` in config.toml knows: the fields of [`Theme`], in order.
+pub const FIELDS: &[&str] = &[
+    "bg",
+    "fg",
+    "gutter_fg",
+    "gutter_bg",
+    "current_line",
+    "selection",
+    "secondary_caret",
+    "search_match",
+    "usage_read",
+    "usage_write",
+    "search_current",
+    "brace",
+    "keyword",
+    "function",
+    "number",
+    "string",
+    "comment",
+    "todo",
+    "preproc",
+    "tab_bg",
+    "tab_active_bg",
+    "tab_fg",
+    "status_bg",
+    "status_fg",
+    "error",
+    "warning",
+    "dialog_bg",
+    "dialog_border",
+    "diff_insert",
+    "diff_delete",
+    "exec_line",
+    "accent",
+    "vcs_added",
+    "vcs_modified",
+    "vcs_deleted",
+    "vcs_untracked",
+    "vcs_conflict",
+    "field",
+    "type_name",
+    "macro_name",
+];
+
+/// The 16 terminal colors by name (`[theme] error = "red"`).
+const NAMED: &[(&str, Color)] = &[
+    ("black", Color::Black),
+    ("red", Color::Red),
+    ("green", Color::Green),
+    ("yellow", Color::Yellow),
+    ("blue", Color::Blue),
+    ("magenta", Color::Magenta),
+    ("cyan", Color::Cyan),
+    ("gray", Color::Gray),
+    ("darkgray", Color::DarkGray),
+    ("lightred", Color::LightRed),
+    ("lightgreen", Color::LightGreen),
+    ("lightyellow", Color::LightYellow),
+    ("lightblue", Color::LightBlue),
+    ("lightmagenta", Color::LightMagenta),
+    ("lightcyan", Color::LightCyan),
+    ("white", Color::White),
+];
+
+/// A color as written in config.toml: `#rrggbb`, `#rgb`, a terminal color name or `default`
+/// (the terminal's own color); any case.
+pub fn parse_color(text: &str) -> Option<Color> {
+    let t = text.trim().to_ascii_lowercase();
+    if t == "default" || t == "reset" {
+        return Some(Color::Reset);
+    }
+    if let Some(&(_, c)) = NAMED.iter().find(|(n, _)| *n == t) {
+        return Some(c);
+    }
+    let hex = t.strip_prefix('#').filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()))?;
+    let digit = |i: usize| u8::from_str_radix(&hex[i..=i], 16).ok();
+    match hex.len() {
+        6 => Some(rgb(
+            u8::from_str_radix(&hex[0..2], 16).ok()?,
+            u8::from_str_radix(&hex[2..4], 16).ok()?,
+            u8::from_str_radix(&hex[4..6], 16).ok()?,
+        )),
+        3 => Some(rgb(digit(0)? * 17, digit(1)? * 17, digit(2)? * 17)),
+        _ => None,
+    }
 }
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color {
@@ -93,13 +185,80 @@ impl Theme {
             vcs_deleted: rgb(128, 128, 128),
             vcs_untracked: rgb(209, 103, 90),
             vcs_conflict: rgb(255, 107, 104),
+            field: rgb(152, 118, 170),
+            type_name: rgb(181, 182, 227),
+            macro_name: rgb(144, 139, 37),
         }
+    }
+
+    /// The color called `name` in `[theme]` (see [`FIELDS`]).
+    pub fn color_mut(&mut self, name: &str) -> Option<&mut Color> {
+        Some(match name {
+            "bg" => &mut self.bg,
+            "fg" => &mut self.fg,
+            "gutter_fg" => &mut self.gutter_fg,
+            "gutter_bg" => &mut self.gutter_bg,
+            "current_line" => &mut self.current_line,
+            "selection" => &mut self.selection,
+            "secondary_caret" => &mut self.secondary_caret,
+            "search_match" => &mut self.search_match,
+            "usage_read" => &mut self.usage_read,
+            "usage_write" => &mut self.usage_write,
+            "search_current" => &mut self.search_current,
+            "brace" => &mut self.brace,
+            "keyword" => &mut self.keyword,
+            "function" => &mut self.function,
+            "number" => &mut self.number,
+            "string" => &mut self.string,
+            "comment" => &mut self.comment,
+            "todo" => &mut self.todo,
+            "preproc" => &mut self.preproc,
+            "tab_bg" => &mut self.tab_bg,
+            "tab_active_bg" => &mut self.tab_active_bg,
+            "tab_fg" => &mut self.tab_fg,
+            "status_bg" => &mut self.status_bg,
+            "status_fg" => &mut self.status_fg,
+            "error" => &mut self.error,
+            "warning" => &mut self.warning,
+            "dialog_bg" => &mut self.dialog_bg,
+            "dialog_border" => &mut self.dialog_border,
+            "diff_insert" => &mut self.diff_insert,
+            "diff_delete" => &mut self.diff_delete,
+            "exec_line" => &mut self.exec_line,
+            "accent" => &mut self.accent,
+            "vcs_added" => &mut self.vcs_added,
+            "vcs_modified" => &mut self.vcs_modified,
+            "vcs_deleted" => &mut self.vcs_deleted,
+            "vcs_untracked" => &mut self.vcs_untracked,
+            "vcs_conflict" => &mut self.vcs_conflict,
+            "field" => &mut self.field,
+            "type_name" => &mut self.type_name,
+            "macro_name" => &mut self.macro_name,
+            _ => return None,
+        })
+    }
+
+    /// The theme with the `[theme]` colors of config.toml over it, and why an entry changed
+    /// nothing (that entry keeps the built-in color).
+    pub fn with_overrides<'a>(
+        mut self,
+        colors: impl IntoIterator<Item = (&'a String, &'a String)>,
+    ) -> (Theme, Vec<String>) {
+        let mut problems = Vec::new();
+        for (name, text) in colors {
+            match (self.color_mut(name), parse_color(text)) {
+                (Some(slot), Some(c)) => *slot = c,
+                (None, _) => problems.push(format!("[theme] {name}: keine Farbe dieses Namens")),
+                (Some(_), None) => problems.push(format!("[theme] {name} „{text}“ ist keine Farbe (#rrggbb)")),
+            }
+        }
+        (self, problems)
     }
 
     pub fn kind(&self, k: char) -> Color {
         match k {
             'f' => self.function,
-            'm' | 'c' | 'e' => rgb(152, 118, 170),
+            'm' | 'c' | 'e' => self.field,
             's' | 'k' => self.keyword,
             '#' => self.preproc,
             _ => self.fg,
@@ -110,10 +269,10 @@ impl Theme {
     pub fn sem(&self, s: Sem) -> (Color, bool) {
         match s {
             Sem::Function => (self.function, false),
-            Sem::Macro => (rgb(144, 139, 37), false),
-            Sem::Type => (rgb(181, 182, 227), false),
-            Sem::Field => (rgb(152, 118, 170), false),
-            Sem::EnumMember | Sem::GlobalVar => (rgb(152, 118, 170), true),
+            Sem::Macro => (self.macro_name, false),
+            Sem::Type => (self.type_name, false),
+            Sem::Field => (self.field, false),
+            Sem::EnumMember | Sem::GlobalVar => (self.field, true),
             Sem::Inactive => (self.comment, false),
         }
     }
@@ -128,5 +287,74 @@ impl Theme {
             Tok::Preproc => self.preproc,
             Tok::Ident | Tok::Punct | Tok::Text => self.fg,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `(field, value)` as `Debug` prints them: every field of the struct, whatever FIELDS says.
+    fn debug_fields(t: &Theme) -> Vec<(String, String)> {
+        let d = format!("{t:?}");
+        let inner = d.trim_start_matches("Theme { ").trim_end_matches(") }");
+        inner.split("), ").filter_map(|p| p.split_once(": ")).map(|(n, v)| (n.to_string(), v.to_string())).collect()
+    }
+
+    #[test]
+    fn fields_name_every_color_once() {
+        let t = Theme::darcula();
+        let names: Vec<String> = debug_fields(&t).into_iter().map(|(n, _)| n).collect();
+        assert_eq!(names, FIELDS, "FIELDS lists every field of Theme in order");
+        for name in FIELDS {
+            let mut changed = Theme::darcula();
+            *changed.color_mut(name).unwrap_or_else(|| panic!("color_mut({name})")) = rgb(7, 7, 7);
+            let diff: Vec<_> = debug_fields(&changed)
+                .into_iter()
+                .zip(debug_fields(&t))
+                .filter(|(a, b)| a != b)
+                .map(|(a, _)| a)
+                .collect();
+            assert_eq!(diff, [(name.to_string(), "Rgb(7, 7, 7".to_string())], "{name} changes exactly its field");
+        }
+        assert!(t.clone().color_mut("nope").is_none());
+    }
+
+    #[test]
+    fn colors_as_written_in_config() {
+        assert_eq!(parse_color("#CC7832"), Some(rgb(204, 120, 50)));
+        assert_eq!(parse_color("#cc7832"), Some(rgb(204, 120, 50)));
+        assert_eq!(parse_color(" #fA0 "), Some(rgb(255, 170, 0)));
+        assert_eq!(parse_color("DarkGray"), Some(Color::DarkGray));
+        assert_eq!(parse_color("red"), Some(Color::Red));
+        assert_eq!(parse_color("default"), Some(Color::Reset));
+        assert_eq!(parse_color("Reset"), Some(Color::Reset));
+        for bad in
+            ["", "#", "#12", "#1234", "#12345g", "cc7832", "#ccc7832", "rot", "#\u{e9}\u{e9}\u{e9}", "#+12345", "#ü1"]
+        {
+            assert_eq!(parse_color(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn overrides_apply_and_bad_ones_are_named() {
+        let colors: std::collections::BTreeMap<String, String> =
+            [("keyword", "#123456"), ("bg", "#000"), ("keywrod", "#123456"), ("fg", "pink"), ("field", "white")]
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+        let (t, problems) = Theme::darcula().with_overrides(&colors);
+        assert_eq!(t.keyword, rgb(0x12, 0x34, 0x56));
+        assert_eq!(t.tok(Tok::Keyword), rgb(0x12, 0x34, 0x56));
+        assert_eq!(t.bg, rgb(0, 0, 0));
+        assert_eq!(t.fg, Theme::darcula().fg, "an invalid color keeps the built-in one");
+        assert_eq!(t.sem(Sem::Field), (Color::White, false));
+        assert_eq!(t.kind('m'), Color::White);
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        assert!(problems.iter().any(|p| p.contains("keywrod")), "{problems:?}");
+        assert!(problems.iter().any(|p| p.contains("„pink“")), "{problems:?}");
+        let (same, none) = Theme::darcula().with_overrides(&std::collections::BTreeMap::new());
+        assert_eq!(format!("{same:?}"), format!("{:?}", Theme::darcula()));
+        assert!(none.is_empty());
     }
 }

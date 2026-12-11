@@ -16,6 +16,7 @@ use paint::Painter;
 use ratatui::Terminal;
 use ratatui::crossterm::event::Event;
 use std::num::NonZeroU32;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -37,6 +38,7 @@ Aufruf: myde-gui [DATEI…]
        myde-gui -- DATEI…   auch Dateien, deren Name mit - beginnt
        myde-gui --version
 Schrift: MYDE_GUI_FONT=/pfad/schrift.ttf, Größe: MYDE_GUI_SIZE=18 (Pixel bei 100 % Skalierung)
+         oder in config.toml: [gui] font = \"…\", size = 18
 ";
 
 struct View {
@@ -145,6 +147,7 @@ impl Gui {
             return;
         }
         let painter = &mut self.painter;
+        painter.set_theme(&self.app.theme);
         let grid = self.term.backend();
         let shapes = &self.shapes;
         let painted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -337,25 +340,30 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let Some(font_path) = paint::find_font() else {
-        eprintln!("myde-gui: keine Schrift gefunden (MYDE_GUI_FONT=/pfad/zu/schrift.ttf; apt: fonts-dejavu-core)");
-        return ExitCode::FAILURE;
-    };
-    let px = std::env::var("MYDE_GUI_SIZE").ok().and_then(|s| s.parse::<f32>().ok()).unwrap_or(16.0).clamp(6.0, 96.0);
-    let font = match std::fs::read(&font_path) {
-        Ok(b) => b,
+    // Font and size: MYDE_GUI_FONT / MYDE_GUI_SIZE, else [gui] of config.toml, else built in.
+    let config_dir = paths::config_dir();
+    let gui_cfg = myde::config::Config::load(&config_dir).0.gui;
+    let px = std::env::var("MYDE_GUI_SIZE")
+        .ok()
+        .and_then(|s| s.parse::<f32>().ok())
+        .filter(|s| !s.is_nan())
+        .or(gui_cfg.font_size())
+        .unwrap_or(16.0)
+        .clamp(*myde::config::GUI_SIZES.start() as f32, *myde::config::GUI_SIZES.end() as f32);
+    let chosen = [
+        ("MYDE_GUI_FONT", std::env::var_os("MYDE_GUI_FONT").filter(|f| !f.is_empty()).map(PathBuf::from)),
+        ("config.toml [gui] font", gui_cfg.font_file(&config_dir)),
+    ];
+    let (font, painter, font_notes) = match paint::load_font(&chosen, px) {
+        Ok(f) => f,
         Err(e) => {
-            eprintln!("myde-gui: {}: {e}", font_path.display());
+            eprintln!("myde-gui: {e}");
             return ExitCode::FAILURE;
         }
     };
-    let painter = match Painter::new(&font, px) {
-        Ok(p) => p,
-        Err(e) => {
-            eprintln!("myde-gui: {}: {e}", font_path.display());
-            return ExitCode::FAILURE;
-        }
-    };
+    for n in &font_notes {
+        eprintln!("myde-gui: {n}");
+    }
     let event_loop = match EventLoop::<()>::with_user_event().build() {
         Ok(el) => el,
         Err(e) => {
@@ -364,12 +372,11 @@ fn main() -> ExitCode {
         }
     };
     shapes::enable();
-    let mut app = App::new(Options {
-        files,
-        state_dir: paths::state_dir(),
-        config_dir: paths::config_dir(),
-        system_clipboard: true,
-    });
+    let mut app = App::new(Options { files, state_dir: paths::state_dir(), config_dir, system_clipboard: true });
+    // A config.toml mistake already in the status bar stays there (it names the font too).
+    if app.status().is_none() && !font_notes.is_empty() {
+        app.set_error(font_notes.join("; "));
+    }
     install_panic_hook(app.crash_log.clone());
     let wake = waker(event_loop.create_proxy());
     app.lsp.set_waker(wake.clone());

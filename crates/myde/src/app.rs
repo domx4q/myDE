@@ -252,6 +252,7 @@ impl App {
         // Before any file is opened: decides the language of every path from now on.
         myde_core::lang::set_associations(config.files.associations.iter().map(|(p, l)| (p.as_str(), l.as_str())));
         let inlay_hints = config.editor.inlay_hints;
+        let theme = Theme::darcula().with_overrides(&config.theme.colors).0;
         let (keymap, km_err) = Keymap::load_file(&opts.config_dir.join("keymap.xml"));
         let use_templates = crate::features::on(crate::features::Feature::Templates, &config);
         let (templates, tpl_err) =
@@ -286,7 +287,7 @@ impl App {
             config_dir: opts.config_dir.clone(),
             templates,
             glossary: Vec::new(),
-            theme: Theme::darcula(),
+            theme,
             overlay: Overlay::None,
             clipboard,
             last_query: Query::default(),
