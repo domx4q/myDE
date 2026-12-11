@@ -427,3 +427,29 @@ fn a_file_too_big_for_the_trash_is_deleted_for_good_after_asking() {
     a.after_event();
     assert!(!d.join("big.bin").exists(), "{:?}", a.status());
 }
+
+#[test]
+fn a_cut_and_pasted_file_leaves_the_tree_clipboard() {
+    use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    let key = |a: &mut myde::app::App, c: char, m: KeyModifiers| {
+        a.handle_event(Event::Key(KeyEvent::new(KeyCode::Char(c), m)));
+        a.after_event();
+    };
+    let select = |a: &mut myde::app::App, rel: &str| {
+        a.tree.tree.reveal(Path::new(rel));
+        a.tree.selected = a.tree.tree.index_of(Path::new(rel)).unwrap();
+    };
+    let d = tmp("cut-paste");
+    fs::create_dir_all(d.join("sub")).unwrap();
+    fs::write(d.join("main.c"), "x").unwrap();
+    fs::write(d.join("other.c"), "").unwrap();
+    let mut a = app_in(&d, &["other.c"]);
+    key(&mut a, '1', KeyModifiers::ALT);
+    select(&mut a, "main.c");
+    key(&mut a, 'x', KeyModifiers::CONTROL);
+    select(&mut a, "sub");
+    key(&mut a, 'v', KeyModifiers::CONTROL);
+    assert!(d.join("sub/main.c").is_file(), "{:?}", a.status());
+    key(&mut a, 'v', KeyModifiers::CONTROL);
+    assert_eq!(a.status(), Some("Nichts zum Einfügen"));
+}
