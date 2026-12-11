@@ -4,11 +4,12 @@ members = ["crates/*"]
 exclude = ["vendor"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.85"
 license = "GPL-3.0-or-later"
 authors = ["Dominik Fuchs"]
+repository = "https://github.com/domx4q/myDE"
 
 [workspace.dependencies]
 myde-core = { path = "crates/myde-core" }

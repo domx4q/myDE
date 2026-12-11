@@ -29,7 +29,7 @@ body:
     attributes:
       label: Version
       description: Ausgabe von `myde --version` (erste Zeile)
-      placeholder: myde 0.1.0
+      placeholder: myde 0.2.0
     validations:
       required: true
   - type: dropdown

@@ -64,3 +64,12 @@ fn double_dash_ends_the_options() {
     assert_eq!(code, Some(1));
     assert!(err.contains("Unbekannte Option --check"), "{err}");
 }
+
+/// Installed once on exam PCs: the version text is where to find the source and the issues.
+#[test]
+fn the_version_names_the_repository() {
+    let d = tmp("version");
+    let (code, out, _) = gui(&d, &["--version"]);
+    assert_eq!(code, Some(0));
+    assert!(out.starts_with("myde-gui ") && out.contains("https://github.com/domx4q/myDE"), "{out}");
+}

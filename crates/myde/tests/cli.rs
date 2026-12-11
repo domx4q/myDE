@@ -18,6 +18,8 @@ fn version_help_and_unknown_option() {
     assert!(String::from_utf8_lossy(&out.stdout).starts_with("myde "));
     assert!(String::from_utf8_lossy(&out.stdout).contains("GPL-3.0-or-later"), "license notice");
     assert!(String::from_utf8_lossy(&out.stdout).contains("Copyright (C) 2026 Dominik Fuchs"), "copyright notice");
+    // Installed once on exam PCs: the version text is where to find the source and the issues.
+    assert!(String::from_utf8_lossy(&out.stdout).contains("https://github.com/domx4q/myDE"), "repository");
     let out = Command::new(EXE).arg("--help").output().unwrap();
     assert!(String::from_utf8_lossy(&out.stdout).contains("--recover"));
     assert!(String::from_utf8_lossy(&out.stdout).contains("--check"));

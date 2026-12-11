@@ -58,6 +58,9 @@ Sind clangd oder clang-format nur mit Versionsnummer installiert (`clangd-19`,
    `check.txt` mitnehmen oder fotografieren – besonders die Zeilen „Terminal“ und „Fenster (GUI)“
    (sagt, ob `myde-gui` dort laufen könnte: glibc-Version, Desktop-Sitzung, Bibliotheken, Schrift).
 
+`myde --version` (ebenso `myde-gui --version`) nennt Version, Lizenz und die Adresse des
+Repositorys – dort gibt es den Quellcode und lassen sich Fehler melden.
+
 ## Starten
 
     ./myde-kitty datei.c     # eigenes kitty-Fenster, alle Tasten (fehlt kitty: aktuelles Terminal)
