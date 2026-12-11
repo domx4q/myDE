@@ -262,3 +262,18 @@ fn a_flooding_tool_is_stopped_with_everything_it_started() {
     let _ = fs::remove_file(&mark);
     assert!(!survived, "the background job of the tool lived on");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_finished_tool_takes_its_background_jobs_along() {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let mark = std::env::temp_dir().join(format!("myde-qa7-bg-{}-{nanos}", std::process::id()));
+    let script = format!("(sleep 1; touch {}) & echo fertig", mark.display());
+    let tool = format!("[tools.bg]\ncommand = [\"sh\", \"-c\", \"{script}\"]\noutput = \"message\"\n");
+    let mut a = tool_app("background", &tool);
+    run_tool(&mut a, "bg");
+    std::thread::sleep(std::time::Duration::from_millis(2000));
+    let survived = mark.exists();
+    let _ = fs::remove_file(&mark);
+    assert!(!survived, "the background job outlived the tool");
+}
