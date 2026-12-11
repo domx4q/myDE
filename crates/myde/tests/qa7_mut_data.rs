@@ -307,3 +307,28 @@ fn a_cut_file_moved_by_dialog_is_no_longer_on_the_tree_clipboard() {
     key(&mut a, KeyCode::Char('v'), KeyModifiers::CONTROL);
     assert_eq!(a.status(), Some("Nichts zum Einfügen"));
 }
+
+#[test]
+fn a_full_trash_keeps_what_ctrl_z_can_still_bring_back() {
+    // The trash holds 50 MB; past that it drops the oldest entries, but never one on the undo stack.
+    use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    let d = tmp("trash-keep");
+    fs::write(d.join("a.c"), "keep me").unwrap();
+    for big in ["b.bin", "c.bin"] {
+        let f = fs::File::create(d.join(big)).unwrap();
+        f.set_len(30 << 20).unwrap(); // sparse: counts 30 MB, uses no disk
+    }
+    fs::write(d.join("other.c"), "").unwrap();
+    let mut a = app_in(&d, &["other.c"]);
+    for name in ["a.c", "b.bin", "c.bin"] {
+        a.ask_delete(d.join(name));
+        a.handle_event(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+        a.after_event();
+        assert!(!d.join(name).exists(), "{name}: {:?}", a.status());
+    }
+    for _ in 0..3 {
+        a.undo_file_op();
+    }
+    assert_eq!(fs::read_to_string(d.join("a.c")).unwrap(), "keep me", "{:?}", a.status());
+    assert!(d.join("b.bin").exists() && d.join("c.bin").exists());
+}
