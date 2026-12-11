@@ -223,10 +223,25 @@ pub fn gdb_major(version_output: &str) -> Option<u32> {
     last.split('.').next()?.parse().ok()
 }
 
-/// The command line that starts gdb as DAP adapter with the program on terminal `tty`.
-pub fn gdb_argv(tty: &Path) -> Vec<String> {
-    [
-        "gdb",
+/// The gdb of `[debugger] command` with its own arguments; empty (or an empty program): `gdb`.
+pub fn gdb_command(configured: &[String]) -> Vec<String> {
+    match configured.first() {
+        Some(p) if !p.trim().is_empty() => configured.to_vec(),
+        _ => vec!["gdb".into()],
+    }
+}
+
+/// The program of `command` in messages, with where to fix it: plain gdb comes from apt,
+/// another one from config.toml.
+fn gdb_name(command: &[String]) -> (&str, &'static str) {
+    let p = command.first().map_or("gdb", String::as_str);
+    (p, if p == "gdb" { "apt: gdb" } else { "[debugger] command in config.toml" })
+}
+
+/// The command line that starts gdb (`command`: `gdb_command`, its arguments first) as DAP
+/// adapter with the program on terminal `tty`.
+pub fn gdb_argv(command: &[String], tty: &Path) -> Vec<String> {
+    let ours = [
         "-q",
         // No ~/.gdbinit: pretty-printer frameworks (pwndbg, GEF) break the DAP mode.
         "-nx",
@@ -241,16 +256,15 @@ pub fn gdb_argv(tty: &Path) -> Vec<String> {
         "set host-charset UTF-8",
         "-i",
         "dap",
-    ]
-    .map(String::from)
-    .to_vec()
+    ];
+    command.iter().cloned().chain(ours.map(String::from)).collect()
 }
 
-/// The program's environment for gdb's `set environment`: the user's shell, the run
-/// configuration's variables and, unless the user (`asan_set`) or the configuration already set
-/// them, ASan options. LeakSanitizer cannot run under ptrace; `abort_on_error` turns a report
-/// into SIGABRT, so gdb stops there with the faulty line in the stack instead of the program
-/// ending with code 1.
+/// The program's environment for gdb's `set environment`: the user's shell, the variables of
+/// `[run] env` and the run configuration (`config`, in that order: the later one wins) and,
+/// unless the user (`asan_set`) or `config` already set them, ASan options. LeakSanitizer cannot
+/// run under ptrace; `abort_on_error` turns a report into SIGABRT, so gdb stops there with the
+/// faulty line in the stack instead of the program ending with code 1.
 fn program_env(shell: Option<String>, asan_set: bool, config: Vec<(String, String)>) -> Vec<String> {
     let asan_set = asan_set || config.iter().any(|(k, _)| k == "ASAN_OPTIONS");
     let asan = (!asan_set).then(|| "ASAN_OPTIONS=detect_leaks=0:abort_on_error=1".to_string());
@@ -424,14 +438,16 @@ impl App {
         if !c_like {
             return self.set_status("Debuggen: nur C und C++ (gdb)");
         }
-        if let Err(e) = gdb_check() {
+        if let Err(e) = gdb_check_with(&self.config.debugger.command) {
             return self.set_error(e);
         }
         self.finish_inplace_renames();
         if !self.save_all() {
             return self.set_error("Nicht alle Dateien gespeichert – nichts gebaut");
         }
-        // Like Shift+F10: from a file without main() (a helper file), the last program.
+        // Like Shift+F10: from a file without main() (a helper file), the last program. Always
+        // the automatic build: `[run.<id>] command` would start without gdb.
+        self.run.automatic = true;
         let Some(mut target) = self.plan_configured(&path).or_else(|| self.replan_last()) else {
             return self.set_status("Keine main()-Funktion in dieser Datei");
         };
@@ -479,11 +495,13 @@ impl App {
                 w();
             }
         };
-        let mut argv = gdb_argv(&tty_path);
+        let gdb = gdb_command(&self.config.debugger.command);
+        let mut argv = gdb_argv(&gdb, &tty_path);
         // gdb starts the program through $SHELL: /bin/sh, whose quoting `shellwords::join` writes
         // (fish or zsh would change some arguments); the program still sees the user's shell.
         let asan_set = std::env::var_os("ASAN_OPTIONS").is_some();
-        let env_lines = program_env(std::env::var("SHELL").ok(), asan_set, config.env_pairs());
+        let env = [self.config.run.env_pairs(), config.env_pairs()].concat();
+        let env_lines = program_env(std::env::var("SHELL").ok(), asan_set, env);
         // Before `-i dap`; gdb takes `set environment` lines verbatim.
         let at = argv.len() - 2;
         let lines = env_lines.iter().flat_map(|e| ["-iex".to_string(), format!("set environment {e}")]);
@@ -499,12 +517,13 @@ impl App {
             args = format!("{args} < {input}").trim_start().to_string();
         }
         let args = (!args.is_empty()).then_some(args);
+        let (name, fix) = gdb_name(&gdb);
         let client = match DapClient::spawn(&argv, &cwd, &[("SHELL", "/bin/sh")], sink) {
             Ok(c) => c,
-            Err(e) => return self.set_error(format!("gdb: {e} (apt: gdb)")),
+            Err(e) => return self.set_error(format!("{name}: {e} ({fix})")),
         };
-        let shown = program.strip_prefix(&self.root).unwrap_or(&program).display().to_string();
-        self.debug.console.print(&format!("\x1b[90m$ gdb {}\x1b[0m\n", shown.replace(|c: char| c.is_control(), "?")));
+        let shown = format!("{name} {}", program.strip_prefix(&self.root).unwrap_or(&program).display());
+        self.debug.console.print(&format!("\x1b[90m$ {}\x1b[0m\n", shown.replace(|c: char| c.is_control(), "?")));
         self.debug.session = Some(Session {
             client,
             rx,
@@ -1415,32 +1434,40 @@ impl App {
     }
 }
 
-/// gdb is there and new enough for DAP; otherwise the message for the status bar.
+/// The default gdb is there and new enough for DAP; otherwise the message for the status bar.
 pub fn gdb_check() -> Result<u32, String> {
+    gdb_check_with(&[])
+}
+
+/// Like `gdb_check` for `[debugger] command` (its arguments come before `--version`).
+pub fn gdb_check_with(configured: &[String]) -> Result<u32, String> {
     use std::io::Read;
     use std::process::Stdio;
-    let mut child = std::process::Command::new("gdb")
+    let command = gdb_command(configured);
+    let (name, fix) = gdb_name(&command);
+    let mut child = std::process::Command::new(name)
+        .args(&command[1..])
         .arg("--version")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|_| "gdb fehlt – Debuggen braucht gdb ≥ 14 (apt: gdb)".to_string())?;
+        .map_err(|_| format!("{name} fehlt – Debuggen braucht gdb ≥ {GDB_DAP} ({fix})"))?;
     // Read aside and give up after a few seconds: this runs on the UI thread.
-    let mut stdout = child.stdout.take().ok_or("gdb: keine Ausgabe")?;
+    let mut stdout = child.stdout.take().ok_or_else(|| format!("{name}: keine Ausgabe"))?;
     let reader = std::thread::spawn(move || {
         let mut s = String::new();
         let _ = stdout.read_to_string(&mut s);
         s
     });
     if !crate::clipboard::wait_with_timeout(&mut child, std::time::Duration::from_secs(5)) {
-        return Err("gdb antwortet nicht auf --version".into());
+        return Err(format!("{name} antwortet nicht auf --version"));
     }
     let text = reader.join().unwrap_or_default();
     match gdb_major(&text) {
         Some(v) if v >= GDB_DAP => Ok(v),
-        Some(v) => Err(format!("gdb {v} kann kein DAP – Debuggen braucht gdb ≥ {GDB_DAP}")),
-        None => Err("gdb: Version unbekannt".into()),
+        Some(v) => Err(format!("{name} {v} kann kein DAP – Debuggen braucht gdb ≥ {GDB_DAP}")),
+        None => Err(format!("{name}: Version unbekannt")),
     }
 }
 
@@ -1477,7 +1504,7 @@ mod tests {
         if gdb_check().is_ok_and(|v| v < 15) || gdb_check().is_err() {
             return;
         }
-        let argv = gdb_argv(Path::new("/dev/null"));
+        let argv = gdb_argv(&gdb_command(&[]), Path::new("/dev/null"));
         let out = std::process::Command::new("gdb")
             .args(&argv[1..argv.len() - 2])
             .args([
@@ -1519,9 +1546,43 @@ mod tests {
 
     #[test]
     fn gdb_gets_the_terminal_and_dap() {
-        let a = gdb_argv(Path::new("/dev/pts/7"));
+        let a = gdb_argv(&gdb_command(&[]), Path::new("/dev/pts/7"));
         assert!(a.contains(&"set inferior-tty /dev/pts/7".to_string()));
         assert_eq!(&a[a.len() - 2..], &["-i".to_string(), "dap".to_string()]);
+        assert_eq!(&a[..3], &v(&["gdb", "-q", "-nx"]), "unchanged without [debugger]");
+    }
+
+    #[test]
+    fn the_configured_gdb_starts_with_its_arguments_before_dap() {
+        assert_eq!(gdb_command(&[]), v(&["gdb"]), "[] means plain gdb");
+        assert_eq!(gdb_command(&v(&["", "-nx"])), v(&["gdb"]), "no program: plain gdb");
+        assert_eq!(gdb_command(&v(&["  "])), v(&["gdb"]));
+        let own = gdb_command(&v(&["gdb-multiarch", "-ex", "set print pretty on"]));
+        let a = gdb_argv(&own, Path::new("/dev/pts/7"));
+        assert_eq!(&a[..4], &v(&["gdb-multiarch", "-ex", "set print pretty on", "-q"]));
+        assert_eq!(&a[a.len() - 2..], &v(&["-i", "dap"]));
+        assert_eq!(gdb_name(&own), ("gdb-multiarch", "[debugger] command in config.toml"));
+        assert_eq!(gdb_name(&v(&["gdb", "-nx"])), ("gdb", "apt: gdb"));
+    }
+
+    #[test]
+    fn a_missing_configured_gdb_is_named() {
+        let e = gdb_check_with(&v(&["myde-kein-gdb-da", "-nx"])).unwrap_err();
+        assert_eq!(e, "myde-kein-gdb-da fehlt – Debuggen braucht gdb ≥ 14 ([debugger] command in config.toml)");
+        // A program that is no gdb: its version cannot be read (`sh -c :` prints nothing).
+        assert_eq!(gdb_check_with(&v(&["sh", "-c", ":"])).unwrap_err(), "sh: Version unbekannt");
+        assert_eq!(gdb_check_with(&[]).is_ok(), gdb_check().is_ok());
+    }
+
+    #[test]
+    fn the_global_environment_counts_like_the_run_configuration() {
+        // [run] env first, then the run configuration: its value wins (set later).
+        let env = vec![("A".to_string(), "global".to_string()), ("A".to_string(), "konfig".to_string())];
+        let lines = program_env(None, false, env);
+        assert_eq!(lines[..2], v(&["A=global", "A=konfig"]));
+        // ASAN_OPTIONS of [run] env replaces myDE's default.
+        let own = vec![("ASAN_OPTIONS".to_string(), "abort_on_error=0".to_string())];
+        assert_eq!(program_env(None, false, own), v(&["ASAN_OPTIONS=abort_on_error=0"]));
     }
 }
 

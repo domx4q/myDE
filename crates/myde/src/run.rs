@@ -119,6 +119,8 @@ pub struct RunState {
     dragged: bool,
     /// Folders of a recursive make by absolute row (`build::make_dirs`), once the build ended.
     make_dirs: Vec<(usize, Option<PathBuf>)>,
+    /// Plan without `[run.<id>]` of config.toml: Ctrl+F9 and Shift+F9 build as always.
+    pub(crate) automatic: bool,
 }
 
 impl Default for RunState {
@@ -143,6 +145,7 @@ impl Default for RunState {
             press: None,
             dragged: false,
             make_dirs: Vec::new(),
+            automatic: false,
         }
     }
 }
@@ -241,6 +244,7 @@ impl App {
     /// `CompileDirty` (Ctrl+F9, `run` false), `Run` (Shift+F10), `Rerun` (Ctrl+F5).
     pub fn build_and_run(&mut self, run: bool, rerun: bool) {
         self.run.debug_after = false;
+        self.run.automatic = !run;
         self.finish_inplace_renames();
         if !self.save_all() {
             return self.set_error("Nicht alle Dateien gespeichert – nichts gebaut");
@@ -264,6 +268,7 @@ impl App {
     /// Saves, plans with `plan` and starts the program; `missing`: message when there is nothing.
     pub(crate) fn run_planned(&mut self, missing: String, plan: impl FnOnce(&mut App) -> Option<Target>) {
         self.run.debug_after = false;
+        self.run.automatic = false;
         self.finish_inplace_renames();
         if !self.save_all() {
             return self.set_error("Nicht alle Dateien gespeichert – nichts gebaut");
@@ -311,8 +316,8 @@ impl App {
 
     /// Target for `path` with its chosen (else first) run configuration.
     pub(crate) fn plan_configured(&mut self, path: &Path) -> Option<Target> {
-        let t = self.plan_for(path)?;
         let mut config = self.config_of(path);
+        let t = self.own_or_plan(path, config.is_some())?;
         // make/CMake build the project from any file: without a configuration of its own, the
         // last start's configuration stays (as in an automatic build from a helper file).
         let last = self
@@ -350,12 +355,12 @@ impl App {
     pub(crate) fn replan_last(&mut self) -> Option<Target> {
         let last = self.run.target.as_ref()?;
         let (file, name) = (last.file.clone(), last.config.as_ref().map(|c| c.name.clone()));
-        let t = self.plan_for(&file)?;
         // Renamed since: the file's chosen configuration.
         let config = match name.and_then(|n| self.run_configs(&file).into_iter().find(|c| c.name == n)) {
             Some(c) => Some(c),
             None => self.config_of(&file),
         };
+        let t = self.own_or_plan(&file, config.is_some())?;
         Some(self.with_config(t, config))
     }
 
@@ -415,6 +420,46 @@ impl App {
             Some(d) => d.doc.lang,
             None => Lang::detect(path, self.read_text(path).as_deref().and_then(|t| t.lines().next()).unwrap_or("")),
         }
+    }
+
+    /// Target for `path`: `[run.<id>] command` of config.toml when it applies, else `plan_for`.
+    /// Precedence: a run configuration (`configured`), then make/CMake of a C/C++ project, then
+    /// the own command, then the automatic run.
+    fn own_or_plan(&mut self, path: &Path, configured: bool) -> Option<Target> {
+        let own = if configured || self.run.automatic { None } else { self.own_target(path) };
+        own.or_else(|| self.plan_for(path))
+    }
+
+    /// `[run.<id>] command` for `path`: started in the file's folder without building. C and C++
+    /// only without make/CMake and for a source with `main()` (from a helper file the last program
+    /// runs, as always).
+    fn own_target(&mut self, path: &Path) -> Option<Target> {
+        let lang = self.lang_of(path);
+        let command = self.config.run.command_of(lang.id)?.to_vec();
+        let root = self.build_root(path);
+        let text = self.read_text(path).unwrap_or_default();
+        let cpp = lang.id == "cpp";
+        if lang == Lang::C || cpp {
+            // As the automatic build counts sources.
+            let source = path.extension().is_some_and(|e| if cpp { e != "h" && e != "hpp" } else { e == "c" });
+            let project = !self.is_scratch(path) && build::detect(&root) != Kind::Auto;
+            if project || !source || !build::has_main(&text) {
+                return None;
+            }
+        }
+        let plan = build::own_plan(lang.id, &command, path, &root, &text)?;
+        let Launch::Command(command) = plan.launch else { return None };
+        Some(Target {
+            file: path.to_path_buf(),
+            kind: Kind::Script,
+            steps: Vec::new(),
+            program: None,
+            command: Some(command),
+            stem: path.file_stem().map(|s| s.to_string_lossy().into_owned()),
+            cwd: plan.cwd,
+            sources: Vec::new(),
+            config: None,
+        })
     }
 
     /// Target for `path` with the project as it is now.
@@ -560,7 +605,15 @@ impl App {
         self.run.console.print(&format!("\x1b[90m$ {}\x1b[0m\n", printable(&shellwords::join(&step.argv))));
         // English messages, but the character set stays (javac reads file names with it).
         let all = std::env::var("LC_ALL").unwrap_or_default();
-        let mut env = vec![("LC_MESSAGES", "C")];
+        // `[run] env` too (cargo builds again when RUSTFLAGS differ from `cargo run`'s), but the
+        // messages stay English: myDE reads places and counts errors in them.
+        let own = self.config.run.env_pairs();
+        let mut env: Vec<(&str, &str)> = own
+            .iter()
+            .filter(|(k, _)| k != "LC_ALL" && k != "LC_MESSAGES")
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        env.push(("LC_MESSAGES", "C"));
         if !all.is_empty() {
             env.push(("LC_CTYPE", &all));
         }
@@ -819,7 +872,8 @@ impl App {
             self.run.console.print(&format!("\x1b[31m{}\x1b[0m\n", printable(&msg)));
             return self.set_error(msg);
         }
-        let pairs = config.env_pairs();
+        // `[run] env` first: the run configuration's value of a variable wins (set later).
+        let pairs = [self.config.run.env_pairs(), config.env_pairs()].concat();
         let env: Vec<(&str, &str)> = pairs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         let (rows, cols) = self.run.console.size();
         let spec = Spec { argv: &argv, cwd: &cwd, env: &env, env_remove: &[], stdin: input.as_deref() };

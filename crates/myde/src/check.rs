@@ -238,12 +238,16 @@ pub fn gdb_item(version: Result<String, String>) -> Item {
     }
 }
 
+/// The gdb of `[debugger] command` (its arguments before `--version`); another program than plain
+/// gdb is named in the result.
 #[cfg(feature = "debugger")]
-fn gdb(dir: &Path) -> Item {
-    gdb_item(match run(Command::new("gdb").arg("--version"), dir, LIMIT) {
+fn gdb(cfg: &Config, dir: &Path) -> Item {
+    let command = crate::debug::gdb_command(&cfg.debugger.command);
+    let named = |s: String| if command[0] == "gdb" { s } else { format!("{}: {s}", command[0]) };
+    gdb_item(match run(Command::new(&command[0]).args(&command[1..]).arg("--version"), dir, LIMIT) {
         Ok(r) if r.status.success() => Ok(r.out),
-        Ok(r) => Err(format!("gescheitert: {}", first_line(&r.out))),
-        Err(e) => Err(problem(&e)),
+        Ok(r) => Err(named(format!("gescheitert: {}", first_line(&r.out)))),
+        Err(e) => Err(named(problem(&e))),
     })
 }
 
@@ -959,7 +963,7 @@ fn tool_items(cfg: &Config, dir: &Path) -> Vec<Item> {
     items.extend(sql_items(cfg, dir));
     #[cfg(feature = "debugger")]
     if on(Feature::Debugger) {
-        items.push(gdb(dir));
+        items.push(gdb(cfg, dir));
     }
     if on(Feature::Git) {
         items.push(version("git", "git", "Git-Funktionen (Ctrl+K, Änderungen am Rand) fehlen (apt: git)", dir));
@@ -1322,6 +1326,21 @@ mod tests {
         let none = gdb_item(Err("nicht gefunden".into()));
         assert_eq!((none.level, none.result.as_str()), (Level::Warn, "nicht gefunden"));
         assert!(none.effect.contains("apt: gdb"));
+    }
+
+    #[cfg(feature = "debugger")]
+    #[test]
+    fn the_configured_gdb_is_checked_and_named() {
+        let d = tmp("own-gdb");
+        let cfg: Config = toml::from_str("[debugger]\ncommand = [\"myde-kein-gdb\", \"-nx\"]\n").unwrap();
+        let item = gdb(&cfg, &d);
+        assert_eq!((item.level, item.result.as_str()), (Level::Warn, "myde-kein-gdb: nicht gefunden"));
+        // Its arguments come before --version: `sh -c :` answers, but with no version.
+        let cfg: Config = toml::from_str("[debugger]\ncommand = [\"sh\", \"-c\", \":\"]\n").unwrap();
+        assert_eq!(gdb(&cfg, &d).level, Level::Warn);
+        // [] is plain gdb, unnamed as before.
+        let cfg: Config = toml::from_str("[debugger]\ncommand = []\n").unwrap();
+        assert!(!gdb(&cfg, &d).result.starts_with("gdb:"));
     }
 
     fn facts() -> GuiFacts {
