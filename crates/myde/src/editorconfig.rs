@@ -78,13 +78,21 @@ pub fn properties(file: &Path) -> HashMap<String, String> {
             break;
         }
     }
-    let mut props = HashMap::new();
+    // The work budget goes to the closest file first: it has the last word, a costly file
+    // further out must not starve it.
     let mut work = MAX_WORK;
-    for (dir, sections) in found.iter().rev() {
-        let Ok(rel) = file.strip_prefix(dir) else { continue };
-        let rel: Vec<char> = rel.to_string_lossy().chars().collect();
-        for (_, pairs) in sections.iter().filter(|(glob, _)| section_matches(glob, &rel, &mut work)) {
-            for (k, v) in pairs {
+    let matched: Vec<Vec<&Vec<(String, String)>>> = found
+        .iter()
+        .map(|(dir, sections)| {
+            let Ok(rel) = file.strip_prefix(dir) else { return Vec::new() };
+            let rel: Vec<char> = rel.to_string_lossy().chars().collect();
+            sections.iter().filter(|(glob, _)| section_matches(glob, &rel, &mut work)).map(|(_, p)| p).collect()
+        })
+        .collect();
+    let mut props = HashMap::new();
+    for sections in matched.iter().rev() {
+        for pairs in sections {
+            for (k, v) in *pairs {
                 if v == "unset" {
                     props.remove(k);
                 } else {

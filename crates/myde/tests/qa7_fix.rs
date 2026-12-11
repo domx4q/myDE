@@ -669,3 +669,20 @@ fn every_build_profile_keeps_panic_unwind() {
         assert!(!text.contains("panic=abort") && !text.contains("panic = \"abort\""), "{f}");
     }
 }
+
+// ---- editorconfig: the glob budget was spent outermost first ----
+
+/// All `.editorconfig` files of a path share one work budget for their section globs. It was
+/// spent on the outermost file first, so a costly outer file (generated, broken) starved the
+/// closest one, which has the last word. The closest file is matched first now.
+#[test]
+fn editorconfig_the_closest_file_gets_the_glob_budget_first() {
+    let d = tmp("ec-budget", "");
+    fs::create_dir_all(d.join("sub")).unwrap();
+    let costly = format!("{}{}b]\nindent_size = 3\n[", "{a,b}".repeat(10), "*".repeat(900)).repeat(50) + "x";
+    fs::write(d.join(".editorconfig"), format!("root = true\n[{costly}]\nindent_size = 3\n")).unwrap();
+    fs::write(d.join("sub/.editorconfig"), "[*.c]\ntab_width = 5\n").unwrap();
+    let file = d.join("sub").join(format!("{}.c", "a".repeat(40)));
+    let props = within(5, move || myde::editorconfig::properties(&file));
+    assert_eq!(props.get("tab_width").map(String::as_str), Some("5"), "{props:?}");
+}
