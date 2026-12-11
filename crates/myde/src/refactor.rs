@@ -33,7 +33,7 @@ const RENAME_WAIT_TEXT: &str = "Umbenennen: warte auf den Sprachserver … (Esc 
 /// before the rename starts, or the late answer no longer fits and only the caret's word changes.
 pub struct RenameWait {
     /// The request waited for.
-    id: u64,
+    pub(crate) id: u64,
     keys: Vec<KeyEvent>,
     since: Instant,
 }

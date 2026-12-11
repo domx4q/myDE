@@ -205,6 +205,31 @@ fn find_matches_do_not_move_to_the_tab_that_takes_a_closed_one_s_place() {
     let _ = fs::remove_dir_all(&d);
 }
 
+/// Shift+F6 on `a`, Esc before the server answered, Shift+F6 on `b` and the new name typed at
+/// once: the late answer for `a` ended the waiting rename of `b` and dropped the typed name.
+#[cfg(feature = "lsp")]
+#[test]
+fn a_late_answer_for_a_given_up_rename_keeps_the_new_one() {
+    let d = tmp("rename-late");
+    fs::write(d.join("a.c"), "int a = 1;\nint b = 2;\n").unwrap();
+    let ua = path_to_uri(&d.join("a.c"));
+    let mut a = lsp_app(
+        &d,
+        &json!({"textDocument/prepareRename": {"defaultBehavior": true},
+                "textDocument/references": [{"uri": ua, "range": lsp_range(1, 4, 5)}]}),
+    );
+    a.docs[0].doc.set_sels(Selections::caret(4));
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    key(&mut a, KeyCode::Esc, M::NONE);
+    a.docs[0].doc.set_sels(Selections::caret(15));
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    typ(&mut a, "neu");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    pump(&mut a, |a| text(a) != "int a = 1;\nint b = 2;\n" && a.docs[0].rename.is_none());
+    assert_eq!(text(&a), "int a = 1;\nint neu = 2;\n", "status {:?}", a.status());
+    let _ = fs::remove_dir_all(&d);
+}
+
 #[cfg(feature = "run")]
 /// `f(root)` in a thread; `None` when it did not return within 3 s (it hangs).
 fn within_3s<T: Send + 'static>(root: &Path, f: fn(&Path) -> T) -> Option<T> {

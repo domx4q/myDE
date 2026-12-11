@@ -200,6 +200,13 @@ impl App {
     }
 
     fn on_response(&mut self, id: u64, p: Pending, r: Result<Value, String>) {
+        // The answer to an earlier Shift+F6 (given up with Esc, then pressed again) must not end
+        // the rename waiting now, nor drop the keys typed for it.
+        if matches!(p, Pending::PrepareRename { .. } | Pending::InplaceRename { .. })
+            && self.rename_wait.as_ref().is_some_and(|w| w.id != id)
+        {
+            return;
+        }
         let v = match r {
             Ok(v) => v,
             Err(e) => {
