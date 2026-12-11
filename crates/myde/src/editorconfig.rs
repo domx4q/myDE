@@ -340,8 +340,8 @@ mod qa7_tests {
         assert!(!section_matches(&"*".repeat(400_000), &name));
         assert!(!section_matches(&("{".to_string() + &"aaaaaaaa,".repeat(3000) + "a}"), &name));
         assert!(section_matches(&"*".repeat(1000), &name), "a long but sane glob still counts");
-        assert!(section_matches(&"*".repeat(MAX_GLOB_CHARS), &name), "the limit itself still counts");
-        assert!(!section_matches(&"*".repeat(MAX_GLOB_CHARS + 1), &name));
+        assert!(section_matches(&"*".repeat(MAX_GLOB), &name), "the limit itself still counts");
+        assert!(!section_matches(&"*".repeat(MAX_GLOB + 1), &name));
     }
 
     #[test]
