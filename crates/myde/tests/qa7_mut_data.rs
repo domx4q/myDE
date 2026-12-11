@@ -252,3 +252,19 @@ fn the_quit_warning_names_only_changes_without_a_journal() {
     let myde::overlay::Overlay::Message(m) = &a.overlay else { panic!("no warning: {:?}", a.status()) };
     assert!(m.contains("bleiben im Journal") && !m.contains("ACHTUNG"), "{m}");
 }
+
+#[test]
+fn rename_preselects_the_stem_of_files_only() {
+    // Typing replaces the selection: a folder `conf.d` or a dotfile must not lose its name part.
+    use myde::overlay::{FileOpKind, Overlay};
+    let d = tmp("rename-stem");
+    fs::create_dir_all(d.join("conf.d")).unwrap();
+    fs::write(d.join(".bashrc"), "").unwrap();
+    fs::write(d.join("main.c"), "").unwrap();
+    let mut a = app_in(&d, &[]);
+    for (name, from, to) in [("conf.d", 0, 6), (".bashrc", 0, 7), ("main.c", 0, 4)] {
+        a.open_file_op(FileOpKind::Rename(d.join(name)));
+        let Overlay::FileOp(st) = &a.overlay else { panic!("no dialog for {name}") };
+        assert_eq!((st.field.sel_from, st.field.cursor), (from, to), "{name}");
+    }
+}
