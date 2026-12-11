@@ -647,3 +647,25 @@ fn run_window_places_find_the_cargo_workspace_once_per_start() {
     fs::write(d.join("rust/Cargo.toml"), "# weg\n").unwrap();
     assert!(a.places().iter().any(|p| p.2 == main), "{}", a.run.console.text());
 }
+
+// ---- Guard: soft fails and catch_unwind need panic = "unwind" ----
+
+/// Soft fails (crate::health), `runtime::guarded` and the render fallback catch panics; with
+/// `panic = "abort"` in a profile every panic would end myDE at once, without saving. No profile
+/// of the workspace may switch to abort (unwind is also the default when the key is missing).
+#[test]
+fn every_build_profile_keeps_panic_unwind() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let manifest: toml::Table = toml::from_str(&fs::read_to_string(root.join("Cargo.toml")).unwrap()).unwrap();
+    let profiles = manifest.get("profile").and_then(toml::Value::as_table).cloned().unwrap_or_default();
+    assert_eq!(profiles["release"].get("panic").and_then(toml::Value::as_str), Some("unwind"), "stated for release");
+    for (name, p) in &profiles {
+        let panic = p.get("panic").and_then(toml::Value::as_str).unwrap_or("unwind");
+        assert_eq!(panic, "unwind", "[profile.{name}]");
+    }
+    // Nor through flags for the compiler in the repository's cargo configuration.
+    for f in [".cargo/config.toml", ".cargo/config"] {
+        let text = fs::read_to_string(root.join(f)).unwrap_or_default();
+        assert!(!text.contains("panic=abort") && !text.contains("panic = \"abort\""), "{f}");
+    }
+}
