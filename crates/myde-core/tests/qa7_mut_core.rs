@@ -777,3 +777,34 @@ fn markdown_block_comments_have_marks_of_four_and_three() {
     assert_eq!(cb("«<!--->»"), "«<!--<!--->-->»", "seven characters are needed");
     assert_eq!(cb("x |"), "x <!--|-->");
 }
+
+// ---- carets.rs ----
+
+use myde_core::carets::{select_all_occurrences, select_next_occurrence};
+
+fn sels_after(s: &str, f: impl Fn(&myde_core::Document) -> Option<Selections>) -> String {
+    let mut d = doc(s);
+    if let Some(n) = f(&d) {
+        d.set_sels(n);
+    }
+    show(&d)
+}
+
+#[test]
+fn next_occurrence_selects_as_long_as_the_selection_wherever_it_stands() {
+    assert_eq!(sels_after("x «foo» foo bar baz qux", select_next_occurrence), "x «foo» «foo» bar baz qux");
+    assert_eq!(sels_after("ab «cd» x cd", select_next_occurrence), "ab «cd» x «cd»");
+    // Several carets: Alt+J does nothing (no word to start from).
+    assert_eq!(sels_after("fo|o b|ar", select_next_occurrence), "fo|o b|ar");
+    // A caret outside a word selects nothing.
+    assert_eq!(sels_after("a | b", select_next_occurrence), "a | b");
+}
+
+#[test]
+fn all_occurrences_keep_their_length_and_the_one_at_the_caret_is_primary() {
+    assert_eq!(sels_after("x f|oo y foo", select_all_occurrences), "x «foo» y «foo»");
+    let d = doc("foo x f|oo y foo");
+    let s = select_all_occurrences(&d).unwrap();
+    assert_eq!(s.len(), 3);
+    assert_eq!((s.primary().from(), s.primary().to()), (6, 9));
+}
