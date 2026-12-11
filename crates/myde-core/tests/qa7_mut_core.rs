@@ -959,6 +959,10 @@ fn a_mark_in_a_replaced_block_follows_its_line_or_keeps_its_number() {
     // A mark at the start of the replaced range is in it; one at its end is behind it.
     assert_eq!(mark_after("a\nb\nc\n", 1, 2, 4, "x\ny\nb\n"), [3]);
     assert_eq!(mark_after("a\nb\nc\n", 2, 2, 4, "B\n"), [2]);
+    assert_eq!(mark_after("a\nb\nc\n", 2, 2, 4, "c\n"), [2], "even when the new block has its text");
+    // The line right after a changed part of the block is unchanged: it follows the diff,
+    // not the first equal line of the new text.
+    assert_eq!(mark_after("a\n}\nz", 1, 0, 4, "}\nb\n}\n"), [2]);
     // A line moved within the block (Ctrl+Shift+↓ on a range) takes its mark along.
     assert_eq!(mark_after("a\nb\nc\n", 0, 0, 6, "b\na\nc\n"), [1]);
 }
