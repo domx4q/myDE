@@ -41,6 +41,9 @@ exclude_re = [
     'app\.rs:.*replace < with <= in App::check_external',
     # runtime.rs write_crash: rotating the crash log at exactly 1 MiB or one byte later.
     'runtime\.rs:.*replace > with >= in write_crash',
+    # scratch.rs new_scratch: AlreadyExists from create_new only comes in a race (the name was
+    # checked just before), so "continue" vs "error" cannot be told apart by a test.
+    'scratch\.rs:.*replace match guard e\.kind\(\) == std::io::ErrorKind::AlreadyExists with false in App::new_scratch',
     # journal
     # fsync only matters for a power loss; no test can tell a synced file from a cached one.
     'journal\.rs:.*replace Journal::sync -> io::Result<\(\)> with Ok\(\(\)\)',
