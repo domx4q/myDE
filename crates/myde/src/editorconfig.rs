@@ -71,7 +71,7 @@ type Section = (String, Vec<(String, String)>);
 pub fn properties(file: &Path) -> HashMap<String, String> {
     let mut found = Vec::new();
     for dir in file.ancestors().skip(1) {
-        let Ok(text) = std::fs::read_to_string(dir.join(".editorconfig")) else { continue };
+        let Ok(text) = myde_core::fileio::read_text(&dir.join(".editorconfig"), 1 << 20) else { continue };
         let (root, sections) = parse(&text);
         found.push((dir, sections));
         if root {

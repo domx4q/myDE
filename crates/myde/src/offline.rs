@@ -372,11 +372,7 @@ impl App {
         let mut argv = vec![if cpp { self.config.build.cxx.clone() } else { self.config.build.cc.clone() }];
         argv.extend(opts.apply(&self.config.build).cflags);
         // At most 64 KB: a planted link to /dev/zero must not eat the memory.
-        let mut flags = String::new();
-        if std::fs::File::open(project.join("compile_flags.txt"))
-            .and_then(|f| std::io::Read::read_to_string(&mut std::io::Read::take(f, 1 << 16), &mut flags))
-            .is_ok()
-        {
+        if let Ok(flags) = myde_core::fileio::read_text(&project.join("compile_flags.txt"), 1 << 16) {
             argv.extend(myde_core::build::safe_compile_flags(&flags, &project));
         }
         argv.extend(["-fsyntax-only", "-fno-diagnostics-color", "-fmax-errors=50", "-iquote"].map(String::from));

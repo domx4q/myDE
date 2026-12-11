@@ -642,6 +642,16 @@ impl App {
                         dv.title()
                     ));
                 }
+                // An earlier failure of this file (disk full, write-protected) must not stay on
+                // screen as if saving still failed once autosave got it written.
+                let failed = format!(" – {}", path.display());
+                if self
+                    .status
+                    .as_ref()
+                    .is_some_and(|s| s.1 && s.0.starts_with("Speichern fehlgeschlagen") && s.0.ends_with(&failed))
+                {
+                    self.status = Some((format!("{} gespeichert", dv.title()), false));
+                }
                 dv.doc.mark_saved(stamp);
                 dv.disk_kept = true;
                 if let Some(j) = dv.journal.take() {

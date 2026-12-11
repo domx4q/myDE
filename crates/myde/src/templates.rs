@@ -52,7 +52,7 @@ impl Templates {
         let builtin: File = toml::from_str(BUILTIN).expect("built-in templates are valid TOML");
         let mut errors = t.add(builtin.template);
         debug_assert!(errors.is_empty(), "built-in templates: {errors:?}");
-        match std::fs::read_to_string(config_dir.join("templates.toml")) {
+        match myde_core::fileio::read_text(&config_dir.join("templates.toml"), myde_core::fileio::MAX_EDITABLE) {
             Ok(s) => match toml::from_str::<File>(&s) {
                 Ok(f) => errors = t.add(f.template),
                 Err(e) => errors.push(crate::config::toml_error(&s, &e)),

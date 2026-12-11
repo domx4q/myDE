@@ -457,7 +457,7 @@ impl App {
     /// Writes `val` (`None`: the default) into config.toml and applies it; `false` on refusal.
     fn write_setting(&mut self, s: &Setting, val: Option<Val>) -> bool {
         let path = self.config_file();
-        let text = match std::fs::read_to_string(&path) {
+        let text = match myde_core::fileio::read_text(&path, myde_core::fileio::MAX_EDITABLE) {
             Ok(t) => t,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(e) => {
@@ -533,7 +533,7 @@ impl App {
     /// changes nothing).
     pub(crate) fn reload_config(&mut self) {
         let keep = "die bisherigen Einstellungen bleiben";
-        let text = match std::fs::read_to_string(self.config_file()) {
+        let text = match myde_core::fileio::read_text(&self.config_file(), myde_core::fileio::MAX_EDITABLE) {
             Ok(t) => t,
             Err(e) => return self.set_error(format!("config.toml: {e} – {keep}")),
         };

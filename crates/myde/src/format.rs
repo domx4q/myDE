@@ -372,7 +372,7 @@ fn indent_flags(exe: &str, st: &Settings, file: &Path) -> Vec<String> {
 fn width_flags(exe: &str, file: &Path) -> Vec<String> {
     let Some(n) = crate::editorconfig::max_line_length(file) else { return Vec::new() };
     let black = |d: &Path| {
-        let toml = std::fs::read_to_string(d.join("pyproject.toml")).unwrap_or_default();
+        let toml = myde_core::fileio::read_text(&d.join("pyproject.toml"), 1 << 20).unwrap_or_default();
         toml::from_str::<toml::Table>(&toml).is_ok_and(|t| t.get("tool").and_then(|t| t.get("black")).is_some())
     };
     let rustfmt = |d: &Path| d.join("rustfmt.toml").is_file() || d.join(".rustfmt.toml").is_file();
@@ -395,8 +395,9 @@ fn prettier_config(file: &Path) -> bool {
 
 /// The edition `cargo fmt` would use for `file`: that of its package, 2021 without one.
 pub fn rust_edition(file: &Path) -> String {
-    let manifest =
-        |d: &Path| -> Option<toml::Table> { toml::from_str(&std::fs::read_to_string(d.join("Cargo.toml")).ok()?).ok() };
+    let manifest = |d: &Path| -> Option<toml::Table> {
+        toml::from_str(&myde_core::fileio::read_text(&d.join("Cargo.toml"), 1 << 20).ok()?).ok()
+    };
     let mut found = file.ancestors().skip(1).filter_map(manifest).skip_while(|t| !t.contains_key("package"));
     let Some(own) = found.next() else { return "2021".into() };
     let inherited = |t: &toml::Table| Some(t.get("workspace")?.get("package")?.get("edition")?.as_str()?.to_string());

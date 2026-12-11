@@ -593,7 +593,7 @@ impl Config {
 
     /// The settings with what in them has no effect; `Err` when the file cannot be used at all.
     pub fn read(dir: &Path) -> Result<(Config, Option<String>), String> {
-        match std::fs::read_to_string(dir.join("config.toml")) {
+        match myde_core::fileio::read_text(&dir.join("config.toml"), myde_core::fileio::MAX_EDITABLE) {
             Ok(s) => Config::parse(&s).map(|c| {
                 let missing =
                     c.gui.font_file(dir).filter(|f| !f.is_file()).map(|f| {

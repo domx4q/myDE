@@ -208,6 +208,10 @@ impl Keymap {
     /// `load` with the user's keymap file at `path`; a missing file means none. A file that
     /// cannot be read (rights, not UTF-8) is reported like a broken one, not silently skipped.
     pub fn load_file(path: &std::path::Path) -> (Self, Option<String>) {
+        // A FIFO in its place would block reading forever, a device would never end.
+        if std::fs::metadata(path).is_ok_and(|m| !m.is_file()) {
+            return (Self::builtin(), Some("keymap.xml: keine normale Datei".to_string()));
+        }
         match std::fs::read_to_string(path) {
             Ok(s) => Self::load(Some(&s)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Self::builtin(), None),
