@@ -390,3 +390,27 @@ fn drop_does_not_wait_for_a_shell_that_ignores_sighup() {
     });
     assert!(t < Duration::from_secs(2), "drop took {t:?}");
 }
+
+/// While the program does not read its input, status queries get no answers: they would only
+/// pile up behind what waits already.
+#[test]
+fn no_answers_while_the_input_is_not_read() {
+    let argv = sh(
+        "stty raw -echo; printf bereit; sleep 0.5; i=0; while [ $i -lt 200 ]; do printf '\\033[6n'; i=$((i+1)); done; \
+         printf fragen; sleep 0.5; n=$(timeout --foreground 1 cat | tr -dc R | wc -c); printf \"N=%s.\" $n",
+    );
+    let mut c = Console::new(5, 30);
+    c.attach(Proc::pty(&spec(&argv), 5, 30, None).unwrap(), false);
+    let end = Instant::now() + Duration::from_secs(10);
+    let mut written = false;
+    while !c.text().contains('.') {
+        assert!(Instant::now() < end, "no end: {:?}", c.text());
+        c.poll(Instant::now());
+        if !written && c.text().contains("bereit") {
+            c.write(&[b'a'; 1024 * 1024]);
+            written = true;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(c.text().contains("N=0."), "{:?}", c.text());
+}
