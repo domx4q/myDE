@@ -79,10 +79,11 @@ pub fn properties(file: &Path) -> HashMap<String, String> {
         }
     }
     let mut props = HashMap::new();
+    let mut work = MAX_WORK;
     for (dir, sections) in found.iter().rev() {
         let Ok(rel) = file.strip_prefix(dir) else { continue };
         let rel: Vec<char> = rel.to_string_lossy().chars().collect();
-        for (_, pairs) in sections.iter().filter(|(glob, _)| section_matches(glob, &rel)) {
+        for (_, pairs) in sections.iter().filter(|(glob, _)| section_matches(glob, &rel, &mut work)) {
             for (k, v) in pairs {
                 if v == "unset" {
                     props.remove(k);
@@ -118,7 +119,7 @@ fn parse(text: &str) -> (bool, Vec<Section>) {
 
 /// Whether the section `glob` covers `rel`, the file's path below the `.editorconfig`. A glob
 /// without `/` matches the file name in every folder, one with `/` the path from there.
-fn section_matches(glob: &str, rel: &[char]) -> bool {
+fn section_matches(glob: &str, rel: &[char], work: &mut usize) -> bool {
     // Longer ones are no real section (a broken or generated file): matching costs time and
     // stack per character.
     if glob.chars().count() > MAX_GLOB {
@@ -129,22 +130,24 @@ fn section_matches(glob: &str, rel: &[char]) -> bool {
         None if glob.contains('/') => glob.to_string(),
         None => format!("**/{glob}"),
     };
-    let mut budget = MAX_ALTERNATIVES;
-    alternatives(&glob, &mut budget).iter().any(|g| glob_match(&g.chars().collect::<Vec<_>>(), rel))
+    alternatives(&glob, work).iter().any(|g| glob_match(&g.chars().collect::<Vec<_>>(), rel, work))
 }
 
-/// Characters of a section glob, and the globs its braces may stand for (`{a,b}{a,b}…` doubles
-/// them with every pair): beyond these the section is ignored or only its first ones count.
+/// Characters of a section glob: longer ones are ignored.
 const MAX_GLOB: usize = 1024;
-const MAX_ALTERNATIVES: usize = 1024;
+/// Steps for the sections of one file's `.editorconfig`s: `{a,b}{a,b}…` doubles the globs with
+/// every pair and `*` tries every split of the path, so the costs multiply. Real files need a few
+/// thousand; sections after the budget is spent do not match.
+const MAX_WORK: usize = 1 << 22;
 
-/// The globs `{a,b}` stands for (nested too), at most `budget` more of them; braces without a
-/// comma are plain characters.
-fn alternatives(glob: &str, budget: &mut usize) -> Vec<String> {
-    if *budget == 0 {
+/// The globs `{a,b}` stands for (nested too); braces without a comma are plain characters.
+/// Costs `work` per character of every glob it looks at.
+fn alternatives(glob: &str, work: &mut usize) -> Vec<String> {
+    if *work == 0 {
         return Vec::new();
     }
     let c: Vec<char> = glob.chars().collect();
+    *work = work.saturating_sub(c.len());
     let text = |from: usize, to: usize| c[from..to].iter().collect::<String>();
     let (mut i, mut open, mut depth, mut cuts) = (0, 0, 0, Vec::new());
     while i < c.len() {
@@ -164,7 +167,7 @@ fn alternatives(glob: &str, budget: &mut usize) -> Vec<String> {
                     let (head, tail) = (text(0, open), text(i + 1, c.len()));
                     return cuts
                         .windows(2)
-                        .flat_map(|w| alternatives(&format!("{head}{}{tail}", text(w[0] + 1, w[1])), budget))
+                        .flat_map(|w| alternatives(&format!("{head}{}{tail}", text(w[0] + 1, w[1])), work))
                         .collect();
                 }
             }
@@ -172,32 +175,32 @@ fn alternatives(glob: &str, budget: &mut usize) -> Vec<String> {
         }
         i += 1;
     }
-    *budget -= 1;
     vec![glob.to_string()]
 }
 
 /// `*` (not over `/`), `**` (also over `/`; `**/` also for no folder), `?`, `[ab]`, `[a-z]`,
 /// `[!a]` and `\` before a plain character.
-fn glob_match(p: &[char], s: &[char]) -> bool {
-    matches(p, s, &mut HashSet::new())
+fn glob_match(p: &[char], s: &[char], work: &mut usize) -> bool {
+    matches(p, s, &mut HashSet::new(), work)
 }
 
 /// `glob_match` that remembers the rests of pattern and path (by their lengths) that do not
-/// match: without that `*a*a*a…b` tries every way to split the path.
-fn matches(p: &[char], s: &[char], failed: &mut HashSet<(usize, usize)>) -> bool {
-    if failed.contains(&(p.len(), s.len())) {
+/// match: without that `*a*a*a…b` tries every way to split the path. One `work` per step.
+fn matches(p: &[char], s: &[char], failed: &mut HashSet<(usize, usize)>, work: &mut usize) -> bool {
+    if *work == 0 || failed.contains(&(p.len(), s.len())) {
         return false;
     }
+    *work -= 1;
     let hit = match p {
         [] => s.is_empty(),
         ['*', '*', rest @ ..] => {
-            rest.strip_prefix(&['/']).is_some_and(|r| matches(r, s, failed))
-                || (0..=s.len()).any(|i| matches(rest, &s[i..], failed))
+            rest.strip_prefix(&['/']).is_some_and(|r| matches(r, s, failed, work))
+                || (0..=s.len()).any(|i| matches(rest, &s[i..], failed, work))
         }
         ['*', rest @ ..] => {
-            (0..=s.len()).take_while(|&i| i == 0 || s[i - 1] != '/').any(|i| matches(rest, &s[i..], failed))
+            (0..=s.len()).take_while(|&i| i == 0 || s[i - 1] != '/').any(|i| matches(rest, &s[i..], failed, work))
         }
-        ['?', rest @ ..] => s.first().is_some_and(|&c| c != '/') && matches(rest, &s[1..], failed),
+        ['?', rest @ ..] => s.first().is_some_and(|&c| c != '/') && matches(rest, &s[1..], failed, work),
         ['[', rest @ ..] if rest.contains(&']') => {
             let not = rest.first() == Some(&'!');
             let set = &rest[not as usize..];
@@ -213,9 +216,9 @@ fn matches(p: &[char], s: &[char], failed: &mut HashSet<(usize, usize)>) -> bool
                     i += 1;
                 }
             }
-            c != '/' && hit != not && end < set.len() && matches(&set[end + 1..], &s[1..], failed)
+            c != '/' && hit != not && end < set.len() && matches(&set[end + 1..], &s[1..], failed, work)
         }
-        ['\\', c, rest @ ..] | [c, rest @ ..] => s.first() == Some(c) && matches(rest, &s[1..], failed),
+        ['\\', c, rest @ ..] | [c, rest @ ..] => s.first() == Some(c) && matches(rest, &s[1..], failed, work),
     };
     if !hit {
         failed.insert((p.len(), s.len()));
@@ -228,7 +231,8 @@ mod qa4_tests {
     use super::*;
 
     fn m(glob: &str, path: &str) -> bool {
-        section_matches(glob, &path.chars().collect::<Vec<_>>())
+        let mut work = MAX_WORK;
+        section_matches(glob, &path.chars().collect::<Vec<_>>(), &mut work)
     }
 
     #[test]

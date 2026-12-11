@@ -40,9 +40,11 @@ fn hostile_editorconfig_globs_neither_hang_nor_overflow() {
         // One recursion per pattern character.
         ("long", format!("{}b", "*".repeat(200_000))),
         ("nested", format!("{}x{}", "{a,".repeat(20_000), "}".repeat(20_000))),
+        // Each bound alone is not enough: 1024 alternatives of 900 stars each, in many sections.
+        ("multiplied", format!("{}{}b]\nindent_size = 3\n[", "{a,b}".repeat(10), "*".repeat(900)).repeat(50) + "x"),
     ];
     for (name, glob) in cases {
-        let dir = project(name, &format!("root = true\n[{glob}]\nindent_size = 3\n[*.c]\ntab_width = 5\n"));
+        let dir = project(name, &format!("root = true\n[*.c]\ntab_width = 5\n[{glob}]\nindent_size = 3\n"));
         let got = properties_in_time(&dir.join(&file_name), Duration::from_secs(3));
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(got, Some(1), "{name}: the plain section still applies, in time");
