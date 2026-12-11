@@ -243,12 +243,18 @@ pub fn gdb_item(version: Result<String, String>) -> Item {
 #[cfg(feature = "debugger")]
 fn gdb(cfg: &Config, dir: &Path) -> Item {
     let command = crate::debug::gdb_command(&cfg.debugger.command);
-    let named = |s: String| if command[0] == "gdb" { s } else { format!("{}: {s}", command[0]) };
-    gdb_item(match run(Command::new(&command[0]).args(&command[1..]).arg("--version"), dir, LIMIT) {
+    let own = command[0] != "gdb";
+    let named = |s: String| if own { format!("{}: {s}", command[0]) } else { s };
+    let mut item = gdb_item(match run(Command::new(&command[0]).args(&command[1..]).arg("--version"), dir, LIMIT) {
         Ok(r) if r.status.success() => Ok(r.out),
         Ok(r) => Err(named(format!("gescheitert: {}", first_line(&r.out)))),
         Err(e) => Err(named(problem(&e))),
-    })
+    });
+    // Not apt's gdb: the "Fehlende Pakete" line must not offer it.
+    if own {
+        item.effect = item.effect.replace("(apt: gdb)", "([debugger] command in config.toml)");
+    }
+    item
 }
 
 #[cfg(feature = "format")]
@@ -1335,6 +1341,7 @@ mod tests {
         let cfg: Config = toml::from_str("[debugger]\ncommand = [\"myde-kein-gdb\", \"-nx\"]\n").unwrap();
         let item = gdb(&cfg, &d);
         assert_eq!((item.level, item.result.as_str()), (Level::Warn, "myde-kein-gdb: nicht gefunden"));
+        assert!(!item.effect.contains("apt:") && item.effect.contains("[debugger] command"), "{}", item.effect);
         // Its arguments come before --version: `sh -c :` answers, but with no version.
         let cfg: Config = toml::from_str("[debugger]\ncommand = [\"sh\", \"-c\", \":\"]\n").unwrap();
         assert_eq!(gdb(&cfg, &d).level, Level::Warn);
