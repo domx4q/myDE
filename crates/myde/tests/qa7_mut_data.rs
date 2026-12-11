@@ -80,3 +80,20 @@ fn local_history_entries_carry_the_time_of_the_save() {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
     assert!(h.entries.iter().all(|&t| t + 60_000 > now && t <= now), "{:?} vs {now}", h.entries);
 }
+
+#[test]
+fn after_closing_a_tab_ctrl_tab_still_knows_the_others() {
+    let d = tmp("mru");
+    for f in ["a.c", "b.c", "c.c"] {
+        fs::write(d.join(f), f).unwrap();
+    }
+    let mut a = app_in(&d, &["a.c", "b.c", "c.c"]);
+    for i in 0..3 {
+        a.activate(i);
+    }
+    a.close_active();
+    assert_eq!(a.docs.len(), 2);
+    let before = a.active;
+    a.switch_recent();
+    assert_ne!(a.active, before, "the recent list lost the open tabs");
+}
