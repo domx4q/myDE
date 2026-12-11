@@ -230,6 +230,39 @@ fn a_late_answer_for_a_given_up_rename_keeps_the_new_one() {
     let _ = fs::remove_dir_all(&d);
 }
 
+/// A make build with two programs ends while another dialog is open (here Ctrl+G with a typed
+/// line; a commit message is just the same): the "which program" list replaced it and the typed
+/// text was gone.
+#[cfg(feature = "run")]
+#[test]
+fn a_build_ending_meanwhile_does_not_replace_an_open_dialog() {
+    let has = |c: &str| std::process::Command::new(c).arg("--version").output().is_ok_and(|o| o.status.success());
+    if !has("make") || !has("gcc") {
+        return;
+    }
+    let d = tmp("pick-over-dialog");
+    fs::write(d.join("compile_flags.txt"), "-Wall\n").unwrap();
+    fs::write(
+        d.join("Makefile"),
+        "all: prog_a prog_b\nprog_a: main.c\n\tsleep 0.3 && gcc main.c -o prog_a\nprog_b: main.c\n\tgcc main.c -o prog_b\n",
+    )
+    .unwrap();
+    let mut a = app_with(&d, "main.c", "int main(void) { return 0; }\n");
+    key(&mut a, KeyCode::F(10), M::SHIFT);
+    myde::actions::dispatch(&mut a, "GotoLine");
+    typ(&mut a, "1");
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while (a.run.phase != myde::run::Phase::Idle || a.run.console.running()) && std::time::Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        a.tick(std::time::Instant::now());
+        a.after_event();
+    }
+    assert!(d.join("prog_a").exists() && d.join("prog_b").exists(), "built: {}", a.run.console.text());
+    assert!(matches!(&a.overlay, Overlay::GotoLine(f) if f.text == "1"), "the dialog was replaced");
+    assert!(a.status().is_some_and(|s| s.contains("Programm")), "{:?}", a.status());
+    let _ = fs::remove_dir_all(&d);
+}
+
 #[cfg(feature = "run")]
 /// `f(root)` in a thread; `None` when it did not return within 3 s (it hangs).
 fn within_3s<T: Send + 'static>(root: &Path, f: fn(&Path) -> T) -> Option<T> {
