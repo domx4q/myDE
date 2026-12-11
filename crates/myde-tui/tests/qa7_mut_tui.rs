@@ -859,3 +859,62 @@ mod dialogs {
         assert_eq!(visible_top(10, 13, 3), 11);
     }
 }
+
+mod diff_view {
+    use super::*;
+    use myde_core::diff::{DiffLine, Tag};
+    use myde_tui::vcs::{DiffView, diff_rows, render_diff};
+
+    fn diff() -> Vec<DiffLine> {
+        let d = |tag, s: &str| DiffLine { tag, text: s.into() };
+        (0..10)
+            .map(|i| d(Tag::Equal, &format!("e{i}")))
+            .chain([d(Tag::Delete, "old"), d(Tag::Insert, "new"), d(Tag::Equal, "z")])
+            .collect()
+    }
+
+    /// The frame drawn inside a larger screen at (2, 1).
+    fn drawn(w: u16, h: u16, top: usize) -> Vec<String> {
+        let diff = diff();
+        let mut buf = Buffer::empty(Rect::new(0, 0, w + 4, h + 2));
+        render_diff(&mut buf, Rect::new(2, 1, w, h), &DiffView { title: "D", diff: &diff, top }, &Theme::darcula());
+        buffer_lines(&buf).iter().map(|l| l.trim_end().to_string()).collect()
+    }
+
+    /// Narrow: old and new line numbers counted from `top` on, the help on the last inner row.
+    #[test]
+    fn a_narrow_diff_numbers_old_and_new_lines() {
+        assert_eq!(
+            drawn(30, 6, 9)[2..6],
+            [
+                "  │10 10   e9                  │",
+                "  │11    - old                 │",
+                "  │   11 + new                 │",
+                "  │ ↑/↓ PgUp/PgDn blättern · F7│",
+            ]
+        );
+        assert_eq!(diff_rows(Rect::new(0, 0, 10, 9)), 6);
+    }
+
+    /// From 120 inner columns old and new stand side by side, the changed lines beside each other.
+    #[test]
+    fn a_wide_diff_shows_both_sides() {
+        let l = drawn(124, 6, 9);
+        let half = (122 - 1) / 2;
+        assert_eq!(l[2], format!("  │{:<half$}│{:<61}│", "10   e9", "10   e9"));
+        assert_eq!(l[3], format!("  │{:<half$}│{:<61}│", "11 - old", "11 + new"));
+        assert_eq!(l[4], format!("  │{:<half$}│{:<61}│", "12   z", "12   z"));
+        assert!(drawn(122, 6, 9)[3].contains("old") && drawn(122, 6, 9)[3].contains("new"));
+        let narrow = drawn(121, 6, 9);
+        assert!(narrow[3].contains("- old") && !narrow[3].contains("new"), "{:?}", narrow[3]);
+    }
+
+    /// The diff needs 12 inner columns and two inner rows.
+    #[test]
+    fn the_diff_needs_its_minimum_size() {
+        assert_eq!(drawn(14, 6, 0)[2], "  │ 1  1   e0  │");
+        assert_eq!(drawn(13, 6, 0)[2], "  │           │");
+        assert_eq!(drawn(20, 4, 0)[2], "  │ 1  1   e0        │");
+        assert_eq!(drawn(20, 3, 0)[2], "  │                  │");
+    }
+}
