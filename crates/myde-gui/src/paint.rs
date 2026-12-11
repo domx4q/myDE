@@ -74,6 +74,11 @@ pub struct Painter {
 
 impl Painter {
     pub fn new(font: &[u8], px: f32) -> Result<Painter, String> {
+        // Font size times a display scale the X server may report as anything: no cells of
+        // gigabytes, none of a fraction of a pixel.
+        if !(4.0..=1024.0).contains(&px) {
+            return Err(format!("Schriftgröße {px} px unbrauchbar"));
+        }
         let font = Font::from_bytes(font, FontSettings { scale: px, ..FontSettings::default() })
             .map_err(|e| format!("Schrift unlesbar: {e}"))?;
         let line = font.horizontal_line_metrics(px).ok_or("Schrift ohne waagerechte Maße")?;
@@ -763,5 +768,28 @@ mod qa_tests {
         assert_eq!(colors(&cell, DEFAULT_FG, DEFAULT_BG).0, rgb(Color::DarkGray, DEFAULT_FG));
         cell.set_fg(Color::Red);
         assert_eq!(colors(&cell, DEFAULT_FG, DEFAULT_BG).0, rgb(Color::Red, DEFAULT_FG), "other colours keep theirs");
+    }
+}
+
+#[cfg(test)]
+mod qa7_tests {
+    use super::*;
+
+    /// The display scale comes from the X server (`Xft.dpi / 96`) unchecked, and `rescale` asks for
+    /// font size × scale. A size that is no number, zero, negative or huge must be refused (the
+    /// painter in use stays): infinite cells overflow `x * cell_w`, huge ones allocate a glyph
+    /// mask of gigabytes for every character, and an allocation failure aborts myDE.
+    #[test]
+    fn odd_font_sizes_are_refused() {
+        let Some(font) = find_font().and_then(|p| std::fs::read(p).ok()) else {
+            return eprintln!("keine Schrift – übersprungen");
+        };
+        for px in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, -16.0, 1.0, 1e9, f32::MAX] {
+            assert!(Painter::new(&font, px).is_err(), "font size {px}");
+        }
+        for px in [6.0, 16.0, 18.0 * 2.5, 96.0 * 4.0] {
+            let p = Painter::new(&font, px).unwrap_or_else(|e| panic!("font size {px}: {e}"));
+            assert!(p.cell_w * p.cell_h < 4 * 1024 * 1024, "font size {px}: {}x{} cells", p.cell_w, p.cell_h);
+        }
     }
 }

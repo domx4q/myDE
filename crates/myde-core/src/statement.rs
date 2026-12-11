@@ -78,7 +78,14 @@ fn finish_line(
     let (spans, next) = lex_line(lang, &chars.iter().collect::<String>(), state);
     // A macro's continuation line, or a line whose string or comment goes on: no `;` or block.
     let carried = state == LexState::Preproc || matches!(next, LexState::Str(_) | LexState::LineComment);
-    let comment = |i: usize| spans.iter().any(|sp| sp.tok == Tok::Comment && sp.start <= i && i < sp.end);
+    // Marked in one pass: searching all spans per char of a long comment took quadratic time.
+    let mut in_comment = vec![false; chars.len()];
+    for sp in spans.iter().filter(|sp| sp.tok == Tok::Comment) {
+        for slot in in_comment.iter_mut().take(sp.end).skip(sp.start) {
+            *slot = true;
+        }
+    }
+    let comment = |i: usize| in_comment[i];
     let code_end = (0..chars.len()).rev().find(|&i| !chars[i].is_whitespace() && !comment(i)).map_or(0, |i| i + 1);
     let balance = |open: char, close: char| -> usize {
         let n: i32 = spans
