@@ -3,7 +3,7 @@
 //! their own configuration.
 
 use myde_core::Settings;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 /// The indentation an `.editorconfig` sets for a file; `None` where it says nothing.
@@ -127,8 +127,17 @@ fn section_matches(glob: &str, rel: &[char]) -> bool {
     alternatives(&glob).iter().any(|g| glob_match(&g.chars().collect::<Vec<_>>(), rel))
 }
 
-/// The globs `{a,b}` stands for (nested too); braces without a comma are plain characters.
+/// At most this many globs from one section's `{a,b}`: `{a,b}` 40 times would be 2^40.
+const MAX_ALTERNATIVES: usize = 4096;
+
+/// The globs `{a,b}` stands for (nested too); braces without a comma are plain characters. None
+/// (a section that matches nothing) beyond `MAX_ALTERNATIVES`.
 fn alternatives(glob: &str) -> Vec<String> {
+    let mut left = MAX_ALTERNATIVES;
+    expand(glob, &mut left).unwrap_or_default()
+}
+
+fn expand(glob: &str, left: &mut usize) -> Option<Vec<String>> {
     let c: Vec<char> = glob.chars().collect();
     let text = |from: usize, to: usize| c[from..to].iter().collect::<String>();
     let (mut i, mut open, mut depth, mut cuts) = (0, 0, 0, Vec::new());
@@ -147,30 +156,43 @@ fn alternatives(glob: &str) -> Vec<String> {
                 if depth == 0 && cuts.len() > 1 {
                     cuts.push(i);
                     let (head, tail) = (text(0, open), text(i + 1, c.len()));
-                    return cuts
-                        .windows(2)
-                        .flat_map(|w| alternatives(&format!("{head}{}{tail}", text(w[0] + 1, w[1]))))
-                        .collect();
+                    let mut out = Vec::new();
+                    for w in cuts.windows(2) {
+                        out.extend(expand(&format!("{head}{}{tail}", text(w[0] + 1, w[1])), left)?);
+                    }
+                    return Some(out);
                 }
             }
             _ => {}
         }
         i += 1;
     }
-    vec![glob.to_string()]
+    *left = left.checked_sub(1)?;
+    Some(vec![glob.to_string()])
 }
 
 /// `*` (not over `/`), `**` (also over `/`; `**/` also for no folder), `?`, `[ab]`, `[a-z]`,
 /// `[!a]` and `\` before a plain character.
 fn glob_match(p: &[char], s: &[char]) -> bool {
-    match p {
+    matches(p, s, &mut HashSet::new())
+}
+
+/// `failed`: the (pattern, path) rests already known not to match, by length. Without it every
+/// further `*` multiplies the work by the path's length (`*a*a*a…b`: minutes).
+fn matches(p: &[char], s: &[char], failed: &mut HashSet<(usize, usize)>) -> bool {
+    if failed.contains(&(p.len(), s.len())) {
+        return false;
+    }
+    let found = match p {
         [] => s.is_empty(),
         ['*', '*', rest @ ..] => {
-            rest.strip_prefix(&['/']).is_some_and(|r| glob_match(r, s))
-                || (0..=s.len()).any(|i| glob_match(rest, &s[i..]))
+            rest.strip_prefix(&['/']).is_some_and(|r| matches(r, s, failed))
+                || (0..=s.len()).any(|i| matches(rest, &s[i..], failed))
         }
-        ['*', rest @ ..] => (0..=s.len()).take_while(|&i| i == 0 || s[i - 1] != '/').any(|i| glob_match(rest, &s[i..])),
-        ['?', rest @ ..] => s.first().is_some_and(|&c| c != '/') && glob_match(rest, &s[1..]),
+        ['*', rest @ ..] => {
+            (0..=s.len()).take_while(|&i| i == 0 || s[i - 1] != '/').any(|i| matches(rest, &s[i..], failed))
+        }
+        ['?', rest @ ..] => s.first().is_some_and(|&c| c != '/') && matches(rest, &s[1..], failed),
         ['[', rest @ ..] if rest.contains(&']') => {
             let not = rest.first() == Some(&'!');
             let set = &rest[not as usize..];
@@ -186,10 +208,14 @@ fn glob_match(p: &[char], s: &[char]) -> bool {
                     i += 1;
                 }
             }
-            c != '/' && hit != not && end < set.len() && glob_match(&set[end + 1..], &s[1..])
+            c != '/' && hit != not && end < set.len() && matches(&set[end + 1..], &s[1..], failed)
         }
-        ['\\', c, rest @ ..] | [c, rest @ ..] => s.first() == Some(c) && glob_match(rest, &s[1..]),
+        ['\\', c, rest @ ..] | [c, rest @ ..] => s.first() == Some(c) && matches(rest, &s[1..], failed),
+    };
+    if !found {
+        failed.insert((p.len(), s.len()));
     }
+    found
 }
 
 #[cfg(test)]
@@ -275,5 +301,21 @@ mod qa7_tests {
         assert!(m("}{a,b}.c", "}b.c") && !m("}{a,b}.c", "}{a,b}.c"));
         // The closing `]` of a set is no member of it.
         assert!(!m("[ab].c", "].c") && m("[!ab].c", "].c") && !m("[!ab].c", "a.c"));
+    }
+
+    /// A project's `.editorconfig` is read on every open: no glob in it may hang the editor.
+    #[test]
+    fn many_stars_take_linear_time() {
+        let name: Vec<char> = "a".repeat(60).chars().collect();
+        assert!(!section_matches(&("*a".repeat(30) + "b"), &name));
+        assert!(!section_matches(&("**a".repeat(30) + "b"), &name));
+        assert!(section_matches(&"*a".repeat(30), &name));
+    }
+
+    #[test]
+    fn a_glob_with_too_many_alternatives_matches_nothing_instead_of_filling_memory() {
+        let name: Vec<char> = "ab".repeat(40).chars().collect();
+        assert!(!section_matches(&"{a,b}".repeat(40), &name));
+        assert!(section_matches(&"{a,b}".repeat(10), &"ab".repeat(5).chars().collect::<Vec<_>>()));
     }
 }
