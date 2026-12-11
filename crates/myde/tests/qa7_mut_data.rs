@@ -412,3 +412,18 @@ fn deleting_another_open_file_keeps_the_active_tab() {
     assert_eq!(a.docs.len(), 2, "{:?}", a.status());
     assert_eq!(a.docs[a.active].doc.path, d.join("b.c"));
 }
+
+#[test]
+fn a_file_too_big_for_the_trash_is_deleted_for_good_after_asking() {
+    use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    let d = tmp("delete-big");
+    fs::write(d.join("other.c"), "").unwrap();
+    fs::File::create(d.join("big.bin")).unwrap().set_len(60 << 20).unwrap(); // sparse
+    let mut a = app_in(&d, &["other.c"]);
+    a.ask_delete(d.join("big.bin"));
+    let myde::overlay::Overlay::Confirm(c) = &a.overlay else { panic!("no question") };
+    assert!(c.text.contains("ENDGÜLTIG"), "{}", c.text);
+    a.handle_event(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    a.after_event();
+    assert!(!d.join("big.bin").exists(), "{:?}", a.status());
+}
