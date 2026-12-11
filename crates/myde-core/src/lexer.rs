@@ -183,12 +183,24 @@ fn shell_end(chars: &[char], from: usize, kind: char) -> Option<usize> {
 }
 
 /// `<<EOF`, `<<-'EOF'` at `i`: how the document ends. Not `<<<`, not a shift: inside `((…))`, or
-/// on a line of a longer `((` (it starts with a number, a command does not).
-fn heredoc_start(chars: &[char], i: usize) -> Option<StrEnd> {
+/// on a line of a longer `((` (it starts with a number, a command does not). `parens` is the
+/// count of `((` minus `))` before the char it names, counted on from call to call (the calls of
+/// one line come with growing `i`; counting from the line start each time was quadratic).
+fn heredoc_start(chars: &[char], i: usize, parens: &mut (usize, isize)) -> Option<StrEnd> {
     let around = chars.get(i + 2) == Some(&'<') || (i > 0 && chars[i - 1] == '<');
-    let pairs = |p: &str| (0..i).filter(|&k| starts(&chars[..i], k, p)).count();
     let number = chars.iter().find(|c| !c.is_whitespace()).is_some_and(char::is_ascii_digit);
-    if !starts(chars, i, "<<") || around || number || pairs("((") > pairs("))") {
+    if !starts(chars, i, "<<") || around || number {
+        return None;
+    }
+    while parens.0 < i {
+        if starts(&chars[..i], parens.0, "((") {
+            parens.1 += 1;
+        } else if starts(&chars[..i], parens.0, "))") {
+            parens.1 -= 1;
+        }
+        parens.0 += 1;
+    }
+    if parens.1 > 0 {
         return None;
     }
     let tabs = chars.get(i + 2) == Some(&'-');
@@ -287,6 +299,7 @@ fn lex_code(lang: Lang, chars: &[char], mut spans: Vec<Span>, mut i: usize, stat
     let r = lang.rules;
     let mut preproc = false;
     let mut heredoc = None;
+    let mut parens = (0, 0);
     match state {
         LexState::BlockComment => {
             let close = lang.block_comment.map_or("*/", |b| b.1);
@@ -521,7 +534,7 @@ fn lex_code(lang: Lang, chars: &[char], mut spans: Vec<Span>, mut i: usize, stat
             i = j;
         } else {
             if r.shell_quotes && c == '<' {
-                heredoc = heredoc_start(chars, i).or(heredoc);
+                heredoc = heredoc_start(chars, i, &mut parens).or(heredoc);
             }
             push(&mut spans, i, i + 1, Tok::Punct);
             i += 1;
