@@ -549,7 +549,7 @@ impl App {
     pub(crate) fn tick_git(&mut self, now: Instant) {
         self.poll_blame(Duration::ZERO);
         // Also after Git was switched off: the commit it belongs to was started before.
-        self.poll_task();
+        self.poll_git_task();
         // Also before each status: a checkout just now may have brought other settings.
         if self.git.status_wanted || self.git.checked.is_none_or(|t| now.saturating_duration_since(t) >= POLL) {
             self.git.checked = Some(now);
@@ -610,8 +610,9 @@ impl App {
         }
     }
 
-    /// Takes the result of a running commit or push.
-    fn poll_task(&mut self) {
+    /// Takes the result of a running commit or push; also while Git is switched off after
+    /// internal failures (crate::health), else quitting would wait for it forever.
+    pub(crate) fn poll_git_task(&mut self) {
         let Some(t) = &self.git.task else { return };
         let Ok(r) = t.rx.try_recv() else { return };
         let message = self.git.task.take().and_then(|t| t.commit);

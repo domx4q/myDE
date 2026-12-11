@@ -138,3 +138,84 @@ fn sf_r2_a_failing_reset_switches_the_part_off_without_recursion() {
     key(&mut a, KeyCode::Char('s'), M::CONTROL);
     assert!(saved_text(&d).starts_with("r2"));
 }
+
+// ---- SF-R3: a commit running while Git was switched off was never polled ----
+
+fn has(program: &str) -> bool {
+    let ok = std::process::Command::new(program).arg("--version").output().is_ok_and(|o| o.status.success());
+    if !ok {
+        eprintln!("{program} fehlt – Test übersprungen");
+    }
+    ok
+}
+
+/// `git args` in `dir`; panics on failure.
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git").args(args).current_dir(dir).output().unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// Ticks until `done`, at most 10 s.
+fn wait(a: &mut App, what: &str, done: impl Fn(&App) -> bool) {
+    let start = Instant::now();
+    loop {
+        a.tick(Instant::now());
+        a.after_event();
+        if done(a) {
+            return;
+        }
+        assert!(start.elapsed() < std::time::Duration::from_secs(10), "waiting for {what}: {:?}", a.status());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// Git switched off (three failures) while its commit runs: the commit's end must still be
+/// reported, and quitting must not keep warning that Git is busy.
+#[cfg(feature = "git")]
+#[test]
+fn sf_r3_a_commit_running_when_git_is_switched_off_still_ends() {
+    use myde::health::Part;
+    if !has("git") {
+        return;
+    }
+    let d = tmp("sf-r3", "");
+    for (k, v) in [
+        ("init", ""),
+        ("user.name", "Ann Tester"),
+        ("user.email", "ann@example.org"),
+        ("commit.gpgsign", "false"),
+        ("core.hooksPath", "/dev/null"),
+    ] {
+        if k == "init" {
+            git(&d, &["init", "-q", "-b", "main"]);
+        } else {
+            git(&d, &["config", k, v]);
+        }
+    }
+    git(&d, &["add", "main.c"]);
+    git(&d, &["commit", "-q", "-m", "First"]);
+    let mut a = App::new(Options {
+        files: vec![d.join("main.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    wait(&mut a, "status", |a| !a.git.branch.is_empty());
+    typed(&mut a, "// x");
+    key(&mut a, KeyCode::Char('k'), M::CONTROL);
+    assert!(matches!(a.overlay, Overlay::Commit(_)), "{:?}", a.status());
+    typed(&mut a, "Zweiter");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(matches!(a.overlay, Overlay::None), "{:?}", a.status());
+    // Three failures in a row, before the task was ever polled: Git is off.
+    a.health.inject(Part::Git, 3);
+    for _ in 0..3 {
+        tick(&mut a);
+    }
+    assert!(a.health.is_disabled(Part::Git));
+    wait(&mut a, "commit result", |a| a.status().is_some_and(|s| s.starts_with("Commit ")));
+    assert_eq!(git(&d, &["log", "--format=%s"]), "Zweiter\nFirst\n");
+    key(&mut a, KeyCode::Char('q'), M::CONTROL | M::SHIFT);
+    assert!(a.should_exit(), "no busy warning: {:?}", a.status());
+}

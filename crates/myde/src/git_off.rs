@@ -23,6 +23,8 @@ impl App {
 
     pub(crate) fn tick_git(&mut self, _now: Instant) {}
 
+    pub(crate) fn poll_git_task(&mut self) {}
+
     pub(crate) fn git_color(&self, _path: &Path, _dir: bool) -> Option<Color> {
         None
     }

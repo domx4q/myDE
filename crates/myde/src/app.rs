@@ -894,6 +894,10 @@ impl App {
         self.poll_consoles(now);
         self.isolate(Part::Tools, App::tick_tools);
         self.isolate(Part::Git, |a| a.tick_git(now));
+        // A commit or push started before Git was switched off still ends (and quitting stops waiting).
+        if self.health.is_disabled(Part::Git) {
+            self.poll_git_task();
+        }
     }
 
     fn check_external(&mut self, now: Instant) {
