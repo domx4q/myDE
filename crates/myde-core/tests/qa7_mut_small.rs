@@ -375,3 +375,139 @@ fn shebang_lines_for_files_without_a_known_name() {
     assert_eq!(detect("a.c", "#!/bin/sh"), "c", "the extension wins");
     assert_eq!(detect("tool", "echo"), "plaintext");
 }
+
+/// Each language's lexer rules show in its highlighting: none but C and C++ knows the
+/// preprocessor, and each rule of the language table has its visible effect.
+#[cfg(all(
+    feature = "lang-cpp",
+    feature = "lang-rust",
+    feature = "lang-python",
+    feature = "lang-shell",
+    feature = "lang-go",
+    feature = "lang-js",
+    feature = "lang-java",
+    feature = "lang-data",
+    feature = "lang-sql"
+))]
+mod language_rules {
+    use myde_core::lang::Lang;
+    use myde_core::lexer::{LexState, StrEnd, Tok, lex_line};
+
+    fn lang(id: &str) -> Lang {
+        Lang::from_name(id).unwrap_or_else(|| panic!("{id}"))
+    }
+
+    /// The token that starts where `needle` starts in `line` (ASCII lines only).
+    fn tok(id: &str, line: &str, needle: &str) -> Option<Tok> {
+        let at = line.find(needle).unwrap();
+        lex_line(lang(id), line, LexState::Normal).0.into_iter().find(|s| s.start == at).map(|s| s.tok)
+    }
+
+    fn state(id: &str, line: &str) -> LexState {
+        lex_line(lang(id), line, LexState::Normal).1
+    }
+
+    #[test]
+    fn only_c_and_cpp_have_a_preprocessor() {
+        for id in [
+            "rust",
+            "python",
+            "shellscript",
+            "go",
+            "javascript",
+            "typescript",
+            "java",
+            "toml",
+            "json",
+            "yaml",
+            "makefile",
+            "cmake",
+            "sql",
+        ] {
+            let (spans, _) = lex_line(lang(id), "#include <a.h>", LexState::Normal);
+            assert!(!spans.iter().any(|s| s.tok == Tok::Preproc), "{id}: {spans:?}");
+            if let Some(lc) = lang(id).line_comment() {
+                assert_eq!(state(id, &format!("{lc} x \\")), LexState::Normal, "{id}: a comment ends with its line");
+            }
+        }
+        for id in ["c", "cpp"] {
+            assert_eq!(tok(id, "#include <a.h>", "#"), Some(Tok::Preproc), "{id}");
+            assert_eq!(state(id, "// x \\"), LexState::LineComment, "{id}");
+        }
+    }
+
+    #[test]
+    fn rust_strings_lifetimes_attributes_and_macros() {
+        assert!(matches!(state("rust", "let s = \"abc"), LexState::Str(_)), "strings go on");
+        assert_eq!(tok("rust", r#"let s = r"a\" + 1;"#, "1"), Some(Tok::Number), "raw: \\ is no escape");
+        assert_eq!(tok("rust", "let c = 'x';", "'x'"), Some(Tok::String));
+        assert_eq!(tok("rust", "fn f<'a>() {}", "'a"), Some(Tok::Type), "a lifetime");
+        assert_eq!(tok("rust", "#[derive(Debug)]", "#"), Some(Tok::Preproc));
+        assert_eq!(tok("rust", "println!(\"x\");", "println"), Some(Tok::Function));
+    }
+
+    #[test]
+    fn python_triple_quotes_and_decorators() {
+        assert_eq!(state("python", "x = \"\"\"Doku"), LexState::Str(StrEnd::Triple('"')));
+        assert_eq!(tok("python", "@property", "@"), Some(Tok::Preproc));
+    }
+
+    #[test]
+    fn shell_strings_comments_variables_and_heredocs() {
+        assert!(matches!(state("shellscript", "echo \"abc"), LexState::Str(_)), "strings go on");
+        let (spans, _) = lex_line(lang("shellscript"), "echo a#b", LexState::Normal);
+        assert!(!spans.iter().any(|s| s.tok == Tok::Comment), "a#b is no comment: {spans:?}");
+        assert_eq!(tok("shellscript", "echo $HOME", "$HOME"), Some(Tok::Type));
+        assert!(matches!(state("shellscript", "cat <<EOF"), LexState::Str(StrEnd::Heredoc { .. })));
+    }
+
+    #[test]
+    fn go_and_js_backticks_and_regular_expressions() {
+        assert_eq!(state("go", "s := `abc"), LexState::Str(StrEnd::Backtick));
+        for id in ["javascript", "typescript"] {
+            assert_eq!(state(id, "s = `abc"), LexState::Str(StrEnd::Template), "{id}");
+            assert_eq!(tok(id, "x = /a\"b/;", "/a"), Some(Tok::String), "{id}: a regular expression");
+        }
+        assert_eq!(tok("typescript", "@Component()", "@"), Some(Tok::Preproc));
+    }
+
+    #[test]
+    fn typescript_is_its_own_language() {
+        let ts = Lang::from_path(std::path::Path::new("a.cts"));
+        assert_eq!((ts.id, ts.name, ts.feature), ("typescript", "TypeScript", Some("lang-js")));
+        assert_eq!(Lang::from_name("tsx").map(|l| l.id), Some("typescript"));
+        assert_eq!(tok("typescript", "interface P {}", "interface"), Some(Tok::Keyword));
+        assert_eq!(tok("typescript", "let n: number = 1;", "number"), Some(Tok::Type));
+        assert_eq!(tok("javascript", "let n = number;", "number"), Some(Tok::Ident));
+        let names: Vec<String> = myde_core::symbols::scan_lang(ts, "interface Punkt {\n  x: number;\n}\n")
+            .into_iter()
+            .map(|s| s.name)
+            .collect();
+        assert!(names.contains(&"Punkt".to_string()), "{names:?}");
+    }
+
+    #[test]
+    fn java_text_blocks_and_annotations() {
+        assert_eq!(state("java", "String s = \"\"\""), LexState::Str(StrEnd::Triple('"')));
+        assert_eq!(tok("java", "@Override", "@"), Some(Tok::Preproc));
+    }
+
+    #[test]
+    fn data_files_quotes_and_comments() {
+        assert_eq!(state("toml", "a = \"\"\"x"), LexState::Str(StrEnd::Triple('"')));
+        assert_eq!(tok("toml", r"p = 'C:\' # 1", "#"), Some(Tok::Comment), "TOML: '…' has no escapes");
+        assert_eq!(tok("yaml", r"p: 'C:\' # 1", "#"), Some(Tok::Comment), "YAML: '…' has no escapes");
+        let (spans, _) = lex_line(lang("yaml"), "a: b#c", LexState::Normal);
+        assert!(!spans.iter().any(|s| s.tok == Tok::Comment), "b#c is no comment: {spans:?}");
+        for id in ["json", "makefile", "cmake"] {
+            assert_ne!(tok(id, "x 'a b' y", "'a"), Some(Tok::String), "{id}: ' is no quote");
+        }
+        assert_eq!(tok("makefile", "\t$(CC) -o x", "$(CC)"), Some(Tok::Type));
+    }
+
+    #[test]
+    fn sql_words_in_any_case_and_raw_strings() {
+        assert_eq!(tok("sql", "SeLeCt 1", "SeLeCt"), Some(Tok::Keyword));
+        assert_eq!(tok("sql", r"select 'a\' -- 1", "--"), Some(Tok::Comment), "'…' has no escapes");
+    }
+}
