@@ -551,3 +551,77 @@ mod console_and_debug {
         assert!(l[1..].iter().all(|r| r.chars().nth(10) == Some('│')), "{l:?}");
     }
 }
+
+mod find_in_path {
+    use super::*;
+    use myde_tui::field::TextField;
+    use myde_tui::findpath::{FindPathView, PathRow, render_find_path};
+    use myde_tui::shapes::{self, Shape};
+
+    fn view<'a>(q: &'a TextField, r: Option<&'a TextField>, rows: &'a [PathRow<'a>]) -> FindPathView<'a> {
+        FindPathView {
+            replace_mode: r.is_some(),
+            scope: "Projekt",
+            query: q,
+            replace: r,
+            focus_replace: false,
+            case_sensitive: true,
+            whole_words: false,
+            regex: false,
+            error: None,
+            rows,
+            selected: 0,
+            first: 0,
+            preview: &[],
+            footer: "F",
+        }
+    }
+
+    /// Fields, scope and flags, the error line, a hit with its highlighted match, the cursor and the
+    /// field shapes for a graphical front end (the focused field in the accent color).
+    #[test]
+    fn layout_of_fields_error_and_hits() {
+        let t = Theme::darcula();
+        let (q, r) = (TextField::new("printf"), TextField::new("puts"));
+        let rows = [PathRow { text: "p = printf(n);", hl: (4, 10), place: "a.c:1" }];
+        let v = FindPathView { error: Some("kaputt\nzwei"), ..view(&q, Some(&r), &rows) };
+        let area = Rect::new(0, 0, 60, 16);
+        let mut buf = Buffer::empty(area);
+        shapes::enable();
+        shapes::take();
+        let hits = render_find_path(&mut buf, area, &v, &t);
+        let shapes = shapes::take();
+        let l = buffer_lines(&buf);
+        assert_eq!(l[3], "   │ › printf                     Projekt [Aa] [W] [.*] │   ");
+        assert_eq!(l[4], "   │ ⇄ puts                                             │   ");
+        assert_eq!(l[5], "   │ kaputt                                             │   ");
+        assert_eq!(l[6], "   │ p = printf(n);                               a.c:1 │   ");
+        assert_eq!(hits.cursor, (13, 3));
+        assert_eq!(hits.rows, Rect::new(4, 6, 52, 6));
+        let found: Vec<bool> = (8..16).map(|x| buf[(x, 6)].bg == t.search_match).collect();
+        assert_eq!(found, [false, true, true, true, true, true, true, false], "exactly \"printf\"");
+        let fields: Vec<&Shape> = shapes.iter().filter(|s| matches!(s, Shape::Field { .. })).collect();
+        assert_eq!(
+            fields,
+            [
+                &Shape::Field { area: Rect::new(7, 3, 26, 1), color: t.accent },
+                &Shape::Field { area: Rect::new(7, 4, 26, 1), color: t.dialog_border },
+            ]
+        );
+    }
+
+    /// The popup needs 20 inner columns and room for the fields plus three rows; one less shows
+    /// nothing.
+    #[test]
+    fn find_in_path_needs_its_minimum_size() {
+        let q = TextField::new("x");
+        let drawn = |w: u16, h: u16| {
+            let area = Rect::new(0, 0, w, h);
+            let mut buf = Buffer::empty(area);
+            render_find_path(&mut buf, area, &view(&q, None, &[]), &Theme::darcula());
+            buffer_lines(&buf).iter().any(|l| l.contains('›'))
+        };
+        assert!(drawn(22, 20) && !drawn(21, 20));
+        assert!(drawn(60, 6) && !drawn(60, 5));
+    }
+}
