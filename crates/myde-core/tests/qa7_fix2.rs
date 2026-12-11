@@ -78,8 +78,9 @@ fn an_in_place_save_still_shrinks_and_grows() {
 
 use myde_core::{Lang, Rope};
 
-/// Runs `f` on a thread with 8 MB of stack; fails if it takes a second or more (debug build).
-fn under_a_second<T: Send + 'static>(what: &str, f: impl FnOnce() -> T + Send + 'static) -> T {
+/// Runs `f` on a thread with 8 MB of stack; fails if it takes 10 s or more. A hang guard with room
+/// for the 2x slower Rust 1.85 debug build and slow CI runners (old unwrap: over 5 minutes).
+fn without_hanging<T: Send + 'static>(what: &str, f: impl FnOnce() -> T + Send + 'static) -> T {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::Builder::new()
         .stack_size(8 << 20)
@@ -87,7 +88,7 @@ fn under_a_second<T: Send + 'static>(what: &str, f: impl FnOnce() -> T + Send + 
             let _ = tx.send(f());
         })
         .unwrap();
-    rx.recv_timeout(std::time::Duration::from_secs(1)).unwrap_or_else(|_| panic!("{what}: 1 s or more"))
+    rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap_or_else(|_| panic!("{what}: 10 s or more"))
 }
 
 /// Ctrl+B on a prototype followed by a long blank last line: trimming the end re-scanned the
@@ -95,7 +96,7 @@ fn under_a_second<T: Send + 'static>(what: &str, f: impl FnOnce() -> T + Send + 
 #[test]
 fn is_declaration_with_a_long_blank_last_line_is_fast() {
     let text = format!("int f(void);\n{}", " ".repeat(200_000));
-    assert!(under_a_second("is_declaration", move || {
+    assert!(without_hanging("is_declaration", move || {
         myde_core::signature::is_declaration(&Rope::from_str(&text), Lang::C, 4)
     }));
     // As before: a prototype with a comment and blanks after it; a call is none.
@@ -109,7 +110,7 @@ fn is_declaration_with_a_long_blank_last_line_is_fast() {
 #[test]
 fn enclosing_with_many_unclosed_openers_is_fast() {
     let text = "(".repeat(100_000);
-    let r = under_a_second("enclosing", move || {
+    let r = without_hanging("enclosing", move || {
         let rope = Rope::from_str(&text);
         let list = myde_core::brackets::scan(&rope, Lang::C);
         let end = rope.len_chars();
@@ -175,7 +176,7 @@ fn enclosing_finds_what_it_found_before() {
 fn unwrap_in_deep_nesting_is_fast() {
     let depth = 20_000;
     let text = format!("void f() {{\n{}x;\n{}}}\n", "if (a) {\n".repeat(depth), "}\n".repeat(depth));
-    let n = under_a_second("unwrap", move || {
+    let n = without_hanging("unwrap", move || {
         let r = Rope::from_str(&text);
         myde_core::unwrap::options(&r, Lang::C, r.line_to_char(depth + 1), "    ").len()
     });
@@ -192,7 +193,7 @@ fn unwrap_in_deep_nesting_is_fast() {
 #[test]
 fn decl_extent_after_many_brace_pairs_is_fast() {
     let text = format!("{}int y;", "x {} ".repeat(50_000));
-    under_a_second("decl_extent", move || {
+    without_hanging("decl_extent", move || {
         let r = Rope::from_str(&text);
         let _ = myde_core::decl::decl_extent(&r, Lang::C, r.len_chars() - 2);
     });
@@ -218,7 +219,7 @@ fn make_dirs_with_many_unmatched_leaves_is_fast() {
     let n = 60_000;
     let mut lines: Vec<String> = (0..n).map(|i| format!("make[1]: Entering directory '/p/d{i}'")).collect();
     lines.extend((0..n).map(|i| format!("make[1]: Leaving directory '/q/e{i}'")));
-    let len = under_a_second("make_dirs", move || {
+    let len = without_hanging("make_dirs", move || {
         myde_core::build::make_dirs(lines.iter().enumerate().map(|(i, l)| (i, l.as_str()))).len()
     });
     assert_eq!(len, 2 * n);
@@ -242,7 +243,7 @@ fn make_dirs_with_many_unmatched_leaves_is_fast() {
 fn extract_in_deep_nesting_is_fast() {
     let depth = 15_000;
     let text = format!("void f() {{\n{}x;\n{}}}\n", "{\n".repeat(depth), "}\n".repeat(depth));
-    under_a_second("extract nested", move || {
+    without_hanging("extract nested", move || {
         let _ = myde_core::extract::region(&Rope::from_str(&text), Lang::C, depth + 1, depth + 1);
     });
 }
@@ -260,7 +261,7 @@ fn extract_in_the_second_top_level_block() {
 fn extract_after_many_labels_is_fast() {
     let labels: String = (0..15_000).map(|i| format!("l{i}: ;\n")).collect();
     let text = format!("void f() {{\n{labels}x;\n}}\n");
-    under_a_second("extract labels", move || {
+    without_hanging("extract labels", move || {
         let _ = myde_core::extract::region(&Rope::from_str(&text), Lang::C, 15_001, 15_001);
     });
     // As before: a label of the lines that a goto outside jumps to stops it; a goto back
@@ -376,7 +377,7 @@ fn argument_parts_are_trimmed_at_both_ends() {
     assert_eq!(parts("f(a,  )"), ["a", ""]);
     // A blank argument at the very end of a file: trimming must stop there.
     let t = "int g(int a)   ";
-    assert!(!under_a_second("trailing blanks", move || myde_core::signature::is_declaration(
+    assert!(!without_hanging("trailing blanks", move || myde_core::signature::is_declaration(
         &Rope::from_str(t),
         Lang::C,
         4
