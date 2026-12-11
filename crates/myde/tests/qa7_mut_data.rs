@@ -505,3 +505,25 @@ fn cpp_and_shell_scratch_files_start_from_their_template() {
         assert!(caret > 0, "{row}: caret after the first line");
     }
 }
+
+#[test]
+fn a_scratch_file_that_cannot_be_written_names_the_real_reason() {
+    use std::os::unix::fs::PermissionsExt;
+    if unsafe { libc::geteuid() } == 0 {
+        return; // root writes into any folder
+    }
+    let d = tmp("scratch-ro");
+    let mut a = app_in(&d, &[]);
+    let dir = d.join("config/scratches");
+    fs::create_dir_all(&dir).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+    a.new_scratch_menu();
+    a.handle_event(ratatui::crossterm::event::Event::Key(ratatui::crossterm::event::KeyEvent::new(
+        ratatui::crossterm::event::KeyCode::Enter,
+        ratatui::crossterm::event::KeyModifiers::NONE,
+    )));
+    a.after_event();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+    let status = a.status().unwrap_or_default().to_string();
+    assert!(status.contains("os error 13"), "{status}");
+}
