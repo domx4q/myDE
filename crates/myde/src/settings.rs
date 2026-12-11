@@ -524,9 +524,11 @@ impl App {
         };
         match Config::parse(&text) {
             Ok(c) => {
+                let files_changed = c.files != self.config.files;
                 self.apply_config(c);
                 match crate::config::problems(&text) {
                     Some(m) => self.set_error(m),
+                    None if files_changed => self.set_status("Einstellungen übernommen; [files] gilt nach Neustart"),
                     None => self.set_status("Einstellungen übernommen"),
                 }
             }
@@ -540,6 +542,8 @@ impl App {
         // Functions and the language server stay as started (Spec 14.2: after a restart).
         cfg.features = self.config.features.clone();
         cfg.lsp = self.config.lsp.clone();
+        // The language of every path, open tabs and the server's files included, stays as started.
+        cfg.files = self.config.files.clone();
         self.clipboard.set_commands(&cfg.clipboard);
         let old = std::mem::replace(&mut self.config, cfg);
         self.settings = self.config.settings();

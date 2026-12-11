@@ -1195,6 +1195,69 @@ pub fn all() -> Vec<Lang> {
     v
 }
 
+/// `[files] associations` of config.toml: file name or glob → language. A process-wide table
+/// because the language of a path is asked in some thirty places (documents, LSP, symbol index,
+/// rename), most of them without the configuration at hand; the program sets it once at start.
+static ASSOCIATIONS: std::sync::RwLock<Vec<(String, Lang)>> = std::sync::RwLock::new(Vec::new());
+
+/// Takes `pairs` (pattern, language id) as the file associations. Ids that name no built-in
+/// language exactly are left out (config.rs reports them).
+pub fn set_associations<'a>(pairs: impl IntoIterator<Item = (&'a str, &'a str)>) {
+    let langs = all();
+    let list: Vec<(String, Lang)> = pairs
+        .into_iter()
+        .filter(|(pattern, _)| !pattern.is_empty() && !pattern.contains('/'))
+        .filter_map(|(pattern, id)| langs.iter().find(|l| l.id == id).map(|l| (pattern.to_string(), *l)))
+        .collect();
+    let mut table = ASSOCIATIONS.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if *table != list {
+        *table = list;
+    }
+}
+
+/// The language `list` gives the file name `name`: an exact name beats a glob, among globs the
+/// one with the most plain characters (`*.test.c` over `*.c`); on a tie the first in the list.
+pub fn associated(list: &[(String, Lang)], name: &str) -> Option<Lang> {
+    let wild = |p: &str| p.contains(['*', '?']);
+    if let Some((_, l)) = list.iter().find(|(p, _)| !wild(p) && p == name) {
+        return Some(*l);
+    }
+    let plain = |p: &str| p.chars().filter(|c| !matches!(c, '*' | '?')).count();
+    let mut best: Option<(usize, Lang)> = None;
+    for (p, l) in list.iter().filter(|(p, _)| wild(p) && glob_match(p, name)) {
+        if best.is_none_or(|(n, _)| plain(p) > n) {
+            best = Some((plain(p), *l));
+        }
+    }
+    best.map(|(_, l)| l)
+}
+
+/// `name` matches `pattern`: `*` any run of characters, `?` one character, the rest literally.
+/// Linear backtracking (no recursion), so long patterns cannot blow up.
+pub fn glob_match(pattern: &str, name: &str) -> bool {
+    let (p, n): (Vec<char>, Vec<char>) = (pattern.chars().collect(), name.chars().collect());
+    let (mut i, mut j) = (0, 0);
+    // Last `*` seen and the name position it was tried at.
+    let mut star: Option<(usize, usize)> = None;
+    while j < n.len() {
+        if i < p.len() && (p[i] == '?' || (p[i] != '*' && p[i] == n[j])) {
+            i += 1;
+            j += 1;
+        } else if i < p.len() && p[i] == '*' {
+            star = Some((i, j));
+            i += 1;
+        } else if let Some((si, sj)) = star {
+            // The `*` takes one more character.
+            i = si + 1;
+            j = sj + 1;
+            star = Some((si, sj + 1));
+        } else {
+            return false;
+        }
+    }
+    p[i..].iter().all(|c| *c == '*')
+}
+
 impl Lang {
     pub const C: Lang = Lang(&C_DEF);
     pub const PLAIN: Lang = Lang(&PLAIN_DEF);
@@ -1211,9 +1274,15 @@ impl Lang {
             || in_vscode
     }
 
-    /// By file name (`Makefile`), else extension; unknown: `PLAIN`.
+    /// By `[files] associations` (`set_associations`), else file name (`Makefile`), else
+    /// extension; unknown: `PLAIN`.
     pub fn from_path(path: &Path) -> Lang {
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let own = ASSOCIATIONS.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(l) = associated(&own, name).filter(|_| !name.is_empty()) {
+            return l;
+        }
+        drop(own);
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
         let langs = all();
         langs
@@ -1354,5 +1423,40 @@ mod tests {
     fn build_files_by_name() {
         assert_eq!(Lang::from_path(Path::new("Makefile")).id, "makefile");
         assert_eq!(Lang::from_path(Path::new("CMakeLists.txt")).id, "cmake");
+    }
+
+    #[test]
+    fn globs_match_whole_names() {
+        assert!(glob_match("*.inc", "a.inc") && glob_match("*.inc", ".inc") && glob_match("*", ""));
+        assert!(glob_match("a?c", "abc") && glob_match("a?c", "aäc") && !glob_match("a?c", "ac"));
+        assert!(glob_match("*.test.*", "x.test.c") && glob_match("**a*", "bab"));
+        assert!(!glob_match("*.inc", "a.inc.bak") && !glob_match("*.INC", "a.inc") && !glob_match("", "a"));
+        assert!(glob_match("Jenkinsfile", "Jenkinsfile") && !glob_match("Jenkinsfile", "Jenkinsfile2"));
+        // Many stars against a long name that fails at the end: stays fast.
+        let (p, n) = ("*a".repeat(500) + "b", "a".repeat(5000));
+        let t = std::time::Instant::now();
+        assert!(!glob_match(&p, &n));
+        assert!(t.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn exact_names_beat_globs_and_longer_globs_beat_shorter() {
+        let list = vec![
+            ("*".to_string(), Lang::PLAIN),
+            ("*.inc".to_string(), Lang::C),
+            ("*.test.inc".to_string(), Lang::PLAIN),
+            ("special.inc".to_string(), Lang::PLAIN),
+            ("x?.inc".to_string(), Lang::PLAIN),
+        ];
+        assert_eq!(associated(&list, "a.inc"), Some(Lang::C));
+        assert_eq!(associated(&list, "b.test.inc"), Some(Lang::PLAIN));
+        assert_eq!(associated(&list, "special.inc"), Some(Lang::PLAIN));
+        // `x?.inc` (5 plain chars) over `*.inc` (4).
+        assert_eq!(associated(&list, "xy.inc"), Some(Lang::PLAIN));
+        assert_eq!(associated(&list[1..], "a.c"), None);
+        assert_eq!(associated(&[], "a.inc"), None);
+        // On a tie the first pattern wins.
+        let tie = vec![("a*".to_string(), Lang::C), ("*a".to_string(), Lang::PLAIN)];
+        assert_eq!(associated(&tie, "aa"), Some(Lang::C));
     }
 }

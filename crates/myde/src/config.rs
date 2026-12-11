@@ -248,6 +248,10 @@ pub(crate) fn association_problem(pattern: &str, lang: &toml::Value) -> Option<S
     let Some(id) = lang.as_str() else {
         return Some(format!("[files] associations „{pattern}“: Sprache als Text"));
     };
+    // Matched against the file name only (myde_core::lang::set_associations skips these).
+    if pattern.is_empty() || pattern.contains('/') {
+        return Some(format!("[files] associations „{pattern}“: nur Dateiname oder Muster wie „*.inc“, ohne Ordner"));
+    }
     match myde_core::Lang::from_name(id) {
         Some(l) if l.id == id => None,
         Some(l) => Some(format!("[files] associations „{pattern}“ = „{id}“ – gemeint ist „{}“", l.id)),

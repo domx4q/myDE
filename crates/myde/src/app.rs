@@ -244,6 +244,8 @@ impl App {
         let state_err =
             (!myde_core::paths::writable(&opts.state_dir)).then(|| myde_core::paths::NO_BACKUPS.to_string());
         let (config, cfg_err) = Config::load(&opts.config_dir);
+        // Before any file is opened: decides the language of every path from now on.
+        myde_core::lang::set_associations(config.files.associations.iter().map(|(p, l)| (p.as_str(), l.as_str())));
         let inlay_hints = config.editor.inlay_hints;
         let (keymap, km_err) = Keymap::load_file(&opts.config_dir.join("keymap.xml"));
         let use_templates = crate::features::on(crate::features::Feature::Templates, &config);
