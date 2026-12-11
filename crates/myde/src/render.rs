@@ -499,6 +499,11 @@ impl App {
                 _ => (None, false),
             };
             let lsp_label = self.active_doc().and_then(|d| self.lsp.label_for(d));
+            // Switched-off components first: the labels are cut from their end (crate::health).
+            let lsp_label = match (self.health.marker(), lsp_label) {
+                (Some(m), Some(l)) => Some(format!("{m}  {l}")),
+                (m, l) => m.or(l),
+            };
             let vim_mode = self.vim_status();
             let clock = self
                 .config

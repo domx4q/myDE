@@ -206,6 +206,15 @@ impl Default for DebugState {
     }
 }
 
+impl DebugState {
+    /// After an internal error (crate::health): the session ends (gdb and the program are
+    /// killed with it), the window starts empty; breakpoints of closed tabs stay.
+    pub(crate) fn reset(&mut self) {
+        let closed = std::mem::take(&mut self.closed);
+        *self = Self { open: self.open, focused: self.focused, closed, ..Self::default() };
+    }
+}
+
 /// Compiler flags for debugging: no optimization (`-O0`), debug info (`-g`).
 pub fn debug_cflags(cflags: &[String]) -> Vec<String> {
     let mut out: Vec<String> = cflags.iter().filter(|f| !f.starts_with("-O")).cloned().collect();

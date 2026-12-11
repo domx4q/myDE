@@ -141,3 +141,11 @@
 # debugger = true
 # git = true
 # vim = true
+
+[robust]
+## Interner Fehler einer Komponente (Terminal, Run-Fenster, Sprachserver, Git …): sie startet neu;
+## max_failures Fehler in window_secs Sekunden schalten sie ab, bis Ctrl+Shift+A „Komponenten neu
+## starten“. isolate = false: nur die Meldung in der Statusleiste, wie früher.
+# isolate = true
+# max_failures = 3
+# window_secs = 60

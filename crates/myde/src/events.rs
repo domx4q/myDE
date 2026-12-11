@@ -3,6 +3,7 @@
 use crate::actions;
 use crate::app::App;
 use crate::goto::GotoTab;
+use crate::health::Part;
 use crate::overlay::Overlay;
 use myde_core::text::{last_line, line_start, word_at};
 use myde_core::textsel::TextSel;
@@ -62,6 +63,8 @@ fn row_at(rows: Option<(Rect, usize)>, x: u16, y: u16) -> Option<usize> {
 
 impl App {
     pub fn handle_event(&mut self, ev: Event) {
+        // The emergency screen tries a real frame again after each event (crate::health).
+        self.health.poked = true;
         match ev {
             // kitty reports lone modifier keys: they never type, close dialogs or clear the status.
             Event::Key(k) if matches!(k.code, KeyCode::Modifier(_)) => self.modifier_key(k),
@@ -82,18 +85,24 @@ impl App {
             Event::Paste(text) => match self.overlay {
                 #[cfg(feature = "terminal")]
                 Overlay::None | Overlay::Find(_) if self.terminal_focused() => {
-                    if let Some(c) = &mut self.term.console {
-                        c.paste(&text)
-                    }
+                    self.isolate(Part::Terminal, |a| {
+                        if let Some(c) = &mut a.term.console {
+                            c.paste(&text)
+                        }
+                    });
                 }
                 #[cfg(feature = "run")]
                 Overlay::None | Overlay::Find(_) if self.run_focused() => {
-                    if self.run.phase == crate::run::Phase::Running {
-                        self.run.console.paste(&text)
-                    }
+                    self.isolate(Part::Run, |a| {
+                        if a.run.phase == crate::run::Phase::Running {
+                            a.run.console.paste(&text)
+                        }
+                    });
                 }
                 #[cfg(feature = "debugger")]
-                Overlay::None | Overlay::Find(_) if self.debug_focused() => self.debug_paste(&text),
+                Overlay::None | Overlay::Find(_) if self.debug_focused() => {
+                    self.isolate(Part::Debugger, |a| a.debug_paste(&text));
+                }
                 Overlay::None | Overlay::Find(_) if self.tool_focused() => {}
                 Overlay::None if self.completion.is_some() || self.signature.is_some() => {
                     self.completion = None;
@@ -151,23 +160,24 @@ impl App {
         if self.overlay_key(&k) {
             return;
         }
+        // Keys of a focused tool window: a panic there belongs to its component (crate::health).
         #[cfg(feature = "terminal")]
-        if self.term_key(&k) {
+        if self.isolate_input(Part::Terminal, |a| a.term_key(&k)) {
             return;
         }
         #[cfg(feature = "run")]
-        if self.run_key(&k) {
+        if self.isolate_input(Part::Run, |a| a.run_key(&k)) {
             return;
         }
         #[cfg(feature = "debugger")]
-        if self.debug_key(&k) {
+        if self.isolate_input(Part::Debugger, |a| a.debug_key(&k)) {
             return;
         }
-        if self.tree_key(&k) {
+        if self.isolate_input(Part::Tree, |a| a.tree_key(&k)) {
             return;
         }
         #[cfg(feature = "notes")]
-        if self.notes_key(&k) {
+        if self.isolate_input(Part::Notes, |a| a.notes_key(&k)) {
             return;
         }
         if self.problems_key(&k) {
@@ -446,9 +456,9 @@ impl App {
             self.reading_release();
             self.mouse.doc_drag = false;
             #[cfg(feature = "run")]
-            self.run_release();
+            self.isolate(Part::Run, App::run_release);
             #[cfg(feature = "terminal")]
-            self.term_release();
+            self.isolate(Part::Terminal, App::term_release);
             return;
         }
         if matches!(self.overlay, Overlay::Doc(_)) {
@@ -456,13 +466,13 @@ impl App {
         }
         #[cfg(feature = "run")]
         if let MouseEventKind::Drag(MouseButton::Left) = m.kind {
-            if self.run_drag(x, y) {
+            if self.isolate_input(Part::Run, |a| a.run_drag(x, y)) {
                 return;
             }
         }
         #[cfg(feature = "terminal")]
         if let MouseEventKind::Drag(MouseButton::Left) = m.kind {
-            if self.term_drag(x, y) {
+            if self.isolate_input(Part::Terminal, |a| a.term_drag(x, y)) {
                 return;
             }
         }
@@ -504,7 +514,7 @@ impl App {
                         .last_find_click
                         .is_some_and(|(t, j)| j == i && now.duration_since(t) <= Duration::from_millis(400));
                     self.mouse.last_find_click = Some((now, i));
-                    self.find_path_click(i, double);
+                    self.isolate(Part::FindInPath, |a| a.find_path_click(i, double));
                 }
             }
             return;
@@ -512,14 +522,14 @@ impl App {
         let modal = !matches!(self.overlay, Overlay::None | Overlay::Find(_));
         if !modal && self.tree.open && self.layout.tree.contains(Position::new(x, y)) {
             if let MouseEventKind::Down(MouseButton::Left) = m.kind {
-                self.tree_click(x, y);
+                self.isolate(Part::Tree, |a| a.tree_click(x, y));
             }
             return;
         }
         #[cfg(feature = "notes")]
         if !modal && self.notes.open && self.layout.notes.contains(Position::new(x, y)) {
             if let MouseEventKind::Down(MouseButton::Left) = m.kind {
-                self.notes_click(x, y);
+                self.isolate(Part::Notes, |a| a.notes_click(x, y));
             }
             return;
         }
