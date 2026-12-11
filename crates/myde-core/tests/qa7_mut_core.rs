@@ -91,6 +91,12 @@ fn an_escaped_quote_before_the_closing_one_is_text() {
     assert_eq!(typed("x = \"a\\\\|\"", '"'), "x = \"a\\\\\"|");
 }
 
+#[test]
+fn a_backslash_outside_a_string_escapes_the_quote_after_it() {
+    // `\"` opens no string: the next quote opens one and gets its pair.
+    assert_eq!(typed("x = \\\" + |", '"'), "x = \\\" + \"|\"");
+}
+
 #[cfg(feature = "lang-sql")]
 #[test]
 fn sql_strings_take_a_backslash_as_it_is() {
@@ -113,6 +119,10 @@ fn rust_char_literals_and_lifetimes_in_the_line_before() {
     assert_eq!(typed_in("t.rs", "let c = '\\|", '"'), "let c = '\\\"|");
     // A lifetime opens nothing.
     assert_eq!(typed_in("t.rs", "fn f<'a>(x: &'a str) -> |", '"'), "fn f<'a>(x: &'a str) -> \"|\"");
+    // One lifetime alone opens no string either.
+    assert_eq!(typed_in("t.rs", "fn f(x: &'a str) -> |", '"'), "fn f(x: &'a str) -> \"|\"");
+    // Inside a character literal that is still being typed a `"` is text.
+    assert_eq!(typed_in("t.rs", "let c = '\\u{1F600}|", '"'), "let c = '\\u{1F600}\"|");
     // Backspace in `'|'` (a char) takes both.
     assert_eq!(run_in("t.rs", "'|'", |d| Some(backspace(d, &st()))), "|");
 }
@@ -124,6 +134,8 @@ fn python_third_quote_opens_or_closes_a_docstring() {
     assert_eq!(typed_in("t.py", "x = ''|", '\''), "x = '''|'''");
     // Inside an open `"""` string the third quote only ends it.
     assert_eq!(typed_in("t.py", "\"\"\"doc\nmore\"\"|", '"'), "\"\"\"doc\nmore\"\"\"|");
+    // A long docstring before: its end is counted, wherever it stands.
+    assert_eq!(typed_in("t.py", "\"\"\"abcdefghij\"\"\"\nz = \"\"|", '"'), "\"\"\"abcdefghij\"\"\"\nz = \"\"\"|\"\"\"");
     // A fourth quote is no new docstring.
     assert_eq!(typed_in("t.py", "x = \"\"\"|", '"'), "x = \"\"\"\"|");
     // Backspace in `"""|"""` takes back the third quote: an empty string stays.
