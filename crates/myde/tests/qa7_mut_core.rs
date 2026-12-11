@@ -190,3 +190,50 @@ fn a_config_toml_that_cannot_be_read_is_not_replaced() {
     assert!(a.status().unwrap().starts_with("config.toml: "), "{:?}", a.status());
     assert_eq!(fs::read(&path).unwrap(), bytes);
 }
+
+// ---- tools.rs ----
+
+fn tool_app(name: &str, tools: &str) -> App {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let d = std::env::temp_dir().join(format!("myde-qa7-tool-{name}-{}-{nanos}", std::process::id()));
+    fs::create_dir_all(d.join("config")).unwrap();
+    fs::write(d.join("config/config.toml"), format!("[lsp]\ncommand = []\n\n{tools}")).unwrap();
+    fs::write(d.join("a.txt"), "x\n").unwrap();
+    App::new(Options {
+        files: vec![d.join("a.txt")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    })
+}
+
+fn run_tool(a: &mut App, name: &str) {
+    assert!(myde::actions::dispatch(a, &format!("myDE.Tool.{name}")));
+    let start = std::time::Instant::now();
+    while a.tools.running().is_some() {
+        assert!(start.elapsed() < std::time::Duration::from_secs(10), "{name} never ended");
+        a.tick(std::time::Instant::now());
+        a.after_event();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn a_reason_after_kilobytes_of_blank_stderr_is_still_found() {
+    let tool = "[tools.kaputt]\ncommand = [\"sh\", \"-c\", \"printf '%3000s\\\\n' '' >&2; echo kaputt >&2; echo raus; exit 3\"]\noutput = \"message\"\n";
+    let mut a = tool_app("stderr", tool);
+    run_tool(&mut a, "kaputt");
+    let s = a.status().unwrap_or_default().to_string();
+    assert!(s.contains("kaputt") && !s.contains("raus"), "{s}");
+}
+
+#[test]
+fn a_message_of_some_kilobytes_is_shown_whole() {
+    let tool = "[tools.lang]\ncommand = [\"sh\", \"-c\", \"echo erste; head -c 3000 /dev/zero | tr '\\\\0' b; echo\"]\noutput = \"message\"\n";
+    let mut a = tool_app("message", tool);
+    run_tool(&mut a, "lang");
+    match &a.overlay {
+        Overlay::Message(m) => assert_eq!(m, &format!("erste\n{}", "b".repeat(3000))),
+        _ => panic!("no message window, status {:?}", a.status()),
+    }
+}
