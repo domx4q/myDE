@@ -975,6 +975,8 @@ fn widening_picks_the_string_around_the_selection_and_skips_unclosed_ones() {
     // An unclosed string has no quotes to select: the line follows the word.
     assert_eq!(widen("s = \"ab c|", 2), ["s = \"ab «c»", "«s = \"ab c»"]);
     assert_eq!(widen("s = \"|", 1), ["«s = \"»"]);
+    // A string further down the text: its start counts from the start of its line.
+    assert_eq!(widen("aaaa\nbc = \"d e|f\"", 2), ["aaaa\nbc = \"d «ef»\"", "aaaa\nbc = \"«d ef»\""]);
     // A caret at the very start of the text.
     assert_eq!(widen("|ab\ncd", 2), ["«ab»\ncd", "«ab\n»cd"]);
     // Whole lines with more lines below: straight to the document.
