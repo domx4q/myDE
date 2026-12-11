@@ -10,7 +10,7 @@
 //! - `[robust] max_failures` failures of one part within `window_secs` switch the part off: its
 //!   calls are skipped, its window closes, its actions only show a message, and the status bar
 //!   keeps a short marker ("⚠ Terminal aus"). `myDE.RestartComponents` switches all parts on again.
-//! - A reset that panics counts as another failure and never escapes.
+//! - A reset that panics never escapes; it switches the part off at once.
 //! - Rendering: [`App::render_safe`] counts frames whose render panicked. The second one in a row
 //!   closes the dialog and then one window after the other, retrying after each; the window whose
 //!   closing helps counts as a failure of its part. If nothing helps, an emergency screen is drawn
@@ -225,8 +225,10 @@ impl App {
         if fails.len() >= max {
             return self.disable_part(part);
         }
+        // A part that cannot even be reset is switched off: retrying would recurse for as long as
+        // the failures stay spread over more than `window_secs` (slow panics overflowed the stack).
         if !self.reset_isolated(part) {
-            return self.part_failed(part);
+            return self.disable_part(part);
         }
         let log = self.crash_log.display().to_string();
         self.set_error(format!("{}: interner Fehler – neu gestartet, Details in {log}", part.label()));

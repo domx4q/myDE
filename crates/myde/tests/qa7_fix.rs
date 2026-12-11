@@ -107,3 +107,34 @@ fn sf_r1_an_invisible_dialog_on_the_emergency_screen_lets_save_and_quit_through(
         assert!(a.should_exit(), "{label}: Ctrl+Shift+Q quits");
     }
 }
+
+// ---- SF-R2: failing resets recursed until a time window closed (stack overflow) ----
+
+/// part_failed retried a failing reset recursively until `max_failures` failures fell inside
+/// `window_secs`. With slow panic reports (backtrace, crash.log on a slow PC) and allowed values
+/// that never happens: the stack overflowed and myDE aborted without saving. A reset that fails
+/// now switches the part off at once.
+#[test]
+fn sf_r2_a_failing_reset_switches_the_part_off_without_recursion() {
+    use myde::health::Part;
+    let me = std::thread::current().name().map(str::to_string);
+    let prev = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        // A slow machine: each panic report of this test takes 15 ms.
+        if std::thread::current().name().map(str::to_string) == me {
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
+        prev(info);
+    }));
+    let (d, mut a) = app_with("sf-r2", "[robust]\nmax_failures = 100\nwindow_secs = 1\n");
+    a.health.inject(Part::Tree, 1);
+    a.health.inject_reset(Part::Tree, u32::MAX);
+    let start = Instant::now();
+    tick(&mut a);
+    assert!(a.health.is_disabled(Part::Tree));
+    assert!(start.elapsed() < std::time::Duration::from_secs(3), "{:?}", start.elapsed());
+    key(&mut a, KeyCode::Home, M::CONTROL);
+    typed(&mut a, "r2");
+    key(&mut a, KeyCode::Char('s'), M::CONTROL);
+    assert!(saved_text(&d).starts_with("r2"));
+}
