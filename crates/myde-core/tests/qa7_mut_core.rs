@@ -1,0 +1,316 @@
+//! QA round 7 (mutation testing, core editing): behaviour of every keystroke's edit that the
+//! older tests left open — found by mutants of edit.rs, history.rs, transaction.rs, lines.rs and
+//! diff.rs that no test noticed.
+
+use myde_core::Settings;
+use myde_core::edit::{
+    backspace, copy_text, enter, indent_lines, paste, start_new_line_before, tab, type_char, unindent_lines,
+};
+use myde_core::testutil::{doc, run, run_in, show, st};
+
+fn typed(s: &str, c: char) -> String {
+    run(s, |d| Some(type_char(d, &st(), c)))
+}
+
+fn typed_in(name: &str, s: &str, c: char) -> String {
+    run_in(name, s, |d| Some(type_char(d, &st(), c)))
+}
+
+fn bs(s: &str) -> String {
+    run(s, |d| Some(backspace(d, &st())))
+}
+
+fn tabs() -> Settings {
+    Settings { indent_unit: "\t".into(), ..st() }
+}
+
+// ---- edit.rs: typing ----
+
+#[test]
+fn typing_the_character_after_the_caret_inserts_it_unless_it_is_a_closer() {
+    assert_eq!(typed("|a", 'a'), "a|a");
+    assert_eq!(typed("x|x", 'x'), "xx|x");
+    assert_eq!(typed("|(", '('), "(|(");
+    // Closers are stepped over.
+    assert_eq!(typed("f(x|)", ')'), "f(x)|");
+    assert_eq!(typed("a[1|]", ']'), "a[1]|");
+    assert_eq!(typed("{|}", '}'), "{}|");
+}
+
+#[test]
+fn every_caret_gets_its_own_pair_and_lands_inside_it() {
+    assert_eq!(typed("| |", '('), "(|) (|)");
+    assert_eq!(typed("a| b| c|", '['), "a[|] b[|] c[|]");
+    assert_eq!(typed("|\n|", '{'), "{|}\n{|}");
+}
+
+#[test]
+fn an_opener_pairs_only_before_blanks_and_closing_punctuation() {
+    for next in [")", "]", "}", ";", ",", " x", "\n"] {
+        assert_eq!(typed(&format!("|{next}"), '('), format!("(|){next}"), "before {next:?}");
+    }
+    assert_eq!(typed("|x", '['), "[|x");
+    assert_eq!(typed("|.", '{'), "{|.");
+}
+
+#[test]
+fn a_quote_after_a_word_or_backslash_stays_single() {
+    assert_eq!(typed("x = abc|", '"'), "x = abc\"|");
+    assert_eq!(typed("x = \\|", '"'), "x = \\\"|");
+    assert_eq!(typed("x = (|", '"'), "x = (\"|\"");
+    assert_eq!(typed("x = abc|", '\''), "x = abc'|");
+}
+
+#[test]
+fn an_apostrophe_in_a_word_opens_no_string_but_a_string_prefix_does() {
+    // geht's, 1'000: the quote after them is a new string.
+    assert_eq!(typed("s = geht's |", '\''), "s = geht's '|'");
+    assert_eq!(typed("n = 1'000 + |", '\''), "n = 1'000 + '|'");
+    assert_eq!(typed("x = rbx'a |", '\''), "x = rbx'a '|'", "three letters are no prefix");
+    // f'…', L'x', u8'…': the string is open, the quote ends it.
+    assert_eq!(typed("x = f'ab |", '\''), "x = f'ab '|");
+    assert_eq!(typed("x = L'a |", '\''), "x = L'a '|");
+    assert_eq!(typed("x = u8'a |", '\''), "x = u8'a '|");
+}
+
+#[test]
+fn inside_an_open_string_a_quote_ends_it() {
+    assert_eq!(typed("x = \"ab |", '"'), "x = \"ab \"|");
+    assert_eq!(typed("x = 'ab |", '\''), "x = 'ab '|");
+    // A closed string before the caret does not count; a quote of the other kind does not end it.
+    assert_eq!(typed("x = \"a\" + |", '"'), "x = \"a\" + \"|\"");
+    assert_eq!(typed("x = \"it's |", '"'), "x = \"it's \"|");
+    assert_eq!(typed("x = '\"' + |", '\''), "x = '\"' + '|'");
+}
+
+#[test]
+fn an_escaped_quote_before_the_closing_one_is_text() {
+    // In C the backslash escapes: the typed quote belongs to the string, it is no step over.
+    assert_eq!(typed("x = \"a\\|\"", '"'), "x = \"a\\\"|\"");
+    // An escaped backslash escapes nothing.
+    assert_eq!(typed("x = \"a\\\\|\"", '"'), "x = \"a\\\\\"|");
+}
+
+#[cfg(feature = "lang-sql")]
+#[test]
+fn sql_strings_take_a_backslash_as_it_is() {
+    assert_eq!(typed_in("t.sql", "SELECT 'a\\|'", '\''), "SELECT 'a\\'|");
+}
+
+#[cfg(feature = "lang-shell")]
+#[test]
+fn shell_single_quotes_take_a_backslash_as_it_is_double_quotes_do_not() {
+    assert_eq!(typed_in("t.sh", "echo 'a\\|'", '\''), "echo 'a\\'|");
+    assert_eq!(typed_in("t.sh", "echo \"a\\|\"", '"'), "echo \"a\\\"|\"");
+}
+
+#[cfg(feature = "lang-rust")]
+#[test]
+fn rust_char_literals_and_lifetimes_in_the_line_before() {
+    // `'x'` is a character: the string after it opens normally.
+    assert_eq!(typed_in("t.rs", "let c = 'x'; let s = |", '"'), "let c = 'x'; let s = \"|\"");
+    // `'\` starts a character: a `"` inside it is text.
+    assert_eq!(typed_in("t.rs", "let c = '\\|", '"'), "let c = '\\\"|");
+    // A lifetime opens nothing.
+    assert_eq!(typed_in("t.rs", "fn f<'a>(x: &'a str) -> |", '"'), "fn f<'a>(x: &'a str) -> \"|\"");
+    // Backspace in `'|'` (a char) takes both.
+    assert_eq!(run_in("t.rs", "'|'", |d| Some(backspace(d, &st()))), "|");
+}
+
+#[cfg(feature = "lang-python")]
+#[test]
+fn python_third_quote_opens_or_closes_a_docstring() {
+    assert_eq!(typed_in("t.py", "x = \"\"|", '"'), "x = \"\"\"|\"\"\"");
+    assert_eq!(typed_in("t.py", "x = ''|", '\''), "x = '''|'''");
+    // Inside an open `"""` string the third quote only ends it.
+    assert_eq!(typed_in("t.py", "\"\"\"doc\nmore\"\"|", '"'), "\"\"\"doc\nmore\"\"\"|");
+    // A fourth quote is no new docstring.
+    assert_eq!(typed_in("t.py", "x = \"\"\"|", '"'), "x = \"\"\"\"|");
+    // Backspace in `"""|"""` takes back the third quote: an empty string stays.
+    assert_eq!(run_in("t.py", "x = \"\"\"|\"\"\"", |d| Some(backspace(d, &st()))), "x = \"\"|");
+}
+
+#[test]
+fn closing_brace_dedents_by_one_level_unless_it_already_stands_under_its_opener() {
+    assert_eq!(typed("{\n      |", '}'), "{\n    }|", "six blanks lose two");
+    assert_eq!(typed("{\n\t\t|", '}'), "{\n\t}|");
+    assert_eq!(typed("    {\n    |", '}'), "    {\n    }|", "aligned: unchanged");
+    assert_eq!(typed("    {\n|", '}'), "    {\n}|", "nothing to remove");
+    // Closed pairs in between are skipped: the `{` of the outer block counts.
+    assert_eq!(typed("{\n    {\n    }\n    |", '}'), "{\n    {\n    }\n}|");
+    assert_eq!(typed("{\n    f(a)[0];\n    |", '}'), "{\n    f(a)[0];\n}|");
+    // An open `(` is no block: no alignment with it.
+    assert_eq!(typed("(\n    |", '}'), "(\n}|");
+    // Text before the caret: a plain brace.
+    assert_eq!(typed("{\n    x|", '}'), "{\n    x}|");
+    assert_eq!(typed("|", '}'), "}|", "first line");
+}
+
+#[test]
+fn surrounding_keeps_the_selection_direction_inside_the_new_pair() {
+    assert_eq!(typed("«ab»", '{'), "{«ab»}");
+    assert_eq!(typed("»ab«", '['), "[»ab«]");
+    assert_eq!(typed("x «ab» y «c»", '"'), "x \"«ab»\" y \"«c»\"");
+}
+
+// ---- edit.rs: backspace, delete ----
+
+#[test]
+fn backspace_takes_a_pair_only_when_its_opener_was_completed() {
+    assert_eq!(bs("[|]"), "|");
+    assert_eq!(bs("{|}"), "|");
+    assert_eq!(bs("(|]"), "|]", "no pair: only the opener");
+    assert_eq!(bs("a(|]").as_str(), "a|]");
+    assert_eq!(bs("x = \"|\""), "x = |");
+    assert_eq!(bs("x = '|'"), "x = |");
+    // The quote before the caret closes a string: only it goes.
+    assert_eq!(bs("\"a\"|\"b\""), "\"a|\"b\"");
+    // A quote after a backslash is text.
+    assert_eq!(bs("\"\\\"|\""), "\"\\|\"");
+}
+
+#[test]
+fn backspace_in_blank_indentation_goes_back_one_level() {
+    assert_eq!(bs("    |"), "|");
+    assert_eq!(bs("     |"), "    |");
+    assert_eq!(bs("  |x"), "|x");
+    assert_eq!(bs("x   |"), "x  |", "blanks after text: one at a time");
+    assert_eq!(bs("\t|"), "|");
+    let two = Settings { indent_unit: "  ".into(), ..st() };
+    assert_eq!(run("     |", |d| Some(backspace(d, &two))), "    |");
+    assert_eq!(run("    |", |d| Some(backspace(d, &two))), "  |");
+}
+
+#[test]
+fn backspace_with_several_carets_moves_each_by_its_own_deletion() {
+    assert_eq!(bs("ab| cd| ef|"), "a| c| e|");
+    assert_eq!(bs("(|) (|)"), "| |");
+    assert_eq!(bs("|a\n    |b"), "|a\n|b");
+}
+
+// ---- edit.rs: Enter ----
+
+#[test]
+fn enter_after_an_opener_indents_and_a_comment_or_string_does_not() {
+    let en = |s: &str| run(s, |d| Some(enter(d, &st())));
+    assert_eq!(en("int a[] = {|"), "int a[] = {\n    |");
+    assert_eq!(en("if (x) { // c|"), "if (x) { // c\n    |");
+    assert_eq!(en("if (x) { /* c */|"), "if (x) { /* c */\n    |");
+    assert_eq!(en("s = \"{|"), "s = \"{\n|");
+    assert_eq!(en("// {|"), "// {\n|");
+    assert_eq!(en("\tif (x) {|"), "\tif (x) {\n\t\t|", "tabs stay tabs");
+    assert_eq!(en("  x = [|]"), "  x = [\n      |\n  ]");
+    assert_eq!(en("{|)"), "{\n    |)", "a foreign closer is not split off");
+    assert_eq!(en("|"), "\n|");
+    assert_eq!(en("«ab»"), "\n|");
+    assert_eq!(en("a|\nb|"), "a\n|\nb\n|");
+}
+
+#[cfg(feature = "lang-js")]
+#[test]
+fn enter_after_a_parenthesis_indents_outside_c() {
+    let en = |s: &str| run_in("t.js", s, |d| Some(enter(d, &st())));
+    assert_eq!(en("f(|)"), "f(\n    |\n)");
+    assert_eq!(en("f(|"), "f(\n    |");
+}
+
+#[cfg(feature = "lang-python")]
+#[test]
+fn python_colon_indents_without_a_closing_line() {
+    let en = |s: &str| run_in("t.py", s, |d| Some(enter(d, &st())));
+    assert_eq!(en("if x:|)"), "if x:\n    |)");
+    assert_eq!(en("x = 'a:'|"), "x = 'a:'\n|", "a colon in a string");
+    assert_eq!(en("if x:  # ja|"), "if x:  # ja\n    |");
+}
+
+#[cfg(feature = "lang-shell")]
+#[test]
+fn shell_keywords_open_blocks() {
+    let en = |s: &str| run_in("t.sh", s, |d| Some(enter(d, &st())));
+    assert_eq!(en("if true; then|"), "if true; then\n    |");
+    assert_eq!(en("for i in 1 2; do|"), "for i in 1 2; do\n    |");
+    assert_eq!(en("else|"), "else\n    |");
+    assert_eq!(en("case $x in|"), "case $x in\n    |");
+    assert_eq!(en("for i in|"), "for i in\n|", "`in` opens only a case");
+    assert_eq!(en("echo done|"), "echo done\n|");
+}
+
+#[test]
+fn enter_in_a_makefile_rule_starts_the_recipe_with_a_tab() {
+    let en = |s: &str| run_in("Makefile", s, |d| Some(enter(d, &st())));
+    assert_eq!(en("all: main.o|"), "all: main.o\n\t|");
+    assert_eq!(en("CC := gcc|"), "CC := gcc\n|");
+    // Not in another language.
+    assert_eq!(run("all: x|", |d| Some(enter(d, &st()))), "all: x\n|");
+}
+
+#[test]
+fn new_line_above_keeps_the_indentation_of_each_carets_line() {
+    assert_eq!(run("  a|\n\tb|", |d| Some(start_new_line_before(d))), "  |\n  a\n\t|\n\tb");
+}
+
+// ---- edit.rs: Tab, indent, unindent ----
+
+#[test]
+fn tab_goes_to_the_next_indent_stop_or_inserts_a_tab() {
+    let tb = |s: &str, st: &Settings| run(s, |d| Some(tab(d, st)));
+    assert_eq!(tb("abc|", &st()), "abc |");
+    assert_eq!(tb("abcd|", &st()), "abcd    |");
+    assert_eq!(tb("\t|", &st()), "\t    |", "a tab counts as its width");
+    assert_eq!(tb("ab|", &tabs()), "ab\t|");
+    assert_eq!(tb("«ab»", &st()), "    |", "a selection in one line is replaced");
+    assert_eq!(tb("a| bcdef|", &st()), "a   | bcdef |", "each caret by its column before the edit");
+}
+
+#[test]
+fn indenting_lines_skips_a_selections_end_at_column_zero_and_blank_lines() {
+    let il = |s: &str, st: &Settings| run(s, |d| Some(indent_lines(d, st)));
+    assert_eq!(il("«a\nb\n»c", &st()), "«    a\n    b\n»c");
+    assert_eq!(il("a|", &st()), "    a|");
+    assert_eq!(il("|", &st()), "|    ", "one blank line is indented");
+    assert_eq!(il("«a\n   \nb»", &tabs()), "«\ta\n   \n\tb»");
+    assert_eq!(il("a|\nb|", &st()), "    a|\n    b|");
+}
+
+#[test]
+fn unindenting_takes_at_most_one_level_or_one_tab() {
+    let un = |s: &str| run(s, |d| Some(unindent_lines(d, &st())));
+    assert_eq!(un("      a|"), "  a|");
+    assert_eq!(un("  a|"), "a|");
+    assert_eq!(un("\t    a|"), "    a|");
+    assert_eq!(un("a|"), "a|");
+    assert_eq!(un("«    a\nb\n  c»"), "«a\nb\nc»");
+    assert_eq!(un("«    a\n»    b"), "«a\n»    b");
+}
+
+// ---- edit.rs: clipboard ----
+
+#[test]
+fn pasting_lines_onto_as_many_carets_gives_each_one_line() {
+    assert_eq!(run("|a\n|b\n|c", |d| Some(paste(d, "1\n2\n3", false))), "1|a\n2|b\n3|c");
+    // Another count of lines: every caret gets all of it.
+    assert_eq!(run("|a\n|b", |d| Some(paste(d, "1\n2\n3", false))), "1\n2\n3|a\n1\n2\n3|b");
+    // One caret: no distribution even for one line.
+    assert_eq!(run("a|", |d| Some(paste(d, "x", false))), "ax|");
+    // Whole lines onto carets: one line above each caret's line, carets stay in place.
+    assert_eq!(run("a|b\nc|d", |d| Some(paste(d, "1\n2\n", true))), "1\na|b\n2\nc|d");
+    assert_eq!(run("ab|", |d| Some(paste(d, "L\n", true))), "L\nab|");
+}
+
+#[test]
+fn copying_several_selections_joins_them_by_lines_and_skips_carets() {
+    assert_eq!(copy_text(&doc("«a» «bc»")), ("a\nbc".to_string(), false));
+    assert_eq!(copy_text(&doc("«a» |b")), ("a".to_string(), false));
+    assert_eq!(copy_text(&doc("a|\nb|\nc")), ("a\nb\n".to_string(), true));
+    assert_eq!(copy_text(&doc("a||")), ("a\n".to_string(), true), "a line once");
+}
+
+#[test]
+fn typing_over_a_selection_with_surround_off_replaces_and_can_be_undone() {
+    let mut d = doc("«abc» x");
+    let off = Settings { surround_selection: false, ..st() };
+    d.apply(type_char(&d, &off, '{')).unwrap();
+    assert_eq!(show(&d), "{| x");
+    assert!(d.undo());
+    assert_eq!(d.rope().to_string(), "abc x");
+}
