@@ -258,3 +258,90 @@ mod tests {
         assert_eq!(tiny.list(Path::new("/c")).unwrap(), vec![3]);
     }
 }
+
+#[cfg(test)]
+mod qa7_tests {
+    use super::*;
+
+    fn root(name: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        std::env::temp_dir().join(format!("myde-qa7-lh-{name}-{}-{nanos}", std::process::id()))
+    }
+
+    /// Incompressible text: its snapshot size does not depend on the compression ratio.
+    fn noise(seed: u64) -> String {
+        let mut x = seed;
+        (0..2000)
+            .map(|_| {
+                x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                char::from(b'!' + (x >> 58) as u8)
+            })
+            .collect()
+    }
+
+    /// A zstd frame of `n` 128 KiB RLE blocks of 'x' (see `decompression_bomb_is_refused`).
+    fn rle_frame(n: u64) -> Vec<u8> {
+        let mut f = vec![0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x38];
+        for i in 0..n {
+            let head = ((128u32 << 10) << 3) | (1 << 1) | u32::from(i + 1 == n);
+            f.extend_from_slice(&head.to_le_bytes()[..3]);
+            f.push(b'x');
+        }
+        f
+    }
+
+    #[test]
+    fn the_largest_editable_file_with_crlf_comes_back() {
+        // An editable file is at most 10 MB; CRLF line ends can double it on disk. Such a
+        // snapshot must load, the size cap is meant for broken entries only.
+        let r = root("big");
+        let h = LocalHistory::new(r.clone(), 50, 1 << 30);
+        let p = Path::new("/x/big.c");
+        h.snapshot(p, "v1", 1).unwrap();
+        let limit = 4 * crate::fileio::MAX_EDITABLE;
+        fs::write(r.join(hash_path(p)).join("2.zst"), rle_frame(limit / (128 << 10))).unwrap();
+        assert_eq!(h.load(p, 2).unwrap().len() as u64, limit);
+    }
+
+    #[test]
+    fn new_limits_apply_to_the_next_snapshot() {
+        let mut h = LocalHistory::new(root("limits"), 50, 1 << 20);
+        let p = Path::new("/x/a.c");
+        for i in 0..4 {
+            h.snapshot(p, &format!("v{i}"), i).unwrap();
+        }
+        h.set_limits(2, 1 << 20);
+        h.snapshot(p, "v4", 4).unwrap();
+        assert_eq!(h.list(p).unwrap(), vec![4, 3]);
+    }
+
+    #[test]
+    fn the_size_limit_removes_only_as_many_old_snapshots_as_needed() {
+        let r = root("budget");
+        let mut h = LocalHistory::new(r.clone(), 50, 1 << 30);
+        let size = |doc: &str, ts: u64| {
+            fs::metadata(r.join(hash_path(Path::new(doc))).join(format!("{ts}.zst"))).unwrap().len()
+        };
+        for (i, doc) in ["/a", "/b", "/c"].iter().enumerate() {
+            h.snapshot(Path::new(doc), &noise(i as u64), i as u64 + 1).unwrap();
+        }
+        let next = compress_to_vec(noise(9).as_bytes(), CompressionLevel::Fastest).len() as u64;
+        // Room for /c and the new snapshot: /a and /b (the oldest) go, /c stays.
+        h.set_limits(50, size("/c", 3) + next);
+        h.snapshot(Path::new("/d"), &noise(9), 4).unwrap();
+        let left: Vec<usize> = ["/a", "/b", "/c", "/d"].iter().map(|d| h.list(Path::new(d)).unwrap().len()).collect();
+        assert_eq!(left, [0, 0, 1, 1]);
+    }
+
+    #[test]
+    fn an_unreadable_history_folder_is_an_error_not_an_empty_history() {
+        // "No Local History yet" would hide that the safety net is broken.
+        let r = root("broken");
+        fs::create_dir_all(&r).unwrap();
+        let p = Path::new("/x/a.c");
+        fs::write(r.join(hash_path(p)), "a file where the folder belongs").unwrap();
+        let h = LocalHistory::new(r, 50, 1 << 20);
+        assert!(h.list(p).is_err());
+        assert!(h.snapshot(p, "v1", 1).is_err());
+    }
+}

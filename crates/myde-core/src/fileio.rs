@@ -524,3 +524,104 @@ mod qa_tests {
         assert_eq!(fs::read_to_string(&p).unwrap(), "int main(void) {}\n");
     }
 }
+
+#[cfg(test)]
+mod qa7_tests {
+    use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let d = std::env::temp_dir().join(format!("myde-qa7-io-{name}-{}-{nanos}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn files_up_to_ten_megabytes_are_editable_and_larger_ones_are_cut_read_only() {
+        // The manual promises 10 MB: a generated test input of a few MB must stay editable.
+        let d = tmp("ten-mb");
+        let limit = 10 * 1024 * 1024;
+        let p = d.join("big.txt");
+        fs::write(&p, "x".repeat(limit)).unwrap();
+        let l = load(&p).unwrap();
+        assert!(l.read_only.is_none(), "{:?}", l.read_only);
+        assert_eq!(l.text.len(), limit);
+        fs::write(&p, "x".repeat(limit + 1)).unwrap();
+        let l = load(&p).unwrap();
+        assert!(l.read_only.is_some(), "a cut buffer must never be editable");
+        assert_eq!(l.text.len(), limit);
+    }
+
+    #[test]
+    fn a_path_that_cannot_be_examined_is_an_error_not_an_empty_new_file() {
+        // An empty "new" buffer for an existing but unreachable file would be saved over it.
+        let d = tmp("loop");
+        std::os::unix::fs::symlink("b.c", d.join("a.c")).unwrap();
+        std::os::unix::fs::symlink("a.c", d.join("b.c")).unwrap();
+        assert!(load(&d.join("a.c")).is_err());
+    }
+
+    #[test]
+    fn a_cut_utf8_file_is_shown_as_utf8_not_as_latin1() {
+        // Cutting at the size limit can split a multi-byte char: the rest is still UTF-8 text.
+        let d = tmp("cut-utf8");
+        let p = d.join("log.txt");
+        fs::write(&p, "äöü".repeat(4)).unwrap();
+        let l = load_limited(&p, 7).unwrap();
+        assert!(l.read_only.is_some());
+        assert_eq!(l.encoding, Encoding::Utf8);
+        assert!(l.text.starts_with("äöü"), "{:?}", l.text);
+    }
+
+    #[test]
+    fn only_a_file_with_both_line_endings_is_mixed() {
+        // `mixed_endings` makes the status bar warn that saving unifies the line endings.
+        let d = tmp("mixed");
+        for (bytes, mixed, ending) in [
+            (&b"a\r\nb\n"[..], true, LineEnding::Lf),
+            (b"a\r\nb\r\nc\n", true, LineEnding::CrLf),
+            (b"a\r\nb\r\n", false, LineEnding::CrLf),
+            (b"a\nb\n", false, LineEnding::Lf),
+            (b"ab", false, LineEnding::Lf),
+        ] {
+            let p = d.join("m.c");
+            fs::write(&p, bytes).unwrap();
+            let l = load(&p).unwrap();
+            assert_eq!(l.mixed_endings, mixed, "{bytes:?}");
+            assert_eq!(l.line_ending, ending, "{bytes:?}");
+        }
+    }
+
+    #[test]
+    fn missing_means_no_file_there_not_any_error() {
+        let d = tmp("missing");
+        fs::write(d.join("f"), "x").unwrap();
+        let e = |p: &Path| fs::metadata(p).unwrap_err();
+        assert!(is_missing(&e(&d.join("gone.c"))));
+        assert!(is_missing(&e(&d.join("f/inner.c"))), "a file took the place of the folder");
+        std::os::unix::fs::symlink("l2", d.join("l1")).unwrap();
+        std::os::unix::fs::symlink("l1", d.join("l2")).unwrap();
+        assert!(!is_missing(&e(&d.join("l1"))), "a link loop is there, only unreadable");
+    }
+
+    #[test]
+    fn only_a_permission_problem_falls_back_to_writing_in_place() {
+        // Writing in place truncates the file first: after any other failure (full disk, a stray
+        // entry in the way) it could leave a cut file. The original must stay as it was.
+        let d = tmp("no-fallback");
+        let p = d.join("a.c");
+        fs::write(&p, "original").unwrap();
+        fs::create_dir_all(d.join(".a.c.myde-tmp/inside")).unwrap();
+        assert!(save_atomic(&p, b"neu").is_err());
+        assert_eq!(fs::read_to_string(&p).unwrap(), "original");
+    }
+
+    #[test]
+    fn status_bar_labels() {
+        assert_eq!(LineEnding::Lf.label(), "LF");
+        assert_eq!(LineEnding::CrLf.label(), "CRLF");
+        assert_eq!(Encoding::Utf8.label(), "UTF-8");
+        assert_eq!(Encoding::Utf8Bom.label(), "UTF-8 BOM");
+        assert_eq!(Encoding::Latin1.label(), "ISO-8859-1");
+    }
+}

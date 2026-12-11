@@ -438,3 +438,39 @@ mod qa_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod qa7_tests {
+    use super::*;
+
+    fn record(payload: &[u8]) -> Vec<u8> {
+        let mut rec = Vec::new();
+        put_u32(&mut rec, payload.len() as u32);
+        put_u32(&mut rec, crc32(payload));
+        rec.extend_from_slice(payload);
+        rec
+    }
+
+    #[test]
+    fn a_journal_must_start_with_its_base_text() {
+        // Edits without the text they apply to cannot be replayed: everything after them is
+        // ignored, also a base record further on (it would restore a text missing those edits).
+        let d = std::env::temp_dir().join(format!("myde-qa7-journal-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let mut edit = vec![KIND_EDIT];
+        put_u32(&mut edit, 1);
+        put_u32(&mut edit, 0);
+        put_u32(&mut edit, 0);
+        put_str(&mut edit, "lost ");
+        let mut base = vec![KIND_BASE];
+        put_bytes(&mut base, b"/p/a.c");
+        put_str(&mut base, "text");
+        let p = d.join("edit-first.log");
+        fs::write(&p, [record(&edit), record(&base)].concat()).unwrap();
+        assert!(read(&p).unwrap().is_none());
+        // The same records in the right order are a journal.
+        fs::write(&p, [record(&base), record(&edit)].concat()).unwrap();
+        assert_eq!(read(&p).unwrap().unwrap().text, "lost text");
+        let _ = fs::remove_dir_all(&d);
+    }
+}
