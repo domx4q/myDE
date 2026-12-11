@@ -2,7 +2,6 @@
 //! reviewing the app crate.
 
 use myde::app::{App, Options};
-#[cfg(feature = "lsp")]
 use myde::overlay::Overlay;
 use myde_core::{Selection, Selections};
 #[cfg(feature = "lsp")]
@@ -51,13 +50,11 @@ fn hippie_with_carets_closer_than_the_prefix() {
     let _ = fs::remove_dir_all(&d);
 }
 
-#[cfg_attr(not(feature = "lsp"), allow(dead_code))]
 fn key(a: &mut App, code: KeyCode, mods: M) {
     a.handle_event(Event::Key(KeyEvent::new(code, mods)));
     a.after_event();
 }
 
-#[cfg_attr(not(feature = "lsp"), allow(dead_code))]
 fn typ(a: &mut App, s: &str) {
     s.chars().for_each(|c| key(a, KeyCode::Char(c), M::NONE));
 }
@@ -135,6 +132,37 @@ fn replace_in_path_during_an_inplace_rename_of_the_same_file() {
     let b = a.docs.iter().find(|x| x.doc.path == d.join("b.c")).map(|x| x.doc.rope().to_string());
     assert_eq!(b.as_deref(), Some("int g(void) { return totalsum; }\ny\n"));
     assert_eq!(a.docs[0].doc.rope().to_string(), "int totalsum = 1;\nint f(void) { return totalsum; }\n");
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// The save failed and Ctrl+Shift+Q warned that the text is only in memory. Another key closes
+/// the warning: a later Ctrl+Shift+Q must warn again instead of quitting at once.
+#[test]
+fn quit_warning_closed_by_another_key_needs_a_new_confirmation() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = tmp("quit-armed");
+    let proj = d.join("proj");
+    fs::create_dir_all(proj.join("config")).unwrap();
+    fs::write(proj.join("config/config.toml"), "[lsp]\ncommand = []\n").unwrap();
+    let mut a = app_with(&proj, "a.c", "a");
+    typ(&mut a, "x");
+    fs::set_permissions(proj.join("a.c"), fs::Permissions::from_mode(0o444)).unwrap();
+    fs::set_permissions(&proj, fs::Permissions::from_mode(0o555)).unwrap();
+    let quit = |a: &mut App| key(a, KeyCode::Char('q'), M::CONTROL | M::SHIFT);
+    quit(&mut a);
+    let warned = matches!(a.overlay, Overlay::Message(_)) && !a.should_exit();
+    key(&mut a, KeyCode::Down, M::NONE);
+    quit(&mut a);
+    let quit_at_once = a.should_exit();
+    let warned_again = matches!(a.overlay, Overlay::Message(_));
+    // Right after the warning, Ctrl+Shift+Q still quits.
+    quit(&mut a);
+    let quit_when_confirmed = a.should_exit();
+    fs::set_permissions(&proj, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(warned);
+    assert!(!quit_at_once, "quit without a new warning");
+    assert!(warned_again);
+    assert!(quit_when_confirmed);
     let _ = fs::remove_dir_all(&d);
 }
 
