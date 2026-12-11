@@ -354,4 +354,52 @@ mod markdown_view {
         let t = texts(&format!("{}x\n", "> ".repeat(32)));
         assert_eq!(t[0], format!("{}x", "│ ".repeat(32)));
     }
+
+    /// A table gets columns exactly from the width its narrowest cells and separators need, and
+    /// no line is wider than the view; below that each row is one wrapped line.
+    #[test]
+    fn tables_switch_to_columns_exactly_when_they_fit() {
+        let src = "|ab|c|\n|-|-|\n|d|e|\n";
+        let r = render(src, 5);
+        assert_eq!(r.texts(), ["a │ c", "b │", "──┼──", "d │ e"]);
+        assert_eq!(r.copy(0, 99), "a │ c\nb │\n\nd │ e", "the rule copies as an empty line");
+        let r = render(src, 4);
+        assert_eq!(r.texts(), ["ab │", "c", "d │", "e"]);
+        assert_eq!(r.copy(0, 99), "ab │ c\nd │ e");
+    }
+
+    /// Shrinking columns: proportional to their text, never below their longest word, the room
+    /// left over going to the last column.
+    #[test]
+    fn table_columns_shrink_fairly() {
+        let fits = |src: &str, w: usize| {
+            let t = render(src, w).texts();
+            assert!(t.iter().all(|l| l.chars().count() <= w), "{w}: {t:?}");
+            t
+        };
+        let t = fits("|abcdefghij|x y z w v u t s|\n|-|-|\n", 19);
+        assert_eq!(t[0], "abcdefghij │ x y z", "the long word stays whole");
+        let t = fits("|aaaaaaaaaaaaaaaaaaaa|bbbb|\n|-|-|\n", 20);
+        assert_eq!(t[..2], ["aaaaaaaaaaaaaa │ bbb", "aaaaaa         │ b"]);
+        let t = fits("|abc|def|ghi|\n|-|-|-|\n", 14);
+        assert_eq!(t, ["ab │ de │ ghi", "c  │ f  │", "───┼────┼─────"]);
+    }
+
+    /// In a narrow view list markers stay as long as the item keeps two columns, quote bars from
+    /// four columns on (dimmed), and a wrapped code line continues after a dimmed arrow.
+    #[test]
+    fn narrow_markers_bars_and_arrows() {
+        assert_eq!(texts_w("- ab", 4), ["• ab"]);
+        assert_eq!(texts_w("10. ab", 6), ["10. ab"]);
+        let r = render("> ab", 4);
+        assert_eq!(r.texts(), ["│ ab"]);
+        assert!(r.lines[0].spans.iter().all(|(_, l)| l.dim));
+        let r = render("```\nabcdefghijkl\n```", 8);
+        assert_eq!(r.texts(), [" abcdefg", " ↪hijkl"]);
+        assert!(r.lines[1].spans.iter().any(|(t, l)| t == "↪" && l.dim));
+    }
+
+    fn texts_w(src: &str, w: usize) -> Vec<String> {
+        render(src, w).texts()
+    }
 }
