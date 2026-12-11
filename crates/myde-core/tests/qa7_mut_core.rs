@@ -1018,3 +1018,26 @@ fn the_word_at_the_very_end_of_the_text_counts() {
     assert_eq!(word_at(&r, 2), (0, 2));
     assert_eq!(sels_after("x foo|", select_next_occurrence), "x «foo»");
 }
+
+// ---- text.rs ----
+
+#[test]
+fn an_operator_after_a_value_is_binary_even_across_spaces() {
+    use myde_core::text::unary_operator;
+    let at = |s: &str| {
+        let r = ropey::Rope::from_str(s);
+        let pos = s.chars().position(|c| matches!(c, '-' | '&' | '*')).unwrap();
+        unary_operator(&r, pos)
+    };
+    assert!(!at("x - 1"));
+    assert!(!at("x  -1"), "several spaces");
+    assert!(!at("(a) - b"));
+    assert!(!at("a[0] * b"));
+    assert!(at("-1"));
+    assert!(at("  -1"));
+    assert!(at("f(-1)"));
+    assert!(at("x = &y"));
+    assert!(at("return -1"), "a keyword at the very start");
+    assert!(at("y = sizeof *p"));
+    assert!(!at("ab - c"), "a plain word at the very start");
+}
