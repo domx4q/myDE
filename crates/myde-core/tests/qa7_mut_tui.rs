@@ -502,6 +502,29 @@ mod extract_region {
         assert_eq!(reg(forward, 1, 1), Ok((14, None)), "a label after the lines is no loop");
     }
 
+    /// The definition starts at its type, a comment above it included, also with the name and
+    /// `(` apart.
+    #[test]
+    fn where_the_definition_starts() {
+        let start = |t: &str| {
+            let line = t.lines().position(|l| l.contains("n++")).unwrap();
+            region(&Rope::from_str(t), Lang::C, line, line).unwrap().fn_start
+        };
+        assert_eq!(start("int x;\n\nvoid f (int n) {\n    n++;\n}\n"), 8);
+        assert_eq!(start("int x;\n/* c */\nvoid f\n(int n) {\n    n++;\n}\n"), 7);
+        assert_eq!(start("int x;\nvoid f(int n)\n{\n    n++;\n}\n"), 7);
+    }
+
+    /// Names used by the lines: fields after `.`/`->` (spaces around them too) are none.
+    #[test]
+    fn fields_are_no_names() {
+        let t = "void f(struct S s, struct S *p) {\n    s . a = p -> b + c;\n    s.d = p->e;\n}\n";
+        let rope = Rope::from_str(t);
+        let r = region(&rope, Lang::C, 1, 2).unwrap();
+        let n: Vec<String> = myde_core::extract::names(&rope, Lang::C, &r).into_iter().map(|(n, _)| n).collect();
+        assert_eq!(n, ["s", "p", "c"]);
+    }
+
     /// `continue` needs its loop selected; another block among the lines does not count.
     #[test]
     fn jumps_need_their_own_loop() {
