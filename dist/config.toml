@@ -75,17 +75,20 @@
 # command = ["gdb"]
 
 [lint]
-## Prüfung ohne Sprachserver: Text über stdin, Ausgabe „…:Zeile:Spalte: error: Text“.
-## Eigene oder andere Prüfung (zwei Zeilen, am Dateiende): [lint.python]  /  command = ["pyflakes", "-"]
+## Prüfung ohne Sprachserver: Text über stdin, Ausgabe „…:Zeile:Spalte: error: Text“ oder
+## „…:Zeile: Text“ (stdout und stderr). Eigene oder andere Prüfung (zwei Zeilen, am Dateiende):
+## [lint.python]  /  command = ["python3", "-m", "pyflakes"]     Platzhalter: {file} {dir} {root} {stem}
 ## command = [] schaltet die eingebaute ab (C: gcc -fsyntax-only, Shell: shellcheck).
 
 [clipboard]
-## Programme für die Zwischenablage; [] nimmt wl-copy, xclip oder xsel.
+## Programme für die Zwischenablage, vor wl-copy, xclip, xsel (und OSC 52) versucht;
+## copy liest den Text über stdin, paste schreibt ihn auf stdout.
 # copy = []
 # paste = []
 
 [files]
 ## Dateiname oder Muster → Sprache, z. B. associations = { "*.inc" = "c", "Jenkinsfile" = "shellscript" }
+## Genauer Name vor Muster, längeres Muster vor kürzerem; gilt nach einem Neustart.
 # associations = {}
 
 [theme]

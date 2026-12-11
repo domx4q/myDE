@@ -614,7 +614,59 @@ Kaputte Dateien ändern nichts: myDE nimmt dann die eingebauten Werte und sagt, 
 
 ### Prüfung ohne Sprachserver
 
+Ohne laufenden Sprachserver prüft myDE C mit `gcc -fsyntax-only`, C++ mit `g++` und Shell-Skripte mit
+shellcheck (sonst `bash -n`) – siehe [C ohne clangd](#c-ohne-clangd). `[lint.<id>]` in `config.toml`
+ersetzt diese Prüfung oder gibt einer anderen Sprache eine:
+
+```toml
+[lint.python]
+command = ["python3", "-m", "pyflakes"]
+
+[lint.c]
+command = []          # eingebaute gcc-Prüfung aus
+```
+
+- Das Programm bekommt den ungespeicherten Text über **stdin** und läuft im Ordner der Datei.
+  Platzhalter in jedem Argument: `{file}` (Pfad), `{dir}` (Ordner), `{root}` (Projekt), `{stem}`
+  (Name ohne Endung).
+- Gelesen wird stdout und stderr, Zeilen der Form `Name:Zeile:Spalte: error: Text` oder
+  `Name:Zeile: Text` (wie gcc). Art: `error`, `warning`, `note`, `info`; ohne Art gilt die Zeile als
+  Fehler. Spalten zählen ab 1; Zeilen, die mit einem Leerzeichen beginnen, zählen nicht.
+- Geprüft wird nur, solange für die Datei kein Sprachserver läuft (wie die eingebaute Prüfung), in
+  jeder Tipppause; nach 10 Sekunden wird das Programm beendet.
+- Fehlt das Programm oder hängt es, sagt die Statusleiste das einmal; `myde --check` zeigt jedes
+  `[lint.<id>]` mit seinem Programm.
+- `command = []` schaltet die eingebaute Prüfung der Sprache ab. Sprachkennungen: `c`, `cpp`, `rust`,
+  `python`, `shellscript`, `go`, `javascript`, `typescript`, `java`, `sql`.
+
 ### Dateitypen und Zwischenablage
+
+Welche Sprache eine Datei hat (Farben, Kommentare, Ausführen, Sprachserver, Formatieren, Prüfen),
+erkennt myDE an Name, Endung und `#!`-Zeile. `[files] associations` geht allem vor:
+
+```toml
+[files]
+associations = { "*.inc" = "c", "Jenkinsfile" = "shellscript", "*.test.inc" = "cpp" }
+```
+
+- Links steht ein Dateiname oder ein Muster für den Namen (`*` beliebig viele Zeichen, `?` genau
+  eines; ohne Ordner, Groß-/Kleinschreibung zählt), rechts die Sprachkennung.
+- Ein genauer Name geht vor jedem Muster, ein längeres Muster vor einem kürzeren (`*.test.inc` vor
+  `*.inc`).
+- Unbekannte Sprachen und Muster mit `/` meldet myDE (Statusleiste, `myde --check`) und lässt sie weg.
+- Gilt nach einem **Neustart** von myDE; in myDE gespeichert sagt die Statusleiste das.
+
+Die Zwischenablage des Systems erreicht myDE über wl-copy, xclip oder xsel, sonst OSC 52. Eigene
+Programme gehen vor:
+
+```toml
+[clipboard]
+copy = ["xclip", "-selection", "clipboard"]          # liest den Text über stdin
+paste = ["xclip", "-selection", "clipboard", "-o"]   # schreibt ihn auf stdout
+```
+
+Scheitert das eigene Programm (fehlt, Fehler, länger als eine halbe Sekunde), versucht myDE die
+eingebauten wie bisher. Gilt sofort nach dem Speichern.
 
 ### Farben und Schrift
 
