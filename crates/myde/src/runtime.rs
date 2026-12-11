@@ -169,7 +169,14 @@ pub fn run(opts: Options) -> io::Result<()> {
     #[cfg(feature = "media")]
     crate::media::sweep_stale(&std::env::temp_dir());
     let stop = Arc::new(AtomicBool::new(false));
-    for sig in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGHUP] {
+    // In raw mode Ctrl+C and Ctrl+\ arrive as keys; SIGINT/SIGQUIT only come from outside
+    // (`kill -INT`, a closing session manager) and must save like SIGTERM, not kill unsaved.
+    for sig in [
+        signal_hook::consts::SIGTERM,
+        signal_hook::consts::SIGHUP,
+        signal_hook::consts::SIGINT,
+        signal_hook::consts::SIGQUIT,
+    ] {
         signal_hook::flag::register(sig, Arc::clone(&stop))?;
     }
     let guard = TerminalGuard::enter()?;
