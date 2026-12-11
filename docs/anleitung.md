@@ -613,7 +613,7 @@ Kaputte Dateien ändern nichts: myDE nimmt dann die eingebauten Werte und sagt, 
 
 | Datei | Was |
 |---|---|
-| `config.toml` | Einstellungen (Vorlage mit allen Standardwerten: `dist/config.toml`); in myDE gespeichert gilt sie sofort, nur `[features]` und `[lsp]` erst nach Neustart (die Statusleiste sagt es) |
+| `config.toml` | Einstellungen (Vorlage mit allen Standardwerten: `dist/config.toml`); in myDE gespeichert gilt sie sofort, nur `[features]`, `[lsp]`, `[files]` und `[gui]` erst nach Neustart (die Statusleiste sagt es) |
 | `keymap.xml` | Tasten, JetBrains-Format; ersetzt einzelne Belegungen, `<action id="…"/>` ohne Taste nimmt einer Aktion alle Tasten (auch myDEs eigene und die Ersatztasten ohne kitty); gilt nach Neustart, beim Speichern in myDE wird sie geprüft |
 | `templates.toml` | Live Templates; gleiches Kürzel und gleiche Sprache ersetzen ein eingebautes, `disabled = true` schaltet es ab; in myDE gespeichert gilt sie sofort |
 | `glossary.toml` | Glossar; gleiches `topic` und gleicher `name` ersetzen einen eingebauten Eintrag, `disabled = true` entfernt ihn |
