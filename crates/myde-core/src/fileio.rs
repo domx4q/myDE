@@ -3,6 +3,7 @@
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -271,8 +272,20 @@ pub fn save_atomic(path: &Path, data: &[u8]) -> io::Result<Stamp> {
             let _ = fs::remove_file(&tmp);
             let writable = perms.as_ref().is_some_and(|p| !p.readonly());
             if e.kind() == io::ErrorKind::PermissionDenied && writable {
-                let mut f = fs::OpenOptions::new().write(true).truncate(true).open(&target)?;
+                // Reserve the room first: a full disk then fails before anything is overwritten,
+                // not with a cut file. fallocate, not posix_fallocate: glibc's fallback for file
+                // systems without it writes zeros into the file. Without support: go on as before.
+                let mut f = fs::OpenOptions::new().write(true).open(&target)?;
+                let len = libc::off_t::try_from(data.len()).unwrap_or(libc::off_t::MAX);
+                // SAFETY: `f` is an open file descriptor for the whole call; mode 0 only allocates.
+                if unsafe { libc::fallocate(f.as_raw_fd(), 0, 0, len) } != 0 {
+                    let e = io::Error::last_os_error();
+                    if !matches!(e.raw_os_error(), Some(libc::EOPNOTSUPP | libc::EINVAL)) {
+                        return Err(e);
+                    }
+                }
                 f.write_all(data)?;
+                f.set_len(data.len() as u64)?;
                 f.sync_all()?;
             } else {
                 return Err(e);
