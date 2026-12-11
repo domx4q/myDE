@@ -421,6 +421,8 @@ mod extract_loops {
     fn braceless_loops() {
         assert_eq!(loop_of("void f(int n) {\n    for (;;)\n        if (n)\n            n--;\n}\n", 3), Some("for"));
         assert_eq!(loop_of("void f(int n) {\n    do\n        n--;\n    while (n);\n}\n", 2), Some("do"));
+        let plain_block = "void f(int n) {\n    while (n) {\n        {\n            n--;\n        }\n    }\n}\n";
+        assert_eq!(loop_of(plain_block, 3), Some("while"), "past a plain block");
     }
 
     /// An `else` belongs to the nearest free `if` at its level: inner `if`/`else` pairs and `if`s
