@@ -8,7 +8,7 @@ use ratatui::style::{Modifier, Style};
 use unicode_width::UnicodeWidthChar;
 
 /// Bytes of one cell's symbol: a character and a few combining marks.
-const MAX_CELL_BYTES: usize = 16;
+pub(crate) const MAX_CELL_BYTES: usize = 16;
 
 pub struct ReadingView<'a> {
     pub lines: &'a [Line],
