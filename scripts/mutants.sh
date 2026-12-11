@@ -21,6 +21,8 @@
 #                `--` in ARGS starts your own cargo test selection (myde: instead of the default)
 #
 # Equivalent mutants that no test can kill are excluded in .cargo/mutants.toml, each with a reason.
+# A mutant can turn a bounded loop into an endless allocation: where systemd user scopes work,
+# the run is capped at MYDE_MUTANTS_MEM (default 8G, no swap), so only that test dies.
 # Install: cargo install --locked cargo-mutants@27.1.0
 set -euo pipefail
 
@@ -102,6 +104,14 @@ MYDE_MUTANTS_EXEC=$(git ls-files -s 2>/dev/null | awk '$1 == "100755" { print $4
 export MYDE_MUTANTS_EXEC
 host=$(rustc -vV | sed -n 's/^host: //p')
 export "CARGO_TARGET_$(tr 'a-z.-' 'A-Z__' <<<"$host")_RUNNER=$repo/scripts/mutants.sh --run-test"
+# One mutant once grew to 34 GB and took the whole machine down. Without a user systemd (CI
+# runners, containers) the run is not capped: there the job's own limits apply.
+cap=()
+if systemd-run --user --scope -q -p MemoryMax=64M true 2>/dev/null; then
+    cap=(systemd-run --user --scope -q -p "MemoryMax=${MYDE_MUTANTS_MEM:-8G}" -p MemorySwapMax=0)
+else
+    echo "Hinweis: kein systemd-run --user – Speicher der Mutanten nicht begrenzt" >&2
+fi
 
 crate_of() { # crates/<crate>/src/… -> <crate>
     case $1 in
@@ -174,7 +184,7 @@ fi
 missed_any=false failed=false
 for c in "${crates[@]}"; do
     select_args "$c"
-    cmd=(nice cargo mutants "${sel[@]}" -j "$jobs" -o "$out/$c")
+    cmd=("${cap[@]}" nice cargo mutants "${sel[@]}" -j "$jobs" -o "$out/$c")
     $list && cmd+=(--list)
     cmd+=("${extra[@]}")
     if [ "$c" = myde ] && ! $all_tests && ! $list && [[ " ${extra[*]} " != *" -- "* ]]; then
