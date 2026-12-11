@@ -790,4 +790,51 @@ mod qa7_tests {
             "[editor]\n# tab_width = 4\n"
         );
     }
+
+    fn app_with(config: &str) -> (std::path::PathBuf, App) {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let d = std::env::temp_dir().join(format!("myde-qa7-reload-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(d.join("config")).unwrap();
+        std::fs::write(d.join("config/config.toml"), config).unwrap();
+        std::fs::write(d.join("main.c"), "int x;\n").unwrap();
+        let a = App::new(crate::app::Options {
+            files: vec![d.join("main.c")],
+            state_dir: d.join("state"),
+            config_dir: d.join("config"),
+            system_clipboard: false,
+        });
+        (d, a)
+    }
+
+    #[test]
+    fn a_reload_sets_the_history_size_in_mebibytes() {
+        let (d, mut a) = app_with("[history]\nmax_mb = 1\n");
+        a.reload_config();
+        let file = d.join("main.c");
+        // Hardly compressible text: 3000 bytes stay about 3000 bytes on disk.
+        let noise = |seed: u64| {
+            let mut x = seed;
+            (0..3000)
+                .map(|_| {
+                    x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                    char::from(b'!' + (x >> 58) as u8)
+                })
+                .collect::<String>()
+        };
+        a.history.snapshot(&file, &noise(1), 1_000).unwrap();
+        a.history.snapshot(&file, &noise(2), 2_000).unwrap();
+        assert_eq!(a.history.list(&file).unwrap().len(), 2, "6 KB fit into 1 MiB");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(feature = "vim")]
+    #[test]
+    fn a_reload_without_a_vim_change_keeps_vim_as_toggled() {
+        let (d, mut a) = app_with("[editor]\nvim = false\n");
+        a.vim_toggle();
+        assert!(a.vim.on);
+        a.reload_config();
+        assert!(a.vim.on, "the setting did not change: the toggled mode stays");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
