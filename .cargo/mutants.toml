@@ -5,6 +5,9 @@
 # run) too short for small crates: a mutant then counts as "timeout" without hanging.
 minimum_test_timeout = 60
 
+# The tree copies need .git: scripts/release.sh packs `git archive HEAD`, and its tests run it.
+copy_vcs = true
+
 # Mutants no test can kill: the mutated code behaves the same (equivalent), or the change cannot
 # be observed from outside (a pure speed-up, a text only a human reads). One entry per mutant or
 # group, each with its reason. The regexes are matched against the name `cargo mutants --list`
