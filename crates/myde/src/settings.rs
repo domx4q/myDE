@@ -516,8 +516,13 @@ impl App {
     /// `path` (just saved) is the `config.toml` myDE reads, also through a link or another
     /// spelling of the folder.
     pub(crate) fn is_config_file(&self, path: &std::path::Path) -> bool {
+        self.is_in_config_dir(path, "config.toml")
+    }
+
+    /// `path` is the file `name` of the settings folder.
+    fn is_in_config_dir(&self, path: &std::path::Path, name: &str) -> bool {
         use std::os::unix::fs::MetadataExt;
-        let config = self.config_file();
+        let config = self.config_dir.join(name);
         match (std::fs::metadata(path), std::fs::metadata(&config)) {
             (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
             _ => myde_core::paths::clean(path) == myde_core::paths::clean(&config),
@@ -534,13 +539,53 @@ impl App {
         };
         match Config::parse(&text) {
             Ok(c) => {
+                // What apply_config keeps as started must not look applied.
+                let mut later = Vec::new();
+                if c.features != self.config.features {
+                    later.push("[features]");
+                }
+                if c.lsp != self.config.lsp {
+                    later.push("[lsp]");
+                }
                 self.apply_config(c);
+                let later = if later.is_empty() {
+                    String::new()
+                } else {
+                    format!(" – {} gilt nach Neustart", later.join(" und "))
+                };
                 match crate::config::problems(&text) {
-                    Some(m) => self.set_error(m),
-                    None => self.set_status("Einstellungen übernommen"),
+                    Some(m) => self.set_error(format!("{m}{later}")),
+                    None => self.set_status(format!("Einstellungen übernommen{later}")),
                 }
             }
             Err(e) => self.set_error(format!("{e} – {keep}")),
+        }
+    }
+
+    /// `path` (just saved) is another file of the settings folder: live templates apply now,
+    /// keymap.xml is checked (its keys apply after a restart, like JetBrains' import), the
+    /// glossary is read on each Shift+F1 anyway.
+    pub(crate) fn reload_other_settings(&mut self, path: &std::path::Path) {
+        if self.is_in_config_dir(path, "keymap.xml") {
+            let (_, err) = myde_keymap::Keymap::load_file(path);
+            match err {
+                Some(e) => self.set_error(e),
+                None => self.set_status("keymap.xml in Ordnung – gilt nach Neustart"),
+            }
+        } else if self.is_in_config_dir(path, "templates.toml") {
+            if !crate::features::on(Feature::Templates, &self.config) {
+                return;
+            }
+            let (t, err) = crate::templates::Templates::load(&self.config_dir);
+            self.templates = t;
+            match err {
+                Some(e) => self.set_error(e),
+                None => self.set_status("Live Templates übernommen"),
+            }
+        } else if self.is_in_config_dir(path, "glossary.toml") {
+            if let (_, Some(e)) = crate::glossary::load(&self.config_dir) {
+                self.set_error(e);
+            }
         }
     }
 

@@ -351,24 +351,31 @@ fn settings(config_dir: &Path) -> Item {
     let (_, tpl_err) = crate::templates::Templates::load(config_dir);
     let (_, glossary_err) = crate::glossary::load(config_dir);
     let ignored = std::env::var_os("MYDE_CONFIG_DIR").is_none().then(paths::exe_dir).flatten();
-    match cfg_err.or(km_err).or(tpl_err).or(glossary_err) {
-        None if no_effect.is_some() => {
-            Item::warn("Einstellungen", no_effect.unwrap_or_default(), "wirkt nicht; alle anderen Einstellungen gelten")
-        }
-        None => match paths::ignored_bundled_config(ignored.as_deref()) {
-            Some(bad) => Item::warn(
-                "Einstellungen",
-                format!("{} wird ignoriert: für andere beschreibbar oder ein Symlink", bad.display()),
-                format!(
-                    "es gelten {}; beheben: chmod -R go-w '{}'",
-                    config_dir.display(),
-                    bad.parent().unwrap_or(&bad).display()
-                ),
+    // Every file's problem, not only the first one's: each is fixed in its own file.
+    let effect = if no_effect.is_some() { "wirkt nicht; alle anderen Einstellungen gelten" } else { "" };
+    let (mut fails, mut warns): (Vec<String>, Vec<String>) =
+        (cfg_err.into_iter().collect(), no_effect.into_iter().collect());
+    for e in [km_err, tpl_err, glossary_err].into_iter().flatten() {
+        if e.ends_with(myde_keymap::PARTIAL) { warns.push(e) } else { fails.push(e) }
+    }
+    if !fails.is_empty() {
+        fails.extend(warns);
+        return Item::fail("Einstellungen", fails.join("; "), format!("Standardwerte statt {}", config_dir.display()));
+    }
+    if !warns.is_empty() {
+        return Item::warn("Einstellungen", warns.join("; "), effect);
+    }
+    match paths::ignored_bundled_config(ignored.as_deref()) {
+        Some(bad) => Item::warn(
+            "Einstellungen",
+            format!("{} wird ignoriert: für andere beschreibbar oder ein Symlink", bad.display()),
+            format!(
+                "es gelten {}; beheben: chmod -R go-w '{}'",
+                config_dir.display(),
+                bad.parent().unwrap_or(&bad).display()
             ),
-            None => Item::ok("Einstellungen", config_dir.display().to_string()),
-        },
-        Some(e) if e.ends_with(myde_keymap::PARTIAL) => Item::warn("Einstellungen", e, ""),
-        Some(e) => Item::fail("Einstellungen", e, format!("Standardwerte statt {}", config_dir.display())),
+        ),
+        None => Item::ok("Einstellungen", config_dir.display().to_string()),
     }
 }
 
@@ -1035,6 +1042,30 @@ mod tests {
         let d = std::env::temp_dir().join(format!("myde-check-{name}-{}-{nanos}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn settings_names_the_problem_of_every_user_file() {
+        let d = tmp("settings-all");
+        let item = settings(&d);
+        assert_eq!(item.level, Level::Ok, "{item:?}");
+        std::fs::write(d.join("config.toml"), "[editor]\nautopair = false\n").unwrap();
+        std::fs::write(
+            d.join("keymap.xml"),
+            "<keymap name=\"u\"><action id=\"A\"><keyboard-shortcut first-keystroke=\"ctrl ä\"/></action></keymap>",
+        )
+        .unwrap();
+        let item = settings(&d);
+        assert_eq!(item.level, Level::Warn, "{item:?}");
+        assert!(item.result.contains("[editor] autopair") && item.result.contains("unbekannte Taste"), "{item:?}");
+        std::fs::write(d.join("glossary.toml"), "[[entry]\n").unwrap();
+        std::fs::write(d.join("templates.toml"), "[[template]]\nabbr = \"zwei worte\"\ntext = \"x\"\n").unwrap();
+        let item = settings(&d);
+        assert_eq!(item.level, Level::Fail, "{item:?}");
+        for part in ["[editor] autopair", "keymap.xml", "templates.toml", "glossary.toml"] {
+            let built = part != "templates.toml" || cfg!(feature = "templates");
+            assert_eq!(item.result.contains(part), built, "{part}: {item:?}");
+        }
     }
 
     #[cfg(all(feature = "run", feature = "lang-python", feature = "lang-go"))]

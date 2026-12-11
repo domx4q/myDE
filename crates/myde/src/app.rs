@@ -661,6 +661,8 @@ impl App {
                 self.save_places();
                 if self.is_config_file(&path) {
                     self.reload_config();
+                } else {
+                    self.reload_other_settings(&path);
                 }
                 if path.file_name().is_some_and(|n| n == ".editorconfig") {
                     for dv in &mut self.docs {
