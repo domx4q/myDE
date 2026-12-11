@@ -274,3 +274,104 @@ fn languages_compare_by_their_entry() {
     assert!(Lang::C != Lang::PLAIN);
     assert!(Lang::from_path(Path::new("a.c")) == Lang::C);
 }
+
+#[test]
+fn language_debug_names_and_builtin_features() {
+    use myde_core::lang::{self, Lang};
+    assert_eq!(format!("{:?}", Lang::C), "Lang(c)");
+    assert_eq!(format!("{:?}", Lang::PLAIN), "Lang(plaintext)");
+    assert!(!lang::built("lang-gibt-es-nicht"));
+    for (feature, on) in [
+        ("lang-cpp", cfg!(feature = "lang-cpp")),
+        ("lang-rust", cfg!(feature = "lang-rust")),
+        ("lang-python", cfg!(feature = "lang-python")),
+        ("lang-shell", cfg!(feature = "lang-shell")),
+        ("lang-go", cfg!(feature = "lang-go")),
+        ("lang-js", cfg!(feature = "lang-js")),
+        ("lang-java", cfg!(feature = "lang-java")),
+        ("lang-data", cfg!(feature = "lang-data")),
+        ("lang-sql", cfg!(feature = "lang-sql")),
+    ] {
+        assert_eq!(lang::built(feature), on, "{feature}");
+    }
+}
+
+/// `[files] associations`: the only test of this binary that sets the process-wide table; its
+/// patterns name no file the other tests ask for.
+#[test]
+fn file_associations_steer_the_language_of_a_path() {
+    use myde_core::lang::{self, Lang};
+    let of = |p: &str| Lang::from_path(Path::new(p));
+    lang::set_associations([("*.inc", "c"), ("dir/x.y", "c"), ("", "c"), ("*.q", "gibt-es-nicht"), ("Rezept", "c")]);
+    assert_eq!(of("a/b.inc").id, "c");
+    assert_eq!(of("Rezept").id, "c", "an exact name");
+    assert_eq!(of("dir/x.y").id, "plaintext", "patterns with a folder are left out");
+    assert_eq!(of("a.q").id, "plaintext", "unknown language ids are left out");
+    // A new table replaces the old one.
+    lang::set_associations([("*.inc2", "c")]);
+    assert_eq!((of("a.inc").id, of("a.inc2").id), ("plaintext", "c"));
+    lang::set_associations([]);
+    assert_eq!(of("a.inc2").id, "plaintext");
+}
+
+#[test]
+fn globs_backtrack_and_always_end() {
+    use myde_core::lang::glob_match;
+    let cases = within_5s(|| {
+        [
+            ("a*b*c", "aXbYbZc"),
+            ("*.test.c", "a.test.test.c"),
+            ("*x", "xxxxy"),
+            ("?*?", "ab"),
+            ("*a*a*", "bab"),
+            ("a*", "b"),
+        ]
+        .map(|(p, n)| glob_match(p, n))
+    });
+    assert_eq!(cases, [true, true, false, true, false, false]);
+}
+
+/// C and C++ indent as configured; make and Go need tabs. JSON allows comments only in tool files.
+#[test]
+fn tabs_and_comments_per_language() {
+    use myde_core::lang::Lang;
+    assert!(!Lang::C.needs_tabs() && !Lang::PLAIN.needs_tabs());
+    assert!(Lang::C.comments_in(Path::new("a.json")), "C itself always");
+    #[cfg(feature = "lang-go")]
+    assert!(Lang::from_path(Path::new("a.go")).needs_tabs());
+    #[cfg(feature = "lang-data")]
+    {
+        assert!(Lang::from_path(Path::new("Makefile")).needs_tabs());
+        assert!(!Lang::from_path(Path::new("a.toml")).needs_tabs());
+        let json = Lang::from_path(Path::new("a.json"));
+        assert_eq!(json.id, "json");
+        for (path, ok) in [
+            ("p/a.json", false),
+            ("p/tsconfig.json", true),
+            ("p/tsconfig.build.json", true),
+            ("p/jsconfig.json", true),
+            ("p/.vscode/settings.json", true),
+            ("p/vscode/settings.json", false),
+            ("p/a.jsonc", true),
+            ("p/.vscode/sub/x.json", false),
+        ] {
+            assert_eq!(json.comments_in(Path::new(path)), ok, "{path}");
+        }
+    }
+}
+
+/// A `#!` line names the language of a file without known name or extension, never of one with.
+#[cfg(all(feature = "lang-shell", feature = "lang-python"))]
+#[test]
+fn shebang_lines_for_files_without_a_known_name() {
+    use myde_core::lang::Lang;
+    let detect = |p: &str, first: &str| Lang::detect(Path::new(p), first).id;
+    assert_eq!(detect("tool", "#!/bin/sh"), "shellscript");
+    assert_eq!(detect("tool", "#!/usr/bin/env -S python3 -u"), "python");
+    assert_eq!(detect("tool", "#!/usr/bin/env bash"), "shellscript");
+    assert_eq!(detect("tool", "#!/usr/bin/python3.12"), "python");
+    assert_eq!(detect("tool", "#!/usr/bin/env"), "plaintext");
+    assert_eq!(detect("tool", "#!/usr/bin/perl"), "plaintext");
+    assert_eq!(detect("a.c", "#!/bin/sh"), "c", "the extension wins");
+    assert_eq!(detect("tool", "echo"), "plaintext");
+}
