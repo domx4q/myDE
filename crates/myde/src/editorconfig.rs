@@ -244,4 +244,34 @@ mod qa7_tests {
         assert_eq!(zero, Indent::default());
         assert_eq!(big, Indent { tabs: None, size: Some(16), tab_width: Some(1) });
     }
+
+    #[test]
+    fn a_zero_line_length_says_nothing() {
+        let d = std::env::temp_dir().join(format!("myde-qa7-ml-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let of = |text: &str| {
+            std::fs::write(d.join(".editorconfig"), text).unwrap();
+            max_line_length(&d.join("a.c"))
+        };
+        let (zero, one) =
+            (of("root = true\n[*]\nmax_line_length = 0\n"), of("root = true\n[*]\nmax_line_length = 1\n"));
+        std::fs::remove_dir_all(&d).unwrap();
+        assert_eq!((zero, one), (None, Some(1)));
+    }
+
+    #[test]
+    fn only_root_equals_true_before_the_sections_makes_a_root() {
+        assert!(!parse("root = false\n[*]\n").0);
+        assert!(!parse("charset = true\n[*]\n").0);
+        assert!(parse("root = true\n").0);
+    }
+
+    #[test]
+    fn escaped_and_unmatched_braces_are_plain_characters() {
+        let m = |glob: &str, path: &str| section_matches(glob, &path.chars().collect::<Vec<_>>());
+        assert!(m(r"\{a,b\}.c", "{a,b}.c") && !m(r"\{a,b\}.c", "a.c"));
+        assert!(m("a}.c", "a}.c"));
+        assert!(m("}{a,b}.c", "}b.c") && !m("}{a,b}.c", "}{a,b}.c"));
+    }
 }
