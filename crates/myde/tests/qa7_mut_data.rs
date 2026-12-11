@@ -357,3 +357,22 @@ fn ctrl_z_in_the_tree_goes_back_twenty_file_operations() {
     a.undo_file_op();
     assert_eq!(a.status(), Some("Nichts rückgängig zu machen"));
 }
+
+#[test]
+fn renaming_an_open_file_switches_its_language() {
+    use myde::overlay::{FileOpKind, Overlay};
+    use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    let d = tmp("rename-lang");
+    fs::write(d.join("a.c"), "int x;\n").unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    let c = a.docs[0].doc.lang;
+    a.open_file_op(FileOpKind::Rename(d.join("a.c")));
+    let Overlay::FileOp(st) = &mut a.overlay else { panic!("no dialog") };
+    st.field = myde_tui::field::TextField::new("a.md");
+    a.handle_event(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    a.after_event();
+    let md = myde_core::Lang::from_path(&d.join("a.md"));
+    assert_ne!(c, md);
+    assert_eq!(a.docs[0].doc.path, d.join("a.md"));
+    assert_eq!(a.docs[0].doc.lang, md);
+}
