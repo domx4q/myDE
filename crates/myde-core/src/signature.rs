@@ -53,7 +53,11 @@ fn trim(rope: &Rope, mut from: usize, mut to: usize) -> (usize, usize) {
             continue;
         }
         if to > from && rope.char(to - 1).is_whitespace() {
-            to -= 1;
+            // All of them at once: the comment check above scans the whole last line, once per
+            // blank it made a long blank line quadratic. Blanks never start a comment.
+            while to > from && rope.char(to - 1).is_whitespace() {
+                to -= 1;
+            }
         } else if to >= from + 2 && rope.slice(to - 2..to) == "*/" {
             match (from..to - 2).rev().find(|&p| p + 2 <= to && rope.slice(p..p + 2) == "/*") {
                 Some(p) => to = p,

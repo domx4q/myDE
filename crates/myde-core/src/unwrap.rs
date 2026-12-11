@@ -7,6 +7,9 @@ use crate::text::{line_start, line_string};
 use crate::transaction::Change;
 use ropey::Rope;
 
+/// Enclosing blocks the Unwrap menu offers at most (innermost first).
+const UNWRAP_DEPTH: usize = 32;
+
 /// The options at `pos`, innermost block first: menu text and the change.
 pub fn options(rope: &Rope, lang: Lang, pos: usize, unit: &str) -> Vec<(String, Change)> {
     let list = scan(rope, lang);
@@ -27,6 +30,9 @@ pub fn options(rope: &Rope, lang: Lang, pos: usize, unit: &str) -> Vec<(String, 
     let mut around: Vec<(usize, usize)> =
         pairs.iter().filter(|&&(o, c, k)| k == '{' && o < pos && pos <= c).map(|&(o, c, _)| (o, c)).collect();
     around.sort_by_key(|&(o, _)| std::cmp::Reverse(o));
+    // Each option holds its block's text: on thousands of nested blocks that was quadratic, and
+    // a menu that long helps nobody.
+    around.truncate(UNWRAP_DEPTH);
     let paren_open = |close: usize| pairs.iter().find(|&&(_, c, k)| k == '(' && c == close).map(|&(o, _, _)| o);
     let mut out = Vec::new();
     for (o, c) in around {

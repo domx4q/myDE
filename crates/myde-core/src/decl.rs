@@ -133,9 +133,17 @@ fn opener(c: char) -> char {
     }
 }
 
+/// `{…}` bodies a declaration may have before its name (`struct p {…} v;` has one).
+const MAX_BODIES: usize = 4;
+
 /// The declaration statement around the name at `pos`.
 pub fn decl_extent(rope: &Rope, lang: Lang, pos: usize) -> Result<Extent, DeclError> {
-    let (list, states, pp) = structure(rope, lang);
+    decl_extent_in(rope, lang, structure(rope, lang), pos)
+}
+
+/// Like `decl_extent` with the `structure` of `rope`.
+pub fn decl_extent_in(rope: &Rope, lang: Lang, s: Structure, pos: usize) -> Result<Extent, DeclError> {
+    let (list, states, pp) = s;
     let line = rope.char_to_line(pos);
     if pp[line] {
         // The directive this line belongs to (a continuation line belongs to the one above).
@@ -158,6 +166,9 @@ pub fn decl_extent(rope: &Rope, lang: Lang, pos: usize) -> Result<Extent, DeclEr
     let mut start = 0;
     // A `{…}` before the name that belongs to the declaration (`struct p {…} v;`): its `{`.
     let mut body = None;
+    // Bodies passed that end no statement: each looks at its line again, so thousands of them
+    // (`x {} x {} …`) are no declaration worth the time.
+    let mut bodies = 0;
     let mut i = at;
     while i > 0 {
         i -= 1;
@@ -178,6 +189,10 @@ pub fn decl_extent(rope: &Rope, lang: Lang, pos: usize) -> Result<Extent, DeclEr
                             break;
                         }
                         body = Some(p);
+                        bodies += 1;
+                        if bodies > MAX_BODIES {
+                            return Err(DeclError::Unknown);
+                        }
                     }
                 }
                 Some(_) => return Err(DeclError::Unknown),

@@ -136,6 +136,12 @@ fn enclosing_loop(
     fn_open: usize,
     pos: usize,
 ) -> Option<usize> {
+    // Blocks of the function in the order they open: the innermost one around a place is the
+    // nearest before it that still covers it (a search through all pairs per step was slow on
+    // deep nesting).
+    let mut blocks: Vec<(usize, usize)> =
+        pairs.iter().filter(|q| q.2 == '{' && fn_open < q.0).map(|q| (q.0, q.1)).collect();
+    blocks.sort_unstable();
     let mut cur = pos;
     for _ in 0..1000 {
         let k = code.partition_point(|t| t.1 <= cur);
@@ -179,8 +185,8 @@ fn enclosing_loop(
             _ => {}
         }
         // The innermost block around: a loop ends the search, other blocks go outward.
-        let block = pairs.iter().filter(|q| q.2 == '{' && fn_open < q.0 && q.0 < cur && cur <= q.1).max_by_key(|q| q.0);
-        let (o, _, _) = *block?;
+        let before = blocks.partition_point(|b| b.0 < cur);
+        let (o, _) = *blocks[..before].iter().rev().find(|b| cur <= b.1)?;
         let (w, at) = head(rope, list, pairs, code, o);
         if LOOPS.contains(&w.as_str()) {
             return Some(at);
@@ -209,7 +215,19 @@ pub fn region(rope: &Rope, lang: Lang, first: usize, last: usize) -> Result<Regi
     let code = spans(rope, lang);
     let pairs = pairs(&list);
     let braces: Vec<(usize, usize)> = pairs.iter().filter(|p| p.2 == '{').map(|p| (p.0, p.1)).collect();
-    let nested = |o: usize| braces.iter().any(|b| b.0 < o && o < b.1);
+    // The `{` of every top-level block, from one pass in the order they open (blocks nest or
+    // follow each other): asking all braces for each candidate was quadratic on deep nesting.
+    let mut by_open = braces.clone();
+    by_open.sort_unstable();
+    let mut top = std::collections::HashSet::new();
+    let mut top_close = None;
+    for &(o, c) in &by_open {
+        if top_close.is_none_or(|tc| o > tc) {
+            top.insert(o);
+            top_close = Some(c);
+        }
+    }
+    let nested = |o: usize| !top.contains(&o);
     let keyword = |h: &str| ["if", "for", "while", "switch", "do", "else"].contains(&h);
     // The function: a top-level `{…}` right after `name(…)`, with the lines strictly inside.
     let after_paren = |o: usize| {
@@ -340,9 +358,13 @@ pub fn region(rope: &Rope, lang: Lang, first: usize, last: usize) -> Result<Regi
     // `goto` outside them; one before them with a `goto` after them makes a loop around them.
     // With the body's `{`: a label opening the body has a token before it like any other.
     let body_code: Vec<&(usize, usize, Tok)> = code.iter().filter(|s| fn_open <= s.0 && s.1 <= fn_close).collect();
-    let gotos = |name: &str, place: &dyn Fn(usize) -> bool| {
-        body_code.windows(2).any(|w| place(w[0].0) && text_of(w[0]) == "goto" && text_of(w[1]) == name)
-    };
+    // Where each label is jumped to from, collected once (per label it was a scan of the body).
+    let mut targets: std::collections::HashMap<String, Vec<usize>> = std::collections::HashMap::new();
+    for w in body_code.windows(2).filter(|w| text_of(w[0]) == "goto") {
+        targets.entry(text_of(w[1])).or_default().push(w[0].0);
+    }
+    let gotos =
+        |name: &str, place: &dyn Fn(usize) -> bool| targets.get(name).is_some_and(|ps| ps.iter().any(|&p| place(p)));
     let mut goto_loop = None;
     for k in 1..body_code.len().saturating_sub(1) {
         let t = body_code[k];
@@ -367,7 +389,7 @@ pub fn region(rope: &Rope, lang: Lang, first: usize, last: usize) -> Result<Regi
     while np > 0 && rope.char(np - 1).is_whitespace() {
         np -= 1;
     }
-    let fn_start = crate::decl::decl_extent(rope, lang, np.saturating_sub(1))
+    let fn_start = crate::decl::decl_extent_in(rope, lang, (list, states, pp), np.saturating_sub(1))
         .map_or(line_start(rope, rope.char_to_line(np)), |e| e.from);
     Ok(Region { from, to, first, last, fn_start, fn_open, fn_close, loop_start })
 }

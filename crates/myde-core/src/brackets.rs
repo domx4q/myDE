@@ -70,14 +70,26 @@ pub fn matching(list: &[(usize, char)], pos: usize) -> Option<(usize, usize)> {
 pub fn enclosing(list: &[(usize, char)], from: usize, to: usize, only: Option<char>) -> Option<(usize, usize)> {
     let end = list.partition_point(|b| b.0 < from);
     let mut depth = 0i32;
+    // The n-th unclosed opener (going back) closes where the brackets from `end` on first have
+    // n more closers than openers: one forward scan serves all of them (a `partner` scan per
+    // opener was quadratic with many unclosed ones).
+    let (mut unclosed, mut j, mut ahead) = (0i32, end, 0i32);
     for i in (0..end).rev() {
         if !is_open(list[i].1) {
             depth += 1;
         } else if depth > 0 {
             depth -= 1;
-        } else if let Some(j) = partner(list, i) {
-            if list[j].0 >= to && only.is_none_or(|c| c == list[i].1) {
-                return Some((list[i].0, list[j].0));
+        } else {
+            unclosed += 1;
+            while ahead < unclosed && j < list.len() {
+                ahead += if is_open(list[j].1) { -1 } else { 1 };
+                j += 1;
+            }
+            if ahead < unclosed {
+                return None; // no partner, nor for any opener further out
+            }
+            if list[j - 1].0 >= to && only.is_none_or(|c| c == list[i].1) {
+                return Some((list[i].0, list[j - 1].0));
             }
         }
     }

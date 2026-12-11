@@ -73,3 +73,186 @@ fn an_in_place_save_still_shrinks_and_grows() {
     assert_eq!((short.unwrap(), short_text), (7, b"int x;\n".to_vec()));
     assert_eq!((long.unwrap(), long_text), (10_000, vec![b'y'; 10_000]));
 }
+
+// ---- C2: quadratic cases reachable only on constructed text; each must stay well below 1 s ----
+
+use myde_core::{Lang, Rope};
+
+/// Runs `f` on a thread with 8 MB of stack; fails if it takes a second or more (debug build).
+fn under_a_second<T: Send + 'static>(what: &str, f: impl FnOnce() -> T + Send + 'static) -> T {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .stack_size(8 << 20)
+        .spawn(move || {
+            let _ = tx.send(f());
+        })
+        .unwrap();
+    rx.recv_timeout(std::time::Duration::from_secs(1)).unwrap_or_else(|_| panic!("{what}: 1 s or more"))
+}
+
+/// Ctrl+B on a prototype followed by a long blank last line: trimming the end re-scanned the
+/// line for every blank.
+#[test]
+fn is_declaration_with_a_long_blank_last_line_is_fast() {
+    let text = format!("int f(void);\n{}", " ".repeat(200_000));
+    assert!(under_a_second("is_declaration", move || {
+        myde_core::signature::is_declaration(&Rope::from_str(&text), Lang::C, 4)
+    }));
+    // As before: a prototype with a comment and blanks after it; a call is none.
+    let r = Rope::from_str("int g(int a);   // Prototyp\n   \nint main(void) { return g(1); }\n");
+    assert!(myde_core::signature::is_declaration(&r, Lang::C, 4));
+    assert!(!myde_core::signature::is_declaration(&r, Lang::C, r.to_string().find("g(1)").unwrap()));
+}
+
+/// Block start/end, collapse block, Vim `di{` in 100 000 unclosed `(`: every unclosed opener
+/// scanned to the end for its partner.
+#[test]
+fn enclosing_with_many_unclosed_openers_is_fast() {
+    let text = "(".repeat(100_000);
+    let r = under_a_second("enclosing", move || {
+        let rope = Rope::from_str(&text);
+        let list = myde_core::brackets::scan(&rope, Lang::C);
+        let end = rope.len_chars();
+        myde_core::brackets::enclosing(&list, end, end, Some('{'))
+    });
+    assert_eq!(r, None);
+}
+
+/// The old way (`partner` per unclosed opener), for comparing results on many small inputs.
+fn enclosing_slowly(list: &[(usize, char)], from: usize, to: usize, only: Option<char>) -> Option<(usize, usize)> {
+    let open = |c: char| matches!(c, '(' | '[' | '{');
+    let partner = |i: usize| {
+        let mut depth = 0i32;
+        for (j, b) in list.iter().enumerate().skip(i) {
+            depth += if open(b.1) { 1 } else { -1 };
+            if depth == 0 {
+                return Some(j);
+            }
+        }
+        None
+    };
+    let end = list.partition_point(|b| b.0 < from);
+    let mut depth = 0i32;
+    for i in (0..end).rev() {
+        if !open(list[i].1) {
+            depth += 1;
+        } else if depth > 0 {
+            depth -= 1;
+        } else if let Some(j) = partner(i) {
+            if list[j].0 >= to && only.is_none_or(|c| c == list[i].1) {
+                return Some((list[i].0, list[j].0));
+            }
+        }
+    }
+    None
+}
+
+#[test]
+fn enclosing_finds_what_it_found_before() {
+    let mut seed = 0x2545_f491_4f6c_dd1du64;
+    let mut next = |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n) as usize
+    };
+    for _ in 0..3000 {
+        let len = 1 + next(24);
+        let text: String = (0..len).map(|_| ['(', ')', '[', ']', '{', '}', 'x'][next(7)]).collect();
+        let rope = Rope::from_str(&text);
+        let list = myde_core::brackets::scan(&rope, Lang::C);
+        let from = next(len as u64 + 1);
+        let to = from + next((len - from) as u64 + 1);
+        for only in [None, Some('{'), Some('(')] {
+            let want = enclosing_slowly(&list, from, to, only);
+            assert_eq!(myde_core::brackets::enclosing(&list, from, to, only), want, "{text:?} {from} {to} {only:?}");
+        }
+    }
+}
+
+/// Unwrap inside 20 000 nested `if` blocks: every enclosing block built its whole body.
+#[test]
+fn unwrap_in_deep_nesting_is_fast() {
+    let depth = 20_000;
+    let text = format!("void f() {{\n{}x;\n{}}}\n", "if (a) {\n".repeat(depth), "}\n".repeat(depth));
+    let n = under_a_second("unwrap", move || {
+        let r = Rope::from_str(&text);
+        myde_core::unwrap::options(&r, Lang::C, r.line_to_char(depth + 1), "    ").len()
+    });
+    assert!(n > 0);
+    // As before in normal code: the inner `if` first, then the outer one.
+    let text = "void f() {\n    if (a) {\n        if (b) {\n            x;\n        }\n    }\n}\n";
+    let r = Rope::from_str(text);
+    let names: Vec<String> =
+        myde_core::unwrap::options(&r, Lang::C, text.find("x;").unwrap(), "    ").into_iter().map(|o| o.0).collect();
+    assert_eq!(names, ["if auspacken", "if auspacken"]);
+}
+
+/// Safe Delete after 50 000 `x {}` on one line: every `{}` lexed the whole line again.
+#[test]
+fn decl_extent_after_many_brace_pairs_is_fast() {
+    let text = format!("{}int y;", "x {} ".repeat(50_000));
+    under_a_second("decl_extent", move || {
+        let r = Rope::from_str(&text);
+        let _ = myde_core::decl::decl_extent(&r, Lang::C, r.len_chars() - 2);
+    });
+    // As before: the struct body belongs to the typedef; after a function the next
+    // declaration starts on its own.
+    let text = "int f(void) { return 0; }\ntypedef struct {\n    int y;\n} punkt;\n";
+    let r = Rope::from_str(text);
+    let e = myde_core::decl::decl_extent(&r, Lang::C, text.find("punkt").unwrap()).unwrap();
+    assert_eq!(e.from, text.find("typedef").unwrap(), "{e:?}");
+}
+
+/// A recursive make's output with 60 000 `Leaving directory` lines that match nothing: each
+/// searched the whole stack.
+#[test]
+fn make_dirs_with_many_unmatched_leaves_is_fast() {
+    let n = 60_000;
+    let mut lines: Vec<String> = (0..n).map(|i| format!("make[1]: Entering directory '/p/d{i}'")).collect();
+    lines.extend((0..n).map(|i| format!("make[1]: Leaving directory '/q/e{i}'")));
+    let len = under_a_second("make_dirs", move || {
+        myde_core::build::make_dirs(lines.iter().enumerate().map(|(i, l)| (i, l.as_str()))).len()
+    });
+    assert_eq!(len, 2 * n);
+    // As before: `make -j` leaves in any order.
+    let out = [
+        "make[1]: Entering directory '/p/a'",
+        "make[2]: Entering directory '/p/a/b'",
+        "make[2]: Entering directory '/p/a/c'",
+        "make[2]: Leaving directory '/p/a/b'",
+        "make[2]: Leaving directory '/p/a/c'",
+    ];
+    let dirs = myde_core::build::make_dirs(out.iter().copied().enumerate());
+    let last: Vec<Option<String>> = dirs.into_iter().map(|d| d.1.map(|p| p.display().to_string())).collect();
+    assert_eq!(last[3].as_deref(), Some("/p/a/c"));
+    assert_eq!(last[4].as_deref(), Some("/p/a"));
+}
+
+/// Extract Function inside 15 000 nested blocks: the loop search went through all pairs for
+/// each block outward.
+#[test]
+fn extract_in_deep_nesting_is_fast() {
+    let depth = 15_000;
+    let text = format!("void f() {{\n{}x;\n{}}}\n", "{\n".repeat(depth), "}\n".repeat(depth));
+    under_a_second("extract nested", move || {
+        let _ = myde_core::extract::region(&Rope::from_str(&text), Lang::C, depth + 1, depth + 1);
+    });
+}
+
+/// Extract Function after 15 000 labels: each label searched the body for its gotos.
+#[test]
+fn extract_after_many_labels_is_fast() {
+    let labels: String = (0..15_000).map(|i| format!("l{i}: ;\n")).collect();
+    let text = format!("void f() {{\n{labels}x;\n}}\n");
+    under_a_second("extract labels", move || {
+        let _ = myde_core::extract::region(&Rope::from_str(&text), Lang::C, 15_001, 15_001);
+    });
+    // As before: a label of the lines that a goto outside jumps to stops it; a goto back
+    // around them is a loop.
+    let lbl = "void f(void) {\n    goto x;\nx:\n    g();\n}\n";
+    assert!(myde_core::extract::region(&Rope::from_str(lbl), Lang::C, 2, 3).is_err());
+    let back = "int main(void) {\n    int last = 0, i = 0;\nagain:\n    g(last);\n    last = i;\n    i++;\n    if (i < 3)\n        goto again;\n    return 0;\n}\n";
+    let r = myde_core::extract::region(&Rope::from_str(back), Lang::C, 4, 4).unwrap();
+    assert_eq!(r.loop_start, Some(back.find("again:").unwrap()));
+}
