@@ -453,3 +453,28 @@ fn a_cut_and_pasted_file_leaves_the_tree_clipboard() {
     key(&mut a, 'v', KeyModifiers::CONTROL);
     assert_eq!(a.status(), Some("Nichts zum Einfügen"));
 }
+
+#[test]
+fn when_the_side_area_loses_its_last_tab_the_last_main_tab_gets_the_focus() {
+    // Spec 7.7: the area keeps the focus while it has tabs, then the other area's shown tab.
+    use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    for delete in [false, true] {
+        let d = tmp("side-focus");
+        for f in ["a.c", "b.c", "c.c"] {
+            fs::write(d.join(f), f).unwrap();
+        }
+        let mut a = app_in(&d, &["a.c", "b.c", "c.c"]);
+        a.activate(1);
+        a.docs[2].side = true;
+        a.activate(2);
+        if delete {
+            a.ask_delete(d.join("c.c"));
+            a.handle_event(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+            a.after_event();
+        } else {
+            a.close_active();
+        }
+        assert_eq!(a.docs.len(), 2, "{:?}", a.status());
+        assert_eq!(a.docs[a.active].doc.path, d.join("b.c"), "delete: {delete}");
+    }
+}
