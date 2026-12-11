@@ -156,3 +156,121 @@ fn go_helpers_for_other_systems_are_left_out() {
         assert_eq!(command("go", &d.join("main.go"), &d), want, "{name}");
     }
 }
+
+/// A file of package main with its own `main()` is another exercise, never a helper.
+#[test]
+fn go_exercises_with_their_own_main_are_no_helpers() {
+    let d = project(
+        "gomain",
+        &[
+            ("main.go", "package main\n\nfunc main() { helfer() }\n"),
+            ("uebung2.go", "package main\n\nfunc main() {}\n\nfunc helfer() {}\n"),
+        ],
+    );
+    assert_eq!(command("go", &d.join("main.go"), &d), "go run main.go");
+}
+
+/// `javac` only for a class named like its file that has `main` (not `MainTest` in `Main.java`),
+/// and only when an import names a file that is there.
+#[test]
+fn java_programs_of_several_files_need_their_class_and_imports() {
+    let d = project(
+        "javanamed",
+        &[
+            ("a/Main.java", "class MainTest { void main() { new Hilfe(); } }\nclass Main_x { void main() {} }\n"),
+            ("a/Hilfe.java", "class Hilfe {}\n"),
+            ("src/uni/a/App.java", "package uni.a;\nimport uni.b.Fehlt;\nclass App { void main() {} }\n"),
+            ("src/uni/b/Da.java", "package uni.b;\npublic class Da {}\n"),
+        ],
+    );
+    assert_eq!(command("java", &d.join("a/Main.java"), &d), "java a/Main.java");
+    assert_eq!(
+        command("java", &d.join("src/uni/a/App.java"), &d),
+        "java src/uni/a/App.java",
+        "uni/b/Fehlt.java is missing"
+    );
+    std::fs::write(d.join("src/uni/a/App.java"), "package uni.a;\nimport uni.b.Da;\nclass App { void main() {} }\n")
+        .unwrap();
+    assert_eq!(command("java", &d.join("src/uni/a/App.java"), &d), "java -cp build/java:src uni.a.App");
+}
+
+#[test]
+fn java_classpath_of_a_run_configuration() {
+    let add = |argv: &[&str]| {
+        let mut v = strings(argv);
+        build::add_java_classpath(&mut v, "lib.jar");
+        v
+    };
+    assert_eq!(add(&["java", "-cp", "build:src", "Main"]), strings(&["java", "-cp", "build:src:lib.jar", "Main"]));
+    assert_eq!(add(&["java", "-ea", "Main"]), strings(&["java", "-ea", "Main"]), "no -cp: CLASSPATH works");
+    assert_eq!(add(&["java", "-cp"]), strings(&["java", "-cp"]), "nothing behind -cp");
+    assert_eq!(add(&["javac", "X.java"]), strings(&["javac", "-cp", "lib.jar", "X.java"]));
+    assert_eq!(add(&["javac", "-cp", "a", "X.java"]), strings(&["javac", "-cp", "a", "X.java"]), "one -cp");
+    assert_eq!(add(&["python3", "x.py"]), strings(&["python3", "x.py"]));
+}
+
+#[test]
+fn sql_database_is_the_only_database_file_beside_it() {
+    let d = project("sqldb", &[("a.sql", ""), ("notizen.txt", ""), ("daten.db", "")]);
+    std::fs::create_dir_all(d.join("ordner.db")).unwrap();
+    assert_eq!(build::sql_database(&d.join("a.sql")), d.join("daten.db"));
+    std::fs::write(d.join("zwei.sqlite"), "").unwrap();
+    assert_eq!(build::sql_database(&d.join("a.sql")), PathBuf::from(":memory:"), "two: which one?");
+    std::fs::write(d.join("a.db"), "").unwrap();
+    assert_eq!(build::sql_database(&d.join("a.sql")), d.join("a.db"), "its own name wins");
+}
+
+#[test]
+fn typescript_modules_compiled_by_tsc_keep_their_kind() {
+    let plan = |f: &str| match build::typescript_plan(Path::new(f), Some((20, 19)), true).launch {
+        build::Launch::Command(c) => c.join(" "),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(plan("/p/x.ts"), "node build/ts/x.js");
+    assert_eq!(plan("/p/x.mts"), "node build/ts/x.mjs");
+    assert_eq!(plan("/p/x.cts"), "node build/ts/x.cjs");
+}
+
+#[test]
+fn signal_names_of_the_end_line() {
+    for (s, name) in [
+        (1, "Hangup"),
+        (2, "Interrupt"),
+        (3, "Quit"),
+        (4, "Illegal instruction"),
+        (5, "Trace/breakpoint trap"),
+        (6, "Aborted"),
+        (7, "Bus error"),
+        (8, "Floating point exception"),
+        (9, "Killed"),
+        (10, "User defined signal 1"),
+        (11, "Segmentation fault"),
+        (12, "User defined signal 2"),
+        (13, "Broken pipe"),
+        (14, "Alarm clock"),
+        (15, "Terminated"),
+        (24, "CPU time limit exceeded"),
+        (25, "File size limit exceeded"),
+        (31, "Bad system call"),
+        (40, "unbekannt"),
+    ] {
+        assert_eq!(build::signal_name(s), name, "{s}");
+    }
+    assert_eq!(build::exit_text(None, Some(11)), ("Prozess beendet durch Signal 11 (Segmentation fault)".into(), true));
+}
+
+#[test]
+fn missing_build_tools_only_for_not_found() {
+    assert_eq!(build::missing_in_make("make: gcc: No such file or directory"), Some("gcc"));
+    assert_eq!(build::missing_in_make("/bin/sh: 1: pkg-config: not found"), Some("pkg-config"));
+    assert_eq!(build::missing_in_make("make: gcc: Permission denied"), None);
+    assert_eq!(build::missing_in_make("/bin/sh: 1: gcc: Permission denied"), None);
+    assert_eq!(build::missing_in_make("cc1: gcc: No such file or directory"), None, "not make's own line");
+}
+
+#[test]
+fn languages_compare_by_their_entry() {
+    use myde_core::lang::Lang;
+    assert!(Lang::C != Lang::PLAIN);
+    assert!(Lang::from_path(Path::new("a.c")) == Lang::C);
+}
