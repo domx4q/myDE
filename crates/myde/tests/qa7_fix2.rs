@@ -363,3 +363,84 @@ fn autosave_idle_outside_its_range_falls_back_and_is_reported() {
         let _ = fs::remove_dir_all(&d);
     }
 }
+
+// ---- item 6: behaviour of App::after_event that surviving mutants showed untested ----
+
+/// A selection that starts in the template field and ends outside it leaves the field: the
+/// session ends (and its extra carets go), as when the caret moves out.
+#[test]
+fn a_selection_reaching_out_of_the_template_field_ends_the_session() {
+    let d = tmp("tpl-leave");
+    let mut a = app_with(&d, &[("a.c", "\n")]);
+    typ(&mut a, "fori");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    assert!(a.docs[0].template.is_some(), "{:?}", a.docs[0].doc.rope().to_string());
+    let field = a.docs[0].doc.sels().primary();
+    let from = field.from();
+    a.docs[0].doc.set_sels(myde_core::Selections::single(myde_core::Selection::new(from, from + 12)));
+    a.after_event();
+    assert!(a.docs[0].template.is_none(), "the selection reaches out of the field");
+    assert_eq!(a.docs[0].doc.sels().len(), 1);
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// An edit in the active tab is a place `Ctrl+Shift+Backspace` goes back to.
+#[test]
+fn an_edit_in_the_active_tab_is_remembered_as_a_change() {
+    let d = tmp("last-change");
+    let mut a = app_with(&d, &[("a.c", "int a;\nint b;\nint c;\nint d;\n"), ("b.c", "int x;\n")]);
+    a.active = 0;
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Down, M::NONE);
+    typ(&mut a, "x");
+    key(&mut a, KeyCode::Home, M::CONTROL);
+    assert_eq!(a.docs[0].doc.sels().primary().head, 0);
+    myde::actions::dispatch(&mut a, "JumpToLastChange");
+    a.after_event();
+    let dv = &a.docs[a.active];
+    assert!(dv.doc.path.ends_with("a.c"));
+    assert_eq!(dv.doc.rope().char_to_line(dv.doc.sels().primary().head), 3, "{:?}", a.status());
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// A semantic token whose text was deleted is dropped (an empty range would color nothing but
+/// stay forever); the others follow the edit.
+#[test]
+fn semantic_tokens_of_deleted_text_are_dropped() {
+    use myde_core::lexer::Sem;
+    let d = tmp("sem-empty");
+    let mut a = app_with(&d, &[("a.c", "int abc; int d;\n")]);
+    a.docs[0].sem = vec![(4, 7, Sem::GlobalVar), (13, 14, Sem::GlobalVar)];
+    a.docs[0].doc.set_sels(myde_core::Selections::single(myde_core::Selection::new(4, 7)));
+    key(&mut a, KeyCode::Backspace, M::NONE);
+    assert_eq!(a.docs[0].doc.rope().to_string(), "int ; int d;\n");
+    assert_eq!(a.docs[0].sem, vec![(10, 11, Sem::GlobalVar)]);
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// Folds follow the edits of their own tab, not those of another one.
+#[test]
+fn folds_follow_only_the_edits_of_their_own_tab() {
+    let d = tmp("folds-tab");
+    let text = "int f(void) {\n  int x = 1;\n  return x;\n}\n";
+    let mut a = app_with(&d, &[("a.c", text), ("b.c", text)]);
+    for i in [1, 0] {
+        a.active = i;
+        a.docs[i].doc.set_sels(myde_core::Selections::caret(20));
+        myde::actions::dispatch(&mut a, "CollapseRegion");
+        a.after_event();
+        assert_eq!(a.docs[i].folds.len(), 1, "tab {i}");
+    }
+    let (fa, fb) = (a.docs[0].folds[0], a.docs[1].folds[0]);
+    // An edit in a.c before its fold (the caret stays outside it).
+    a.docs[0].doc.set_sels(myde_core::Selections::caret(0));
+    typ(&mut a, "// x\n");
+    assert_eq!(a.docs[0].folds.len(), 1);
+    let now = a.docs[0].doc.rope().to_string();
+    assert!(now.len() > text.len() && now.ends_with(text), "{now:?}");
+    let moved = now.chars().count() - text.chars().count();
+    assert_eq!(a.docs[0].folds[0].open, fa.open + moved, "a.c's fold moved with the text");
+    assert_eq!(a.docs[1].folds, vec![fb], "b.c's fold stays where it is");
+    let _ = fs::remove_dir_all(&d);
+}
