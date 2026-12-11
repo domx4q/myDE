@@ -268,3 +268,15 @@ fn rename_preselects_the_stem_of_files_only() {
         assert_eq!((st.field.sel_from, st.field.cursor), (from, to), "{name}");
     }
 }
+
+#[test]
+fn esc_closes_the_rename_dialog_and_renames_nothing() {
+    use myde::overlay::{FileOpKind, Overlay};
+    let d = tmp("rename-esc");
+    fs::write(d.join("main.c"), "x").unwrap();
+    let mut a = app_in(&d, &[]);
+    a.open_file_op(FileOpKind::Rename(d.join("main.c")));
+    esc(&mut a);
+    assert!(matches!(a.overlay, Overlay::None));
+    assert!(d.join("main.c").exists());
+}
