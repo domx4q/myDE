@@ -1046,3 +1046,9 @@ fn an_operator_after_a_value_is_binary_even_across_spaces() {
     assert!(at("y = sizeof *p"));
     assert!(!at("ab - c"), "a plain word at the very start");
 }
+
+#[test]
+fn a_closing_bracket_after_the_caret_does_not_hide_the_open_brace_above() {
+    // Only the lines above count: the `)` behind the caret is not looked at.
+    assert_eq!(typed("    if (x) {\n    |x)", '}'), "    if (x) {\n    }|x)");
+}
