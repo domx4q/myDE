@@ -269,3 +269,177 @@ mod editor {
         assert_eq!(l[1].trim_end(), "   h:    c");
     }
 }
+
+mod view {
+    use myde_core::Rope;
+    use myde_core::text::line_start;
+    use myde_tui::view::{ViewState, wrap_rows, wrap_starts};
+
+    fn view(height: usize, width: usize) -> ViewState {
+        let mut v = ViewState::default();
+        (v.height, v.width) = (height, width);
+        v
+    }
+
+    /// Wrapped rows: strictly growing starts, no row wider than the view unless it is one char
+    /// that is wider by itself – for every short text of letters, spaces, tabs and wide chars.
+    #[test]
+    fn wrapped_rows_never_overflow_or_repeat() {
+        let alphabet = ['a', ' ', '日', '\t'];
+        let mut texts = vec![String::new()];
+        for _ in 0..6 {
+            let longer: Vec<String> = texts
+                .iter()
+                .filter(|t| t.chars().count() == texts.last().unwrap().chars().count())
+                .flat_map(|t| alphabet.iter().map(move |c| format!("{t}{c}")))
+                .collect();
+            texts.extend(longer);
+        }
+        for text in &texts {
+            let rope = Rope::from_str(text);
+            let n = text.chars().count();
+            // Column after each char (tab stops of 4 from the line start).
+            let mut ends = vec![0];
+            for c in text.chars() {
+                let at = *ends.last().unwrap();
+                ends.push(at + myde_core::text::char_cols(c, at, 4));
+            }
+            for width in 1..7 {
+                let rows = wrap_rows(&rope, 0, width, 4);
+                assert_eq!(rows[0], (0, 0), "{text:?} {width}");
+                for (k, &(from, col)) in rows.iter().enumerate() {
+                    let to = rows.get(k + 1).map_or(n, |r| r.0);
+                    assert!(from < to || (n == 0 && k == 0), "{text:?} {width}: {rows:?}");
+                    assert_eq!(col, ends[from], "{text:?} {width}: {rows:?}");
+                    assert!(ends[to] - col <= width || to - from == 1, "{text:?} {width}: row {k} of {rows:?}");
+                }
+            }
+        }
+    }
+
+    /// A row is filled exactly to the width before it wraps; wide chars count two cells.
+    #[test]
+    fn rows_fill_exactly_to_the_width() {
+        assert_eq!(wrap_starts(&Rope::from_str("abcdefgh"), 0, 4, 4), [0, 4]);
+        assert_eq!(wrap_starts(&Rope::from_str("日日日"), 0, 3, 4), [0, 1, 2]);
+        assert_eq!(wrap_starts(&Rope::from_str("日日日"), 0, 4, 4), [0, 2]);
+    }
+
+    /// Up and down over a fold: the folded lines are skipped, the ends give `None`.
+    #[test]
+    fn step_line_skips_folds_and_stops_at_the_ends() {
+        let mut v = ViewState::default();
+        v.hidden = vec![(2, 3)];
+        assert_eq!(v.step_line(0, true, 5), Some(1));
+        assert_eq!(v.step_line(1, true, 5), Some(4));
+        assert_eq!(v.step_line(4, false, 5), Some(1));
+        assert_eq!(v.step_line(3, false, 5), Some(1), "from inside a fold to the line above it");
+        assert_eq!(v.step_line(5, true, 5), None);
+        assert_eq!(v.step_line(0, false, 5), None);
+    }
+
+    /// Moving by rows needs the row mapping exactly when wrap, folds or hints are on.
+    #[test]
+    fn rows_differ_with_wrap_folds_or_hints() {
+        let mut v = ViewState::default();
+        assert!(!v.rows_differ());
+        v.wrap = true;
+        assert!(v.rows_differ());
+        v.wrap = false;
+        v.hidden = vec![(1, 1)];
+        assert!(v.rows_differ());
+        v.hidden.clear();
+        v.inlays = vec![(0, 2)];
+        assert!(v.rows_differ());
+    }
+
+    /// The tab width asked for counts, not the one of the last render.
+    #[test]
+    fn row_counts_use_the_tab_width_asked_for() {
+        let rope = Rope::from_str("\t\t\tx\n");
+        let mut v = view(5, 8);
+        v.wrap = true;
+        assert_eq!(v.tab, 4);
+        // Tab 8: columns 8, 16, 24, 25 – four rows of 8; tab 4: 4, 8, 12, 13 – two rows.
+        assert_eq!(v.line_rows(&rope, 0, 8), 4);
+        assert_eq!(v.line_rows(&rope, 0, 4), 2);
+    }
+
+    /// A stored first row past the end of the top line shows the line's last row first.
+    #[test]
+    fn visible_rows_start_inside_the_top_line() {
+        let rope = Rope::from_str("aaaa bbbb\nc\n");
+        let mut v = view(3, 8);
+        (v.wrap, v.top_sub) = (true, 9);
+        let rows = v.visible_rows(&rope, 4);
+        assert_eq!((rows[0].line, rows[0].sub, rows[0].from), (0, 1, 5));
+        assert_eq!(rows[1].line, 1);
+    }
+
+    /// A click on the column a char is drawn at (hints and tab stops counted) hits that char.
+    #[test]
+    fn a_click_finds_the_char_after_a_hint_and_a_tab() {
+        let rope = Rope::from_str("a\tb\n");
+        let mut v = view(3, 20);
+        v.inlays = vec![(1, 2)];
+        let col = v.display_col(&rope, 2, 4);
+        assert_eq!(col, 6, "a, hint (2), tab to the stop at 4, then b");
+        assert_eq!(v.pos_at(&rope, col, 0, 4), 2);
+        assert_eq!(v.pos_at(&rope, col - 1, 0, 4), 1);
+    }
+
+    /// A row step that cannot move (first row, upwards) leaves the caret where it is.
+    #[test]
+    fn a_row_step_past_the_top_keeps_the_caret() {
+        let rope = Rope::from_str("abcdef\nxy\n");
+        let v = view(5, 20);
+        assert_eq!(v.rows_step(&rope, 3, -1, 0, 4), 3);
+        assert_eq!(v.rows_step(&rope, 3, 1, 0, 4), line_start(&rope, 1));
+    }
+
+    /// Centering puts the caret's row in the middle: half the height of rows above it.
+    #[test]
+    fn center_on_puts_half_the_height_above() {
+        let rope = Rope::from_str(&"x\n".repeat(30));
+        let mut v = view(6, 20);
+        v.center_on(&rope, line_start(&rope, 10), 4);
+        assert_eq!((v.top, v.top_sub), (7, 0));
+    }
+
+    /// A caret in the last visible column does not scroll; one column further does.
+    #[test]
+    fn sideways_scrolling_starts_exactly_past_the_last_column() {
+        let rope = Rope::from_str(&"x".repeat(30));
+        let mut v = view(5, 10);
+        v.ensure_visible(&rope, 9, 4);
+        assert_eq!(v.left, 0);
+        v.ensure_visible(&rope, 10, 4);
+        assert_eq!(v.left, 5, "the caret plus 4 columns of margin");
+    }
+
+    /// The same width again keeps the scroll position; only a wider view scrolls back.
+    #[test]
+    fn the_same_width_keeps_the_scroll_column() {
+        let rope = Rope::from_str(&"x".repeat(60));
+        let mut v = view(5, 10);
+        v.left = 20;
+        v.set_width(10, &rope, 22, 4);
+        assert_eq!(v.left, 20);
+        v.set_width(11, &rope, 22, 4);
+        assert_eq!(v.left, 16, "22 + 1 + 4 margin - 11");
+    }
+
+    /// Views compare by what they show: the internal row cache never makes them differ.
+    #[test]
+    fn views_compare_without_their_row_cache() {
+        let rope = Rope::from_str("aaaa bbbb cccc\n");
+        let mut v = view(3, 4);
+        v.wrap = true;
+        let before = v.clone();
+        v.ensure_visible(&rope, 12, 4);
+        let mut w = before.clone();
+        w.ensure_visible(&rope, 12, 4);
+        assert_eq!(v, w);
+        assert_eq!(before, before.clone());
+    }
+}
