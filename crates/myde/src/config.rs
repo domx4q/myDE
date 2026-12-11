@@ -754,3 +754,46 @@ mod tests {
         assert_eq!(on, defaults);
     }
 }
+
+#[cfg(test)]
+mod qa7_tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_exam_end_is_no_problem_but_a_wrong_one_is() {
+        assert_eq!(problems("[editor]\nexam_end = \"\"\n"), None);
+        assert_eq!(problems("[editor]\nexam_end = \"  \"\n"), None);
+        assert_eq!(problems("[editor]\nexam_end = \"14:30\"\n"), None);
+        assert!(problems("[editor]\nexam_end = \"halb drei\"\n").unwrap().contains("exam_end"));
+    }
+
+    #[test]
+    fn a_size_key_outside_gui_and_other_gui_keys_are_checked_as_usual() {
+        assert_eq!(problems("[editor]\nsize = 12\n").as_deref(), Some("config.toml: unbekannt: [editor] size"));
+        assert_eq!(problems("[gui]\nsiz = 12\n").as_deref(), Some("config.toml: unbekannt: [gui] siz"));
+        assert!(problems("[gui]\nsize = 200\n").unwrap().contains("[gui] size 200"));
+    }
+
+    #[test]
+    fn associations_are_only_checked_in_files() {
+        let unknown = problems("[editor]\nassociations = { \"*.x\" = \"c\" }\n");
+        assert_eq!(unknown.as_deref(), Some("config.toml: unbekannt: [editor] associations"));
+        let other = problems("[files]\nsonst = { \"*.x\" = \"c\" }\n");
+        assert_eq!(other.as_deref(), Some("config.toml: unbekannt: [files] sonst"));
+    }
+
+    #[test]
+    fn a_misspelt_feature_is_unknown_and_dashes_only_stand_for_underscores() {
+        assert_eq!(problems("[features]\nfind-in-path = false\n"), None);
+        assert_eq!(problems("[features]\nlspp = false\n").as_deref(), Some("config.toml: unbekannt: [features] lspp"));
+    }
+
+    #[test]
+    fn a_tool_may_run_for_exactly_the_longest_timeout() {
+        let tool = |timeout: u64| format!("[tools.t]\ncommand = [\"sort\"]\ntimeout = {timeout}\n");
+        assert_eq!(problems(&tool(TOOL_TIMEOUT_MAX)), None);
+        assert_eq!(problems(&tool(1)), None);
+        assert!(problems(&tool(TOOL_TIMEOUT_MAX + 1)).unwrap().contains("timeout"));
+        assert!(problems(&tool(0)).unwrap().contains("timeout"));
+    }
+}
