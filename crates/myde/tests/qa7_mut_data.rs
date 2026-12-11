@@ -332,3 +332,28 @@ fn a_full_trash_keeps_what_ctrl_z_can_still_bring_back() {
     assert_eq!(fs::read_to_string(d.join("a.c")).unwrap(), "keep me", "{:?}", a.status());
     assert!(d.join("b.bin").exists() && d.join("c.bin").exists());
 }
+
+#[test]
+fn ctrl_z_in_the_tree_goes_back_twenty_file_operations() {
+    // Renames: their undo adds no new step (undoing a creation would, as Ctrl+Z brings it back).
+    use myde::overlay::{FileOpKind, Overlay};
+    use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    let d = tmp("undo-depth");
+    fs::write(d.join("other.c"), "").unwrap();
+    fs::write(d.join("m0"), "").unwrap();
+    let mut a = app_in(&d, &["other.c"]);
+    for i in 1..=21 {
+        a.open_file_op(FileOpKind::Rename(d.join(format!("m{}", i - 1))));
+        let Overlay::FileOp(st) = &mut a.overlay else { panic!("no dialog") };
+        st.field = myde_tui::field::TextField::new(&format!("m{i}"));
+        a.handle_event(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+        a.after_event();
+        assert!(d.join(format!("m{i}")).is_file(), "{:?}", a.status());
+    }
+    for _ in 0..20 {
+        a.undo_file_op();
+    }
+    assert!(d.join("m1").is_file(), "twenty steps back: {:?}", a.status());
+    a.undo_file_op();
+    assert_eq!(a.status(), Some("Nichts rückgängig zu machen"));
+}
