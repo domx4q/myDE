@@ -376,3 +376,23 @@ fn renaming_an_open_file_switches_its_language() {
     assert_eq!(a.docs[0].doc.path, d.join("a.md"));
     assert_eq!(a.docs[0].doc.lang, md);
 }
+
+#[test]
+fn after_deleting_an_open_file_ctrl_tab_still_knows_the_others() {
+    use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    let d = tmp("mru-trash");
+    for f in ["a.c", "b.c", "c.c"] {
+        fs::write(d.join(f), f).unwrap();
+    }
+    let mut a = app_in(&d, &["a.c", "b.c", "c.c"]);
+    for i in 0..3 {
+        a.activate(i);
+    }
+    a.ask_delete(d.join("c.c"));
+    a.handle_event(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    a.after_event();
+    assert_eq!(a.docs.len(), 2, "{:?}", a.status());
+    let before = a.active;
+    a.switch_recent();
+    assert_ne!(a.active, before, "the recent list lost the open tabs");
+}
