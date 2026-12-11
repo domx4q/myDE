@@ -184,3 +184,57 @@ fn dollar_variables_end_where_they_should() {
     assert_eq!(toks(sh, "echo ${x'} y", Tok::Type), ["${x'}"]);
     assert_eq!(toks(sh, "echo $? $. $#", Tok::Type), ["$?", "$#"]);
 }
+
+/// Numbers keep their exponent sign, digit separators, dots and suffixes; a minus after a plain
+/// digit is an operator.
+#[test]
+fn numbers_take_exponents_and_suffixes() {
+    assert_eq!(
+        toks(Lang::C, "x = 1e+5 + 1.5E-2 + 0x1p-3 + 2-1 + 1_000.5f;", Tok::Number),
+        ["1e+5", "1.5E-2", "0x1p-3", "2", "1", "1_000.5f"]
+    );
+}
+
+/// A name followed by `(` (blanks between allowed) is a function call.
+#[test]
+fn a_call_may_have_blanks_before_its_parenthesis() {
+    assert_eq!(toks(Lang::C, "foo (1); bar;", Tok::Function), ["foo"]);
+}
+
+/// Here-documents exist only in shell: `<<` in C is a shift and never opens a string.
+#[test]
+fn c_shifts_open_no_heredoc() {
+    assert_eq!(lex_line(Lang::C, "int y = a <<b;", LexState::Normal).1, LexState::Normal);
+    assert_eq!(strings(Lang::C, "r\"x\"", LexState::Normal).0, ["\"x\""], "no raw strings in C");
+}
+
+/// Rust: raw strings with and without `b` and hashes end at their own quote and hash count;
+/// `x!=` is a comparison, `name!` a macro; a lifetime may end the line; a lone `'` is a mark.
+#[cfg(feature = "lang-rust")]
+#[test]
+fn rust_raw_strings_macros_lifetimes() {
+    let rs = lang("rust");
+    let s = |line: &str| strings(rs, line, LexState::Normal);
+    assert_eq!(s(r#"a = br"x\" + r"y";"#).0, [r#"br"x\""#, r#"r"y""#]);
+    assert_eq!(s(r###"a = r##"q"#b"## + 1;"###), (vec![r###"r##"q"#b"##"###.to_string()], LexState::Normal));
+    assert_eq!(toks(rs, "if x!= y { println!(\"\") }", Tok::Function), ["println!"]);
+    assert_eq!(toks(rs, "impl<'a", Tok::Type), ["'a"]);
+    assert!(toks(rs, "a ' b", Tok::Punct).contains(&"'".to_string()));
+}
+
+/// Python: `"a"` is a plain string, not the start of a triple-quoted one.
+#[cfg(feature = "lang-python")]
+#[test]
+fn a_plain_python_string_is_not_triple() {
+    assert_eq!(
+        strings(lang("python"), r#"x = "a" + y"#, LexState::Normal),
+        (vec![r#""a""#.to_string()], LexState::Normal)
+    );
+}
+
+/// TOML: a literal string ends at the next `'` (no escapes).
+#[cfg(feature = "lang-data")]
+#[test]
+fn toml_literal_strings_end_at_the_next_quote() {
+    assert_eq!(strings(lang("toml"), r"k = 'a\' # c", LexState::Normal).0, [r"'a\'"]);
+}
