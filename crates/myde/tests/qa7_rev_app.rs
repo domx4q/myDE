@@ -166,6 +166,45 @@ fn quit_warning_closed_by_another_key_needs_a_new_confirmation() {
     let _ = fs::remove_dir_all(&d);
 }
 
+/// Ctrl+F found matches in a new file; Alt+1 and Ctrl+Z in the tree trash it and close its tab,
+/// so another file with the same version takes its tab index. The matches must not be taken for
+/// that file's (Enter would select and then replace text at the old file's places).
+#[test]
+fn find_matches_do_not_move_to_the_tab_that_takes_a_closed_one_s_place() {
+    let d = tmp("find-close");
+    let mut a = app_with(&d, "a.c", "int a;\n");
+    a.open_new_file();
+    // The field holds the target folder; the name goes behind it.
+    typ(&mut a, "n.c");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(a.active_doc().unwrap().doc.path, d.join("n.c"));
+    typ(&mut a, "xxxx xxxx xxxx");
+    a.save_all();
+    fs::write(d.join("b.c"), "int b = 12345678;\n").unwrap();
+    a.open(&d.join("b.c"));
+    // n.c's version must equal the untouched b.c's: reopen it fresh, between a.c and b.c.
+    a.active = a.docs.iter().position(|x| x.doc.path == d.join("n.c")).unwrap();
+    myde::actions::dispatch(&mut a, "CloseContent");
+    a.open(&d.join("n.c"));
+    let n = a.docs.iter().position(|x| x.doc.path == d.join("n.c")).unwrap();
+    a.docs.swap(n, 1);
+    a.active = 1;
+    assert_eq!(a.docs.iter().map(|x| x.doc.version()).collect::<Vec<_>>(), [0, 0, 0]);
+    myde::actions::dispatch(&mut a, "Find");
+    typ(&mut a, "x");
+    a.after_event();
+    assert!(matches!(&a.overlay, Overlay::Find(f) if f.matches.len() == 12));
+    key(&mut a, KeyCode::Char('1'), M::ALT);
+    a.undo_file_op();
+    a.after_event();
+    assert!(!d.join("n.c").exists(), "trashed");
+    assert_eq!(a.active_doc().unwrap().doc.path, d.join("b.c"));
+    if let Overlay::Find(f) = &a.overlay {
+        assert!(f.matches.is_empty(), "n.c's matches taken for b.c: {:?}", f.matches);
+    }
+    let _ = fs::remove_dir_all(&d);
+}
+
 #[cfg(feature = "vim")]
 mod vim {
     use super::*;
