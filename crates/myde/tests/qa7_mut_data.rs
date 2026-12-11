@@ -195,3 +195,60 @@ fn saving_an_editorconfig_updates_the_other_tabs_at_once() {
     assert!(a.save_doc(1));
     assert_eq!(a.docs[0].editorconfig.size, Some(5));
 }
+
+#[test]
+fn a_signal_saves_the_open_files_and_ends() {
+    // force_quit runs for SIGTERM, SIGHUP and a lost terminal: nobody can answer a dialog there.
+    let d = tmp("force-quit");
+    fs::write(d.join("a.c"), "a").unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    insert(&mut a, "x");
+    a.force_quit();
+    assert!(a.should_exit());
+    assert_eq!(fs::read_to_string(d.join("a.c")).unwrap(), "xa");
+}
+
+#[test]
+fn only_a_writable_deleted_file_gets_the_ctrl_s_hint() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = tmp("gone-hint");
+    fs::write(d.join("a.c"), "a").unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    fs::remove_file(d.join("a.c")).unwrap();
+    tick_at(&mut a, std::time::Instant::now() + std::time::Duration::from_secs(5));
+    let status = a.status().unwrap_or_default().to_string();
+    assert!(status.contains("a.c – Ctrl+S legt neu an"), "{status}");
+    if unsafe { libc::geteuid() } == 0 {
+        return; // root writes everything: no read-only tab
+    }
+    fs::write(d.join("b.c"), "b").unwrap();
+    fs::set_permissions(d.join("b.c"), fs::Permissions::from_mode(0o444)).unwrap();
+    let mut a = app_in(&d, &["b.c"]);
+    fs::remove_file(d.join("b.c")).unwrap();
+    tick_at(&mut a, std::time::Instant::now() + std::time::Duration::from_secs(5));
+    let status = a.status().unwrap_or_default().to_string();
+    assert!(status.contains("Extern gelöscht") && !status.contains("Ctrl+S"), "{status}");
+}
+
+#[test]
+fn the_quit_warning_names_only_changes_without_a_journal() {
+    use std::os::unix::fs::PermissionsExt;
+    if unsafe { libc::geteuid() } == 0 {
+        return; // root can save anywhere
+    }
+    let d = tmp("quit-warning");
+    fs::create_dir_all(d.join("ro")).unwrap();
+    fs::write(d.join("ro/a.c"), "a").unwrap();
+    fs::write(d.join("b.c"), "b").unwrap();
+    let mut a = app_in(&d, &["ro/a.c", "b.c"]);
+    a.activate(0);
+    insert(&mut a, "x");
+    // Saving fails now: no temp file in the folder, no writing in place.
+    fs::set_permissions(d.join("ro/a.c"), fs::Permissions::from_mode(0o444)).unwrap();
+    fs::set_permissions(d.join("ro"), fs::Permissions::from_mode(0o555)).unwrap();
+    a.request_quit();
+    fs::set_permissions(d.join("ro"), fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(!a.should_exit());
+    let myde::overlay::Overlay::Message(m) = &a.overlay else { panic!("no warning: {:?}", a.status()) };
+    assert!(m.contains("bleiben im Journal") && !m.contains("ACHTUNG"), "{m}");
+}
