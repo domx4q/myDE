@@ -17,7 +17,8 @@
 # smart_home = true
 ## Vorschlagsliste beim Tippen von selbst öffnen (false: nur mit Ctrl+Leertaste):
 # completion_auto_popup = true
-## Automatisch speichern nach so vielen Millisekunden ohne Tastendruck:
+## Automatisch speichern nach so vielen Millisekunden ohne Tastendruck (1 bis 60000; andere
+## Werte: Standard, abschalten geht nicht):
 # autosave_idle_ms = 2000
 ## Vim-Modus beim Start (nur Alltags-Ausgabe; umschalten: Ctrl+Shift+A „Vim Emulator“):
 # vim = false

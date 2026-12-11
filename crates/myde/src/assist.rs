@@ -45,7 +45,9 @@ impl App {
                         self.lsp.respond(id, json!({"applied": false, "failureReason": "document changed"}));
                         continue;
                     }
-                    let result = self.apply_server_edit(&parse_workspace_edit(&params["edit"]));
+                    let result = parse_workspace_edit(&params["edit"])
+                        .map_err(|e| format!("Aktion verworfen: {e}"))
+                        .and_then(|edit| self.apply_server_edit(&edit));
                     if let Err(e) = &result {
                         self.set_error(e.clone());
                     }
@@ -287,7 +289,7 @@ impl App {
             Pending::InplaceRename { old, from, version, refs } => {
                 self.on_inplace_references(v, old, from, version, refs)
             }
-            Pending::Rename { versions } => self.on_rename(v, versions),
+            Pending::Rename { versions, stamps, sent } => self.on_rename(v, versions, &stamps, sent),
             Pending::CodeActions { from, version } => self.on_code_actions(v, from, version),
             Pending::Extract { from, version } => self.on_extract(v, from, version),
             Pending::PrepareCalls { from } => self.on_prepare_calls(v, from),

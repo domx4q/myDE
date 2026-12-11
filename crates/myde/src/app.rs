@@ -867,7 +867,7 @@ impl App {
             #[cfg(feature = "lsp")]
             a.tick_syntax(now);
         });
-        let idle = Duration::from_millis(self.config.editor.autosave_idle_ms);
+        let idle = self.config.editor.autosave_idle();
         for i in 0..self.docs.len() {
             let due = self.docs[i].last_edit.is_some_and(|t| now.saturating_duration_since(t) >= idle);
             if due {

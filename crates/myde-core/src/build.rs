@@ -913,6 +913,9 @@ pub fn missing_in_make(line: &str) -> Option<&str> {
     ((make || shell) && TOOLS.contains(&tool)).then_some(tool)
 }
 
+/// Open `Entering directory` lines a `Leaving directory` is matched against (newest first).
+const MAKE_DEPTH: usize = 64;
+
 /// Directories of a recursive make (`make -C src`): from which line on which one counts. Its
 /// compilers name files relative to it.
 pub fn make_dirs<'a>(lines: impl Iterator<Item = (usize, &'a str)>) -> Vec<(usize, Option<PathBuf>)> {
@@ -922,10 +925,11 @@ pub fn make_dirs<'a>(lines: impl Iterator<Item = (usize, &'a str)>) -> Vec<(usiz
         if let Some((_, d)) = l.split_once(": Entering directory '") {
             stack.push(PathBuf::from(d.trim_end().trim_end_matches('\'')));
         } else if let Some((_, d)) = l.split_once(": Leaving directory '") {
-            // `make -j` leaves them in any order.
+            // `make -j` leaves them in any order, but not far from the newest: looking only there
+            // keeps lines that match nothing from searching the whole stack each.
             let d = Path::new(d.trim_end().trim_end_matches('\''));
-            if let Some(i) = stack.iter().rposition(|s| s == d) {
-                stack.remove(i);
+            if let Some(k) = stack.iter().rev().take(MAKE_DEPTH).position(|s| s == d) {
+                stack.remove(stack.len() - 1 - k);
             }
         } else {
             continue;

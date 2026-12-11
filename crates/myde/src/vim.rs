@@ -13,8 +13,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-/// Text one command may insert (`1000p` of a large clipboard must not fill the memory).
-const MAX_TEXT: usize = 10 << 20;
+use crate::actions::{MAX_TEXT, TOO_MUCH};
 /// Ex commands that confirm the quit warning ("nur im Speicher") right after it.
 const FORCED_QUIT: [&str; 3] = ["qa!", "qall!", "quitall!"];
 /// Keys one macro call (with its nested calls) may replay.
@@ -1701,7 +1700,7 @@ impl App {
         }
         let n = cmd.n();
         if text.chars().count().saturating_mul(n) > MAX_TEXT {
-            self.set_error("Zu viel Text zum Einfügen (über 10 MB)");
+            self.set_error(TOO_MUCH);
             return false;
         }
         let Some(rope) = self.rope() else { return false };
@@ -1748,7 +1747,7 @@ impl App {
         let width = text.split('\n').map(cells).max().unwrap_or(0);
         // Every row is padded to `width` and repeated: the register check in `put` saw less.
         if text.split('\n').count().saturating_mul(width.saturating_mul(n).saturating_add(col)) > MAX_TEXT {
-            self.set_error("Zu viel Text zum Einfügen (über 10 MB)");
+            self.set_error(TOO_MUCH);
             return false;
         }
         let mut changes: Vec<Change> = Vec::new();
@@ -1812,7 +1811,7 @@ impl App {
         } else if sel == VKind::Block && !body.contains('\n') {
             // Into every row: the register check in `put` counted one.
             if body.chars().count().saturating_mul(changes.len()) > MAX_TEXT {
-                self.set_error("Zu viel Text zum Einfügen (über 10 MB)");
+                self.set_error(TOO_MUCH);
                 return false;
             }
             changes.iter_mut().for_each(|c| c.text = body.into());

@@ -473,13 +473,30 @@ pub fn unindent_lines(doc: &Document, st: &Settings) -> Edit {
     Edit::new(tx, sels)
 }
 
+/// As many lines as carets: each caret gets its own (whole lines end with a line break).
+fn distributes(doc: &Document, text: &str, whole_line: bool) -> bool {
+    let lines = if whole_line { text.strip_suffix('\n').unwrap_or(text) } else { text };
+    doc.sels().len() > 1 && lines.split('\n').count() == doc.sels().len()
+}
+
+/// The chars `paste` inserts in all (to refuse a huge one before building it).
+pub fn paste_len(doc: &Document, text: &str, whole_line: bool) -> usize {
+    let text = text.replace("\r\n", "\n");
+    let n = len_of(&text) as usize;
+    if distributes(doc, &text, whole_line) {
+        // One line per caret: whole lines each end with a break, else the breaks between go.
+        if whole_line { n + usize::from(!text.ends_with('\n')) } else { n + 1 - doc.sels().len() }
+    } else {
+        n.saturating_mul(doc.sels().len())
+    }
+}
+
 pub fn paste(doc: &Document, text: &str, whole_line: bool) -> Edit {
     let text = text.replace("\r\n", "\n");
-    // As many lines as carets: each caret gets its own (whole lines end with a line break).
     let lines = if whole_line { text.strip_suffix('\n').unwrap_or(&text) } else { &text };
     let end = if whole_line { "\n" } else { "" };
     let parts: Vec<String> = lines.split('\n').map(|l| format!("{l}{end}")).collect();
-    let distribute = doc.sels().len() > 1 && parts.len() == doc.sels().len();
+    let distribute = distributes(doc, &text, whole_line);
     let mut i = 0;
     per_sel(doc, |rope, s| {
         let piece = if distribute { parts[i].clone() } else { text.clone() };

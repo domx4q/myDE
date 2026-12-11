@@ -1921,6 +1921,9 @@ fn rename_app(name: &str, prepare: Value) -> (PathBuf, PathBuf, App) {
     let d = tmp(name);
     fs::write(d.join("a.c"), A_C).unwrap();
     fs::write(d.join("b.c"), B_C).unwrap();
+    // Written long before the rename: a closed file changed right before it counts as changed.
+    let old = std::time::SystemTime::now() - Duration::from_secs(10);
+    fs::File::options().append(true).open(d.join("b.c")).unwrap().set_modified(old).unwrap();
     let (ua, ub) = (path_to_uri(&d.join("a.c")), path_to_uri(&d.join("b.c")));
     let edit = json!({"changes": {
         ua: [{"range": lsp_range(0, 4, 9), "newText": "sum"}, {"range": lsp_range(1, 21, 26), "newText": "sum"}],

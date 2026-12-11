@@ -504,6 +504,17 @@ impl App {
                 (Some(m), Some(l)) => Some(format!("{m}  {l}")),
                 (m, l) => m.or(l),
             };
+            // A deferred conflict (Esc in its dialog) keeps autosave off for that file: it stays
+            // named here until it is resolved, not only until the next key clears the message.
+            let mut conflicts = self.docs.iter().filter(|d| d.conflict);
+            let conflict = conflicts.next().map(|d| match conflicts.count() {
+                0 => format!("⚠ {}: Konflikt – Ctrl+S", d.title()),
+                n => format!("⚠ {} +{n}: Konflikt – Ctrl+S", d.title()),
+            });
+            let lsp_label = match (conflict, lsp_label) {
+                (Some(c), Some(l)) => Some(format!("{c}  {l}")),
+                (c, l) => c.or(l),
+            };
             let vim_mode = self.vim_status();
             let clock = self
                 .config

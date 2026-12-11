@@ -254,9 +254,12 @@ pub fn all() -> Vec<Setting> {
         s("Editor", "editor", "completion_auto_popup", "Vorschläge beim Tippen zeigen", |c| {
             Bool(c.editor.completion_auto_popup)
         }),
-        s("Editor", "editor", "autosave_idle_ms", "Automatisch speichern nach (ms)", |c| {
-            Int(c.editor.autosave_idle_ms)
-        }),
+        Setting {
+            range: (1, 60_000),
+            ..s("Editor", "editor", "autosave_idle_ms", "Automatisch speichern nach (ms)", |c| {
+                Int(c.editor.autosave_idle().as_millis() as u64)
+            })
+        },
     ];
     if built(Feature::Vim) {
         v.push(s("Editor", "editor", "vim", "Vim-Modus beim Start", |c| Bool(c.editor.vim)));

@@ -138,7 +138,7 @@ fn a_deferred_conflict_does_not_pop_up_again_while_working() {
     // conflicts keeps it away.
     let d = tmp("conflict-again");
     fs::write(d.join("a.c"), "a").unwrap();
-    let mut a = app_with(&d, &["a.c"], "[editor]\nautosave_idle_ms = 3600000\n");
+    let mut a = app_with(&d, &["a.c"], "[editor]\nautosave_idle_ms = 60000\n");
     insert(&mut a, "x");
     a.docs[0].last_edit = Some(std::time::Instant::now());
     fs::write(d.join("a.c"), "external work").unwrap();

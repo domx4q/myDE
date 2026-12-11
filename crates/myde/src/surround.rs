@@ -27,8 +27,10 @@ impl App {
     }
 
     /// A menu chose positions in document `version`: still the same text?
-    pub(crate) fn menu_still_fits(&mut self, version: u64) -> bool {
-        let fits = self.active_doc().is_some_and(|d| d.doc.version() == version);
+    pub(crate) fn menu_still_fits(&mut self, (path, version): &(std::path::PathBuf, u64)) -> bool {
+        // The same version alone is not enough: a jump (Ctrl+B answer, debugger stop) may have
+        // made another file active meanwhile.
+        let fits = self.active_doc().is_some_and(|d| d.doc.path == *path && d.doc.version() == *version);
         if !fits {
             self.set_status("Datei wurde inzwischen geändert – bitte nochmals");
         }
@@ -48,7 +50,7 @@ impl App {
             title: "Umgeben mit".into(),
             rows,
             selected: 0,
-            kind: PickKind::Surround(first, last, dv.doc.version()),
+            kind: PickKind::Surround(first, last, (dv.doc.path.clone(), dv.doc.version())),
         });
         true
     }
@@ -101,7 +103,7 @@ impl App {
             return true;
         }
         let (rows, changes) = opts.into_iter().unzip();
-        let kind = PickKind::Unwrap(changes, dv.doc.version());
+        let kind = PickKind::Unwrap(changes, (dv.doc.path.clone(), dv.doc.version()));
         self.overlay = Overlay::Pick(PickState { title: "Auspacken".into(), rows, selected: 0, kind });
         true
     }
@@ -137,7 +139,7 @@ impl App {
             return true;
         }
         let rows = vec!["Nur dieses ersetzen".into(), format!("Alle {} ersetzen", all.len())];
-        let kind = PickKind::Constant(vec![vec![lit], all], lit.0, dv.doc.version());
+        let kind = PickKind::Constant(vec![vec![lit], all], lit.0, (dv.doc.path.clone(), dv.doc.version()));
         self.overlay = Overlay::Pick(PickState { title: "Konstante einführen".into(), rows, selected: 0, kind });
         true
     }

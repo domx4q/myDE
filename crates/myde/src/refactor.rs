@@ -3,7 +3,7 @@
 use crate::app::App;
 use crate::docview::{DocView, InplaceRename};
 use crate::fields::place_text;
-use crate::lsp::Pending;
+use crate::lsp::{Pending, Stamp};
 use crate::overlay::RenameState;
 use crate::overlay::{Overlay, PickKind, PickState};
 use myde_core::template::Session;
@@ -21,7 +21,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use std::collections::HashMap;
 use std::path::Path;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// Longest wait for the server's answers to Shift+F6 before the keys typed meanwhile are dropped.
 const RENAME_WAIT: Duration = Duration::from_secs(15);
@@ -53,7 +53,9 @@ fn rename_places(result: &Value) -> Option<Vec<(PathBuf, LspRange)>> {
     if result.get("changes").or(result.get("documentChanges")).is_none() {
         return Some(parse_locations(result));
     }
-    let edits = parse_workspace_edit(result).into_iter().flat_map(|(p, e)| e.into_iter().map(move |e| (p.clone(), e)));
+    // A malformed answer: the dialog asks the server again and reports it there.
+    let edits = parse_workspace_edit(result).ok()?;
+    let edits = edits.into_iter().flat_map(|(p, e)| e.into_iter().map(move |e| (p.clone(), e)));
     edits.map(|(p, (range, text))| (text == PROBE).then_some((p, range))).collect()
 }
 
@@ -481,7 +483,14 @@ impl App {
             return self.replay_rename_keys();
         };
         if refs.is_some() {
-            for (path, edits) in parse_workspace_edit(&result) {
+            let edit = match parse_workspace_edit(&result) {
+                Ok(edit) => edit,
+                Err(e) => {
+                    self.drop_rename_wait();
+                    return self.set_error(format!("Umbenennen nicht möglich: {e}"));
+                }
+            };
+            for (path, edits) in edit {
                 found.extend(edits.into_iter().map(|(r, _)| (path.clone(), r)));
             }
         }
@@ -689,20 +698,53 @@ impl App {
                             "newName": name});
         let versions = self.docs.iter().map(|d| (d.doc.path.clone(), d.doc.version())).collect();
         let files = self.unread_files(&st.doc, &st.old);
+        let stamps = files.iter().map(|(p, _, s)| (p.clone(), *s)).collect();
         self.lsp.sync(&self.docs);
-        let pending = Pending::Rename { versions };
+        let pending = Pending::Rename { versions, stamps, sent: std::time::SystemTime::now() };
         if self.lsp.request_reading(&st.doc, files, "textDocument/rename", params, pending).is_none() {
             self.set_status(self.not_ready());
         }
     }
 
-    pub(crate) fn on_rename(&mut self, result: Value, versions: Vec<(PathBuf, u64)>) {
+    pub(crate) fn on_rename(
+        &mut self,
+        result: Value,
+        versions: Vec<(PathBuf, u64)>,
+        stamps: &[(PathBuf, Stamp)],
+        sent: SystemTime,
+    ) {
         let stale = versions.iter().any(|(p, v)| self.docs.iter().any(|d| d.doc.path == *p && d.doc.version() != *v));
         if stale {
             self.set_error("Dateien wurden inzwischen geändert – bitte erneut umbenennen");
             return;
         }
-        let edit = parse_workspace_edit(&result);
+        let edit = match parse_workspace_edit(&result) {
+            Ok(edit) => edit,
+            Err(e) => return self.set_error(format!("Umbenennen abgebrochen: {e}")),
+        };
+        // Files that were closed when the request went out (or are closed now): the server's
+        // positions fit the text on disk then. Opened and changed since, or changed on disk:
+        // refuse the whole rename. Without a stamp from then, a change shows in the time it was
+        // written; file times come from a coarse clock (FAT: 2 s steps) and may lag the send time.
+        let since = sent.checked_sub(Duration::from_secs(2)).unwrap_or(sent);
+        let changed = edit.iter().map(|(p, _)| myde_core::paths::clean(p)).find(|p| {
+            let open = self.docs.iter().find(|d| d.doc.path == *p);
+            if open.is_some() && versions.iter().any(|(v, _)| v == p) {
+                return false; // checked by version above
+            }
+            let meta = std::fs::metadata(p).ok();
+            let now: Stamp = meta.as_ref().map_or((None, 0), |m| (m.modified().ok(), m.len()));
+            open.is_some_and(|d| d.doc.is_dirty())
+                || match stamps.iter().find(|(s, _)| s == p) {
+                    Some((_, then)) => *then != now,
+                    None => now.0.is_some_and(|t| t >= since),
+                }
+        });
+        if let Some(p) = changed {
+            let shown = p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned());
+            self.set_error(format!("Umbenennen abgebrochen: {shown} wurde inzwischen geändert – bitte erneut"));
+            return;
+        }
         if edit.iter().all(|(_, e)| e.is_empty()) {
             self.set_status("Nichts umbenannt");
             return;

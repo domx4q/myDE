@@ -89,7 +89,9 @@ Dateien in UTF-8 oder Latin-1 (ISO-8859-1, z. B. alte Windows-Dateien mit Umlaut
 Speichern in ihrer Kodierung; die Statusleiste zeigt sie an (`UTF-8 BOM`: mit der Markierung am
 Dateianfang, die der Windows-Editor schreibt; sie bleibt erhalten).
 Ändert ein anderes Programm eine offene Datei, lädt myDE sie neu; mit ungespeicherten Änderungen fragt
-es vorher. Löscht oder verschiebt ein anderes Programm sie, bleibt der Text im Tab, die Statusleiste
+es vorher. Schließt man diese Frage mit Esc, speichert myDE die Datei nicht mehr automatisch, bis
+Ctrl+S entschieden hat; so lange zeigt die Statusleiste z. B. „⚠ a.c: Konflikt – Ctrl+S“ (bei
+mehreren Dateien die erste und „+2“). Löscht oder verschiebt ein anderes Programm sie, bleibt der Text im Tab, die Statusleiste
 meldet es, und Ctrl+S legt die Datei neu an.
 Nach einem Absturz: myDE neu starten, es bietet die Wiederherstellung an (oder `./myde --recover`).
 Ein interner Fehler in einem Teil von myDE (Terminal, Run-Fenster, Debugger, Sprachserver, Git,
@@ -313,6 +315,10 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
 | Ctrl+Shift+* dann 1…5 | alles bis Ebene n aufklappen (1: Funktionen offen, innere Blöcke zu) |
 | Ctrl+. | Auswahl falten / so eine Faltung aufklappen |
 
+Mit mehreren Schreibmarken bekommt jede den eingefügten Text (oder je eine Zeile davon, wenn es
+gleich viele sind), ebenso bei Completion und `Alt+/`; mehr als 10 MB auf einmal lehnt myDE ab
+(„Zu viel Text zum Einfügen (über 10 MB)“, wie Vims `1000p`).
+
 GNOME Terminal nimmt einige Tasten selbst – siehe [GNOME Terminal einrichten](#gnome-terminal-einrichten).
 
 ## Debugger (C und C++)
@@ -405,7 +411,9 @@ SQLite-Datei. Live Templates: `sel`, `selj` (JOIN), `selg` (GROUP BY), `ins`, `u
 
 **Einrückung:** Enter rückt nach `{`, `[`, in Python und YAML nach `:`, in Shell-Skripten nach `then`,
 `do`, `else` und `case … in` eine Stufe ein, außer in C und C++ auch nach `(`; ein Kommentar dahinter
-stört nicht. Python: nach `"""` steht das Ende `"""` schon da.
+stört nicht. Shell-Wörter wie `then`, `fi` oder `done` zählen nur dort, wo ein Befehl beginnt (am
+Zeilenanfang, nach `;`, `&&`, `|` …); als Argument (`echo then`) sind sie gewöhnliche Wörter, ohne
+Farbe und ohne Einrückung. Python: nach `"""` steht das Ende `"""` schon da.
 
 **`.editorconfig`:** Hat das Projekt eine `.editorconfig` (vom Ordner der Datei aufwärts bis
 `root = true`), gelten ihre `indent_style`, `indent_size` und `tab_width` des passenden Abschnitts
@@ -454,6 +462,9 @@ der Sprache im Projekt; C++ prüft dann g++ wie gcc C. Nach `Shift+F6` darf
 man sofort tippen: bis der Server antwortet, wartet das Getippte („warte auf den Sprachserver“, `Esc`
 bricht ab) und landet dann in der Umbenennung. Steht der Name in einer Kurzform (Rust `P { x }`,
 TypeScript `{ x }`), fragt ein Dialog nach dem neuen Namen, und der Server schreibt dort `x: neu`.
+Ändert sich, während der Server rechnet, eine betroffene Datei (geöffnet und bearbeitet oder auf der
+Platte geändert), bricht die Umbenennung ganz ab („Umbenennen abgebrochen: b.c wurde inzwischen
+geändert – bitte erneut“); ebenso, wenn die Antwort des Servers fehlerhafte Änderungen enthält.
 
 `Ctrl+Alt+L` formatiert C/C++ mit clang-format, sonst mit rustfmt, black, gofmt, prettier (ohne
 Projekt-Konfiguration), shfmt oder sqlformat – ersetzbar mit `[format.<sprache>] command = [...]`.
@@ -896,7 +907,7 @@ Spalte „Standard“ steht – genau wie bisher:
 | `highlight_usages` | `true` | Stellen des Namens am Cursor hinterlegen |
 | `inlay_hints` | `true` | Parameternamen vor Argumenten (umschalten auch mit Ctrl+Shift+A) |
 | `tab_width`, `indent_size`, `use_tabs` | `4`, `4`, `false` | Einrückung, wenn Datei und `.editorconfig` nichts vorgeben (1 bis 16; andere Werte meldet die Statusleiste und nimmt die nächste Grenze) |
-| `autosave_idle_ms` | `2000` | Speichern nach so vielen ms ohne Tastendruck (abschalten geht nicht: das Speichern schützt die Klausur) |
+| `autosave_idle_ms` | `2000` | Speichern nach so vielen ms ohne Tastendruck, 1 bis 60000 (andere Werte: Standard und Hinweis; abschalten geht nicht: das Speichern schützt die Klausur) |
 | `clock`, `exam_end` | `true`, `""` | Uhr und Restzeit in der Statusleiste |
 | `vim` | `false` | Vim-Modus beim Start |
 

@@ -531,15 +531,16 @@ fn lex_code(lang: Lang, chars: &[char], mut spans: Vec<Span>, mut i: usize, stat
             }
             let upper = if r.case_insensitive { word.to_ascii_uppercase() } else { String::new() };
             let key = if r.case_insensitive { upper.as_str() } else { word.as_str() };
-            let tok = if lang.keywords.contains(&key) {
-                Tok::Keyword
-            } else if lang.types.contains(&key) {
-                Tok::Type
-            } else if chars.get(k) == Some(&'(') {
-                Tok::Function
-            } else {
-                Tok::Ident
-            };
+            let tok =
+                if lang.keywords.contains(&key) && !(lang.id == "shellscript" && shell_argument(chars, &spans, key)) {
+                    Tok::Keyword
+                } else if lang.types.contains(&key) {
+                    Tok::Type
+                } else if chars.get(k) == Some(&'(') {
+                    Tok::Function
+                } else {
+                    Tok::Ident
+                };
             push(&mut spans, i, j, tok);
             i = j;
         } else {
@@ -555,6 +556,30 @@ fn lex_code(lang: Lang, chars: &[char], mut spans: Vec<Span>, mut i: usize, stat
     }
     let next = if preproc && ends_with_backslash(chars) { LexState::Preproc } else { LexState::Normal };
     (spans, next)
+}
+
+/// A shell reserved word (`then`, `fi`, `do` …) where no command starts: an argument like any
+/// other word (`echo then`), so it neither looks like a keyword nor opens a block.
+fn shell_argument(chars: &[char], spans: &[Span], word: &str) -> bool {
+    const RESERVED: [&str; 15] = [
+        "if", "then", "else", "elif", "fi", "case", "esac", "for", "while", "until", "do", "done", "select",
+        "function", "time",
+    ];
+    if !RESERVED.contains(&word) {
+        return false;
+    }
+    // A command starts at the line start, after `;` `&` `|` `(` `{` `}` `!`, a case pattern's `)`,
+    // the words followed by a command and the end of a compound command (`esac done`).
+    let text = |s: &Span| chars[s.start..s.end].iter().collect::<String>();
+    let Some(last) = spans.last() else { return false };
+    let command = match last.tok {
+        Tok::Punct => text(last).ends_with([';', '&', '|', '(', '{', '}', ')', '!', '`']),
+        Tok::Keyword => ["then", "do", "else", "elif", "if", "while", "until", "time", "fi", "done", "esac"]
+            .contains(&text(last).as_str()),
+        // `for name do` loops over the arguments.
+        _ => word == "do" && spans.len() >= 2 && ["for", "select"].contains(&text(&spans[spans.len() - 2]).as_str()),
+    };
+    !command
 }
 
 /// A Rust raw string (`r"`, `r#"`, `br##"`) at `i`: how it ends and where its text starts.

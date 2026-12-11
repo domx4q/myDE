@@ -118,7 +118,7 @@ proptest! {
             prop_assert!(diags.iter().all(|d| ordered(&d.range)));
         }
         prop_assert!(parse_locations(&v).iter().all(|(_, r)| ordered(r)));
-        prop_assert!(parse_text_edits(&v).iter().all(|(r, _)| ordered(r)));
+        prop_assert!(parse_text_edits(&v).unwrap_or_default().iter().all(|(r, _)| ordered(r)));
         let _ = parse_workspace_edit(&v);
         let _ = parse_code_actions(&v);
         if let Some((Some(r), _)) = parse_prepare_rename(&v) {

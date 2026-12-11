@@ -132,7 +132,8 @@ pub fn parse_completion(v: &Value) -> (Vec<CompletionItem>, bool) {
                 sort: str_of(it, "sortText").map_or_else(|| label.clone(), str::to_string),
                 snippet: it.get("insertTextFormat").and_then(Value::as_u64) == Some(2),
                 range: edit.and_then(|e| e.get("range").or(e.get("insert"))).and_then(parse_range),
-                extra: it.get("additionalTextEdits").map(parse_text_edits).unwrap_or_default(),
+                // An item whose extra edits are malformed would insert half: not offered.
+                extra: it.get("additionalTextEdits").map_or(Ok(Vec::new()), parse_text_edits).ok()?,
                 label,
                 text,
             })
@@ -237,36 +238,49 @@ pub fn parse_locations(v: &Value) -> Vec<(PathBuf, LspRange)> {
     }
 }
 
-pub fn parse_text_edits(v: &Value) -> Vec<(LspRange, String)> {
-    v.as_array().map_or_else(Vec::new, |a| {
-        a.iter()
-            .filter_map(|e| Some((parse_range(e.get("range")?)?, str_of(e, "newText")?.replace('\r', ""))))
-            .collect()
-    })
+/// Text edits; one malformed edit (no or a backward range, a negative position, no `newText`)
+/// fails the whole list: applying the rest would change the text half. `null` is no edit.
+pub fn parse_text_edits(v: &Value) -> Result<Vec<(LspRange, String)>, String> {
+    let bad = |what: &str| format!("fehlerhafte Änderung vom Server: {what}");
+    let Some(a) = v.as_array() else {
+        return if v.is_null() { Ok(Vec::new()) } else { Err(bad("keine Liste")) };
+    };
+    a.iter()
+        .map(|e| {
+            let range = e.get("range").and_then(parse_range).ok_or_else(|| bad("Bereich fehlt oder ist ungültig"))?;
+            let text = str_of(e, "newText").ok_or_else(|| bad("newText fehlt"))?;
+            Ok((range, text.replace('\r', "")))
+        })
+        .collect()
 }
 
 /// Text edits of a `WorkspaceEdit` (`documentChanges`, else `changes`: a server may send both,
-/// with the same edits); file operations are skipped.
-pub fn parse_workspace_edit(v: &Value) -> Vec<FileEdits> {
+/// with the same edits). Any malformed part fails the whole edit, file operations (create,
+/// rename, delete) too: they are not supported, and the text edits may depend on them.
+pub fn parse_workspace_edit(v: &Value) -> Result<Vec<FileEdits>, String> {
+    let bad = |what: String| format!("fehlerhafte Änderung vom Server: {what}");
+    let path = |uri: &str| uri_to_path(uri).ok_or_else(|| bad(format!("unbekannte Datei „{uri}“")));
     let mut out: Vec<FileEdits> = Vec::new();
-    let versioned = v.get("documentChanges").and_then(Value::as_array).is_some();
-    if !versioned {
-        if let Some(map) = v.get("changes").and_then(Value::as_object) {
-            for (uri, edits) in map {
-                if let Some(p) = uri_to_path(uri) {
-                    out.push((p, parse_text_edits(edits)));
-                }
-            }
-        }
+    if v.is_null() {
+        return Ok(out);
     }
-    for dc in v.get("documentChanges").and_then(Value::as_array).map_or(&[][..], Vec::as_slice) {
-        let Some(uri) = dc.get("textDocument").and_then(|t| str_of(t, "uri")) else { continue };
-        if let (Some(p), Some(e)) = (uri_to_path(uri), dc.get("edits")) {
-            out.push((p, parse_text_edits(e)));
+    if let Some(dcs) = v.get("documentChanges").filter(|d| !d.is_null()) {
+        for dc in dcs.as_array().ok_or_else(|| bad("documentChanges ist keine Liste".into()))? {
+            if let Some(kind) = dc.get("kind") {
+                let kind = kind.as_str().unwrap_or("?");
+                return Err(format!("Dateioperation „{kind}“ vom Server wird nicht unterstützt"));
+            }
+            let uri = dc.get("textDocument").and_then(|t| str_of(t, "uri")).ok_or_else(|| bad("Datei fehlt".into()))?;
+            let edits = dc.get("edits").filter(|e| e.is_array()).ok_or_else(|| bad("Änderungen fehlen".into()))?;
+            out.push((path(uri)?, parse_text_edits(edits)?));
+        }
+    } else if let Some(changes) = v.get("changes").filter(|c| !c.is_null()) {
+        for (uri, edits) in changes.as_object().ok_or_else(|| bad("changes ist keine Zuordnung".into()))? {
+            out.push((path(uri)?, parse_text_edits(edits)?));
         }
     }
     out.sort_by(|a, b| a.0.cmp(&b.0));
-    out
+    Ok(out)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -294,7 +308,8 @@ pub fn parse_code_actions(v: &Value) -> Vec<CodeAction> {
             };
             Some(CodeAction {
                 title: str_of(a, "title")?.to_string(),
-                edit: a.get("edit").map(parse_workspace_edit).unwrap_or_default(),
+                // Applying part of a malformed edit would break the code: not offered.
+                edit: a.get("edit").map_or(Ok(Vec::new()), parse_workspace_edit).ok()?,
                 command,
                 preferred: a.get("isPreferred").and_then(Value::as_bool).unwrap_or(false),
             })
@@ -511,7 +526,8 @@ mod tests {
         let edits = parse_text_edits(&serde_json::json!([
             {"range": {"start": {"line": 0, "character": 6}, "end": {"line": 0, "character": 7}}, "newText": " = "},
             {"range": {"start": {"line": 0, "character": 3}, "end": {"line": 0, "character": 5}}, "newText": " "},
-            {"range": {"start": {"line": 0, "character": 3}, "end": {"line": 0, "character": 5}}, "newText": " "}]));
+            {"range": {"start": {"line": 0, "character": 3}, "end": {"line": 0, "character": 5}}, "newText": " "}]))
+        .unwrap();
         let changes = edits_to_changes(&rope, &edits).unwrap();
         assert_eq!(changes.len(), 2, "the repeated edit counts once");
         let mut out = rope.clone();
@@ -519,7 +535,8 @@ mod tests {
         assert_eq!(out.to_string(), "int x = 1;");
         let overlap = parse_text_edits(&serde_json::json!([
             {"range": {"start": {"line": 0, "character": 3}, "end": {"line": 0, "character": 5}}, "newText": " "},
-            {"range": {"start": {"line": 0, "character": 4}, "end": {"line": 0, "character": 6}}, "newText": "overlap"}]));
+            {"range": {"start": {"line": 0, "character": 4}, "end": {"line": 0, "character": 6}}, "newText": "overlap"}]))
+        .unwrap();
         assert_eq!(edits_to_changes(&rope, &overlap), None);
     }
 
@@ -541,20 +558,23 @@ mod tests {
         let v = json!({"changes": {"file:///p/b.c": [{"range": r(0, 1, 2), "newText": "x"}],
                                    "file:///p/a.c": [{"range": r(1, 0, 3), "newText": "sum"}]}});
         assert_eq!(
-            parse_workspace_edit(&v),
+            parse_workspace_edit(&v).unwrap(),
             vec![
                 (PathBuf::from("/p/a.c"), vec![(((1, 0), (1, 3)), "sum".to_string())]),
                 (PathBuf::from("/p/b.c"), vec![(((0, 1), (0, 2)), "x".to_string())]),
             ]
         );
-        let v = json!({"documentChanges": [
+        let mut v = json!({"documentChanges": [
             {"textDocument": {"uri": "file:///p/c.c", "version": 3}, "edits": [{"range": r(0, 0, 0), "newText": "#include <stdio.h>\n"}]},
             {"kind": "create", "uri": "file:///p/new.c"}]});
+        // A file operation is not supported: the whole edit is refused, naming it.
+        assert!(parse_workspace_edit(&v).unwrap_err().contains("„create“"));
+        v["documentChanges"].as_array_mut().unwrap().pop();
         assert_eq!(
-            parse_workspace_edit(&v),
+            parse_workspace_edit(&v).unwrap(),
             vec![(PathBuf::from("/p/c.c"), vec![(((0, 0), (0, 0)), "#include <stdio.h>\n".to_string())])]
         );
-        assert!(parse_workspace_edit(&Value::Null).is_empty());
+        assert!(parse_workspace_edit(&Value::Null).unwrap().is_empty());
     }
 
     #[test]
@@ -661,7 +681,7 @@ mod tests {
                        "documentChanges": [{"textDocument": {"uri": "file:///p/a.c", "version": 1},
                                             "edits": [{"range": r, "newText": "x"}]}]});
         assert_eq!(
-            parse_workspace_edit(&v),
+            parse_workspace_edit(&v).unwrap(),
             vec![(PathBuf::from("/p/a.c"), vec![(((0, 0), (0, 1)), "x".to_string())])]
         );
     }
