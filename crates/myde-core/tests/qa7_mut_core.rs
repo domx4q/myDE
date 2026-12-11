@@ -808,3 +808,170 @@ fn all_occurrences_keep_their_length_and_the_one_at_the_caret_is_primary() {
     assert_eq!(s.len(), 3);
     assert_eq!((s.primary().from(), s.primary().to()), (6, 9));
 }
+
+// ---- expand.rs ----
+
+/// Ctrl+W `n` times from the marked selection.
+fn widen(s: &str, n: usize) -> Vec<String> {
+    let mut d = doc(s);
+    (0..n)
+        .map(|_| {
+            let br = myde_core::brackets::scan(d.rope(), d.lang);
+            let sel = myde_core::expand::expand(&d, &br, &[], d.sels().primary());
+            d.set_sels(Selections::single(sel));
+            show(&d)
+        })
+        .collect()
+}
+
+#[test]
+fn widening_goes_word_string_content_string_line() {
+    assert_eq!(
+        widen("s = \"a b|c d\";", 4),
+        ["s = \"a «bc» d\";", "s = \"«a bc d»\";", "s = «\"a bc d\"»;", "«s = \"a bc d\";»"]
+    );
+    // An empty string has no content to select: the quotes come at once.
+    assert_eq!(widen("s = \"|\";", 1), ["s = «\"\"»;"]);
+    // Inside brackets on a later line.
+    assert_eq!(widen("x\nf(\"a|\")", 4), ["x\nf(\"«a»\")", "x\nf(«\"a\"»)", "x\nf«(\"a\")»", "x\n«f(\"a\")»"]);
+}
+
+#[test]
+fn widening_lines_takes_the_text_then_the_line_with_its_break() {
+    assert_eq!(widen("a\n  b|b  \nc", 3), ["a\n  «bb»  \nc", "a\n  «bb  »\nc", "a\n«  bb  \n»c"]);
+    // The last line has no break: the whole line, then the document.
+    assert_eq!(widen("a\n  b|", 3), ["a\n  «b»", "a\n«  b»", "«a\n  b»"]);
+    // Whole lines selected (ending at the next line start): no line of their own any more.
+    assert_eq!(widen("«a\nb\n»c\nd", 1), ["«a\nb\nc\nd»"]);
+    assert_eq!(widen("«a\nb»\nc\nd", 1), ["«a\nb\n»c\nd"]);
+}
+
+#[test]
+fn widening_nested_brackets_goes_out_one_pair_at_a_time() {
+    assert_eq!(widen("f((a|), b)", 5), ["f((«a»), b)", "f(«(a)», b)", "f(«(a), b»)", "f«((a), b)»", "«f((a), b)»"]);
+}
+
+// ---- document.rs ----
+
+use myde_core::fileio::Stamp;
+
+fn stamp() -> Stamp {
+    Stamp { mtime: std::time::SystemTime::UNIX_EPOCH, len: 0 }
+}
+
+fn type_at_end(d: &mut myde_core::Document, c: char) {
+    let len = d.rope().len_chars();
+    d.set_sels(Selections::caret(len));
+    d.apply(type_char(d, &st(), c)).unwrap();
+}
+
+#[test]
+fn every_change_undo_and_redo_counts_as_a_new_version_and_makes_the_text_dirty() {
+    let mut d = doc("a|");
+    assert_eq!((d.version(), d.is_dirty()), (0, false));
+    type_at_end(&mut d, 'b');
+    assert_eq!((d.version(), d.is_dirty()), (1, true));
+    d.mark_saved(stamp());
+    assert!(!d.is_dirty());
+    assert!(d.undo());
+    assert_eq!((d.version(), d.is_dirty()), (2, true), "undo after saving: dirty again");
+    assert!(d.redo());
+    assert_eq!(d.version(), 3);
+    // A caret move alone is no change.
+    d.set_sels(Selections::caret(0));
+    assert_eq!(d.version(), 3);
+}
+
+#[test]
+fn a_missing_file_is_dirty_until_written_or_its_creation_failed() {
+    let mut d = doc("x|");
+    d.mark_saved(stamp());
+    assert!(d.stamp.is_some());
+    d.mark_missing();
+    assert!(d.is_dirty(), "the next save writes it");
+    assert!(d.stamp.is_none());
+    d.unmark_missing();
+    assert!(!d.is_dirty());
+    d.mark_missing();
+    d.mark_saved(stamp());
+    assert!(!d.is_dirty());
+}
+
+#[test]
+fn a_final_line_break_is_added_once_and_undone_with_the_last_edit() {
+    let mut d = doc("a|");
+    type_at_end(&mut d, 'b');
+    let v = d.version();
+    assert!(d.ensure_final_newline());
+    assert_eq!(show(&d), "ab|\n", "the caret stays");
+    assert_eq!(d.version(), v + 1);
+    assert!(d.is_dirty());
+    assert!(!d.ensure_final_newline(), "already there");
+    assert_eq!(d.rope().to_string(), "ab\n");
+    assert!(d.undo());
+    assert_eq!(d.rope().to_string(), "a", "one step with the typing");
+    // Nothing to end, or not allowed to.
+    let mut empty = doc("|");
+    assert!(!empty.ensure_final_newline());
+    assert_eq!(empty.version(), 0);
+    let mut ro = doc("x|");
+    ro.read_only = Some("schreibgeschützt".into());
+    assert!(!ro.ensure_final_newline());
+    assert_eq!(ro.rope().to_string(), "x");
+    // Only a line break at the very end counts.
+    let mut mid = doc("a\nb|");
+    assert!(mid.ensure_final_newline());
+    assert_eq!(mid.rope().to_string(), "a\nb\n");
+}
+
+#[test]
+fn marks_and_bookmarks_past_the_end_are_dropped() {
+    let mut d = doc("a\nb|");
+    d.set_mark_lines(&[1, 2, 7]);
+    assert_eq!(d.mark_lines(), [1]);
+    d.set_mark_lines(&[2]);
+    assert!(d.mark_lines().is_empty(), "line 2 does not exist");
+    d.set_bookmark(2, Some('1'));
+    assert!(d.bookmarks().is_empty());
+    assert_eq!(d.bookmark_at(2), None);
+    assert_eq!(d.remove_bookmark(2), None);
+    d.set_bookmark(1, None);
+    assert_eq!(d.bookmarks(), [(1, None)]);
+}
+
+#[test]
+fn a_mark_in_a_replaced_block_follows_its_line_or_keeps_its_number() {
+    let mark_after = |text: &str, line: usize, from: usize, to: usize, new: &str| {
+        let mut d = doc(&format!("{text}|"));
+        d.set_mark_lines(&[line]);
+        let tx = Transaction::new(d.rope(), vec![Change { from, to, text: new.into() }]);
+        d.apply(myde_core::Edit::new(tx, Selections::caret(0))).unwrap();
+        d.mark_lines()
+    };
+    // Lines inserted above inside the replaced range: the marked line moves down with its text.
+    assert_eq!(mark_after("a\nb\nc\n", 1, 0, 6, "x\ny\na\nb\nc\n"), [3]);
+    // Its text is gone: the mark keeps its line number in the block.
+    assert_eq!(mark_after("a\nb\nc\n", 1, 0, 6, "p\nq\nr\n"), [1]);
+    // Fewer lines than the number: the last line of the new block.
+    assert_eq!(mark_after("a\nb\nc\nd\nz", 2, 0, 7, "p\nq"), [1]);
+    // Longer lines: the line is counted by its line breaks, not its characters.
+    assert_eq!(mark_after("aa\nbb\ncc\n", 1, 0, 9, "x\ny\naa\nbb\ncc\n"), [3]);
+    // A mark at the start of the replaced range is in it; one at its end is behind it.
+    assert_eq!(mark_after("a\nb\nc\n", 1, 2, 4, "x\ny\nb\n"), [3]);
+    assert_eq!(mark_after("a\nb\nc\n", 2, 2, 4, "B\n"), [2]);
+    // A line moved within the block (Ctrl+Shift+↓ on a range) takes its mark along.
+    assert_eq!(mark_after("a\nb\nc\n", 0, 0, 6, "b\na\nc\n"), [1]);
+}
+
+#[test]
+fn widening_picks_the_string_around_the_selection_and_skips_unclosed_ones() {
+    // The second of two strings.
+    assert_eq!(widen("f(\"ab\", \"c|d\")", 2), ["f(\"ab\", \"«cd»\")", "f(\"ab\", «\"cd\"»)"]);
+    // An unclosed string has no quotes to select: the line follows the word.
+    assert_eq!(widen("s = \"ab c|", 2), ["s = \"ab «c»", "«s = \"ab c»"]);
+    assert_eq!(widen("s = \"|", 1), ["«s = \"»"]);
+    // A caret at the very start of the text.
+    assert_eq!(widen("|ab\ncd", 2), ["«ab»\ncd", "«ab\n»cd"]);
+    // Whole lines with more lines below: straight to the document.
+    assert_eq!(widen("«a\nb\n»c\nd\ne", 1), ["«a\nb\nc\nd\ne»"]);
+}
