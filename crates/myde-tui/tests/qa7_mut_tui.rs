@@ -600,6 +600,8 @@ mod find_in_path {
         assert_eq!(hits.rows, Rect::new(4, 6, 52, 6));
         let found: Vec<bool> = (8..16).map(|x| buf[(x, 6)].bg == t.search_match).collect();
         assert_eq!(found, [false, true, true, true, true, true, true, false], "exactly \"printf\"");
+        let picks: Vec<&Shape> = shapes.iter().filter(|s| matches!(s, Shape::Pick { .. })).collect();
+        assert_eq!(picks, [&Shape::Pick { area: Rect::new(4, 6, 52, 1), base: t.dialog_bg, fill: t.selection }]);
         let fields: Vec<&Shape> = shapes.iter().filter(|s| matches!(s, Shape::Field { .. })).collect();
         assert_eq!(
             fields,
@@ -623,5 +625,47 @@ mod find_in_path {
         };
         assert!(drawn(22, 20) && !drawn(21, 20));
         assert!(drawn(60, 6) && !drawn(60, 5));
+    }
+
+    /// The hit list scrolls just enough to show the chosen hit; below it the preview with its
+    /// colors, its highlighted match and the hit line's background; a long error stops at the frame.
+    #[test]
+    fn hits_scroll_and_the_preview_is_colored() {
+        use myde_core::lexer::{Span, Tok};
+        use myde_tui::findpath::{PreviewKind, PreviewLine};
+        let t = Theme::darcula();
+        let q = TextField::new("printf");
+        let texts: Vec<String> = (0..20).map(|i| format!("hit {i}")).collect();
+        let rows: Vec<PathRow> = texts.iter().map(|t| PathRow { text: t, hl: (0, 3), place: "a.c:1" }).collect();
+        let preview = [
+            PreviewLine {
+                number: 9,
+                text: "int x = 1;",
+                spans: vec![Span { start: 0, end: 3, tok: Tok::Keyword }],
+                hl: Some((4, 5)),
+                kind: PreviewKind::Hit,
+            },
+            PreviewLine { number: 10, text: "y", spans: vec![], hl: None, kind: PreviewKind::Context },
+        ];
+        let error = "E".repeat(100);
+        for (selected, first, want) in [(15, 0, 5), (2, 10, 2), (5, 3, 3)] {
+            let v = FindPathView { error: Some(&error), selected, first, preview: &preview, ..view(&q, None, &rows) };
+            let area = Rect::new(0, 0, 60, 30);
+            let mut buf = Buffer::empty(area);
+            let hits = render_find_path(&mut buf, area, &v, &t);
+            let l = buffer_lines(&buf);
+            assert_eq!((hits.first, hits.rows), (want, Rect::new(4, 6, 52, 11)), "{selected} {first}");
+            assert!(l[5].ends_with("EEE│   "), "{:?}", l[5]);
+            assert!(l[6].starts_with(&format!("   │ hit {want} ")), "{:?}", l[6]);
+            assert!(l[16].starts_with(&format!("   │ hit {} ", want + 10)), "{:?}", l[16]);
+            assert!(l[17].starts_with("   │────"), "{:?}", l[17]);
+            assert!(l[18].starts_with("   │    9 int x = 1;"), "{:?}", l[18]);
+            assert!(l[19].starts_with("   │   10 y "), "{:?}", l[19]);
+            assert_eq!((buf[(10, 18)].fg, buf[(12, 18)].fg), (t.tok(Tok::Keyword), t.tok(Tok::Keyword)));
+            assert_ne!(buf[(13, 18)].fg, t.tok(Tok::Keyword));
+            let hl: Vec<bool> = (13..16).map(|x| buf[(x, 18)].bg == t.search_match).collect();
+            assert_eq!(hl, [false, true, false]);
+            assert_eq!(buf[(30, 18)].bg, t.current_line);
+        }
     }
 }
