@@ -444,3 +444,30 @@ fn folds_follow_only_the_edits_of_their_own_tab() {
     assert_eq!(a.docs[1].folds, vec![fb], "b.c's fold stays where it is");
     let _ = fs::remove_dir_all(&d);
 }
+
+/// O3: a menu of Surround With, Introduce Constant or Unwrap holds positions in the file it was
+/// opened for. An asynchronous jump (Ctrl+B answer, debugger stop) to another file with the same
+/// document version while it is open must not apply them there.
+#[test]
+fn pick_menus_never_apply_to_another_file_with_the_same_version() {
+    let text = "int f(void) {\n  if (1) {\n    return 7 + 7;\n  }\n}\n";
+    for (action, choose) in [("SurroundWith", '1'), ("IntroduceConstant", '\n'), ("Unwrap", '\n')] {
+        let d = tmp("pick-file");
+        let mut a = app_with(&d, &[("a.c", text), ("b.c", text)]);
+        a.active = 0;
+        let at = text.find("7 +").unwrap();
+        let sel = if action == "IntroduceConstant" { (at, at + 1) } else { (at, at) };
+        a.docs[0].doc.set_sels(myde_core::Selections::single(myde_core::Selection::new(sel.0, sel.1)));
+        myde::actions::dispatch(&mut a, action);
+        a.after_event();
+        assert!(matches!(a.overlay, Overlay::Pick(_)), "{action}: {:?}", a.status());
+        assert_eq!(a.docs[0].doc.version(), a.docs[1].doc.version(), "the same version");
+        a.active = 1; // the jump
+        let code = if choose == '\n' { KeyCode::Enter } else { KeyCode::Char(choose) };
+        key(&mut a, code, M::NONE);
+        assert_eq!(a.docs[1].doc.rope().to_string(), text, "{action}: b.c untouched");
+        assert_eq!(a.docs[0].doc.rope().to_string(), text, "{action}");
+        assert!(a.status().is_some_and(|s| s.contains("bitte nochmals")), "{action}: {:?}", a.status());
+        let _ = fs::remove_dir_all(&d);
+    }
+}

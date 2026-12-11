@@ -109,13 +109,14 @@ pub enum PickKind {
     Vcs(Vec<&'static str>),
     /// The clipboard history (Ctrl+Shift+V); rows match `Clipboard::history`.
     Paste,
-    /// Surround With for lines `.0..=.1`; rows are `myde_core::surround::KINDS`.
-    Surround(usize, usize, u64),
+    /// Surround With for lines `.0..=.1`; rows are `myde_core::surround::KINDS`. These three end
+    /// in the document they were made for: its path and version (`App::menu_still_fits`).
+    Surround(usize, usize, (PathBuf, u64)),
     /// Introduce Constant: the places per row (only this / all), where the caret's literal
-    /// starts, the document version.
-    Constant(Vec<Vec<(usize, usize)>>, usize, u64),
-    /// Unwrap: one change per row; the document version.
-    Unwrap(Vec<myde_core::Change>, u64),
+    /// starts, the document.
+    Constant(Vec<Vec<(usize, usize)>>, usize, (PathBuf, u64)),
+    /// Unwrap: one change per row; the document.
+    Unwrap(Vec<myde_core::Change>, (PathBuf, u64)),
     /// Languages for a new scratch file (their extensions).
     NewScratch(Vec<&'static str>),
     /// Scratch files.
