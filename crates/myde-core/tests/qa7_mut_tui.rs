@@ -433,6 +433,14 @@ fn indented_inner_attribute() {
     assert_eq!(toks(lang("rust"), "   #![a[0]] x", Tok::Preproc), ["#![a[0]]"]);
 }
 
+/// Markdown in the editor: a line starting with a dot is no numbered item.
+#[cfg(feature = "lang-data")]
+#[test]
+fn markdown_dot_without_number() {
+    assert!(toks(lang("markdown"), ".hidden file", Tok::Punct).is_empty());
+    assert_eq!(toks(lang("markdown"), "12. item", Tok::Punct), ["12."]);
+}
+
 /// Extract Function: which loop stands around the selected lines (a `break` or a variable read in
 /// the next round depends on it).
 mod extract_loops {
