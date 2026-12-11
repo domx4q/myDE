@@ -606,6 +606,9 @@ impl App {
         cfg.files = self.config.files.clone();
         self.clipboard.set_commands(&cfg.clipboard);
         let old = std::mem::replace(&mut self.config, cfg);
+        if old.robust.isolate && !self.config.robust.isolate {
+            self.isolation_ended();
+        }
         self.settings = self.config.settings();
         self.theme = myde_tui::theme::Theme::darcula().with_overrides(&self.config.theme.colors).0;
         let h = &self.config.history;

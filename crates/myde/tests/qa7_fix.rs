@@ -340,3 +340,30 @@ fn sf_r5_a_panic_in_a_run_window_key_keeps_the_program_running() {
     assert!(a.run.open, "the window stays");
     a.run.console.stop();
 }
+
+// ---- SF-R6: `[robust] isolate = false` at runtime left parts off and the emergency screen on ----
+
+/// Switching soft fails off while running (config.toml saved in the editor) must not leave a part
+/// switched off (nothing could switch it on again without isolation) or the emergency screen.
+#[test]
+fn sf_r6_isolate_false_at_runtime_switches_everything_on_again() {
+    use myde::health::Part;
+    let (d, mut a) = app("sf-r6");
+    a.health.inject(Part::Tree, 3);
+    for _ in 0..3 {
+        tick(&mut a);
+    }
+    assert!(a.health.is_disabled(Part::Tree));
+    emergency(&mut a);
+    a.open(&d.join("config/config.toml"));
+    key(&mut a, KeyCode::End, M::CONTROL);
+    for line in ["[robust]", "isolate = false"] {
+        key(&mut a, KeyCode::Enter, M::NONE);
+        typed(&mut a, line);
+    }
+    key(&mut a, KeyCode::Char('s'), M::CONTROL);
+    assert!(fs::read_to_string(d.join("config/config.toml")).unwrap().contains("isolate = false"));
+    assert!(!a.config.robust.isolate, "applied: {:?}", a.status());
+    assert!(!a.health.is_disabled(Part::Tree), "the tree is on again");
+    assert!(!a.health.emergency(), "no emergency screen left");
+}

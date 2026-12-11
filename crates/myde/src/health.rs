@@ -312,6 +312,13 @@ impl App {
         self.set_status(format!("Wieder eingeschaltet: {}", names.join(", ")));
     }
 
+    /// `[robust] isolate = false` while running: without isolation nothing could switch a part on
+    /// again or end the emergency screen, so all parts start fresh and the next frame is normal.
+    pub(crate) fn isolation_ended(&mut self) {
+        self.restart_components();
+        (self.health.emergency, self.health.render_fails) = (false, 0);
+    }
+
     /// The window of `part` is shown.
     fn window_open(&self, part: Part) -> bool {
         match part {

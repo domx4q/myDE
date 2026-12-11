@@ -874,7 +874,7 @@ In `[robust]` der `config.toml`; ohne Eintrag gilt der Standard (siehe „Starte
 
 | Schalter | Standard | Was |
 |---|---|---|
-| `isolate` | `true` | ein Teil mit internem Fehler startet neu und bleibt nach zu vielen Fehlern aus (`false`: nur die Meldung in der Statusleiste, wie früher) |
+| `isolate` | `true` | ein Teil mit internem Fehler startet neu und bleibt nach zu vielen Fehlern aus (`false`: nur die Meldung in der Statusleiste, wie früher; abgeschaltete Teile laufen dann sofort wieder) |
 | `max_failures` | `3` | so viele Fehler eines Teils schalten ihn ab (1 bis 100) |
 | `window_secs` | `60` | in so vielen Sekunden (1 bis 86400) |
 
