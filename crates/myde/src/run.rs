@@ -798,8 +798,8 @@ impl App {
                     return Some(c);
                 }
                 // The build ended while another dialog is open (a commit message, a form): never
-                // replace it and lose what was typed there.
-                if !matches!(self.overlay, Overlay::None) {
+                // replace it and lose what was typed there. The find bar is no dialog.
+                if !matches!(self.overlay, Overlay::None | Overlay::Find(_)) {
                     let key = self.key_hint("Run", "Shift+F10");
                     self.set_status(format!("Mehrere Programme gebaut – {key} nach dem Dialog: auswählen"));
                     return None;

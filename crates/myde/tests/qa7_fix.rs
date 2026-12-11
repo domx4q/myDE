@@ -570,3 +570,38 @@ fn pipes_a_formatter_s_leftover_child_does_not_hold_the_result() {
         }
     }
 }
+
+// ---- R9 minor: the find bar suppressed the "which program" list after a build ----
+
+/// The find bar is no dialog (keys and clicks pass it): a make build with two programs ending
+/// while it is open must still offer the "which program" list.
+#[cfg(feature = "run")]
+#[test]
+fn r9_the_find_bar_does_not_hold_back_the_program_list() {
+    if !has("make") || !has("gcc") {
+        return;
+    }
+    let d = tmp("r9-find", "");
+    fs::write(d.join("compile_flags.txt"), "-Wall\n").unwrap();
+    fs::write(
+        d.join("Makefile"),
+        "all: prog_a prog_b\nprog_a: main.c\n\tgcc main.c -o prog_a\nprog_b: main.c\n\tgcc main.c -o prog_b\n",
+    )
+    .unwrap();
+    let mut a = App::new(Options {
+        files: vec![d.join("main.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    key(&mut a, KeyCode::F(10), M::SHIFT);
+    key(&mut a, KeyCode::Char('f'), M::CONTROL);
+    assert!(matches!(a.overlay, Overlay::Find(_)));
+    let end = Instant::now() + std::time::Duration::from_secs(30);
+    while (a.run.phase != myde::run::Phase::Idle || a.run.console.running()) && Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        tick(&mut a);
+    }
+    assert!(d.join("prog_a").exists() && d.join("prog_b").exists(), "built: {}", a.run.console.text());
+    assert!(matches!(&a.overlay, Overlay::Pick(_)), "the list is offered: {:?}", a.status());
+}
