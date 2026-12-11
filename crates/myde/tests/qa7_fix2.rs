@@ -335,7 +335,13 @@ fn a_completion_at_many_carets_is_capped() {
     let mut a = lsp_app(&d, &[("a.c", &"\n".repeat(10))], &script);
     carets_at_line_starts(&mut a, 11);
     typ(&mut a, "pr");
-    assert!(pump(&mut a, |a| a.completion.as_ref().is_some_and(|c| !c.items.is_empty())));
+    // Wait for the server's entry itself: before its answer the list can hold only the `prog`
+    // template (slow CI runners), and Enter would expand that instead.
+    let shown =
+        |a: &App| a.completion.as_ref().and_then(|c| c.shown.iter().position(|&i| c.items[i].label == "print_big"));
+    assert!(pump(&mut a, |a| shown(a).is_some()));
+    let at = shown(&a).unwrap();
+    a.completion.as_mut().unwrap().selected = at;
     key(&mut a, KeyCode::Enter, M::NONE);
     assert_eq!(a.docs[0].doc.rope().to_string(), "pr\n".repeat(10) + "pr", "nothing inserted");
     assert!(a.status().is_some_and(|s| s.contains("über 10 MB")), "{:?}", a.status());
