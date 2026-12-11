@@ -1,0 +1,164 @@
+//! QA round 7 (mut-core): the settings dialog's keys and checks, pinned against surviving mutants.
+
+use myde::app::{App, Options};
+use myde::overlay::Overlay;
+use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers as M, MouseEvent, MouseEventKind};
+use std::fs;
+use std::path::PathBuf;
+
+const TEMPLATE: &str = include_str!("../../../dist/config.toml");
+
+fn app(name: &str) -> (PathBuf, App) {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let d = std::env::temp_dir().join(format!("myde-qa7-set-{name}-{}-{nanos}", std::process::id()));
+    fs::create_dir_all(d.join("config")).unwrap();
+    fs::write(d.join("config/config.toml"), TEMPLATE).unwrap();
+    fs::write(d.join("main.c"), "int main(void) { return 0; }\n").unwrap();
+    let a = App::new(Options {
+        files: vec![d.join("main.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    (d, a)
+}
+
+fn key(a: &mut App, code: KeyCode, mods: M) {
+    a.handle_event(Event::Key(KeyEvent::new(code, mods)));
+    a.after_event();
+}
+
+fn typ(a: &mut App, s: &str) {
+    for c in s.chars() {
+        key(a, KeyCode::Char(c), M::NONE);
+    }
+}
+
+fn open(a: &mut App, filter: &str) {
+    key(a, KeyCode::Char('s'), M::CONTROL | M::ALT);
+    typ(a, filter);
+}
+
+fn selected(a: &App) -> usize {
+    match &a.overlay {
+        Overlay::Settings(st) => st.selected,
+        _ => panic!("dialog closed"),
+    }
+}
+
+fn config_text(d: &std::path::Path) -> String {
+    fs::read_to_string(d.join("config/config.toml")).unwrap()
+}
+
+fn screen(a: &mut App) -> String {
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    let buf = term.backend().buffer().clone();
+    (0..buf.area.height)
+        .map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn arrows_wrap_and_pages_stop_at_the_ends() {
+    let (_, mut a) = app("nav");
+    open(&mut a, "");
+    key(&mut a, KeyCode::Up, M::NONE);
+    let last = selected(&a);
+    assert!(last > 12, "the full list has more than a page: {last}");
+    key(&mut a, KeyCode::Down, M::NONE);
+    assert_eq!(selected(&a), 0, "↓ on the last row goes to the first");
+    key(&mut a, KeyCode::Down, M::NONE);
+    assert_eq!(selected(&a), 1);
+    key(&mut a, KeyCode::PageDown, M::NONE);
+    assert_eq!(selected(&a), 11);
+    key(&mut a, KeyCode::PageUp, M::NONE);
+    assert_eq!(selected(&a), 1);
+    key(&mut a, KeyCode::PageUp, M::NONE);
+    assert_eq!(selected(&a), 0);
+    for _ in 0..(last / 10 + 2) {
+        key(&mut a, KeyCode::PageDown, M::NONE);
+    }
+    assert_eq!(selected(&a), last);
+    key(&mut a, KeyCode::Up, M::NONE);
+    assert_eq!(selected(&a), last - 1);
+}
+
+#[test]
+fn the_wheel_moves_the_selection_and_stops_at_the_last_row() {
+    let (_, mut a) = app("wheel");
+    open(&mut a, "");
+    let wheel = |a: &mut App| {
+        a.handle_event(Event::Mouse(MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: 50,
+            row: 10,
+            modifiers: M::NONE,
+        }));
+        a.after_event();
+    };
+    wheel(&mut a);
+    assert_eq!(selected(&a), 1);
+    key(&mut a, KeyCode::Up, M::NONE);
+    key(&mut a, KeyCode::Up, M::NONE);
+    let last = selected(&a);
+    wheel(&mut a);
+    assert_eq!(selected(&a), last, "no wrap with the wheel");
+}
+
+#[test]
+fn only_alt_delete_resets_a_setting() {
+    let (d, mut a) = app("altdel");
+    open(&mut a, "tab-breite");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    typ(&mut a, "8");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(config_text(&d).contains("\ntab_width = 8\n"));
+    key(&mut a, KeyCode::Delete, M::NONE);
+    assert!(config_text(&d).contains("\ntab_width = 8\n"), "plain Delete edits the filter only");
+    assert_eq!(a.settings.tab_width, 8);
+}
+
+#[test]
+fn numbers_at_the_limits_are_taken_and_beyond_them_refused() {
+    let (d, mut a) = app("limits");
+    open(&mut a, "tab-breite");
+    for (input, ok) in [("16", true), ("17", false), ("0", false), ("1", true)] {
+        key(&mut a, KeyCode::Enter, M::NONE);
+        typ(&mut a, input);
+        key(&mut a, KeyCode::Enter, M::NONE);
+        let written = config_text(&d).contains(&format!("\ntab_width = {input}\n"));
+        assert_eq!(written, ok, "{input}: {:?}", a.status());
+        if !ok {
+            assert!(a.status().unwrap().contains("Erlaubt sind 1 bis 16"), "{:?}", a.status());
+            key(&mut a, KeyCode::Esc, M::NONE);
+        }
+    }
+}
+
+#[test]
+fn the_input_starts_with_the_value_and_shows_what_is_typed() {
+    let (d, mut a) = app("field");
+    open(&mut a, "tab-breite");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    typ(&mut a, "1");
+    key(&mut a, KeyCode::Char('2'), M::NONE);
+    assert!(screen(&mut a).contains("12"), "the field is drawn while typing");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    // Enter, Enter: the value as it stands is taken again.
+    key(&mut a, KeyCode::Enter, M::NONE);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(config_text(&d).contains("\ntab_width = 4\n"), "{:?}", a.status());
+}
+
+#[test]
+fn a_text_setting_is_checked_before_it_is_written() {
+    let (d, mut a) = app("text");
+    open(&mut a, "klausurende");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    typ(&mut a, "halb drei");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(a.status().unwrap().contains("keine Uhrzeit"), "{:?}", a.status());
+    assert_eq!(config_text(&d), TEMPLATE);
+}
