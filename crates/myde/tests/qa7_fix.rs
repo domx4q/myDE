@@ -477,3 +477,43 @@ fn sf_r8_the_terminal_reset_neither_saves_nor_hides_a_failed_shell_start() {
     typed(&mut a, "y");
     assert!(a.docs[0].doc.rope().to_string().starts_with("zzy"), "keys go to the editor");
 }
+
+// ---- R2 regression: in Vim mode `:qa!` never confirmed the "nur im Speicher" warning ----
+
+/// After the quit warning (saving failed), Vim users confirm with `:qa!`. The `:` closed the
+/// warning and disarmed the quit, so `:qa!` warned again forever. A forcing quit typed right
+/// after the warning confirms it; a plain `:qa`, Esc on the `:` line or any other key does not.
+#[cfg(feature = "vim")]
+#[test]
+fn r2_vim_qa_bang_confirms_the_quit_warning() {
+    use std::os::unix::fs::PermissionsExt;
+    let ex = |a: &mut App, cmd: &str| {
+        key(a, KeyCode::Char(':'), M::NONE);
+        typed(a, cmd);
+        key(a, KeyCode::Enter, M::NONE);
+    };
+    let (d, mut a) = app_with("r2-vim", "[editor]\nvim = true\n");
+    typed(&mut a, "ix");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    fs::set_permissions(d.join("main.c"), fs::Permissions::from_mode(0o444)).unwrap();
+    fs::set_permissions(&d, fs::Permissions::from_mode(0o555)).unwrap();
+    ex(&mut a, "qa");
+    let warned = matches!(a.overlay, Overlay::Message(_)) && !a.should_exit();
+    // A plain :qa right after the warning warns again.
+    ex(&mut a, "qa");
+    let plain_quits = a.should_exit();
+    let warned_again = matches!(a.overlay, Overlay::Message(_));
+    // `:` then Esc closes the line: no longer armed.
+    key(&mut a, KeyCode::Char(':'), M::NONE);
+    key(&mut a, KeyCode::Esc, M::NONE);
+    ex(&mut a, "qa!");
+    let bang_after_esc_quits = a.should_exit();
+    // Right after the warning: `:qa!` quits.
+    ex(&mut a, "qa!");
+    let bang_quits = a.should_exit();
+    fs::set_permissions(&d, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(warned && warned_again);
+    assert!(!plain_quits, "a plain :qa does not confirm");
+    assert!(!bang_after_esc_quits, "the warning was closed by Esc first");
+    assert!(bang_quits, "`:qa!` right after the warning quits");
+}

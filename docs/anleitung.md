@@ -590,6 +590,7 @@ in Normal und Visual ist der Caret ein Block.
 - `:w` `:q` `:wq` `:x` `:wa` `:qa` `:12` `:e datei` `:bn` `:bp` `:noh` `:s/alt/neu/g` (mit `%`,
   `'<,'>`, `3,7`; leeres Muster = letzte Suche, `\r` im neuen Text = Zeilenumbruch). `:q` schließt den Tab.
   **`:q!` verwirft nichts** – myDE speichert immer.
+  Warnt `:qa`, dass nicht gespeichert werden konnte, beendet erst ein gleich folgendes `:qa!` trotzdem.
 - Ein Vim-Befehl samt getipptem Text ist ein Schritt für `u` (und `Ctrl+Z`).
 
 ## Funktionen ein- und ausschalten

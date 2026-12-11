@@ -37,6 +37,10 @@ impl App {
         None
     }
 
+    pub(crate) fn vim_opens_ex(&self, _k: &KeyEvent) -> bool {
+        false
+    }
+
     pub(crate) fn vim_cmdline(&self) -> Option<(String, usize)> {
         None
     }

@@ -298,7 +298,8 @@ impl App {
                     return true;
                 }
                 // Only quitting again right away confirms a quit warning: any other key disarms it.
-                if !self.key_actions(k).iter().any(|id| id == "Exit") {
+                // The Vim `:` line decides when its command runs (`:qa!` confirms).
+                if !self.key_actions(k).iter().any(|id| id == "Exit") && !self.vim_opens_ex(k) {
                     self.quit_armed = false;
                 }
                 self.overlay = Overlay::None;
