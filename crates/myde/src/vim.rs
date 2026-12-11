@@ -1714,7 +1714,7 @@ impl App {
                 } else if line < last_line(&rope) {
                     (line_start(&rope, line + 1), body, line + 1)
                 } else {
-                    (rope.len_chars(), format!("\n{}", body.trim_end_matches('\n')), line + 1)
+                    (rope.len_chars(), format!("\n{}", body.strip_suffix('\n').unwrap_or(&body)), line + 1)
                 };
                 let done = self.vim_edit(vec![Change { from: at, to: at, text: body }], &[at], Assoc::Before);
                 if let Some(r) = self.rope() {
@@ -1740,6 +1740,11 @@ impl App {
         let last = v::last_text_line(rope);
         let cells = |s: &str| s.chars().fold(0, |c, x| c + char_cols(x, c, tab));
         let width = text.split('\n').map(cells).max().unwrap_or(0);
+        // Every row is padded to `width` and repeated: the register check in `put` saw less.
+        if text.split('\n').count().saturating_mul(width.saturating_mul(n).saturating_add(col)) > MAX_TEXT {
+            self.set_error("Zu viel Text zum Einfügen (über 10 MB)");
+            return false;
+        }
         let mut changes: Vec<Change> = Vec::new();
         // Rows below the last line become new lines there.
         let mut below = String::new();
@@ -1799,6 +1804,11 @@ impl App {
                 line = Some(l1 + 1);
             }
         } else if sel == VKind::Block && !body.contains('\n') {
+            // Into every row: the register check in `put` counted one.
+            if body.chars().count().saturating_mul(changes.len()) > MAX_TEXT {
+                self.set_error("Zu viel Text zum Einfügen (über 10 MB)");
+                return false;
+            }
             changes.iter_mut().for_each(|c| c.text = body.into());
         } else if sel == VKind::Block && kind == VKind::Block && body.split('\n').count() <= changes.len() {
             changes.iter_mut().zip(body.split('\n')).for_each(|(c, row)| c.text = row.into());

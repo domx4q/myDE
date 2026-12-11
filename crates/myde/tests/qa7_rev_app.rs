@@ -43,3 +43,64 @@ fn hippie_with_carets_closer_than_the_prefix() {
     assert!(a.docs[0].doc.sels().ranges().iter().all(|s| s.head <= len));
     let _ = fs::remove_dir_all(&d);
 }
+
+#[cfg(feature = "vim")]
+mod vim {
+    use super::*;
+    use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers as M};
+
+    fn vim_app(text: &str) -> (PathBuf, App) {
+        let d = tmp("vim");
+        fs::write(d.join("config/config.toml"), "[lsp]\ncommand = []\n[editor]\nvim = true\n").unwrap();
+        let a = app_with(&d, "a.txt", text);
+        (d, a)
+    }
+
+    /// Plain chars plus `<Esc>` and `<C-v>`.
+    fn keys(a: &mut App, s: &str) {
+        let s = s.replace("<Esc>", "\u{1b}").replace("<C-v>", "\u{16}");
+        for c in s.chars() {
+            let k = match c {
+                '\u{1b}' => KeyEvent::new(KeyCode::Esc, M::NONE),
+                '\u{16}' => KeyEvent::new(KeyCode::Char('v'), M::CONTROL),
+                c => KeyEvent::new(KeyCode::Char(c), M::NONE),
+            };
+            a.handle_event(Event::Key(k));
+            a.after_event();
+        }
+    }
+
+    /// `p` of lines ending in an empty line below a last line without a line break keeps the
+    /// empty line (all trailing line breaks were dropped).
+    #[test]
+    fn put_lines_below_a_last_line_without_line_break_keeps_empty_lines() {
+        let (d, mut a) = vim_app("x\n\na");
+        keys(&mut a, "yjGp");
+        assert_eq!(text(&a), "x\n\na\nx\n");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// A charwise register put over a block of 30 rows 10000 times: 30 MB, not the 1 MB the
+    /// register check saw – refused like any put over 10 MB.
+    #[test]
+    fn put_over_a_block_counts_every_row() {
+        let first = "x".repeat(100);
+        let start = format!("{first}\n{}", "ab\n".repeat(40));
+        let (d, mut a) = vim_app(&start);
+        keys(&mut a, "y$<C-v>29j10000p");
+        assert!(text(&a) == start, "the text changed: {} chars", text(&a).len());
+        assert!(a.status().is_some_and(|s| s.contains("10 MB")), "{:?}", a.status());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// A block register of 30 rows padded to 100 columns, put 10000 times: 30 MB, refused.
+    #[test]
+    fn put_block_counts_the_padded_rows() {
+        let start = format!("{}\n{}", "x".repeat(100), "\n".repeat(40));
+        let (d, mut a) = vim_app(&start);
+        keys(&mut a, "<C-v>29j$y10000p");
+        assert!(text(&a) == start, "the text changed: {} chars", text(&a).len());
+        assert!(a.status().is_some_and(|s| s.contains("10 MB")), "{:?}", a.status());
+        let _ = fs::remove_dir_all(&d);
+    }
+}
