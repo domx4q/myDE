@@ -440,3 +440,65 @@ mod extract_loops {
         assert_eq!(loop_of(stray, 3), None);
     }
 }
+
+/// Extract Function: which selections are refused and why.
+mod extract_region {
+    use myde_core::extract::{ExtractError, region};
+    use myde_core::lexer::Lang;
+    use ropey::Rope;
+
+    fn reg(text: &str, first: usize, last: usize) -> Result<(usize, Option<usize>), ExtractError> {
+        region(&Rope::from_str(text), Lang::C, first, last).map(|r| (r.fn_open, r.loop_start))
+    }
+
+    /// A label opening the function body is a label like any other: a `goto` outside may not
+    /// jump into the lines, and a `goto` back after the lines makes a loop around them.
+    #[test]
+    fn a_label_at_the_start_of_the_body_counts() {
+        let first = "void f(int n) {\nagain:\n    n--;\n    if (n) goto again;\n}\n";
+        assert_eq!(reg(first, 1, 2), Err(ExtractError::Label));
+        assert_eq!(reg(first, 2, 2), Ok((14, Some(16))));
+        let second = "void f(int n) {\n    g();\nagain:\n    n--;\n    if (n) goto again;\n}\n";
+        assert_eq!(reg(second, 2, 3), Err(ExtractError::Label));
+        assert_eq!(reg(second, 3, 3), Ok((14, Some(25))));
+        let forward = "void f(int n) {\n    n++;\nend:\n    n--;\n    goto end;\n}\n";
+        assert_eq!(reg(forward, 1, 1), Ok((14, None)), "a label after the lines is no loop");
+    }
+
+    /// `continue` needs its loop selected; another block among the lines does not count.
+    #[test]
+    fn jumps_need_their_own_loop() {
+        let c = "void f(int n) {\n    for (;;) {\n        if (n) continue;\n        n--;\n    }\n}\n";
+        assert_eq!(reg(c, 2, 2), Err(ExtractError::Jump));
+        assert!(reg(c, 1, 4).is_ok());
+        let b = "void f(int n) {\n    for (;;) {\n        if (n) { n--; }\n        break;\n    }\n}\n";
+        assert_eq!(reg(b, 2, 3), Err(ExtractError::Jump));
+    }
+
+    /// The function is the outermost block after `name(…)`: a macro loop inside it is no function;
+    /// the closing brace may not be selected.
+    #[test]
+    fn the_function_is_the_outer_block() {
+        let m = "void f(int n) {\n    list_for_each(n) {\n        n--;\n    }\n}\n";
+        assert_eq!(reg(m, 2, 2), Ok((14, None)));
+        assert_eq!(reg("void f(void) {\n    g();\n}\n", 1, 2), Err(ExtractError::OutsideFunction));
+    }
+
+    /// The `while` of a `do` is found by its own braces, not by the first block before it.
+    #[test]
+    fn the_while_of_a_do_after_another_block() {
+        let d = "void f(int x) {\n    if (x) { x++; }\n    do {\n        x++;\n    }\n    while (x < 3);\n}\n";
+        assert_eq!(reg(d, 5, 5), Err(ExtractError::Partial));
+    }
+
+    /// The body of a braceless `if` is one statement, even with braces, `else` or `do … while`
+    /// in it.
+    #[test]
+    fn one_statement_with_inner_blocks() {
+        let e = "void f(int x, int y) {\n    if (x)\n        if (y) { a(); } else { b(); }\n    c();\n}\n";
+        assert!(reg(e, 2, 2).is_ok());
+        assert!(reg("void f(int x) {\n    if (x)\n        do { x--; } while (x);\n}\n", 2, 2).is_ok());
+        assert!(reg("void f(int x) {\n    if (x)\n        s = (struct S){ 1 };\n}\n", 2, 2).is_ok());
+        assert_eq!(reg("void f(int x) {\n    if (x)\n        a(); b();\n}\n", 2, 2), Err(ExtractError::Partial));
+    }
+}

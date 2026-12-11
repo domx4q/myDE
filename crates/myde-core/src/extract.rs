@@ -338,7 +338,8 @@ pub fn region(rope: &Rope, lang: Lang, first: usize, last: usize) -> Result<Regi
     }
     // Labels (`name:` at the start of a statement): one of the lines must not be the target of a
     // `goto` outside them; one before them with a `goto` after them makes a loop around them.
-    let body_code: Vec<&(usize, usize, Tok)> = code.iter().filter(|s| fn_open < s.0 && s.1 <= fn_close).collect();
+    // With the body's `{`: a label opening the body has a token before it like any other.
+    let body_code: Vec<&(usize, usize, Tok)> = code.iter().filter(|s| fn_open <= s.0 && s.1 <= fn_close).collect();
     let gotos = |name: &str, place: &dyn Fn(usize) -> bool| {
         body_code.windows(2).any(|w| place(w[0].0) && text_of(w[0]) == "goto" && text_of(w[1]) == name)
     };
