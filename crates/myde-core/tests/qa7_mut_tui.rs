@@ -238,3 +238,57 @@ fn a_plain_python_string_is_not_triple() {
 fn toml_literal_strings_end_at_the_next_quote() {
     assert_eq!(strings(lang("toml"), r"k = 'a\' # c", LexState::Normal).0, [r"'a\'"]);
 }
+
+/// All tokens of `line` with their texts.
+#[allow(dead_code)]
+fn all(lang: Lang, line: &str) -> Vec<(String, Tok)> {
+    let chars: Vec<char> = line.chars().collect();
+    lex_line(lang, line, LexState::Normal).0.iter().map(|s| (chars[s.start..s.end].iter().collect(), s.tok)).collect()
+}
+
+/// Markdown in the editor: quotes are comments, list markers and numbers with a dot are marks,
+/// inline code runs from backtick to backtick.
+#[cfg(feature = "lang-data")]
+#[test]
+fn markdown_lines_in_the_editor() {
+    let md = lang("markdown");
+    assert_eq!(all(md, "> zitat `x`"), [("> zitat `x`".to_string(), Tok::Comment)]);
+    assert_eq!(toks(md, "- a `b` c", Tok::Punct), ["-"]);
+    assert_eq!(toks(md, "- a `b` c", Tok::String), ["`b`"]);
+    assert!(toks(md, "-a `b`", Tok::Punct).is_empty());
+    assert_eq!(toks(md, "12. x `c`", Tok::Punct), ["12."]);
+    assert_eq!(toks(md, "12. x `c`", Tok::String), ["`c`"]);
+    assert!(toks(md, "12 x", Tok::Punct).is_empty());
+    assert_eq!(toks(md, "`a` und `b` `c", Tok::String), ["`a`", "`b`"]);
+    let spans = lex_line(md, "1. `c`", LexState::Normal).0;
+    assert!(spans.windows(2).all(|w| w[0].end <= w[1].start), "{spans:?}");
+}
+
+/// YAML: document markers, list dashes and `key:` only with a blank (or the end) after the colon;
+/// TOML has no document markers.
+#[cfg(feature = "lang-data")]
+#[test]
+fn yaml_markers_dashes_and_keys() {
+    let yaml = lang("yaml");
+    assert_eq!(toks(yaml, "--- x", Tok::Preproc), ["--- x"]);
+    assert_eq!(toks(yaml, "...", Tok::Preproc), ["..."]);
+    assert!(toks(lang("toml"), "--- = 1", Tok::Preproc).is_empty());
+    assert_eq!(toks(yaml, "- a: 1", Tok::Punct).first().map(String::as_str), Some("-"));
+    assert_eq!(toks(yaml, "- a: 1", Tok::Function), ["a"]);
+    assert!(toks(yaml, "a:b", Tok::Function).is_empty());
+}
+
+/// Makefile: targets and variables (`?=`/`+=` not part of the name), keywords and recipe lines
+/// are neither.
+#[cfg(feature = "lang-data")]
+#[test]
+fn makefile_targets_variables_recipes() {
+    let make = myde_core::lang::all().into_iter().find(|l| l.id == "makefile").unwrap();
+    assert_eq!(toks(make, "all: main.o", Tok::Function), ["all"]);
+    assert!(toks(make, "all: main.o", Tok::Type).is_empty());
+    let cc = toks(make, "CC ?= gcc", Tok::Type);
+    assert!(cc.len() == 1 && cc[0].trim() == "CC", "{cc:?}");
+    assert!(toks(make, "\techo a: b", Tok::Function).is_empty(), "a recipe line");
+    assert!(toks(make, "foo $(x)", Tok::Function).is_empty());
+    assert!(toks(make, "export CC = gcc", Tok::Type).iter().all(|t| !t.contains("export")));
+}
