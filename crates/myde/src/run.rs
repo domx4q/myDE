@@ -217,7 +217,7 @@ fn resolve(path: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
 /// rustc names files relative to it.
 fn cargo_workspace(dir: &Path, root: &Path) -> Option<PathBuf> {
     let has_table = |d: &Path| {
-        std::fs::read_to_string(d.join("Cargo.toml"))
+        myde_core::fileio::read_text(&d.join("Cargo.toml"), 1 << 20)
             .is_ok_and(|t| t.lines().any(|l| l.trim_start().starts_with("[workspace")))
     };
     dir.ancestors().take_while(|d| d.starts_with(root)).find(|d| has_table(d)).map(Path::to_path_buf)

@@ -23,12 +23,9 @@ pub fn path(root: &Path) -> PathBuf {
 
 /// The options of the subproject `root`; none without a file, none and a message when broken.
 pub fn load(root: &Path) -> (BuildOptions, Option<String>) {
-    let mut text = String::new();
     // At most 64 KB: a planted link to /dev/zero must not eat the memory.
-    let read = std::fs::File::open(path(root))
-        .and_then(|f| std::io::Read::read_to_string(&mut std::io::Read::take(f, 1 << 16), &mut text));
-    match read {
-        Ok(_) => match toml::from_str::<BuildOptions>(&text) {
+    match myde_core::fileio::read_text(&path(root), 1 << 16) {
+        Ok(text) => match toml::from_str::<BuildOptions>(&text) {
             Ok(o) => (o, None),
             Err(e) => {
                 let e = crate::config::toml_error(&text, &e);
