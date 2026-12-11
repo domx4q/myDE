@@ -620,4 +620,66 @@ Kaputte Dateien ändern nichts: myDE nimmt dann die eingebauten Werte und sagt, 
 
 ### Eigene Aktionen
 
+Jeder Block `[tools.<name>]` in `config.toml` wird eine Aktion (wie „External Tools“ in JetBrains):
+`Ctrl+Shift+A` findet sie als „Tool: <name>“, `key` gibt ihr eine Taste, und in `keymap.xml` heißt sie
+`myDE.Tool.<name>`. Gespeichert in myDE gilt eine Änderung sofort, auch die Taste.
+
+```toml
+# Markierte Zeilen sortieren (ohne Markierung: die ganze Datei); Ctrl+Z nimmt es zurück.
+[tools.sortieren]
+command = ["sort"]
+input = "selection"
+output = "replace"
+key = "control alt K"
+
+# Datum an der Schreibmarke einfügen.
+[tools.datum]
+command = ["date", "+%d.%m.%Y"]
+output = "insert"
+save = false
+
+# Die Datei ohne Sanitizer bauen und unter valgrind starten, im Run-Fenster (Ctrl+F2 stoppt,
+# Ctrl+F5 wiederholt; valgrind verträgt kein -fsanitize, mit dem Shift+F10 baut).
+[tools.valgrind]
+command = ["sh", "-c", "mkdir -p build && gcc -g -O0 -o build/valgrind \"$1\" -lm && valgrind --leak-check=full ./build/valgrind", "sh", "{file}"]
+key = "control alt G"
+```
+
+| Schlüssel | Bedeutung (Standard) |
+|---|---|
+| `command` | Programm und Argumente, **ohne Shell**: Pipes, `>` und `*` nur mit `["sh", "-c", "…"]` |
+| `key` | Taste wie in `keymap.xml` (`"control alt W"`, `"shift F12"`); leer: nur `Ctrl+Shift+A` |
+| `input` | was das Programm auf stdin bekommt: `none` (nichts), `selection` (Markierung, ohne: ganze Datei), `file` (ganze Datei, wie im Editor) |
+| `output` | `run` (Run-Fenster, Standard), `replace` (ersetzt Markierung, ohne: ganze Datei), `insert` (an der Schreibmarke), `message` (Statuszeile; mehrere Zeilen in einem Fenster), `none` |
+| `save` | vorher alle Dateien speichern (`true`) |
+| `timeout` | Sekunden, nach denen ein Tool außerhalb des Run-Fensters gestoppt wird (`10`, höchstens 3600) |
+
+Platzhalter in den Argumenten: `{file}` (Pfad der aktiven Datei), `{dir}` (ihr Ordner), `{root}`
+(Projektordner), `{stem}` (Dateiname ohne Endung), `{line}` und `{column}` (Schreibmarke, ab 1),
+`{selection}` (markierter Text), `{word}` (Wort an der Schreibmarke). Jeder wird zu genau einem
+Argument, auch mit Leerzeichen; andere `{…}` bleiben stehen. Das Programm läuft im Projektordner.
+
+- myDE wartet nie auf ein Tool: es läuft im Hintergrund, die Statuszeile zeigt „läuft …“; ein zweites
+  startet erst, wenn das erste fertig ist. Mehr als 10 MB Ausgabe oder `timeout` überschritten:
+  gestoppt, nichts geändert.
+- `replace`/`insert` ändern die Datei, in der das Tool gestartet wurde – als **ein** Rückgängig-Schritt,
+  auch wenn inzwischen ein anderer Tab vorne ist. Wurde die Datei inzwischen bearbeitet oder
+  geschlossen, ändert myDE nichts und sagt es. In schreibgeschützten Dateien und Notizen starten sie
+  gar nicht.
+- Ein Zeilenumbruch am Ende der Ausgabe, den der ersetzte Text nicht hat, fällt weg (`date`, `sort`
+  über eine Markierung ohne Zeilenende). Leere Ausgabe ersetzt nie Text. Ausgabe, die kein UTF-8 ist,
+  wird wie eine Datei als ISO-8859-1 gelesen; Binärdaten werden abgelehnt.
+- Endet das Programm mit einem Fehler (Code ≠ 0), bleibt der Text, wie er war; die Statuszeile zeigt
+  die erste Zeile seiner Fehlerausgabe.
+- Mehrere Schreibmarken: es zählt nur die Hauptmarke (Markierung, `{line}`, Einfügestelle).
+- Tasten: Nennt `keymap.xml` die Aktion `myDE.Tool.<name>` (auch ohne Taste), gilt nur das, `key` wird
+  ignoriert. Sonst gewinnt `key` gegen jede andere Belegung derselben Taste (wie die neueste Zuordnung
+  in JetBrains) – `key = "control D"` nimmt also „Duplicate Line“ die Taste. Zwei Tools mit derselben
+  Taste: das im Alphabet spätere.
+- Fehler im Block (leeres `command`, unbekanntes `input`/`output`, eine Taste, die es nicht gibt,
+  Name mit anderen Zeichen als Buchstaben, Ziffern, `_` und `-`): das Tool fehlt in `Ctrl+Shift+A`,
+  die Statuszeile und `myde --check` nennen den Grund.
+- `output = "run"` ohne Run-Fenster (Funktion `run` abgeschaltet oder nicht eingebaut): eine Meldung,
+  dann `output = "message"` nehmen.
+
 ### Verhalten des Editors
