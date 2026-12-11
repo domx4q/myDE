@@ -471,3 +471,70 @@ fn pick_menus_never_apply_to_another_file_with_the_same_version() {
         let _ = fs::remove_dir_all(&d);
     }
 }
+
+/// O4: the automatic `variables` requests behind a C++ reference row (`Target`) and behind an
+/// evaluated struct (`Members`) are given up after 10 s like an opened row's; a slow pretty
+/// printer no longer ends the whole session. `examples/fake_dap` stands in for gdb and never
+/// answers those two; the app's clock is moved on instead of sleeping.
+#[cfg(feature = "debugger")]
+#[test]
+fn slow_reference_and_member_answers_do_not_end_the_debug_session() {
+    use std::time::{Duration, Instant};
+    if std::process::Command::new("gcc").arg("--version").output().is_err() {
+        eprintln!("gcc fehlt – übersprungen");
+        return;
+    }
+    let d = tmp("fake-dap");
+    let bin = Path::new(env!("CARGO_BIN_EXE_myde")).with_file_name("examples/fake_dap");
+    let main = d.join("main.c");
+    let script = json!({
+        "initialize": {"supportsConfigurationDoneRequest": true},
+        "then": {"initialize": [{"event": "initialized"}],
+                 "configurationDone": [{"event": "stopped", "body": {"reason": "breakpoint", "threadId": 1}}]},
+        "stackTrace": {"stackFrames": [{"id": 1, "name": "main", "source": {"path": main}, "line": 1}]},
+        "scopes": {"scopes": [{"name": "Locals", "variablesReference": 1}]},
+        "evaluate": {"result": "{x = 1}", "variablesReference": 6},
+        "variables": {"1": {"variables": [{"name": "r", "value": "@0x7ffc1234: 5", "variablesReference": 5}]},
+                      "5": null, "6": null},
+        "record": d.join("dap.log"),
+    });
+    fs::write(d.join("dap.json"), script.to_string()).unwrap();
+    let cfg = format!(
+        "[lsp]\ncommand = []\n[debugger]\ncommand = [{:?}, {:?}]\n",
+        bin.display().to_string(),
+        d.join("dap.json").display().to_string()
+    );
+    fs::write(d.join("config/config.toml"), cfg).unwrap();
+    let mut a = app_with(&d, &[("main.c", "int main(void) {\n    return 0;\n}\n")]);
+    key(&mut a, KeyCode::F(9), M::SHIFT);
+    let until = |a: &mut App, done: &dyn Fn(&App) -> bool| {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !done(a) && Instant::now() < end {
+            a.tick(Instant::now());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        done(a)
+    };
+    assert!(until(&mut a, &|a| a.debug.vars.iter().any(|v| v.name == "r")), "{:?}", a.status());
+    // `r` is a C++ reference: its target is asked for (and never answered). Then Alt+F8 on a
+    // struct: its members are asked for (never answered either).
+    key(&mut a, KeyCode::F(8), M::ALT);
+    typ(&mut a, "s");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    a.tick(Instant::now());
+    let asked = |_: &App| {
+        let log = fs::read_to_string(d.join("dap.log")).unwrap_or_default();
+        log.contains("\"variablesReference\":5") && log.contains("\"variablesReference\":6")
+    };
+    assert!(until(&mut a, &asked), "{:?}", fs::read_to_string(d.join("dap.log")));
+    // 11 s later: both given up, the session goes on.
+    a.tick(Instant::now() + Duration::from_secs(11));
+    assert!(a.debug_active(), "session ended: {:?}", a.status());
+    assert!(a.status().is_some_and(|s| s.contains("zu langsam")), "{:?}", a.status());
+    // The answers that never come keep nothing waiting: later ticks do not end it either.
+    a.tick(Instant::now() + Duration::from_secs(30));
+    assert!(a.debug_active(), "session ended: {:?}", a.status());
+    a.stop_debug();
+    assert!(until(&mut a, &|a| !a.debug_active()), "{:?}", a.status());
+    let _ = fs::remove_dir_all(&d);
+}

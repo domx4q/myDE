@@ -22,8 +22,9 @@ use std::time::{Duration, Instant};
 
 /// gdb understands DAP from this version on.
 pub const GDB_DAP: u32 = 14;
-/// A request without an answer for this long ends the session; a `variables` request is only
-/// given up (gdb may just be slow with a big value).
+/// A request without an answer for this long ends the session; a `variables` request (also the
+/// automatic ones for a reference's target and an evaluated value's members) is only given up
+/// (gdb may just be slow with a big value or a pretty printer).
 const ANSWER_LIMIT: Duration = Duration::from_secs(10);
 /// While gdb still works on a given-up `variables` request, other requests wait this long.
 const BUSY_LIMIT: Duration = Duration::from_secs(60);
@@ -121,7 +122,8 @@ enum Pending {
     Scopes(u64),
     /// Stop, reference, first element (0 unless a page further down).
     Variables(u64, i64, usize),
-    /// A `variables` request given up after `ANSWER_LIMIT`: its answer is dropped.
+    /// A `variables`, `Target` or `Members` request given up after `ANSWER_LIMIT`: its answer is
+    /// dropped.
     Late,
     Evaluate(String),
     /// The members of an evaluated struct or array: expression, its own text, number of elements.
@@ -605,7 +607,8 @@ impl App {
             .pending
             .iter()
             .filter(|(_, (p, t))| {
-                matches!(p, Pending::Variables(..)) && now.saturating_duration_since(*t) >= ANSWER_LIMIT
+                matches!(p, Pending::Variables(..) | Pending::Target(..) | Pending::Members(..))
+                    && now.saturating_duration_since(*t) >= ANSWER_LIMIT
             })
             .map(|(seq, _)| *seq)
             .collect();
@@ -645,18 +648,25 @@ impl App {
         self.debug_request("stackTrace", json!({"threadId": thread, "startFrame": 0, "levels": 50}), what);
     }
 
-    /// A slow `variables` answer must not end the session: the row closes again (Right retries)
-    /// and the answer, when it comes, is dropped.
+    /// A slow `variables` answer must not end the session: the row closes again (Right retries),
+    /// a reference row keeps showing the address, an evaluated value is not shown; the answer,
+    /// when it comes, is dropped.
     fn give_up_variables(&mut self, seq: i64, now: Instant) {
         let Some(s) = &mut self.debug.session else { return };
-        let Some((Pending::Variables(stop, reference, start), _)) = s.pending.insert(seq, (Pending::Late, now)) else {
-            return;
-        };
-        if stop == self.stop_no() && self.debug.phase == Phase::Stopped {
-            if let Some(at) = self.var_waiting(reference, start) {
-                self.debug.vars[at].expanded = false;
+        let Some((what, _)) = s.pending.insert(seq, (Pending::Late, now)) else { return };
+        let current = |a: &App, stop: u64| stop == a.stop_no() && a.debug.phase == Phase::Stopped;
+        match what {
+            Pending::Variables(stop, reference, start) if current(self, stop) => {
+                if let Some(at) = self.var_waiting(reference, start) {
+                    self.debug.vars[at].expanded = false;
+                }
+                self.set_error("gdb antwortet zu langsam – Variablen nicht geladen");
             }
-            self.set_error("gdb antwortet zu langsam – Variablen nicht geladen");
+            Pending::Target(stop, _) if current(self, stop) => {
+                self.set_error("gdb antwortet zu langsam – Ziel einer Referenz nicht geladen");
+            }
+            Pending::Members(expr, ..) => self.set_error(format!("gdb antwortet zu langsam – {expr} nicht geladen")),
+            _ => {}
         }
     }
 
