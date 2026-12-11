@@ -18,7 +18,11 @@ pub struct Entry {
     pub summary: String,
     #[serde(default)]
     pub keywords: String,
+    #[serde(default)]
     pub text: String,
+    /// `glossary.toml`: removes the built-in entry with this `topic` and `name`.
+    #[serde(default)]
+    pub disabled: bool,
 }
 
 #[derive(Deserialize)]
@@ -40,11 +44,20 @@ pub fn load(config_dir: &Path) -> (Vec<Entry>, Option<String>) {
     };
     let err = match own {
         Ok(own) => {
+            let mut empty = Vec::new();
             for e in own {
+                // A forgotten text keeps the built-in entry (and is reported).
+                if !e.disabled && e.text.trim().is_empty() {
+                    empty.push(e.name);
+                    continue;
+                }
                 list.retain(|o| !(o.topic == e.topic && o.name == e.name));
-                list.push(e);
+                if !e.disabled {
+                    list.push(e);
+                }
             }
-            None
+            (!empty.is_empty())
+                .then(|| format!("glossary.toml: ohne text: {} (abschalten: disabled = true)", empty.join(", ")))
         }
         Err(e) => Some(e),
     };
@@ -174,7 +187,14 @@ pub fn rank_items(query: &str, items: &[GotoItem]) -> Vec<usize> {
         .map(|it| {
             let mut f = it.key.split('\n').map(String::from);
             let mut next = || f.next().unwrap_or_default();
-            Entry { name: next(), summary: next(), keywords: next(), topic: next(), text: String::new() }
+            Entry {
+                name: next(),
+                summary: next(),
+                keywords: next(),
+                topic: next(),
+                text: String::new(),
+                disabled: false,
+            }
         })
         .collect();
     rank(query, &entries)
@@ -274,6 +294,7 @@ mod tests {
             summary: "Zeilen zählen".into(),
             keywords: "anzahl".into(),
             text: "wc -l datei".into(),
+            disabled: false,
         }];
         assert_eq!(rank("zeilen völlig ganz anders", &e), Vec::<usize>::new(), "half the words at least");
         assert_eq!(rank("", &e), [0]);
@@ -298,6 +319,21 @@ mod tests {
         assert_eq!(list.len(), builtin().len() + 1);
         assert_eq!(list.iter().filter(|x| x.name == first.name && x.topic == first.topic).count(), 1);
         assert!(list.iter().any(|x| x.summary == "eigen") && list.iter().any(|x| x.name == "bitinv"));
+        // Switched off; a forgotten text keeps the built-in entry and is reported.
+        let second = builtin().remove(1);
+        std::fs::write(
+            d.join("glossary.toml"),
+            format!(
+                "[[entry]]\nname = \"{}\"\ntopic = \"{}\"\ndisabled = true\n\n[[entry]]\nname = \"{}\"\ntopic = \"{}\"\n",
+                first.name, first.topic, second.name, second.topic
+            ),
+        )
+        .unwrap();
+        let (list, err) = load(&d);
+        assert_eq!(list.len(), builtin().len() - 1);
+        assert!(!list.iter().any(|x| x.name == first.name && x.topic == first.topic));
+        assert!(list.contains(&second));
+        assert!(err.unwrap().contains(&format!("ohne text: {}", second.name)));
         std::fs::write(d.join("glossary.toml"), "[[entry]\n").unwrap();
         let (list, err) = load(&d);
         assert!(err.unwrap().starts_with("glossary.toml:"));

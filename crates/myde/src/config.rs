@@ -16,6 +16,201 @@ pub struct Config {
     pub notes: NotesConfig,
     pub features: FeaturesConfig,
     pub sql: SqlConfig,
+    /// `[run]` and `[run.<id>]`: how Shift+F10 runs a file (overrides the automatic choice).
+    pub run: RunConfig,
+    /// `[debugger]`: the gdb that Shift+F9 starts.
+    pub debugger: DebuggerConfig,
+    /// `[lint.<id>]`: checker for diagnostics without a language server (C: gcc, Shell: shellcheck).
+    pub lint: LintConfig,
+    /// `[clipboard]`: programs for the system clipboard.
+    pub clipboard: ClipboardConfig,
+    /// `[files]`: which language a file name means.
+    pub files: FilesConfig,
+    /// `[theme]`: colors over the built-in Darcula ones (`keyword = "#CC7832"`).
+    pub theme: ThemeConfig,
+    /// `[gui]`: window of myde-gui.
+    pub gui: GuiConfig,
+    /// `[tools.<name>]`: own actions (External Tools): a command, a key, Ctrl+Shift+A.
+    pub tools: ToolsConfig,
+}
+
+/// `[run]`: environment of every run and debug session; `[run.<id>] command = […]` replaces the
+/// automatic run of one language (placeholders `{file}`, `{dir}`, `{root}`, `{stem}`).
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct RunConfig {
+    pub env: std::collections::BTreeMap<String, String>,
+    #[serde(flatten)]
+    pub languages: std::collections::BTreeMap<String, CommandConfig>,
+}
+
+/// `[debugger]`.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct DebuggerConfig {
+    /// gdb (≥ 14, with DAP); further arguments are passed on before `-i dap`.
+    pub command: Vec<String>,
+}
+
+impl Default for DebuggerConfig {
+    fn default() -> Self {
+        Self { command: vec!["gdb".into()] }
+    }
+}
+
+impl RunConfig {
+    /// `[run] env` as it applies: what `env_problem` reports is left out.
+    pub fn env_pairs(&self) -> Vec<(String, String)> {
+        self.env.iter().filter(|(k, v)| env_problem(k, v).is_none()).map(|(k, v)| (k.clone(), v.clone())).collect()
+    }
+
+    /// The own command of language `id` (`[run.<id>] command`); `None`: the automatic run.
+    pub fn command_of(&self, id: &str) -> Option<&[String]> {
+        let c = &self.languages.get(id)?.command;
+        c.first().is_some_and(|p| !p.trim().is_empty()).then_some(c.as_slice())
+    }
+}
+
+/// Why `[run] env` cannot set `name = value`: a name a shell could not use (like `.myde/run.toml`
+/// refuses it), a NUL byte (no process can get it) or a line break (gdb takes each variable as a
+/// command line).
+pub(crate) fn env_problem(name: &str, value: &str) -> Option<String> {
+    let var = name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !var {
+        Some(format!("[run] env „{name}“ ist kein Variablenname"))
+    } else if value.contains(['\0', '\n', '\r']) {
+        Some(format!("[run] env.{name}: Zeilenumbruch oder NUL im Wert"))
+    } else {
+        None
+    }
+}
+
+/// `[run.<id>] command` and `[debugger] command` whose first element (the program) is empty: the
+/// automatic run and plain gdb take over. `[]` is no mistake, it means just that.
+fn empty_programs(table: &toml::Table) -> Vec<String> {
+    let runs = table.get("run").and_then(toml::Value::as_table).into_iter().flatten();
+    let runs = runs.filter_map(|(id, t)| Some((format!("[run.{id}]"), t.as_table()?.get("command")?)));
+    let gdb = table.get("debugger").and_then(|d| d.as_table()?.get("command")).map(|c| ("[debugger]".to_string(), c));
+    runs.chain(gdb)
+        .filter(|(_, c)| {
+            c.as_array().and_then(|a| a.first()).and_then(toml::Value::as_str).is_some_and(|p| p.trim().is_empty())
+        })
+        .map(|(section, _)| format!("{section} command: das Programm (erstes Element) fehlt"))
+        .collect()
+}
+
+/// `[lint.<id>] command = […]`: reads the text on stdin, prints `…:line:col: severity: message`
+/// lines; `[]` switches the built-in one off.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct LintConfig {
+    #[serde(flatten)]
+    pub languages: std::collections::BTreeMap<String, CommandConfig>,
+}
+
+/// `[clipboard]`: empty lists use wl-copy, xclip or xsel (whichever works).
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct ClipboardConfig {
+    /// Reads the text on stdin.
+    pub copy: Vec<String>,
+    /// Writes the text on stdout.
+    pub paste: Vec<String>,
+}
+
+/// `[files]`.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct FilesConfig {
+    /// File name or glob (`"*.inc"`, `"Jenkinsfile"`) → language id (`"c"`, `"shellscript"`).
+    pub associations: std::collections::BTreeMap<String, String>,
+}
+
+/// `[theme]`: color name (field of the theme) → `"#rrggbb"`.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct ThemeConfig {
+    #[serde(flatten)]
+    pub colors: std::collections::BTreeMap<String, String>,
+}
+
+/// `[gui]`: `MYDE_GUI_FONT` / `MYDE_GUI_SIZE` still win.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct GuiConfig {
+    /// Font file (empty: the system's monospace font).
+    pub font: String,
+    /// Font size in pixels at 100 % (0: the built-in size).
+    pub size: u32,
+}
+
+/// `[tools.<name>]`.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct ToolsConfig {
+    #[serde(flatten)]
+    pub tools: std::collections::BTreeMap<String, ToolConfig>,
+}
+
+/// One own action (action id `myDE.Tool.<name>`, see tools.rs).
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct ToolConfig {
+    /// Program and arguments (no shell); placeholders `{file}`, `{dir}`, `{root}`, `{stem}`,
+    /// `{line}`, `{column}`, `{selection}`, `{word}`.
+    pub command: Vec<String>,
+    /// Key in keymap.xml notation (`"control alt T"`), empty: only Ctrl+Shift+A.
+    pub key: String,
+    /// What goes to stdin: `none`, `selection` (else the whole file), `file`.
+    pub input: String,
+    /// Where stdout goes: `run` (Run window), `replace` (the selection, else the file),
+    /// `insert` (at the caret), `message` (status bar), `none`.
+    pub output: String,
+    /// Save all files first.
+    pub save: bool,
+    /// Seconds until a tool outside the Run window is stopped.
+    pub timeout: u64,
+}
+
+impl Default for ToolConfig {
+    fn default() -> Self {
+        Self {
+            command: Vec::new(),
+            key: String::new(),
+            input: "none".into(),
+            output: "run".into(),
+            save: true,
+            timeout: 10,
+        }
+    }
+}
+
+/// Longest `timeout` of a tool (an hour).
+pub const TOOL_TIMEOUT_MAX: u64 = 3600;
+
+/// Why the tool `name` cannot be used (it is then not offered at all).
+pub(crate) fn tool_error(name: &str, t: &ToolConfig) -> Option<String> {
+    let bad = |what: String| Some(format!("[tools.{name}] {what}"));
+    if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-') {
+        return Some(format!("[tools.{name}]: Name nur aus Buchstaben, Ziffern, _ und -"));
+    }
+    if t.command.first().is_none_or(|p| p.trim().is_empty()) {
+        return bad("command fehlt (z. B. [\"sort\"])".into());
+    }
+    if !["none", "selection", "file"].contains(&t.input.as_str()) {
+        return bad(format!("input „{}“ gibt es nicht (none, selection, file)", t.input));
+    }
+    if !["run", "replace", "insert", "message", "none"].contains(&t.output.as_str()) {
+        return bad(format!("output „{}“ gibt es nicht (run, replace, insert, message, none)", t.output));
+    }
+    if !t.key.trim().is_empty() && myde_keymap::KeyStroke::parse_java(&t.key).is_none() {
+        return bad(format!("key „{}“ ist keine Taste (z. B. \"control alt W\")", t.key));
+    }
+    if t.timeout == 0 || t.timeout > TOOL_TIMEOUT_MAX {
+        return bad(format!("timeout {} – 1 bis {TOOL_TIMEOUT_MAX} Sekunden", t.timeout));
+    }
+    None
 }
 
 /// `[sql]`: what Shift+F10 runs an SQL file with; a comment in the file (`-- postgres: db`,
@@ -70,11 +265,27 @@ pub(crate) fn problems(text: &str) -> Option<String> {
         };
         for (k, v) in entries {
             match v.as_table() {
-                // [lsp.rust], [format.python]
-                Some(own) if name == "lsp" || name == "format" => {
+                // [run] env = { NAME = "wert" }
+                Some(own) if name == "run" && k == "env" => {
+                    wrong.extend(own.iter().filter_map(|(n, x)| match x.as_str() {
+                        Some(s) => env_problem(n, s),
+                        None => Some(format!("[run] env.{n} ist kein Text")),
+                    }));
+                }
+                // [lsp.rust], [format.python], [run.python], [lint.shellscript]
+                Some(own) if ["lsp", "format", "run", "lint"].contains(&name.as_str()) => {
                     unknown.extend(unknown_language(name, k));
                     unknown.extend(own.keys().filter(|o| *o != "command").map(|o| format!("[{name}.{k}] {o}")));
                 }
+                // [tools.kompilieren]
+                Some(own) if name == "tools" => wrong.extend(tool_problem(k, own)),
+                // [files] associations = { "*.inc" = "c" }
+                Some(own) if name == "files" && k == "associations" => {
+                    wrong.extend(own.iter().filter_map(|(pat, lang)| association_problem(pat, lang)));
+                }
+                // [theme] keyword = "#CC7832"
+                None if name == "theme" => wrong.extend(theme_problem(k, v)),
+                None if name == "gui" && k == "size" => wrong.extend(gui_size_problem(v)),
                 _ if !keys.contains_key(k) && !(name == "features" && keys.contains_key(&k.replace('-', "_"))) => {
                     unknown.push(format!("[{name}] {k}"));
                 }
@@ -82,6 +293,7 @@ pub(crate) fn problems(text: &str) -> Option<String> {
             }
         }
     }
+    wrong.extend(empty_programs(&table));
     if !unknown.is_empty() {
         wrong.insert(0, format!("unbekannt: {}", unknown.join(", ")));
     }
@@ -101,6 +313,78 @@ pub(crate) fn text_problem(key: &str, v: &str) -> Option<String> {
             Some(format!("engine „{v}“ gibt es nicht (sqlite oder postgres)"))
         }
         _ => None,
+    }
+}
+
+/// What in `[tools.<name>]` has no effect (unknown keys, an unknown `input`/`output`, an empty
+/// command, a key that is no keystroke).
+pub(crate) fn tool_problem(name: &str, tool: &toml::Table) -> Option<String> {
+    let known = toml::Table::try_from(ToolConfig::default()).ok()?;
+    let unknown: Vec<&str> = tool.keys().filter(|k| !known.contains_key(*k)).map(String::as_str).collect();
+    let unknown = (!unknown.is_empty()).then(|| format!("unbekannt: [tools.{name}] {}", unknown.join(", ")));
+    // A value of the wrong type makes the whole file unreadable: `Config::parse` reports that.
+    let error = ToolConfig::deserialize(toml::Value::Table(tool.clone())).ok().and_then(|t| tool_error(name, &t));
+    match (unknown, error) {
+        (Some(u), Some(e)) => Some(format!("{u}; {e}")),
+        (u, e) => u.or(e),
+    }
+}
+
+/// Why `[files] associations` cannot use `pattern = lang`.
+pub(crate) fn association_problem(pattern: &str, lang: &toml::Value) -> Option<String> {
+    let Some(id) = lang.as_str() else {
+        return Some(format!("[files] associations „{pattern}“: Sprache als Text"));
+    };
+    // Matched against the file name only (myde_core::lang::set_associations skips these).
+    if pattern.is_empty() || pattern.contains('/') {
+        return Some(format!("[files] associations „{pattern}“: nur Dateiname oder Muster wie „*.inc“, ohne Ordner"));
+    }
+    match myde_core::Lang::from_name(id) {
+        Some(l) if l.id == id => None,
+        Some(l) => Some(format!("[files] associations „{pattern}“ = „{id}“ – gemeint ist „{}“", l.id)),
+        // A language this build leaves out is no mistake (the same file serves every build).
+        None => myde_core::lang::CATALOG
+            .iter()
+            .all(|(f, _)| myde_core::lang::built(f))
+            .then(|| format!("[files] associations „{pattern}“: Sprache „{id}“ gibt es nicht")),
+    }
+}
+
+/// Why `[theme] key = value` changes no color.
+pub(crate) fn theme_problem(key: &str, value: &toml::Value) -> Option<String> {
+    let Some(text) = value.as_str() else { return Some(format!("[theme] {key}: Farbe als Text (\"#rrggbb\")")) };
+    myde_tui::theme::Theme::darcula().with_overrides([(&key.to_string(), &text.to_string())]).1.pop()
+}
+
+/// Why `[gui] size = value` keeps the built-in size.
+fn gui_size_problem(value: &toml::Value) -> Option<String> {
+    let size = value.as_integer()?;
+    (size != 0 && !GUI_SIZES.contains(&size)).then(|| {
+        format!("[gui] size {size} liegt nicht zwischen {} und {} (0: Standard)", GUI_SIZES.start(), GUI_SIZES.end())
+    })
+}
+
+/// Font sizes myde-gui takes (pixels at 100 %); others are clamped.
+pub const GUI_SIZES: std::ops::RangeInclusive<i64> = 6..=96;
+
+impl GuiConfig {
+    /// The font file: absolute, `~/…`, or relative to the config folder (a font brought along
+    /// with config.toml); `None` without one.
+    pub fn font_file(&self, config_dir: &Path) -> Option<std::path::PathBuf> {
+        let f = self.font.trim();
+        if f.is_empty() {
+            return None;
+        }
+        Some(match (f.strip_prefix("~/"), std::env::var_os("HOME")) {
+            (Some(rest), Some(home)) => std::path::PathBuf::from(home).join(rest),
+            _ => config_dir.join(f),
+        })
+    }
+
+    /// The font size in pixels at 100 %: `None` for the built-in one.
+    pub fn font_size(&self) -> Option<f32> {
+        let max = *GUI_SIZES.end() as u32;
+        (self.size != 0).then(|| self.size.clamp(*GUI_SIZES.start() as u32, max) as f32)
     }
 }
 
@@ -166,6 +450,14 @@ pub struct EditorConfig {
     pub use_tabs: bool,
     /// A quote or opening bracket typed over a selection surrounds it (Smart Keys).
     pub surround_selection: bool,
+    /// `(`, `[`, `{` get their closer (and it is stepped over, Backspace takes both).
+    pub auto_pair_brackets: bool,
+    /// The same for `"` and `'`.
+    pub auto_pair_quotes: bool,
+    /// Home goes to the first non-blank character first (off: always to the line start).
+    pub smart_home: bool,
+    /// The completion list opens while typing (off: only with Ctrl+Space).
+    pub completion_auto_popup: bool,
     pub autosave_idle_ms: u64,
     /// Vim mode at start (feature `vim`, Spec 11.6).
     pub vim: bool,
@@ -186,6 +478,10 @@ impl Default for EditorConfig {
             indent_size: 4,
             use_tabs: false,
             surround_selection: true,
+            auto_pair_brackets: true,
+            auto_pair_quotes: true,
+            smart_home: true,
+            completion_auto_popup: true,
             autosave_idle_ms: 2000,
             vim: false,
             highlight_usages: true,
@@ -298,7 +594,17 @@ impl Config {
     /// The settings with what in them has no effect; `Err` when the file cannot be used at all.
     pub fn read(dir: &Path) -> Result<(Config, Option<String>), String> {
         match std::fs::read_to_string(dir.join("config.toml")) {
-            Ok(s) => Config::parse(&s).map(|c| (c, problems(&s))),
+            Ok(s) => Config::parse(&s).map(|c| {
+                let missing =
+                    c.gui.font_file(dir).filter(|f| !f.is_file()).map(|f| {
+                        format!("[gui] font: {} gibt es nicht (myde-gui nimmt die Standardschrift)", f.display())
+                    });
+                let p = match (problems(&s), missing) {
+                    (Some(p), Some(m)) => Some(format!("{p}; {m}")),
+                    (p, m) => p.or(m.map(|m| format!("config.toml: {m}"))),
+                };
+                (c, p)
+            }),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((Config::default(), None)),
             Err(e) => Err(format!("config.toml: {e}")),
         }
@@ -319,6 +625,8 @@ impl Config {
             tab_width: self.editor.tab_width.clamp(1, 16),
             indent_unit,
             surround_selection: self.editor.surround_selection,
+            auto_pair_brackets: self.editor.auto_pair_brackets,
+            auto_pair_quotes: self.editor.auto_pair_quotes,
         }
     }
 }
@@ -359,7 +667,7 @@ mod tests {
         let (c, e) = Config::load(&d);
         assert!(e.is_none());
         assert_eq!((c.editor.tab_width, c.editor.autosave_idle_ms), (8, 2000));
-        assert_eq!(c.settings(), Settings { tab_width: 8, indent_unit: "\t".into(), surround_selection: true });
+        assert_eq!(c.settings(), Settings { tab_width: 8, indent_unit: "\t".into(), ..Settings::default() });
         std::fs::write(d.join("config.toml"), "[editor\n").unwrap();
         let (c, e) = Config::load(&d);
         assert_eq!(c, Config::default());
@@ -397,6 +705,39 @@ mod tests {
         assert_eq!(b.ldflags, ["-lm"]);
         let c: Config = toml::from_str("[build]\ncflags = [\"-Wall\"]\n").unwrap();
         assert_eq!((c.build.cflags.len(), c.build.cc.as_str()), (1, "gcc"));
+    }
+
+    #[test]
+    fn tools_default_override_and_problems() {
+        assert!(Config::default().tools.tools.is_empty());
+        let ok = "[tools.sortieren]\ncommand = [\"sort\"]\ninput = \"selection\"\noutput = \"replace\"\nkey = \"control alt S\"\n";
+        let c = Config::parse(ok).unwrap();
+        let t = &c.tools.tools["sortieren"];
+        assert_eq!((t.command.len(), t.save, t.timeout, t.output.as_str()), (1, true, 10, "replace"));
+        assert_eq!(problems(ok), None);
+        assert_eq!(tool_error("sortieren", t), None);
+        for name in ["datum", "Datum_einfügen", "a-b", "x1"] {
+            assert_eq!(tool_error(name, t), None, "{name}");
+        }
+        for name in ["", "a b", "a.b", "a/b", "{x}", "a\"b", "a\nb"] {
+            assert!(tool_error(name, t).is_some(), "{name:?}");
+        }
+        let bad = |body: &str| problems(&format!("[tools.t]\n{body}\n")).unwrap_or_default();
+        assert!(bad("command = []").contains("command fehlt"));
+        assert!(bad("command = [\" \", \"x\"]").contains("command fehlt"));
+        assert!(bad("command = [\"x\"]\ninput = \"alles\"").contains("input „alles“"));
+        assert!(bad("command = [\"x\"]\noutput = \"\"").contains("output „“"));
+        assert!(bad("command = [\"x\"]\nkey = \"control\"").contains("key „control“"));
+        assert!(bad("command = [\"x\"]\ntimeout = 99999").contains("timeout 99999"));
+        assert!(bad("command = [\"x\"]\nfoo = 1").contains("unbekannt: [tools.t] foo"));
+        assert!(bad("foo = 1").contains("unbekannt: [tools.t] foo; [tools.t] command fehlt"));
+        assert_eq!(bad("command = [\"x\"]\nkey = \"\""), "", "no key: only Ctrl+Shift+A");
+        assert!(problems("[tools]\nx = 1\n").unwrap().contains("[tools] x"));
+        // A wrong type makes the file unreadable as a whole (as everywhere), never a panic.
+        assert!(Config::parse("[tools.t]\ncommand = \"sort\"\n").is_err());
+        assert!(Config::parse("[tools.t]\ntimeout = -1\n").is_err());
+        let huge = format!("[tools.t]\ncommand = [{}]\n", vec!["\"x\""; 10_000].join(","));
+        assert_eq!(problems(&huge), None);
     }
 
     #[test]

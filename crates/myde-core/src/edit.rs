@@ -28,6 +28,11 @@ fn surround_closer(c: char) -> Option<char> {
     closing_of(c).or((c == '`').then_some('`'))
 }
 
+/// The pair of `c` (opener or closer) is completed and stepped over automatically.
+fn pairing_on(st: &Settings, c: char) -> bool {
+    if c == '"' || c == '\'' { st.auto_pair_quotes } else { st.auto_pair_brackets }
+}
+
 fn del(from: usize, to: usize) -> (Change, isize, isize) {
     (Change { from, to, text: String::new() }, 0, 0)
 }
@@ -150,7 +155,7 @@ fn aligned_with_open_brace(rope: &Rope, lang: Lang, line: usize, indent: &str) -
 
 pub fn type_char(doc: &Document, st: &Settings, c: char) -> Edit {
     // In Rust `'` mostly starts a lifetime: no closing quote.
-    let pairs = !(c == '\'' && doc.lang.rules.lifetimes);
+    let pairs = !(c == '\'' && doc.lang.rules.lifetimes) && pairing_on(st, c);
     let mut e = per_sel(doc, |rope, s| {
         let (from, to) = (s.from(), s.to());
         let prev = from.checked_sub(1).map(|i| rope.char(i));
@@ -166,7 +171,7 @@ pub fn type_char(doc: &Document, st: &Settings, c: char) -> Edit {
         let before = if quote { line_before(rope, from) } else { String::new() };
         let (open, escaped) = open_quote(&before, doc.lang);
         // Not over the closing quote after a `\`: in `"\|"` the typed `"` belongs to the text.
-        if s.is_empty() && next == Some(c) && is_closer(c) && !escaped {
+        if s.is_empty() && next == Some(c) && is_closer(c) && !escaped && pairing_on(st, c) {
             return (Change { from, to, text: String::new() }, 1, 1);
         }
         if s.is_empty() {
@@ -219,7 +224,7 @@ pub fn backspace(doc: &Document, st: &Settings) -> Edit {
         }
         let prev = rope.char(pos - 1);
         let before = line_before(rope, pos);
-        if closing_of(prev).is_some() && rope.get_char(pos) == closing_of(prev) {
+        if closing_of(prev).is_some() && rope.get_char(pos) == closing_of(prev) && pairing_on(st, prev) {
             if let Some(n) = closers_to_delete(rope, doc.lang, pos, &before, prev) {
                 return del(pos - 1, pos + n);
             }
@@ -554,6 +559,26 @@ mod tests {
         assert_eq!(typed("x = |;", '"'), "x = \"|\";");
         assert_eq!(typed("\"abc|\"", '"'), "\"abc\"|");
         assert_eq!(typed("don|", '\''), "don'|");
+    }
+
+    #[test]
+    fn auto_pairs_can_be_switched_off_apart() {
+        let no_brackets = Settings { auto_pair_brackets: false, ..st() };
+        let no_quotes = Settings { auto_pair_quotes: false, ..st() };
+        let t = |s: &str, st: &Settings, c: char| run(s, |d| Some(type_char(d, st, c)));
+        let bs = |s: &str, st: &Settings| run(s, |d| Some(backspace(d, st)));
+        assert_eq!(t("foo|", &no_brackets, '('), "foo(|");
+        assert_eq!(t("x = |", &no_brackets, '['), "x = [|");
+        assert_eq!(t("f(|)", &no_brackets, ')'), "f()|)", "no stepping over a closer it did not add");
+        assert_eq!(bs("(|)", &no_brackets), "|)");
+        assert_eq!(t("x = |;", &no_brackets, '"'), "x = \"|\";", "quotes still pair");
+        assert_eq!(t("x = |;", &no_quotes, '"'), "x = \"|;");
+        assert_eq!(t("\"abc|\"", &no_quotes, '"'), "\"abc\"|\"");
+        assert_eq!(bs("\"|\"", &no_quotes), "|\"");
+        assert_eq!(t("foo|", &no_quotes, '('), "foo(|)", "brackets still pair");
+        // Surrounding a selection is its own setting.
+        assert_eq!(t("«foo»", &no_brackets, '('), "(«foo»)");
+        assert_eq!(typed("{\n    |", '}'), t("{\n    |", &no_brackets, '}'), "a typed closing brace still dedents");
     }
 
     #[test]

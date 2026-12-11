@@ -157,6 +157,8 @@ pub struct App {
     pub git: crate::git::GitState,
     /// Vim mode (Spec 11.6).
     pub vim: crate::vim::VimState,
+    /// Own actions (`[tools.<name>]`): the one running in the background.
+    pub tools: crate::tools::ToolState,
     pub(crate) file_undo: Vec<crate::fileops::FileUndo>,
     /// Tree clipboard: path and whether it was cut.
     pub(crate) tree_clip: Option<(PathBuf, bool)>,
@@ -178,7 +180,10 @@ pub struct App {
     pub(crate) safe_delete_armed: Option<(PathBuf, usize, u64)>,
     /// gcc checking a file without clangd (Spec 15.2): file, version, its output once done.
     #[cfg(feature = "lsp")]
-    pub(crate) syntax_job: Option<(PathBuf, u64, std::sync::mpsc::Receiver<String>)>,
+    pub(crate) syntax_job: Option<(PathBuf, u64, std::sync::mpsc::Receiver<crate::offline::Checked>)>,
+    /// Problems of `[lint.<id>]` checkers already shown (each only once).
+    #[cfg(feature = "lsp")]
+    pub(crate) lint_noted: std::collections::HashSet<String>,
     /// Parameter name hints shown (setting, switchable for the session).
     pub(crate) inlay_hints: bool,
     pub(crate) back: Vec<(PathBuf, usize)>,
@@ -244,7 +249,10 @@ impl App {
         let state_err =
             (!myde_core::paths::writable(&opts.state_dir)).then(|| myde_core::paths::NO_BACKUPS.to_string());
         let (config, cfg_err) = Config::load(&opts.config_dir);
+        // Before any file is opened: decides the language of every path from now on.
+        myde_core::lang::set_associations(config.files.associations.iter().map(|(p, l)| (p.as_str(), l.as_str())));
         let inlay_hints = config.editor.inlay_hints;
+        let theme = Theme::darcula().with_overrides(&config.theme.colors).0;
         let (keymap, km_err) = Keymap::load_file(&opts.config_dir.join("keymap.xml"));
         let use_templates = crate::features::on(crate::features::Feature::Templates, &config);
         let (templates, tpl_err) =
@@ -268,6 +276,7 @@ impl App {
         let recent_file = opts.state_dir.join("recent").join(format!("{}.txt", hash_path(&root)));
         let bookmarks_file = opts.state_dir.join("bookmarks").join(format!("{}.txt", hash_path(&root)));
         let places_file = opts.state_dir.join("places").join(format!("{}.txt", hash_path(&root)));
+        let clipboard = Clipboard::new(opts.system_clipboard).with_commands(&config.clipboard);
         let mut app = App {
             docs: Vec::new(),
             active: 0,
@@ -278,9 +287,9 @@ impl App {
             config_dir: opts.config_dir.clone(),
             templates,
             glossary: Vec::new(),
-            theme: Theme::darcula(),
+            theme,
             overlay: Overlay::None,
-            clipboard: Clipboard::new(opts.system_clipboard),
+            clipboard,
             last_query: Query::default(),
             last_path_query: Query::default(),
             hint: None,
@@ -317,6 +326,7 @@ impl App {
             debug: Default::default(),
             git: Default::default(),
             vim: Default::default(),
+            tools: Default::default(),
             file_undo: Vec::new(),
             tree_clip: None,
             trash: myde_core::fileops::Trash::new(opts.state_dir.join("trash"), myde_core::fileops::TRASH_MAX),
@@ -332,6 +342,8 @@ impl App {
             safe_delete_armed: None,
             #[cfg(feature = "lsp")]
             syntax_job: None,
+            #[cfg(feature = "lsp")]
+            lint_noted: Default::default(),
             inlay_hints,
             back: Vec::new(),
             forward: Vec::new(),
@@ -371,6 +383,7 @@ impl App {
             .flatten()
             .and_then(|d| myde_core::paths::ignored_bundled_config(Some(&d)))
             .map(|bad| format!("{} wird ignoriert (für andere beschreibbar) – myde --check", bad.display()));
+        app.bind_tools();
         if let Some(e) = state_err.or(ignored_err).or(cfg_err).or(km_err).or(tpl_err) {
             app.set_error(e);
         }
@@ -661,6 +674,8 @@ impl App {
                 self.save_places();
                 if self.is_config_file(&path) {
                     self.reload_config();
+                } else {
+                    self.reload_other_settings(&path);
                 }
                 if path.file_name().is_some_and(|n| n == ".editorconfig") {
                     for dv in &mut self.docs {
@@ -859,6 +874,7 @@ impl App {
         #[cfg(feature = "find-in-path")]
         self.poll_find_path(now);
         self.poll_consoles(now);
+        self.tick_tools();
         self.tick_git(now);
     }
 

@@ -647,6 +647,9 @@ pub fn dispatch(app: &mut App, id: &str) -> bool {
     if !app.action_on(id) {
         return false;
     }
+    if let Some(name) = id.strip_prefix(crate::tools::PREFIX) {
+        return app.run_tool(name);
+    }
     if let Some(done) = app.reading_dispatch(id) {
         return done;
     }
@@ -673,7 +676,10 @@ pub fn dispatch(app: &mut App, id: &str) -> bool {
         "EditorDown" => sels(app, |d, st| Some(mv::vertical(d, st, extend, 1))),
         "EditorPreviousWord" => sels(app, |d, _| Some(mv::word_left(d, extend))),
         "EditorNextWord" => sels(app, |d, _| Some(mv::word_right(d, extend))),
-        "EditorLineStart" => sels(app, |d, _| Some(mv::line_start(d, extend))),
+        "EditorLineStart" => {
+            let smart = app.config.editor.smart_home;
+            sels(app, |d, _| Some(if smart { mv::line_start(d, extend) } else { mv::plain_line_start(d, extend) }))
+        }
         "EditorLineEnd" => sels(app, |d, _| Some(mv::line_end(d, extend))),
         "EditorTextStart" => sels(app, |d, _| Some(mv::doc_start(d, extend))),
         "EditorTextEnd" => sels(app, |d, _| Some(mv::doc_end(d, extend))),

@@ -387,15 +387,17 @@ impl App {
             || (include && matches!(c, '<' | '"' | '/'));
         // Include paths are lexed as strings, but completing them is wanted.
         let in_text = !include && self.caret_in_comment_or_string();
+        // `completion_auto_popup = false`: only Ctrl+Space opens the list; an open one still filters.
+        let auto = self.config.editor.completion_auto_popup;
         if is_word_char(c) || (include && self.completion.is_some() && matches!(c, '.' | '-')) {
             if in_text {
                 self.completion = None;
-            } else if self.completion.as_ref().is_some_and(|c| c.incomplete) || self.completion.is_none() {
+            } else if self.completion.as_ref().is_some_and(|c| c.incomplete) || (auto && self.completion.is_none()) {
                 self.request_completion(None, false);
             } else {
                 self.refilter_completion();
             }
-        } else if trigger && !in_text {
+        } else if trigger && !in_text && auto {
             self.request_completion(Some(c), false);
         } else {
             self.completion = None;

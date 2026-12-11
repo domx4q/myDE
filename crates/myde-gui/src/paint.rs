@@ -12,11 +12,11 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use unicode_width::UnicodeWidthChar;
 
-/// Colors for `Color::Reset` (the Darcula editor colors).
+/// Colors for `Color::Reset` (the Darcula editor colors) until [`Painter::set_theme`] names others.
 pub const DEFAULT_FG: u32 = 0x00A9_B7C6;
 pub const DEFAULT_BG: u32 = 0x002B_2B2B;
 
-/// Monospace fonts tried when neither `MYDE_GUI_FONT` nor fontconfig names one.
+/// Monospace fonts tried when fontconfig names none.
 const KNOWN_FONTS: &[&str] = &[
     "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
     "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
@@ -27,11 +27,8 @@ const KNOWN_FONTS: &[&str] = &[
     "/usr/share/fonts/liberation/LiberationMono-Regular.ttf",
 ];
 
-/// The font file to use: `MYDE_GUI_FONT`, else `fc-match monospace`, else a known path.
+/// The system's font file: `fc-match monospace`, else a known path.
 pub fn find_font() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("MYDE_GUI_FONT").map(PathBuf::from).filter(|p| p.is_file()) {
-        return Some(p);
-    }
     let matched = std::process::Command::new("fc-match")
         .args(["-f", "%{file}", "monospace:style=Regular"])
         .output()
@@ -42,12 +39,34 @@ pub fn find_font() -> Option<PathBuf> {
     matched.or_else(|| KNOWN_FONTS.iter().map(PathBuf::from).find(|p| p.is_file()))
 }
 
+/// The first font of `chosen` (where it was named, its file) that loads, else the system's; a
+/// chosen font that does not load is skipped with a message (third value). `Err` without any font.
+pub fn load_font(chosen: &[(&str, Option<PathBuf>)], px: f32) -> Result<(Vec<u8>, Painter, Vec<String>), String> {
+    let mut notes = Vec::new();
+    for (from, path) in chosen {
+        let Some(path) = path else { continue };
+        match std::fs::read(path).map_err(|e| e.to_string()).and_then(|f| Painter::new(&f, px).map(|p| (f, p))) {
+            Ok((font, painter)) => return Ok((font, painter, notes)),
+            // The outcome first: a narrow status bar cuts the end.
+            Err(e) => notes.push(format!("{from} unbrauchbar, nehme die Standardschrift – {}: {e}", path.display())),
+        }
+    }
+    let path =
+        find_font().ok_or("keine Schrift gefunden (MYDE_GUI_FONT=/pfad/zu/schrift.ttf; apt: fonts-dejavu-core)")?;
+    let font = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let painter = Painter::new(&font, px).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok((font, painter, notes))
+}
+
 pub struct Painter {
     font: Font,
     px: f32,
     pub cell_w: usize,
     pub cell_h: usize,
     ascent: usize,
+    /// What `Color::Reset` means: the theme's text and background.
+    fg: u32,
+    bg: u32,
     glyphs: HashMap<char, (Metrics, Vec<u8>)>,
     /// Line and block characters drawn as geometry (`None`: the font draws it).
     lines: HashMap<char, Option<Vec<u8>>>,
@@ -66,9 +85,16 @@ impl Painter {
             cell_w,
             cell_h,
             ascent: line.ascent.ceil() as usize,
+            fg: DEFAULT_FG,
+            bg: DEFAULT_BG,
             glyphs: HashMap::new(),
             lines: HashMap::new(),
         })
+    }
+
+    /// `Color::Reset` (and the window outside the grid) takes the theme's `fg`/`bg` (`[theme]`).
+    pub fn set_theme(&mut self, theme: &myde_tui::theme::Theme) {
+        (self.fg, self.bg) = (rgb(theme.fg, DEFAULT_FG), rgb(theme.bg, DEFAULT_BG));
     }
 
     /// Grid size in cells for a window of `w`×`h` pixels.
@@ -98,12 +124,12 @@ impl Painter {
     /// decorations of `shapes` (Spec 11.3a), then glyphs and lines, then the cursor.
     pub fn paint(&mut self, grid: &GridBackend, shapes: &[Shape], buf: &mut [u32], w: usize, h: usize) {
         let n = (w * h).min(buf.len());
-        buf[..n].fill(DEFAULT_BG);
+        buf[..n].fill(self.bg);
         for gy in 0..grid.rows {
             for gx in 0..grid.cols {
                 let Some(cell) = grid.cell(gx, gy) else { continue };
                 let at = (usize::from(gx) * self.cell_w, usize::from(gy) * self.cell_h);
-                fill(buf, w, h, at, (self.cell_w, self.cell_h), colors(cell).1);
+                fill(buf, w, h, at, (self.cell_w, self.cell_h), colors(cell, self.fg, self.bg).1);
             }
         }
         let hidden = self.hidden_glyphs(grid, shapes);
@@ -130,7 +156,7 @@ impl Painter {
                 if x0 >= w || y0 >= h || hidden[usize::from(gy) * usize::from(grid.cols) + usize::from(gx)] {
                     continue;
                 }
-                let (fg, _) = colors(cell);
+                let (fg, _) = colors(cell, self.fg, self.bg);
                 let bold = cell.modifier.contains(Modifier::BOLD);
                 let mut chars = cell.symbol().chars();
                 let base = chars.next();
@@ -151,7 +177,7 @@ impl Painter {
         }
         if grid.cursor_shown && grid.cursor.x < grid.cols && grid.cursor.y < grid.rows {
             let (x0, y0) = (usize::from(grid.cursor.x) * self.cell_w, usize::from(grid.cursor.y) * self.cell_h);
-            fill(buf, w, h, (x0, y0), (2, self.cell_h), DEFAULT_FG);
+            fill(buf, w, h, (x0, y0), (2, self.cell_h), self.fg);
         }
     }
 
@@ -192,7 +218,7 @@ impl Painter {
             Shape::Dialog { area, bg, border } | Shape::Popup { area, bg, border } => {
                 let dialog = matches!(s, Shape::Dialog { .. });
                 let r = self.px(area);
-                let (bg, border) = (rgb(bg, DEFAULT_BG), rgb(border, DEFAULT_FG));
+                let (bg, border) = (rgb(bg, self.bg), rgb(border, self.fg));
                 if !stroke {
                     let (size, drop, strength) =
                         if dialog { (ch * 2 / 3, ch / 5, 0.45) } else { (ch / 3, ch / 10, 0.35) };
@@ -205,30 +231,33 @@ impl Painter {
                 } else {
                     // Outside the rounded corners: what lies beside the box on the same pixel row.
                     let rr = if dialog { radius * 1.5 } else { radius };
-                    cv.frame(r, rr, Some(border), Some(DEFAULT_BG));
+                    cv.frame(r, rr, Some(border), Some(self.bg));
                 }
             }
             Shape::Pick { area, base, fill } if !stroke => {
                 let row = self.px(area);
                 let inset = (cw / 3).min((row.x1 - row.x0) / 2).max(0);
-                cv.pill(row, row.inset(inset, 1), radius, rgb(fill, DEFAULT_BG), rgb(base, DEFAULT_BG));
+                cv.pill(row, row.inset(inset, 1), radius, rgb(fill, self.bg), rgb(base, self.bg));
             }
             Shape::Field { area, color } if stroke => {
                 let r = self.px(area);
                 let f = PxRect { x0: r.x0 - cw / 2, x1: r.x1 + 2, ..r.inset(0, 1) };
-                cv.frame(f, radius, Some(rgb(color, DEFAULT_FG)), None);
+                cv.frame(f, radius, Some(rgb(color, self.fg)), None);
             }
             Shape::Tab { area, active, accent, sep } if stroke => {
                 let r = self.px(area);
                 if active {
-                    cv.fill(PxRect { y0: r.y1 - 2, ..r }, rgb(accent, DEFAULT_FG));
+                    cv.fill(PxRect { y0: r.y1 - 2, ..r }, rgb(accent, self.fg));
                 }
                 // A short separator instead of the full-height line character.
                 if sep {
                     if let Some(cell) = grid.cell(area.right(), area.y) {
                         if cell.symbol().chars().next().is_some_and(|c| ('\u{2500}'..='\u{257F}').contains(&c)) {
                             let x = r.x1 + cw / 2;
-                            cv.fill(PxRect { x0: x, y0: r.y0 + ch / 4, x1: x + 1, y1: r.y1 - ch / 4 }, colors(cell).0);
+                            cv.fill(
+                                PxRect { x0: x, y0: r.y0 + ch / 4, x1: x + 1, y1: r.y1 - ch / 4 },
+                                colors(cell, self.fg, self.bg).0,
+                            );
                         }
                     }
                 }
@@ -295,14 +324,14 @@ impl Painter {
     }
 }
 
-/// Foreground and background of a cell (reverse and dim applied).
-fn colors(cell: &Cell) -> (u32, u32) {
+/// Foreground and background of a cell (reverse and dim applied); `Reset` is `default_fg`/`_bg`.
+fn colors(cell: &Cell, default_fg: u32, default_bg: u32) -> (u32, u32) {
     // Bold black is drawn bright, as most terminals do: pure black on the dark background is
     // unreadable (UBSan prints its "note:" that way).
     let black = matches!(cell.fg, Color::Black | Color::Indexed(0));
     let fg_color = if black && cell.modifier.contains(Modifier::BOLD) { Color::DarkGray } else { cell.fg };
-    let mut fg = rgb(fg_color, DEFAULT_FG);
-    let mut bg = rgb(cell.bg, DEFAULT_BG);
+    let mut fg = rgb(fg_color, default_fg);
+    let mut bg = rgb(cell.bg, default_bg);
     if cell.modifier.contains(Modifier::REVERSED) {
         std::mem::swap(&mut fg, &mut bg);
     }
@@ -651,6 +680,44 @@ mod tests {
         let (c, r) = p.grid_size((p.cell_w * 80) as u32, (p.cell_h * 24 + 3) as u32);
         assert_eq!((c, r), (80, 24));
     }
+
+    /// A chosen font that does not load (missing, no font) is skipped with a message; the
+    /// system's font still starts the window.
+    #[test]
+    fn a_broken_chosen_font_falls_back_to_the_system_font() {
+        let Some(system) = find_font() else { return eprintln!("keine Schrift – übersprungen") };
+        let dir = std::env::temp_dir().join(format!("myde-gui-font-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let junk = dir.join("kaputt.ttf");
+        std::fs::write(&junk, b"no font at all").unwrap();
+        let chosen =
+            [("MYDE_GUI_FONT", Some(dir.join("gibtsnicht.ttf"))), ("config.toml [gui] font", Some(junk)), ("x", None)];
+        let (font, _, notes) = load_font(&chosen, 16.0).unwrap();
+        assert_eq!(font, std::fs::read(&system).unwrap());
+        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert!(notes[0].contains("MYDE_GUI_FONT") && notes[1].contains("kaputt.ttf"), "{notes:?}");
+        let (font, _, notes) = load_font(&[("config.toml [gui] font", Some(system.clone()))], 16.0).unwrap();
+        assert!(notes.is_empty() && font == std::fs::read(&system).unwrap());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// `[theme] bg`/`fg` are what `Color::Reset` and the window outside the grid show.
+    #[test]
+    fn the_theme_background_fills_reset_cells_and_the_border() {
+        let Some(mut p) = painter() else { return eprintln!("keine Schrift – übersprungen") };
+        let t = Terminal::new(GridBackend::new(2, 1)).unwrap();
+        let (w, h) = (p.cell_w * 2 + 5, p.cell_h + 5);
+        let mut buf = vec![0; w * h];
+        p.paint(t.backend(), &[], &mut buf, w, h);
+        assert!(buf.iter().all(|&px| px == DEFAULT_BG), "built in without [theme]");
+        let theme = Theme { bg: Color::Rgb(0x10, 0x20, 0x30), ..Theme::darcula() };
+        p.set_theme(&theme);
+        p.paint(t.backend(), &[], &mut buf, w, h);
+        assert!(buf.iter().all(|&px| px == 0x0010_2030), "cells and the border take bg");
+        p.set_theme(&Theme { bg: Color::Reset, ..Theme::darcula() });
+        p.paint(t.backend(), &[], &mut buf, w, h);
+        assert_eq!(buf[0], DEFAULT_BG, "bg = \"default\" is the built-in one");
+    }
 }
 
 #[cfg(test)]
@@ -689,12 +756,12 @@ mod qa_tests {
     fn bold_black_is_drawn_bright() {
         let mut cell = Cell::default();
         cell.set_fg(Color::Black);
-        assert_eq!(colors(&cell).0, rgb(Color::Black, DEFAULT_FG), "plain black stays black");
+        assert_eq!(colors(&cell, DEFAULT_FG, DEFAULT_BG).0, rgb(Color::Black, DEFAULT_FG), "plain black stays black");
         cell.modifier = Modifier::BOLD;
-        assert_eq!(colors(&cell).0, rgb(Color::DarkGray, DEFAULT_FG));
+        assert_eq!(colors(&cell, DEFAULT_FG, DEFAULT_BG).0, rgb(Color::DarkGray, DEFAULT_FG));
         cell.set_fg(Color::Indexed(0));
-        assert_eq!(colors(&cell).0, rgb(Color::DarkGray, DEFAULT_FG));
+        assert_eq!(colors(&cell, DEFAULT_FG, DEFAULT_BG).0, rgb(Color::DarkGray, DEFAULT_FG));
         cell.set_fg(Color::Red);
-        assert_eq!(colors(&cell).0, rgb(Color::Red, DEFAULT_FG), "other colours keep theirs");
+        assert_eq!(colors(&cell, DEFAULT_FG, DEFAULT_BG).0, rgb(Color::Red, DEFAULT_FG), "other colours keep theirs");
     }
 }

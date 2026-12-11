@@ -244,6 +244,16 @@ pub fn all() -> Vec<Setting> {
         s("Editor", "editor", "surround_selection", "Auswahl mit Klammer/Anführungszeichen umschließen", |c| {
             Bool(c.editor.surround_selection)
         }),
+        s("Editor", "editor", "auto_pair_brackets", "Schließende Klammer mit einfügen", |c| {
+            Bool(c.editor.auto_pair_brackets)
+        }),
+        s("Editor", "editor", "auto_pair_quotes", "Schließendes Anführungszeichen mit einfügen", |c| {
+            Bool(c.editor.auto_pair_quotes)
+        }),
+        s("Editor", "editor", "smart_home", "Pos1 erst zum ersten Zeichen der Zeile", |c| Bool(c.editor.smart_home)),
+        s("Editor", "editor", "completion_auto_popup", "Vorschläge beim Tippen zeigen", |c| {
+            Bool(c.editor.completion_auto_popup)
+        }),
         s("Editor", "editor", "autosave_idle_ms", "Automatisch speichern nach (ms)", |c| {
             Int(c.editor.autosave_idle_ms)
         }),
@@ -506,8 +516,13 @@ impl App {
     /// `path` (just saved) is the `config.toml` myDE reads, also through a link or another
     /// spelling of the folder.
     pub(crate) fn is_config_file(&self, path: &std::path::Path) -> bool {
+        self.is_in_config_dir(path, "config.toml")
+    }
+
+    /// `path` is the file `name` of the settings folder.
+    fn is_in_config_dir(&self, path: &std::path::Path, name: &str) -> bool {
         use std::os::unix::fs::MetadataExt;
-        let config = self.config_file();
+        let config = self.config_dir.join(name);
         match (std::fs::metadata(path), std::fs::metadata(&config)) {
             (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
             _ => myde_core::paths::clean(path) == myde_core::paths::clean(&config),
@@ -524,13 +539,60 @@ impl App {
         };
         match Config::parse(&text) {
             Ok(c) => {
+                // What apply_config keeps as started must not look applied.
+                let mut later = Vec::new();
+                if c.features != self.config.features {
+                    later.push("[features]");
+                }
+                if c.lsp != self.config.lsp {
+                    later.push("[lsp]");
+                }
+                // Read once at start: the language table of file names, myde-gui's font.
+                if c.files != self.config.files {
+                    later.push("[files]");
+                }
+                if c.gui != self.config.gui {
+                    later.push("[gui]");
+                }
                 self.apply_config(c);
+                let later = if later.is_empty() {
+                    String::new()
+                } else {
+                    format!(" – {} gilt nach Neustart", later.join(" und "))
+                };
                 match crate::config::problems(&text) {
-                    Some(m) => self.set_error(m),
-                    None => self.set_status("Einstellungen übernommen"),
+                    Some(m) => self.set_error(format!("{m}{later}")),
+                    None => self.set_status(format!("Einstellungen übernommen{later}")),
                 }
             }
             Err(e) => self.set_error(format!("{e} – {keep}")),
+        }
+    }
+
+    /// `path` (just saved) is another file of the settings folder: live templates apply now,
+    /// keymap.xml is checked (its keys apply after a restart, like JetBrains' import), the
+    /// glossary is read on each Shift+F1 anyway.
+    pub(crate) fn reload_other_settings(&mut self, path: &std::path::Path) {
+        if self.is_in_config_dir(path, "keymap.xml") {
+            let (_, err) = myde_keymap::Keymap::load_file(path);
+            match err {
+                Some(e) => self.set_error(e),
+                None => self.set_status("keymap.xml in Ordnung – gilt nach Neustart"),
+            }
+        } else if self.is_in_config_dir(path, "templates.toml") {
+            if !crate::features::on(Feature::Templates, &self.config) {
+                return;
+            }
+            let (t, err) = crate::templates::Templates::load(&self.config_dir);
+            self.templates = t;
+            match err {
+                Some(e) => self.set_error(e),
+                None => self.set_status("Live Templates übernommen"),
+            }
+        } else if self.is_in_config_dir(path, "glossary.toml") {
+            if let (_, Some(e)) = crate::glossary::load(&self.config_dir) {
+                self.set_error(e);
+            }
         }
     }
 
@@ -540,10 +602,16 @@ impl App {
         // Functions and the language server stay as started (Spec 14.2: after a restart).
         cfg.features = self.config.features.clone();
         cfg.lsp = self.config.lsp.clone();
+        // The language of every path, open tabs and the server's files included, stays as started.
+        cfg.files = self.config.files.clone();
+        self.clipboard.set_commands(&cfg.clipboard);
         let old = std::mem::replace(&mut self.config, cfg);
         self.settings = self.config.settings();
+        self.theme = myde_tui::theme::Theme::darcula().with_overrides(&self.config.theme.colors).0;
         let h = &self.config.history;
         self.history.set_limits(h.max_versions, h.max_mb.saturating_mul(1024 * 1024));
+        // Own tools: new commands apply at once anyway, their keys change here.
+        self.bind_tools();
         // Like the action: an insert session ends, Normal mode starts clean.
         #[cfg(feature = "vim")]
         if old.editor.vim != self.config.editor.vim
@@ -556,6 +624,14 @@ impl App {
             && self.inlay_hints != self.config.editor.inlay_hints
         {
             self.toggle_inlays();
+        }
+        // Another `[lint.<id>]`: checked again, findings of a checker switched off go.
+        #[cfg(feature = "lsp")]
+        if old.lint != self.config.lint {
+            for dv in self.docs.iter_mut().filter(|dv| self.lsp.lacks_server(&dv.doc.path)) {
+                dv.syntax_version = None;
+                dv.diags.clear();
+            }
         }
         let _ = old;
     }

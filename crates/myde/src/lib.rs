@@ -117,6 +117,7 @@ pub mod terminal;
 #[cfg(not(feature = "terminal"))]
 #[path = "terminal_off.rs"]
 pub mod terminal;
+pub mod tools;
 pub mod tree;
 #[cfg(feature = "lsp")]
 pub mod usages;

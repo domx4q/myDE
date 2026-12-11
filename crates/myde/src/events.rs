@@ -125,7 +125,10 @@ impl App {
         if k.kind != KeyEventKind::Press {
             return;
         }
-        if !matches!(k.code, KeyCode::Modifier(ModifierKeyCode::LeftShift | ModifierKeyCode::RightShift)) {
+        // `<action id="SearchEverywhere"/>` in keymap.xml takes double Shift away too.
+        if !matches!(k.code, KeyCode::Modifier(ModifierKeyCode::LeftShift | ModifierKeyCode::RightShift))
+            || self.keymap.cleared_by_user("SearchEverywhere")
+        {
             self.last_shift = None;
             return;
         }

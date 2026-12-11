@@ -523,10 +523,19 @@ impl Server {
         let uri = path_to_uri(path);
         // clangd takes a lone `.h` for Objective-C++: false errors, and the functions declared
         // there are others than those of the C files (a rename would leave the header behind).
-        if self.is_clangd() && is_lone_c_header(path) {
+        // A name `[files] associations` made C or C++ (`*.inc`): clangd goes by the extension and
+        // would find no compile job at all.
+        let mode = if !self.is_clangd() {
+            None
+        } else if is_lone_c_header(path) {
+            Some("-xc-header")
+        } else {
+            foreign_c_name(path, lang)
+        };
+        if let Some(mode) = mode {
             let shown = path.to_string_lossy();
             let dir = path.parent().unwrap_or(&self.root).to_string_lossy();
-            let cmd = json!({"workingDirectory": dir, "compilationCommand": ["clang", "-xc-header", shown]});
+            let cmd = json!({"workingDirectory": dir, "compilationCommand": ["clang", mode, shown]});
             let changes = json!({"compilationDatabaseChanges": {shown: cmd}});
             self.notify("workspace/didChangeConfiguration", json!({"settings": changes}));
         }
@@ -699,6 +708,19 @@ fn language_id(path: &Path, lang: Lang) -> &'static str {
 fn drop_repeated(list: &mut Vec<Value>) {
     let mut seen = std::collections::HashSet::new();
     list.retain(|x| !x.is_object() || seen.insert(x.to_string()));
+}
+
+/// clangd's `-x` for a C or C++ file whose extension clangd does not read as one (the language
+/// came from `[files] associations`); `None` for every built-in name.
+fn foreign_c_name(path: &Path, lang: &str) -> Option<&'static str> {
+    let mode = match lang {
+        "c" => "-xc",
+        "cpp" => "-xc++",
+        _ => return None,
+    };
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let native = ["c", "h", "cpp", "cc", "cxx", "c++", "hpp", "hh", "hxx", "ipp", "tpp", "C", "H", "inl"];
+    (!native.contains(&ext)).then_some(mode)
 }
 
 /// A `.h` file no compile database speaks for, beside C files and no C++ ones.
@@ -1068,6 +1090,16 @@ impl Lsp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn associated_names_get_their_language_for_clangd() {
+        assert_eq!(foreign_c_name(Path::new("/p/b.inc"), "c"), Some("-xc"));
+        assert_eq!(foreign_c_name(Path::new("/p/Rezept"), "cpp"), Some("-xc++"));
+        for f in ["a.c", "a.h", "a.cpp", "a.hpp", "a.cc"] {
+            assert_eq!(foreign_c_name(&Path::new("/p").join(f), "c"), None, "{f}");
+        }
+        assert_eq!(foreign_c_name(Path::new("/p/a.inc"), "python"), None);
+    }
 
     #[test]
     fn unanswered_requests_are_forgotten_while_the_server_talks() {

@@ -238,13 +238,23 @@ pub fn gdb_item(version: Result<String, String>) -> Item {
     }
 }
 
+/// The gdb of `[debugger] command` (its arguments before `--version`); another program than plain
+/// gdb is named in the result.
 #[cfg(feature = "debugger")]
-fn gdb(dir: &Path) -> Item {
-    gdb_item(match run(Command::new("gdb").arg("--version"), dir, LIMIT) {
+fn gdb(cfg: &Config, dir: &Path) -> Item {
+    let command = crate::debug::gdb_command(&cfg.debugger.command);
+    let own = command[0] != "gdb";
+    let named = |s: String| if own { format!("{}: {s}", command[0]) } else { s };
+    let mut item = gdb_item(match run(Command::new(&command[0]).args(&command[1..]).arg("--version"), dir, LIMIT) {
         Ok(r) if r.status.success() => Ok(r.out),
-        Ok(r) => Err(format!("gescheitert: {}", first_line(&r.out))),
-        Err(e) => Err(problem(&e)),
-    })
+        Ok(r) => Err(named(format!("gescheitert: {}", first_line(&r.out)))),
+        Err(e) => Err(named(problem(&e))),
+    });
+    // Not apt's gdb: the "Fehlende Pakete" line must not offer it.
+    if own {
+        item.effect = item.effect.replace("(apt: gdb)", "([debugger] command in config.toml)");
+    }
+    item
 }
 
 #[cfg(feature = "format")]
@@ -307,7 +317,18 @@ pub fn clipboard_item(wayland: bool, x11: bool, has: impl Fn(&str) -> bool) -> I
     }
 }
 
-fn clipboard() -> Item {
+fn clipboard(cfg: &Config) -> Item {
+    // `[clipboard] copy` is tried first; the built-in tools stay the fallback.
+    if let Some(own) = cfg.clipboard.copy.first().filter(|p| !p.is_empty()) {
+        return match paths::on_path(own) {
+            true => Item::ok("Zwischenablage", format!("{own} ([clipboard] copy)")),
+            false => Item::warn(
+                "Zwischenablage",
+                format!("{own} ([clipboard] copy) nicht gefunden"),
+                "es gelten wl-copy, xclip, xsel bzw. OSC 52",
+            ),
+        };
+    }
     let path: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
     let has = |t: &str| path.iter().any(|d| d.join(t).is_file());
     clipboard_item(std::env::var_os("WAYLAND_DISPLAY").is_some(), std::env::var_os("DISPLAY").is_some(), has)
@@ -351,24 +372,31 @@ fn settings(config_dir: &Path) -> Item {
     let (_, tpl_err) = crate::templates::Templates::load(config_dir);
     let (_, glossary_err) = crate::glossary::load(config_dir);
     let ignored = std::env::var_os("MYDE_CONFIG_DIR").is_none().then(paths::exe_dir).flatten();
-    match cfg_err.or(km_err).or(tpl_err).or(glossary_err) {
-        None if no_effect.is_some() => {
-            Item::warn("Einstellungen", no_effect.unwrap_or_default(), "wirkt nicht; alle anderen Einstellungen gelten")
-        }
-        None => match paths::ignored_bundled_config(ignored.as_deref()) {
-            Some(bad) => Item::warn(
-                "Einstellungen",
-                format!("{} wird ignoriert: für andere beschreibbar oder ein Symlink", bad.display()),
-                format!(
-                    "es gelten {}; beheben: chmod -R go-w '{}'",
-                    config_dir.display(),
-                    bad.parent().unwrap_or(&bad).display()
-                ),
+    // Every file's problem, not only the first one's: each is fixed in its own file.
+    let effect = if no_effect.is_some() { "wirkt nicht; alle anderen Einstellungen gelten" } else { "" };
+    let (mut fails, mut warns): (Vec<String>, Vec<String>) =
+        (cfg_err.into_iter().collect(), no_effect.into_iter().collect());
+    for e in [km_err, tpl_err, glossary_err].into_iter().flatten() {
+        if e.ends_with(myde_keymap::PARTIAL) { warns.push(e) } else { fails.push(e) }
+    }
+    if !fails.is_empty() {
+        fails.extend(warns);
+        return Item::fail("Einstellungen", fails.join("; "), format!("Standardwerte statt {}", config_dir.display()));
+    }
+    if !warns.is_empty() {
+        return Item::warn("Einstellungen", warns.join("; "), effect);
+    }
+    match paths::ignored_bundled_config(ignored.as_deref()) {
+        Some(bad) => Item::warn(
+            "Einstellungen",
+            format!("{} wird ignoriert: für andere beschreibbar oder ein Symlink", bad.display()),
+            format!(
+                "es gelten {}; beheben: chmod -R go-w '{}'",
+                config_dir.display(),
+                bad.parent().unwrap_or(&bad).display()
             ),
-            None => Item::ok("Einstellungen", config_dir.display().to_string()),
-        },
-        Some(e) if e.ends_with(myde_keymap::PARTIAL) => Item::warn("Einstellungen", e, ""),
-        Some(e) => Item::fail("Einstellungen", e, format!("Standardwerte statt {}", config_dir.display())),
+        ),
+        None => Item::ok("Einstellungen", config_dir.display().to_string()),
     }
 }
 
@@ -723,6 +751,20 @@ fn optional_missing(prog: &'static str, effect: &str) -> Item {
     }
 }
 
+/// Own checkers for files without a language server (`[lint.<id>] command`): there or not.
+#[cfg(feature = "lsp")]
+fn lint_items(cfg: &Config) -> Vec<Item> {
+    let items = cfg.lint.languages.iter().map(|(id, c)| {
+        let name: &'static str = Box::leak(format!("[lint.{id}]").into_boxed_str());
+        match c.command.first().filter(|p| !p.is_empty()) {
+            None => Item::ok(name, "eingebaute Prüfung abgeschaltet (command = [])"),
+            Some(p) if installed(p) => Item::ok(name, p.clone()),
+            Some(p) => Item::warn(name, format!("{p} nicht gefunden"), "keine Fehleranzeige ohne Sprachserver"),
+        }
+    });
+    items.collect()
+}
+
 /// The formatters of the built-in languages besides C (Ctrl+Alt+L, Spec 11.2), one line per
 /// program: `[format.<id>] command` or the table's.
 #[cfg(feature = "format")]
@@ -941,6 +983,7 @@ fn tool_items(cfg: &Config, dir: &Path) -> Vec<Item> {
     if on(Feature::Lsp) {
         items.push(clangd(cfg, dir, CLANGD_LIMIT));
         items.extend(server_items(cfg, dir));
+        items.extend(lint_items(cfg));
     }
     #[cfg(feature = "format")]
     if on(Feature::Format) {
@@ -959,7 +1002,7 @@ fn tool_items(cfg: &Config, dir: &Path) -> Vec<Item> {
     items.extend(sql_items(cfg, dir));
     #[cfg(feature = "debugger")]
     if on(Feature::Debugger) {
-        items.push(gdb(dir));
+        items.push(gdb(cfg, dir));
     }
     if on(Feature::Git) {
         items.push(version("git", "git", "Git-Funktionen (Ctrl+K, Änderungen am Rand) fehlen (apt: git)", dir));
@@ -976,7 +1019,7 @@ pub fn run_all(cfg: &Config, config_dir: &Path, dir: &Path) -> Vec<Item> {
     let mut items = tool_items(cfg, dir);
     items.push(terminal_item(query_tty(), std::env::var("TERM").ok(), std::env::var("COLORTERM").ok()));
     items.push(gui(dir));
-    items.push(clipboard());
+    items.push(clipboard(cfg));
     items.push(utf8());
     items.push(backups());
     items.push(settings(config_dir));
@@ -1035,6 +1078,30 @@ mod tests {
         let d = std::env::temp_dir().join(format!("myde-check-{name}-{}-{nanos}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn settings_names_the_problem_of_every_user_file() {
+        let d = tmp("settings-all");
+        let item = settings(&d);
+        assert_eq!(item.level, Level::Ok, "{item:?}");
+        std::fs::write(d.join("config.toml"), "[editor]\nautopair = false\n").unwrap();
+        std::fs::write(
+            d.join("keymap.xml"),
+            "<keymap name=\"u\"><action id=\"A\"><keyboard-shortcut first-keystroke=\"ctrl ä\"/></action></keymap>",
+        )
+        .unwrap();
+        let item = settings(&d);
+        assert_eq!(item.level, Level::Warn, "{item:?}");
+        assert!(item.result.contains("[editor] autopair") && item.result.contains("unbekannte Taste"), "{item:?}");
+        std::fs::write(d.join("glossary.toml"), "[[entry]\n").unwrap();
+        std::fs::write(d.join("templates.toml"), "[[template]]\nabbr = \"zwei worte\"\ntext = \"x\"\n").unwrap();
+        let item = settings(&d);
+        assert_eq!(item.level, Level::Fail, "{item:?}");
+        for part in ["[editor] autopair", "keymap.xml", "templates.toml", "glossary.toml"] {
+            let built = part != "templates.toml" || cfg!(feature = "templates");
+            assert_eq!(item.result.contains(part), built, "{part}: {item:?}");
+        }
     }
 
     #[cfg(all(feature = "run", feature = "lang-python", feature = "lang-go"))]
@@ -1322,6 +1389,22 @@ mod tests {
         let none = gdb_item(Err("nicht gefunden".into()));
         assert_eq!((none.level, none.result.as_str()), (Level::Warn, "nicht gefunden"));
         assert!(none.effect.contains("apt: gdb"));
+    }
+
+    #[cfg(feature = "debugger")]
+    #[test]
+    fn the_configured_gdb_is_checked_and_named() {
+        let d = tmp("own-gdb");
+        let cfg: Config = toml::from_str("[debugger]\ncommand = [\"myde-kein-gdb\", \"-nx\"]\n").unwrap();
+        let item = gdb(&cfg, &d);
+        assert_eq!((item.level, item.result.as_str()), (Level::Warn, "myde-kein-gdb: nicht gefunden"));
+        assert!(!item.effect.contains("apt:") && item.effect.contains("[debugger] command"), "{}", item.effect);
+        // Its arguments come before --version: `sh -c :` answers, but with no version.
+        let cfg: Config = toml::from_str("[debugger]\ncommand = [\"sh\", \"-c\", \":\"]\n").unwrap();
+        assert_eq!(gdb(&cfg, &d).level, Level::Warn);
+        // [] is plain gdb, unnamed as before.
+        let cfg: Config = toml::from_str("[debugger]\ncommand = []\n").unwrap();
+        assert!(!gdb(&cfg, &d).result.starts_with("gdb:"));
     }
 
     fn facts() -> GuiFacts {

@@ -18,10 +18,14 @@ pub struct Template {
     pub abbr: String,
     #[serde(default)]
     pub description: String,
+    #[serde(default)]
     pub text: String,
     /// Language id the template belongs to (`c`, `rust`, `python` …; Spec 11.2).
     #[serde(default = "c_lang")]
     pub lang: String,
+    /// `templates.toml`: removes the template `abbr` of `lang` (also the one C++ would take from C).
+    #[serde(default)]
+    pub disabled: bool,
 }
 
 fn c_lang() -> String {
@@ -37,6 +41,8 @@ struct File {
 #[derive(Default)]
 pub struct Templates {
     list: Vec<Template>,
+    /// `(abbr, lang)` switched off with `disabled = true`.
+    off: Vec<(String, String)>,
 }
 
 impl Templates {
@@ -54,7 +60,11 @@ impl Templates {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => errors.push(e.to_string()),
         }
-        let msg = errors.first().map(|e| format!("templates.toml: {e}"));
+        let more = match errors.len() {
+            0 | 1 => String::new(),
+            n => format!(" (und {} weitere)", n - 1),
+        };
+        let msg = errors.first().map(|e| format!("templates.toml: {e}{more}"));
         (t, msg)
     }
 
@@ -66,11 +76,21 @@ impl Templates {
                 errors.push(format!("ungültiges Kürzel „{}“", tpl.abbr));
                 continue;
             }
+            if tpl.disabled {
+                self.list.retain(|t| t.abbr != tpl.abbr || t.lang != tpl.lang);
+                self.off.push((tpl.abbr, tpl.lang));
+                continue;
+            }
+            if tpl.text.is_empty() {
+                errors.push(format!("{}: text fehlt (abschalten: disabled = true)", tpl.abbr));
+                continue;
+            }
             if let Err(e) = template::parse(&tpl.text) {
                 errors.push(format!("{}: {e}", tpl.abbr));
                 continue;
             }
             self.list.retain(|t| t.abbr != tpl.abbr || t.lang != tpl.lang);
+            self.off.retain(|(a, l)| *a != tpl.abbr || *l != tpl.lang);
             self.list.push(tpl);
         }
         self.list.sort_by(|a, b| a.abbr.cmp(&b.abbr));
@@ -89,7 +109,10 @@ impl Templates {
     /// JavaScript.
     pub fn get_in(&self, lang: &str, abbr: &str) -> Option<&Template> {
         let own = self.list.iter().find(|t| t.abbr == abbr && t.lang == lang);
-        own.or_else(|| self.list.iter().find(|t| t.abbr == abbr && Some(t.lang.as_str()) == parent(lang)))
+        own.or_else(|| {
+            let off = self.is_off(abbr, lang);
+            self.list.iter().find(|t| !off && t.abbr == abbr && Some(t.lang.as_str()) == parent(lang))
+        })
     }
 
     /// Templates of language `lang`, with those of its parent language it does not replace.
@@ -97,8 +120,14 @@ impl Templates {
         self.list.iter().filter(move |t| {
             t.lang == lang
                 || (Some(t.lang.as_str()) == parent(lang)
+                    && !self.is_off(&t.abbr, lang)
                     && !self.list.iter().any(|o| o.lang == lang && o.abbr == t.abbr))
         })
+    }
+
+    /// `abbr` is switched off for `lang` (`disabled = true`).
+    fn is_off(&self, abbr: &str, lang: &str) -> bool {
+        self.off.iter().any(|(a, l)| a == abbr && l == lang)
     }
 }
 
@@ -300,12 +329,45 @@ mod tests {
     }
 
     #[test]
+    fn user_file_switches_builtins_off() {
+        let user = "[[template]]\nabbr = \"fori\"\ndisabled = true\n\n\
+                    [[template]]\nabbr = \"main\"\nlang = \"cpp\"\ndisabled = true\n\n\
+                    [[template]]\nabbr = \"sw\"\nlang = \"cpp\"\ndisabled = true\n\n\
+                    [[template]]\nabbr = \"gibtsnicht\"\nlang = \"go\"\ndisabled = true\n";
+        let (t, err) = Templates::load(&dir("off", Some(user)));
+        assert_eq!(err, None, "switching off an unknown one is no mistake");
+        assert!(t.get_in("c", "fori").is_none(), "C's fori is gone");
+        assert!(t.get_in("cpp", "fori").is_none(), "and C++ no longer borrows it");
+        assert!(t.get_in("cpp", "main").is_none(), "C++ has no main then, not even C's");
+        assert!(t.get_in("c", "main").is_some());
+        assert!(t.get_in("c", "sw").is_some() && t.get_in("cpp", "sw").is_none(), "off for C++ only");
+        assert_eq!(t.all_in("c").count(), SPEC_LIST.len() - 1);
+        assert!(!t.all_in("cpp").any(|x| x.abbr == "sw" || x.abbr == "fori"));
+        assert_eq!(t.get_in("rust", "fori").map(|x| x.lang.as_str()), Some("rust"), "other languages keep theirs");
+        // A later entry with text brings it back.
+        let again = format!("{user}\n[[template]]\nabbr = \"fori\"\ntext = \"for ($i$;;) {{}}\"\n");
+        let (t, err) = Templates::load(&dir("off-again", Some(&again)));
+        assert_eq!(err, None);
+        assert_eq!(t.get_in("c", "fori").unwrap().text, "for ($i$;;) {}");
+        assert!(t.get_in("cpp", "fori").is_some());
+    }
+
+    #[test]
+    fn an_entry_without_text_is_reported_not_the_whole_file() {
+        let user = "[[template]]\nabbr = \"leer\"\n\n[[template]]\nabbr = \"gut\"\ntext = \"x\"\n";
+        let (t, err) = Templates::load(&dir("notext", Some(user)));
+        assert!(err.unwrap().contains("leer: text fehlt"));
+        assert!(t.get_in("c", "leer").is_none() && t.get_in("c", "gut").is_some());
+    }
+
+    #[test]
     fn invalid_entries_are_skipped_and_reported() {
         let user =
             "[[template]]\nabbr = \"zwei worte\"\ntext = \"x\"\n\n[[template]]\nabbr = \"kaputt\"\ntext = \"a $b\"\n";
         let (t, err) = Templates::load(&dir("invalid", Some(user)));
         let err = err.expect("reported");
         assert!(err.starts_with("templates.toml: "), "{err}");
+        assert!(err.ends_with(" (und 1 weitere)"), "{err}");
         assert!(t.get("kaputt").is_none() && t.get("zwei worte").is_none());
         assert_eq!(t.all_in("c").count(), SPEC_LIST.len());
     }

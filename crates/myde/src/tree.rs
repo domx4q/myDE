@@ -173,8 +173,8 @@ impl App {
             return false;
         }
         let plain = !k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
-        // CompareTwoFiles: in the tree Ctrl+D compares instead of duplicating a line.
-        if k.code == KeyCode::Char('d') && k.modifiers == KeyModifiers::CONTROL {
+        // CompareTwoFiles: in the tree Ctrl+D (or the user's key) compares instead of duplicating.
+        if self.key_actions(k).iter().any(|id| id == "CompareTwoFiles") {
             self.compare_two_files();
             return true;
         }

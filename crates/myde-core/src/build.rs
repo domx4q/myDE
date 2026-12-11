@@ -550,15 +550,7 @@ pub enum SqlEngine {
 /// `-- postgres: uni`, `-- psql: uni`, `-- sqlite`, `-- sqlite: daten.db`), else `engine` of the
 /// settings (`postgres`/`postgresql`/`psql`, anything else SQLite) with its `database`.
 pub fn sql_engine(file: &Path, text: &str, engine: &str, database: &str) -> SqlEngine {
-    let directive = text.lines().take(5).find_map(|l| {
-        let c = l.trim().strip_prefix("--")?.trim();
-        let (name, arg) = c.split_once(':').map_or((c, ""), |(n, a)| (n.trim(), a.trim()));
-        let name = name.to_ascii_lowercase();
-        ["postgres", "postgresql", "psql", "sqlite", "sqlite3"]
-            .contains(&name.as_str())
-            .then(|| (name, arg.to_string()))
-    });
-    let (name, db) = directive.unwrap_or_else(|| (engine.to_ascii_lowercase(), database.to_string()));
+    let (name, db) = sql_directive(text).unwrap_or_else(|| (engine.to_ascii_lowercase(), database.to_string()));
     if ["postgres", "postgresql", "psql"].contains(&name.as_str()) {
         return SqlEngine::Postgres(db);
     }
@@ -596,6 +588,73 @@ pub fn sql_plan(file: &Path, root: &Path, engine: &SqlEngine) -> Plan {
         }
     };
     Plan { steps: Vec::new(), launch: Launch::Command(argv), cwd: file.parent().unwrap_or(root).to_path_buf() }
+}
+
+/// The engine comment in the first five lines of an SQL file: (lowercase name, its argument).
+fn sql_directive(text: &str) -> Option<(String, String)> {
+    text.lines().take(5).find_map(|l| {
+        let c = l.trim().strip_prefix("--")?.trim();
+        let (name, arg) = c.split_once(':').map_or((c, ""), |(n, a)| (n.trim(), a.trim()));
+        let name = name.to_ascii_lowercase();
+        ["postgres", "postgresql", "psql", "sqlite", "sqlite3"]
+            .contains(&name.as_str())
+            .then(|| (name, arg.to_string()))
+    })
+}
+
+/// `{file}`, `{dir}`, `{root}` and `{stem}` replaced in every argument, each on its own (no shell:
+/// one argument stays one, a path with spaces too). Other braces stay as they are (`{}` of
+/// `find -exec`, awk's `{print $1}`), and a replaced path is never searched again.
+pub fn expand_placeholders(argv: &[String], file: &Path, root: &Path) -> Vec<String> {
+    let dir = file.parent().unwrap_or(root).display().to_string();
+    let stem = file.file_stem().map_or_else(String::new, |s| s.to_string_lossy().into_owned());
+    let values = [
+        ("{file}", file.display().to_string()),
+        ("{dir}", dir),
+        ("{root}", root.display().to_string()),
+        ("{stem}", stem),
+    ];
+    argv.iter()
+        .map(|arg| {
+            let mut out = String::with_capacity(arg.len());
+            let mut rest = arg.as_str();
+            while let Some(at) = rest.find('{') {
+                out.push_str(&rest[..at]);
+                rest = &rest[at..];
+                match values.iter().find(|(name, _)| rest.starts_with(name)) {
+                    Some((name, value)) => {
+                        out.push_str(value);
+                        rest = &rest[name.len()..];
+                    }
+                    None => {
+                        out.push('{');
+                        rest = &rest[1..];
+                    }
+                }
+            }
+            out.push_str(rest);
+            out
+        })
+        .collect()
+}
+
+/// `[run.<id>] command` of config.toml for `file` (`text`: its content): what runs it instead of
+/// the automatic choice, in the file's folder, without build steps. `None` (the automatic run)
+/// when the command or its program is empty, or the project decides itself: a `Cargo.toml` for
+/// Rust (cargo builds and starts), an engine comment (`-- postgres: uni`) in an SQL file.
+/// make/CMake projects of C and C++ are left to the caller (they win too).
+pub fn own_plan(lang: &str, command: &[String], file: &Path, root: &Path, text: &str) -> Option<Plan> {
+    command.first().filter(|p| !p.trim().is_empty())?;
+    let project = match lang {
+        "rust" => project_dir(file, root, "Cargo.toml").is_some(),
+        "sql" => sql_directive(text).is_some(),
+        _ => false,
+    };
+    if project {
+        return None;
+    }
+    let cwd = file.parent().unwrap_or(root).to_path_buf();
+    Some(Plan { steps: Vec::new(), launch: Launch::Command(expand_placeholders(command, file, root)), cwd })
 }
 
 /// How to run `file` of language `lang` (its id); `None` for C, C++ and languages without a run.
@@ -1263,6 +1322,64 @@ mod qa_tests {
             panic!()
         };
         assert_eq!(c[5], r#".read "/p/it's \"x\" a\\b.sql""#);
+    }
+
+    fn s(v: &[&str]) -> Vec<String> {
+        v.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn placeholders_fill_whole_arguments_and_leave_other_braces() {
+        let f = Path::new("/p/sub dir/Aufgabe 1.py");
+        let argv =
+            s(&["python3", "-X", "dev", "{file}", "--in={dir}/x", "{root}{stem}", "{}", "{print $1}", "{foo}", "{"]);
+        assert_eq!(
+            expand_placeholders(&argv, f, Path::new("/p")),
+            s(&[
+                "python3",
+                "-X",
+                "dev",
+                "/p/sub dir/Aufgabe 1.py",
+                "--in=/p/sub dir/x",
+                "/pAufgabe 1",
+                "{}",
+                "{print $1}",
+                "{foo}",
+                "{"
+            ])
+        );
+        // A path that itself contains a placeholder is not expanded again.
+        let odd = Path::new("/p/{stem}.py");
+        assert_eq!(expand_placeholders(&s(&["{file}"]), odd, Path::new("/p")), s(&["/p/{stem}.py"]));
+        assert_eq!(expand_placeholders(&[], f, Path::new("/p")), Vec::<String>::new());
+        let wide = format!("ä{}{{file}}", "{".repeat(10_000));
+        assert!(expand_placeholders(&[wide], f, Path::new("/p"))[0].ends_with("Aufgabe 1.py"));
+    }
+
+    #[test]
+    fn own_commands_replace_the_automatic_run_unless_the_project_decides() {
+        let d = std::env::temp_dir().join(format!("myde-own-plan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("crate/src")).unwrap();
+        std::fs::write(d.join("crate/Cargo.toml"), "[package]\nname = \"x\"\n").unwrap();
+        let py = d.join("a.py");
+        let plan = own_plan("python", &s(&["python3", "-X", "dev", "{file}"]), &py, &d, "").unwrap();
+        assert!(plan.steps.is_empty());
+        assert_eq!(plan.cwd, d);
+        assert_eq!(plan.launch, Launch::Command(s(&["python3", "-X", "dev", &py.display().to_string()])));
+        // Empty: the automatic run.
+        assert_eq!(own_plan("python", &[], &py, &d, ""), None);
+        assert_eq!(own_plan("python", &s(&["", "x"]), &py, &d, ""), None);
+        // Cargo builds a crate; a single file takes the own command.
+        let rustc = s(&["rustc", "{file}"]);
+        assert_eq!(own_plan("rust", &rustc, &d.join("crate/src/main.rs"), &d, ""), None);
+        assert!(own_plan("rust", &rustc, &d.join("einzeln.rs"), &d, "").is_some());
+        // The engine comment of an SQL file wins.
+        let sql = d.join("q.sql");
+        let psql = s(&["psql", "-f", "{file}"]);
+        assert_eq!(own_plan("sql", &psql, &sql, &d, "-- sqlite: x.db\nselect 1;"), None);
+        assert!(own_plan("sql", &psql, &sql, &d, "select 1;").is_some());
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
 

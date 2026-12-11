@@ -9,6 +9,14 @@
 ## Die .editorconfig eines Projekts geht vor; eine schon eingerückte Datei behält Tabs oder Leerzeichen.
 ## Anführungszeichen oder öffnende Klammer über einer Auswahl umschließt sie (wie JetBrains):
 # surround_selection = true
+## Zu ( [ { die schließende Klammer gleich mit setzen (getippt wird dann darüber hinweg,
+## Backspace in () löscht beide); dasselbe für " und ':
+# auto_pair_brackets = true
+# auto_pair_quotes = true
+## Pos1 springt erst zum ersten Zeichen der Zeile, dann zum Zeilenanfang (false: immer Zeilenanfang):
+# smart_home = true
+## Vorschlagsliste beim Tippen von selbst öffnen (false: nur mit Ctrl+Leertaste):
+# completion_auto_popup = true
 ## Automatisch speichern nach so vielen Millisekunden ohne Tastendruck:
 # autosave_idle_ms = 2000
 ## Vim-Modus beim Start (nur Alltags-Ausgabe; umschalten: Ctrl+Shift+A „Vim Emulator“):
@@ -62,6 +70,57 @@
 ## PostgreSQL-Datenbank (leer: die des Benutzers).
 # engine = "sqlite"
 # database = ""
+
+[run]
+## Umgebungsvariablen für jedes Ausführen, Debuggen und Bauen, z. B. env = { ASAN_OPTIONS = "detect_leaks=0" }
+## (ASAN_OPTIONS ersetzt dann auch beim Debuggen die Vorgabe; eine Run-Konfiguration gewinnt).
+# env = {}
+## Eigener Befehl statt des automatischen für eine Sprache (je zwei Zeilen, am Dateiende):
+## [run.python]  /  command = ["python3", "-X", "dev", "{file}"]
+## Ohne Shell, im Ordner der Datei; Platzhalter: {file} {dir} {root} {stem}. Vor ihm gehen
+## Run-Konfigurationen, Makefile/CMakeLists.txt, Cargo.toml und „-- postgres:“-Kommentare. [] = automatisch.
+
+[debugger]
+## gdb ab Version 14; weitere Argumente kommen vor „-i dap“. [] = gdb.
+# command = ["gdb"]
+
+[lint]
+## Prüfung ohne Sprachserver: Text über stdin, Ausgabe „…:Zeile:Spalte: error: Text“ oder
+## „…:Zeile: Text“ (stdout und stderr). Eigene oder andere Prüfung (zwei Zeilen, am Dateiende):
+## [lint.python]  /  command = ["python3", "-m", "pyflakes"]     Platzhalter: {file} {dir} {root} {stem}
+## command = [] schaltet die eingebaute ab (C: gcc -fsyntax-only, Shell: shellcheck).
+
+[clipboard]
+## Programme für die Zwischenablage, vor wl-copy, xclip, xsel (und OSC 52) versucht;
+## copy liest den Text über stdin, paste schreibt ihn auf stdout.
+# copy = []
+# paste = []
+
+[files]
+## Dateiname oder Muster → Sprache, z. B. associations = { "*.inc" = "c", "Jenkinsfile" = "shellscript" }
+## Genauer Name vor Muster, längeres Muster vor kürzerem; gilt nach einem Neustart.
+# associations = {}
+
+[theme]
+## Farben statt der eingebauten (Darcula), z. B. keyword = "#CC7832", bg = "#1E1F22", error = "red".
+## Namen: siehe Anleitung, Abschnitt „Farben und Schrift“.
+
+[gui]
+## myde-gui: Schriftdatei (relativ: neben dieser Datei) und Größe in Pixeln, 6 bis 96 (0: eingebaut);
+## MYDE_GUI_FONT/MYDE_GUI_SIZE gehen vor.
+# font = ""
+# size = 0
+
+[tools]
+## Eigene Aktionen: in Ctrl+Shift+A, mit Taste (je ein Block, am Dateiende):
+## [tools.wc]
+## command = ["wc", "-l", "{file}"]
+## key = "control alt W"
+## output = "message"
+## Platzhalter: {file} {dir} {root} {stem} {line} {column} {selection} {word}
+## input: none | selection | file; output: run | replace | insert | message | none; save = true
+## timeout = 10 (Sekunden, nicht für run); kein Shell: ["sh", "-c", "…"] selbst schreiben.
+## Aktion myDE.Tool.<name> (keymap.xml); Name nur aus Buchstaben, Ziffern, _ und -.
 
 [notes]
 ## PDFs in den Notizen als Text (apt: poppler-utils) und Betrachter für F4 (apt: xdg-utils).

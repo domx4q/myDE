@@ -177,7 +177,8 @@ Eigene Notizen (Markdown `.md`, C-Beispiele `.c`/`.h`, Text, PDFs, Bilder) komme
 Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weiter oben:
 
 1. `notes/` im geöffneten Projekt (neben deinen C-Dateien),
-2. `notes/` neben dem Programm, sonst `~/.config/myde/notes/`,
+2. `notes/` neben dem Programm, sonst `notes/` im Einstellungsordner (`~/.config/myde/notes/`, mit
+   `MYDE_CONFIG_DIR` dort),
 3. die ins Programm eingebetteten Notizen (`scripts/release.sh --embed-notes`).
 
 - Links teilen sich Projektbaum (`Alt+1`, oben) und Notizbaum (`Alt+2`, unten) die Spalte; ist nur einer
@@ -324,10 +325,13 @@ Aufruf oder Variable, Klick auf `▸` oder Doppelklick klappt auf, das Mausrad b
 - Findet die Speicherprüfung (AddressSanitizer, `-fsanitize=address`) einen Fehler, hält das Programm
   ebenfalls an: Der Aufrufstapel zeigt die Zeile in `main`, die Statuszeile die Zusammenfassung, z. B.
   `Sanitizer-Fehler – AddressSanitizer: heap-buffer-overflow main.c:4 in main`, den ganzen Bericht die
-  Konsole. Wer `ASAN_OPTIONS` selbst setzt (Umgebung oder Run-Konfiguration), behält seine Einstellung.
+  Konsole. Wer `ASAN_OPTIONS` selbst setzt (Umgebung, `[run] env` oder Run-Konfiguration), behält seine
+  Einstellung.
 - Hinter dem Ende von `main` gibt es keinen Quelltext mehr: `F8` läuft dann bis zum Programmende.
 
 Braucht gdb ab Version 14 (Debian 13: 16; Debian 12 hat nur 13 – dann meldet `myde --check` das).
+Ein anderes gdb oder eigene gdb-Optionen: `[debugger] command`, siehe
+[Ausführen und Debuggen](#ausführen-und-debuggen).
 
 ## Glossar
 
@@ -336,7 +340,7 @@ PostgreSQL), C, Make und gdb – auch mit ungefährer Beschreibung: „zeilen z�
 „speicher reservieren“ `malloc`, „linke tabelle alle“ `LEFT JOIN`. Unten steht eine Vorschau, `Enter`
 zeigt den ganzen Eintrag, `Ctrl+C` kopiert ihn (oder einen markierten Teil). Eigene Einträge:
 `glossary.toml` im Einstellungsordner, Format wie in `crates/myde/glossary.toml`; gleiches `topic`
-und `name` ersetzen einen eingebauten Eintrag.
+und `name` ersetzen einen eingebauten Eintrag, mit `disabled = true` statt `text` verschwindet er.
 
 ## Live Templates
 
@@ -359,7 +363,9 @@ Vorschlagsliste offen, übernimmt das erste `Tab` den Vorschlag), gleiche Felder
 | Markdown | `code` `tbl` |
 
 Eigene Vorlagen in `templates.toml` im Einstellungsordner (Format und Beispiele: die eingebauten in
-`crates/myde/templates.toml`); gleiches Kürzel und gleiche Sprache ersetzen eine eingebaute.
+`crates/myde/templates.toml`); gleiches Kürzel und gleiche Sprache ersetzen eine eingebaute, und
+`disabled = true` schaltet eine ab (ohne `lang` die von C; `lang = "cpp"` nur für C++). In myDE
+gespeichert gilt die Datei sofort.
 
 ## Andere Sprachen (Alltags-Ausgabe)
 
@@ -500,6 +506,8 @@ globalen Optionen bleiben unter Ctrl+Alt+S › Bauen. `-m32` braucht `sudo apt i
 | `.java` | `java Datei.java`; benutzt sie andere `.java` des Projekts: `javac` nach `build/java/`, dann `java` | `default-jdk` |
 
 `Ctrl+F9` baut nur; bei Dateien ohne Bauschritt (Python, Shell, Go, JavaScript, SQL) sagt die Statuszeile das.
+Einen anderen Befehl je Sprache und Umgebungsvariablen für alle Programme stellt `config.toml` ein, siehe
+[Ausführen und Debuggen](#ausführen-und-debuggen).
 
 Eigene Vorlagen je Sprache in `templates.toml` mit `lang`, z. B. `lang = "rust"` (ohne Angabe: C).
 
@@ -513,7 +521,8 @@ allen Tasten ohne kitty: `Ctrl+Shift+…`, Doppel-Shift, AltGr-Zeichen. Dateien 
     cargo build --release -p myde-gui --no-default-features --features myde/klausur   # Klausur-Funktionen
 
 Schrift: `fc-match monospace`, sonst DejaVu/Noto/Liberation Mono; eigene mit
-`MYDE_GUI_FONT=/pfad/schrift.ttf`, Größe `MYDE_GUI_SIZE=18` (Pixel bei 100 % Bildschirm-Skalierung; HiDPI vergrößert passend). Fenster schließen = Beenden wie
+`MYDE_GUI_FONT=/pfad/schrift.ttf`, Größe `MYDE_GUI_SIZE=18` (Pixel bei 100 % Bildschirm-Skalierung; HiDPI vergrößert passend)
+oder dauerhaft in `config.toml` unter `[gui]` (siehe „Farben und Schrift“). Fenster schließen = Beenden wie
 `Ctrl+Shift+Q`. Bilder in Notizen zeigt nur kitty.
 
 Im Fenster sehen Dialoge, Popups, Tabs und Eingabefelder wie Fensterelemente aus: Schatten, runde
@@ -594,3 +603,284 @@ Ohne Angabe bauen `install.sh`, `release.sh`, `repro.sh` und `system-build.sh` a
 Sprachen außer C weg (`lang-cpp`, `lang-rust`, …).
 Editor, Tabs, Suchen in der Datei, Projektbaum, Goto, Speichern, Journal und Local History sind immer
 dabei.
+
+## Nachträglich anpassen (ohne neues Programm)
+
+Ist myDE einmal installiert, lässt sich fast alles über Dateien im Einstellungsordner ändern – ohne neu
+zu bauen oder zu installieren. Der Ordner ist `MYDE_CONFIG_DIR`, sonst `config/` neben dem Programm,
+sonst `~/.config/myde`; `myde --check` zeigt, welcher gilt, und meldet Fehler in allen Dateien darin.
+Kaputte Dateien ändern nichts: myDE nimmt dann die eingebauten Werte und sagt, was nicht stimmt.
+
+| Datei | Was |
+|---|---|
+| `config.toml` | Einstellungen (Vorlage mit allen Standardwerten: `dist/config.toml`); in myDE gespeichert gilt sie sofort, nur `[features]`, `[lsp]`, `[files]` und `[gui]` erst nach Neustart (die Statusleiste sagt es) |
+| `keymap.xml` | Tasten, JetBrains-Format; ersetzt einzelne Belegungen, `<action id="…"/>` ohne Taste nimmt einer Aktion alle Tasten (auch myDEs eigene und die Ersatztasten ohne kitty); gilt nach Neustart, beim Speichern in myDE wird sie geprüft |
+| `templates.toml` | Live Templates; gleiches Kürzel und gleiche Sprache ersetzen ein eingebautes, `disabled = true` schaltet es ab; in myDE gespeichert gilt sie sofort |
+| `glossary.toml` | Glossar; gleiches `topic` und gleicher `name` ersetzen einen eingebauten Eintrag, `disabled = true` entfernt ihn |
+| `notes/` | Notizen (gilt `notes/` neben dem Programm nicht, dann die im Einstellungsordner) |
+
+Außerhalb des Einstellungsordners: `.myde/build.toml` (Compiler-Optionen) und `.myde/run.toml`
+(Run-Konfigurationen) gelten je (Unter-)Projekt, eine `.editorconfig` im Projekt geht bei der Einrückung
+vor. Sicherungen (Journal, Local History, Papierkorb) liegen in `MYDE_STATE_DIR`, sonst
+`~/.local/state/myde`, sonst `state/` neben dem Programm.
+
+### Ausführen und Debuggen
+
+In `config.toml`:
+
+```toml
+[run]
+env = { PYTHONUTF8 = "1", ASAN_OPTIONS = "detect_leaks=0" }
+
+[run.python]
+command = ["python3", "-X", "dev", "{file}"]
+
+[debugger]
+command = ["gdb", "-nx"]
+```
+
+**`[run] env`** setzt Umgebungsvariablen für jedes Programm, das `Shift+F10`/`Ctrl+F5` startet, für
+das Programm unter dem Debugger (`Shift+F9`) und für die Bauschritte (gcc, make, cargo …). Sie kommen
+zur geerbten Umgebung dazu; eine Run-Konfiguration (`Alt+Shift+F10`) mit derselben Variable gewinnt.
+Setzt `env` die Variable `ASAN_OPTIONS`, gilt dieser Wert auch beim Debuggen statt der Vorgabe von
+myDE (`detect_leaks=0:abort_on_error=1`, damit gdb bei Speicherfehlern anhält) – dann hält gdb nur
+an, wenn der eigene Wert `abort_on_error=1` enthält. Die Bauschritte behalten englische Meldungen
+(`LC_ALL`/`LC_MESSAGES` aus `env` gelten dort nicht), sonst fände myDE die Fehlerstellen nicht.
+Namen wie in der Shell (`A_1`, nicht `1A`); Werte ohne Zeilenumbruch. Was nicht passt, meldet die
+Statuszeile bzw. `myde --check` und es bleibt weg.
+
+**`[run.<sprache>] command`** ersetzt den automatischen Befehl von `Shift+F10` für eine Sprache
+(`python`, `javascript`, `typescript`, `shellscript`, `go`, `rust`, `java`, `sql`, `c`, `cpp`). Er läuft
+ohne Bauschritt im Ordner der Datei und ohne Shell: jedes Listenelement ist genau ein Argument,
+`$VAR`, `*` und `>` bleiben, wie sie sind. Platzhalter in jedem Element:
+
+| Platzhalter | Wert |
+|---|---|
+| `{file}` | die Datei mit ganzem Pfad |
+| `{dir}` | ihr Ordner |
+| `{stem}` | ihr Name ohne Endung (`aufgabe1.c` → `aufgabe1`) |
+| `{root}` | das (Unter-)Projekt, in dem `build/` und `.myde/` liegen |
+
+Andere geschweifte Klammern bleiben stehen (`{}`, `{print $1}`, auch Tippfehler wie `{fiel}` – dann
+sieht man sie in der Befehlszeile des Run-Fensters). Wer eine Shell braucht, schreibt sie selbst hin:
+`["bash", "-c", "python3 \"$0\" < eingabe.txt", "{file}"]`.
+
+Was gewinnt, von oben nach unten:
+
+1. eine Run-Konfiguration der Datei (`Alt+Shift+F10`) – mit ihr startet der automatische Befehl samt
+   ihren Argumenten;
+2. die Bauweise des Projekts: `Makefile`/`CMakeLists.txt` bei C und C++, `Cargo.toml` bei Rust
+   (`cargo run`), ein Kommentar `-- postgres: …`/`-- sqlite: …` in einer SQL-Datei;
+3. `[run.<sprache>] command`;
+4. der automatische Befehl (Tabelle oben).
+
+`command = []` (oder gar kein Eintrag) heißt: automatisch. Bei C und C++ gilt der eigene Befehl nur für
+eine Quelldatei mit `main()`; aus einer Hilfsdatei startet `Shift+F10` wie immer das letzte Programm.
+`Ctrl+F9` (nur bauen) und `Shift+F9` (Debugger) bauen immer wie gewohnt – ein eigener Befehl liefe
+nicht unter gdb. Run-Fenster, Fehlerstellen, `Ctrl+F5` und `Ctrl+F2` funktionieren wie sonst; fehlt das
+Programm, sagt das Run-Fenster „… nicht gefunden“.
+
+**`[debugger] command`** ist das gdb für `Shift+F9` und `myde --check`, z. B. `["gdb-multiarch"]` oder
+`["/opt/gdb/bin/gdb", "-ex", "set print pretty on"]`. myDE hängt seine Optionen (`-q -nx … -i dap`)
+hinter die aus `command` an. `command = []` heißt `gdb`. Fehlt das Programm, nennt die Statuszeile es
+(„gdb-multiarch fehlt – Debuggen braucht gdb ≥ 14“); auch das andere gdb muss ab Version 14 sein.
+
+### Prüfung ohne Sprachserver
+
+Ohne laufenden Sprachserver prüft myDE C mit `gcc -fsyntax-only`, C++ mit `g++` und Shell-Skripte mit
+shellcheck (sonst `bash -n`) – siehe [C ohne clangd](#c-ohne-clangd). `[lint.<id>]` in `config.toml`
+ersetzt diese Prüfung oder gibt einer anderen Sprache eine:
+
+```toml
+[lint.python]
+command = ["python3", "-m", "pyflakes"]
+
+[lint.c]
+command = []          # eingebaute gcc-Prüfung aus
+```
+
+- Das Programm bekommt den ungespeicherten Text über **stdin** und läuft im Ordner der Datei.
+  Platzhalter in jedem Argument: `{file}` (Pfad), `{dir}` (Ordner), `{root}` (Projekt), `{stem}`
+  (Name ohne Endung).
+- Gelesen wird stdout und stderr, Zeilen der Form `Name:Zeile:Spalte: error: Text` oder
+  `Name:Zeile: Text` (wie gcc). Art: `error`, `warning`, `note`, `info`; ohne Art gilt die Zeile als
+  Fehler. Spalten zählen ab 1; Zeilen, die mit einem Leerzeichen beginnen, zählen nicht.
+- Geprüft wird nur, solange für die Datei kein Sprachserver läuft (wie die eingebaute Prüfung), in
+  jeder Tipppause; nach 10 Sekunden wird das Programm beendet.
+- Fehlt das Programm oder hängt es, sagt die Statusleiste das einmal; `myde --check` zeigt jedes
+  `[lint.<id>]` mit seinem Programm.
+- `command = []` schaltet die eingebaute Prüfung der Sprache ab. Sprachkennungen: `c`, `cpp`, `rust`,
+  `python`, `shellscript`, `go`, `javascript`, `typescript`, `java`, `sql`.
+
+### Dateitypen und Zwischenablage
+
+Welche Sprache eine Datei hat (Farben, Kommentare, Ausführen, Sprachserver, Formatieren, Prüfen),
+erkennt myDE an Name, Endung und `#!`-Zeile. `[files] associations` geht allem vor:
+
+```toml
+[files]
+associations = { "*.inc" = "c", "Jenkinsfile" = "shellscript", "*.test.inc" = "cpp" }
+```
+
+- Links steht ein Dateiname oder ein Muster für den Namen (`*` beliebig viele Zeichen, `?` genau
+  eines; ohne Ordner, Groß-/Kleinschreibung zählt), rechts die Sprachkennung.
+- Ein genauer Name geht vor jedem Muster, ein längeres Muster vor einem kürzeren (`*.test.inc` vor
+  `*.inc`).
+- Unbekannte Sprachen und Muster mit `/` meldet myDE (Statusleiste, `myde --check`) und lässt sie weg.
+- Gilt nach einem **Neustart** von myDE; in myDE gespeichert sagt die Statusleiste das.
+
+Die Zwischenablage des Systems erreicht myDE über wl-copy, xclip oder xsel, sonst OSC 52. Eigene
+Programme gehen vor:
+
+```toml
+[clipboard]
+copy = ["xclip", "-selection", "clipboard"]          # liest den Text über stdin
+paste = ["xclip", "-selection", "clipboard", "-o"]   # schreibt ihn auf stdout
+```
+
+Scheitert das eigene Programm (fehlt, Fehler, länger als eine halbe Sekunde), versucht myDE die
+eingebauten wie bisher. Gilt sofort nach dem Speichern.
+
+### Farben und Schrift
+
+`[theme]` ersetzt einzelne Farben des eingebauten Darcula-Schemas; alle anderen bleiben:
+
+    [theme]
+    bg = "#1E1F22"
+    keyword = "#CC7832"
+    error = "red"
+
+Eine Farbe ist `#rrggbb` oder kurz `#rgb` (Groß-/Kleinschreibung egal), einer der 16 Terminal-Namen
+`black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `gray`, `darkgray`, `lightred`,
+`lightgreen`, `lightyellow`, `lightblue`, `lightmagenta`, `lightcyan`, `white` oder `default` (die Farbe
+des Terminals; in myde-gui die von `bg`/`fg`). Ein unbekannter Name oder eine ungültige Farbe ändert nichts
+und steht in der Statuszeile und bei `myde --check`. In myDE gespeichert gilt `[theme]` sofort, auch in
+myde-gui (dort färben `bg`/`fg` auch den Fensterrand und die Schreibmarke).
+
+| Name | Farbe von |
+|---|---|
+| `bg`, `fg` | Editor: Hintergrund, Text |
+| `gutter_fg`, `gutter_bg` | Zeilennummern-Leiste: Text, Hintergrund |
+| `current_line` | Zeile der Schreibmarke |
+| `selection` | Markierung |
+| `secondary_caret` | weitere Schreibmarken (Mehrfach-Cursor) |
+| `search_match`, `search_current` | Suchtreffer, aktueller Treffer |
+| `usage_read`, `usage_write` | Vorkommen des Namens an der Schreibmarke: gelesen, geschrieben |
+| `brace` | passende Klammer |
+| `keyword`, `function`, `number`, `string`, `comment`, `preproc` | Syntax: Schlüsselwort (auch `int` usw.), Funktion, Zahl, Text, Kommentar, `#include`/`#define` |
+| `todo` | Kommentare mit TODO/FIXME |
+| `field`, `type_name`, `macro_name` | vom Sprachserver: Struct-Felder und Enum-Konstanten, eigene Typen, Makros |
+| `tab_bg`, `tab_active_bg`, `tab_fg` | Tabs: Hintergrund, aktiver Tab, Text |
+| `status_bg`, `status_fg` | Statuszeile |
+| `error`, `warning` | Fehler, Warnungen (Unterstreichung, Problems) |
+| `dialog_bg`, `dialog_border` | Dialoge und Popups: Hintergrund, Rahmen |
+| `diff_insert`, `diff_delete` | Vergleich/Local History: hinzugefügt, entfernt |
+| `exec_line` | Zeile, an der der Debugger steht |
+| `accent` | myde-gui: Linie unter dem aktiven Tab, Eingabefelder |
+| `vcs_added`, `vcs_modified`, `vcs_deleted`, `vcs_untracked`, `vcs_conflict` | Git: Zeichen am Rand und Dateinamen |
+
+Die Ausgabe von Programmen (Run-Fenster, Terminal) behält ihre eigenen Farben.
+
+`[gui]` gilt nur für myde-gui und wird beim Start gelesen:
+
+    [gui]
+    font = "fonts/JetBrainsMono-Regular.ttf"   # neben config.toml; auch /pfad/… oder ~/…
+    size = 18                                  # Pixel bei 100 % Skalierung, 0: eingebaut (16)
+
+`size` außerhalb von 6 bis 96 wird auf die Grenze gesetzt und gemeldet. Eine fehlende Schriftdatei steht
+bei `myde --check`; ist die Datei keine lesbare Schrift, nimmt myde-gui die Standardschrift und sagt es in
+der Statuszeile. `MYDE_GUI_FONT` und `MYDE_GUI_SIZE` gehen `[gui]` vor.
+
+### Eigene Aktionen
+
+Jeder Block `[tools.<name>]` in `config.toml` wird eine Aktion (wie „External Tools“ in JetBrains):
+`Ctrl+Shift+A` findet sie als „Tool: <name>“, `key` gibt ihr eine Taste, und in `keymap.xml` heißt sie
+`myDE.Tool.<name>`. Gespeichert in myDE gilt eine Änderung sofort, auch die Taste.
+
+```toml
+# Markierte Zeilen sortieren (ohne Markierung: die ganze Datei); Ctrl+Z nimmt es zurück.
+[tools.sortieren]
+command = ["sort"]
+input = "selection"
+output = "replace"
+key = "control alt K"
+
+# Datum an der Schreibmarke einfügen.
+[tools.datum]
+command = ["date", "+%d.%m.%Y"]
+output = "insert"
+save = false
+
+# Die Datei ohne Sanitizer bauen und unter valgrind starten, im Run-Fenster (Ctrl+F2 stoppt,
+# Ctrl+F5 wiederholt; valgrind verträgt kein -fsanitize, mit dem Shift+F10 baut).
+[tools.valgrind]
+command = ["sh", "-c", "mkdir -p build && gcc -g -O0 -o build/valgrind \"$1\" -lm && valgrind --leak-check=full ./build/valgrind", "sh", "{file}"]
+key = "control alt G"
+```
+
+| Schlüssel | Bedeutung (Standard) |
+|---|---|
+| `command` | Programm und Argumente, **ohne Shell**: Pipes, `>` und `*` nur mit `["sh", "-c", "…"]` |
+| `key` | Taste wie in `keymap.xml` (`"control alt W"`, `"shift F12"`); leer: nur `Ctrl+Shift+A` |
+| `input` | was das Programm auf stdin bekommt: `none` (nichts), `selection` (Markierung, ohne: ganze Datei), `file` (ganze Datei, wie im Editor) |
+| `output` | `run` (Run-Fenster, Standard), `replace` (ersetzt Markierung, ohne: ganze Datei), `insert` (an der Schreibmarke), `message` (Statuszeile; mehrere Zeilen in einem Fenster), `none` |
+| `save` | vorher alle Dateien speichern (`true`) |
+| `timeout` | Sekunden, nach denen ein Tool außerhalb des Run-Fensters gestoppt wird (`10`, höchstens 3600) |
+
+Platzhalter in den Argumenten: `{file}` (Pfad der aktiven Datei), `{dir}` (ihr Ordner), `{root}`
+(Projektordner), `{stem}` (Dateiname ohne Endung), `{line}` und `{column}` (Schreibmarke, ab 1),
+`{selection}` (markierter Text), `{word}` (Wort an der Schreibmarke). Jeder wird zu genau einem
+Argument, auch mit Leerzeichen; andere `{…}` bleiben stehen. Das Programm läuft im Projektordner.
+
+- myDE wartet nie auf ein Tool: es läuft im Hintergrund, die Statuszeile zeigt „läuft …“; ein zweites
+  startet erst, wenn das erste fertig ist. Mehr als 10 MB Ausgabe oder `timeout` überschritten:
+  gestoppt, nichts geändert.
+- `replace`/`insert` ändern die Datei, in der das Tool gestartet wurde – als **ein** Rückgängig-Schritt,
+  auch wenn inzwischen ein anderer Tab vorne ist. Wurde die Datei inzwischen bearbeitet oder
+  geschlossen, ändert myDE nichts und sagt es. In schreibgeschützten Dateien und Notizen starten sie
+  gar nicht.
+- Ein Zeilenumbruch am Ende der Ausgabe, den der ersetzte Text nicht hat, fällt weg (`date`, `sort`
+  über eine Markierung ohne Zeilenende). Leere Ausgabe ersetzt nie Text. Ausgabe, die kein UTF-8 ist,
+  wird wie eine Datei als ISO-8859-1 gelesen; Binärdaten werden abgelehnt.
+- Endet das Programm mit einem Fehler (Code ≠ 0), bleibt der Text, wie er war; die Statuszeile zeigt
+  die erste Zeile seiner Fehlerausgabe.
+- Mehrere Schreibmarken: es zählt nur die Hauptmarke (Markierung, `{line}`, Einfügestelle).
+- Tasten: Nennt `keymap.xml` die Aktion `myDE.Tool.<name>` (auch ohne Taste), gilt nur das, `key` wird
+  ignoriert. Sonst gewinnt `key` gegen jede andere Belegung derselben Taste (wie die neueste Zuordnung
+  in JetBrains) – `key = "control D"` nimmt also „Duplicate Line“ die Taste. Zwei Tools mit derselben
+  Taste: das im Alphabet spätere.
+- Fehler im Block (leeres `command`, unbekanntes `input`/`output`, eine Taste, die es nicht gibt,
+  Name mit anderen Zeichen als Buchstaben, Ziffern, `_` und `-`): das Tool fehlt in `Ctrl+Shift+A`,
+  die Statuszeile und `myde --check` nennen den Grund.
+- `output = "run"` ohne Run-Fenster (Funktion `run` abgeschaltet oder nicht eingebaut): eine Meldung,
+  dann `output = "message"` nehmen.
+
+### Verhalten des Editors
+
+Schalter in `[editor]` der `config.toml` (auch unter Ctrl+Alt+S › Editor); ohne Eintrag gilt, was in der
+Spalte „Standard“ steht – genau wie bisher:
+
+| Schalter | Standard | Was |
+|---|---|---|
+| `auto_pair_brackets` | `true` | zu `(` `[` `{` gleich die schließende Klammer; getippt wird über sie hinweg, Backspace in `()` löscht beide |
+| `auto_pair_quotes` | `true` | dasselbe für `"` und `'` |
+| `surround_selection` | `true` | Klammer oder Anführungszeichen über einer Auswahl umschließt sie |
+| `smart_home` | `true` | Pos1 springt erst zum ersten Zeichen der Zeile, noch einmal an den Anfang (`false`: immer an den Anfang) |
+| `completion_auto_popup` | `true` | Vorschlagsliste öffnet sich beim Tippen (`false`: nur mit `Ctrl+Leertaste`; eine offene Liste filtert weiter) |
+| `highlight_usages` | `true` | Stellen des Namens am Cursor hinterlegen |
+| `inlay_hints` | `true` | Parameternamen vor Argumenten (umschalten auch mit Ctrl+Shift+A) |
+| `tab_width`, `indent_size`, `use_tabs` | `4`, `4`, `false` | Einrückung, wenn Datei und `.editorconfig` nichts vorgeben |
+| `autosave_idle_ms` | `2000` | Speichern nach so vielen ms ohne Tastendruck (abschalten geht nicht: das Speichern schützt die Klausur) |
+| `clock`, `exam_end` | `true`, `""` | Uhr und Restzeit in der Statusleiste |
+| `vim` | `false` | Vim-Modus beim Start |
+
+Tasten: jede Aktion lässt sich in `keymap.xml` neu belegen oder ohne Taste eintragen – z. B. nimmt
+`<action id="SearchEverywhere"/>` auch das doppelte Shift und `Alt+Shift+S` weg. Die Namen der Aktionen
+stehen in `docs/reference/jetbrains-keymaps/$default.xml` und für myDEs eigene in
+`crates/myde-keymap/keymaps/myde.xml`.
+
+Fest eingebaut (nicht einstellbar): die Einrückung nach Enter und das Ausrücken beim Tippen von `}`
+(folgen der Einrückung oben), Backspace in Einrückung löscht eine Stufe, Soft Wrap startet aus
+(`Alt+Z` je Tab), die aktuelle Zeile ist hinterlegt, Zeilennummern sind immer da, Leerzeichen werden nicht
+sichtbar gemacht, `Ctrl+Q` liest Handbuchseiten mit `man`. Die Projektwurzel bestimmen `.git`,
+`Makefile`, `CMakeLists.txt` und `compile_commands.json` (siehe „Starten“).
