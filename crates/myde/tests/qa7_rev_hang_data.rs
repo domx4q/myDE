@@ -86,3 +86,55 @@ fn a_fifo_named_like_a_project_file_does_not_hang() {
         within(&d.join(".myde/build.toml"), move || myde::buildopts::load(&r)).expect("build.toml hangs");
     }
 }
+
+mod app_level {
+    use myde::app::{App, Options};
+    use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers as M};
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+    use std::time::{Duration, Instant};
+
+    fn app_in(dir: &Path, files: &[&str]) -> App {
+        fs::create_dir_all(dir.join("config")).unwrap();
+        fs::write(dir.join("config/config.toml"), "[lsp]\ncommand = []\n").unwrap();
+        App::new(Options {
+            files: files.iter().map(|f| dir.join("p").join(f)).collect(),
+            state_dir: dir.join("state"),
+            config_dir: dir.join("config"),
+            system_clipboard: false,
+        })
+    }
+
+    fn typ(a: &mut App, s: &str) {
+        for c in s.chars() {
+            a.handle_event(Event::Key(KeyEvent::new(KeyCode::Char(c), M::NONE)));
+            a.after_event();
+        }
+    }
+
+    #[test]
+    fn a_save_that_works_again_clears_its_failure_message() {
+        // Disk full or write-protected, then fixed while the student does not type: autosave
+        // writes the file, but "Speichern fehlgeschlagen" stayed on screen as if it still failed.
+        if unsafe { libc::geteuid() } == 0 {
+            return; // root ignores chmod
+        }
+        let d = super::dir("stale");
+        fs::create_dir_all(d.join("p")).unwrap();
+        let f = d.join("p/a.c");
+        fs::write(&f, "int x;\n").unwrap();
+        let mut a = app_in(&d, &["a.c"]);
+        typ(&mut a, "y");
+        fs::set_permissions(&f, fs::Permissions::from_mode(0o444)).unwrap();
+        let t0 = Instant::now();
+        a.tick(t0 + Duration::from_secs(3));
+        assert!(a.status().unwrap_or_default().starts_with("Speichern fehlgeschlagen"), "{:?}", a.status());
+        fs::set_permissions(&f, fs::Permissions::from_mode(0o644)).unwrap();
+        a.tick(t0 + Duration::from_secs(8));
+        assert_eq!(fs::read_to_string(&f).unwrap(), "yint x;\n");
+        let s = a.status().unwrap_or_default().to_string();
+        assert!(!s.contains("fehlgeschlagen"), "stale failure message: {s}");
+        assert!(s.contains("a.c gespeichert"), "{s}");
+    }
+}
