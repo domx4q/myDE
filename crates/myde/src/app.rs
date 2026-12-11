@@ -178,7 +178,10 @@ pub struct App {
     pub(crate) safe_delete_armed: Option<(PathBuf, usize, u64)>,
     /// gcc checking a file without clangd (Spec 15.2): file, version, its output once done.
     #[cfg(feature = "lsp")]
-    pub(crate) syntax_job: Option<(PathBuf, u64, std::sync::mpsc::Receiver<String>)>,
+    pub(crate) syntax_job: Option<(PathBuf, u64, std::sync::mpsc::Receiver<crate::offline::Checked>)>,
+    /// Problems of `[lint.<id>]` checkers already shown (each only once).
+    #[cfg(feature = "lsp")]
+    pub(crate) lint_noted: std::collections::HashSet<String>,
     /// Parameter name hints shown (setting, switchable for the session).
     pub(crate) inlay_hints: bool,
     pub(crate) back: Vec<(PathBuf, usize)>,
@@ -335,6 +338,8 @@ impl App {
             safe_delete_armed: None,
             #[cfg(feature = "lsp")]
             syntax_job: None,
+            #[cfg(feature = "lsp")]
+            lint_noted: Default::default(),
             inlay_hints,
             back: Vec::new(),
             forward: Vec::new(),

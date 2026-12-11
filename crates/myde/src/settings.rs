@@ -562,6 +562,14 @@ impl App {
         {
             self.toggle_inlays();
         }
+        // Another `[lint.<id>]`: checked again, findings of a checker switched off go.
+        #[cfg(feature = "lsp")]
+        if old.lint != self.config.lint {
+            for dv in self.docs.iter_mut().filter(|dv| self.lsp.lacks_server(&dv.doc.path)) {
+                dv.syntax_version = None;
+                dv.diags.clear();
+            }
+        }
         let _ = old;
     }
 }
