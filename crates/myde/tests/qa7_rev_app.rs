@@ -2,7 +2,14 @@
 //! reviewing the app crate.
 
 use myde::app::{App, Options};
+#[cfg(feature = "lsp")]
+use myde::overlay::Overlay;
 use myde_core::{Selection, Selections};
+#[cfg(feature = "lsp")]
+use myde_lsp::protocol::path_to_uri;
+#[cfg(feature = "lsp")]
+use myde_lsp::serde_json::{Value, json};
+use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers as M};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -44,10 +51,96 @@ fn hippie_with_carets_closer_than_the_prefix() {
     let _ = fs::remove_dir_all(&d);
 }
 
+#[cfg_attr(not(feature = "lsp"), allow(dead_code))]
+fn key(a: &mut App, code: KeyCode, mods: M) {
+    a.handle_event(Event::Key(KeyEvent::new(code, mods)));
+    a.after_event();
+}
+
+#[cfg_attr(not(feature = "lsp"), allow(dead_code))]
+fn typ(a: &mut App, s: &str) {
+    s.chars().for_each(|c| key(a, KeyCode::Char(c), M::NONE));
+}
+
+#[cfg_attr(not(feature = "lsp"), allow(dead_code))]
+fn pump(a: &mut App, cond: impl Fn(&App) -> bool) -> bool {
+    for _ in 0..500 {
+        a.tick(std::time::Instant::now());
+        a.poll_lsp();
+        a.after_event();
+        if cond(a) {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    false
+}
+
+/// `examples/fake_lsp` answering with `script`, `a.c` open and the server ready.
+#[cfg(feature = "lsp")]
+fn lsp_app(d: &Path, script: &Value) -> App {
+    let bin = Path::new(env!("CARGO_BIN_EXE_myde")).with_file_name("examples/fake_lsp");
+    fs::write(d.join("script.json"), script.to_string()).unwrap();
+    let cfg = format!(
+        "[lsp]\ncommand = [{:?}, {:?}]\n",
+        bin.display().to_string(),
+        d.join("script.json").display().to_string()
+    );
+    fs::write(d.join("config/config.toml"), cfg).unwrap();
+    let mut a = App::new(Options {
+        files: vec![d.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    assert!(pump(&mut a, |a| a.lsp.is_ready()));
+    a
+}
+
+#[cfg(feature = "lsp")]
+fn lsp_range(l: u32, a: u32, b: u32) -> Value {
+    json!({"start": {"line": l, "character": a}, "end": {"line": l, "character": b}})
+}
+
+/// Replace in Path (Ctrl+Shift+R, Enter) on a hit near the end of b.c while an in-place rename
+/// of a name that b.c also uses is still being typed: the rename goes on first and lengthens
+/// b.c, which the "go on behind the new text" position did not count (ropey panicked).
+#[cfg(all(feature = "lsp", feature = "find-in-path"))]
+#[test]
+fn replace_in_path_during_an_inplace_rename_of_the_same_file() {
+    let d = tmp("replace-rename");
+    fs::write(d.join("a.c"), "int total = 1;\nint f(void) { return total; }\n").unwrap();
+    fs::write(d.join("b.c"), "int g(void) { return total; }\nzz\n").unwrap();
+    let (ua, ub) = (path_to_uri(&d.join("a.c")), path_to_uri(&d.join("b.c")));
+    let refs = json!([{"uri": ub, "range": lsp_range(0, 21, 26)}, {"uri": ua, "range": lsp_range(1, 21, 26)},
+                      {"uri": ua, "range": lsp_range(0, 4, 9)}]);
+    let mut a = lsp_app(
+        &d,
+        &json!({"textDocument/prepareRename": {"range": lsp_range(0, 4, 9), "placeholder": "total"},
+                "textDocument/references": refs}),
+    );
+    a.docs[0].doc.set_sels(Selections::caret(5));
+    key(&mut a, KeyCode::F(6), M::SHIFT);
+    assert!(pump(&mut a, |a| a.docs[0].rename.is_some()));
+    typ(&mut a, "totalsum");
+    myde::actions::dispatch(&mut a, "ReplaceInPath");
+    typ(&mut a, "zz");
+    key(&mut a, KeyCode::Tab, M::NONE);
+    typ(&mut a, "y");
+    assert!(pump(
+        &mut a,
+        |a| matches!(&a.overlay, Overlay::FindPath(st) if st.done && st.due.is_none() && st.hits.len() == 1)
+    ));
+    key(&mut a, KeyCode::Enter, M::NONE);
+    let b = a.docs.iter().find(|x| x.doc.path == d.join("b.c")).map(|x| x.doc.rope().to_string());
+    assert_eq!(b.as_deref(), Some("int g(void) { return totalsum; }\ny\n"));
+    assert_eq!(a.docs[0].doc.rope().to_string(), "int totalsum = 1;\nint f(void) { return totalsum; }\n");
+    let _ = fs::remove_dir_all(&d);
+}
+
 #[cfg(feature = "vim")]
 mod vim {
     use super::*;
-    use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers as M};
 
     fn vim_app(text: &str) -> (PathBuf, App) {
         let d = tmp("vim");

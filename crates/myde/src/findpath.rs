@@ -469,6 +469,8 @@ impl App {
             return self.set_status("Die Suche läuft noch – gleich nochmal versuchen");
         }
         let Some(h) = st.hits.get(st.selected).cloned() else { return };
+        // A rename still being typed changes other files when it goes on: before measuring them.
+        self.finish_inplace_renames();
         let before = self.open_background(&h.path).map_or(0, |i| self.docs[i].doc.rope().len_chars());
         let (done, skipped, _) = self.replace_hits(std::slice::from_ref(&h));
         if skipped > 0 {
@@ -478,7 +480,7 @@ impl App {
         let after = self.docs.iter().find(|d| done > 0 && d.doc.path == h.path).map(|d| {
             let rope = d.doc.rope();
             let old_end = rope.line_to_char(h.line) + h.col + h.matched.chars().count();
-            let end = old_end + rope.len_chars() - before;
+            let end = (old_end + rope.len_chars()).saturating_sub(before).min(rope.len_chars());
             let line = rope.char_to_line(end);
             (h.path.clone(), line, end - rope.line_to_char(line))
         });
