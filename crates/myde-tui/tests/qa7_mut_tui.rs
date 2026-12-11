@@ -168,7 +168,104 @@ fn hints_are_cut_to_exactly_their_room() {
     };
     assert_eq!(hint(4, "abcdef"), "abc…");
     assert_eq!(hint(6, "abcdef"), "abcdef");
+    // One cell holds no useful hint: no lone "…".
+    assert_eq!(hint(1, "abcdef"), " ");
     // The cell after a wide char reads as a blank here.
     assert_eq!(hint(4, "日本語x"), "日 … ");
     assert_eq!(hint(5, "日本語x"), "日 本 …");
+}
+
+mod editor {
+    use super::*;
+    use myde_core::lexer::Highlighter;
+    use myde_core::testutil::doc;
+    use myde_core::{Document, Settings};
+    use myde_tui::editor::{Deco, render_editor};
+    use myde_tui::view::ViewState;
+
+    fn draw(d: &Document, area: Rect, view: &mut ViewState, deco: &Deco) -> (Buffer, Option<(u16, u16)>) {
+        let mut buf = Buffer::empty(area);
+        let mut hl = Highlighter::new(d.lang);
+        let cur = render_editor(&mut buf, area, d, view, &mut hl, deco, &Theme::darcula(), &Settings::default());
+        (buf, cur)
+    }
+
+    /// Search hits, the current one, the bracket pair and a usage each color exactly their chars.
+    #[test]
+    fn backgrounds_cover_exactly_their_chars() {
+        let t = Theme::darcula();
+        let d = doc("abcdefghij|");
+        let deco = Deco {
+            matches: &[(0, 1), (2, 3)],
+            current: Some(1),
+            brace: Some((4, 6)),
+            usages: &[(8, 9, true)],
+            ..Deco::default()
+        };
+        let (buf, _) = draw(&d, Rect::new(0, 0, 20, 2), &mut ViewState::default(), &deco);
+        // Gutter " 1 " is three cells wide.
+        let bg = |i: u16| buf[(3 + i, 0)].bg;
+        assert_eq!(bg(0), t.search_match);
+        assert_eq!(bg(2), t.search_current);
+        assert_eq!((bg(4), bg(6)), (t.brace, t.brace));
+        assert_eq!((bg(5), bg(7)), (t.current_line, t.current_line));
+        assert_eq!(bg(8), t.usage_write);
+        assert_eq!(bg(9), t.current_line);
+    }
+
+    /// Gutter: `✓` and a mnemonic badge on exactly their lines; where a breakpoint takes the first
+    /// column, the bookmark shows as the accent-colored line number – only there.
+    #[test]
+    fn bookmarks_and_breakpoints_share_the_gutter() {
+        let t = Theme::darcula();
+        let d = doc("|a\nb\nc\nd");
+        let deco = Deco { bookmarks: &[(0, None), (1, Some('x')), (3, Some('3'))], marks: &[2, 3], ..Deco::default() };
+        let (buf, _) = draw(&d, Rect::new(0, 0, 10, 4), &mut ViewState::default(), &deco);
+        let l = buffer_lines(&buf);
+        assert_eq!(&l[..], ["✓1 a      ", "x2 b      ", "●3 c      ", "●4 d      "]);
+        assert_eq!(buf[(0, 0)].fg, t.accent);
+        assert_eq!((buf[(0, 1)].fg, buf[(0, 1)].bg), (t.bg, t.accent), "a mnemonic is a badge");
+        assert_eq!(buf[(1, 3)].fg, t.accent, "bookmark under a breakpoint: accent number");
+        for y in 0..3 {
+            assert_eq!(buf[(1, y)].fg, t.gutter_fg, "line {y}: plain number");
+        }
+    }
+
+    /// A secondary caret is drawn on its own row only, not at its column on every later row.
+    #[test]
+    fn a_secondary_caret_stays_on_its_row() {
+        let t = Theme::darcula();
+        let d = doc("ab|c\nxyz\n|q");
+        let (buf, cur) = draw(&d, Rect::new(0, 0, 10, 3), &mut ViewState::default(), &Deco::default());
+        assert_eq!(buf[(3 + 2, 0)].bg, t.secondary_caret);
+        assert_ne!(buf[(3 + 2, 1)].bg, t.secondary_caret);
+        assert_eq!(cur, Some((3, 2)));
+    }
+
+    /// A stored first row past the end of the top line (it got shorter) is brought back into it.
+    #[test]
+    fn a_wrapped_top_row_past_the_line_is_clamped() {
+        let d = doc("|aaaa bbbb\nc\n");
+        // Width 12 - gutter 3 - 1 = 8: the first line takes two rows.
+        let mut view = ViewState::default();
+        (view.wrap, view.follow, view.top_sub, view.height, view.width) = (true, false, 9, 3, 8);
+        let (buf, _) = draw(&d, Rect::new(0, 0, 12, 3), &mut view, &Deco::default());
+        assert_eq!(view.top_sub, 1);
+        assert_eq!(buffer_lines(&buf)[0].trim_end(), "   bbbb");
+    }
+
+    /// A hint standing right at the start of a wrapped row is not part of the text columns before
+    /// it: a tab after it still runs to the stop the text gives it (column 8 to 12).
+    #[test]
+    fn a_hint_at_a_wrapped_row_start_keeps_the_tab_stops() {
+        let d = doc("|aaaaaaaa\tc\n");
+        let mut view = ViewState::default();
+        (view.wrap, view.inlays, view.height, view.width) = (true, vec![(8, 2)], 3, 8);
+        let hints = [(8, "h:".to_string())];
+        let deco = Deco { inlays: &hints, ..Deco::default() };
+        let (buf, _) = draw(&d, Rect::new(0, 0, 12, 3), &mut view, &deco);
+        let l = buffer_lines(&buf);
+        assert_eq!(l[0].trim_end(), " 1 aaaaaaaa");
+        assert_eq!(l[1].trim_end(), "   h:    c");
+    }
 }
