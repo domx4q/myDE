@@ -25,6 +25,9 @@
 # the run is capped at MYDE_MUTANTS_MEM (default 8G, no swap), so only that test dies.
 # Install: cargo install --locked cargo-mutants@27.1.0
 set -euo pipefail
+# All of it in one group: bash reads it whole before running, so editing this file during a
+# run of hours cannot make the running copy read changed lines.
+{
 
 # Runner for the test programs (set up below): restores the executable bit of the files listed in
 # MYDE_MUTANTS_EXEC in the tree copy the test runs in, then starts the test.
@@ -108,7 +111,10 @@ export "CARGO_TARGET_$(tr 'a-z.-' 'A-Z__' <<<"$host")_RUNNER=$repo/scripts/mutan
 # runners, containers) the run is not capped: there the job's own limits apply.
 cap=()
 if systemd-run --user --scope -q -p MemoryMax=64M true 2>/dev/null; then
-    cap=(systemd-run --user --scope -q -p "MemoryMax=${MYDE_MUTANTS_MEM:-8G}" -p MemorySwapMax=0)
+    # OOMPolicy=continue: the kernel kills only the greedy test; the default (stop) would end
+    # the whole scope and with it cargo mutants.
+    cap=(systemd-run --user --scope -q -p "MemoryMax=${MYDE_MUTANTS_MEM:-8G}" -p MemorySwapMax=0
+        -p OOMPolicy=continue)
 else
     echo "Hinweis: kein systemd-run --user – Speicher der Mutanten nicht begrenzt" >&2
 fi
@@ -234,3 +240,4 @@ if $missed_any; then
     echo "Überlebende Mutanten: siehe oben."
 fi
 exit 0
+}
