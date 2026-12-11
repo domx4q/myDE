@@ -277,3 +277,15 @@ fn a_finished_tool_takes_its_background_jobs_along() {
     let _ = fs::remove_file(&mark);
     assert!(!survived, "the background job outlived the tool");
 }
+
+#[test]
+fn a_tool_that_only_reports_runs_in_a_read_only_file_and_an_inserting_one_does_not() {
+    let tools = "[tools.info]\ncommand = [\"echo\", \"hallo\"]\noutput = \"message\"\n\n[tools.dazu]\ncommand = [\"echo\", \"x\"]\noutput = \"insert\"\n";
+    let mut a = tool_app("readonly", tools);
+    let i = a.active;
+    a.docs[i].doc.read_only = Some("schreibgeschützt".into());
+    run_tool(&mut a, "info");
+    assert_eq!(a.status(), Some("info: hallo"));
+    assert!(myde::actions::dispatch(&mut a, "myDE.Tool.dazu"));
+    assert!(a.status().unwrap().starts_with("Schreibgeschützt"), "{:?}", a.status());
+}
