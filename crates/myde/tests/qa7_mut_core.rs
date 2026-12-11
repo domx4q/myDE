@@ -237,3 +237,28 @@ fn a_message_of_some_kilobytes_is_shown_whole() {
         _ => panic!("no message window, status {:?}", a.status()),
     }
 }
+
+#[test]
+fn exactly_ten_mebibytes_of_output_are_still_taken() {
+    // 8-byte lines, 10 MiB in all: the limit itself is allowed.
+    let tool = "[tools.voll]\ncommand = [\"sh\", \"-c\", \"yes bbbbbbb | head -c 10485760\"]\noutput = \"message\"\n";
+    let mut a = tool_app("tenmib", tool);
+    run_tool(&mut a, "voll");
+    assert!(matches!(a.overlay, Overlay::Message(_)), "status {:?}", a.status());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_flooding_tool_is_stopped_with_everything_it_started() {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let mark = std::env::temp_dir().join(format!("myde-qa7-mark-{}-{nanos}", std::process::id()));
+    let script = format!("(sleep 1; touch {}) & head -c 11000000 /dev/zero | tr '\\\\0' x", mark.display());
+    let tool = format!("[tools.flut]\ncommand = [\"sh\", \"-c\", \"{script}\"]\noutput = \"insert\"\n");
+    let mut a = tool_app("flood", &tool);
+    run_tool(&mut a, "flut");
+    assert!(a.status().unwrap_or_default().contains("mehr als 10 MB"), "{:?}", a.status());
+    std::thread::sleep(std::time::Duration::from_millis(2000));
+    let survived = mark.exists();
+    let _ = fs::remove_file(&mark);
+    assert!(!survived, "the background job of the tool lived on");
+}
