@@ -1,10 +1,25 @@
 //! QA round 7 (mutation testing of the parsers that see untrusted input): lexer, Markdown view.
 
-use myde_core::lexer::{LexState, lex_line};
+use myde_core::lang::Lang;
+use myde_core::lexer::{LexState, Tok, lex_line};
+
+#[allow(dead_code)]
+fn lang(id: &str) -> Lang {
+    myde_core::lang::all().into_iter().find(|l| l.id == id).unwrap()
+}
 
 #[cfg(feature = "lang-shell")]
-fn shell() -> myde_core::lang::Lang {
-    myde_core::lang::all().into_iter().find(|l| l.id == "shellscript").unwrap()
+fn shell() -> Lang {
+    lang("shellscript")
+}
+
+/// The texts of the string tokens of `line` and the state after it.
+#[allow(dead_code)]
+fn strings(lang: Lang, line: &str, state: LexState) -> (Vec<String>, LexState) {
+    let chars: Vec<char> = line.chars().collect();
+    let (spans, next) = lex_line(lang, line, state);
+    let texts = spans.iter().filter(|s| s.tok == Tok::String).map(|s| chars[s.start..s.end].iter().collect()).collect();
+    (texts, next)
 }
 
 /// Every `<<` counted the `((` before it from the line start again: a shell line full of
@@ -36,4 +51,62 @@ fn heredoc_needs_closed_double_parens_before_it() {
     assert!(!doc("x=$(( 1 << 2 )); y=$(( 3 <<EOF"));
     assert!(doc("a=$(( (1) )) <<x; b=$(( 2 )) cat <<EOF"));
     assert!(!doc("3 <<EOF"), "a line starting with a number is arithmetic");
+}
+
+/// C: a `\` at the end of a line carries a string on only while the string is still open; an
+/// escaped quote does not close it.
+#[test]
+fn c_strings_go_on_after_a_backslash_only_while_open() {
+    let c = Lang::C;
+    assert_eq!(strings(c, r#"s = "a\"b \"#, LexState::Normal).1, LexState::Str(myde_core::lexer::StrEnd::Double));
+    assert_eq!(strings(c, r#"x = "a"; y \"#, LexState::Normal).1, LexState::Normal);
+    assert_eq!(strings(c, r#"x = "a\\" \"#, LexState::Normal).1, LexState::Normal, "an escaped backslash");
+}
+
+/// Shell strings: an escaped quote stays inside, quotes inside `$(…)` are its own, a `'` in
+/// `"${x:-don't}"` is an ordinary char, a backtick does not end `$'…'`.
+#[cfg(feature = "lang-shell")]
+#[test]
+fn shell_strings_end_at_their_own_quote() {
+    let sh = shell();
+    let s = |line: &str| strings(sh, line, LexState::Normal).0;
+    assert_eq!(s(r#"echo "a\"b" c"#), [r#""a\"b""#]);
+    assert_eq!(s(r#"echo "$(echo '"')" x"#), [r#""$(echo '"')""#]);
+    assert_eq!(s(r#"echo "${x:-don't}" y"#), [r#""${x:-don't}""#]);
+    assert_eq!(s("echo $'a`b' x"), ["$'a`b'"]);
+}
+
+/// A here-document ends only at its own word, not at a line that merely resembles it.
+#[cfg(feature = "lang-shell")]
+#[test]
+fn a_heredoc_ends_only_at_its_word() {
+    let sh = shell();
+    let (_, open) = strings(sh, "cat <<EOF", LexState::Normal);
+    assert!(matches!(open, LexState::Str(_)));
+    for line in ["EOG", "FOE", "EOE", "XYZ", "eof", "EO", "EOFF", "AOF", "GOG", "", "EOF "] {
+        assert_eq!(strings(sh, line, open).1, open, "{line:?} must not end it");
+    }
+    assert_eq!(strings(sh, "EOF", open).1, LexState::Normal);
+    let (_, tabs) = strings(sh, "cat <<-END", LexState::Normal);
+    assert_eq!(strings(sh, "\t\tEND", tabs).1, LexState::Normal);
+}
+
+/// Python: a triple-quoted string ends at three quotes, not at two.
+#[cfg(feature = "lang-python")]
+#[test]
+fn triple_quotes_end_at_three_quotes() {
+    let (s, next) = strings(lang("python"), r#"x = """ab"" c""" + y"#, LexState::Normal);
+    assert_eq!(s, [r#""""ab"" c""""#]);
+    assert_eq!(next, LexState::Normal);
+}
+
+/// JavaScript: a regular expression ends at its unescaped closing `/` (included); `/>` at the line
+/// start closes a JSX tag and starts no regular expression.
+#[cfg(feature = "lang-js")]
+#[test]
+fn js_regex_literals_and_jsx_ends() {
+    let js = lang("javascript");
+    assert_eq!(strings(js, r"x = /a\/b/g;", LexState::Normal).0, [r"/a\/b/"]);
+    assert_eq!(strings(js, "x = (/[/]x/);", LexState::Normal).0, ["/[/]x/"]);
+    assert!(strings(js, "/> <br/>", LexState::Normal).0.is_empty());
 }
