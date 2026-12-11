@@ -303,6 +303,10 @@ fn lex_code(lang: Lang, chars: &[char], mut spans: Vec<Span>, mut i: usize, stat
     // Where the line's text starts, and the state of `heredoc_start`: once per line.
     let indent = chars.iter().position(|c| !c.is_whitespace()).unwrap_or(n);
     let mut parens = (0, 0, 0);
+    // A shell `"` whose `$(…)` does not close on the line is lexed as a plain string (old rule:
+    // `"$(gettext "\` continued over lines). After one such scan to the line end, every later `"`
+    // of the line is a plain string at once: each failed scan again would grow with the square.
+    let mut shell_failed = false;
     match state {
         LexState::BlockComment => {
             let close = lang.block_comment.map_or("*/", |b| b.1);
@@ -472,19 +476,12 @@ fn lex_code(lang: Lang, chars: &[char], mut spans: Vec<Span>, mut i: usize, stat
                 Ok(e) => i = e,
                 Err(st) => return (spans, st),
             }
-        } else if r.shell_quotes && c == '"' {
-            match shell_end(chars, i + 1, '"') {
-                Some(e) => {
-                    push(&mut spans, i, e, Tok::String);
-                    i = e;
-                }
-                // It goes on in the next line. (Taken for a plain string up to the next `"`, every
-                // `"$(` of a long line scanned to its end again.)
-                None => {
-                    push(&mut spans, i, n, Tok::String);
-                    return (spans, LexState::Str(StrEnd::Double));
-                }
-            }
+        } else if let Some(e) = (r.shell_quotes && c == '"' && !shell_failed)
+            .then(|| shell_end(chars, i + 1, '"').or_else(|| (shell_failed = true, None).1))
+            .flatten()
+        {
+            push(&mut spans, i, e, Tok::String);
+            i = e;
         } else if r.raw_single && c == '\'' {
             let e = string_end(chars, i + 1, StrEnd::Single).unwrap_or(n);
             push(&mut spans, i, e, Tok::String);
