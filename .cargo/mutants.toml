@@ -27,6 +27,15 @@ exclude_re = [
     # A stale temp entry that cannot be removed makes the exclusive create fail right after: the
     # save fails as well, only with that error instead.
     'fileio\.rs:.*replace match guard e\.kind\(\) != io::ErrorKind::NotFound with false in save_atomic',
+    # myde app.rs
+    # save_doc keeps the disk version in Local History before the first save of a tab. Taking it
+    # at every save, or also for a protected or missing file, changes nothing: the snapshot
+    # equals the newest entry (deduplicated), and a changed or missing file is a conflict that
+    # returns before this point.
+    'app\.rs:.*replace && with \|\| in App::save_doc',
+    # tick: when the journals are fsynced (every 200 ms) cannot be observed without a power loss.
+    # Its line is named because tick has two more `>=` (update on move).
+    'app\.rs:860:58: replace >= with < in App::tick',
     # journal
     # fsync only matters for a power loss; no test can tell a synced file from a cached one.
     'journal\.rs:.*replace Journal::sync -> io::Result<\(\)> with Ok\(\(\)\)',
