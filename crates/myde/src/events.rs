@@ -284,10 +284,7 @@ impl App {
                     self.quit_armed = false;
                 }
                 self.overlay = Overlay::None;
-                if matches!(k.code, KeyCode::Esc | KeyCode::Enter) {
-                    return true;
-                }
-                false
+                matches!(k.code, KeyCode::Esc | KeyCode::Enter)
             }
         }
     }
