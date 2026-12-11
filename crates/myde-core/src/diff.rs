@@ -620,7 +620,7 @@ mod qa7_tests {
         let mut out = vec![vec![]];
         for len in 1..=n {
             for bits in 0..1u32 << len {
-                out.push((0..len).map(|i| if bits >> i & 1 == 1 { "x" } else { "y" }).collect());
+                out.push((0..len).map(|i| if (bits >> i) & 1 == 1 { "x" } else { "y" }).collect());
             }
         }
         out
