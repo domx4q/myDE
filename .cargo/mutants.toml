@@ -1,0 +1,34 @@
+# Settings for cargo-mutants (scripts/mutants.sh). Cargo itself never reads this file: only
+# `cargo mutants` looks for .cargo/mutants.toml.
+
+# A loaded machine (parallel builds) makes the automatic timeout (a few times the unmutated test
+# run) too short for small crates: a mutant then counts as "timeout" without hanging.
+minimum_test_timeout = 60
+
+# Mutants no test can kill: the mutated code behaves the same (equivalent), or the change cannot
+# be observed from outside (a pure speed-up, a text only a human reads). One entry per mutant or
+# group, each with its reason. The regexes are matched against the name `cargo mutants --list`
+# prints, e.g.
+#   crates/myde-core/src/fileio.rs:26:9: replace LineEnding::label -> &'static str with ""
+# Name the function instead of the line where possible: line numbers move with every edit.
+exclude_re = [
+    # fileio::save_atomic
+    # A temp name of exactly 255 bytes gets the hashed short name instead: saving works either way.
+    'fileio\.rs:.*replace > with >= in save_atomic',
+    # The mode the temp file is created with lasts only until set_permissions gives it the file's
+    # own mode a few lines later (private_file_stays_private checks the result).
+    'fileio\.rs:.*replace & with [|^] in save_atomic',
+    # A stale temp entry that cannot be removed makes the exclusive create fail right after: the
+    # save fails as well, only with that error instead.
+    'fileio\.rs:.*replace match guard e\.kind\(\) != io::ErrorKind::NotFound with false in save_atomic',
+    # journal
+    # fsync only matters for a power loss; no test can tell a synced file from a cached one.
+    'journal\.rs:.*replace Journal::sync -> io::Result<\(\)> with Ok\(\(\)\)',
+    # LOCK_EX and LOCK_NB are distinct bits: | and ^ give the same value.
+    'journal\.rs:.*replace \| with \^ in try_lock',
+    # local_history::snapshot: the new timestamp is above every listed one, so `{ts}.zst` exists
+    # only when another instance writes the same file in the same moment; the loop that steps
+    # past it (and `last + 1`, which the loop would correct) cannot be reached by a test.
+    'local_history\.rs:.*replace \+ with \* in LocalHistory::snapshot',
+    'local_history\.rs:.*replace \+= with [-*]= in LocalHistory::snapshot',
+]
