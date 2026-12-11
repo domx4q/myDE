@@ -104,6 +104,8 @@ impl App {
                     self.isolate(Part::Debugger, |a| a.debug_paste(&text));
                 }
                 Overlay::None | Overlay::Find(_) if self.tool_focused() => {}
+                // Every caret gets the text: capped like Ctrl+V (`actions::too_much`).
+                Overlay::None if self.paste_too_big(&text) => self.set_error(actions::TOO_MUCH),
                 Overlay::None if self.completion.is_some() || self.signature.is_some() => {
                     self.completion = None;
                     self.signature = None;
@@ -668,6 +670,12 @@ impl App {
 }
 
 impl App {
+    /// A terminal paste of `text` at every caret would exceed the paste limit of Ctrl+V.
+    fn paste_too_big(&self, text: &str) -> bool {
+        let carets = self.active_doc().map_or(1, |d| d.doc.sels().len());
+        text.chars().count().saturating_mul(carets) > actions::MAX_TEXT
+    }
+
     /// The line shown in screen row `row` of the active tab; `None` below the text.
     pub(crate) fn gutter_line(&self, row: usize) -> Option<usize> {
         let dv = self.active_doc()?;

@@ -287,6 +287,25 @@ fn a_paste_at_many_carets_is_capped_like_vim_put() {
     let _ = fs::remove_dir_all(&d);
 }
 
+/// C1 follow-up: a paste from the terminal (bracketed paste, Ctrl+Shift+V in Konsole/GNOME)
+/// lands at every caret too and is capped like Ctrl+V.
+#[test]
+fn a_terminal_paste_at_many_carets_is_capped_too() {
+    let d = tmp("paste-cap-terminal");
+    let text = "x\n".repeat(11);
+    let mut a = app_with(&d, &[("a.txt", &text)]);
+    carets_at_line_starts(&mut a, 11);
+    a.handle_event(Event::Paste("y".repeat(1 << 20)));
+    a.after_event();
+    assert_eq!(a.docs[0].doc.rope().to_string(), text, "nothing pasted");
+    assert!(a.status().is_some_and(|s| s.contains("über 10 MB")), "{:?}", a.status());
+    // A normal terminal paste at those carets still works.
+    a.handle_event(Event::Paste("z".into()));
+    a.after_event();
+    assert!(a.docs[0].doc.rope().to_string().starts_with("zx\nzx\n"));
+    let _ = fs::remove_dir_all(&d);
+}
+
 /// C1: Alt+/ completes at every caret behind the same prefix: a huge word times many carets is
 /// refused the same way.
 #[test]
