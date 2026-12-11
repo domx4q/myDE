@@ -443,3 +443,111 @@ mod view {
         assert_eq!(before, before.clone());
     }
 }
+
+mod field {
+    use myde_tui::field::FieldKey::{self, *};
+    use myde_tui::field::TextField;
+
+    fn after(mut f: TextField, k: FieldKey) -> (String, usize, bool) {
+        let changed = f.apply(k);
+        (f.text, f.cursor, changed)
+    }
+
+    /// An empty range is no selection; a paste or key reports a change only when text changed.
+    #[test]
+    fn changes_are_reported_exactly() {
+        assert!(!TextField::with_selection("abc", 1, 1).selected);
+        assert!(TextField::with_selection("abc", 1, 2).selected);
+        let mut f = TextField::with_selection("abcd", 1, 3);
+        assert!(f.paste(""), "the selection went away");
+        assert_eq!((f.text.as_str(), f.cursor), ("ad", 1));
+        assert!(!TextField::new("ab").paste(""));
+        assert!(TextField::new("ab").paste("x"));
+        // A selection flag over an empty range removes nothing.
+        let empty = TextField { text: "ab".into(), cursor: 1, selected: true, sel_from: 1 };
+        assert!(!empty.clone().paste(""));
+        assert_eq!(after(empty, Backspace), ("ab".into(), 1, false));
+        assert_eq!(after(TextField::with_selection("abcd", 1, 3), Backspace), ("ad".into(), 1, true));
+    }
+
+    /// Arrows, Backspace (multi-byte chars too) and word-wise Backspace.
+    #[test]
+    fn keys_move_and_delete_by_chars_and_words() {
+        let mut f = TextField::new("abc");
+        f.apply(Home);
+        f.apply(Right);
+        assert_eq!(f.cursor, 1);
+        assert_eq!(after(TextField::new("aéb"), Backspace), ("aé".into(), 2, true));
+        assert_eq!(after(TextField::new("foo bar  "), WordBackspace), ("foo ".into(), 4, true));
+        assert_eq!(after(TextField::new("foo"), WordBackspace), ("".into(), 0, true));
+    }
+}
+
+mod console_and_debug {
+    use super::*;
+    use myde_core::textsel::TextSel;
+    use myde_tui::console::{Mark, render_console};
+    use myde_tui::debugwin::{DebugWin, Pane, render_debug};
+    use ratatui::style::Modifier;
+
+    /// Marked text is given in absolute rows: with row 5 shown first it lands on the right screen
+    /// rows and columns (end exclusive); a place is underlined exactly over its columns.
+    #[test]
+    fn console_marks_land_on_their_cells() {
+        let t = Theme::darcula();
+        let mut p = vt100::Parser::new(3, 20, 0);
+        p.process(b"aaaaaaaa\r\nbbbbbbbb\r\ncccccccc");
+        let area = Rect::new(0, 0, 20, 4);
+        let mut buf = Buffer::empty(area);
+        let sel = TextSel { anchor: (6, 1), head: (7, 3) };
+        let marks = [Mark { row: 0, from: 2, to: 4, color: t.error, selected: false }];
+        render_console(&mut buf, area, "Run", p.screen(), &marks, Some((&sel, 5)), false, &t);
+        let marked = |x: u16, y: u16| buf[(x, y)].bg == t.selection;
+        // Screen row r is drawn at y = r + 1 (the header first).
+        assert!(!marked(0, 2) && marked(1, 2) && marked(7, 2), "absolute row 6 from column 1");
+        assert!(marked(0, 3) && marked(2, 3) && !marked(3, 3), "absolute row 7 up to column 3");
+        assert!(!marked(1, 1), "row 5 is not marked");
+        let under = |x: u16| buf[(x, 1)].modifier.contains(Modifier::UNDERLINED);
+        assert_eq!((under(1), under(2), under(3), under(4)), (false, true, true, false));
+    }
+
+    /// The cursor is reported only inside the area.
+    #[test]
+    fn the_console_cursor_stays_inside_the_area() {
+        let t = Theme::darcula();
+        let area = Rect::new(0, 0, 10, 4);
+        for (col, shown) in [(10, false), (9, true)] {
+            let mut p = vt100::Parser::new(3, 30, 0);
+            p.process(format!("\x1b[1;{}H", col + 1).as_bytes());
+            let cur = render_console(&mut Buffer::empty(area), area, "Run", p.screen(), &[], None, true, &t);
+            assert_eq!(cur, shown.then_some((col, 1)), "column {col}");
+        }
+    }
+
+    fn debug(area: Rect, frames: &[String], frame: usize) -> Vec<String> {
+        let mut buf = Buffer::empty(area);
+        let w = DebugWin { title: "Debug", frames, frame, vars: &[], var: 0, pane: Pane::Frames, focused: true };
+        render_debug(&mut buf, area, &w, &Theme::darcula());
+        buffer_lines(&buf)
+    }
+
+    /// The call stack scrolls so the chosen frame is the last visible row, below the header.
+    #[test]
+    fn the_call_stack_scrolls_to_the_chosen_frame() {
+        let frames: Vec<String> = (0..10).map(|i| format!("f{i}")).collect();
+        let l = debug(Rect::new(0, 0, 40, 4), &frames, 8);
+        assert!(l[0].starts_with("Debug"));
+        let shown: Vec<&str> = l[1..].iter().map(|r| r.split('│').next().unwrap().trim()).collect();
+        assert_eq!(shown, ["f6", "f7", "f8"]);
+    }
+
+    /// Without room for any variable column there is no separator either.
+    #[test]
+    fn a_narrow_debug_window_has_no_dangling_separator() {
+        let frames = vec!["main".to_string()];
+        let l = debug(Rect::new(0, 0, 11, 3), &frames, 0);
+        assert!(l.iter().all(|r| !r.contains('│')), "{l:?}");
+        let l = debug(Rect::new(0, 0, 12, 3), &frames, 0);
+        assert!(l[1..].iter().all(|r| r.chars().nth(10) == Some('│')), "{l:?}");
+    }
+}
