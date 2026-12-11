@@ -482,6 +482,7 @@ mod extract_region {
         let m = "void f(int n) {\n    list_for_each(n) {\n        n--;\n    }\n}\n";
         assert_eq!(reg(m, 2, 2), Ok((14, None)));
         assert_eq!(reg("void f(void) {\n    g();\n}\n", 1, 2), Err(ExtractError::OutsideFunction));
+        assert_eq!(reg("void f(void) {\n    g();\n}", 1, 2), Err(ExtractError::OutsideFunction), "no final newline");
     }
 
     /// The `while` of a `do` is found by its own braces, not by the first block before it.
