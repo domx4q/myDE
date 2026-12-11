@@ -332,3 +332,15 @@ fn a_message_over_64_kib_is_cut_and_says_so() {
         _ => panic!("no message window, status {:?}", a.status()),
     }
 }
+
+#[test]
+fn replacing_the_whole_file_with_less_keeps_the_caret_inside() {
+    let mut a =
+        tool_app("shorter", "[tools.uniq]\ncommand = [\"sort\", \"-u\"]\ninput = \"file\"\noutput = \"replace\"\n");
+    let i = a.active;
+    a.docs[i].doc.replace_all("x\nx\nx\n").unwrap();
+    a.docs[i].doc.set_sels(myde_core::Selections::caret(6));
+    run_tool(&mut a, "uniq");
+    assert_eq!(a.docs[i].doc.rope().to_string(), "x\n", "{:?}", a.status());
+    assert_eq!(a.docs[i].doc.sels().primary().head, 2);
+}
