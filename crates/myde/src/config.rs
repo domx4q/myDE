@@ -286,6 +286,12 @@ pub(crate) fn problems(text: &str) -> Option<String> {
                 // [theme] keyword = "#CC7832"
                 None if name == "theme" => wrong.extend(theme_problem(k, v)),
                 None if name == "gui" && k == "size" => wrong.extend(gui_size_problem(v)),
+                // Clamped in `settings`: say so instead of silently using another width.
+                None if name == "editor" && (k == "tab_width" || k == "indent_size") => wrong.extend(
+                    v.as_integer()
+                        .filter(|n| !(1..=16).contains(n))
+                        .map(|n| format!("[editor] {k} {n} liegt nicht zwischen 1 und 16")),
+                ),
                 _ if !keys.contains_key(k) && !(name == "features" && keys.contains_key(&k.replace('-', "_"))) => {
                     unknown.push(format!("[{name}] {k}"));
                 }
@@ -786,6 +792,21 @@ mod qa7_tests {
     fn a_misspelt_feature_is_unknown_and_dashes_only_stand_for_underscores() {
         assert_eq!(problems("[features]\nfind-in-path = false\n"), None);
         assert_eq!(problems("[features]\nlspp = false\n").as_deref(), Some("config.toml: unbekannt: [features] lspp"));
+    }
+
+    #[test]
+    fn an_indent_outside_1_to_16_is_reported_and_clamped() {
+        for k in ["tab_width", "indent_size"] {
+            for n in [0, 17, 400] {
+                let p = problems(&format!("[editor]\n{k} = {n}\n"));
+                assert_eq!(p, Some(format!("config.toml: [editor] {k} {n} liegt nicht zwischen 1 und 16")));
+            }
+            for n in [1, 16] {
+                assert_eq!(problems(&format!("[editor]\n{k} = {n}\n")), None);
+            }
+        }
+        let c: Config = toml::from_str("[editor]\ntab_width = 0\nindent_size = 400\n").unwrap();
+        assert_eq!((c.settings().tab_width, c.settings().indent_unit.len()), (1, 16));
     }
 
     #[test]

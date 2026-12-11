@@ -869,7 +869,7 @@ Spalte „Standard“ steht – genau wie bisher:
 | `completion_auto_popup` | `true` | Vorschlagsliste öffnet sich beim Tippen (`false`: nur mit `Ctrl+Leertaste`; eine offene Liste filtert weiter) |
 | `highlight_usages` | `true` | Stellen des Namens am Cursor hinterlegen |
 | `inlay_hints` | `true` | Parameternamen vor Argumenten (umschalten auch mit Ctrl+Shift+A) |
-| `tab_width`, `indent_size`, `use_tabs` | `4`, `4`, `false` | Einrückung, wenn Datei und `.editorconfig` nichts vorgeben |
+| `tab_width`, `indent_size`, `use_tabs` | `4`, `4`, `false` | Einrückung, wenn Datei und `.editorconfig` nichts vorgeben (1 bis 16; andere Werte meldet die Statusleiste und nimmt die nächste Grenze) |
 | `autosave_idle_ms` | `2000` | Speichern nach so vielen ms ohne Tastendruck (abschalten geht nicht: das Speichern schützt die Klausur) |
 | `clock`, `exam_end` | `true`, `""` | Uhr und Restzeit in der Statusleiste |
 | `vim` | `false` | Vim-Modus beim Start |
