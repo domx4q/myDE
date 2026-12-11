@@ -325,8 +325,8 @@ impl App {
     pub(crate) fn reset_part(&mut self, part: Part) {
         match part {
             Part::Lsp => {
-                // The servers start again on the next tick (as `myDE.RestartLanguageServer`).
-                self.lsp.restart();
+                // The servers start again on the next tick; one given up after crashes stays so.
+                self.lsp.reset();
                 self.completion = None;
                 self.signature = None;
                 #[cfg(feature = "lsp")]

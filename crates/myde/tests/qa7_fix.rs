@@ -219,3 +219,87 @@ fn sf_r3_a_commit_running_when_git_is_switched_off_still_ends() {
     key(&mut a, KeyCode::Char('q'), M::CONTROL | M::SHIFT);
     assert!(a.should_exit(), "no busy warning: {:?}", a.status());
 }
+
+// ---- SF-R4: the Lsp reset revived servers given up after crashes ----
+
+/// A project with `a.c` whose language server is `examples/fake_lsp` running `script`; the path
+/// of its record of received messages.
+#[cfg(feature = "lsp")]
+fn fake_lsp(d: &Path, script: myde_lsp::serde_json::Value) -> PathBuf {
+    // Beside the built myde, not beside the test: with `build.build-dir` the tests run elsewhere.
+    let bin = Path::new(env!("CARGO_BIN_EXE_myde")).with_file_name("examples/fake_lsp");
+    let record = d.join("record.txt");
+    let mut script = script;
+    script["record"] = myde_lsp::serde_json::json!(record.display().to_string());
+    fs::write(d.join("script.json"), script.to_string()).unwrap();
+    fs::write(d.join("a.c"), "int x;").unwrap();
+    fs::write(
+        d.join("config/config.toml"),
+        format!(
+            "[lsp]\ncommand = [{:?}, {:?}]\n",
+            bin.display().to_string(),
+            d.join("script.json").display().to_string()
+        ),
+    )
+    .unwrap();
+    record
+}
+
+#[cfg(feature = "lsp")]
+fn recorded(record: &Path) -> String {
+    fs::read_to_string(record).unwrap_or_default()
+}
+
+#[cfg(feature = "lsp")]
+fn pump(a: &mut App, cond: impl Fn(&App) -> bool) -> bool {
+    for _ in 0..500 {
+        a.poll_lsp();
+        a.after_event();
+        if cond(a) {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    false
+}
+
+#[cfg(feature = "lsp")]
+fn lsp_label(a: &App) -> String {
+    a.lsp.label_for(&a.docs[0]).unwrap_or_default()
+}
+
+#[cfg(feature = "lsp")]
+fn lsp_app(d: &Path) -> App {
+    App::new(Options {
+        files: vec![d.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    })
+}
+
+/// A server given up after five crashes comes back only through „Sprachserver neu starten“
+/// (settled decision). A soft-fail reset of the language server part must leave it given up.
+#[cfg(feature = "lsp")]
+#[test]
+fn sf_r4_the_lsp_reset_leaves_a_given_up_server_alone() {
+    use myde::health::Part;
+    let d = tmp("sf-r4", "");
+    let rec = fake_lsp(&d, myde_lsp::serde_json::json!({"exit_on": "textDocument/didOpen"}));
+    let mut a = lsp_app(&d);
+    for n in 1..=5 {
+        let down = pump(&mut a, |a| lsp_label(a).ends_with("neu…") || lsp_label(a).contains("abgestürzt"));
+        assert!(down, "crash {n}: {}", lsp_label(&a));
+        if n < 5 {
+            a.tick(Instant::now() + std::time::Duration::from_secs(31));
+        }
+    }
+    assert_eq!(lsp_label(&a), "fake_lsp abgestürzt (Sprachserver neu starten)");
+    a.health.inject(Part::Lsp, 1);
+    tick(&mut a);
+    assert_eq!(a.health.failures(Part::Lsp), 1, "the injected failure was counted");
+    a.tick(Instant::now() + std::time::Duration::from_secs(120));
+    pump(&mut a, |_| false);
+    assert_eq!(lsp_label(&a), "fake_lsp abgestürzt (Sprachserver neu starten)");
+    assert_eq!(recorded(&rec).matches("textDocument/didOpen").count(), 5, "no further start");
+}
