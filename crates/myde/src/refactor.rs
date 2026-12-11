@@ -53,7 +53,9 @@ fn rename_places(result: &Value) -> Option<Vec<(PathBuf, LspRange)>> {
     if result.get("changes").or(result.get("documentChanges")).is_none() {
         return Some(parse_locations(result));
     }
-    let edits = parse_workspace_edit(result).into_iter().flat_map(|(p, e)| e.into_iter().map(move |e| (p.clone(), e)));
+    // A malformed answer: the dialog asks the server again and reports it there.
+    let edits = parse_workspace_edit(result).ok()?;
+    let edits = edits.into_iter().flat_map(|(p, e)| e.into_iter().map(move |e| (p.clone(), e)));
     edits.map(|(p, (range, text))| (text == PROBE).then_some((p, range))).collect()
 }
 
@@ -481,7 +483,14 @@ impl App {
             return self.replay_rename_keys();
         };
         if refs.is_some() {
-            for (path, edits) in parse_workspace_edit(&result) {
+            let edit = match parse_workspace_edit(&result) {
+                Ok(edit) => edit,
+                Err(e) => {
+                    self.drop_rename_wait();
+                    return self.set_error(format!("Umbenennen nicht möglich: {e}"));
+                }
+            };
+            for (path, edits) in edit {
                 found.extend(edits.into_iter().map(|(r, _)| (path.clone(), r)));
             }
         }
@@ -709,7 +718,10 @@ impl App {
             self.set_error("Dateien wurden inzwischen geändert – bitte erneut umbenennen");
             return;
         }
-        let edit = parse_workspace_edit(&result);
+        let edit = match parse_workspace_edit(&result) {
+            Ok(edit) => edit,
+            Err(e) => return self.set_error(format!("Umbenennen abgebrochen: {e}")),
+        };
         // Files that were closed when the request went out (or are closed now): the server's
         // positions fit the text on disk then. Opened and changed since, or changed on disk:
         // refuse the whole rename. Without a stamp from then, a change shows in the time it was

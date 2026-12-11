@@ -45,7 +45,9 @@ impl App {
                         self.lsp.respond(id, json!({"applied": false, "failureReason": "document changed"}));
                         continue;
                     }
-                    let result = self.apply_server_edit(&parse_workspace_edit(&params["edit"]));
+                    let result = parse_workspace_edit(&params["edit"])
+                        .map_err(|e| format!("Aktion verworfen: {e}"))
+                        .and_then(|edit| self.apply_server_edit(&edit));
                     if let Err(e) = &result {
                         self.set_error(e.clone());
                     }

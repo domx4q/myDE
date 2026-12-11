@@ -225,3 +225,28 @@ fn a_rename_of_unchanged_closed_files_still_applies() {
     assert_eq!(a.docs[b].doc.rope().to_string(), "int g(void) { return sum; }\n");
     let _ = fs::remove_dir_all(&d);
 }
+
+/// O2b: one malformed edit (b.c: a backward range) or a file operation in the server's answer:
+/// the rename is refused as a whole, not applied to a.c and reported as done.
+#[cfg(feature = "lsp")]
+#[test]
+fn a_rename_answer_with_a_malformed_part_is_refused_as_a_whole() {
+    let d = tmp("rename-bad");
+    let ub = path_to_uri(&d.join("b.c"));
+    let mut edit = rename_edit(&d);
+    edit["changes"][&ub] = json!([{"range": lsp_range(0, 26, 21), "newText": "sum"}]);
+    let mut a = send_rename(&d, edit);
+    assert!(pump(&mut a, refused), "{:?}", a.status());
+    assert_eq!(a.docs[0].doc.rope().to_string(), A_C);
+
+    let d = tmp("rename-op");
+    let ua = path_to_uri(&d.join("a.c"));
+    let edit = json!({"documentChanges": [
+        {"textDocument": {"uri": ua, "version": 1}, "edits": [{"range": lsp_range(0, 4, 9), "newText": "sum"}]},
+        {"kind": "rename", "oldUri": ub, "newUri": path_to_uri(&d.join("c.c"))}]});
+    let mut a = send_rename(&d, edit);
+    assert!(pump(&mut a, refused), "{:?}", a.status());
+    assert!(a.status().unwrap().contains("„rename“"), "{:?}", a.status());
+    assert_eq!(a.docs[0].doc.rope().to_string(), A_C);
+    let _ = fs::remove_dir_all(&d);
+}
