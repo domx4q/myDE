@@ -274,6 +274,6 @@ mod qa7_tests {
         assert!(m("a}.c", "a}.c"));
         assert!(m("}{a,b}.c", "}b.c") && !m("}{a,b}.c", "}{a,b}.c"));
         // The closing `]` of a set is no member of it.
-        assert!(!m("[ab].c", "].c") && !m("[!ab].c", "].c") && m("[!ab].c", "x.c"));
+        assert!(!m("[ab].c", "].c") && m("[!ab].c", "].c") && !m("[!ab].c", "a.c"));
     }
 }
