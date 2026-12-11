@@ -260,7 +260,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod qa7_tests {
+mod qa7_mut_data_tests {
     use super::*;
 
     fn root(name: &str) -> PathBuf {
