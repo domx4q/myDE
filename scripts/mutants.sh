@@ -11,17 +11,30 @@
 #
 # Options (before the mode or after its arguments):
 #   -j N         parallel builds (default: CPUs / 4, 1 to 3; each build uses several cores)
-#   --all-tests  myde: every test target; default skips the slow ones (SLOW below), which can
-#                report a mutant as missed that only they catch: rerun it with --all-tests
+#   --all-tests  myde: every test; default skips the tests of the slowest files (SLOW below),
+#                which can report a mutant as missed that only they catch: rerun it with --all-tests
 #   --out DIR    results (default target/mutants): DIR/<crate>/mutants.out/{caught,missed,…}.txt
 #   --list       only list the mutants
 #   --max N      more than N mutants in all: only say so and end successfully (CI: a change that
 #                big is left to a local run instead of hours on a runner)
-#   -- ARGS      passed to cargo mutants, e.g. -- --re 'save_doc' or -- --shard 1/4
+#   -- ARGS      passed to cargo mutants, e.g. -- --re 'save_doc' or -- --shard 1/4; a second
+#                `--` in ARGS starts your own cargo test selection (myde: instead of the default)
 #
 # Equivalent mutants that no test can kill are excluded in .cargo/mutants.toml, each with a reason.
 # Install: cargo install --locked cargo-mutants@27.1.0
 set -euo pipefail
+
+# Runner for the test programs (set up below): restores the executable bit of the files listed in
+# MYDE_MUTANTS_EXEC in the tree copy the test runs in, then starts the test.
+if [ "${1:-}" = --run-test ]; then
+    shift
+    root=$PWD # cargo starts tests in the package folder of the copy
+    until [ -f "$root/Cargo.lock" ] || [ "$root" = / ]; do root=$(dirname "$root"); done
+    for f in ${MYDE_MUTANTS_EXEC:-}; do
+        if [ -f "$root/$f" ]; then chmod +x "$root/$f"; fi
+    done
+    exec "$@"
+fi
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo"
@@ -82,6 +95,13 @@ export CARGO_BUILD_BUILD_DIR='{workspace-root}/target/build'
 # /tmp is often a small tmpfs; one copy with its build needs a few GB.
 export TMPDIR=${TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/myde-mutants}
 mkdir -p "$TMPDIR" "$out"
+# Where the file system can (btrfs, XFS), cargo-mutants 27.1 copies the tree with reflinks, and
+# those copies lose the executable bit: tests that start scripts/*.sh would fail with "Permission
+# denied" before any mutant. The runner above gives it back before each test program starts.
+MYDE_MUTANTS_EXEC=$(git ls-files -s 2>/dev/null | awk '$1 == "100755" { print $4 }' | tr '\n' ' ') || true
+export MYDE_MUTANTS_EXEC
+host=$(rustc -vV | sed -n 's/^host: //p')
+export "CARGO_TARGET_$(tr 'a-z.-' 'A-Z__' <<<"$host")_RUNNER=$repo/scripts/mutants.sh --run-test"
 
 crate_of() { # crates/<crate>/src/… -> <crate>
     case $1 in
@@ -157,12 +177,16 @@ for c in "${crates[@]}"; do
     cmd=(nice cargo mutants "${sel[@]}" -j "$jobs" -o "$out/$c")
     $list && cmd+=(--list)
     cmd+=("${extra[@]}")
-    if [ "$c" = myde ] && ! $all_tests && ! $list; then
-        # Building the examples too: LSP tests start target/debug/examples/fake_lsp.
-        tests=(-- --lib --bins --examples)
-        for t in crates/myde/tests/*.rs; do
-            t=$(basename "$t" .rs)
-            [[ " ${SLOW[*]} " == *" $t "* ]] || tests+=(--test "$t")
+    if [ "$c" = myde ] && ! $all_tests && ! $list && [[ " ${extra[*]} " != *" -- "* ]]; then
+        # Skipped by test name, not by leaving out targets: `cargo test --test …` would not build
+        # target/debug/examples/fake_lsp, which the LSP tests start. The names are unique today;
+        # a test elsewhere whose name contains one of them would be skipped as well.
+        tests=(-- --)
+        for t in "${SLOW[@]}"; do
+            while IFS= read -r name; do tests+=(--skip "$name"); done < <(
+                awk '/#\[test\]/ { t = 1; next } t && match($0, /fn [a-z0-9_]+/) { print substr($0, RSTART + 3, RLENGTH - 3); t = 0 }' \
+                    "crates/myde/tests/$t.rs"
+            )
         done
         cmd+=("${tests[@]}")
     fi
@@ -178,8 +202,8 @@ for c in "${crates[@]}"; do
         *) failed=true ;;
     esac
     for kind in caught missed timeout unviable; do
-        f=$out/$c/mutants.out/$kind.txt
-        printf '  %-9s %s\n' "$kind" "$([ -f "$f" ] && grep -c . "$f" || echo 0)"
+        n=$(cat "$out/$c/mutants.out/$kind.txt" 2>/dev/null | grep -c .) || true
+        printf '  %-9s %s\n' "$kind" "$n"
     done
     m=$out/$c/mutants.out/missed.txt
     if [ -s "$m" ]; then
