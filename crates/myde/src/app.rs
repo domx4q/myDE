@@ -245,6 +245,7 @@ impl App {
             (!myde_core::paths::writable(&opts.state_dir)).then(|| myde_core::paths::NO_BACKUPS.to_string());
         let (config, cfg_err) = Config::load(&opts.config_dir);
         let inlay_hints = config.editor.inlay_hints;
+        let theme = Theme::darcula().with_overrides(&config.theme.colors).0;
         let (keymap, km_err) = Keymap::load_file(&opts.config_dir.join("keymap.xml"));
         let use_templates = crate::features::on(crate::features::Feature::Templates, &config);
         let (templates, tpl_err) =
@@ -278,7 +279,7 @@ impl App {
             config_dir: opts.config_dir.clone(),
             templates,
             glossary: Vec::new(),
-            theme: Theme::darcula(),
+            theme,
             overlay: Overlay::None,
             clipboard: Clipboard::new(opts.system_clipboard),
             last_query: Query::default(),

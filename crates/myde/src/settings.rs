@@ -542,6 +542,7 @@ impl App {
         cfg.lsp = self.config.lsp.clone();
         let old = std::mem::replace(&mut self.config, cfg);
         self.settings = self.config.settings();
+        self.theme = myde_tui::theme::Theme::darcula().with_overrides(&self.config.theme.colors).0;
         let h = &self.config.history;
         self.history.set_limits(h.max_versions, h.max_mb.saturating_mul(1024 * 1024));
         // Like the action: an insert session ends, Normal mode starts clean.

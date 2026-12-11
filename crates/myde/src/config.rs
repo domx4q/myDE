@@ -206,6 +206,7 @@ pub(crate) fn problems(text: &str) -> Option<String> {
                 }
                 // [theme] keyword = "#CC7832"
                 None if name == "theme" => wrong.extend(theme_problem(k, v)),
+                None if name == "gui" && k == "size" => wrong.extend(gui_size_problem(v)),
                 _ if !keys.contains_key(k) && !(name == "features" && keys.contains_key(&k.replace('-', "_"))) => {
                     unknown.push(format!("[{name}] {k}"));
                 }
@@ -261,8 +262,40 @@ pub(crate) fn association_problem(pattern: &str, lang: &toml::Value) -> Option<S
 
 /// Why `[theme] key = value` changes no color.
 pub(crate) fn theme_problem(key: &str, value: &toml::Value) -> Option<String> {
-    let _ = (key, value);
-    None
+    let Some(text) = value.as_str() else { return Some(format!("[theme] {key}: Farbe als Text (\"#rrggbb\")")) };
+    myde_tui::theme::Theme::darcula().with_overrides([(&key.to_string(), &text.to_string())]).1.pop()
+}
+
+/// Why `[gui] size = value` keeps the built-in size.
+fn gui_size_problem(value: &toml::Value) -> Option<String> {
+    let size = value.as_integer()?;
+    (size != 0 && !GUI_SIZES.contains(&size)).then(|| {
+        format!("[gui] size {size} liegt nicht zwischen {} und {} (0: Standard)", GUI_SIZES.start(), GUI_SIZES.end())
+    })
+}
+
+/// Font sizes myde-gui takes (pixels at 100 %); others are clamped.
+pub const GUI_SIZES: std::ops::RangeInclusive<i64> = 6..=96;
+
+impl GuiConfig {
+    /// The font file: absolute, `~/…`, or relative to the config folder (a font brought along
+    /// with config.toml); `None` without one.
+    pub fn font_file(&self, config_dir: &Path) -> Option<std::path::PathBuf> {
+        let f = self.font.trim();
+        if f.is_empty() {
+            return None;
+        }
+        Some(match (f.strip_prefix("~/"), std::env::var_os("HOME")) {
+            (Some(rest), Some(home)) => std::path::PathBuf::from(home).join(rest),
+            _ => config_dir.join(f),
+        })
+    }
+
+    /// The font size in pixels at 100 %: `None` for the built-in one.
+    pub fn font_size(&self) -> Option<f32> {
+        let max = *GUI_SIZES.end() as u32;
+        (self.size != 0).then(|| self.size.clamp(*GUI_SIZES.start() as u32, max) as f32)
+    }
 }
 
 /// A TOML error in one line that starts with the place: a narrow status bar shows only the start.
@@ -459,7 +492,17 @@ impl Config {
     /// The settings with what in them has no effect; `Err` when the file cannot be used at all.
     pub fn read(dir: &Path) -> Result<(Config, Option<String>), String> {
         match std::fs::read_to_string(dir.join("config.toml")) {
-            Ok(s) => Config::parse(&s).map(|c| (c, problems(&s))),
+            Ok(s) => Config::parse(&s).map(|c| {
+                let missing =
+                    c.gui.font_file(dir).filter(|f| !f.is_file()).map(|f| {
+                        format!("[gui] font: {} gibt es nicht (myde-gui nimmt die Standardschrift)", f.display())
+                    });
+                let p = match (problems(&s), missing) {
+                    (Some(p), Some(m)) => Some(format!("{p}; {m}")),
+                    (p, m) => p.or(m.map(|m| format!("config.toml: {m}"))),
+                };
+                (c, p)
+            }),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((Config::default(), None)),
             Err(e) => Err(format!("config.toml: {e}")),
         }
