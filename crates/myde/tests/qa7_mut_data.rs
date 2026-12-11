@@ -280,3 +280,30 @@ fn esc_closes_the_rename_dialog_and_renames_nothing() {
     assert!(matches!(a.overlay, Overlay::None));
     assert!(d.join("main.c").exists());
 }
+
+#[test]
+fn a_cut_file_moved_by_dialog_is_no_longer_on_the_tree_clipboard() {
+    // Name clash on paste opens the Move dialog; once it moved the file, Ctrl+V has nothing left.
+    use myde::overlay::{FileOpKind, Overlay};
+    use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    let key = |a: &mut myde::app::App, code: KeyCode, m: KeyModifiers| {
+        a.handle_event(Event::Key(KeyEvent::new(code, m)));
+        a.after_event();
+    };
+    let d = tmp("cut-move");
+    fs::create_dir_all(d.join("sub")).unwrap();
+    fs::write(d.join("main.c"), "x").unwrap();
+    fs::write(d.join("other.c"), "y").unwrap();
+    let mut a = app_in(&d, &["other.c"]); // the project root comes from the opened file
+    key(&mut a, KeyCode::Char('1'), KeyModifiers::ALT);
+    a.tree.tree.reveal(Path::new("main.c"));
+    a.tree.selected = a.tree.tree.index_of(Path::new("main.c")).unwrap();
+    key(&mut a, KeyCode::Char('x'), KeyModifiers::CONTROL);
+    a.open_file_op(FileOpKind::Move(d.join("main.c")));
+    let Overlay::FileOp(st) = &mut a.overlay else { panic!("no dialog") };
+    st.field = myde_tui::field::TextField::new("sub/main.c");
+    key(&mut a, KeyCode::Enter, KeyModifiers::NONE);
+    assert!(d.join("sub/main.c").is_file(), "{:?}", a.status());
+    key(&mut a, KeyCode::Char('v'), KeyModifiers::CONTROL);
+    assert_eq!(a.status(), Some("Nichts zum Einfügen"));
+}
