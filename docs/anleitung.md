@@ -89,7 +89,9 @@ Dateien in UTF-8 oder Latin-1 (ISO-8859-1, z. B. alte Windows-Dateien mit Umlaut
 Speichern in ihrer Kodierung; die Statusleiste zeigt sie an (`UTF-8 BOM`: mit der Markierung am
 Dateianfang, die der Windows-Editor schreibt; sie bleibt erhalten).
 Ändert ein anderes Programm eine offene Datei, lädt myDE sie neu; mit ungespeicherten Änderungen fragt
-es vorher. Löscht oder verschiebt ein anderes Programm sie, bleibt der Text im Tab, die Statusleiste
+es vorher. Schließt man diese Frage mit Esc, speichert myDE die Datei nicht mehr automatisch, bis
+Ctrl+S entschieden hat; so lange zeigt die Statusleiste z. B. „⚠ a.c: Konflikt – Ctrl+S“ (bei
+mehreren Dateien die erste und „+2“). Löscht oder verschiebt ein anderes Programm sie, bleibt der Text im Tab, die Statusleiste
 meldet es, und Ctrl+S legt die Datei neu an.
 Nach einem Absturz: myDE neu starten, es bietet die Wiederherstellung an (oder `./myde --recover`).
 Ein interner Fehler in einem Teil von myDE (Terminal, Run-Fenster, Debugger, Sprachserver, Git,
