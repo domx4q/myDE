@@ -48,3 +48,35 @@ fn recover_names_the_real_reason_when_the_folder_is_not_writable() {
     assert!(err.contains("Journal bleibt erhalten"), "{err}");
     assert_eq!(myde_core::journal::scan(&state.join("journal")).len(), 1);
 }
+
+fn app_in(dir: &Path, files: &[&str]) -> myde::app::App {
+    fs::create_dir_all(dir.join("config")).unwrap();
+    fs::write(dir.join("config/config.toml"), "[lsp]\ncommand = []\n").unwrap();
+    myde::app::App::new(myde::app::Options {
+        files: files.iter().map(|f| dir.join(f)).collect(),
+        state_dir: dir.join("state"),
+        config_dir: dir.join("config"),
+        system_clipboard: false,
+    })
+}
+
+fn insert(a: &mut myde::app::App, s: &str) {
+    let i = a.active;
+    let e = myde_core::edit::insert_text(&a.docs[i].doc, s);
+    a.docs[i].doc.apply(e).unwrap();
+    a.after_event();
+}
+
+#[test]
+fn local_history_entries_carry_the_time_of_the_save() {
+    // The history dialog shows how old each version is; the trash orders its entries by it.
+    let d = tmp("history-time");
+    fs::write(d.join("a.c"), "alt").unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    insert(&mut a, "neu ");
+    assert!(a.save_doc(0));
+    a.open_history();
+    let myde::overlay::Overlay::History(h) = &a.overlay else { panic!("history expected") };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    assert!(h.entries.iter().all(|&t| t + 60_000 > now && t <= now), "{:?} vs {now}", h.entries);
+}
