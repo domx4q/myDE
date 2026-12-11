@@ -292,3 +292,66 @@ fn makefile_targets_variables_recipes() {
     assert!(toks(make, "foo $(x)", Tok::Function).is_empty());
     assert!(toks(make, "export CC = gcc", Tok::Type).iter().all(|t| !t.contains("export")));
 }
+
+mod markdown_view {
+    use myde_core::markdown::render;
+
+    fn texts(src: &str) -> Vec<String> {
+        render(src, 200).texts()
+    }
+
+    /// Loose lists (blank lines between items) keep a blank line between their items, also inside
+    /// quotes; tight lists none, and never one before the first item.
+    #[test]
+    fn loose_and_tight_lists() {
+        assert_eq!(texts("- a\n- b\n"), ["• a", "• b"]);
+        assert_eq!(texts("- a\n\n- b\n"), ["• a", "", "• b"]);
+        assert_eq!(texts("> > - a\n> >\n> > - b\n"), ["│ │ • a", "│ │", "│ │ • b"]);
+    }
+
+    /// An HTML block stands apart from the paragraph before it, without a trailing empty line.
+    #[test]
+    fn html_blocks_are_blocks_of_their_own() {
+        assert_eq!(texts("a\n\n<div>b</div>\n"), ["a", "", "<div>b</div>"]);
+        assert_eq!(texts("<p>x</p>\n\nnext\n"), ["<p>x</p>", "", "next"]);
+    }
+
+    /// Table cells land in their own columns, row by row.
+    #[test]
+    fn table_cells_and_rows() {
+        assert_eq!(texts("|a|b|\n|-|-|\n|1|2|\n|3|4|\n"), ["a │ b", "──┼──", "1 │ 2", "3 │ 4"]);
+    }
+
+    /// Emphasis, strong and strikethrough end where their markers end.
+    #[test]
+    fn inline_styles_end_with_their_markers() {
+        let r = render("*a* b **c** d ~~e~~ f", 200);
+        let looks: Vec<(String, bool, bool, bool)> =
+            r.lines[0].spans.iter().map(|(t, l)| (t.clone(), l.italic, l.bold, l.strike)).collect();
+        let want = [("a", true, false, false), ("c", false, true, false), ("e", false, false, true)];
+        for (text, i, b, s) in want {
+            assert!(looks.iter().any(|l| l.0.trim() == text && (l.1, l.2, l.3) == (i, b, s)), "{text}: {looks:?}");
+        }
+        for plain in ["b", "d", "f"] {
+            assert!(looks.iter().any(|l| l.0.trim() == plain && !l.1 && !l.2 && !l.3), "{plain}: {looks:?}");
+        }
+    }
+
+    /// A line break in the source is a blank; two blanks before it make a real break.
+    #[test]
+    fn soft_and_hard_breaks() {
+        assert_eq!(texts("a\nb"), ["a b"]);
+        assert_eq!(texts("a  \nb"), ["a", "b"]);
+    }
+
+    /// Quotes nest up to 32 levels; deeper ones stay at that level, and the text after them is
+    /// back at the top.
+    #[test]
+    fn deep_nesting_is_capped_and_closes_again() {
+        let t = texts(&format!("{}x\n\nnach\n", "> ".repeat(40)));
+        assert_eq!(t[0], format!("{}x", "│ ".repeat(32)));
+        assert_eq!(t.last().map(String::as_str), Some("nach"));
+        let t = texts(&format!("{}x\n", "> ".repeat(32)));
+        assert_eq!(t[0], format!("{}x", "│ ".repeat(32)));
+    }
+}
