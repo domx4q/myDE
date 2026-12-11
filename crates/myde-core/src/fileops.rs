@@ -558,3 +558,74 @@ mod qa_tests {
         let _ = fs::remove_dir_all(&d);
     }
 }
+
+#[cfg(test)]
+mod qa7_mut_data_tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::MetadataExt;
+
+    fn tmp_in(base: &Path, name: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let d = base.join(format!("myde-qa7-fileops-{name}-{}-{nanos}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn the_trash_takes_up_to_fifty_megabytes() {
+        let d = tmp_in(&std::env::temp_dir(), "limit");
+        let t = Trash::new(d.join("trash"), TRASH_MAX);
+        let f = d.join("big.bin");
+        fs::File::create(&f).unwrap().set_len(50 << 20).unwrap(); // sparse
+        assert!(t.fits(&f));
+        fs::File::options().write(true).open(&f).unwrap().set_len((50 << 20) + 1).unwrap();
+        assert!(!t.fits(&f));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn moving_to_another_file_system_copies_then_deletes() {
+        // /dev/shm is a tmpfs; skipped where it is missing or on the same file system.
+        let (a, b) = (std::env::temp_dir(), Path::new("/dev/shm"));
+        let dev = |p: &Path| fs::metadata(p).map(|m| m.dev()).ok();
+        if dev(b).is_none() || dev(&a) == dev(b) {
+            return;
+        }
+        let (src, dst) = (tmp_in(&a, "exdev-src"), tmp_in(b, "exdev-dst"));
+        fs::write(src.join("a.c"), "A").unwrap();
+        fs::create_dir_all(src.join("dir/sub")).unwrap();
+        fs::write(src.join("dir/sub/b.c"), "B").unwrap();
+        move_to(&src.join("a.c"), &dst.join("a.c")).unwrap();
+        move_to(&src.join("dir"), &dst.join("dir")).unwrap();
+        assert_eq!(fs::read_to_string(dst.join("a.c")).unwrap(), "A");
+        assert_eq!(fs::read_to_string(dst.join("dir/sub/b.c")).unwrap(), "B");
+        assert!(!src.join("a.c").exists() && !src.join("dir").exists());
+        let _ = fs::remove_dir_all(&src);
+        let _ = fs::remove_dir_all(&dst);
+    }
+
+    #[test]
+    fn a_source_that_cannot_go_completely_is_not_moved_to_another_file_system() {
+        // Copy then delete would leave it half deleted next to a full copy: refused before copying.
+        use std::os::unix::fs::PermissionsExt;
+        let (a, b) = (std::env::temp_dir(), Path::new("/dev/shm"));
+        let dev = |p: &Path| fs::metadata(p).map(|m| m.dev()).ok();
+        if dev(b).is_none() || dev(&a) == dev(b) || unsafe { libc::geteuid() } == 0 {
+            return; // root may delete anything
+        }
+        let (src, dst) = (tmp_in(&a, "exdev-ro-src"), tmp_in(b, "exdev-ro-dst"));
+        fs::create_dir_all(src.join("dir/locked")).unwrap();
+        fs::write(src.join("dir/locked/b.c"), "B").unwrap();
+        fs::set_permissions(src.join("dir/locked"), fs::Permissions::from_mode(0o555)).unwrap();
+        let r = move_to(&src.join("dir"), &dst.join("dir"));
+        // A file in a write-protected folder: the folder cannot lose it.
+        let file = move_to(&src.join("dir/locked/b.c"), &dst.join("b.c"));
+        fs::set_permissions(src.join("dir/locked"), fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(r.is_err() && file.is_err());
+        assert!(!dst.join("dir").exists() && !dst.join("b.c").exists(), "nothing copied");
+        assert_eq!(fs::read_to_string(src.join("dir/locked/b.c")).unwrap(), "B");
+        let _ = fs::remove_dir_all(&src);
+        let _ = fs::remove_dir_all(&dst);
+    }
+}
