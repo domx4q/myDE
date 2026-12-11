@@ -286,7 +286,7 @@ fn check_output(argv: &[String], dir: &std::path::Path, text: String) -> Option<
 }
 
 /// Output of each pipe kept at most: a checker printing without end must not eat the memory.
-const OUTPUT_MAX: u64 = 8 << 20;
+const OUTPUT_MAX: usize = 8 << 20;
 
 /// Like `check_output`, plus whether the check was killed after `GCC_LIMIT`.
 fn run_check(argv: &[String], dir: &std::path::Path, text: String) -> Option<(String, bool)> {
@@ -307,27 +307,16 @@ fn run_check(argv: &[String], dir: &std::path::Path, text: String) -> Option<(St
         std::thread::spawn(move || stdin.write_all(text.as_bytes()));
     }
     // Both pipes are drained at once: a full one would block the check.
-    let read = |pipe: Option<Box<dyn std::io::Read + Send>>| {
-        std::thread::spawn(move || {
-            let mut s = Vec::new();
-            if let Some(mut p) = pipe {
-                let _ = std::io::Read::read_to_end(&mut std::io::Read::take(&mut p, OUTPUT_MAX), &mut s);
-                // Drained to the end, so the checker never blocks on a full pipe.
-                let _ = std::io::copy(&mut p, &mut std::io::sink());
-            }
-            String::from_utf8_lossy(&s).into_owned()
-        })
-    };
-    let stderr = read(child.stderr.take().map(|p| Box::new(p) as _));
-    let stdout = read(child.stdout.take().map(|p| Box::new(p) as _));
+    let stderr = crate::clipboard::read_aside(child.stderr.take(), OUTPUT_MAX);
+    let stdout = crate::clipboard::read_aside(child.stdout.take(), OUTPUT_MAX);
     // `#include "/dev/tty"` and the like must not stop all later checks.
     let start = Instant::now();
     crate::clipboard::wait_with_timeout(&mut child, GCC_LIMIT);
     let timed_out = start.elapsed() >= GCC_LIMIT;
     // SAFETY: plain kill(2) on the group this call created; its leader is reaped already.
     unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
-    let mut out = stderr.join().ok()?;
-    out += &stdout.join().ok()?;
+    let mut out = stderr.text();
+    out += &stdout.text();
     Some((out, timed_out))
 }
 
@@ -372,11 +361,7 @@ impl App {
         let mut argv = vec![if cpp { self.config.build.cxx.clone() } else { self.config.build.cc.clone() }];
         argv.extend(opts.apply(&self.config.build).cflags);
         // At most 64 KB: a planted link to /dev/zero must not eat the memory.
-        let mut flags = String::new();
-        if std::fs::File::open(project.join("compile_flags.txt"))
-            .and_then(|f| std::io::Read::read_to_string(&mut std::io::Read::take(f, 1 << 16), &mut flags))
-            .is_ok()
-        {
+        if let Ok(flags) = myde_core::fileio::read_text(&project.join("compile_flags.txt"), 1 << 16) {
             argv.extend(myde_core::build::safe_compile_flags(&flags, &project));
         }
         argv.extend(["-fsyntax-only", "-fno-diagnostics-color", "-fmax-errors=50", "-iquote"].map(String::from));
@@ -553,7 +538,7 @@ impl App {
 fn declaration_at(path: &std::path::Path, line: usize, docs: &[crate::docview::DocView]) -> Option<String> {
     let text = match docs.iter().find(|d| d.doc.path == path) {
         Some(d) => d.doc.rope().to_string(),
-        None => std::fs::read_to_string(path).ok()?,
+        None => myde_core::fileio::read_text(path, myde_core::fileio::MAX_EDITABLE).ok()?,
     };
     let mut decl = String::new();
     let mut depth = 0i32;
@@ -842,5 +827,33 @@ mod qa_tests {
         assert_eq!(g.len(), 2, "{g:?}");
         assert!(check_output(&["myde-gibt-es-nicht".to_string()], &dir, String::new()).is_none());
         assert!(check_output(&[], &dir, String::new()).is_none());
+    }
+}
+
+#[cfg(test)]
+mod qa7_tests {
+    use super::*;
+
+    /// A checker that ends but leaves a child holding its pipes in a session of its own (out of
+    /// reach of the process group kill): the check still ends, else `syntax_job` stayed busy for
+    /// good and no file was checked again.
+    #[test]
+    fn a_checker_s_leftover_child_does_not_hold_the_check() {
+        use std::os::unix::fs::PermissionsExt;
+        if std::process::Command::new("setsid").arg("--version").output().is_err() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("myde-qa7-fix-offline-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("check.sh");
+        std::fs::write(&f, "#!/bin/sh\ncat >/dev/null\necho 'x.c:1:1: error: boom' >&2\nsetsid sleep 30 &\n").unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let argv = vec![f.display().to_string()];
+        std::thread::spawn(move || {
+            let _ = tx.send(run_check(&argv, &dir, "int x;\n".into()));
+        });
+        let out = rx.recv_timeout(Duration::from_secs(8)).expect("the check ends");
+        assert!(out.is_some_and(|(o, timed_out)| o.contains("boom") && !timed_out));
     }
 }

@@ -92,6 +92,16 @@ Dateianfang, die der Windows-Editor schreibt; sie bleibt erhalten).
 es vorher. Löscht oder verschiebt ein anderes Programm sie, bleibt der Text im Tab, die Statusleiste
 meldet es, und Ctrl+S legt die Datei neu an.
 Nach einem Absturz: myDE neu starten, es bietet die Wiederherstellung an (oder `./myde --recover`).
+Ein interner Fehler in einem Teil von myDE (Terminal, Run-Fenster, Debugger, Sprachserver, Git,
+Projektbaum, Notizen, eigene Aktionen, Suchen in Dateien) beendet nichts: der Teil startet neu, die
+Statusleiste nennt ihn („Terminal: interner Fehler – neu gestartet, Details in …crash.log“). Ein Fehler
+bei einer Taste oder einem Klick im Run-Fenster oder Debugger setzt nur dessen Ansicht zurück (die Tasten
+gehen an den Editor), das laufende Programm bleibt. Nach drei
+Fehlern in einer Minute (oder wenn schon der Neustart scheitert) bleibt er aus: sein Fenster schließt, die Statusleiste zeigt z. B. „⚠ Terminal aus“,
+Editor, Speichern, Journal und Beenden laufen weiter. Wieder einschalten: Ctrl+Shift+A „Komponenten neu
+starten“. Kann myDE den Bildschirm gar nicht mehr zeichnen, schließt es Dialog und Fenster; hilft das nicht,
+steht nur noch ein Notbildschirm da – Ctrl+S speichert, Ctrl+Shift+Q beendet auch dann, selbst wenn
+ein (dort unsichtbarer) Dialog offen ist; der Notbildschirm nennt ihn, Esc schließt ihn.
 
 ## Terminal ohne kitty
 
@@ -505,6 +515,9 @@ globalen Optionen bleiben unter Ctrl+Alt+S › Bauen. `-m32` braucht `sudo apt i
 | `.js`, `.ts` | `node datei`; TypeScript vor Node 22.6 erst mit `tsc` nach `build/ts/` | `nodejs`, für `.ts` `node-typescript` |
 | `.java` | `java Datei.java`; benutzt sie andere `.java` des Projekts: `javac` nach `build/java/`, dann `java` | `default-jdk` |
 
+Baut ein Makefile/CMake mehrere Programme, fragt eine Liste, welches starten soll; endet der Bau,
+während ein anderer Dialog offen ist, bleibt der Dialog und die Statuszeile nennt `Shift+F10` für die Liste.
+
 `Ctrl+F9` baut nur; bei Dateien ohne Bauschritt (Python, Shell, Go, JavaScript, SQL) sagt die Statuszeile das.
 Einen anderen Befehl je Sprache und Umgebungsvariablen für alle Programme stellt `config.toml` ein, siehe
 [Ausführen und Debuggen](#ausführen-und-debuggen).
@@ -577,6 +590,7 @@ in Normal und Visual ist der Caret ein Block.
 - `:w` `:q` `:wq` `:x` `:wa` `:qa` `:12` `:e datei` `:bn` `:bp` `:noh` `:s/alt/neu/g` (mit `%`,
   `'<,'>`, `3,7`; leeres Muster = letzte Suche, `\r` im neuen Text = Zeilenumbruch). `:q` schließt den Tab.
   **`:q!` verwirft nichts** – myDE speichert immer.
+  Warnt `:qa`, dass nicht gespeichert werden konnte, beendet erst ein gleich folgendes `:qa!` trotzdem.
 - Ein Vim-Befehl samt getipptem Text ist ein Schritt für `u` (und `Ctrl+Z`).
 
 ## Funktionen ein- und ausschalten
@@ -855,6 +869,18 @@ Argument, auch mit Leerzeichen; andere `{…}` bleiben stehen. Das Programm läu
 - `output = "run"` ohne Run-Fenster (Funktion `run` abgeschaltet oder nicht eingebaut): eine Meldung,
   dann `output = "message"` nehmen.
 
+### Interne Fehler einer Komponente
+
+In `[robust]` der `config.toml`; ohne Eintrag gilt der Standard (siehe „Starten“):
+
+| Schalter | Standard | Was |
+|---|---|---|
+| `isolate` | `true` | ein Teil mit internem Fehler startet neu und bleibt nach zu vielen Fehlern aus (`false`: nur die Meldung in der Statusleiste, wie früher; abgeschaltete Teile laufen dann sofort wieder) |
+| `max_failures` | `3` | so viele Fehler eines Teils schalten ihn ab (1 bis 100) |
+| `window_secs` | `60` | in so vielen Sekunden (1 bis 86400) |
+
+Andere Werte meldet die Statusleiste; dann gilt der Standard.
+
 ### Verhalten des Editors
 
 Schalter in `[editor]` der `config.toml` (auch unter Ctrl+Alt+S › Editor); ohne Eintrag gilt, was in der
@@ -869,7 +895,7 @@ Spalte „Standard“ steht – genau wie bisher:
 | `completion_auto_popup` | `true` | Vorschlagsliste öffnet sich beim Tippen (`false`: nur mit `Ctrl+Leertaste`; eine offene Liste filtert weiter) |
 | `highlight_usages` | `true` | Stellen des Namens am Cursor hinterlegen |
 | `inlay_hints` | `true` | Parameternamen vor Argumenten (umschalten auch mit Ctrl+Shift+A) |
-| `tab_width`, `indent_size`, `use_tabs` | `4`, `4`, `false` | Einrückung, wenn Datei und `.editorconfig` nichts vorgeben |
+| `tab_width`, `indent_size`, `use_tabs` | `4`, `4`, `false` | Einrückung, wenn Datei und `.editorconfig` nichts vorgeben (1 bis 16; andere Werte meldet die Statusleiste und nimmt die nächste Grenze) |
 | `autosave_idle_ms` | `2000` | Speichern nach so vielen ms ohne Tastendruck (abschalten geht nicht: das Speichern schützt die Klausur) |
 | `clock`, `exam_end` | `true`, `""` | Uhr und Restzeit in der Statusleiste |
 | `vim` | `false` | Vim-Modus beim Start |

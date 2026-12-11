@@ -1,10 +1,10 @@
 //! Code formatting with `clang-format` (clangd only accepts style names as fallback style).
 
 use crate::app::App;
-use crate::clipboard::wait_with_timeout;
+use crate::clipboard::{Aside, read_aside, wait_with_timeout};
 use myde_core::diff;
 use myde_core::{Assoc, Change, Edit, Selection, Settings, Transaction};
-use std::io::{Read, Write};
+use std::io::Write;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -132,30 +132,34 @@ fn run_with(cmd: &[String], style: &str, file: &Path, text: &str, limit: &[Strin
         }
         Err(e) => return Err(format!("{exe}: {e}")),
     };
-    let (mut stdin, mut stdout, mut stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+    let mut stdin = child.stdin.take();
     let input = text.to_owned();
     std::thread::spawn(move || stdin.as_mut().map(|i| i.write_all(input.as_bytes())));
-    let out = std::thread::spawn(move || {
-        let mut s = String::new();
-        stdout.as_mut().map(|o| o.read_to_string(&mut s));
-        s
-    });
-    let err = std::thread::spawn(move || {
-        let mut s = String::new();
-        stderr.as_mut().map(|e| e.read_to_string(&mut s));
-        s
-    });
+    let out = read_aside(child.stdout.take(), usize::MAX);
+    let err = read_aside(child.stderr.take(), usize::MAX);
     let finished = wait_with_timeout(&mut child, Duration::from_secs(5));
     // SAFETY: plain kill(2) on the group this call created; its leader is reaped already.
     unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
     if !finished {
-        let msg = err.join().unwrap_or_default();
-        return Err(match msg.lines().find(|l| !l.trim().is_empty()) {
-            Some(l) => format!("{exe}: {}", l.trim()),
-            None => format!("{exe} antwortet nicht oder ist fehlgeschlagen"),
-        });
+        return Err(failure(exe, &err.text()));
     }
-    parse_replacements(&out.join().unwrap_or_default())
+    parse_replacements(&complete(exe, out)?)
+}
+
+/// Why `exe` failed: the first line of its error output.
+fn failure(exe: &str, stderr: &str) -> String {
+    match stderr.lines().find(|l| !l.trim().is_empty()) {
+        Some(l) => format!("{exe}: {}", l.trim()),
+        None => format!("{exe} antwortet nicht oder ist fehlgeschlagen"),
+    }
+}
+
+/// The whole output of `exe`, which has ended; part of it would replace the text with a part.
+fn complete(exe: &str, out: Aside) -> Result<String, String> {
+    match out.take() {
+        (text, true) => Ok(text),
+        (_, false) => Err(format!("{exe}: ein Hintergrundprozess hält die Ausgabe offen – nichts geändert")),
+    }
 }
 
 /// clang-format's byte replacements as char changes; `None` when one does not fit the text.
@@ -372,7 +376,7 @@ fn indent_flags(exe: &str, st: &Settings, file: &Path) -> Vec<String> {
 fn width_flags(exe: &str, file: &Path) -> Vec<String> {
     let Some(n) = crate::editorconfig::max_line_length(file) else { return Vec::new() };
     let black = |d: &Path| {
-        let toml = std::fs::read_to_string(d.join("pyproject.toml")).unwrap_or_default();
+        let toml = myde_core::fileio::read_text(&d.join("pyproject.toml"), 1 << 20).unwrap_or_default();
         toml::from_str::<toml::Table>(&toml).is_ok_and(|t| t.get("tool").and_then(|t| t.get("black")).is_some())
     };
     let rustfmt = |d: &Path| d.join("rustfmt.toml").is_file() || d.join(".rustfmt.toml").is_file();
@@ -395,8 +399,9 @@ fn prettier_config(file: &Path) -> bool {
 
 /// The edition `cargo fmt` would use for `file`: that of its package, 2021 without one.
 pub fn rust_edition(file: &Path) -> String {
-    let manifest =
-        |d: &Path| -> Option<toml::Table> { toml::from_str(&std::fs::read_to_string(d.join("Cargo.toml")).ok()?).ok() };
+    let manifest = |d: &Path| -> Option<toml::Table> {
+        toml::from_str(&myde_core::fileio::read_text(&d.join("Cargo.toml"), 1 << 20).ok()?).ok()
+    };
     let mut found = file.ancestors().skip(1).filter_map(manifest).skip_while(|t| !t.contains_key("package"));
     let Some(own) = found.next() else { return "2021".into() };
     let inherited = |t: &toml::Table| Some(t.get("workspace")?.get("package")?.get("edition")?.as_str()?.to_string());
@@ -433,30 +438,18 @@ pub fn pipe(argv: &[String], input: &str, cwd: &Path) -> Result<String, String> 
         }
         Err(e) => return Err(format!("{exe}: {e}")),
     };
-    let (mut stdin, mut stdout, mut stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+    let mut stdin = child.stdin.take();
     let text = input.to_owned();
     std::thread::spawn(move || stdin.as_mut().map(|i| i.write_all(text.as_bytes())));
-    let out = std::thread::spawn(move || {
-        let mut s = String::new();
-        stdout.as_mut().map(|o| o.read_to_string(&mut s));
-        s
-    });
-    let err = std::thread::spawn(move || {
-        let mut s = String::new();
-        stderr.as_mut().map(|e| e.read_to_string(&mut s));
-        s
-    });
+    let out = read_aside(child.stdout.take(), usize::MAX);
+    let err = read_aside(child.stderr.take(), usize::MAX);
     let ok = wait_with_timeout(&mut child, Duration::from_secs(10));
     // SAFETY: plain kill(2) on the group this call created; its leader is reaped already.
     unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
     if !ok {
-        let msg = err.join().unwrap_or_default();
-        return Err(match msg.lines().find(|l| !l.trim().is_empty()) {
-            Some(l) => format!("{exe}: {}", l.trim()),
-            None => format!("{exe} antwortet nicht oder ist fehlgeschlagen"),
-        });
+        return Err(failure(exe, &err.text()));
     }
-    Ok(out.join().unwrap_or_default())
+    complete(exe, out)
 }
 
 #[cfg(test)]

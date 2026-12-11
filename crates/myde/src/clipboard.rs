@@ -140,6 +140,64 @@ pub(crate) fn wait_with_timeout(child: &mut Child, timeout: Duration) -> bool {
     }
 }
 
+/// How long the output of a program that has ended may still take to arrive: a child it left
+/// behind (`cmd &`, also in a session of its own, out of reach of a process group kill) can hold
+/// its pipe open without end, so waiting for the pipe's end (`read_to_string` + `join`) hangs.
+const PIPE_GRACE: Duration = Duration::from_secs(1);
+
+/// A pipe read on a thread as its output comes (see [`read_aside`]).
+pub(crate) struct Aside(std::sync::mpsc::Receiver<Vec<u8>>);
+
+/// Reads `pipe` on a thread, keeping at most `max` bytes (the rest is drained, so the writer
+/// never blocks on a full pipe).
+pub(crate) fn read_aside<R: Read + Send + 'static>(pipe: Option<R>, max: usize) -> Aside {
+    let (tx, rx) = std::sync::mpsc::channel();
+    if let Some(mut p) = pipe {
+        std::thread::spawn(move || {
+            let (mut buf, mut kept) = (vec![0; 64 << 10], 0);
+            loop {
+                match p.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        let keep = n.min(max - kept);
+                        kept += keep;
+                        if keep > 0 && tx.send(buf[..keep].to_vec()).is_err() {
+                            break;
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(_) => break,
+                }
+            }
+        });
+    }
+    Aside(rx)
+}
+
+impl Aside {
+    /// Once the program has ended: what it printed, and whether the pipe ended (false: something
+    /// still holds it open after `PIPE_GRACE`; the text may lack a part).
+    pub(crate) fn take(self) -> (String, bool) {
+        let deadline = Instant::now() + PIPE_GRACE;
+        let mut out = Vec::new();
+        loop {
+            match self.0.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(chunk) => out.extend_from_slice(&chunk),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    return (String::from_utf8_lossy(&out).into_owned(), false);
+                }
+            }
+        }
+        (String::from_utf8_lossy(&out).into_owned(), true)
+    }
+
+    /// The text, also when the pipe was still held open.
+    pub(crate) fn text(self) -> String {
+        self.take().0
+    }
+}
+
 fn system_set(own: &[String], text: &str) {
     for (cmd, args) in tools(own, true) {
         let spawned =
@@ -169,13 +227,15 @@ fn system_get(own: &[String]) -> Option<String> {
             Command::new(&cmd).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
         let Ok(mut child) = spawned else { continue };
         let mut stdout = child.stdout.take()?;
-        let reader = std::thread::spawn(move || {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
             let mut s = String::new();
             let _ = stdout.read_to_string(&mut s);
-            s
+            let _ = tx.send(s);
         });
         if wait_with_timeout(&mut child, TIMEOUT) {
-            return reader.join().ok();
+            // A child the tool left behind (`cmd &`) may keep the pipe open after it ended.
+            return rx.recv_timeout(TIMEOUT).ok();
         }
     }
     None
@@ -248,5 +308,20 @@ mod qa_tests {
         assert!(wait_with_timeout(&mut ok, TIMEOUT));
         let mut fail = Command::new("false").spawn().unwrap();
         assert!(!wait_with_timeout(&mut fail, TIMEOUT));
+    }
+}
+
+#[cfg(test)]
+mod qa7_tests {
+    use super::*;
+
+    #[test]
+    fn a_paste_program_leaving_a_child_behind_does_not_hang() {
+        // The tool ends, its background child keeps stdout open: reading to the end of the pipe
+        // waited for that child, with the UI frozen and no way to quit.
+        let own: Vec<String> = ["sh", "-c", "printf eingefuegt; sleep 30 &"].map(String::from).to_vec();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send(system_get(&own)));
+        assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok(), "pasting must give up");
     }
 }

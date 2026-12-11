@@ -15,6 +15,8 @@ use std::rc::Rc;
 
 /// Text one command may insert (`1000p` of a large clipboard must not fill the memory).
 const MAX_TEXT: usize = 10 << 20;
+/// Ex commands that confirm the quit warning ("nur im Speicher") right after it.
+const FORCED_QUIT: [&str; 3] = ["qa!", "qall!", "quitall!"];
 /// Keys one macro call (with its nested calls) may replay.
 const MAX_MACRO_KEYS: usize = 100_000;
 /// Nesting of `@` and `.` (a macro that calls itself stops here).
@@ -454,6 +456,10 @@ impl App {
     // ---- running commands ----
 
     fn vim_run(&mut self, cmd: Cmd, repeat: bool) {
+        // The text may have changed under an open command line (a reload): Visual ends stay in it.
+        if let (Mode::Visual(_), Some(len)) = (self.vim.mode, self.active_doc().map(|d| d.doc.rope().len_chars())) {
+            self.vim.vis = (self.vim.vis.0.min(len), self.vim.vis.1.min(len));
+        }
         let changes = cmd.changes();
         let owner = changes && self.vim_begin_group();
         let version = self.active_doc().map(|d| d.doc.version());
@@ -1714,7 +1720,7 @@ impl App {
                 } else if line < last_line(&rope) {
                     (line_start(&rope, line + 1), body, line + 1)
                 } else {
-                    (rope.len_chars(), format!("\n{}", body.trim_end_matches('\n')), line + 1)
+                    (rope.len_chars(), format!("\n{}", body.strip_suffix('\n').unwrap_or(&body)), line + 1)
                 };
                 let done = self.vim_edit(vec![Change { from: at, to: at, text: body }], &[at], Assoc::Before);
                 if let Some(r) = self.rope() {
@@ -1740,6 +1746,11 @@ impl App {
         let last = v::last_text_line(rope);
         let cells = |s: &str| s.chars().fold(0, |c, x| c + char_cols(x, c, tab));
         let width = text.split('\n').map(cells).max().unwrap_or(0);
+        // Every row is padded to `width` and repeated: the register check in `put` saw less.
+        if text.split('\n').count().saturating_mul(width.saturating_mul(n).saturating_add(col)) > MAX_TEXT {
+            self.set_error("Zu viel Text zum Einfügen (über 10 MB)");
+            return false;
+        }
         let mut changes: Vec<Change> = Vec::new();
         // Rows below the last line become new lines there.
         let mut below = String::new();
@@ -1799,6 +1810,11 @@ impl App {
                 line = Some(l1 + 1);
             }
         } else if sel == VKind::Block && !body.contains('\n') {
+            // Into every row: the register check in `put` counted one.
+            if body.chars().count().saturating_mul(changes.len()) > MAX_TEXT {
+                self.set_error("Zu viel Text zum Einfügen (über 10 MB)");
+                return false;
+            }
             changes.iter_mut().for_each(|c| c.text = body.into());
         } else if sel == VKind::Block && kind == VKind::Block && body.split('\n').count() <= changes.len() {
             changes.iter_mut().zip(body.split('\n')).for_each(|(c, row)| c.text = row.into());
@@ -1999,16 +2015,24 @@ impl App {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         let Some(c) = &mut self.vim.cmdline else { return };
         match k.code {
-            _ if is_escape(k) => self.vim.cmdline = None,
+            _ if is_escape(k) => {
+                self.vim.cmdline = None;
+                self.quit_armed = false;
+            }
             KeyCode::Enter => {
                 let c = self.vim.cmdline.take().expect("open");
+                // A quit warning the `:` line came from is confirmed only by a forcing quit.
+                self.quit_armed &= c.kind == ':' && FORCED_QUIT.contains(&c.field.text.trim());
                 if c.kind == ':' {
                     self.ex(&c.field.text);
                 } else {
                     self.search_cmd(c.kind, &c.field.text);
                 }
             }
-            KeyCode::Backspace if c.field.text.is_empty() => self.vim.cmdline = None,
+            KeyCode::Backspace if c.field.text.is_empty() => {
+                self.vim.cmdline = None;
+                self.quit_armed = false;
+            }
             KeyCode::Char('u') if ctrl => c.field = TextField::new(""),
             KeyCode::Char('w') if ctrl => {
                 c.field.apply(FieldKey::WordBackspace);
@@ -2094,7 +2118,9 @@ impl App {
             "q" | "quit" | "q!" | "quit!" | "clo" | "close" | "wq" | "wq!" | "x" | "x!" | "xit" | "exit" => {
                 actions::dispatch(self, "CloseContent");
             }
-            "qa" | "qall" | "qa!" | "qall!" | "quitall" | "wqa" | "wqall" | "xa" | "xall" => self.request_quit(),
+            "qa" | "qall" | "qa!" | "qall!" | "quitall" | "quitall!" | "wqa" | "wqall" | "xa" | "xall" => {
+                self.request_quit()
+            }
             "noh" | "nohlsearch" => self.vim.highlight = false,
             "bn" | "bnext" => self.cycle_tab(1),
             "bp" | "bprevious" | "bN" | "bNext" => self.cycle_tab(-1),
@@ -2210,6 +2236,14 @@ impl App {
         }
         s.push_str(mode);
         Some(s)
+    }
+
+    /// Key `k` opens the `:` line (Normal or Visual mode).
+    pub(crate) fn vim_opens_ex(&self, k: &KeyEvent) -> bool {
+        self.vim.on
+            && !matches!(self.vim.mode, Mode::Insert | Mode::Replace)
+            && k.code == KeyCode::Char(':')
+            && (k.modifiers - KeyModifiers::SHIFT).is_empty()
     }
 
     /// Command line in the status bar: text with its prefix and the cursor column.

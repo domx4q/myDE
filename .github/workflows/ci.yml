@@ -227,6 +227,61 @@ jobs:
       # Accepted advisories and why: .cargo/audit.toml
       - run: cargo audit
 
+  # Mutation tests of the lines a pull request changes (scripts/mutants.sh, CONTRIBUTING.md): a
+  # mutant that survives is changed code no test pins down. Fails the pull request; to only warn,
+  # remove the job from `needs` of "CI fertig". A myde mutant costs about 10 minutes here (all test
+  # programs are built and run again), so a change with more than 45 mutants is left to a local
+  # run (a notice says so) instead of running for hours.
+  mutants:
+    name: Mutationstests (${{ matrix.shard }}/3)
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.scope == 'full'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2 # the merge commit and its first parent, the target branch (HEAD^1)
+          persist-credentials: false
+      - name: Rust ${{ env.RUST }}
+        run: |
+          rustup toolchain install "$RUST" --profile minimal
+          rustup default "$RUST"
+      - name: Werkzeuge für die Tests
+        run: |
+          missing=()
+          for p in zip unzip shellcheck sqlite3; do
+            dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q 'ok installed' || missing+=("$p")
+          done
+          echo "fehlt: ${missing[*]:-nichts}"
+          if [ "${#missing[@]}" -gt 0 ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq "${missing[@]}" >/dev/null
+          fi
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-mutants@27.1.0
+      # The checkout is the merge into the target branch: HEAD^1 is that branch. cargo-mutants
+      # counts shards from 0.
+      - name: Mutanten in den geänderten Zeilen
+        run: scripts/mutants.sh --diff HEAD^1 -j 1 --max 45 -- --shard "$((SHARD - 1))/3" --cargo-arg=--locked --annotations github
+        env:
+          SHARD: ${{ matrix.shard }}
+      - name: Ergebnisse sichern
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: mutants-${{ matrix.shard }}
+          path: |
+            target/mutants/*/mutants.out/*.txt
+            target/mutants/*/mutants.out/outcomes.json
+          if-no-files-found: ignore
+          retention-days: 14
+
   # A master commit whose tree was checked in its pull request skips the tests, so the build
   # caches (pull requests only read master's) would never follow new dependencies or a new Rust.
   # Fill a cache here only when master has none for the current Cargo.lock.
@@ -268,7 +323,7 @@ jobs:
 
   done:
     name: CI fertig
-    needs: [changes, workflows, tests, features, exam-pc, audit]
+    needs: [changes, workflows, tests, features, exam-pc, audit, mutants]
     if: always()
     runs-on: ubuntu-24.04
     steps:

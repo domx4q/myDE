@@ -26,6 +26,8 @@ impl Lsp {
 
     pub fn restart(&mut self) {}
 
+    pub fn reset(&mut self) {}
+
     pub fn ensure_started(&mut self, _docs: &[DocView]) {}
 
     pub fn sync(&mut self, _docs: &[DocView]) {}

@@ -254,7 +254,8 @@ pub fn render_editor(
                     buf.set_stringn(x, y, " ".repeat(w), w, style);
                     last_cell = None;
                 } else if combining(c) {
-                    if let Some(at) = last_cell {
+                    // At most a few per cell: thousands in a row ("Zalgo" text) made every frame slow.
+                    if let Some(at) = last_cell.filter(|&at| buf[at].symbol().len() < crate::reading::MAX_CELL_BYTES) {
                         let joined = format!("{}{c}", buf[at].symbol());
                         buf[at].set_symbol(&joined);
                     }

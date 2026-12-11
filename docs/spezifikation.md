@@ -164,7 +164,7 @@ myde (bin) ──► myde-tui ──► myde-core
 2. **Crash-Journal:** pro dirty Buffer `~/.local/state/myde/journal/<hash(pfad)>.log`, append-only. Einträge: `[len u32][crc32 u32][payload]`, Payload = Basis-Hash der Datei + Änderung. Schreiben vor dem Rendern; `fsync` gebündelt alle 200 ms. Nach erfolgreichem Speichern wird das Journal gelöscht. Beim Start: Journal vorhanden → Recovery-Dialog (Diff anzeigen, übernehmen/verwerfen). Abgeschnittene/korrupte Einträge am Ende werden ignoriert (CRC).
 3. **Local History:** Snapshot bei jedem Speichern unter `~/.local/state/myde/history/<projekt-hash>/`, zstd-komprimiert, Ringpuffer (Standard 50 Versionen pro Datei, max. 20 MB pro Projekt). Ansicht mit Diff und "Revert".
 4. **Panic-Hook:** Terminal-Zustand zurücksetzen (raw mode aus, alternate screen verlassen, kitty-Flags pop), alle dirty Buffer als Recovery-Dateien schreiben, Backtrace nach `~/.local/state/myde/crash.log`. `panic = "unwind"` im Release-Profil.
-5. **Signale:** `SIGTERM`/`SIGHUP` (z. B. SSH-Abbruch) → wie Beenden mit Autosave.
+5. **Signale:** `SIGTERM`/`SIGHUP` (z. B. SSH-Abbruch) und `SIGINT`/`SIGQUIT` von außen (`kill -INT`; im Rohmodus sind Ctrl+C und Ctrl+\ Tasten) → wie Beenden mit Autosave.
 6. **Externe Änderungen:** `notify`-Watcher; ungeänderter Buffer → still neu laden; geänderter Buffer → Dialog "Datei extern geändert: neu laden / behalten / diff".
 7. **LSP-Ausfall:** Editor bleibt voll nutzbar; Statusbar zeigt Zustand (`clangd: bereit | indexiert | neu gestartet | fehlt`).
 

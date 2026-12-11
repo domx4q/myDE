@@ -206,6 +206,22 @@ impl Default for DebugState {
     }
 }
 
+impl DebugState {
+    /// After an internal error in the window's keys or clicks (crate::health): the console view
+    /// starts anew and the keys go back to the editor; gdb and the program keep running.
+    pub(crate) fn reset_view(&mut self) {
+        (self.focused, self.view) = (false, View::default());
+        self.console.scroll(isize::MIN);
+    }
+
+    /// After an internal error (crate::health): the session ends (gdb and the program are
+    /// killed with it), the window starts empty; breakpoints of closed tabs stay.
+    pub(crate) fn reset(&mut self) {
+        let closed = std::mem::take(&mut self.closed);
+        *self = Self { open: self.open, focused: self.focused, closed, ..Self::default() };
+    }
+}
+
 /// Compiler flags for debugging: no optimization (`-O0`), debug info (`-g`).
 pub fn debug_cflags(cflags: &[String]) -> Vec<String> {
     let mut out: Vec<String> = cflags.iter().filter(|f| !f.starts_with("-O")).cloned().collect();
@@ -451,6 +467,11 @@ impl App {
         let Some(mut target) = self.plan_configured(&path).or_else(|| self.replan_last()) else {
             return self.set_status("Keine main()-Funktion in dieser Datei");
         };
+        // "The last program" from a header may be a script run before: never start it without gdb.
+        let target_lang = Lang::from_path(&target.file);
+        if target_lang != Lang::C && target_lang.id != "cpp" {
+            return self.set_status("Debuggen: nur C und C++ (gdb) – keine main()-Funktion in dieser Datei");
+        }
         if target.kind == Kind::Auto {
             let root = self.build_root(&target.file);
             let b = self.build_config_for(&target.file);
@@ -465,6 +486,10 @@ impl App {
 
     /// The build is done: `program` starts under gdb (instead of in the Run window).
     pub(crate) fn launch_debug(&mut self, program: PathBuf) {
+        // Switched off while the build ran (crate::health).
+        if let Some(msg) = self.health_blocks("Debug") {
+            return self.set_error(msg);
+        }
         let cwd = self.run.target.as_ref().map_or_else(|| self.root.clone(), |t| t.cwd.clone());
         let config = self.run.target.as_ref().and_then(|t| t.config.clone()).unwrap_or_default();
         // Else gdb fails to start (`NotFound`) and the message blames gdb.
@@ -1441,7 +1466,6 @@ pub fn gdb_check() -> Result<u32, String> {
 
 /// Like `gdb_check` for `[debugger] command` (its arguments come before `--version`).
 pub fn gdb_check_with(configured: &[String]) -> Result<u32, String> {
-    use std::io::Read;
     use std::process::Stdio;
     let command = gdb_command(configured);
     let (name, fix) = gdb_name(&command);
@@ -1454,16 +1478,11 @@ pub fn gdb_check_with(configured: &[String]) -> Result<u32, String> {
         .spawn()
         .map_err(|_| format!("{name} fehlt – Debuggen braucht gdb ≥ {GDB_DAP} ({fix})"))?;
     // Read aside and give up after a few seconds: this runs on the UI thread.
-    let mut stdout = child.stdout.take().ok_or_else(|| format!("{name}: keine Ausgabe"))?;
-    let reader = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = stdout.read_to_string(&mut s);
-        s
-    });
+    let reader = crate::clipboard::read_aside(child.stdout.take(), 1 << 20);
     if !crate::clipboard::wait_with_timeout(&mut child, std::time::Duration::from_secs(5)) {
         return Err(format!("{name} antwortet nicht auf --version"));
     }
-    let text = reader.join().unwrap_or_default();
+    let text = reader.text();
     match gdb_major(&text) {
         Some(v) if v >= GDB_DAP => Ok(v),
         Some(v) => Err(format!("{name} {v} kann kein DAP – Debuggen braucht gdb ≥ {GDB_DAP}")),

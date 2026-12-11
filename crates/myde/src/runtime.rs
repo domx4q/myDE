@@ -169,7 +169,14 @@ pub fn run(opts: Options) -> io::Result<()> {
     #[cfg(feature = "media")]
     crate::media::sweep_stale(&std::env::temp_dir());
     let stop = Arc::new(AtomicBool::new(false));
-    for sig in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGHUP] {
+    // In raw mode Ctrl+C and Ctrl+\ arrive as keys; SIGINT/SIGQUIT only come from outside
+    // (`kill -INT`, a closing session manager) and must save like SIGTERM, not kill unsaved.
+    for sig in [
+        signal_hook::consts::SIGTERM,
+        signal_hook::consts::SIGHUP,
+        signal_hook::consts::SIGINT,
+        signal_hook::consts::SIGQUIT,
+    ] {
         signal_hook::flag::register(sig, Arc::clone(&stop))?;
     }
     let guard = TerminalGuard::enter()?;
@@ -215,14 +222,16 @@ pub fn run(opts: Options) -> io::Result<()> {
         if stop.load(Ordering::Relaxed) {
             app.force_quit();
         }
-        guarded(&mut app, App::poll_lsp);
+        guarded(&mut app, |a| {
+            a.isolate(crate::health::Part::Lsp, App::poll_lsp);
+        });
         guarded(&mut app, |a| a.tick(Instant::now()));
         guarded(&mut app, App::after_event);
         if app.should_exit() {
             break;
         }
         let draw = |f: &mut Frame| {
-            app.render(f);
+            app.render_safe(f);
             colors.adapt(f.buffer_mut());
         };
         match panic::catch_unwind(AssertUnwindSafe(|| term.draw(draw).map(|_| ()))) {

@@ -1,0 +1,70 @@
+# Settings for cargo-mutants (scripts/mutants.sh). Cargo itself never reads this file: only
+# `cargo mutants` looks for .cargo/mutants.toml.
+
+# A loaded machine (parallel builds) makes the automatic timeout (a few times the unmutated test
+# run) too short for small crates: a mutant then counts as "timeout" without hanging.
+minimum_test_timeout = 60
+
+# The tree copies need .git: scripts/release.sh packs `git archive HEAD`, and its tests run it.
+copy_vcs = true
+
+# Mutants no test can kill: the mutated code behaves the same (equivalent), or the change cannot
+# be observed from outside (a pure speed-up, a text only a human reads). One entry per mutant or
+# group, each with its reason. The regexes are matched against the name `cargo mutants --list`
+# prints, e.g.
+#   crates/myde-core/src/fileio.rs:26:9: replace LineEnding::label -> &'static str with ""
+# Name the function instead of the line where possible: line numbers move with every edit.
+exclude_re = [
+    # fileio::load_limited: `if crlf > 0` only skips a replace that finds nothing; `>= 0` gives
+    # the same text. Its line is named because load_limited has four more `>` (update on move).
+    'fileio\.rs:154:24: replace > with >= in load_limited',
+    # fileio::save_atomic
+    # A temp name of exactly 255 bytes gets the hashed short name instead: saving works either way.
+    'fileio\.rs:.*replace > with >= in save_atomic',
+    # The mode the temp file is created with lasts only until set_permissions gives it the file's
+    # own mode a few lines later (private_file_stays_private checks the result).
+    'fileio\.rs:.*replace & with [|^] in save_atomic',
+    # A stale temp entry that cannot be removed makes the exclusive create fail right after: the
+    # save fails as well, only with that error instead.
+    'fileio\.rs:.*replace match guard e\.kind\(\) != io::ErrorKind::NotFound with false in save_atomic',
+    # myde app.rs
+    # save_doc keeps the disk version in Local History before the first save of a tab. Taking it
+    # at every save, or also for a protected or missing file, changes nothing: the snapshot
+    # equals the newest entry (deduplicated), and a changed or missing file is a conflict that
+    # returns before this point.
+    'app\.rs:.*replace && with \|\| in App::save_doc',
+    # tick: when the journals are fsynced (every 200 ms) cannot be observed without a power loss.
+    # Its line is named because tick has two more `>=` (update on move).
+    'app\.rs:860:58: replace >= with < in App::tick',
+    # resolve_recovery: keeping the disk version in Local History also for a read-only tab only
+    # adds an entry. Line named: the `&&` of the note check (1119) is killed.
+    'app\.rs:1125:36: replace && with \|\| in App::resolve_recovery',
+    # check_external: whether an edit exactly STAMP_CHECK (1 s) ago still counts as typing: a
+    # heuristic against dialogs grabbing keys, the nanosecond at the edge decides nothing.
+    'app\.rs:.*replace < with <= in App::check_external',
+    # runtime.rs write_crash: rotating the crash log at exactly 1 MiB or one byte later.
+    'runtime\.rs:.*replace > with >= in write_crash',
+    # scratch.rs new_scratch: AlreadyExists from create_new only comes in a race (the name was
+    # checked just before), so "continue" vs "error" cannot be told apart by a test.
+    'scratch\.rs:.*replace match guard e\.kind\(\) == std::io::ErrorKind::AlreadyExists with false in App::new_scratch',
+    # myde-core fileops.rs
+    # removable: R_OK, W_OK and X_OK are distinct bits, | and ^ give the same mode.
+    'myde-core/src/fileops\.rs:.*replace \| with \^ in removable',
+    # move_to: on any other rename error than EXDEV the copy fallback fails as well (or the
+    # removable check refuses): an error either way, the source stays; only the text differs.
+    'myde-core/src/fileops\.rs:.*replace match guard e\.raw_os_error\(\) == Some\(EXDEV\) with true in move_to',
+    # Trash::put: the entry name only shows what it holds; cut at 200 or 199 bytes, and a
+    # collision counter going 0, -1, … instead of 2, 3, … still gives distinct names.
+    'myde-core/src/fileops\.rs:.*replace > with >= in Trash::put',
+    'myde-core/src/fileops\.rs:.*replace \+= with -= in Trash::put',
+    # journal
+    # fsync only matters for a power loss; no test can tell a synced file from a cached one.
+    'journal\.rs:.*replace Journal::sync -> io::Result<\(\)> with Ok\(\(\)\)',
+    # LOCK_EX and LOCK_NB are distinct bits: | and ^ give the same value.
+    'journal\.rs:.*replace \| with \^ in try_lock',
+    # local_history::snapshot: the new timestamp is above every listed one, so `{ts}.zst` exists
+    # only when another instance writes the same file in the same moment; the loop that steps
+    # past it (and `last + 1`, which the loop would correct) cannot be reached by a test.
+    'local_history\.rs:.*replace \+ with \* in LocalHistory::snapshot',
+    'local_history\.rs:.*replace \+= with [-*]= in LocalHistory::snapshot',
+]

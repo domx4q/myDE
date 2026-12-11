@@ -947,6 +947,14 @@ impl Lsp {
         }
     }
 
+    /// Soft-fail reset (crate::health): like `restart`, but a server given up after its crashes
+    /// stays given up with its count; only „Sprachserver neu starten“ brings it back.
+    pub fn reset(&mut self) {
+        for s in self.servers.iter_mut().filter(|s| s.state != LspState::Crashed) {
+            s.restart();
+        }
+    }
+
     /// Action „Sprachserver neu starten“: the server of language `lang` starts again on the next
     /// tick, with a new count of crashes. Its program name; `None` without a server for `lang`.
     pub fn restart_lang(&mut self, lang: &'static str) -> Option<String> {

@@ -924,10 +924,140 @@ mod qa2_tests {
         c.attach(Proc::pty(&spec, 10, 160, None).unwrap(), false);
         assert_eq!(c.reflow(10, 100), None, "the program draws in its line");
         c.stop();
+        let end = Instant::now() + Duration::from_secs(10);
         while c.poll(Instant::now()).is_none() {
+            assert!(Instant::now() < end, "no exit after stop");
             std::thread::sleep(Duration::from_millis(5));
         }
         c.reflow(10, 160).unwrap();
         assert!(c.text().matches(&long).count() >= 90, "{}", c.text());
+    }
+}
+
+#[cfg(test)]
+mod qa7_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn cases(n: u32) -> u32 {
+        std::env::var("PROPTEST_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(n)
+    }
+
+    /// Raw output bytes: broken UTF-8, C1 controls, unfinished and overlong sequences of every
+    /// kind (CSI, OSC, DCS, APC), huge counts.
+    fn raw() -> impl Strategy<Value = Vec<u8>> {
+        let count = prop_oneof![
+            Just(String::new()),
+            (0u32..5).prop_map(|n| n.to_string()),
+            any::<u16>().prop_map(|n| n.to_string()),
+            Just("99999999999999999999".to_string())
+        ];
+        let piece = prop_oneof![
+            3 => "[a-z ]{0,20}".prop_map(String::into_bytes),
+            2 => prop::collection::vec(any::<u8>(), 0..12),
+            1 => prop::sample::select(vec![
+                &b"\xff"[..], b"\xc3", b"\xe2\x82", b"\xf0\x9f\x98", b"\xc2\x9b", b"\xc2\x9d", b"\xc2\x90",
+                b"\x1bP1;2|abc\x1b\\", b"\x1bPq#0;2;0;0;0#0!99999~", b"\x1b_apc", b"\x1b^pm", b"\x1bXsos",
+                b"\x1b[?1049h", b"\x1b[?1049l", b"\x1b[?47h", b"\x1b[?6h", b"\x1b[?7l", b"\x1b[?2004h",
+                b"\x1b(0", b"\x1b)0", b"\x0e", b"\x0f", b"\x1b#8", b"\x1b[r", b"\x1b[2;3r", b"\x1bc",
+                b"\x1b]0;", b"\x1b]8;;", b"\x07", b"\x18", b"\x1a", b"\x1b", b"\x1b[", b"\t", b"\r", b"\n",
+                "日本😀e\u{301}\u{200d}\u{fe0f}".as_bytes(),
+            ]).prop_map(<[u8]>::to_vec),
+            2 => (count.clone(), count, prop::sample::select(b"ABCDEFGHJKLMPSTX@bdfrncmhlgsutZ".to_vec()))
+                .prop_map(|(a, b, c)| format!("\x1b[{a};{b}{}", c as char).into_bytes()),
+        ];
+        prop::collection::vec(piece, 0..30).prop_map(|v| v.concat())
+    }
+
+    #[derive(Clone, Debug)]
+    enum Step {
+        Raw(Vec<u8>),
+        Resize(u16, u16),
+        Reflow(u16, u16),
+        Scroll(isize),
+        Show(usize),
+        Wheel(bool),
+        Settle,
+        LineStart,
+    }
+
+    fn step() -> impl Strategy<Value = Step> {
+        prop_oneof![
+            8 => raw().prop_map(Step::Raw),
+            2 => (0u16..8, 0u16..12).prop_map(|(r, c)| Step::Resize(r, c)),
+            1 => (0u16..300, 0u16..300).prop_map(|(r, c)| Step::Resize(r, c)),
+            2 => (0u16..8, 0u16..12).prop_map(|(r, c)| Step::Reflow(r, c)),
+            1 => (0u16..200, 0u16..200).prop_map(|(r, c)| Step::Reflow(r, c)),
+            1 => any::<isize>().prop_map(Step::Scroll),
+            1 => (0usize..6000).prop_map(Step::Show),
+            1 => any::<bool>().prop_map(Step::Wheel),
+            1 => Just(Step::Settle),
+            1 => Just(Step::LineStart),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: cases(256), ..ProptestConfig::default() })]
+
+        /// Hostile bytes between resizes, reflows and settles: no panic in vt100 (that would show
+        /// the reset notice), sane row bookkeeping, and no step that holds up the event loop.
+        #[test]
+        fn raw_output_reflow_and_settle_at_any_size(
+            rows in 0u16..30, cols in 0u16..90, steps in prop::collection::vec(step(), 1..20)
+        ) {
+            let mut c = Console::new(rows, cols);
+            for s in steps {
+                let t = Instant::now();
+                match s.clone() {
+                    Step::Raw(b) => c.process(&b),
+                    Step::Resize(r, k) => c.resize(r, k),
+                    Step::Reflow(r, k) => {
+                        if let Some(moved) = c.reflow(r, k) {
+                            let n = c.lines().len();
+                            prop_assert!(moved.iter().all(|m| m.1 < n), "{moved:?} beyond {n} rows");
+                        }
+                    }
+                    Step::Scroll(d) => c.scroll(d),
+                    Step::Show(r) => c.show_row(r),
+                    Step::Wheel(d) => c.wheel(d),
+                    Step::Settle => c.settle(),
+                    Step::LineStart => c.line_start(),
+                }
+                prop_assert!(t.elapsed() < Duration::from_secs(2), "{s:?} took {:?}", t.elapsed());
+                let (rows, _) = c.size();
+                let lines = c.lines();
+                prop_assert!(lines.len() >= usize::from(rows));
+                prop_assert!(c.top_row() + usize::from(rows) <= lines.len());
+                prop_assert!(c.cursor_row() < lines.len());
+                let _ = c.printed();
+                prop_assert!(!c.text().contains("[Anzeige zurückgesetzt]"), "vt100 panicked at {s:?}");
+            }
+        }
+    }
+
+    fn filtered(input: &[u8]) -> Vec<u8> {
+        Guard::default().filter(input, 24, 80)
+    }
+
+    /// Counts the screen cannot hold are cut to its size, in every way a sequence can start.
+    #[test]
+    fn guard_cuts_huge_counts_to_the_screen() {
+        assert_eq!(filtered(b"\x1b[65535L"), b"\x1b[65535\x18\x1b[24L");
+        assert_eq!(filtered(b"\x1b[999T"), b"\x1b[999\x18\x1b[24T");
+        assert_eq!(filtered(b"\x1b[81@"), b"\x1b[81\x18\x1b[80@");
+        assert_eq!(filtered(b"\x1b[24L\x1b[80@"), b"\x1b[24L\x1b[80@", "counts that fit stay");
+        // A private marker or a second parameter: no count of these commands.
+        assert_eq!(filtered(b"\x1b[?65535L\x1b[1;65535L"), b"\x1b[?65535L\x1b[1;65535L");
+        // CAN and SUB end a sequence: what follows is text.
+        assert_eq!(filtered(b"\x1b[\x18999L"), b"\x1b[\x18999L");
+        assert_eq!(filtered(b"\x1b[\x1a999L"), b"\x1b[\x1a999L");
+    }
+
+    /// After a complete ESC sequence (`ESC 7`, save cursor) a `[` is text, not a new CSI.
+    #[test]
+    fn guard_ends_short_escape_sequences() {
+        assert_eq!(filtered(b"\x1b7[65535L"), b"\x1b7[65535L");
+        // Controls inside an ESC sequence leave it open, like vte.
+        assert_eq!(filtered(b"\x1b\x07[65535L"), b"\x1b\x07[65535\x18\x1b[24L");
     }
 }

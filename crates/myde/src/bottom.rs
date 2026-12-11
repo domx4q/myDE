@@ -87,11 +87,11 @@ impl App {
     /// Feeds program and shell output to their screens.
     pub(crate) fn poll_consoles(&mut self, now: Instant) {
         #[cfg(feature = "terminal")]
-        self.poll_terminal(now);
+        self.isolate(crate::health::Part::Terminal, |a| a.poll_terminal(now));
         #[cfg(feature = "run")]
-        self.poll_run(now);
+        self.isolate_poll(crate::health::Part::Run, |a| a.poll_run(now));
         #[cfg(feature = "debugger")]
-        self.poll_debug(now);
+        self.isolate_poll(crate::health::Part::Debugger, |a| a.poll_debug(now));
         let _ = now;
     }
 
@@ -99,15 +99,17 @@ impl App {
     pub(crate) fn console_click(&mut self, x: u16, y: u16, clicks: u8) {
         #[cfg(feature = "terminal")]
         if self.term.open {
-            return self.term_press(x, y, clicks);
+            self.isolate(crate::health::Part::Terminal, |a| a.term_press(x, y, clicks));
+            return;
         }
         #[cfg(feature = "debugger")]
         if self.debug.open {
-            return self.debug_press(x, y, clicks);
+            self.isolate(crate::health::Part::Debugger, |a| a.debug_press(x, y, clicks));
+            return;
         }
         #[cfg(feature = "run")]
         if self.run.open {
-            self.run_press(x, y, clicks);
+            self.isolate(crate::health::Part::Run, |a| a.run_press(x, y, clicks));
         }
         let _ = (x, y, clicks);
     }

@@ -273,7 +273,15 @@ pub fn delete_word_right(doc: &Document) -> Edit {
 fn block_opener(before: &str, lang: Lang) -> Option<char> {
     let chars: Vec<char> = before.chars().collect();
     let (spans, _) = lex_line(lang, before, LexState::Normal);
-    let tok_at = |i: usize| spans.iter().find(|s| s.start <= i && i < s.end);
+    // The span of every char, in one pass: searching all spans per char of a long comment took
+    // quadratic time on every Enter.
+    let mut of = vec![None; chars.len()];
+    for sp in spans.iter().rev() {
+        for slot in of.iter_mut().take(sp.end).skip(sp.start) {
+            *slot = Some(sp);
+        }
+    }
+    let tok_at = |i: usize| of[i];
     let last = (0..chars.len())
         .rev()
         .find(|&i| !chars[i].is_whitespace() && tok_at(i).is_none_or(|s| s.tok != Tok::Comment))?;

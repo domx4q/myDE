@@ -49,25 +49,30 @@ impl App {
         }
         self.save_all();
         if self.term.console.is_none() {
-            let shell = if self.config.terminal.shell.is_empty() {
-                vec![std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into())]
-            } else {
-                self.config.terminal.shell.clone()
-            };
-            let (rows, cols) = self.console_size();
-            let spec = Spec { argv: &shell, cwd: &self.root, env: &[], env_remove: &[], stdin: None };
-            match Proc::pty(&spec, rows, cols, self.waker.clone()) {
-                Ok(p) => {
-                    let mut c = Console::new(rows, cols);
-                    c.attach(p, false);
-                    self.term.console = Some(c);
-                }
-                Err(e) => return self.set_error(format!("Terminal: {} ({e})", shell[0])),
+            if let Err(e) = self.start_shell() {
+                return self.set_error(format!("Terminal: {e}"));
             }
         }
         self.clear_bottom();
         self.term.open = true;
         self.term.focused = true;
+    }
+
+    /// Starts the shell of `[terminal]` (else `$SHELL`, else /bin/sh) in a new console; the error
+    /// names the program.
+    pub(crate) fn start_shell(&mut self) -> Result<(), String> {
+        let shell = if self.config.terminal.shell.is_empty() {
+            vec![std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into())]
+        } else {
+            self.config.terminal.shell.clone()
+        };
+        let (rows, cols) = self.console_size();
+        let spec = Spec { argv: &shell, cwd: &self.root, env: &[], env_remove: &[], stdin: None };
+        let p = Proc::pty(&spec, rows, cols, self.waker.clone()).map_err(|e| format!("{} ({e})", shell[0]))?;
+        let mut c = Console::new(rows, cols);
+        c.attach(p, false);
+        self.term.console = Some(c);
+        Ok(())
     }
 
     /// Keys while the terminal has the focus: all go to the shell except tool-window keys.

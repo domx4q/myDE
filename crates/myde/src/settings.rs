@@ -457,7 +457,7 @@ impl App {
     /// Writes `val` (`None`: the default) into config.toml and applies it; `false` on refusal.
     fn write_setting(&mut self, s: &Setting, val: Option<Val>) -> bool {
         let path = self.config_file();
-        let text = match std::fs::read_to_string(&path) {
+        let text = match myde_core::fileio::read_text(&path, myde_core::fileio::MAX_EDITABLE) {
             Ok(t) => t,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(e) => {
@@ -533,7 +533,7 @@ impl App {
     /// changes nothing).
     pub(crate) fn reload_config(&mut self) {
         let keep = "die bisherigen Einstellungen bleiben";
-        let text = match std::fs::read_to_string(self.config_file()) {
+        let text = match myde_core::fileio::read_text(&self.config_file(), myde_core::fileio::MAX_EDITABLE) {
             Ok(t) => t,
             Err(e) => return self.set_error(format!("config.toml: {e} – {keep}")),
         };
@@ -606,6 +606,9 @@ impl App {
         cfg.files = self.config.files.clone();
         self.clipboard.set_commands(&cfg.clipboard);
         let old = std::mem::replace(&mut self.config, cfg);
+        if old.robust.isolate && !self.config.robust.isolate {
+            self.isolation_ended();
+        }
         self.settings = self.config.settings();
         self.theme = myde_tui::theme::Theme::darcula().with_overrides(&self.config.theme.colors).0;
         let h = &self.config.history;
@@ -731,5 +734,150 @@ mod tests {
             set_line(text, "editor", "tab_width", "3").unwrap(),
             "[editor]\ntab_width = 3\n## tab_width erklärt\ntab_widths = 1\n"
         );
+    }
+}
+
+#[cfg(test)]
+mod qa7_tests {
+    use super::*;
+
+    #[test]
+    fn the_last_line_of_a_table_before_the_next_one_is_replaced_in_place() {
+        let text = "[a]\ny = 1\n[editor]\nz = 1\ntab_width = 8\n[b]\nw = 2\n";
+        let want = "[a]\ny = 1\n[editor]\nz = 1\ntab_width = 2\n[b]\nw = 2\n";
+        assert_eq!(set_line(text, "editor", "tab_width", "2").unwrap(), want);
+        // A key of the same name in the next table is not this one.
+        let text = "[editor]\nz = 1\n[b]\ntab_width = 9\n";
+        let want = "[editor]\ntab_width = 2\nz = 1\n[b]\ntab_width = 9\n";
+        assert_eq!(set_line(text, "editor", "tab_width", "2").unwrap(), want);
+    }
+
+    #[test]
+    fn only_the_example_of_this_key_is_replaced_and_prose_never() {
+        let text = "[editor]\n# use_tabs = false\n# tab_width = 4\n";
+        assert_eq!(
+            set_line(text, "editor", "tab_width", "2").unwrap(),
+            "[editor]\n# use_tabs = false\ntab_width = 2\n"
+        );
+        // Without an example of its own the key gets a new line.
+        assert_eq!(
+            set_line("[editor]\n# use_tabs = false\n", "editor", "tab_width", "2").unwrap(),
+            "[editor]\ntab_width = 2\n# use_tabs = false\n"
+        );
+        // Of two examples the first one.
+        let text = "[editor]\n# tab_width = 4\n# tab_width = 8\n";
+        assert_eq!(set_line(text, "editor", "tab_width", "2").unwrap(), "[editor]\ntab_width = 2\n# tab_width = 8\n");
+        let text = "[editor]\n## tab_width = 8 heißt acht Spalten\n";
+        let want = "[editor]\ntab_width = 2\n## tab_width = 8 heißt acht Spalten\n";
+        assert_eq!(set_line(text, "editor", "tab_width", "2").unwrap(), want);
+    }
+
+    #[test]
+    fn values_show_as_the_dialog_lists_them() {
+        assert_eq!(Val::Bool(true).show(), "ja");
+        assert_eq!(Val::Bool(false).show(), "nein");
+        assert_eq!(Val::Int(2000).show(), "2000");
+        assert_eq!(Val::Text(String::new()).show(), "(leer)");
+        assert_eq!(Val::Text("gdb".into()).show(), "gdb");
+        assert_eq!(Val::List(vec![]).show(), "(leer)");
+        assert_eq!(Val::List(vec!["a b".into(), "c".into()]).show(), "'a b' c");
+        assert_eq!(Val::Int(7).edit_text(), "7");
+    }
+
+    #[test]
+    fn resetting_a_key_that_is_only_an_example_changes_nothing() {
+        let text = "[editor]\n# tab_width = 8\n";
+        assert_eq!(reset_line(text, "editor", "tab_width", "4").unwrap(), text);
+        assert_eq!(
+            reset_line("[editor]\ntab_width = 8\n", "editor", "tab_width", "4").unwrap(),
+            "[editor]\n# tab_width = 4\n"
+        );
+    }
+
+    fn app_with(config: &str) -> (std::path::PathBuf, App) {
+        app_on(config, "main.c")
+    }
+
+    fn app_on(config: &str, file: &str) -> (std::path::PathBuf, App) {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let d = std::env::temp_dir().join(format!("myde-qa7-reload-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(d.join("config")).unwrap();
+        std::fs::write(d.join("config/config.toml"), config).unwrap();
+        std::fs::write(d.join(file), "int x;\n").unwrap();
+        let a = App::new(crate::app::Options {
+            files: vec![d.join(file)],
+            state_dir: d.join("state"),
+            config_dir: d.join("config"),
+            system_clipboard: false,
+        });
+        (d, a)
+    }
+
+    #[test]
+    fn a_reload_sets_the_history_size_in_mebibytes() {
+        let (d, mut a) = app_with("[history]\nmax_mb = 1\n");
+        a.reload_config();
+        let file = d.join("main.c");
+        // Hardly compressible text: 3000 bytes stay about 3000 bytes on disk.
+        let noise = |seed: u64| {
+            let mut x = seed;
+            (0..3000)
+                .map(|_| {
+                    x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                    char::from(b'!' + (x >> 58) as u8)
+                })
+                .collect::<String>()
+        };
+        a.history.snapshot(&file, &noise(1), 1_000).unwrap();
+        a.history.snapshot(&file, &noise(2), 2_000).unwrap();
+        assert_eq!(a.history.list(&file).unwrap().len(), 2, "6 KB fit into 1 MiB");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(feature = "vim")]
+    #[test]
+    fn a_reload_without_a_vim_change_keeps_vim_as_toggled() {
+        let (d, mut a) = app_with("[editor]\nvim = false\n");
+        a.vim_toggle();
+        assert!(a.vim.on);
+        a.reload_config();
+        assert!(a.vim.on, "the setting did not change: the toggled mode stays");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(feature = "lsp")]
+    #[test]
+    fn a_reload_keeps_toggled_inlay_hints_and_applies_a_changed_setting() {
+        let (d, mut a) = app_with("[editor]\ninlay_hints = true\n");
+        a.toggle_inlays();
+        assert!(!a.inlay_hints);
+        a.reload_config();
+        assert!(!a.inlay_hints, "unchanged setting: the toggled state stays");
+        a.toggle_inlays();
+        std::fs::write(d.join("config/config.toml"), "[editor]\ninlay_hints = false\n").unwrap();
+        a.reload_config();
+        assert!(!a.inlay_hints, "a changed setting applies");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(feature = "lsp")]
+    #[test]
+    fn findings_stay_when_the_lint_tables_did_not_change() {
+        // A file no language server serves: its findings come from [lint] alone.
+        let (d, mut a) = app_on("[editor]\ntab_width = 4\n", "notes.txt");
+        let diag = || crate::docview::Diag {
+            from: 0,
+            to: 1,
+            severity: 1,
+            message: "x".into(),
+            lsp: myde_lsp::serde_json::Value::Null,
+        };
+        a.docs[0].diags.push(diag());
+        a.reload_config();
+        assert_eq!(a.docs[0].diags.len(), 1, "same [lint]: nothing to check again");
+        std::fs::write(d.join("config/config.toml"), "[lint.plaintext]\ncommand = [\"true\"]\n").unwrap();
+        a.reload_config();
+        assert!(a.docs[0].diags.is_empty(), "another [lint]: findings go");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

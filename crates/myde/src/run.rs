@@ -28,9 +28,17 @@ use std::time::Instant;
 fn node_version() -> Option<(u32, u32)> {
     static V: std::sync::OnceLock<Option<(u32, u32)>> = std::sync::OnceLock::new();
     *V.get_or_init(|| {
-        let out =
-            std::process::Command::new("node").arg("--version").stdin(std::process::Stdio::null()).output().ok()?;
-        build::node_version(&String::from_utf8_lossy(&out.stdout))
+        use std::process::Stdio;
+        // On the UI thread: a hanging `node` (or wrapper) must not stop myDE.
+        let mut child = std::process::Command::new("node")
+            .arg("--version")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+            .ok()?;
+        let out = crate::clipboard::read_aside(child.stdout.take(), 1 << 16);
+        crate::clipboard::wait_with_timeout(&mut child, std::time::Duration::from_secs(5));
+        build::node_version(&out.text())
     })
 }
 
@@ -123,6 +131,18 @@ pub struct RunState {
     pub(crate) tool: Option<String>,
     /// Plan without `[run.<id>]` of config.toml: Ctrl+F9 and Shift+F9 build as always.
     pub(crate) automatic: bool,
+    /// Workspace folder of each cargo step of the target (`cargo_workspace`), found once per
+    /// start: the places are looked up on every frame.
+    workspaces: Vec<Option<PathBuf>>,
+}
+
+impl RunState {
+    /// After an internal error in the window's keys or clicks (crate::health): marking, selected
+    /// place and scrolling start anew and the keys go back to the editor; the program keeps running.
+    pub(crate) fn reset_view(&mut self) {
+        (self.selected, self.sel, self.press, self.dragged, self.focused) = (None, None, None, false, false);
+        self.console.scroll(isize::MIN);
+    }
 }
 
 impl Default for RunState {
@@ -149,6 +169,7 @@ impl Default for RunState {
             make_dirs: Vec::new(),
             tool: None,
             automatic: false,
+            workspaces: Vec::new(),
         }
     }
 }
@@ -217,7 +238,7 @@ fn resolve(path: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
 /// rustc names files relative to it.
 fn cargo_workspace(dir: &Path, root: &Path) -> Option<PathBuf> {
     let has_table = |d: &Path| {
-        std::fs::read_to_string(d.join("Cargo.toml"))
+        myde_core::fileio::read_text(&d.join("Cargo.toml"), 1 << 20)
             .is_ok_and(|t| t.lines().any(|l| l.trim_start().starts_with("[workspace")))
     };
     dir.ancestors().take_while(|d| d.starts_with(root)).find(|d| has_table(d)).map(Path::to_path_buf)
@@ -580,6 +601,10 @@ impl App {
     }
 
     pub(crate) fn start_target(&mut self, target: Target, run: bool) {
+        // Also reached from dialogs opened before the Run window was switched off (crate::health).
+        if let Some(msg) = self.health_blocks("Run") {
+            return self.set_error(msg);
+        }
         let (rows, cols) = self.console_size();
         // A fresh screen; the old one and its process (killed on drop) go away.
         self.run.console = Console::new(rows, cols);
@@ -595,6 +620,12 @@ impl App {
         // The automatic build and rustc write to build/ (Spec 7.3: created when needed).
         let out = self.build_root(&target.file).join("build");
         let auto = target.program.as_ref().is_some_and(|p| p.starts_with(&out));
+        let cargo = |s: &&Step| s.argv.first().is_some_and(|c| c == "cargo");
+        self.run.workspaces = target
+            .steps
+            .iter()
+            .map(|s| Some(s).filter(cargo).and_then(|s| cargo_workspace(&s.cwd, &self.root)))
+            .collect();
         self.run.target = Some(target);
         self.show_run(run);
         if auto {
@@ -775,6 +806,13 @@ impl App {
             Choice::Ask(list) => {
                 if let Some(c) = self.run.chosen.clone().filter(|c| list.contains(c)) {
                     return Some(c);
+                }
+                // The build ended while another dialog is open (a commit message, a form): never
+                // replace it and lose what was typed there. The find bar is no dialog.
+                if !matches!(self.overlay, Overlay::None | Overlay::Find(_)) {
+                    let key = self.key_hint("Run", "Shift+F10");
+                    self.set_status(format!("Mehrere Programme gebaut – {key} nach dem Dialog: auswählen"));
+                    return None;
                 }
                 let rows = list.iter().map(|p| p.strip_prefix(&self.root).unwrap_or(p).display().to_string()).collect();
                 self.overlay = Overlay::Pick(PickState {
@@ -991,10 +1029,8 @@ impl App {
     fn place_dirs(&self) -> Vec<PathBuf> {
         let mut dirs = Vec::new();
         if let Some(t) = &self.run.target {
-            for s in &t.steps {
-                if s.argv.first().is_some_and(|c| c == "cargo") {
-                    dirs.extend(cargo_workspace(&s.cwd, &self.root));
-                }
+            for (i, s) in t.steps.iter().enumerate() {
+                dirs.extend(self.run.workspaces.get(i).cloned().flatten());
                 dirs.push(s.cwd.clone());
             }
             dirs.push(t.cwd.clone());

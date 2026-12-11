@@ -247,8 +247,8 @@ fn shell_of(first_line: &str) -> Option<Vec<String>> {
 
 /// Text of a source beside the started file; `None` for what is no regular file or too large.
 fn source_text(p: &Path) -> Option<String> {
-    let m = std::fs::metadata(p).ok()?;
-    (m.is_file() && m.len() < 1 << 22).then(|| std::fs::read_to_string(p).ok()).flatten()
+    // Below 4 MiB, as before the switch to read_text (whose limit is inclusive).
+    crate::fileio::read_text(p, (1 << 22) - 1).ok()
 }
 
 /// The other files of `file`'s folder with its extension, sorted, with their text.
@@ -503,7 +503,9 @@ pub enum CMakeState {
 
 pub fn cmake_state(root: &Path) -> CMakeState {
     let build = root.join("build");
-    let Ok(cache) = std::fs::read(build.join("CMakeCache.txt")) else { return CMakeState::Unconfigured };
+    let Ok(cache) = crate::fileio::read_bytes(&build.join("CMakeCache.txt"), 64 << 20) else {
+        return CMakeState::Unconfigured;
+    };
     let cache = String::from_utf8_lossy(&cache);
     let made_in = cache.lines().find_map(|l| l.strip_prefix("CMAKE_CACHEFILE_DIR:INTERNAL="));
     let real = |p: &Path| std::fs::canonicalize(p).ok();

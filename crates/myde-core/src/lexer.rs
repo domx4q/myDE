@@ -183,12 +183,21 @@ fn shell_end(chars: &[char], from: usize, kind: char) -> Option<usize> {
 }
 
 /// `<<EOF`, `<<-'EOF'` at `i`: how the document ends. Not `<<<`, not a shift: inside `((…))`, or
-/// on a line of a longer `((` (it starts with a number, a command does not).
-fn heredoc_start(chars: &[char], i: usize) -> Option<StrEnd> {
+/// on a line of a longer `((` (it starts with a number, a command does not). `first` is the line's
+/// first non-blank char; `parens` how far the line was scanned and its `((` and `))` up to there:
+/// each `<<` of a line counts on from the last one, not from the line start.
+fn heredoc_start(chars: &[char], i: usize, first: Option<char>, parens: &mut (usize, usize, usize)) -> Option<StrEnd> {
     let around = chars.get(i + 2) == Some(&'<') || (i > 0 && chars[i - 1] == '<');
-    let pairs = |p: &str| (0..i).filter(|&k| starts(&chars[..i], k, p)).count();
-    let number = chars.iter().find(|c| !c.is_whitespace()).is_some_and(char::is_ascii_digit);
-    if !starts(chars, i, "<<") || around || number || pairs("((") > pairs("))") {
+    if !starts(chars, i, "<<") || around || first.is_some_and(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let (scanned, opened, closed) = parens;
+    while *scanned + 2 <= i {
+        *opened += usize::from(starts(chars, *scanned, "(("));
+        *closed += usize::from(starts(chars, *scanned, "))"));
+        *scanned += 1;
+    }
+    if opened > closed {
         return None;
     }
     let tabs = chars.get(i + 2) == Some(&'-');
@@ -199,6 +208,8 @@ fn heredoc_start(chars: &[char], i: usize) -> Option<StrEnd> {
         chars[from..].iter().take_while(|c| !end(c)).filter(|c| !"'\"\\".contains(**c)).copied().collect();
     (!word.is_empty()).then(|| StrEnd::Heredoc { word: word_hash(&word), tabs })
 }
+
+const MAX_REGEX: usize = 1000;
 
 /// End of the regular expression starting with the `/` at `i`; `None` for a division. A value
 /// before it means division.
@@ -215,7 +226,9 @@ fn regex_end(chars: &[char], spans: &[Span], i: usize) -> Option<usize> {
         return None;
     }
     let (mut j, mut class) = (i + 1, false);
-    while j < chars.len() {
+    // A longer one is taken for a division: an unclosed `[` would make every `/` of a long line
+    // scan to its end, on every frame.
+    while j < chars.len().min(i + MAX_REGEX) {
         match chars[j] {
             '\\' => j += 1,
             '[' => class = true,
@@ -287,6 +300,13 @@ fn lex_code(lang: Lang, chars: &[char], mut spans: Vec<Span>, mut i: usize, stat
     let r = lang.rules;
     let mut preproc = false;
     let mut heredoc = None;
+    // Where the line's text starts, and the state of `heredoc_start`: once per line.
+    let indent = chars.iter().position(|c| !c.is_whitespace()).unwrap_or(n);
+    let mut parens = (0, 0, 0);
+    // A shell `"` whose `$(…)` does not close on the line is lexed as a plain string (old rule:
+    // `"$(gettext "\` continued over lines). After one such scan to the line end, every later `"`
+    // of the line is a plain string at once: each failed scan again would grow with the square.
+    let mut shell_failed = false;
     match state {
         LexState::BlockComment => {
             let close = lang.block_comment.map_or("*/", |b| b.1);
@@ -348,7 +368,7 @@ fn lex_code(lang: Lang, chars: &[char], mut spans: Vec<Span>, mut i: usize, stat
                     return (spans, LexState::BlockComment);
                 }
             }
-        } else if r.preproc && c == '#' && chars[..i].iter().all(|c| c.is_whitespace()) {
+        } else if r.preproc && c == '#' && i == indent {
             let mut j = i + 1;
             while j < n && chars[j].is_whitespace() {
                 j += 1;
@@ -456,7 +476,10 @@ fn lex_code(lang: Lang, chars: &[char], mut spans: Vec<Span>, mut i: usize, stat
                 Ok(e) => i = e,
                 Err(st) => return (spans, st),
             }
-        } else if let Some(e) = (r.shell_quotes && c == '"').then(|| shell_end(chars, i + 1, '"')).flatten() {
+        } else if let Some(e) = (r.shell_quotes && c == '"' && !shell_failed)
+            .then(|| shell_end(chars, i + 1, '"').or_else(|| (shell_failed = true, None).1))
+            .flatten()
+        {
             push(&mut spans, i, e, Tok::String);
             i = e;
         } else if r.raw_single && c == '\'' {
@@ -521,7 +544,7 @@ fn lex_code(lang: Lang, chars: &[char], mut spans: Vec<Span>, mut i: usize, stat
             i = j;
         } else {
             if r.shell_quotes && c == '<' {
-                heredoc = heredoc_start(chars, i).or(heredoc);
+                heredoc = heredoc_start(chars, i, chars.get(indent).copied(), &mut parens).or(heredoc);
             }
             push(&mut spans, i, i + 1, Tok::Punct);
             i += 1;

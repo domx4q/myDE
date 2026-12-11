@@ -249,7 +249,7 @@ impl Repo {
             ));
         }
         let git_dir = PathBuf::from(git_dir);
-        let common = std::fs::read_to_string(git_dir.join("commondir"));
+        let common = myde_core::fileio::read_text(&git_dir.join("commondir"), 1 << 16);
         let common_dir = common.map_or_else(|_| git_dir.clone(), |c| git_dir.join(c.trim_end()));
         Ok(Repo { root: root.into(), git_dir, common_dir, project: project.to_path_buf(), project_real })
     }
@@ -489,6 +489,17 @@ impl GitState {
 }
 
 impl App {
+    /// After an internal error (crate::health): cached state is dropped and read anew. A running
+    /// commit or push and the commit message stay (quitting still waits for the commit).
+    pub(crate) fn git_reset(&mut self) {
+        let (message, task) = (std::mem::take(&mut self.git.message), self.git.task.take());
+        self.git = GitState { message, task, ..GitState::default() };
+        for d in &mut self.docs {
+            d.git = DocGit::default();
+        }
+        self.git_start();
+    }
+
     /// At start: finds the repository and asks for the status.
     pub(crate) fn git_start(&mut self) {
         if !self.git_on() {
@@ -538,7 +549,7 @@ impl App {
     pub(crate) fn tick_git(&mut self, now: Instant) {
         self.poll_blame(Duration::ZERO);
         // Also after Git was switched off: the commit it belongs to was started before.
-        self.poll_task();
+        self.poll_git_task();
         // Also before each status: a checkout just now may have brought other settings.
         if self.git.status_wanted || self.git.checked.is_none_or(|t| now.saturating_duration_since(t) >= POLL) {
             self.git.checked = Some(now);
@@ -599,8 +610,9 @@ impl App {
         }
     }
 
-    /// Takes the result of a running commit or push.
-    fn poll_task(&mut self) {
+    /// Takes the result of a running commit or push; also while Git is switched off after
+    /// internal failures (crate::health), else quitting would wait for it forever.
+    pub(crate) fn poll_git_task(&mut self) {
         let Some(t) = &self.git.task else { return };
         let Ok(r) = t.rx.try_recv() else { return };
         let message = self.git.task.take().and_then(|t| t.commit);

@@ -797,3 +797,24 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod qa7_tests {
+    use super::*;
+
+    /// Once every holder of the terminal is gone, reading reaches the end (EIO is no retry).
+    #[test]
+    fn reading_ends_when_the_program_closed_the_terminal() {
+        let argv = vec!["true".to_string()];
+        let spec = Spec { argv: &argv, cwd: Path::new("/"), env: &[], env_remove: &[], stdin: None };
+        for keeper in [false, true] {
+            let mut p = Proc::terminal(&spec, 5, 20, None, keeper).unwrap();
+            let end = Instant::now() + Duration::from_secs(5);
+            while !p.eof {
+                assert!(Instant::now() < end, "no end of output (keeper {keeper})");
+                p.read(64);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+}

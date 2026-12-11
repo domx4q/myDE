@@ -366,6 +366,13 @@ impl App {
             self.set_error(format!("{name}: Run-Fenster abgeschaltet ([features] run) – output = \"message\" geht"));
             return true;
         }
+        // Switched off after internal errors: nobody would read the program's output.
+        if self.health.is_disabled(crate::health::Part::Run) {
+            self.set_error(format!(
+                "{name}: Run-Fenster nach internen Fehlern abgeschaltet – output = \"message\" geht"
+            ));
+            return true;
+        }
         let stdin = match input.map(|t| write_input(&t)) {
             Some(Ok(p)) => Some(p),
             Some(Err(e)) => {
@@ -589,5 +596,32 @@ mod tests {
         assert!(matches!(run("t", &sh("yes"), &dir, None, Duration::from_secs(60)), Outcome::TooBig));
         assert!(start.elapsed() < Duration::from_secs(30), "stopped at the cap, not the timeout");
         assert!(matches!(run("t", &[], &dir, None, t), Outcome::Failed(_)));
+    }
+}
+
+#[cfg(test)]
+mod qa7_tests {
+    use super::*;
+
+    fn failure(argv: &[&str], cwd: &Path) -> String {
+        let argv: Vec<String> = argv.iter().map(|s| s.to_string()).collect();
+        match run("t", &argv, cwd, None, Duration::from_secs(5)) {
+            Outcome::Failed(m) => m,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_tool_that_cannot_start_says_why() {
+        let missing = Path::new("/nonexistent-qa7-dir");
+        assert!(failure(&["true"], missing).contains("Ordner /nonexistent-qa7-dir gibt es nicht"));
+        let here = std::env::temp_dir();
+        assert!(failure(&["qa7-no-such-program"], &here).contains("qa7-no-such-program nicht gefunden"));
+        // Found but not executable: the system's reason, not "nicht gefunden".
+        let plain = here.join(format!("qa7-not-executable-{}", std::process::id()));
+        std::fs::write(&plain, "#!/bin/sh\n").unwrap();
+        let m = failure(&[plain.to_str().unwrap()], &here);
+        std::fs::remove_file(&plain).unwrap();
+        assert!(m.starts_with("t: ") && !m.contains("nicht gefunden"), "{m}");
     }
 }

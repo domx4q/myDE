@@ -186,9 +186,12 @@ proptest! {
                 prop_assert!(occ.iter().all(|&(a, b)| a <= b && b <= len), "{p:?}");
             }
             prop_assert!(p.end.is_none_or(|e| e <= len));
+            // After `step` returned false the session is over and dropped (fields.rs).
             if let Some(mut s) = template::Session::new(&p, 3) {
-                while s.step(true) {}
                 let _ = s.selections();
+                while s.step(true) {
+                    let _ = s.selections();
+                }
             }
         }
         let _ = template::indent_body(&body, &indent, "    ");
