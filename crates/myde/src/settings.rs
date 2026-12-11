@@ -733,3 +733,49 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod qa7_tests {
+    use super::*;
+
+    #[test]
+    fn the_last_line_of_a_table_before_the_next_one_is_replaced_in_place() {
+        let text = "[a]\ny = 1\n[editor]\nz = 1\ntab_width = 8\n[b]\nw = 2\n";
+        let want = "[a]\ny = 1\n[editor]\nz = 1\ntab_width = 2\n[b]\nw = 2\n";
+        assert_eq!(set_line(text, "editor", "tab_width", "2").unwrap(), want);
+        // A key of the same name in the next table is not this one.
+        let text = "[editor]\nz = 1\n[b]\ntab_width = 9\n";
+        let want = "[editor]\ntab_width = 2\nz = 1\n[b]\ntab_width = 9\n";
+        assert_eq!(set_line(text, "editor", "tab_width", "2").unwrap(), want);
+    }
+
+    #[test]
+    fn only_the_example_of_this_key_is_replaced_and_prose_never() {
+        let text = "[editor]\n# use_tabs = false\n# tab_width = 4\n";
+        assert_eq!(
+            set_line(text, "editor", "tab_width", "2").unwrap(),
+            "[editor]\n# use_tabs = false\ntab_width = 2\n"
+        );
+        // Without an example of its own the key gets a new line.
+        assert_eq!(
+            set_line("[editor]\n# use_tabs = false\n", "editor", "tab_width", "2").unwrap(),
+            "[editor]\ntab_width = 2\n# use_tabs = false\n"
+        );
+        // Of two examples the first one.
+        let text = "[editor]\n# tab_width = 4\n# tab_width = 8\n";
+        assert_eq!(set_line(text, "editor", "tab_width", "2").unwrap(), "[editor]\ntab_width = 2\n# tab_width = 8\n");
+        let text = "[editor]\n## tab_width = 8 heißt acht Spalten\n";
+        let want = "[editor]\ntab_width = 2\n## tab_width = 8 heißt acht Spalten\n";
+        assert_eq!(set_line(text, "editor", "tab_width", "2").unwrap(), want);
+    }
+
+    #[test]
+    fn resetting_a_key_that_is_only_an_example_changes_nothing() {
+        let text = "[editor]\n# tab_width = 8\n";
+        assert_eq!(reset_line(text, "editor", "tab_width", "4").unwrap(), text);
+        assert_eq!(
+            reset_line("[editor]\ntab_width = 8\n", "editor", "tab_width", "4").unwrap(),
+            "[editor]\n# tab_width = 4\n"
+        );
+    }
+}
