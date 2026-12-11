@@ -484,7 +484,8 @@ pub fn paste_len(doc: &Document, text: &str, whole_line: bool) -> usize {
     let text = text.replace("\r\n", "\n");
     let n = len_of(&text) as usize;
     if distributes(doc, &text, whole_line) {
-        n + usize::from(whole_line && !text.ends_with('\n'))
+        // One line per caret: whole lines each end with a break, else the breaks between go.
+        if whole_line { n + usize::from(!text.ends_with('\n')) } else { n + 1 - doc.sels().len() }
     } else {
         n.saturating_mul(doc.sels().len())
     }

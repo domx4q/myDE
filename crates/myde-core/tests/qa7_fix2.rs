@@ -319,3 +319,24 @@ fn enter_after_a_keyword_as_argument_keeps_the_indent() {
     assert_eq!(en("[ -n \"$x\" ] && if a; then|"), "[ -n \"$x\" ] && if a; then\n    |");
     assert_eq!(en("else|"), "else\n    |");
 }
+
+// ---- C1: the paste cap measures what paste inserts ----
+
+/// `paste_len` is exactly what `paste` inserts: one or more carets, lines spread over the carets
+/// or the whole text at each, whole lines with and without a final line break, CRLF.
+#[test]
+fn paste_len_is_what_paste_inserts() {
+    use myde_core::edit::{paste, paste_len};
+    use myde_core::testutil::doc;
+    let docs = ["|", "a|b", "x|\ny|\nz|", "|1\n|2", "[ab]|\n[cd]|"];
+    let texts = ["", "q", "a\nb", "a\nb\n", "a\nb\nc", "one\r\ntwo", "a\r\nb\r\nc\r\n", "äö\nü"];
+    for marked in docs {
+        let d = doc(marked);
+        for text in texts {
+            for whole in [false, true] {
+                let inserted: usize = paste(&d, text, whole).tx.changes().iter().map(|c| c.text.chars().count()).sum();
+                assert_eq!(paste_len(&d, text, whole), inserted, "{marked:?} {text:?} whole={whole}");
+            }
+        }
+    }
+}
