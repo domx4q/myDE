@@ -749,3 +749,31 @@ fn rolling_back_a_block_at_the_end_keeps_the_old_final_line_break() {
     assert_eq!(rolled("x\n", "x\nb"), "x\n");
     assert_eq!(rolled("x\nb", "x\n"), "x\nb");
 }
+
+#[test]
+fn joining_after_a_trailing_blank_or_indented_lines_moves_later_carets_right() {
+    // A later line ending in a blank needs no other one.
+    assert_eq!(run("«a\nb \nc»", join_lines), "a| b c");
+    // The indentation taken from the first join shifts the second block's caret.
+    assert_eq!(run("a|\n    b\nc|\nd", join_lines), "a| b\nc| d");
+}
+
+#[test]
+fn block_comments_on_later_lines_and_of_four_characters() {
+    assert_eq!(run("x\na /* y| */ b", comment_block), "x\na  y|  b");
+    assert_eq!(run("xxxxxxxxxx\n/* y| */", comment_block), "xxxxxxxxxx\n y| ");
+    assert_eq!(run("«abcd»", comment_block), "«/*abcd*/»");
+    assert_eq!(run("«/*/»", comment_block), "«/*/*/*/»", "`/*/` is no whole comment");
+}
+
+#[cfg(feature = "lang-data")]
+#[test]
+fn markdown_block_comments_have_marks_of_four_and_three() {
+    let cb = |s: &str| myde_core::testutil::run_in("t.md", s, comment_block);
+    assert_eq!(cb("«abc»"), "«<!--abc-->»");
+    assert_eq!(cb("«abc» x"), "«<!--abc-->» x");
+    assert_eq!(cb("«<!--abc-->»"), "«abc»");
+    assert_eq!(cb("«<!---->»"), "|");
+    assert_eq!(cb("«<!--->»"), "«<!--<!--->-->»", "seven characters are needed");
+    assert_eq!(cb("x |"), "x <!--|-->");
+}
