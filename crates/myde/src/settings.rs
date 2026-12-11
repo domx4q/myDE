@@ -547,6 +547,13 @@ impl App {
                 if c.lsp != self.config.lsp {
                     later.push("[lsp]");
                 }
+                // Read once at start: the language table of file names, myde-gui's font.
+                if c.files != self.config.files {
+                    later.push("[files]");
+                }
+                if c.gui != self.config.gui {
+                    later.push("[gui]");
+                }
                 self.apply_config(c);
                 let later = if later.is_empty() {
                     String::new()
@@ -595,6 +602,9 @@ impl App {
         // Functions and the language server stay as started (Spec 14.2: after a restart).
         cfg.features = self.config.features.clone();
         cfg.lsp = self.config.lsp.clone();
+        // The language of every path, open tabs and the server's files included, stays as started.
+        cfg.files = self.config.files.clone();
+        self.clipboard.set_commands(&cfg.clipboard);
         let old = std::mem::replace(&mut self.config, cfg);
         self.settings = self.config.settings();
         let h = &self.config.history;
@@ -613,6 +623,14 @@ impl App {
             && self.inlay_hints != self.config.editor.inlay_hints
         {
             self.toggle_inlays();
+        }
+        // Another `[lint.<id>]`: checked again, findings of a checker switched off go.
+        #[cfg(feature = "lsp")]
+        if old.lint != self.config.lint {
+            for dv in self.docs.iter_mut().filter(|dv| self.lsp.lacks_server(&dv.doc.path)) {
+                dv.syntax_version = None;
+                dv.diags.clear();
+            }
         }
         let _ = old;
     }

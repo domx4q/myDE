@@ -1,6 +1,7 @@
 //! C without a running clangd (Spec 15.2): Ctrl+B from the own scanner, errors from
 //! `gcc -fsyntax-only` on the unsaved text. Shell scripts likewise get shellcheck's findings, or
-//! `bash -n`'s syntax errors where shellcheck is missing.
+//! `bash -n`'s syntax errors where shellcheck is missing. `[lint.<id>] command` of config.toml
+//! replaces these checks or adds one for another language.
 
 use crate::app::App;
 use crate::docview::Diag;
@@ -191,23 +192,31 @@ impl App {
     pub(crate) fn tick_syntax(&mut self, now: Instant) {
         if let Some((path, version, rx)) = &self.syntax_job {
             match rx.try_recv() {
-                Ok(out) => {
+                Ok((out, problem)) => {
                     let (path, version) = (path.clone(), *version);
                     self.syntax_job = None;
                     self.apply_syntax(&path, version, &out);
+                    // Once per message: a missing or hanging checker would repeat it on every edit.
+                    if let Some(m) = problem.filter(|m| self.lint_noted.insert(m.clone())) {
+                        self.set_error(m);
+                    }
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => return,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => self.syntax_job = None,
             }
         }
         let due = self.docs.iter().position(|dv| {
-            (dv.doc.lang == Lang::C || dv.doc.lang.id == CPP || dv.doc.lang.id == SHELL)
+            !matches!(self.lint_for(dv.doc.lang), Lint::Off)
                 && dv.note.is_none()
                 && dv.syntax_version != Some(dv.doc.version())
                 && dv.last_edit.is_none_or(|t| now.saturating_duration_since(t) >= IDLE)
                 && self.lsp.lacks_server(&dv.doc.path)
         });
         let Some(i) = due else { return };
+        let own = match self.lint_for(self.docs[i].doc.lang) {
+            Lint::Own(cmd) => Some(cmd.to_vec()),
+            _ => None,
+        };
         let dv = &mut self.docs[i];
         let version = dv.doc.version();
         dv.syntax_version = Some(version);
@@ -215,21 +224,72 @@ impl App {
         let text = dv.doc.rope().to_string();
         let dir = path.parent().map(PathBuf::from).unwrap_or_else(|| self.root.clone());
         let cpp = dv.doc.lang.id == CPP;
-        let argv =
-            if dv.doc.lang.id == SHELL { shell_check_argv(&text) } else { self.gcc_check_argv(&path, &dir, cpp) };
+        let label = format!("[lint.{}]", dv.doc.lang.id);
+        let argv = match &own {
+            Some(cmd) => lint_argv(cmd, &path, &dir, &self.root),
+            None if dv.doc.lang.id == SHELL => shell_check_argv(&text),
+            None => self.gcc_check_argv(&path, &dir, cpp),
+        };
+        let own = own.is_some();
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            if let Some(out) = check_output(&argv, &dir, text) {
-                let _ = tx.send(out);
+            let prog = argv.first().cloned().unwrap_or_default();
+            match run_check(&argv, &dir, text) {
+                // Only an own checker says why it gave nothing: the built-in ones are optional.
+                None if own => drop(tx.send((String::new(), Some(format!("{label}: {prog} startet nicht"))))),
+                None => {}
+                Some((out, true)) if own => {
+                    drop(tx.send((out, Some(format!("{label}: {prog} nach {} s abgebrochen", GCC_LIMIT.as_secs())))))
+                }
+                Some((out, _)) => drop(tx.send((out, None))),
             }
         });
         self.syntax_job = Some((path, version, rx));
     }
+
+    /// What checks a file of `lang` without a server.
+    fn lint_for(&self, lang: Lang) -> Lint<'_> {
+        match self.config.lint.languages.get(lang.id) {
+            Some(c) if c.command.first().is_none_or(String::is_empty) => Lint::Off,
+            Some(c) => Lint::Own(&c.command),
+            None if lang == Lang::C || lang.id == CPP || lang.id == SHELL => Lint::BuiltIn,
+            None => Lint::Off,
+        }
+    }
+}
+
+/// What a check printed, and for an own checker why it gave nothing (status bar).
+pub(crate) type Checked = (String, Option<String>);
+
+/// The checker of a language: `[lint.<id>] command`, the built-in one (gcc, shellcheck), none.
+enum Lint<'a> {
+    Own(&'a [String]),
+    BuiltIn,
+    Off,
+}
+
+/// `[lint.<id>] command` with `{file}`, `{dir}`, `{root}`, `{stem}` filled in, in every argument.
+fn lint_argv(cmd: &[String], path: &Path, dir: &Path, root: &Path) -> Vec<String> {
+    let file = path.display().to_string();
+    let (dir, root) = (dir.display().to_string(), root.display().to_string());
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    cmd.iter()
+        .map(|a| a.replace("{file}", &file).replace("{dir}", &dir).replace("{root}", &root).replace("{stem}", &stem))
+        .collect()
 }
 
 /// Runs a syntax check with `text` on stdin and returns what it printed: stderr (gcc, `bash -n`)
 /// followed by stdout (shellcheck writes its findings there). None when it cannot start.
+#[cfg(test)]
 fn check_output(argv: &[String], dir: &std::path::Path, text: String) -> Option<String> {
+    run_check(argv, dir, text).map(|(out, _)| out)
+}
+
+/// Output of each pipe kept at most: a checker printing without end must not eat the memory.
+const OUTPUT_MAX: u64 = 8 << 20;
+
+/// Like `check_output`, plus whether the check was killed after `GCC_LIMIT`.
+fn run_check(argv: &[String], dir: &std::path::Path, text: String) -> Option<(String, bool)> {
     // English like the build: the parser looks for `error:`/`warning:`.
     let mut child = Command::new(myde_core::paths::program(argv.first()?))
         .args(&argv[1..])
@@ -249,22 +309,26 @@ fn check_output(argv: &[String], dir: &std::path::Path, text: String) -> Option<
     // Both pipes are drained at once: a full one would block the check.
     let read = |pipe: Option<Box<dyn std::io::Read + Send>>| {
         std::thread::spawn(move || {
-            let mut s = String::new();
+            let mut s = Vec::new();
             if let Some(mut p) = pipe {
-                let _ = p.read_to_string(&mut s);
+                let _ = std::io::Read::read_to_end(&mut std::io::Read::take(&mut p, OUTPUT_MAX), &mut s);
+                // Drained to the end, so the checker never blocks on a full pipe.
+                let _ = std::io::copy(&mut p, &mut std::io::sink());
             }
-            s
+            String::from_utf8_lossy(&s).into_owned()
         })
     };
     let stderr = read(child.stderr.take().map(|p| Box::new(p) as _));
     let stdout = read(child.stdout.take().map(|p| Box::new(p) as _));
     // `#include "/dev/tty"` and the like must not stop all later checks.
+    let start = Instant::now();
     crate::clipboard::wait_with_timeout(&mut child, GCC_LIMIT);
+    let timed_out = start.elapsed() >= GCC_LIMIT;
     // SAFETY: plain kill(2) on the group this call created; its leader is reaped already.
     unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
     let mut out = stderr.join().ok()?;
     out += &stdout.join().ok()?;
-    Some(out)
+    Some((out, timed_out))
 }
 
 const SHELL: &str = "shellscript";
@@ -327,13 +391,19 @@ impl App {
         if !self.lsp.lacks_server(path) {
             return;
         }
+        let Some(lang) = self.docs.iter().find(|d| d.doc.path == path).map(|d| d.doc.lang) else { return };
+        let own = matches!(self.lint_for(lang), Lint::Own(_));
         let Some(dv) = self.docs.iter_mut().find(|d| d.doc.path == path) else { return };
         if dv.doc.version() != version {
             return; // stale: the next tick checks the current text
         }
         let rope = dv.doc.rope();
-        let shell = dv.doc.lang.id == SHELL;
-        let found = if shell { parse_shell(out) } else { parse_gcc(out) };
+        let shell = dv.doc.lang.id == SHELL && !own;
+        let found = match (own, shell) {
+            (true, _) => parse_lint(out),
+            (false, true) => parse_shell(out),
+            (false, false) => parse_gcc(out),
+        };
         let mut diags: Vec<Diag> = found
             .into_iter()
             .filter(|g| g.line < rope.len_lines())
@@ -536,6 +606,37 @@ fn parse_gcc(out: &str) -> Vec<GccDiag> {
         .collect()
 }
 
+/// What an own checker (`[lint.<id>]`) prints: `<name>:LINE:COL: severity: message` or
+/// `<name>:LINE: message` on stdout or stderr. The name is anything up to the first `:<digits>:`
+/// but must not start with a blank (echoed source lines); severity `error`/`warning`/`note`/`info`,
+/// without one the line is an error. Columns count bytes from 1 like gcc's.
+fn parse_lint(out: &str) -> Vec<GccDiag> {
+    // `rest` starts with digits followed by `:`: the number and what follows the `:`.
+    fn number(rest: &str) -> Option<(usize, &str)> {
+        let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        let after = rest[digits..].strip_prefix(':').filter(|_| digits > 0)?;
+        Some((rest[..digits].parse().unwrap_or(usize::MAX), after))
+    }
+    out.lines()
+        .filter_map(|l| {
+            if l.starts_with(char::is_whitespace) {
+                return None;
+            }
+            let (line, rest) = l.match_indices(':').filter(|(i, _)| *i > 0).find_map(|(i, _)| number(&l[i + 1..]))?;
+            let (col, rest) = number(rest).unwrap_or((0, rest));
+            let rest = rest.trim_start();
+            let (severity, message) = [("fatal error:", 1), ("error:", 1), ("warning:", 2), ("note:", 3), ("info:", 3)]
+                .iter()
+                .find_map(|(p, s)| rest.strip_prefix(p).map(|m| (*s, m.trim())))
+                .unwrap_or((1, rest.trim()));
+            if message.is_empty() {
+                return None;
+            }
+            Some(GccDiag { line: line.checked_sub(1)?, col: col.saturating_sub(1), severity, message: message.into() })
+        })
+        .collect()
+}
+
 /// shellcheck in gcc format (`-:3:5: error: msg [SC1072]`, notes as hints) or a shell's `-n`
 /// check (`bash: line 3: syntax error near unexpected token `fi'`, also `sh: 3: …` from dash).
 fn parse_shell(out: &str) -> Vec<GccDiag> {
@@ -611,6 +712,45 @@ mod tests {
     }
 
     #[test]
+    fn own_checker_output_becomes_diagnostics() {
+        let out = "<stdin>:3:1: undefined name 'x'\n\
+            /tmp/a b/c.py:12:5: warning: W1 unused\n\
+            -:2: note: hinweis\n\
+            x.go:7:2: info: info\n\
+            a:b:4: error:   fehlt\n\
+            <stdin>:1:1: fatal error: tot\n\
+            <stdin>: In function 'main':\n\
+            In file included from <stdin>:2:\n\
+            \tx = d[1:2:3]\n\
+            :5: kein Name\n\
+            n:0: Zeile null\n\
+            n:99999999999999999999999:1: riesig\n";
+        let g = parse_lint(out);
+        let got: Vec<(usize, usize, u8, &str)> =
+            g.iter().map(|d| (d.line, d.col, d.severity, d.message.as_str())).collect();
+        assert_eq!(
+            got,
+            [
+                (2, 0, 1, "undefined name 'x'"),
+                (11, 4, 2, "W1 unused"),
+                (1, 0, 3, "hinweis"),
+                (6, 1, 3, "info"),
+                (3, 0, 1, "fehlt"),
+                (0, 0, 1, "tot"),
+                (usize::MAX - 1, 0, 1, "riesig"),
+            ]
+        );
+    }
+
+    #[test]
+    fn lint_placeholders_fill_every_argument() {
+        let cmd: Vec<String> =
+            ["chk", "--x={stem}.o", "{file}", "{dir}/{root}", "{nix}", ""].map(String::from).to_vec();
+        let argv = lint_argv(&cmd, Path::new("/p/sub/a.b.py"), Path::new("/p/sub"), Path::new("/p"));
+        assert_eq!(argv, ["chk", "--x=a.b.o", "/p/sub/a.b.py", "/p/sub//p", "{nix}", ""]);
+    }
+
+    #[test]
     fn include_names() {
         assert_eq!(included("#include \"a/b.h\"\n"), Some("a/b.h"));
         assert_eq!(included("  #  include \"x.h\" // c"), Some("x.h"));
@@ -658,6 +798,7 @@ mod qa_tests {
             let out: String = lines.iter().map(|(a, b, c, d, e)| format!("{a}{b}{c}{d}{e}\n")).collect();
             let _ = parse_gcc(&out);
             let _ = parse_shell(&out);
+            let _ = parse_lint(&out);
             let (d, mut a) = app("any");
             for i in 0..a.docs.len() {
                 let (path, version) = (a.docs[i].doc.path.clone(), a.docs[i].doc.version());

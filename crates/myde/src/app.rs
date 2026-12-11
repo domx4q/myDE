@@ -180,7 +180,10 @@ pub struct App {
     pub(crate) safe_delete_armed: Option<(PathBuf, usize, u64)>,
     /// gcc checking a file without clangd (Spec 15.2): file, version, its output once done.
     #[cfg(feature = "lsp")]
-    pub(crate) syntax_job: Option<(PathBuf, u64, std::sync::mpsc::Receiver<String>)>,
+    pub(crate) syntax_job: Option<(PathBuf, u64, std::sync::mpsc::Receiver<crate::offline::Checked>)>,
+    /// Problems of `[lint.<id>]` checkers already shown (each only once).
+    #[cfg(feature = "lsp")]
+    pub(crate) lint_noted: std::collections::HashSet<String>,
     /// Parameter name hints shown (setting, switchable for the session).
     pub(crate) inlay_hints: bool,
     pub(crate) back: Vec<(PathBuf, usize)>,
@@ -246,6 +249,8 @@ impl App {
         let state_err =
             (!myde_core::paths::writable(&opts.state_dir)).then(|| myde_core::paths::NO_BACKUPS.to_string());
         let (config, cfg_err) = Config::load(&opts.config_dir);
+        // Before any file is opened: decides the language of every path from now on.
+        myde_core::lang::set_associations(config.files.associations.iter().map(|(p, l)| (p.as_str(), l.as_str())));
         let inlay_hints = config.editor.inlay_hints;
         let (keymap, km_err) = Keymap::load_file(&opts.config_dir.join("keymap.xml"));
         let use_templates = crate::features::on(crate::features::Feature::Templates, &config);
@@ -270,6 +275,7 @@ impl App {
         let recent_file = opts.state_dir.join("recent").join(format!("{}.txt", hash_path(&root)));
         let bookmarks_file = opts.state_dir.join("bookmarks").join(format!("{}.txt", hash_path(&root)));
         let places_file = opts.state_dir.join("places").join(format!("{}.txt", hash_path(&root)));
+        let clipboard = Clipboard::new(opts.system_clipboard).with_commands(&config.clipboard);
         let mut app = App {
             docs: Vec::new(),
             active: 0,
@@ -282,7 +288,7 @@ impl App {
             glossary: Vec::new(),
             theme: Theme::darcula(),
             overlay: Overlay::None,
-            clipboard: Clipboard::new(opts.system_clipboard),
+            clipboard,
             last_query: Query::default(),
             last_path_query: Query::default(),
             hint: None,
@@ -335,6 +341,8 @@ impl App {
             safe_delete_armed: None,
             #[cfg(feature = "lsp")]
             syntax_job: None,
+            #[cfg(feature = "lsp")]
+            lint_noted: Default::default(),
             inlay_hints,
             back: Vec::new(),
             forward: Vec::new(),
