@@ -202,6 +202,13 @@ fn decl_extent_after_many_brace_pairs_is_fast() {
     let r = Rope::from_str(text);
     let e = myde_core::decl::decl_extent(&r, Lang::C, text.find("punkt").unwrap()).unwrap();
     assert_eq!(e.from, text.find("typedef").unwrap(), "{e:?}");
+    // The cap: up to 4 bodies before the name as before, from 5 on "no declaration".
+    let at = |k: usize| {
+        let r = Rope::from_str(&format!("{}int y;", "x {} ".repeat(k)));
+        myde_core::decl::decl_extent(&r, Lang::C, r.len_chars() - 2).map(|e| (e.from, e.to))
+    };
+    assert_eq!(at(4), Ok((0, 26)));
+    assert_eq!(at(5), Err(myde_core::decl::DeclError::Unknown));
 }
 
 /// A recursive make's output with 60 000 `Leaving directory` lines that match nothing: each
@@ -238,6 +245,14 @@ fn extract_in_deep_nesting_is_fast() {
     under_a_second("extract nested", move || {
         let _ = myde_core::extract::region(&Rope::from_str(&text), Lang::C, depth + 1, depth + 1);
     });
+}
+
+/// The function body is found among other top-level blocks (a struct before it).
+#[test]
+fn extract_in_the_second_top_level_block() {
+    let t = "struct s { int a; };\nvoid f(void) {\n    g();\n}\n";
+    let r = myde_core::extract::region(&Rope::from_str(t), Lang::C, 2, 2).unwrap();
+    assert_eq!(r.fn_open, t.find("{\n").unwrap());
 }
 
 /// Extract Function after 15 000 labels: each label searched the body for its gotos.
@@ -339,4 +354,31 @@ fn paste_len_is_what_paste_inserts() {
             }
         }
     }
+    // One caret takes the text as it is, also in whole-line mode without a final break.
+    let one: Vec<String> = paste(&doc("|x"), "q", true).tx.changes().iter().map(|c| c.text.clone()).collect();
+    assert_eq!(one, ["q"]);
+}
+
+/// The argument ranges stay trimmed at both ends after the one-step trim of trailing blanks.
+#[test]
+fn argument_parts_are_trimmed_at_both_ends() {
+    let parts = |t: &str| {
+        let r = Rope::from_str(t);
+        let (open, close) = (t.find('(').unwrap(), t.rfind(')').unwrap());
+        myde_core::signature::parts(&r, Lang::C, open, close)
+            .into_iter()
+            .map(|(a, b)| r.slice(a..b).to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(parts("f(a   , b /* x */  ,\n   c \t)"), ["a", "b", "c"]);
+    assert_eq!(parts("f( x  // y\n )"), ["x"]);
+    assert_eq!(parts("f(   )"), Vec::<String>::new());
+    assert_eq!(parts("f(a,  )"), ["a", ""]);
+    // A blank argument at the very end of a file: trimming must stop there.
+    let t = "int g(int a)   ";
+    assert!(!under_a_second("trailing blanks", move || myde_core::signature::is_declaration(
+        &Rope::from_str(t),
+        Lang::C,
+        4
+    )));
 }
