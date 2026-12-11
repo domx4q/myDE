@@ -278,9 +278,32 @@ fn programs_get_term_unless_the_configuration_sets_it() {
     let argv = sh("echo \"T=$TERM.\"");
     let mut p = Proc::pty(&spec(&argv), 5, 40, None).unwrap();
     until(&mut p, "T=xterm-256color.");
-    let s = Spec { env: &[("TERM", "dumb"), ("X", "1")], ..spec(&argv) };
+    let s = Spec { env: &[("TERM", "dumb")], ..spec(&argv) };
     let mut p = Proc::program(&s, 5, 40, None).unwrap();
     until(&mut p, "T=dumb.");
+    let s = Spec { env: &[("X", "1")], ..spec(&argv) };
+    let mut p = Proc::program(&s, 5, 40, None).unwrap();
+    until(&mut p, "T=xterm-256color.");
+}
+
+/// A program that ends on SIGHUP ends the drop at once; the grace for one that ignores it
+/// (200 ms) is not waited out. The fastest of five drops counts: the machine may be busy.
+#[test]
+fn drop_does_not_wait_for_a_program_that_ended_on_sighup() {
+    let argv = sh("echo bereit; exec sleep 30");
+    let fastest = (0..5)
+        .map(|_| {
+            let mut p = Proc::pty(&spec(&argv), 5, 40, None).unwrap();
+            until(&mut p, "bereit");
+            within(5, move || {
+                let t = Instant::now();
+                drop(p);
+                t.elapsed()
+            })
+        })
+        .min()
+        .unwrap();
+    assert!(fastest < Duration::from_millis(150), "drop took {fastest:?}");
 }
 
 /// The terminal's descriptors of myDE do not leak into the program (only 0, 1 and 2 are it).
