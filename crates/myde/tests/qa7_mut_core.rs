@@ -289,3 +289,12 @@ fn a_tool_that_only_reports_runs_in_a_read_only_file_and_an_inserting_one_does_n
     assert!(myde::actions::dispatch(&mut a, "myDE.Tool.dazu"));
     assert!(a.status().unwrap().starts_with("Schreibgeschützt"), "{:?}", a.status());
 }
+
+#[test]
+fn a_message_tool_without_output_says_so_in_the_status_bar() {
+    let mut a =
+        tool_app("silent", "[tools.still]\ncommand = [\"sh\", \"-c\", \"echo; echo '  '\"]\noutput = \"message\"\n");
+    run_tool(&mut a, "still");
+    assert_eq!(a.status(), Some("still: keine Ausgabe"));
+    assert!(matches!(a.overlay, Overlay::None));
+}
