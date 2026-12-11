@@ -50,8 +50,12 @@ fn recover_names_the_real_reason_when_the_folder_is_not_writable() {
 }
 
 fn app_in(dir: &Path, files: &[&str]) -> myde::app::App {
+    app_with(dir, files, "")
+}
+
+fn app_with(dir: &Path, files: &[&str], config: &str) -> myde::app::App {
     fs::create_dir_all(dir.join("config")).unwrap();
-    fs::write(dir.join("config/config.toml"), "[lsp]\ncommand = []\n").unwrap();
+    fs::write(dir.join("config/config.toml"), format!("[lsp]\ncommand = []\n{config}")).unwrap();
     myde::app::App::new(myde::app::Options {
         files: files.iter().map(|f| dir.join(f)).collect(),
         state_dir: dir.join("state"),
@@ -114,4 +118,67 @@ fn ctrl_s_leaves_a_vanished_read_only_file_alone() {
     assert!(a.create_missing());
     assert!(!p.exists());
     assert!(!a.docs[0].doc.is_dirty(), "a read-only tab must not turn into unsaved changes");
+}
+
+fn esc(a: &mut myde::app::App) {
+    use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    a.handle_event(Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
+    a.after_event();
+}
+
+fn tick_at(a: &mut myde::app::App, t: std::time::Instant) {
+    a.tick(t);
+    a.after_event();
+}
+
+#[test]
+fn a_deferred_conflict_does_not_pop_up_again_while_working() {
+    // The dialog takes the next key as its answer: `r` would reload and replace the buffer.
+    // Without autosave (whose failing retries also count as typing) only the skip of open
+    // conflicts keeps it away.
+    let d = tmp("conflict-again");
+    fs::write(d.join("a.c"), "a").unwrap();
+    let mut a = app_with(&d, &["a.c"], "[editor]\nautosave_idle_ms = 3600000\n");
+    insert(&mut a, "x");
+    a.docs[0].last_edit = Some(std::time::Instant::now());
+    fs::write(d.join("a.c"), "external work").unwrap();
+    let t0 = std::time::Instant::now();
+    tick_at(&mut a, t0 + std::time::Duration::from_secs(5));
+    assert!(matches!(a.overlay, myde::overlay::Overlay::ExternalChange(0)));
+    esc(&mut a);
+    for k in 2..5 {
+        tick_at(&mut a, t0 + std::time::Duration::from_secs(5 * k));
+        assert!(matches!(a.overlay, myde::overlay::Overlay::None), "dialog again after {}s", 5 * k);
+    }
+    assert_eq!(fs::read_to_string(d.join("a.c")).unwrap(), "external work");
+    assert_eq!(a.docs[0].doc.rope().to_string(), "xa");
+}
+
+#[test]
+fn a_writable_binary_file_stays_read_only() {
+    // Only "write-protected" ends when the file becomes writable; a binary or cut-off buffer
+    // saved back would destroy the file.
+    let d = tmp("binary-ro");
+    fs::write(d.join("prog"), b"\x7fELF\x00\x01\x02text").unwrap();
+    let mut a = app_in(&d, &["prog"]);
+    assert!(a.docs[0].doc.read_only.is_some());
+    tick_at(&mut a, std::time::Instant::now() + std::time::Duration::from_secs(5));
+    assert!(a.docs[0].doc.read_only.is_some(), "the binary tab became editable");
+}
+
+#[test]
+fn an_unreadable_folder_is_not_reported_as_deleted() {
+    use std::os::unix::fs::PermissionsExt;
+    if unsafe { libc::geteuid() } == 0 {
+        return; // root reads every folder
+    }
+    let d = tmp("unreadable");
+    fs::create_dir_all(d.join("sub")).unwrap();
+    fs::write(d.join("sub/a.c"), "int x;\n").unwrap();
+    let mut a = app_in(&d, &["sub/a.c"]);
+    fs::set_permissions(d.join("sub"), fs::Permissions::from_mode(0o000)).unwrap();
+    tick_at(&mut a, std::time::Instant::now() + std::time::Duration::from_secs(5));
+    fs::set_permissions(d.join("sub"), fs::Permissions::from_mode(0o755)).unwrap();
+    let status = a.status().unwrap_or_default().to_string();
+    assert!(!status.contains("gelöscht"), "{status}");
 }
