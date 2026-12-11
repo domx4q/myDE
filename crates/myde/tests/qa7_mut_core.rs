@@ -318,3 +318,17 @@ fn a_long_message_does_not_push_away_an_open_dialog() {
     assert!(matches!(a.overlay, Overlay::Settings(_)), "the dialog stays");
     assert_eq!(a.status(), Some("zwei: erste …"));
 }
+
+#[test]
+fn a_message_over_64_kib_is_cut_and_says_so() {
+    let tool = "[tools.riesig]\ncommand = [\"sh\", \"-c\", \"echo erste; head -c 70000 /dev/zero | tr '\\\\0' b; echo\"]\noutput = \"message\"\n";
+    let mut a = tool_app("cut", tool);
+    run_tool(&mut a, "riesig");
+    match &a.overlay {
+        Overlay::Message(m) => {
+            assert!(m.ends_with("\n…"), "{}", &m[m.len() - 10..]);
+            assert_eq!(m.chars().count(), 64 * 1024 + 2);
+        }
+        _ => panic!("no message window, status {:?}", a.status()),
+    }
+}
