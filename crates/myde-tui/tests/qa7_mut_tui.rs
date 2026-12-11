@@ -549,6 +549,7 @@ mod console_and_debug {
         assert!(l.iter().all(|r| !r.contains('│')), "{l:?}");
         let l = debug(Rect::new(0, 0, 12, 3), &frames, 0);
         assert!(l[1..].iter().all(|r| r.chars().nth(10) == Some('│')), "{l:?}");
+        assert!(!l[0].contains('│'), "the header stays whole: {l:?}");
     }
 }
 
