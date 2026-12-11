@@ -478,3 +478,30 @@ fn when_the_side_area_loses_its_last_tab_the_last_main_tab_gets_the_focus() {
         assert_eq!(a.docs[a.active].doc.path, d.join("b.c"), "delete: {delete}");
     }
 }
+
+#[test]
+fn cpp_and_shell_scratch_files_start_from_their_template() {
+    use myde::overlay::Overlay;
+    use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    // (menu row, extension, start of the text, caret: chars before it on its line)
+    for (row, ext, start, col) in [("C++", "cpp", "#include <iostream>\n", 4), ("Shell", "sh", "#!/bin/sh\n\n", 0)] {
+        let d = tmp("scratch-template");
+        let mut a = app_in(&d, &[]);
+        a.new_scratch_menu();
+        let Overlay::Pick(st) = &a.overlay else { panic!("no menu") };
+        let Some(i) = st.rows.iter().position(|r| r == row) else { continue }; // language off
+        for _ in 0..i {
+            a.handle_event(Event::Key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)));
+        }
+        a.handle_event(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+        a.after_event();
+        let dv = &a.docs[a.active];
+        assert!(dv.doc.path.extension().is_some_and(|e| e == ext), "{:?}", dv.doc.path);
+        let text = dv.doc.rope().to_string();
+        assert!(text.starts_with(start), "{text:?}");
+        let caret = dv.doc.sels().primary().head;
+        let r = dv.doc.rope();
+        assert_eq!(caret - r.line_to_char(r.char_to_line(caret)), col, "{row}: caret");
+        assert!(caret > 0, "{row}: caret after the first line");
+    }
+}
