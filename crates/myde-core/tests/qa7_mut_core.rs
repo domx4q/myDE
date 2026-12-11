@@ -987,3 +987,34 @@ fn word_moves_jump_over_runs_of_punctuation() {
     assert_eq!(run_sels("|== x", |d| word_right(d, false)), "==| x");
     assert_eq!(run("x += 1;|", |d| Some(myde_core::edit::delete_word_left(d))), "x += 1|");
 }
+
+// ---- selection.rs ----
+
+#[test]
+fn removing_a_caret_keeps_the_primary_one_primary() {
+    use myde_core::Selection;
+    let three = Selections::new(vec![Selection::caret(1), Selection::caret(4), Selection::caret(7)], 2);
+    // A caret before the primary one: the primary index moves down with it.
+    assert_eq!(three.without(0).unwrap().primary(), Selection::caret(7));
+    assert_eq!(three.without(1).unwrap().primary(), Selection::caret(7));
+    // The primary one itself: the one before it.
+    assert_eq!(three.without(2).unwrap().primary(), Selection::caret(4));
+    let first = Selections::new(vec![Selection::caret(1), Selection::caret(4), Selection::caret(7)], 0);
+    assert_eq!(first.without(1).unwrap().primary(), Selection::caret(1));
+    assert_eq!(first.without(0).unwrap().primary(), Selection::caret(4));
+    assert!(three.without(3).is_none());
+    // With a caret after the primary one the index must really drop by one.
+    let four = Selections::new((0..4).map(|i| Selection::caret(3 * i)).collect(), 2);
+    assert_eq!(four.without(0).unwrap().primary(), Selection::caret(6));
+    assert!(!four.is_empty());
+}
+
+#[test]
+fn the_word_at_the_very_end_of_the_text_counts() {
+    use myde_core::text::word_at;
+    let r = ropey::Rope::from_str("x ab");
+    assert_eq!(word_at(&r, 4), (2, 4));
+    let r = ropey::Rope::from_str("ab c");
+    assert_eq!(word_at(&r, 2), (0, 2));
+    assert_eq!(sels_after("x foo|", select_next_occurrence), "x «foo»");
+}
