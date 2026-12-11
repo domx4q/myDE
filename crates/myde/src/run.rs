@@ -119,6 +119,8 @@ pub struct RunState {
     dragged: bool,
     /// Folders of a recursive make by absolute row (`build::make_dirs`), once the build ended.
     make_dirs: Vec<(usize, Option<PathBuf>)>,
+    /// The Run window shows this own action (`[tools.<name>]`): Ctrl+F5 runs it again.
+    pub(crate) tool: Option<String>,
 }
 
 impl Default for RunState {
@@ -143,6 +145,7 @@ impl Default for RunState {
             press: None,
             dragged: false,
             make_dirs: Vec::new(),
+            tool: None,
         }
     }
 }
@@ -240,6 +243,10 @@ impl App {
 
     /// `CompileDirty` (Ctrl+F9, `run` false), `Run` (Shift+F10), `Rerun` (Ctrl+F5).
     pub fn build_and_run(&mut self, run: bool, rerun: bool) {
+        if let Some(name) = self.run.tool.clone().filter(|_| rerun) {
+            self.run_tool(&name);
+            return;
+        }
         self.run.debug_after = false;
         self.finish_inplace_renames();
         if !self.save_all() {
@@ -539,6 +546,7 @@ impl App {
         self.run.stopped = false;
         self.run.selected = None;
         self.run.make_dirs.clear();
+        self.run.tool = None;
         // The automatic build and rustc write to build/ (Spec 7.3: created when needed).
         let out = self.build_root(&target.file).join("build");
         let auto = target.program.as_ref().is_some_and(|p| p.starts_with(&out));

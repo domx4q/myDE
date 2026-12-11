@@ -235,6 +235,9 @@ pub fn action_name(id: &str) -> String {
     if let Some(n) = known {
         return n.to_string();
     }
+    if let Some(name) = id.strip_prefix(crate::tools::PREFIX) {
+        return crate::tools::label(name);
+    }
     let chars: Vec<char> = id.chars().collect();
     let mut out = String::new();
     for (i, &c) in chars.iter().enumerate() {
@@ -355,11 +358,14 @@ impl App {
         (items, list.truncated)
     }
 
-    /// Every implemented action with its shortcut, alphabetically.
+    /// Every implemented action and own tool with its shortcut, alphabetically.
     fn action_items(&self) -> Vec<GotoItem> {
+        let tools = self.tool_ids();
         let mut items: Vec<GotoItem> = crate::actions::IMPLEMENTED
             .iter()
+            .copied()
             .filter(|id| self.action_on(id))
+            .chain(tools.iter().map(String::as_str))
             .map(|id| GotoItem {
                 kind: 'A',
                 name: action_name(id),

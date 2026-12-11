@@ -105,6 +105,8 @@
 ## output = "message"
 ## Platzhalter: {file} {dir} {root} {stem} {line} {column} {selection} {word}
 ## input: none | selection | file; output: run | replace | insert | message | none; save = true
+## timeout = 10 (Sekunden, nicht für run); kein Shell: ["sh", "-c", "…"] selbst schreiben.
+## Aktion myDE.Tool.<name> (keymap.xml); Name nur aus Buchstaben, Ziffern, _ und -.
 
 [notes]
 ## PDFs in den Notizen als Text (apt: poppler-utils) und Betrachter für F4 (apt: xdg-utils).

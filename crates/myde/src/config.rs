@@ -111,12 +111,12 @@ pub struct ToolsConfig {
     pub tools: std::collections::BTreeMap<String, ToolConfig>,
 }
 
-/// One own action.
+/// One own action (action id `myDE.Tool.<name>`, see tools.rs).
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
 pub struct ToolConfig {
-    /// Program and arguments; placeholders `{file}`, `{dir}`, `{root}`, `{stem}`, `{line}`,
-    /// `{column}`, `{selection}`, `{word}`.
+    /// Program and arguments (no shell); placeholders `{file}`, `{dir}`, `{root}`, `{stem}`,
+    /// `{line}`, `{column}`, `{selection}`, `{word}`.
     pub command: Vec<String>,
     /// Key in keymap.xml notation (`"control alt T"`), empty: only Ctrl+Shift+A.
     pub key: String,
@@ -127,12 +127,48 @@ pub struct ToolConfig {
     pub output: String,
     /// Save all files first.
     pub save: bool,
+    /// Seconds until a tool outside the Run window is stopped.
+    pub timeout: u64,
 }
 
 impl Default for ToolConfig {
     fn default() -> Self {
-        Self { command: Vec::new(), key: String::new(), input: "none".into(), output: "run".into(), save: true }
+        Self {
+            command: Vec::new(),
+            key: String::new(),
+            input: "none".into(),
+            output: "run".into(),
+            save: true,
+            timeout: 10,
+        }
     }
+}
+
+/// Longest `timeout` of a tool (an hour).
+pub const TOOL_TIMEOUT_MAX: u64 = 3600;
+
+/// Why the tool `name` cannot be used (it is then not offered at all).
+pub(crate) fn tool_error(name: &str, t: &ToolConfig) -> Option<String> {
+    let bad = |what: String| Some(format!("[tools.{name}] {what}"));
+    if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-') {
+        return Some(format!("[tools.{name}]: Name nur aus Buchstaben, Ziffern, _ und -"));
+    }
+    if t.command.first().is_none_or(|p| p.trim().is_empty()) {
+        return bad("command fehlt (z. B. [\"sort\"])".into());
+    }
+    if !["none", "selection", "file"].contains(&t.input.as_str()) {
+        return bad(format!("input „{}“ gibt es nicht (none, selection, file)", t.input));
+    }
+    if !["run", "replace", "insert", "message", "none"].contains(&t.output.as_str()) {
+        return bad(format!("output „{}“ gibt es nicht (run, replace, insert, message, none)", t.output));
+    }
+    if !t.key.trim().is_empty() && myde_keymap::KeyStroke::parse_java(&t.key).is_none() {
+        return bad(format!("key „{}“ ist keine Taste (z. B. \"control alt W\")", t.key));
+    }
+    if t.timeout == 0 || t.timeout > TOOL_TIMEOUT_MAX {
+        return bad(format!("timeout {} – 1 bis {TOOL_TIMEOUT_MAX} Sekunden", t.timeout));
+    }
+    None
 }
 
 /// `[sql]`: what Shift+F10 runs an SQL file with; a comment in the file (`-- postgres: db`,
@@ -240,7 +276,13 @@ pub(crate) fn text_problem(key: &str, v: &str) -> Option<String> {
 pub(crate) fn tool_problem(name: &str, tool: &toml::Table) -> Option<String> {
     let known = toml::Table::try_from(ToolConfig::default()).ok()?;
     let unknown: Vec<&str> = tool.keys().filter(|k| !known.contains_key(*k)).map(String::as_str).collect();
-    (!unknown.is_empty()).then(|| format!("unbekannt: [tools.{name}] {}", unknown.join(", ")))
+    let unknown = (!unknown.is_empty()).then(|| format!("unbekannt: [tools.{name}] {}", unknown.join(", ")));
+    // A value of the wrong type makes the whole file unreadable: `Config::parse` reports that.
+    let error = ToolConfig::deserialize(toml::Value::Table(tool.clone())).ok().and_then(|t| tool_error(name, &t));
+    match (unknown, error) {
+        (Some(u), Some(e)) => Some(format!("{u}; {e}")),
+        (u, e) => u.or(e),
+    }
 }
 
 /// Why `[files] associations` cannot use `pattern = lang`.
@@ -558,6 +600,39 @@ mod tests {
         assert_eq!(b.ldflags, ["-lm"]);
         let c: Config = toml::from_str("[build]\ncflags = [\"-Wall\"]\n").unwrap();
         assert_eq!((c.build.cflags.len(), c.build.cc.as_str()), (1, "gcc"));
+    }
+
+    #[test]
+    fn tools_default_override_and_problems() {
+        assert!(Config::default().tools.tools.is_empty());
+        let ok = "[tools.sortieren]\ncommand = [\"sort\"]\ninput = \"selection\"\noutput = \"replace\"\nkey = \"control alt S\"\n";
+        let c = Config::parse(ok).unwrap();
+        let t = &c.tools.tools["sortieren"];
+        assert_eq!((t.command.len(), t.save, t.timeout, t.output.as_str()), (1, true, 10, "replace"));
+        assert_eq!(problems(ok), None);
+        assert_eq!(tool_error("sortieren", t), None);
+        for name in ["datum", "Datum_einfügen", "a-b", "x1"] {
+            assert_eq!(tool_error(name, t), None, "{name}");
+        }
+        for name in ["", "a b", "a.b", "a/b", "{x}", "a\"b", "a\nb"] {
+            assert!(tool_error(name, t).is_some(), "{name:?}");
+        }
+        let bad = |body: &str| problems(&format!("[tools.t]\n{body}\n")).unwrap_or_default();
+        assert!(bad("command = []").contains("command fehlt"));
+        assert!(bad("command = [\" \", \"x\"]").contains("command fehlt"));
+        assert!(bad("command = [\"x\"]\ninput = \"alles\"").contains("input „alles“"));
+        assert!(bad("command = [\"x\"]\noutput = \"\"").contains("output „“"));
+        assert!(bad("command = [\"x\"]\nkey = \"control\"").contains("key „control“"));
+        assert!(bad("command = [\"x\"]\ntimeout = 99999").contains("timeout 99999"));
+        assert!(bad("command = [\"x\"]\nfoo = 1").contains("unbekannt: [tools.t] foo"));
+        assert!(bad("foo = 1").contains("unbekannt: [tools.t] foo; [tools.t] command fehlt"));
+        assert_eq!(bad("command = [\"x\"]\nkey = \"\""), "", "no key: only Ctrl+Shift+A");
+        assert!(problems("[tools]\nx = 1\n").unwrap().contains("[tools] x"));
+        // A wrong type makes the file unreadable as a whole (as everywhere), never a panic.
+        assert!(Config::parse("[tools.t]\ncommand = \"sort\"\n").is_err());
+        assert!(Config::parse("[tools.t]\ntimeout = -1\n").is_err());
+        let huge = format!("[tools.t]\ncommand = [{}]\n", vec!["\"x\""; 10_000].join(","));
+        assert_eq!(problems(&huge), None);
     }
 
     #[test]
