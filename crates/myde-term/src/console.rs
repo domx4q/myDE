@@ -924,7 +924,9 @@ mod qa2_tests {
         c.attach(Proc::pty(&spec, 10, 160, None).unwrap(), false);
         assert_eq!(c.reflow(10, 100), None, "the program draws in its line");
         c.stop();
+        let end = Instant::now() + Duration::from_secs(10);
         while c.poll(Instant::now()).is_none() {
+            assert!(Instant::now() < end, "no exit after stop");
             std::thread::sleep(Duration::from_millis(5));
         }
         c.reflow(10, 160).unwrap();
@@ -1031,5 +1033,31 @@ mod qa7_tests {
                 prop_assert!(!c.text().contains("[Anzeige zurückgesetzt]"), "vt100 panicked at {s:?}");
             }
         }
+    }
+
+    fn filtered(input: &[u8]) -> Vec<u8> {
+        Guard::default().filter(input, 24, 80)
+    }
+
+    /// Counts the screen cannot hold are cut to its size, in every way a sequence can start.
+    #[test]
+    fn guard_cuts_huge_counts_to_the_screen() {
+        assert_eq!(filtered(b"\x1b[65535L"), b"\x1b[65535\x18\x1b[24L");
+        assert_eq!(filtered(b"\x1b[999T"), b"\x1b[999\x18\x1b[24T");
+        assert_eq!(filtered(b"\x1b[81@"), b"\x1b[81\x18\x1b[80@");
+        assert_eq!(filtered(b"\x1b[24L\x1b[80@"), b"\x1b[24L\x1b[80@", "counts that fit stay");
+        // A private marker or a second parameter: no count of these commands.
+        assert_eq!(filtered(b"\x1b[?65535L\x1b[1;65535L"), b"\x1b[?65535L\x1b[1;65535L");
+        // CAN and SUB end a sequence: what follows is text.
+        assert_eq!(filtered(b"\x1b[\x18999L"), b"\x1b[\x18999L");
+        assert_eq!(filtered(b"\x1b[\x1a999L"), b"\x1b[\x1a999L");
+    }
+
+    /// After a complete ESC sequence (`ESC 7`, save cursor) a `[` is text, not a new CSI.
+    #[test]
+    fn guard_ends_short_escape_sequences() {
+        assert_eq!(filtered(b"\x1b7[65535L"), b"\x1b7[65535L");
+        // Controls inside an ESC sequence leave it open, like vte.
+        assert_eq!(filtered(b"\x1b\x07[65535L"), b"\x1b\x07[65535\x18\x1b[24L");
     }
 }
