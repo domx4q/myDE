@@ -65,3 +65,31 @@ fn js_unclosed_regex_classes() {
     let line = "(/[".repeat(100_000);
     within(5, move || lex_line(js, &line, LexState::Normal));
 }
+
+/// A document named `name` (the extension picks the language) with one caret at `caret`.
+fn doc_at(name: &str, text: &str, caret: usize) -> myde_core::Document {
+    let mut d = myde_core::Document::new(std::path::PathBuf::from(name), text);
+    d.set_sels(myde_core::Selections::caret(caret));
+    d
+}
+
+// Enter and Complete Statement at the end of a long line with a comment behind its code (test
+// data pasted into one line): the token of every comment char was searched through all spans.
+
+#[test]
+fn enter_after_a_long_line_with_a_comment() {
+    let text = format!("{}// {}", "a ".repeat(100_000), "c".repeat(100_000));
+    within(5, move || {
+        let doc = doc_at("t.c", &text, text.chars().count());
+        let _ = myde_core::edit::enter(&doc, &myde_core::Settings::default());
+    });
+}
+
+#[test]
+fn complete_statement_on_a_long_line_with_a_comment() {
+    let text = format!("{}// {}", "a ".repeat(100_000), "c".repeat(100_000));
+    within(5, move || {
+        let doc = doc_at("t.c", &text, text.chars().count());
+        let _ = myde_core::statement::complete_statement(&doc, &myde_core::Settings::default());
+    });
+}
