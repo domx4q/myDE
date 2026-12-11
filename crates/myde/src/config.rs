@@ -58,6 +58,48 @@ impl Default for DebuggerConfig {
     }
 }
 
+impl RunConfig {
+    /// `[run] env` as it applies: what `env_problem` reports is left out.
+    pub fn env_pairs(&self) -> Vec<(String, String)> {
+        self.env.iter().filter(|(k, v)| env_problem(k, v).is_none()).map(|(k, v)| (k.clone(), v.clone())).collect()
+    }
+
+    /// The own command of language `id` (`[run.<id>] command`); `None`: the automatic run.
+    pub fn command_of(&self, id: &str) -> Option<&[String]> {
+        let c = &self.languages.get(id)?.command;
+        c.first().is_some_and(|p| !p.trim().is_empty()).then_some(c.as_slice())
+    }
+}
+
+/// Why `[run] env` cannot set `name = value`: a name a shell could not use (like `.myde/run.toml`
+/// refuses it), a NUL byte (no process can get it) or a line break (gdb takes each variable as a
+/// command line).
+pub(crate) fn env_problem(name: &str, value: &str) -> Option<String> {
+    let var = name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !var {
+        Some(format!("[run] env „{name}“ ist kein Variablenname"))
+    } else if value.contains(['\0', '\n', '\r']) {
+        Some(format!("[run] env.{name}: Zeilenumbruch oder NUL im Wert"))
+    } else {
+        None
+    }
+}
+
+/// `[run.<id>] command` and `[debugger] command` whose first element (the program) is empty: the
+/// automatic run and plain gdb take over. `[]` is no mistake, it means just that.
+fn empty_programs(table: &toml::Table) -> Vec<String> {
+    let runs = table.get("run").and_then(toml::Value::as_table).into_iter().flatten();
+    let runs = runs.filter_map(|(id, t)| Some((format!("[run.{id}]"), t.as_table()?.get("command")?)));
+    let gdb = table.get("debugger").and_then(|d| d.as_table()?.get("command")).map(|c| ("[debugger]".to_string(), c));
+    runs.chain(gdb)
+        .filter(|(_, c)| {
+            c.as_array().and_then(|a| a.first()).and_then(toml::Value::as_str).is_some_and(|p| p.trim().is_empty())
+        })
+        .map(|(section, _)| format!("{section} command: das Programm (erstes Element) fehlt"))
+        .collect()
+}
+
 /// `[lint.<id>] command = […]`: reads the text on stdin, prints `…:line:col: severity: message`
 /// lines; `[]` switches the built-in one off.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -225,9 +267,10 @@ pub(crate) fn problems(text: &str) -> Option<String> {
             match v.as_table() {
                 // [run] env = { NAME = "wert" }
                 Some(own) if name == "run" && k == "env" => {
-                    wrong.extend(
-                        own.iter().filter(|(_, x)| !x.is_str()).map(|(n, _)| format!("[run] env.{n} ist kein Text")),
-                    );
+                    wrong.extend(own.iter().filter_map(|(n, x)| match x.as_str() {
+                        Some(s) => env_problem(n, s),
+                        None => Some(format!("[run] env.{n} ist kein Text")),
+                    }));
                 }
                 // [lsp.rust], [format.python], [run.python], [lint.shellscript]
                 Some(own) if ["lsp", "format", "run", "lint"].contains(&name.as_str()) => {
@@ -249,6 +292,7 @@ pub(crate) fn problems(text: &str) -> Option<String> {
             }
         }
     }
+    wrong.extend(empty_programs(&table));
     if !unknown.is_empty() {
         wrong.insert(0, format!("unbekannt: {}", unknown.join(", ")));
     }

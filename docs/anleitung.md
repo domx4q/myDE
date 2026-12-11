@@ -325,10 +325,13 @@ Aufruf oder Variable, Klick auf `▸` oder Doppelklick klappt auf, das Mausrad b
 - Findet die Speicherprüfung (AddressSanitizer, `-fsanitize=address`) einen Fehler, hält das Programm
   ebenfalls an: Der Aufrufstapel zeigt die Zeile in `main`, die Statuszeile die Zusammenfassung, z. B.
   `Sanitizer-Fehler – AddressSanitizer: heap-buffer-overflow main.c:4 in main`, den ganzen Bericht die
-  Konsole. Wer `ASAN_OPTIONS` selbst setzt (Umgebung oder Run-Konfiguration), behält seine Einstellung.
+  Konsole. Wer `ASAN_OPTIONS` selbst setzt (Umgebung, `[run] env` oder Run-Konfiguration), behält seine
+  Einstellung.
 - Hinter dem Ende von `main` gibt es keinen Quelltext mehr: `F8` läuft dann bis zum Programmende.
 
 Braucht gdb ab Version 14 (Debian 13: 16; Debian 12 hat nur 13 – dann meldet `myde --check` das).
+Ein anderes gdb oder eigene gdb-Optionen: `[debugger] command`, siehe
+[Ausführen und Debuggen](#ausführen-und-debuggen).
 
 ## Glossar
 
@@ -503,6 +506,8 @@ globalen Optionen bleiben unter Ctrl+Alt+S › Bauen. `-m32` braucht `sudo apt i
 | `.java` | `java Datei.java`; benutzt sie andere `.java` des Projekts: `javac` nach `build/java/`, dann `java` | `default-jdk` |
 
 `Ctrl+F9` baut nur; bei Dateien ohne Bauschritt (Python, Shell, Go, JavaScript, SQL) sagt die Statuszeile das.
+Einen anderen Befehl je Sprache und Umgebungsvariablen für alle Programme stellt `config.toml` ein, siehe
+[Ausführen und Debuggen](#ausführen-und-debuggen).
 
 Eigene Vorlagen je Sprache in `templates.toml` mit `lang`, z. B. `lang = "rust"` (ohne Angabe: C).
 
@@ -619,6 +624,65 @@ vor. Sicherungen (Journal, Local History, Papierkorb) liegen in `MYDE_STATE_DIR`
 `~/.local/state/myde`, sonst `state/` neben dem Programm.
 
 ### Ausführen und Debuggen
+
+In `config.toml`:
+
+```toml
+[run]
+env = { PYTHONUTF8 = "1", ASAN_OPTIONS = "detect_leaks=0" }
+
+[run.python]
+command = ["python3", "-X", "dev", "{file}"]
+
+[debugger]
+command = ["gdb", "-nx"]
+```
+
+**`[run] env`** setzt Umgebungsvariablen für jedes Programm, das `Shift+F10`/`Ctrl+F5` startet, für
+das Programm unter dem Debugger (`Shift+F9`) und für die Bauschritte (gcc, make, cargo …). Sie kommen
+zur geerbten Umgebung dazu; eine Run-Konfiguration (`Alt+Shift+F10`) mit derselben Variable gewinnt.
+Setzt `env` die Variable `ASAN_OPTIONS`, gilt dieser Wert auch beim Debuggen statt der Vorgabe von
+myDE (`detect_leaks=0:abort_on_error=1`, damit gdb bei Speicherfehlern anhält) – dann hält gdb nur
+an, wenn der eigene Wert `abort_on_error=1` enthält. Die Bauschritte behalten englische Meldungen
+(`LC_ALL`/`LC_MESSAGES` aus `env` gelten dort nicht), sonst fände myDE die Fehlerstellen nicht.
+Namen wie in der Shell (`A_1`, nicht `1A`); Werte ohne Zeilenumbruch. Was nicht passt, meldet die
+Statuszeile bzw. `myde --check` und es bleibt weg.
+
+**`[run.<sprache>] command`** ersetzt den automatischen Befehl von `Shift+F10` für eine Sprache
+(`python`, `javascript`, `typescript`, `shellscript`, `go`, `rust`, `java`, `sql`, `c`, `cpp`). Er läuft
+ohne Bauschritt im Ordner der Datei und ohne Shell: jedes Listenelement ist genau ein Argument,
+`$VAR`, `*` und `>` bleiben, wie sie sind. Platzhalter in jedem Element:
+
+| Platzhalter | Wert |
+|---|---|
+| `{file}` | die Datei mit ganzem Pfad |
+| `{dir}` | ihr Ordner |
+| `{stem}` | ihr Name ohne Endung (`aufgabe1.c` → `aufgabe1`) |
+| `{root}` | das (Unter-)Projekt, in dem `build/` und `.myde/` liegen |
+
+Andere geschweifte Klammern bleiben stehen (`{}`, `{print $1}`, auch Tippfehler wie `{fiel}` – dann
+sieht man sie in der Befehlszeile des Run-Fensters). Wer eine Shell braucht, schreibt sie selbst hin:
+`["bash", "-c", "python3 \"$0\" < eingabe.txt", "{file}"]`.
+
+Was gewinnt, von oben nach unten:
+
+1. eine Run-Konfiguration der Datei (`Alt+Shift+F10`) – mit ihr startet der automatische Befehl samt
+   ihren Argumenten;
+2. die Bauweise des Projekts: `Makefile`/`CMakeLists.txt` bei C und C++, `Cargo.toml` bei Rust
+   (`cargo run`), ein Kommentar `-- postgres: …`/`-- sqlite: …` in einer SQL-Datei;
+3. `[run.<sprache>] command`;
+4. der automatische Befehl (Tabelle oben).
+
+`command = []` (oder gar kein Eintrag) heißt: automatisch. Bei C und C++ gilt der eigene Befehl nur für
+eine Quelldatei mit `main()`; aus einer Hilfsdatei startet `Shift+F10` wie immer das letzte Programm.
+`Ctrl+F9` (nur bauen) und `Shift+F9` (Debugger) bauen immer wie gewohnt – ein eigener Befehl liefe
+nicht unter gdb. Run-Fenster, Fehlerstellen, `Ctrl+F5` und `Ctrl+F2` funktionieren wie sonst; fehlt das
+Programm, sagt das Run-Fenster „… nicht gefunden“.
+
+**`[debugger] command`** ist das gdb für `Shift+F9` und `myde --check`, z. B. `["gdb-multiarch"]` oder
+`["/opt/gdb/bin/gdb", "-ex", "set print pretty on"]`. myDE hängt seine Optionen (`-q -nx … -i dap`)
+hinter die aus `command` an. `command = []` heißt `gdb`. Fehlt das Programm, nennt die Statuszeile es
+(„gdb-multiarch fehlt – Debuggen braucht gdb ≥ 14“); auch das andere gdb muss ab Version 14 sein.
 
 ### Prüfung ohne Sprachserver
 
