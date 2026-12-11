@@ -473,4 +473,22 @@ mod qa7_tests {
         assert_eq!(read(&p).unwrap().unwrap().text, "lost text");
         let _ = fs::remove_dir_all(&d);
     }
+
+    #[test]
+    fn edits_that_overlap_or_run_backwards_end_the_replay_instead_of_panicking() {
+        // A record with a valid checksum can still hold such changes (a bug, a planted file):
+        // applying them would panic in the recovery at startup.
+        let d = std::env::temp_dir().join(format!("myde-qa7-journal-bad-{}", std::process::id()));
+        for (name, changes) in [
+            ("backwards", vec![Change { from: 3, to: 1, text: String::new() }]),
+            ("overlap", vec![Change { from: 2, to: 4, text: "x".into() }, Change { from: 1, to: 3, text: "y".into() }]),
+        ] {
+            let mut j = Journal::create(&d, Path::new("/p/a.c"), "abcdef").unwrap();
+            j.append(&changes).unwrap();
+            j.append(&[Change { from: 0, to: 0, text: "later ".into() }]).unwrap();
+            assert_eq!(read(j.path()).unwrap().unwrap().text, "abcdef", "{name}");
+            j.discard().unwrap();
+        }
+        let _ = fs::remove_dir_all(&d);
+    }
 }
