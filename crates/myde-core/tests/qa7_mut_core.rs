@@ -530,3 +530,47 @@ fn a_joined_group_starts_at_the_carets_of_begin_join() {
     assert_eq!((txs.len(), before), (3, Selections::caret(7)));
     assert_eq!(undo_steps(&mut h), [1]);
 }
+
+// ---- transaction.rs ----
+
+use myde_core::{Assoc, map_through};
+
+fn ch(from: usize, to: usize, text: &str) -> Change {
+    Change { from, to, text: text.into() }
+}
+
+#[test]
+fn a_transaction_remembers_what_it_removed_and_inverts_with_shifted_positions() {
+    let mut r = Rope::from_str("abcdef");
+    let tx = Transaction::new(&r, vec![ch(4, 6, ""), ch(0, 1, "XYZ"), ch(2, 2, "")]);
+    assert_eq!(tx.changes(), [ch(0, 1, "XYZ"), ch(4, 6, "")], "sorted, empty change dropped");
+    assert_eq!(tx.removed(), ["a", "ef"]);
+    tx.apply(&mut r);
+    assert_eq!(r.to_string(), "XYZbcd");
+    let inv = tx.invert();
+    // The second change sits two characters later in the new text.
+    assert_eq!(inv.changes(), [ch(0, 3, "a"), ch(6, 6, "ef")]);
+    assert_eq!(inv.removed(), ["XYZ", ""]);
+    inv.apply(&mut r);
+    assert_eq!(r.to_string(), "abcdef");
+    assert!(!tx.is_empty());
+    // Adjacent changes are no overlap.
+    assert_eq!(Transaction::new(&r, vec![ch(1, 2, "x"), ch(0, 1, "y")]).changes().len(), 2);
+}
+
+#[test]
+fn positions_map_before_inside_and_after_a_replacement() {
+    let r = Rope::from_str("0123456789");
+    let tx = Transaction::new(&r, vec![ch(2, 5, "ab")]);
+    assert_eq!(tx.map_pos(2, Assoc::Before), 2);
+    assert_eq!(tx.map_pos(2, Assoc::After), 4);
+    assert_eq!(tx.map_pos(3, Assoc::Before), 2, "inside: to the start");
+    assert_eq!(tx.map_pos(4, Assoc::After), 4, "inside: to the end of the new text");
+    assert_eq!(tx.map_pos(5, Assoc::Before), 4, "at the end: behind the new text");
+    assert_eq!(tx.map_pos(9, Assoc::Before), 8);
+    // A deletion: positions after it move back by its length.
+    let del = Transaction::new(&r, vec![ch(0, 3, "")]);
+    assert_eq!(del.map_pos(1, Assoc::After), 0);
+    assert_eq!(del.map_pos(7, Assoc::Before), 4);
+    assert_eq!(map_through(&[vec![ch(0, 3, "")], vec![ch(0, 0, "xy")]], 7, Assoc::Before), 6);
+}
