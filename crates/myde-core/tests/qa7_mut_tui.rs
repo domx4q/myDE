@@ -110,3 +110,35 @@ fn js_regex_literals_and_jsx_ends() {
     assert_eq!(strings(js, "x = (/[/]x/);", LexState::Normal).0, ["/[/]x/"]);
     assert!(strings(js, "/> <br/>", LexState::Normal).0.is_empty());
 }
+
+/// The texts of the tokens of kind `tok` in `line`.
+#[allow(dead_code)]
+fn toks(lang: Lang, line: &str, tok: Tok) -> Vec<String> {
+    let chars: Vec<char> = line.chars().collect();
+    let spans = lex_line(lang, line, LexState::Normal).0;
+    spans.iter().filter(|s| s.tok == tok).map(|s| chars[s.start..s.end].iter().collect()).collect()
+}
+
+/// An attribute ends at the `]` that closes its `[`, nested brackets included; the code after
+/// it is code again.
+#[cfg(feature = "lang-rust")]
+#[test]
+fn rust_attributes_end_at_their_own_bracket() {
+    let rs = lang("rust");
+    assert_eq!(toks(rs, "#![a[0]] #[b] fn f() {}", Tok::Preproc), ["#![a[0]]", "#[b]"]);
+    assert_eq!(toks(rs, "#[doc(a[1])] fn f() {}", Tok::Preproc), ["#[doc(a[1])]"]);
+    assert_eq!(toks(rs, "#[doc(a[1])] fn f() {}", Tok::Keyword), ["fn"]);
+}
+
+/// A TOML table header ends at its closing brackets; a comment after it stays a comment.
+#[cfg(feature = "lang-data")]
+#[test]
+fn toml_headers_end_at_their_bracket() {
+    let toml = lang("toml");
+    let line = "[[bin]] # zwei";
+    let spans = lex_line(toml, line, LexState::Normal).0;
+    let chars: Vec<char> = line.chars().collect();
+    let texts: Vec<String> = spans.iter().map(|s| chars[s.start..s.end].iter().collect()).collect();
+    assert_eq!(texts.first().map(String::as_str), Some("[[bin]]"), "{texts:?}");
+    assert_eq!(toks(toml, line, Tok::Comment), ["# zwei"]);
+}
