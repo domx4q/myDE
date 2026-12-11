@@ -810,6 +810,24 @@ mod qa7_tests {
     }
 
     #[test]
+    #[cfg(feature = "lang-python")]
+    fn a_language_by_its_alias_names_the_right_table() {
+        let p = problems("[lsp.py]\ncommand = [\"pylsp\"]\n").unwrap();
+        assert!(p.contains("[lsp.py] – gemeint ist [lsp.python]"), "{p}");
+        assert_eq!(problems("[lsp.python]\ncommand = [\"pylsp\"]\n"), None);
+    }
+
+    #[test]
+    fn a_config_toml_that_cannot_be_read_is_an_error_not_the_defaults() {
+        let d = std::env::temp_dir().join(format!("myde-qa7-cfg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("config.toml")).unwrap();
+        let r = Config::read(&d);
+        std::fs::remove_dir_all(&d).unwrap();
+        assert!(r.unwrap_err().starts_with("config.toml: "));
+    }
+
+    #[test]
     fn a_tool_may_run_for_exactly_the_longest_timeout() {
         let tool = |timeout: u64| format!("[tools.t]\ncommand = [\"sort\"]\ntimeout = {timeout}\n");
         assert_eq!(problems(&tool(TOOL_TIMEOUT_MAX)), None);

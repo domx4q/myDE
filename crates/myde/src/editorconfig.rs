@@ -224,3 +224,24 @@ mod qa4_tests {
         assert!(!root, "root only counts before the first section");
     }
 }
+
+#[cfg(test)]
+mod qa7_tests {
+    use super::*;
+
+    #[test]
+    fn a_zero_indent_says_nothing_and_a_huge_one_stops_at_16() {
+        let d = std::env::temp_dir().join(format!("myde-qa7-ec-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let of = |text: &str| {
+            std::fs::write(d.join(".editorconfig"), text).unwrap();
+            Indent::of(&d.join("a.c"))
+        };
+        let zero = of("root = true\n[*]\nindent_size = 0\ntab_width = 0\n");
+        let big = of("root = true\n[*]\nindent_size = 17\ntab_width = 1\n");
+        std::fs::remove_dir_all(&d).unwrap();
+        assert_eq!(zero, Indent::default());
+        assert_eq!(big, Indent { tabs: None, size: Some(16), tab_width: Some(1) });
+    }
+}
