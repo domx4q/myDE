@@ -646,3 +646,69 @@ fn typing_a_full_second_after_the_last_key_starts_a_new_step() {
     rec(&mut h, 1, 'b', EditKind::Typing, t + Duration::from_secs(1));
     assert_eq!(undo_steps(&mut h), [1, 1]);
 }
+
+// ---- diff.rs ----
+
+use myde_core::diff::{Hunk, Tag, diff_lines, hunks, rollback};
+
+/// `n` numbered lines of seven bytes each ("l00042\n"), the k-th one with `ä` instead of `l`
+/// when `umlaut` (two bytes: block ends may fall inside it).
+fn numbered(n: usize, umlaut: Option<usize>) -> String {
+    (0..n).map(|i| if Some(i) == umlaut { format!("ä{i:05}\n") } else { format!("l{i:05}\n") }).collect()
+}
+
+fn splice(new: &str, (from, to, text): (usize, usize, String)) -> String {
+    let mut chars: Vec<char> = new.chars().collect();
+    chars.splice(from..to, text.chars());
+    chars.into_iter().collect()
+}
+
+#[test]
+fn big_equal_starts_and_ends_around_block_boundaries_give_the_exact_change() {
+    // 3000 lines of 7 bytes: the common start and end span several 4096-byte blocks. Lines 585
+    // and 1170 hold the bytes 4095..4102 and 8190..8197.
+    let n = 3000;
+    let old = numbered(n, None);
+    for k in [0, 1, 584, 585, 586, 1169, 1170, 1171, 1500, n - 1171, n - 1170, n - 586, n - 585, n - 2, n - 1] {
+        let mut lines: Vec<String> = old.lines().map(String::from).collect();
+        lines[k] = format!("X{k:05}");
+        let new = lines.join("\n") + "\n";
+        let want = vec![Hunk { old: k..k + 1, new: k..k + 1 }];
+        assert_eq!(hunks(&old, &new), want, "line {k}");
+        assert_eq!(hunks(&new, &old), want, "back, line {k}");
+        let d = diff_lines(&old, &new);
+        assert_eq!(d.len(), n + 1, "line {k}");
+        assert_eq!((d[k].tag, d[k + 1].tag), (Tag::Delete, Tag::Insert), "line {k}");
+        assert_eq!(splice(&new, rollback(&old, &new, &want[0])), old, "line {k}");
+    }
+}
+
+#[test]
+fn a_two_byte_character_across_a_block_boundary_is_compared_whole() {
+    // Old and new differ only in the second byte of `ä`/`ö` at byte 4096.
+    let n = 2000;
+    let k = 585; // bytes 4095..4102: `ä` takes 4095 and 4096
+    let old = numbered(n, Some(k));
+    let new = old.replacen(&format!("ä{k:05}"), &format!("ö{k:05}"), 1);
+    assert_eq!(old.len(), new.len());
+    assert_eq!(hunks(&old, &new), vec![Hunk { old: k..k + 1, new: k..k + 1 }]);
+    // The same at the end: the common end starts inside a character.
+    let k = n - 586;
+    let old = numbered(n, Some(k));
+    let new = old.replacen(&format!("ä{k:05}"), &format!("ö{k:05}"), 1);
+    assert_eq!(hunks(&old, &new), vec![Hunk { old: k..k + 1, new: k..k + 1 }]);
+}
+
+#[test]
+fn lines_added_or_removed_inside_big_equal_text() {
+    let n = 3000;
+    let old = numbered(n, None);
+    let k = 1170;
+    let cut = old.replacen(&format!("l{k:05}\n"), "", 1);
+    assert_eq!(hunks(&old, &cut), vec![Hunk { old: k..k + 1, new: k..k }]);
+    assert_eq!(hunks(&cut, &old), vec![Hunk { old: k..k, new: k..k + 1 }]);
+    // Only the line break at the very end differs.
+    let no_end = old.strip_suffix('\n').unwrap();
+    assert!(hunks(&old, no_end).is_empty());
+    assert!(diff_lines(no_end, &old).iter().all(|d| d.tag == Tag::Equal));
+}
