@@ -215,3 +215,155 @@ fn reflow_at_exactly_the_row_limit_is_not_full() {
     assert_eq!(moved.len(), 5000, "4 rows per line, 20000 in all: just within the limit");
     assert!(t.elapsed() < Duration::from_secs(5), "took {:?}", t.elapsed());
 }
+
+#[test]
+fn show_row_scrolls_only_for_rows_out_of_view() {
+    let mut c = Console::new(3, 20);
+    c.print(&(0..10).map(|i| format!("{i}\n")).collect::<String>());
+    c.show_row(0);
+    assert_eq!(c.top_row(), 0);
+    c.show_row(2);
+    assert_eq!(c.top_row(), 0, "the last visible row: no scrolling");
+    c.show_row(3);
+    assert_eq!(c.top_row(), 2, "the first row below: centered");
+}
+
+/// `pid` still runs; a zombie counts as gone.
+fn alive(pid: i32) -> bool {
+    // SAFETY: probing with signal 0.
+    let exists = unsafe { libc::kill(pid, 0) } == 0;
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+    exists && !stat.rsplit_once(") ").is_some_and(|(_, rest)| rest.starts_with('Z'))
+}
+
+fn gone_within_5s(pid: i32) {
+    let end = Instant::now() + Duration::from_secs(5);
+    while alive(pid) {
+        assert!(Instant::now() < end, "{pid} survived");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Reads output of `p` until it contains `what`; returns all of it.
+fn until(p: &mut Proc, what: &str) -> String {
+    let mut out = String::new();
+    let end = Instant::now() + Duration::from_secs(10);
+    while !out.contains(what) {
+        assert!(Instant::now() < end, "timeout waiting for {what:?}, got {out:?}");
+        out.push_str(&String::from_utf8_lossy(&p.read(64)));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    out
+}
+
+fn number_after(out: &str, key: &str) -> i32 {
+    let tail = &out[out.find(key).unwrap() + key.len()..];
+    tail[..tail.find('.').unwrap()].parse().unwrap()
+}
+
+#[test]
+fn every_input_reaches_the_program_not_just_the_first() {
+    let argv = sh("stty -echo; echo bereit; read a; read b; echo \"got $a $b\"");
+    let mut p = Proc::pty(&spec(&argv), 5, 40, None).unwrap();
+    until(&mut p, "bereit");
+    p.write(b"eins\r");
+    std::thread::sleep(Duration::from_millis(50));
+    p.write(b"zwei\r");
+    until(&mut p, "got eins zwei");
+    assert_eq!(p.backlog(), 0);
+}
+
+#[test]
+fn programs_get_term_unless_the_configuration_sets_it() {
+    let argv = sh("echo \"T=$TERM.\"");
+    let mut p = Proc::pty(&spec(&argv), 5, 40, None).unwrap();
+    until(&mut p, "T=xterm-256color.");
+    let s = Spec { env: &[("TERM", "dumb"), ("X", "1")], ..spec(&argv) };
+    let mut p = Proc::program(&s, 5, 40, None).unwrap();
+    until(&mut p, "T=dumb.");
+}
+
+/// The terminal's descriptors of myDE do not leak into the program (only 0, 1 and 2 are it).
+#[test]
+fn programs_inherit_no_terminal_descriptors_of_myde() {
+    let argv = sh("for f in /proc/$$/fd/*; do printf '%s=%s;' \"${f##*/}\" \"$(readlink $f)\"; done; echo ENDE");
+    for program in [false, true] {
+        let mut p =
+            if program { Proc::program(&spec(&argv), 5, 200, None) } else { Proc::pty(&spec(&argv), 5, 200, None) }
+                .unwrap();
+        let out = until(&mut p, "ENDE");
+        for entry in out.split(';').filter(|e| e.contains('=')) {
+            let (fd, target) = entry.trim().split_once('=').unwrap();
+            let fd: u32 = fd.trim_start_matches(|c: char| !c.is_ascii_digit()).parse().unwrap_or(0);
+            assert!(fd <= 2 || !(target.contains("ptmx") || target.contains("/dev/pts")), "{program}: {out:?}");
+        }
+    }
+}
+
+/// Pressing stop again and again does not postpone the SIGKILL that follows the first one.
+#[test]
+fn repeated_stop_still_kills_a_program_that_ignores_sigterm() {
+    let argv = sh("trap '' TERM; echo bereit; while :; do sleep 1; done");
+    let mut p = Proc::pipe(&spec(&argv), None).unwrap();
+    until(&mut p, "bereit");
+    let end = Instant::now() + Duration::from_secs(4);
+    loop {
+        p.stop();
+        p.read(64);
+        if p.poll_exit(Instant::now()).is_some() {
+            break;
+        }
+        assert!(Instant::now() < end, "SIGKILL never came");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The program ended, a child it left still holds the output open: dropping the process ends it.
+#[test]
+fn drop_after_the_end_kills_what_still_holds_the_output() {
+    let argv = sh("sleep 30 & echo \"pid=$!.\"");
+    let mut p = Proc::pipe(&spec(&argv), None).unwrap();
+    let out = until(&mut p, ".");
+    let pid = number_after(&out, "pid=");
+    let end = Instant::now() + Duration::from_secs(5);
+    // Reaped, but the output is not at its end: the sleep keeps the pipe.
+    while p.poll_exit(Instant::now()).is_none() && Instant::now() < end {
+        p.read(64);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    drop(p);
+    gone_within_5s(pid);
+}
+
+/// A foreground job of an interactive shell that ignores SIGHUP ends with the terminal too.
+#[test]
+fn drop_kills_a_foreground_job_that_ignores_sighup() {
+    if std::process::Command::new("bash").arg("-c").arg("true").status().is_err() {
+        return;
+    }
+    let argv: Vec<String> = ["bash", "--norc", "--noprofile", "-i"].map(String::from).to_vec();
+    let mut p = Proc::pty(&spec(&argv), 24, 80, None).unwrap();
+    p.write(b"sh -c 'trap \"\" HUP; echo \"P\"\"ID=$$.\"; exec sleep 777'\n");
+    let mut out = until(&mut p, "PID=");
+    while !out[out.find("PID=").unwrap()..].contains('.') {
+        out += &until(&mut p, ".");
+    }
+    let pid = number_after(&out, "PID=");
+    std::thread::sleep(Duration::from_millis(100));
+    drop(p);
+    gone_within_5s(pid);
+}
+
+/// A shell that ignores SIGHUP does not hold up the drop: SIGKILL follows after a short grace.
+#[test]
+fn drop_does_not_wait_for_a_shell_that_ignores_sighup() {
+    let argv = sh("trap '' HUP; echo bereit; while :; do sleep 1; done");
+    let mut p = Proc::pty(&spec(&argv), 5, 40, None).unwrap();
+    until(&mut p, "bereit");
+    let t = within(5, move || {
+        let t = Instant::now();
+        drop(p);
+        t.elapsed()
+    });
+    assert!(t < Duration::from_secs(2), "drop took {t:?}");
+}
