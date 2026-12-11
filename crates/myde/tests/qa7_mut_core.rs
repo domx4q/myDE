@@ -298,3 +298,23 @@ fn a_message_tool_without_output_says_so_in_the_status_bar() {
     assert_eq!(a.status(), Some("still: keine Ausgabe"));
     assert!(matches!(a.overlay, Overlay::None));
 }
+
+#[test]
+fn a_long_message_does_not_push_away_an_open_dialog() {
+    let mut a = tool_app(
+        "dialog",
+        "[tools.zwei]\ncommand = [\"sh\", \"-c\", \"sleep 0.3; printf 'erste\\\\nzweite\\\\n'\"]\noutput = \"message\"\n",
+    );
+    assert!(myde::actions::dispatch(&mut a, "myDE.Tool.zwei"));
+    key(&mut a, KeyCode::Char('s'), M::CONTROL | M::ALT);
+    assert!(matches!(a.overlay, Overlay::Settings(_)));
+    let start = std::time::Instant::now();
+    while a.tools.running().is_some() {
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        a.tick(std::time::Instant::now());
+        a.after_event();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(matches!(a.overlay, Overlay::Settings(_)), "the dialog stays");
+    assert_eq!(a.status(), Some("zwei: erste …"));
+}
