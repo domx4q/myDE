@@ -74,8 +74,16 @@ fn dropping_the_clients_kills_servers_that_do_not_read() {
     })
     .unwrap();
     let pid = d.id();
-    let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
-    assert!(String::from_utf8_lossy(&cmdline).contains("sleep"), "id is the adapter's pid {pid}");
+    // The pid stays the same through exec; `spawn` may return before the exec is done.
+    let end = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+        if String::from_utf8_lossy(&cmdline).contains("sleep") {
+            break;
+        }
+        assert!(std::time::Instant::now() < end, "id {pid} is not the adapter's: {cmdline:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     drop(d);
     assert_eq!(next(&rx), DapMsg::Closed);
 }
