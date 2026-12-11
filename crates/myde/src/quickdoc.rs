@@ -5,7 +5,6 @@ use crate::app::App;
 use crate::clipboard::wait_with_timeout;
 use crate::overlay::{DocState, Overlay};
 use myde_core::text::word_at;
-use std::io::Read;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -48,16 +47,11 @@ pub fn man_page(word: &str) -> Option<Vec<String>> {
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
-    let mut stdout = child.stdout.take()?;
-    let reader = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = stdout.read_to_string(&mut s);
-        s
-    });
+    let reader = crate::clipboard::read_aside(child.stdout.take(), 8 << 20);
     if !wait_with_timeout(&mut child, Duration::from_secs(2)) {
         return None;
     }
-    let text = strip_overstrike(&reader.join().ok()?);
+    let text = strip_overstrike(&reader.text());
     let lines: Vec<String> = text.lines().take(500).map(str::to_string).collect();
     (!lines.is_empty()).then_some(lines)
 }

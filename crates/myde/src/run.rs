@@ -28,9 +28,17 @@ use std::time::Instant;
 fn node_version() -> Option<(u32, u32)> {
     static V: std::sync::OnceLock<Option<(u32, u32)>> = std::sync::OnceLock::new();
     *V.get_or_init(|| {
-        let out =
-            std::process::Command::new("node").arg("--version").stdin(std::process::Stdio::null()).output().ok()?;
-        build::node_version(&String::from_utf8_lossy(&out.stdout))
+        use std::process::Stdio;
+        // On the UI thread: a hanging `node` (or wrapper) must not stop myDE.
+        let mut child = std::process::Command::new("node")
+            .arg("--version")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+            .ok()?;
+        let out = crate::clipboard::read_aside(child.stdout.take(), 1 << 16);
+        crate::clipboard::wait_with_timeout(&mut child, std::time::Duration::from_secs(5));
+        build::node_version(&out.text())
     })
 }
 

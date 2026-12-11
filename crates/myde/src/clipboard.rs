@@ -140,6 +140,64 @@ pub(crate) fn wait_with_timeout(child: &mut Child, timeout: Duration) -> bool {
     }
 }
 
+/// How long the output of a program that has ended may still take to arrive: a child it left
+/// behind (`cmd &`, also in a session of its own, out of reach of a process group kill) can hold
+/// its pipe open without end, so waiting for the pipe's end (`read_to_string` + `join`) hangs.
+const PIPE_GRACE: Duration = Duration::from_secs(1);
+
+/// A pipe read on a thread as its output comes (see [`read_aside`]).
+pub(crate) struct Aside(std::sync::mpsc::Receiver<Vec<u8>>);
+
+/// Reads `pipe` on a thread, keeping at most `max` bytes (the rest is drained, so the writer
+/// never blocks on a full pipe).
+pub(crate) fn read_aside<R: Read + Send + 'static>(pipe: Option<R>, max: usize) -> Aside {
+    let (tx, rx) = std::sync::mpsc::channel();
+    if let Some(mut p) = pipe {
+        std::thread::spawn(move || {
+            let (mut buf, mut kept) = (vec![0; 64 << 10], 0);
+            loop {
+                match p.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        let keep = n.min(max - kept);
+                        kept += keep;
+                        if keep > 0 && tx.send(buf[..keep].to_vec()).is_err() {
+                            break;
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(_) => break,
+                }
+            }
+        });
+    }
+    Aside(rx)
+}
+
+impl Aside {
+    /// Once the program has ended: what it printed, and whether the pipe ended (false: something
+    /// still holds it open after `PIPE_GRACE`; the text may lack a part).
+    pub(crate) fn take(self) -> (String, bool) {
+        let deadline = Instant::now() + PIPE_GRACE;
+        let mut out = Vec::new();
+        loop {
+            match self.0.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(chunk) => out.extend_from_slice(&chunk),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    return (String::from_utf8_lossy(&out).into_owned(), false);
+                }
+            }
+        }
+        (String::from_utf8_lossy(&out).into_owned(), true)
+    }
+
+    /// The text, also when the pipe was still held open.
+    pub(crate) fn text(self) -> String {
+        self.take().0
+    }
+}
+
 fn system_set(own: &[String], text: &str) {
     for (cmd, args) in tools(own, true) {
         let spawned =

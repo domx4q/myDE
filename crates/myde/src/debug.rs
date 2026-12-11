@@ -1466,7 +1466,6 @@ pub fn gdb_check() -> Result<u32, String> {
 
 /// Like `gdb_check` for `[debugger] command` (its arguments come before `--version`).
 pub fn gdb_check_with(configured: &[String]) -> Result<u32, String> {
-    use std::io::Read;
     use std::process::Stdio;
     let command = gdb_command(configured);
     let (name, fix) = gdb_name(&command);
@@ -1479,16 +1478,11 @@ pub fn gdb_check_with(configured: &[String]) -> Result<u32, String> {
         .spawn()
         .map_err(|_| format!("{name} fehlt – Debuggen braucht gdb ≥ {GDB_DAP} ({fix})"))?;
     // Read aside and give up after a few seconds: this runs on the UI thread.
-    let mut stdout = child.stdout.take().ok_or_else(|| format!("{name}: keine Ausgabe"))?;
-    let reader = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = stdout.read_to_string(&mut s);
-        s
-    });
+    let reader = crate::clipboard::read_aside(child.stdout.take(), 1 << 20);
     if !crate::clipboard::wait_with_timeout(&mut child, std::time::Duration::from_secs(5)) {
         return Err(format!("{name} antwortet nicht auf --version"));
     }
-    let text = reader.join().unwrap_or_default();
+    let text = reader.text();
     match gdb_major(&text) {
         Some(v) if v >= GDB_DAP => Ok(v),
         Some(v) => Err(format!("{name} {v} kann kein DAP – Debuggen braucht gdb ≥ {GDB_DAP}")),

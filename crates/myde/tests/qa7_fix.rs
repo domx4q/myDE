@@ -517,3 +517,56 @@ fn r2_vim_qa_bang_confirms_the_quit_warning() {
     assert!(!bang_after_esc_quits, "the warning was closed by Esc first");
     assert!(bang_quits, "`:qa!` right after the warning quits");
 }
+
+// ---- Child pipes: a leftover grandchild holding stdout kept the reader waiting ----
+
+/// `f` on a thread; panics if it does not finish within `secs`.
+fn within<T: Send + 'static>(secs: u64, f: impl FnOnce() -> T + Send + 'static) -> T {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    match rx.recv_timeout(std::time::Duration::from_secs(secs)) {
+        Ok(r) => r,
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => panic!("did not finish within {secs} s"),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => panic!("the work panicked"),
+    }
+}
+
+/// An executable script `name` in `d` with `body`.
+fn script(d: &Path, name: &str, body: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let f = d.join(name);
+    fs::write(&f, format!("#!/bin/sh\n{body}\n")).unwrap();
+    fs::set_permissions(&f, fs::Permissions::from_mode(0o755)).unwrap();
+    f
+}
+
+/// The formatter ends but leaves a child that holds its stdout. `sleep 30 &` dies with the
+/// process group; `setsid sleep 30 &` escapes it and kept the reader (and the UI) waiting for 30 s.
+/// Now the result comes at once: complete, or refused when the pipe is still held (a part of the
+/// output must never replace the text).
+#[test]
+fn pipes_a_formatter_s_leftover_child_does_not_hold_the_result() {
+    if !has("setsid") {
+        return;
+    }
+    let d = tmp("pipe-format", "");
+    let held = "ein Hintergrundprozess hält die Ausgabe offen – nichts geändert";
+    let xml = "<?xml version='1.0'?>\n<replacements xml:space='preserve' incomplete_format='false'>\n</replacements>";
+    for (name, leftover) in [("plain", "sleep 30 &"), ("session", "setsid sleep 30 &")] {
+        let fmt = script(&d, &format!("fmt-{name}.sh"), &format!("cat\n{leftover}"));
+        let (argv, dir) = (vec![fmt.display().to_string()], d.clone());
+        let piped = within(8, move || myde::format::pipe(&argv, "int x;\n", &dir));
+        let fmt = script(&d, &format!("cf-{name}.sh"), &format!("cat >/dev/null\necho \"{xml}\"\n{leftover}"));
+        let (cmd, file) = (vec![fmt.display().to_string()], d.join("main.c"));
+        let replacements = within(8, move || myde::format::run(&cmd, "--style=LLVM", &file, "int x;\n", None));
+        if name == "plain" {
+            assert_eq!(piped.as_deref(), Ok("int x;\n"));
+            assert_eq!(replacements.map(|r| r.len()), Ok(0));
+        } else {
+            assert!(piped.as_ref().is_err_and(|e| e.ends_with(held)), "{piped:?}");
+            assert!(replacements.as_ref().is_err_and(|e| e.ends_with(held)), "{:?}", replacements.err());
+        }
+    }
+}
