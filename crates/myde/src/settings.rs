@@ -599,6 +599,8 @@ impl App {
         self.settings = self.config.settings();
         let h = &self.config.history;
         self.history.set_limits(h.max_versions, h.max_mb.saturating_mul(1024 * 1024));
+        // Own tools: new commands apply at once anyway, their keys change here.
+        self.bind_tools();
         // Like the action: an insert session ends, Normal mode starts clean.
         #[cfg(feature = "vim")]
         if old.editor.vim != self.config.editor.vim

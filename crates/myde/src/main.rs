@@ -75,9 +75,13 @@ fn main() -> ExitCode {
             if let Some(e) = err {
                 eprintln!("{e}");
             }
+            // keymap.xml may bind own tools (`[tools.<name>]`): those that exist are no gap.
+            let (cfg, _) = myde::config::Config::load(&paths::config_dir());
+            let tools: Vec<String> = myde::tools::usable(&cfg).map(|(n, _)| myde::tools::action_id(n)).collect();
             for id in km.action_ids() {
                 if !km.shortcuts(id).is_empty()
                     && !(IMPLEMENTED.contains(&id.as_str()) && myde::features::built_action(id))
+                    && !tools.contains(id)
                 {
                     println!("{id}\t{}", km.label(id).unwrap_or_default());
                 }

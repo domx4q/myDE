@@ -32,6 +32,10 @@ pub struct Keymap {
     /// Actions the user's keymap lists without a shortcut: they get no key from myDE either
     /// (no legacy fallback, no double Shift).
     cleared: HashSet<String>,
+    /// Keys set on top of the layers by `set_extra` (own actions with a key in config.toml).
+    extra: Vec<(String, KeyStroke)>,
+    /// Actions that exist only through `extra` (no layer names them).
+    extra_ids: HashSet<String>,
 }
 
 /// Terminals without the kitty keyboard protocol cannot send these: Ctrl+Shift+letter arrives as
@@ -113,6 +117,48 @@ impl Keymap {
             added.push((id, k));
         }
         added
+    }
+
+    /// Replaces the keys of the last call with `wanted` (action, key). An action a layer names
+    /// (the user's keymap.xml, even without a shortcut) keeps its keys from there and gets none.
+    /// Otherwise the key becomes the action's first shortcut and the key's first action: it wins
+    /// over every other action bound to it, like the newest assignment in JetBrains. Returns
+    /// what was bound.
+    pub fn set_extra(&mut self, wanted: &[(String, KeyStroke)]) -> Vec<(String, KeyStroke)> {
+        for (id, k) in std::mem::take(&mut self.extra) {
+            let sc = (k, None);
+            if let Some(v) = self.shortcuts.get_mut(&id) {
+                if let Some(p) = v.iter().position(|s| *s == sc) {
+                    v.remove(p);
+                }
+            }
+            let i = self.order.iter().position(|o| *o == id);
+            if let (Some(i), Some(v)) = (i, self.index.get_mut(&sc)) {
+                v.retain(|&j| j != i);
+                if v.is_empty() {
+                    self.index.remove(&sc);
+                }
+            }
+        }
+        for (id, k) in wanted {
+            if self.shortcuts.contains_key(id) && !self.extra_ids.contains(id) {
+                continue;
+            }
+            let i = match self.order.iter().position(|o| o == id) {
+                Some(i) => i,
+                None => {
+                    self.order.push(id.clone());
+                    self.extra_ids.insert(id.clone());
+                    self.order.len() - 1
+                }
+            };
+            self.shortcuts.entry(id.clone()).or_default().insert(0, (*k, None));
+            let v = self.index.entry((*k, None)).or_default();
+            v.retain(|&j| j != i);
+            v.insert(0, i);
+            self.extra.push((id.clone(), *k));
+        }
+        self.extra.clone()
     }
 
     pub fn from_layers(layers: &[&str]) -> Result<Self, String> {
@@ -398,6 +444,34 @@ mod tests {
             assert_eq!(km.lookup(None, *k), Lookup::Actions(vec![id.clone()]), "{id}: key was free");
         }
         assert!(!added.iter().any(|(a, _)| a == "EditorJoinLines"), "Alt+Shift+J is used when every action counts");
+    }
+
+    #[test]
+    fn extra_keys_win_replace_and_yield_to_the_user_keymap() {
+        let user = r#"<keymap name="u"><action id="Own.B"><keyboard-shortcut first-keystroke="alt F11"/></action><action id="Own.C"/></keymap>"#;
+        let (mut km, err) = Keymap::load(Some(user));
+        assert!(err.is_none());
+        let want = |v: &[(&str, &str)]| v.iter().map(|(a, k)| (a.to_string(), ks(k))).collect::<Vec<_>>();
+        let set = km.set_extra(&want(&[("Own.A", "control D"), ("Own.B", "alt F12"), ("Own.C", "alt F10")]));
+        assert_eq!(set, want(&[("Own.A", "control D")]), "keymap.xml names B and C: they keep its keys");
+        assert_eq!(acts(&km, "control D")[0], "Own.A", "the own key comes first");
+        assert!(acts(&km, "control D").contains(&"EditorDuplicate".into()));
+        assert!(acts(&km, "alt F11").contains(&"Own.B".into()));
+        assert!(!acts(&km, "alt F12").contains(&"Own.B".into()));
+        assert_eq!(km.label("Own.A").as_deref(), Some("Ctrl+D"));
+        // Again with other keys: the old one is gone, nothing is doubled.
+        km.set_extra(&want(&[("Own.A", "control alt W")]));
+        assert!(!acts(&km, "control D").contains(&"Own.A".into()));
+        assert_eq!(acts(&km, "control D")[0], "EditorDuplicate");
+        assert_eq!(acts(&km, "control alt W"), ["Own.A"]);
+        km.set_extra(&want(&[("Own.A", "control alt W")]));
+        assert_eq!(km.labels("Own.A"), ["Ctrl+Alt+W"]);
+        km.set_extra(&[]);
+        assert_eq!(km.lookup(None, ks("control alt W")), Lookup::None);
+        assert!(km.shortcuts("Own.A").is_empty());
+        // A chord prefix as the key: the own action wins, the chord's first key is taken.
+        km.set_extra(&want(&[("Own.A", "alt shift 6")]));
+        assert_eq!(km.lookup(None, ks("alt shift 6")), Lookup::Actions(vec!["Own.A".into()]));
     }
 
     #[test]

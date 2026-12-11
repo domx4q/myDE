@@ -157,6 +157,8 @@ pub struct App {
     pub git: crate::git::GitState,
     /// Vim mode (Spec 11.6).
     pub vim: crate::vim::VimState,
+    /// Own actions (`[tools.<name>]`): the one running in the background.
+    pub tools: crate::tools::ToolState,
     pub(crate) file_undo: Vec<crate::fileops::FileUndo>,
     /// Tree clipboard: path and whether it was cut.
     pub(crate) tree_clip: Option<(PathBuf, bool)>,
@@ -317,6 +319,7 @@ impl App {
             debug: Default::default(),
             git: Default::default(),
             vim: Default::default(),
+            tools: Default::default(),
             file_undo: Vec::new(),
             tree_clip: None,
             trash: myde_core::fileops::Trash::new(opts.state_dir.join("trash"), myde_core::fileops::TRASH_MAX),
@@ -371,6 +374,7 @@ impl App {
             .flatten()
             .and_then(|d| myde_core::paths::ignored_bundled_config(Some(&d)))
             .map(|bad| format!("{} wird ignoriert (für andere beschreibbar) – myde --check", bad.display()));
+        app.bind_tools();
         if let Some(e) = state_err.or(ignored_err).or(cfg_err).or(km_err).or(tpl_err) {
             app.set_error(e);
         }
@@ -861,6 +865,7 @@ impl App {
         #[cfg(feature = "find-in-path")]
         self.poll_find_path(now);
         self.poll_consoles(now);
+        self.tick_tools();
         self.tick_git(now);
     }
 

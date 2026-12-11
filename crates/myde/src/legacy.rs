@@ -21,7 +21,9 @@ impl App {
     pub fn use_legacy_keys(&mut self) {
         let alt_shift_s = KeyStroke::new(Mods::ALT.with(Mods::SHIFT), Key::Char('s'));
         let on: Vec<&str> = crate::actions::IMPLEMENTED.iter().copied().filter(|id| self.action_on(id)).collect();
-        let added = self.keymap.add_legacy_fallbacks(&|id| on.contains(&id), &[("SearchEverywhere", alt_shift_s)]);
+        // Own tools count as used: a fallback never takes their key, and they get one too.
+        let used = |id: &str| on.contains(&id) || id.starts_with(crate::tools::PREFIX);
+        let added = self.keymap.add_legacy_fallbacks(&used, &[("SearchEverywhere", alt_shift_s)]);
         self.legacy_keys = true;
         // Short for the status bar: "F Suchen" after "Alt+Shift+N Datei" means Alt+Shift+F.
         let named: Vec<String> = HINTED

@@ -647,6 +647,9 @@ pub fn dispatch(app: &mut App, id: &str) -> bool {
     if !app.action_on(id) {
         return false;
     }
+    if let Some(name) = id.strip_prefix(crate::tools::PREFIX) {
+        return app.run_tool(name);
+    }
     if let Some(done) = app.reading_dispatch(id) {
         return done;
     }
