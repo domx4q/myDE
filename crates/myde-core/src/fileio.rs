@@ -276,17 +276,30 @@ pub fn save_atomic(path: &Path, data: &[u8]) -> io::Result<Stamp> {
                 // not with a cut file. fallocate, not posix_fallocate: glibc's fallback for file
                 // systems without it writes zeros into the file. Without support: go on as before.
                 let mut f = fs::OpenOptions::new().write(true).open(&target)?;
+                let old_len = f.metadata()?.len();
                 let len = libc::off_t::try_from(data.len()).unwrap_or(libc::off_t::MAX);
-                // SAFETY: `f` is an open file descriptor for the whole call; mode 0 only allocates.
-                if unsafe { libc::fallocate(f.as_raw_fd(), 0, 0, len) } != 0 {
+                loop {
+                    // SAFETY: `f` is an open file descriptor for the whole call; mode 0 only allocates.
+                    if unsafe { libc::fallocate(f.as_raw_fd(), 0, 0, len) } == 0 {
+                        break;
+                    }
                     let e = io::Error::last_os_error();
-                    if !matches!(e.raw_os_error(), Some(libc::EOPNOTSUPP | libc::EINVAL)) {
-                        return Err(e);
+                    match e.raw_os_error() {
+                        Some(libc::EINTR) => continue,
+                        // No support for reserving (FUSE, old kernels, seccomp sandboxes): as before.
+                        Some(libc::EOPNOTSUPP | libc::EINVAL | libc::ENOSYS) => break,
+                        _ => return Err(e),
                     }
                 }
-                f.write_all(data)?;
-                f.set_len(data.len() as u64)?;
-                f.sync_all()?;
+                let written = f.write_all(data).and_then(|()| f.set_len(data.len() as u64)).and_then(|()| f.sync_all());
+                if let Err(e) = written {
+                    // A longer text was reserved beyond the old end: cut those zero bytes off again
+                    // (the text itself is safe in buffer and journal).
+                    if data.len() as u64 > old_len {
+                        let _ = f.set_len(old_len);
+                    }
+                    return Err(e);
+                }
             } else {
                 return Err(e);
             }
