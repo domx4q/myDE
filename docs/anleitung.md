@@ -513,7 +513,8 @@ allen Tasten ohne kitty: `Ctrl+Shift+…`, Doppel-Shift, AltGr-Zeichen. Dateien 
     cargo build --release -p myde-gui --no-default-features --features myde/klausur   # Klausur-Funktionen
 
 Schrift: `fc-match monospace`, sonst DejaVu/Noto/Liberation Mono; eigene mit
-`MYDE_GUI_FONT=/pfad/schrift.ttf`, Größe `MYDE_GUI_SIZE=18` (Pixel bei 100 % Bildschirm-Skalierung; HiDPI vergrößert passend). Fenster schließen = Beenden wie
+`MYDE_GUI_FONT=/pfad/schrift.ttf`, Größe `MYDE_GUI_SIZE=18` (Pixel bei 100 % Bildschirm-Skalierung; HiDPI vergrößert passend)
+oder dauerhaft in `config.toml` unter `[gui]` (siehe „Farben und Schrift“). Fenster schließen = Beenden wie
 `Ctrl+Shift+Q`. Bilder in Notizen zeigt nur kitty.
 
 Im Fenster sehen Dialoge, Popups, Tabs und Eingabefelder wie Fensterelemente aus: Schatten, runde
@@ -617,6 +618,54 @@ Kaputte Dateien ändern nichts: myDE nimmt dann die eingebauten Werte und sagt, 
 ### Dateitypen und Zwischenablage
 
 ### Farben und Schrift
+
+`[theme]` ersetzt einzelne Farben des eingebauten Darcula-Schemas; alle anderen bleiben:
+
+    [theme]
+    bg = "#1E1F22"
+    keyword = "#CC7832"
+    error = "red"
+
+Eine Farbe ist `#rrggbb` oder kurz `#rgb` (Groß-/Kleinschreibung egal), einer der 16 Terminal-Namen
+`black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `gray`, `darkgray`, `lightred`,
+`lightgreen`, `lightyellow`, `lightblue`, `lightmagenta`, `lightcyan`, `white` oder `default` (die Farbe
+des Terminals; in myde-gui die von `bg`/`fg`). Ein unbekannter Name oder eine ungültige Farbe ändert nichts
+und steht in der Statuszeile und bei `myde --check`. In myDE gespeichert gilt `[theme]` sofort, auch in
+myde-gui (dort färben `bg`/`fg` auch den Fensterrand und die Schreibmarke).
+
+| Name | Farbe von |
+|---|---|
+| `bg`, `fg` | Editor: Hintergrund, Text |
+| `gutter_fg`, `gutter_bg` | Zeilennummern-Leiste: Text, Hintergrund |
+| `current_line` | Zeile der Schreibmarke |
+| `selection` | Markierung |
+| `secondary_caret` | weitere Schreibmarken (Mehrfach-Cursor) |
+| `search_match`, `search_current` | Suchtreffer, aktueller Treffer |
+| `usage_read`, `usage_write` | Vorkommen des Namens an der Schreibmarke: gelesen, geschrieben |
+| `brace` | passende Klammer |
+| `keyword`, `function`, `number`, `string`, `comment`, `preproc` | Syntax: Schlüsselwort (auch `int` usw.), Funktion, Zahl, Text, Kommentar, `#include`/`#define` |
+| `todo` | Kommentare mit TODO/FIXME |
+| `field`, `type_name`, `macro_name` | vom Sprachserver: Struct-Felder und Enum-Konstanten, eigene Typen, Makros |
+| `tab_bg`, `tab_active_bg`, `tab_fg` | Tabs: Hintergrund, aktiver Tab, Text |
+| `status_bg`, `status_fg` | Statuszeile |
+| `error`, `warning` | Fehler, Warnungen (Unterstreichung, Problems) |
+| `dialog_bg`, `dialog_border` | Dialoge und Popups: Hintergrund, Rahmen |
+| `diff_insert`, `diff_delete` | Vergleich/Local History: hinzugefügt, entfernt |
+| `exec_line` | Zeile, an der der Debugger steht |
+| `accent` | myde-gui: Linie unter dem aktiven Tab, Eingabefelder |
+| `vcs_added`, `vcs_modified`, `vcs_deleted`, `vcs_untracked`, `vcs_conflict` | Git: Zeichen am Rand und Dateinamen |
+
+Die Ausgabe von Programmen (Run-Fenster, Terminal) behält ihre eigenen Farben.
+
+`[gui]` gilt nur für myde-gui und wird beim Start gelesen:
+
+    [gui]
+    font = "fonts/JetBrainsMono-Regular.ttf"   # neben config.toml; auch /pfad/… oder ~/…
+    size = 18                                  # Pixel bei 100 % Skalierung, 0: eingebaut (16)
+
+`size` außerhalb von 6 bis 96 wird auf die Grenze gesetzt und gemeldet. Eine fehlende Schriftdatei steht
+bei `myde --check`; ist die Datei keine lesbare Schrift, nimmt myde-gui die Standardschrift und sagt es in
+der Statuszeile. `MYDE_GUI_FONT` und `MYDE_GUI_SIZE` gehen `[gui]` vor.
 
 ### Eigene Aktionen
 

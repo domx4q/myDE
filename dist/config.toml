@@ -89,11 +89,12 @@
 # associations = {}
 
 [theme]
-## Farben statt der eingebauten (Darcula), z. B. keyword = "#CC7832", bg = "#1E1F22".
-## Namen: siehe Anleitung, Abschnitt „Nachträglich anpassen“.
+## Farben statt der eingebauten (Darcula), z. B. keyword = "#CC7832", bg = "#1E1F22", error = "red".
+## Namen: siehe Anleitung, Abschnitt „Farben und Schrift“.
 
 [gui]
-## myde-gui: Schriftdatei und Größe in Pixeln (0: eingebaut); MYDE_GUI_FONT/MYDE_GUI_SIZE gehen vor.
+## myde-gui: Schriftdatei (relativ: neben dieser Datei) und Größe in Pixeln, 6 bis 96 (0: eingebaut);
+## MYDE_GUI_FONT/MYDE_GUI_SIZE gehen vor.
 # font = ""
 # size = 0
 
