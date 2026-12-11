@@ -629,3 +629,11 @@ fn shell_block_words_mean_nothing_in_c() {
     assert_eq!(en("} else|"), "} else\n|");
     assert_eq!(en("do|"), "do\n|");
 }
+
+#[test]
+fn a_rule_ends_only_at_a_line_that_is_neither_recipe_blank_nor_comment() {
+    use myde_core::edit::make_space_recipes;
+    // Tab recipes, blank lines and comments keep the rule open; an assignment ends it.
+    let mk = "all: x\n\tok\n\n# c\n  bad\nX = 1\n  not\n";
+    assert_eq!(make_space_recipes(mk), vec![5]);
+}
