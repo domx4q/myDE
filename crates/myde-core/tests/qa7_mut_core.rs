@@ -975,3 +975,15 @@ fn widening_picks_the_string_around_the_selection_and_skips_unclosed_ones() {
     // Whole lines with more lines below: straight to the document.
     assert_eq!(widen("«a\nb\n»c\nd\ne", 1), ["«a\nb\nc\nd\ne»"]);
 }
+
+// ---- movement.rs ----
+
+#[test]
+fn word_moves_jump_over_runs_of_punctuation() {
+    use myde_core::movement::{word_left, word_right};
+    use myde_core::testutil::run_sels;
+    assert_eq!(run_sels("x ==|", |d| word_left(d, false)), "x |==");
+    assert_eq!(run_sels("f(a);  |", |d| word_left(d, false)), "f(a|);  ");
+    assert_eq!(run_sels("|== x", |d| word_right(d, false)), "==| x");
+    assert_eq!(run("x += 1;|", |d| Some(myde_core::edit::delete_word_left(d))), "x += 1|");
+}
