@@ -637,3 +637,12 @@ fn a_rule_ends_only_at_a_line_that_is_neither_recipe_blank_nor_comment() {
     let mk = "all: x\n\tok\n\n# c\n  bad\nX = 1\n  not\n";
     assert_eq!(make_space_recipes(mk), vec![5]);
 }
+
+#[test]
+fn typing_a_full_second_after_the_last_key_starts_a_new_step() {
+    let mut h = History::default();
+    let t = Instant::now();
+    rec(&mut h, 0, 'a', EditKind::Typing, t);
+    rec(&mut h, 1, 'b', EditKind::Typing, t + Duration::from_secs(1));
+    assert_eq!(undo_steps(&mut h), [1, 1]);
+}
