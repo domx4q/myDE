@@ -669,3 +669,193 @@ mod find_in_path {
         }
     }
 }
+
+mod dialogs {
+    use super::*;
+    use myde_tui::field::TextField;
+    use myde_tui::goto::{GotoView, render_goto};
+    use myde_tui::shapes::{self, Shape};
+    use myde_tui::tree::{TreeRow, TreeView, render_tree};
+    use myde_tui::vcs::{CommitRow, CommitView, render_commit};
+    use ratatui::style::Color;
+
+    fn shapes_of(draw: impl FnOnce()) -> Vec<Shape> {
+        shapes::enable();
+        shapes::take();
+        draw();
+        shapes::take()
+    }
+
+    /// The inner area of the dialog frame drawn last.
+    fn inner(shapes: &[Shape]) -> Rect {
+        let Some(Shape::Dialog { area, .. }) = shapes.iter().find(|s| matches!(s, Shape::Dialog { .. })) else {
+            panic!("no dialog: {shapes:?}")
+        };
+        Rect::new(area.x + 1, area.y + 1, area.width - 2, area.height - 2)
+    }
+
+    /// Tabs, input line, rows with kind letter and grey detail, the preview (tabs as four spaces)
+    /// below a rule, the footer; away from the screen's left edge.
+    #[test]
+    fn goto_layout() {
+        let t = Theme::darcula();
+        let f = TextField::new("ma");
+        let rows = [('F', "main.c", "src/proj"), ('S', "malloc_wrapper_long_name", "x")];
+        let tabs = [("Alles", false), ("Dateien", true)];
+        let preview = vec!["\tint a;".to_string(), "b".to_string()];
+        let v = GotoView {
+            title: "Suchen",
+            tabs: &tabs,
+            field: &f,
+            rows: &rows,
+            selected: 1,
+            footer: "Enter",
+            preview: &preview,
+        };
+        let area = Rect::new(10, 0, 40, 16);
+        let mut buf = Buffer::empty(area);
+        let mut hits = None;
+        let s = shapes_of(|| hits = Some(render_goto(&mut buf, area, &v, &t)));
+        let hits = hits.unwrap();
+        assert_eq!(
+            buffer_lines(&buf)[2..12],
+            [
+                "┌─ Suchen ─────────────────────────────┐",
+                "│  Alles   Dateien                     │",
+                "│ › ma                                 │",
+                "│ F main.c                    src/proj │",
+                "│ S malloc_wrapper_long_name         x │",
+                "│                                      │",
+                "│──────────────────────────────────────│",
+                "│     int a;                           │",
+                "│ b                                    │",
+                "│Enter                                 │",
+            ]
+        );
+        assert_eq!((hits.cursor, hits.rows, hits.first), ((16, 4), Rect::new(11, 5, 38, 3), 0));
+        assert_eq!(
+            s[1..],
+            [
+                Shape::Pick { area: Rect::new(20, 3, 9, 1), base: t.dialog_bg, fill: t.selection },
+                Shape::Field { area: Rect::new(14, 4, 35, 1), color: t.accent },
+                Shape::Pick { area: Rect::new(11, 6, 38, 1), base: t.dialog_bg, fill: t.selection },
+            ]
+        );
+    }
+
+    /// An active tab cut by the frame is marked only up to the frame.
+    #[test]
+    fn goto_active_tab_is_cut_at_the_frame() {
+        let t = Theme::darcula();
+        let f = TextField::default();
+        let tabs = [("Alles", false), ("Dateien", false), ("Symbole", false), ("Aktionen", true)];
+        let v = GotoView { title: "S", tabs: &tabs, field: &f, rows: &[], selected: 0, footer: "", preview: &[] };
+        let area = Rect::new(0, 0, 40, 12);
+        let s = shapes_of(|| {
+            render_goto(&mut Buffer::empty(area), area, &v, &t);
+        });
+        let i = inner(&s);
+        let pick = s.iter().find_map(|s| match s {
+            Shape::Pick { area, .. } => Some(*area),
+            _ => None,
+        });
+        // " Alles " at 1, " Dateien " at 9, " Symbole " at 19, " Aktionen " from 29 on.
+        assert_eq!(pick, Some(Rect::new(i.x + 29, i.y, i.width - 29, 1)));
+    }
+
+    /// Goto and commit draw their content exactly from their minimum inner size on.
+    #[test]
+    fn dialogs_need_their_minimum_inner_size() {
+        let t = Theme::darcula();
+        let f = TextField::new("x");
+        let tabs = [("A", true)];
+        for (w, h) in (4..30).flat_map(|w| (3..12).map(move |h| (w, h))) {
+            let area = Rect::new(0, 0, w, h);
+            let mut buf = Buffer::empty(area);
+            let v = GotoView { title: "S", tabs: &tabs, field: &f, rows: &[], selected: 0, footer: "", preview: &[] };
+            let s = shapes_of(|| {
+                render_goto(&mut buf, area, &v, &t);
+            });
+            let i = inner(&s);
+            let drawn = buffer_lines(&buf).iter().any(|l| l.contains('›'));
+            assert_eq!(drawn, i.width >= 8 && i.height >= 4, "goto {w}x{h}");
+            let mut buf = Buffer::empty(area);
+            let v = CommitView { title: "C", rows: &[], selected: 0, message: &f, amend: false, diff: &[], note: None };
+            let s = shapes_of(|| {
+                render_commit(&mut buf, area, &v, &t);
+            });
+            let i = inner(&s);
+            let drawn = buffer_lines(&buf).iter().any(|l| l.contains("Nachricht"));
+            assert_eq!(drawn, i.width >= 20 && i.height >= 4, "commit {w}x{h}");
+        }
+    }
+
+    /// Commit dialog: message field beside the Amend flag, the file list a third wide (at least 16)
+    /// scrolled to the chosen file, the note right of it.
+    #[test]
+    fn commit_layout_and_scrolling() {
+        let t = Theme::darcula();
+        let m = TextField::new("fix");
+        let paths: Vec<String> = (0..20).map(|i| format!("f{i}.c")).collect();
+        let rows: Vec<CommitRow> =
+            paths.iter().map(|p| CommitRow { on: true, state: 'M', path: p, color: Color::Red }).collect();
+        let v = CommitView {
+            title: "Commit",
+            rows: &rows,
+            selected: 15,
+            message: &m,
+            amend: false,
+            diff: &[],
+            note: Some("Notiz"),
+        };
+        let area = Rect::new(0, 0, 60, 12);
+        let mut buf = Buffer::empty(area);
+        let mut cursor = (0, 0);
+        let s = shapes_of(|| cursor = render_commit(&mut buf, area, &v, &t));
+        let l = buffer_lines(&buf);
+        assert_eq!(l[2], "   │ Nachricht: fix                               Amend │   ");
+        assert_eq!(l[4], "   │ [x] M f11.c      Notiz                             │   ");
+        assert_eq!(l[8], "   │ [x] M f15.c                                        │   ");
+        assert!(l[9].starts_with("   │ Enter Commit"), "{:?}", l[9]);
+        assert_eq!(cursor, (19, 2));
+        assert!(s.contains(&Shape::Field { area: Rect::new(16, 2, 32, 1), color: t.accent }), "{s:?}");
+        assert!(s.contains(&Shape::Pick { area: Rect::new(4, 8, 17, 1), base: t.dialog_bg, fill: t.selection }));
+    }
+
+    /// The tree scrolls up to a hit above the first row and marks the chosen row.
+    #[test]
+    fn tree_scrolls_up_to_the_selection() {
+        let t = Theme::darcula();
+        let names: Vec<String> = (0..30).map(|i| format!("n{i}")).collect();
+        let rows: Vec<TreeRow> = names
+            .iter()
+            .map(|n| TreeRow { depth: 0, name: n, dir: false, expanded: false, dimmed: false, color: None })
+            .collect();
+        let v = TreeView {
+            title: "Projekt",
+            border_left: false,
+            rows: &rows,
+            selected: 2,
+            focused: true,
+            active: None,
+            speed: "",
+            first: 10,
+        };
+        let area = Rect::new(0, 0, 20, 6);
+        let mut buf = Buffer::empty(area);
+        let mut first = 0;
+        let s = shapes_of(|| first = render_tree(&mut buf, area, &v, &t));
+        assert_eq!(first, 2);
+        assert!(buffer_lines(&buf)[1].starts_with("   n2"));
+        assert_eq!(s, [Shape::Pick { area: Rect::new(0, 1, 19, 1), base: t.gutter_bg, fill: t.selection }]);
+    }
+
+    /// The reading view moves its top line to a cursor above it.
+    #[test]
+    fn reading_top_follows_the_cursor_up() {
+        use myde_tui::reading::visible_top;
+        assert_eq!(visible_top(10, 5, 3), 5);
+        assert_eq!(visible_top(10, 10, 3), 10);
+        assert_eq!(visible_top(10, 13, 3), 11);
+    }
+}
