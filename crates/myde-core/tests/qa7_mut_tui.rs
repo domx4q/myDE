@@ -403,3 +403,38 @@ mod markdown_view {
         render(src, w).texts()
     }
 }
+
+/// Extract Function: which loop stands around the selected lines (a `break` or a variable read in
+/// the next round depends on it).
+mod extract_loops {
+    use myde_core::extract::region;
+    use myde_core::lexer::Lang;
+    use ropey::Rope;
+
+    fn loop_of(text: &str, line: usize) -> Option<&str> {
+        let r = region(&Rope::from_str(text), Lang::C, line, line).unwrap();
+        r.loop_start.map(|p| text[p..].split(|c: char| !c.is_alphanumeric()).next().unwrap())
+    }
+
+    /// Braceless heads: an `if` inside a `for`, the body of a `do`.
+    #[test]
+    fn braceless_loops() {
+        assert_eq!(loop_of("void f(int n) {\n    for (;;)\n        if (n)\n            n--;\n}\n", 3), Some("for"));
+        assert_eq!(loop_of("void f(int n) {\n    do\n        n--;\n    while (n);\n}\n", 2), Some("do"));
+    }
+
+    /// An `else` belongs to the nearest free `if` at its level: inner `if`/`else` pairs and `if`s
+    /// inside braces are skipped.
+    #[test]
+    fn an_else_finds_its_own_if() {
+        let inner_pair = "void f(int a, int b, int n) {\n    while (n)\n        if (a)\n            if (b)\n                n--;\n            else\n                n -= 2;\n        else\n            n++;\n}\n";
+        assert_eq!(loop_of(inner_pair, 8), Some("while"));
+        let loop_between = "void f(int a, int n) {\n    if (a)\n        while (n)\n            if (n > 1)\n                n--;\n            else\n                n -= 2;\n    else\n        n++;\n}\n";
+        assert_eq!(loop_of(loop_between, 8), None, "the while belongs to the then branch only");
+        let braced = "void f(int a, int b, int n) {\n    while (n)\n        if (a) {\n            if (b) n--;\n        } else\n            n++;\n}\n";
+        assert_eq!(loop_of(braced, 5), Some("while"));
+        // An `else` without any `if` (no valid C, but typed half-way) stops the search quietly.
+        let stray = "void f(int n) {\n    while (n) {\n        else\n            n--;\n    }\n}\n";
+        assert_eq!(loop_of(stray, 3), None);
+    }
+}
