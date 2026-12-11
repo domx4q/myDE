@@ -338,6 +338,11 @@ pub(crate) fn problems(text: &str) -> Option<String> {
                         .filter(|n| !(1..=16).contains(n))
                         .map(|n| format!("[editor] {k} {n} liegt nicht zwischen 1 und 16")),
                 ),
+                None if name == "editor" && k == "autosave_idle_ms" => wrong.extend(
+                    v.as_integer()
+                        .filter(|n| !AUTOSAVE_IDLE_MS.contains(n))
+                        .map(|n| format!("[editor] {k} = {n} geht nicht (1 bis 60000) – Standard gilt")),
+                ),
                 _ if !keys.contains_key(k) && !(name == "features" && keys.contains_key(&k.replace('-', "_"))) => {
                     unknown.push(format!("[{name}] {k}"));
                 }
@@ -510,7 +515,10 @@ pub struct EditorConfig {
     pub smart_home: bool,
     /// The completion list opens while typing (off: only with Ctrl+Space).
     pub completion_auto_popup: bool,
-    pub autosave_idle_ms: u64,
+    /// Save after this many ms without a key, 1 to 60000; others give the default (autosave
+    /// protects the exam: a huge value must not switch it off). Signed: a negative value falls
+    /// back like any odd one instead of making the whole file unreadable.
+    pub autosave_idle_ms: i64,
     /// Vim mode at start (feature `vim`, Spec 11.6).
     pub vim: bool,
     /// Highlight the places of the name at the caret (Spec 13.1).
@@ -521,6 +529,16 @@ pub struct EditorConfig {
     pub clock: bool,
     /// End of the exam as `HH:MM`: the clock shows the time left (empty: none).
     pub exam_end: String,
+}
+
+const AUTOSAVE_IDLE_MS: std::ops::RangeInclusive<i64> = 1..=60_000;
+
+impl EditorConfig {
+    /// The pause before autosave; outside 1 to 60000 ms the default (reported by `problems`).
+    pub fn autosave_idle(&self) -> std::time::Duration {
+        let ms = Some(self.autosave_idle_ms).filter(|ms| AUTOSAVE_IDLE_MS.contains(ms));
+        std::time::Duration::from_millis(ms.unwrap_or(Self::default().autosave_idle_ms) as u64)
+    }
 }
 
 impl Default for EditorConfig {

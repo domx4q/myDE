@@ -322,3 +322,44 @@ fn a_completion_at_many_carets_is_capped() {
     assert!(a.status().is_some_and(|s| s.contains("über 10 MB")), "{:?}", a.status());
     let _ = fs::remove_dir_all(&d);
 }
+
+/// F2: `[editor] autosave_idle_ms` outside 1 to 60000 (a huge value switched autosave off for
+/// good, 0 saved at every key, a negative one made the whole file unreadable) gives the default
+/// and is reported; the rest of the file still applies.
+#[test]
+fn autosave_idle_outside_its_range_falls_back_and_is_reported() {
+    for bad in ["3600000", "0", "-5", "60001"] {
+        let d = tmp("autosave");
+        fs::write(
+            d.join("config/config.toml"),
+            format!("[lsp]\ncommand = []\n[editor]\ntab_width = 8\nautosave_idle_ms = {bad}\n"),
+        )
+        .unwrap();
+        let (c, problem) = myde::config::Config::read(&d.join("config")).expect(bad);
+        assert_eq!(c.editor.tab_width, 8, "{bad}: the rest applies");
+        let p = problem.unwrap_or_default();
+        assert!(p.contains("autosave_idle_ms") && p.contains(bad), "{bad}: {p}");
+        // And the app saves after the default 2 s.
+        let mut a = app_with(&d, &[("a.c", "int a;\n")]);
+        typ(&mut a, "x");
+        let edited = a.docs[0].last_edit.unwrap();
+        a.tick(edited + std::time::Duration::from_millis(2100));
+        assert_eq!(fs::read_to_string(d.join("a.c")).unwrap(), "xint a;\n", "{bad}");
+        let _ = fs::remove_dir_all(&d);
+    }
+    for good in ["1", "60000"] {
+        let d = tmp("autosave-ok");
+        let cfg = format!("[lsp]\ncommand = []\n[editor]\nautosave_idle_ms = {good}\n");
+        fs::write(d.join("config/config.toml"), cfg).unwrap();
+        let (_, problem) = myde::config::Config::read(&d.join("config")).unwrap();
+        assert_eq!(problem, None);
+        // 60000 is kept: nothing saved after 2 s.
+        let mut a = app_with(&d, &[("a.c", "int a;\n")]);
+        typ(&mut a, "x");
+        let edited = a.docs[0].last_edit.unwrap();
+        a.tick(edited + std::time::Duration::from_millis(2100));
+        let saved = fs::read_to_string(d.join("a.c")).unwrap() == "xint a;\n";
+        assert_eq!(saved, good == "1", "{good}");
+        let _ = fs::remove_dir_all(&d);
+    }
+}

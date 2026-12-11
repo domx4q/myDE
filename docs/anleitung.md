@@ -905,7 +905,7 @@ Spalte „Standard“ steht – genau wie bisher:
 | `highlight_usages` | `true` | Stellen des Namens am Cursor hinterlegen |
 | `inlay_hints` | `true` | Parameternamen vor Argumenten (umschalten auch mit Ctrl+Shift+A) |
 | `tab_width`, `indent_size`, `use_tabs` | `4`, `4`, `false` | Einrückung, wenn Datei und `.editorconfig` nichts vorgeben (1 bis 16; andere Werte meldet die Statusleiste und nimmt die nächste Grenze) |
-| `autosave_idle_ms` | `2000` | Speichern nach so vielen ms ohne Tastendruck (abschalten geht nicht: das Speichern schützt die Klausur) |
+| `autosave_idle_ms` | `2000` | Speichern nach so vielen ms ohne Tastendruck, 1 bis 60000 (andere Werte: Standard und Hinweis; abschalten geht nicht: das Speichern schützt die Klausur) |
 | `clock`, `exam_end` | `true`, `""` | Uhr und Restzeit in der Statusleiste |
 | `vim` | `false` | Vim-Modus beim Start |
 
