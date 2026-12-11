@@ -175,7 +175,7 @@ pub fn read_text(path: &Path, max: u64) -> io::Result<String> {
     let mut bytes = Vec::new();
     f.take(max + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > max {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, format!("größer als {max} Bytes")));
+        return Err(io::Error::new(io::ErrorKind::InvalidData, format!("Datei zu groß (über {} KB)", max / 1024)));
     }
     String::from_utf8(bytes).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "kein gültiges UTF-8"))
 }
