@@ -576,3 +576,26 @@ fn a_failed_reload_is_reported_once_not_every_second() {
     assert!(!again.contains("Neu laden fehlgeschlagen"), "{again}");
     assert_eq!(a.docs[0].doc.rope().to_string(), "a");
 }
+
+#[test]
+fn the_recovery_dialog_shows_the_changes_of_the_next_entry_too() {
+    let d = tmp("recovery-diff");
+    fs::write(d.join("a.c"), "a").unwrap();
+    fs::write(d.join("b.c"), "b").unwrap();
+    {
+        let mut a = app_in(&d, &["a.c", "b.c"]);
+        // Not through a tab switch: that saves the tab left behind.
+        for (i, t) in ["xa", "xb"].iter().enumerate() {
+            a.docs[i].doc.replace_all(t).unwrap();
+        }
+        a.after_event();
+        // dropped without saving: a crash
+    }
+    let mut b = app_in(&d, &[]);
+    let myde::overlay::Overlay::Recovery(st) = &b.overlay else { panic!("no recovery") };
+    assert_eq!(st.items.len(), 2);
+    assert!(!st.diff.is_empty());
+    b.resolve_recovery(false);
+    let myde::overlay::Overlay::Recovery(st) = &b.overlay else { panic!("second entry gone") };
+    assert!(!st.diff.is_empty(), "no changes shown for the second file");
+}

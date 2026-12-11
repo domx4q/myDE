@@ -36,6 +36,9 @@ exclude_re = [
     # tick: when the journals are fsynced (every 200 ms) cannot be observed without a power loss.
     # Its line is named because tick has two more `>=` (update on move).
     'app\.rs:860:58: replace >= with < in App::tick',
+    # resolve_recovery: keeping the disk version in Local History also for a read-only tab only
+    # adds an entry. Line named: the `&&` of the note check (1119) is killed.
+    'app\.rs:1125:36: replace && with \|\| in App::resolve_recovery',
     # check_external: whether an edit exactly STAMP_CHECK (1 s) ago still counts as typing: a
     # heuristic against dialogs grabbing keys, the nanosecond at the edge decides nothing.
     'app\.rs:.*replace < with <= in App::check_external',
