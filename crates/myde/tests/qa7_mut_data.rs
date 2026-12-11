@@ -527,3 +527,52 @@ fn a_scratch_file_that_cannot_be_written_names_the_real_reason() {
     let status = a.status().unwrap_or_default().to_string();
     assert!(status.contains("os error 13"), "{status}");
 }
+
+/// The texts Local History keeps for `file` (the history folder of the only project in `d`).
+fn history_texts(d: &Path, file: &Path) -> Vec<String> {
+    let root = fs::read_dir(d.join("state/history")).unwrap().flatten().next().unwrap().path();
+    let h = myde_core::local_history::LocalHistory::new(root, 50, 1 << 30);
+    h.list(file).unwrap().into_iter().map(|t| h.load(file, t).unwrap()).collect()
+}
+
+#[test]
+fn restoring_a_journal_keeps_the_newer_disk_version_in_local_history() {
+    // The restored text replaces the buffer and is saved over the file: what was on disk must
+    // stay reachable, also when the tab was clean.
+    let d = tmp("restore-keeps-disk");
+    fs::write(d.join("a.c"), "orig").unwrap();
+    {
+        let mut a = app_in(&d, &["a.c"]);
+        insert(&mut a, "x");
+        // dropped without saving: a crash
+    }
+    fs::write(d.join("a.c"), "newer on disk").unwrap();
+    let mut b = app_in(&d, &[]);
+    assert!(matches!(b.overlay, myde::overlay::Overlay::Recovery(_)));
+    b.resolve_recovery(true);
+    assert_eq!(b.docs[b.active].doc.rope().to_string(), "xorig");
+    assert!(history_texts(&d, &d.join("a.c")).iter().any(|t| t == "newer on disk"), "{:?}", b.status());
+}
+
+#[test]
+fn a_failed_reload_is_reported_once_not_every_second() {
+    use std::os::unix::fs::PermissionsExt;
+    if unsafe { libc::geteuid() } == 0 {
+        return; // root reads unreadable files
+    }
+    let d = tmp("reload-fails");
+    fs::write(d.join("a.c"), "a").unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    fs::write(d.join("a.c"), "changed").unwrap();
+    fs::set_permissions(d.join("a.c"), fs::Permissions::from_mode(0o000)).unwrap();
+    let t0 = std::time::Instant::now();
+    tick_at(&mut a, t0 + std::time::Duration::from_secs(5));
+    let first = a.status().unwrap_or_default().to_string();
+    a.set_status("");
+    tick_at(&mut a, t0 + std::time::Duration::from_secs(10));
+    let again = a.status().unwrap_or_default().to_string();
+    fs::set_permissions(d.join("a.c"), fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(first.contains("Neu laden fehlgeschlagen"), "{first}");
+    assert!(!again.contains("Neu laden fehlgeschlagen"), "{again}");
+    assert_eq!(a.docs[0].doc.rope().to_string(), "a");
+}
