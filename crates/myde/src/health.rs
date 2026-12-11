@@ -103,6 +103,10 @@ impl Part {
         if matches!(id, "ActivateProjectToolWindow" | "SelectIn") {
             return [Some(Part::Tree), None];
         }
+        // The notes panel holds ordinary tabs: it stays usable without the notes tree.
+        if matches!(id, "ActivateFindToolWindow" | "ResizeToolWindowLeft" | "ResizeToolWindowRight") {
+            return [None, None];
+        }
         let f = crate::features::feature_of(id);
         [f.and_then(Part::of_feature), f.and_then(Feature::needs).and_then(Part::of_feature)]
     }
@@ -334,8 +338,18 @@ impl App {
                     self.rename_after_edit = false;
                 }
             }
-            // Dropping the console ends the shell (SIGHUP, then SIGKILL, reaped); Alt+F12 starts a new one.
-            Part::Terminal => self.term = Default::default(),
+            // Dropping the console ends the shell (SIGHUP, then SIGKILL, reaped). An open terminal
+            // gets a new shell at once: closed, the keys typed on would land in the file.
+            Part::Terminal => {
+                let (open, focused) = (self.term.open, self.term.focused);
+                self.term = Default::default();
+                #[cfg(feature = "terminal")]
+                if open {
+                    self.toggle_terminal();
+                    self.term.focused = focused;
+                }
+                let _ = (open, focused);
+            }
             #[cfg(feature = "run")]
             Part::Run => {
                 // The program is stopped and reaped with its console; the session's choices stay.
@@ -348,15 +362,7 @@ impl App {
             #[cfg(feature = "debugger")]
             Part::Debugger => self.debug.reset(),
             #[cfg(feature = "git")]
-            Part::Git => {
-                let message = std::mem::take(&mut self.git.message);
-                self.git = Default::default();
-                self.git.message = message;
-                for d in &mut self.docs {
-                    d.git = Default::default();
-                }
-                self.git_start();
-            }
+            Part::Git => self.git_reset(),
             Part::Tree => {
                 self.tree.tree = myde_core::tree::FileTree::new(self.root.clone());
                 (self.tree.selected, self.tree.first) = (0, 0);
@@ -370,8 +376,14 @@ impl App {
                 }
                 (self.notes.open, self.notes.focused) = (open, focused);
             }
-            // The tool's thread ends at its timeout; its result is dropped.
-            Part::Tools => self.tools = Default::default(),
+            // The tool's thread ends at its timeout; its result is dropped. Ctrl+F5 no longer reruns it.
+            Part::Tools => {
+                self.tools = Default::default();
+                #[cfg(feature = "run")]
+                {
+                    self.run.tool = None;
+                }
+            }
             // Dropping the search cancels it.
             Part::FindInPath => self.close_window(part),
             #[allow(unreachable_patterns)]
@@ -390,7 +402,12 @@ impl App {
             return self.render_ok();
         }
         self.health.render_fails += 1;
-        if !self.config.robust.isolate || self.health.render_fails < 2 && !self.health.emergency {
+        // Windows were closed once already: a dialog opened since (the quit warning) stays and
+        // is shown on the emergency screen.
+        if self.health.emergency {
+            return self.draw_emergency(f);
+        }
+        if !self.config.robust.isolate || self.health.render_fails < 2 {
             f.buffer_mut().reset();
             let log = self.crash_log.display().to_string();
             return self.set_error(format!("Darstellungsfehler – Details in {log}"));
@@ -475,9 +492,14 @@ impl App {
             String::new(),
             self.status().unwrap_or_default().to_string(),
         ];
+        let message: Vec<String> = match &self.overlay {
+            Overlay::Message(m) => m.lines().map(str::to_string).collect(),
+            _ => Vec::new(),
+        };
+        let lines = lines.into_iter().chain([String::new()]).chain(message);
         // Long lines (the crash.log path) wrap: a narrow terminal still shows all of it.
         let width = usize::from(area.width).max(1);
-        let rows = lines.iter().flat_map(|l| {
+        let rows = lines.flat_map(|l| {
             let chars: Vec<char> = l.chars().collect();
             let parts: Vec<String> = chars.chunks(width).map(|c| c.iter().collect()).collect();
             if parts.is_empty() { vec![String::new()] } else { parts }

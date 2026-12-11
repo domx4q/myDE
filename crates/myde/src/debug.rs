@@ -474,6 +474,10 @@ impl App {
 
     /// The build is done: `program` starts under gdb (instead of in the Run window).
     pub(crate) fn launch_debug(&mut self, program: PathBuf) {
+        // Switched off while the build ran (crate::health).
+        if let Some(msg) = self.health_blocks("Debug") {
+            return self.set_error(msg);
+        }
         let cwd = self.run.target.as_ref().map_or_else(|| self.root.clone(), |t| t.cwd.clone());
         let config = self.run.target.as_ref().and_then(|t| t.config.clone()).unwrap_or_default();
         // Else gdb fails to start (`NotFound`) and the message blames gdb.

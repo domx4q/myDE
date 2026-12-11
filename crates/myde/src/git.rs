@@ -489,6 +489,17 @@ impl GitState {
 }
 
 impl App {
+    /// After an internal error (crate::health): cached state is dropped and read anew. A running
+    /// commit or push and the commit message stay (quitting still waits for the commit).
+    pub(crate) fn git_reset(&mut self) {
+        let (message, task) = (std::mem::take(&mut self.git.message), self.git.task.take());
+        self.git = GitState { message, task, ..GitState::default() };
+        for d in &mut self.docs {
+            d.git = DocGit::default();
+        }
+        self.git_start();
+    }
+
     /// At start: finds the repository and asks for the status.
     pub(crate) fn git_start(&mut self) {
         if !self.git_on() {

@@ -282,6 +282,41 @@ fn a_render_that_always_panics_leaves_an_emergency_screen_where_save_and_quit_wo
 }
 
 #[test]
+fn the_emergency_screen_shows_the_quit_warning_instead_of_closing_it() {
+    let (d, mut a) = app("emergency-warning");
+    a.health.inject_render(Some(RenderFault::Frames(u32::MAX)));
+    screen(&mut a);
+    screen(&mut a);
+    assert!(a.health.emergency());
+    typed(&mut a, "x");
+    // Saving fails (folder write-protected): the warning must be seen, not closed away.
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&d, fs::Permissions::from_mode(0o555)).unwrap();
+    fs::set_permissions(d.join("main.c"), fs::Permissions::from_mode(0o444)).unwrap();
+    key(&mut a, KeyCode::Char('q'), M::CONTROL | M::SHIFT);
+    let rows = screen(&mut a);
+    fs::set_permissions(&d, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(!a.should_exit());
+    assert!(matches!(a.overlay, myde::overlay::Overlay::Message(_)), "the warning stays open");
+    assert!(rows.iter().any(|r| r.contains("trotzdem beenden")), "{rows:?}");
+    key(&mut a, KeyCode::Char('q'), M::CONTROL | M::SHIFT);
+    assert!(a.should_exit());
+}
+
+#[test]
+fn switched_off_notes_leave_the_notes_panel_alone() {
+    let (_d, mut a) = app_with("notes-panel", "[robust]\nmax_failures = 1\n");
+    a.health.inject(Part::Notes, 1);
+    tick(&mut a);
+    assert!(a.health.is_disabled(Part::Notes));
+    for id in ["ResizeToolWindowLeft", "ActivateFindToolWindow"] {
+        a.set_status("-");
+        myde::actions::dispatch(&mut a, id);
+        assert!(!status(&a).contains("abgeschaltet"), "{id}: {}", status(&a));
+    }
+}
+
+#[test]
 fn a_window_that_breaks_the_render_is_closed_and_counted() {
     let (d, mut a) = app("window-render");
     key(&mut a, KeyCode::Char('1'), M::ALT);
@@ -358,20 +393,25 @@ fn a_failing_terminal_is_restarted_then_switched_off() {
     let (d, mut a) = app("terminal");
     key(&mut a, KeyCode::F(12), M::ALT);
     assert!(a.terminal_focused());
-    assert!(a.term.console.is_some());
+    let old = a.term.console.as_ref().and_then(|c| c.pid()).expect("shell");
     a.health.inject(Part::Terminal, 1);
     tick(&mut a);
     assert!(status(&a).starts_with("Terminal: interner Fehler – neu gestartet"), "{}", status(&a));
-    assert!(a.term.console.is_none() && !a.term.open, "shell dropped, window closed");
-    // Alt+F12 starts a fresh shell.
-    key(&mut a, KeyCode::F(12), M::ALT);
-    assert!(a.terminal_focused() && a.term.console.is_some());
-    a.health.inject(Part::Terminal, 2);
-    tick(&mut a);
-    key(&mut a, KeyCode::F(12), M::ALT);
-    tick(&mut a);
+    // A new shell at once, still focused: keys typed on never land in the file.
+    let new = a.term.console.as_ref().and_then(|c| c.pid()).expect("a new shell");
+    assert_ne!(old, new);
+    assert!(a.terminal_focused());
+    assert!(!std::path::Path::new(&format!("/proc/{old}")).exists(), "the old shell was reaped");
+    let before = a.docs[0].doc.rope().to_string();
+    typed(&mut a, "echo x");
+    assert_eq!(a.docs[0].doc.rope().to_string(), before);
+    // Two more failures in its tick switch it off.
+    for _ in 0..2 {
+        a.health.inject(Part::Terminal, 1);
+        tick(&mut a);
+    }
     assert!(a.health.is_disabled(Part::Terminal));
-    assert!(!a.term.open && !a.terminal_focused());
+    assert!(!a.term.open && !a.terminal_focused() && a.term.console.is_none());
     key(&mut a, KeyCode::F(12), M::ALT);
     assert!(!a.term.open);
     assert!(status(&a).starts_with("Terminal ist nach wiederholten internen Fehlern abgeschaltet"), "{}", status(&a));

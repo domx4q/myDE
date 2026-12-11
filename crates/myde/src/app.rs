@@ -431,7 +431,7 @@ impl App {
                 self.docs.push(DocView::new(doc));
                 self.restore_breakpoints(self.docs.len() - 1);
                 self.restore_bookmarks(self.docs.len() - 1);
-                self.lsp.ensure_started(&self.docs);
+                self.isolate(Part::Lsp, |a| a.lsp.ensure_started(&a.docs));
                 self.activate(self.docs.len() - 1);
             }
             Err(e) => self.set_error(format!("{}: {e}", path.display())),
@@ -450,7 +450,7 @@ impl App {
                 self.docs.push(DocView::new(Document::from_loaded(path.to_path_buf(), l)));
                 self.restore_breakpoints(self.docs.len() - 1);
                 self.restore_bookmarks(self.docs.len() - 1);
-                self.lsp.ensure_started(&self.docs);
+                self.isolate(Part::Lsp, |a| a.lsp.ensure_started(&a.docs));
                 Some(self.docs.len() - 1)
             }
             Err(e) => {
@@ -814,19 +814,18 @@ impl App {
         if let Some(e) = errors.pop() {
             self.set_error(format!("Journal: {e}"));
         }
-        let log_of = |i: usize| edited.iter().find(|e| e.0 == i).map_or(&[][..], |e| e.2.as_slice());
         for i in 0..self.docs.len() {
-            self.folds_after_event(i, log_of(i));
+            let log = edited.iter().find(|e| e.0 == i).map_or(&[][..], |e| e.2.as_slice());
+            self.folds_after_event(i, log);
+            #[cfg(feature = "lsp")]
+            self.usages_after_event(i, log);
+            #[cfg(feature = "lsp")]
+            self.inlays_after_event(i, log);
         }
         #[cfg(feature = "lsp")]
-        self.isolate(Part::Lsp, |a| {
-            for i in 0..a.docs.len() {
-                a.usages_after_event(i, log_of(i));
-                a.inlays_after_event(i, log_of(i));
-            }
-            a.safe_delete_after_event();
-            a.signature_after_event();
-        });
+        self.safe_delete_after_event();
+        #[cfg(feature = "lsp")]
+        self.signature_after_event();
         for (_, path, log, active) in edited {
             self.places_after_edit(&path, &log, active);
         }
