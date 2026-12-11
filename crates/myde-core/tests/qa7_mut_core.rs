@@ -6,7 +6,7 @@ use myde_core::Settings;
 use myde_core::edit::{
     backspace, copy_text, enter, indent_lines, paste, start_new_line_before, tab, type_char, unindent_lines,
 };
-use myde_core::testutil::{doc, run, run_in, show, st};
+use myde_core::testutil::{doc, run, show, st};
 
 fn typed(s: &str, c: char) -> String {
     run(s, |d| Some(type_char(d, &st(), c)))
@@ -14,7 +14,7 @@ fn typed(s: &str, c: char) -> String {
 
 #[cfg(any(feature = "lang-sql", feature = "lang-shell", feature = "lang-rust", feature = "lang-python"))]
 fn typed_in(name: &str, s: &str, c: char) -> String {
-    run_in(name, s, |d| Some(type_char(d, &st(), c)))
+    myde_core::testutil::run_in(name, s, |d| Some(type_char(d, &st(), c)))
 }
 
 fn bs(s: &str) -> String {
@@ -125,7 +125,7 @@ fn rust_char_literals_and_lifetimes_in_the_line_before() {
     // Inside a character literal that is still being typed a `"` is text.
     assert_eq!(typed_in("t.rs", "let c = '\\u{1F600}|", '"'), "let c = '\\u{1F600}\"|");
     // Backspace in `'|'` (a char) takes both.
-    assert_eq!(run_in("t.rs", "'|'", |d| Some(backspace(d, &st()))), "|");
+    assert_eq!(myde_core::testutil::run_in("t.rs", "'|'", |d| Some(backspace(d, &st()))), "|");
 }
 
 #[cfg(feature = "lang-python")]
@@ -140,7 +140,7 @@ fn python_third_quote_opens_or_closes_a_docstring() {
     // A fourth quote is no new docstring.
     assert_eq!(typed_in("t.py", "x = \"\"\"|", '"'), "x = \"\"\"\"|");
     // Backspace in `"""|"""` takes back the third quote: an empty string stays.
-    assert_eq!(run_in("t.py", "x = \"\"\"|\"\"\"", |d| Some(backspace(d, &st()))), "x = \"\"|");
+    assert_eq!(myde_core::testutil::run_in("t.py", "x = \"\"\"|\"\"\"", |d| Some(backspace(d, &st()))), "x = \"\"|");
 }
 
 #[test]
@@ -222,7 +222,7 @@ fn enter_after_an_opener_indents_and_a_comment_or_string_does_not() {
 #[cfg(feature = "lang-js")]
 #[test]
 fn enter_after_a_parenthesis_indents_outside_c() {
-    let en = |s: &str| run_in("t.js", s, |d| Some(enter(d, &st())));
+    let en = |s: &str| myde_core::testutil::run_in("t.js", s, |d| Some(enter(d, &st())));
     assert_eq!(en("f(|)"), "f(\n    |\n)");
     assert_eq!(en("f(|"), "f(\n    |");
 }
@@ -230,7 +230,7 @@ fn enter_after_a_parenthesis_indents_outside_c() {
 #[cfg(feature = "lang-python")]
 #[test]
 fn python_colon_indents_without_a_closing_line() {
-    let en = |s: &str| run_in("t.py", s, |d| Some(enter(d, &st())));
+    let en = |s: &str| myde_core::testutil::run_in("t.py", s, |d| Some(enter(d, &st())));
     assert_eq!(en("if x:|)"), "if x:\n    |)");
     assert_eq!(en("x = 'a:'|"), "x = 'a:'\n|", "a colon in a string");
     assert_eq!(en("if x:  # ja|"), "if x:  # ja\n    |");
@@ -239,7 +239,7 @@ fn python_colon_indents_without_a_closing_line() {
 #[cfg(feature = "lang-shell")]
 #[test]
 fn shell_keywords_open_blocks() {
-    let en = |s: &str| run_in("t.sh", s, |d| Some(enter(d, &st())));
+    let en = |s: &str| myde_core::testutil::run_in("t.sh", s, |d| Some(enter(d, &st())));
     assert_eq!(en("if true; then|"), "if true; then\n    |");
     assert_eq!(en("for i in 1 2; do|"), "for i in 1 2; do\n    |");
     assert_eq!(en("else|"), "else\n    |");
@@ -248,9 +248,10 @@ fn shell_keywords_open_blocks() {
     assert_eq!(en("echo done|"), "echo done\n|");
 }
 
+#[cfg(feature = "lang-data")]
 #[test]
 fn enter_in_a_makefile_rule_starts_the_recipe_with_a_tab() {
-    let en = |s: &str| run_in("Makefile", s, |d| Some(enter(d, &st())));
+    let en = |s: &str| myde_core::testutil::run_in("Makefile", s, |d| Some(enter(d, &st())));
     assert_eq!(en("all: main.o|"), "all: main.o\n\t|");
     assert_eq!(en("CC := gcc|"), "CC := gcc\n|");
     // Not in another language.
@@ -611,17 +612,20 @@ fn backspace_between_quotes_in_c_takes_one_pair_only() {
 #[cfg(feature = "lang-rust")]
 #[test]
 fn backspace_after_a_closed_rust_string_takes_one_quote() {
-    assert_eq!(run_in("t.rs", "\"a\"|\"b\"", |d| Some(backspace(d, &st()))), "\"a|\"b\"");
+    assert_eq!(myde_core::testutil::run_in("t.rs", "\"a\"|\"b\"", |d| Some(backspace(d, &st()))), "\"a|\"b\"");
 }
 
 #[cfg(feature = "lang-python")]
 #[test]
 fn python_backspace_takes_three_closers_only_after_three_openers() {
-    let bsp = |s: &str| run_in("t.py", s, |d| Some(backspace(d, &st())));
+    let bsp = |s: &str| myde_core::testutil::run_in("t.py", s, |d| Some(backspace(d, &st())));
     assert_eq!(bsp("x = \"\"\"|\"\"\" + y"), "x = \"\"| + y");
     assert_eq!(bsp("\"|\"\"\""), "|\"\"");
     // A colon right after a string still opens the block.
-    assert_eq!(run_in("t.py", "if x == \"a\":|", |d| Some(enter(d, &st()))), "if x == \"a\":\n    |");
+    assert_eq!(
+        myde_core::testutil::run_in("t.py", "if x == \"a\":|", |d| Some(enter(d, &st()))),
+        "if x == \"a\":\n    |"
+    );
 }
 
 #[test]
