@@ -70,6 +70,33 @@ fn saved_text(d: &Path) -> String {
     fs::read_to_string(d.join("main.c")).unwrap()
 }
 
+thread_local! {
+    /// Panics of this test thread so far (see `panic_hook`).
+    static PANICS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Each panic of this test thread takes 15 ms more, like on a slow PC.
+    static SLOW_PANICS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// One process-wide panic hook for all tests (setting one per test races between threads): it
+/// counts the panics of each thread and slows them down where asked, then reports as before.
+fn panic_hook() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let prev = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            PANICS.with(|p| p.set(p.get() + 1));
+            if SLOW_PANICS.with(std::cell::Cell::get) {
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
+            prev(info);
+        }));
+    });
+}
+
+fn panics() -> usize {
+    PANICS.with(std::cell::Cell::get)
+}
+
 /// Brings `a` onto the emergency screen (every render panics).
 fn emergency(a: &mut App) {
     a.health.inject_render(Some(RenderFault::Frames(u32::MAX)));
@@ -117,15 +144,9 @@ fn sf_r1_an_invisible_dialog_on_the_emergency_screen_lets_save_and_quit_through(
 #[test]
 fn sf_r2_a_failing_reset_switches_the_part_off_without_recursion() {
     use myde::health::Part;
-    let me = std::thread::current().name().map(str::to_string);
-    let prev = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        // A slow machine: each panic report of this test takes 15 ms.
-        if std::thread::current().name().map(str::to_string) == me {
-            std::thread::sleep(std::time::Duration::from_millis(15));
-        }
-        prev(info);
-    }));
+    // A slow machine: each panic report of this test takes 15 ms.
+    panic_hook();
+    SLOW_PANICS.with(|s| s.set(true));
     let (d, mut a) = app_with("sf-r2", "[robust]\nmax_failures = 100\nwindow_secs = 1\n");
     a.health.inject(Part::Tree, 1);
     a.health.inject_reset(Part::Tree, u32::MAX);
@@ -366,4 +387,65 @@ fn sf_r6_isolate_false_at_runtime_switches_everything_on_again() {
     assert!(!a.config.robust.isolate, "applied: {:?}", a.status());
     assert!(!a.health.is_disabled(Part::Tree), "the tree is on again");
     assert!(!a.health.emergency(), "no emergency screen left");
+}
+
+// ---- SF-R7: health.rs mutations the tests did not notice ----
+
+/// M6: the emergency screen tries a real frame only after an event, so a broken render costs at
+/// most one panic (backtrace, crash.log entry) per key, not one per frame.
+#[test]
+fn sf_r7_the_emergency_screen_retries_only_after_an_event() {
+    panic_hook();
+    let (_d, mut a) = app("sf-r7-m6");
+    emergency(&mut a);
+    let before = panics();
+    for _ in 0..3 {
+        assert_eq!(screen(&mut a)[0], "myDE: Darstellungsfehler.");
+    }
+    assert_eq!(panics(), before, "no render tried without an event");
+    key(&mut a, KeyCode::Right, M::NONE);
+    screen(&mut a);
+    screen(&mut a);
+    assert_eq!(panics(), before + 1, "one try per event");
+}
+
+/// M9: „Komponenten neu starten“ gives a part switched off fresh state: the tree is read again and
+/// shows a file made while it was off.
+#[test]
+fn sf_r7_restarting_components_reads_the_tree_again() {
+    use myde::health::Part;
+    let (d, mut a) = app("sf-r7-m9");
+    a.health.inject(Part::Tree, 3);
+    for _ in 0..3 {
+        tick(&mut a);
+    }
+    assert!(a.health.is_disabled(Part::Tree));
+    fs::write(d.join("neu.c"), "int neu;\n").unwrap();
+    assert!(a.tree.tree.index_of(Path::new("neu.c")).is_none(), "read before the file was made");
+    a.restart_components();
+    assert!(!a.health.is_disabled(Part::Tree));
+    assert!(a.tree.tree.index_of(Path::new("neu.c")).is_some(), "read again");
+}
+
+/// M12: the reset of the language server part really restarts the server: a new process gets the
+/// open document again.
+#[cfg(feature = "lsp")]
+#[test]
+fn sf_r7_the_lsp_reset_restarts_the_server() {
+    use myde::health::Part;
+    let d = tmp("sf-r7-m12", "");
+    let rec = fake_lsp(&d, myde_lsp::serde_json::json!({}));
+    let mut a = lsp_app(&d);
+    assert!(pump(&mut a, |a| a.lsp.is_ready()));
+    assert!(pump(&mut a, |_| recorded(&rec).matches("textDocument/didOpen").count() == 1));
+    a.health.inject(Part::Lsp, 1);
+    tick(&mut a);
+    assert_eq!(a.health.failures(Part::Lsp), 1);
+    tick(&mut a);
+    assert!(pump(&mut a, |a| a.lsp.is_ready()));
+    assert!(
+        pump(&mut a, |_| recorded(&rec).matches("textDocument/didOpen").count() == 2),
+        "a new server got the document: {}",
+        recorded(&rec)
+    );
 }
