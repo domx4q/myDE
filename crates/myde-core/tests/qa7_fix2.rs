@@ -256,3 +256,66 @@ fn extract_after_many_labels_is_fast() {
     let r = myde_core::extract::region(&Rope::from_str(back), Lang::C, 4, 4).unwrap();
     assert_eq!(r.loop_start, Some(back.find("again:").unwrap()));
 }
+
+// ---- MC3/F1: shell keywords only where a command starts ----
+
+/// The words of `line` the shell lexer marks as keywords.
+#[cfg(feature = "lang-shell")]
+fn shell_keywords(line: &str) -> Vec<String> {
+    use myde_core::lexer::{LexState, Tok, lex_line};
+    let sh = Lang::from_name("sh").unwrap();
+    let chars: Vec<char> = line.chars().collect();
+    lex_line(sh, line, LexState::Normal)
+        .0
+        .iter()
+        .filter(|s| s.tok == Tok::Keyword)
+        .map(|s| chars[s.start..s.end].iter().collect())
+        .collect()
+}
+
+#[cfg(feature = "lang-shell")]
+#[test]
+fn shell_keywords_only_in_command_position() {
+    let kw = |line: &str| shell_keywords(line).join(" ");
+    // Arguments are words like any other.
+    assert_eq!(kw("echo then"), "echo");
+    assert_eq!(kw("printf '%s\\n' do done fi else elif esac"), "printf");
+    assert_eq!(kw("git log --until yesterday"), "");
+    assert_eq!(kw("x=$(basename $f) # then"), "");
+    // Where a command starts: line start, after `;`, `&&`, `||`, `|`, `&`, `(`, `{`, `!`, `)` of a
+    // case pattern and after the words that are followed by a command.
+    assert_eq!(kw("if true; then"), "if true then");
+    assert_eq!(kw("  fi"), "fi");
+    assert_eq!(kw("for i in 1 2; do echo $i; done"), "for in do echo done");
+    assert_eq!(kw("while read -r l; do :; done < f"), "while read do done");
+    assert_eq!(kw("[ -f x ] && if a; then b; fi || until c; do d; done"), "if then fi until do done");
+    assert_eq!(kw("x=$(if a; then echo y; else echo n; fi)"), "if then echo else echo fi");
+    assert_eq!(kw("a | while read l; do :; done & wait"), "while read do done wait");
+    assert_eq!(kw("( if a; then b; fi ); { if c; then d; fi; }"), "if then fi if then fi");
+    assert_eq!(kw("if ! then_x; then :; fi"), "if then fi");
+    assert_eq!(kw("then if a; then b; fi"), "then if then fi");
+    assert_eq!(kw("  a) if b; then c; fi ;;"), "if then fi");
+    assert_eq!(kw("esac"), "esac");
+    assert_eq!(kw("else echo x"), "else echo");
+    // Found in /usr/bin (pass, wx-config): the end of one compound command, `for name do`.
+    assert_eq!(kw("\tesac done"), "esac done");
+    assert_eq!(kw("if a; then { b; } else c; fi"), "if then else fi");
+    assert_eq!(kw("for arg do"), "for do");
+    assert_eq!(kw("dd if=/dev/zero of=x"), "");
+}
+
+#[cfg(feature = "lang-shell")]
+#[test]
+fn enter_after_a_keyword_as_argument_keeps_the_indent() {
+    use myde_core::edit::enter;
+    use myde_core::testutil::{run_in, st};
+    let en = |s: &str| run_in("t.sh", s, |d| Some(enter(d, &st())));
+    assert_eq!(en("echo then|"), "echo then\n|");
+    assert_eq!(en("echo do|"), "echo do\n|");
+    assert_eq!(en("printf '%s' else|"), "printf '%s' else\n|");
+    // As before.
+    assert_eq!(en("if true; then|"), "if true; then\n    |");
+    assert_eq!(en("while :; do|"), "while :; do\n    |");
+    assert_eq!(en("[ -n \"$x\" ] && if a; then|"), "[ -n \"$x\" ] && if a; then\n    |");
+    assert_eq!(en("else|"), "else\n    |");
+}

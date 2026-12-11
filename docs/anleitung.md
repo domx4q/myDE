@@ -411,7 +411,9 @@ SQLite-Datei. Live Templates: `sel`, `selj` (JOIN), `selg` (GROUP BY), `ins`, `u
 
 **Einrückung:** Enter rückt nach `{`, `[`, in Python und YAML nach `:`, in Shell-Skripten nach `then`,
 `do`, `else` und `case … in` eine Stufe ein, außer in C und C++ auch nach `(`; ein Kommentar dahinter
-stört nicht. Python: nach `"""` steht das Ende `"""` schon da.
+stört nicht. Shell-Wörter wie `then`, `fi` oder `done` zählen nur dort, wo ein Befehl beginnt (am
+Zeilenanfang, nach `;`, `&&`, `|` …); als Argument (`echo then`) sind sie gewöhnliche Wörter, ohne
+Farbe und ohne Einrückung. Python: nach `"""` steht das Ende `"""` schon da.
 
 **`.editorconfig`:** Hat das Projekt eine `.editorconfig` (vom Ordner der Datei aufwärts bis
 `root = true`), gelten ihre `indent_style`, `indent_size` und `tab_width` des passenden Abschnitts
