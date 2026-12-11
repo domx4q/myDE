@@ -60,7 +60,7 @@ impl CallTree {
                 let file = n.target.0.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
                 let count = if n.count > 1 { format!(" ({}×)", n.count) } else { String::new() };
                 let repeat = if n.repeat { " ↻" } else { "" };
-                format!("{}{}  {file}:{}{count}{repeat}", "  ".repeat(n.depth), n.name, n.target.1.0 + 1)
+                format!("{}{}  {file}:{}{count}{repeat}", "  ".repeat(n.depth), n.name, u64::from(n.target.1.0) + 1)
             })
             .collect()
     }
@@ -272,5 +272,27 @@ impl App {
         if let Some(n) = tree.nodes.get(i) {
             self.go_to_lsp_place(n.target.0.clone(), n.target.1);
         }
+    }
+}
+
+#[cfg(test)]
+mod qa7_tests {
+    use super::*;
+
+    /// A server may name any u32 line; the row shows it without overflowing.
+    #[test]
+    fn row_of_the_last_u32_line() {
+        let node = |name: &str, line: u32| CallNode {
+            depth: 0,
+            item: Value::Null,
+            name: name.into(),
+            target: (PathBuf::from("/p/a.c"), (line, 0)),
+            count: 0,
+            expanded: false,
+            loading: false,
+            repeat: false,
+        };
+        let tree = CallTree { incoming: true, nodes: vec![node("f", u32::MAX), node("g", 0)], generation: 0 };
+        assert_eq!(tree.rows(), ["f  a.c:4294967296", "g  a.c:1"]);
     }
 }
