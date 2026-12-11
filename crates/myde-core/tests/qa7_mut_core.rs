@@ -12,6 +12,7 @@ fn typed(s: &str, c: char) -> String {
     run(s, |d| Some(type_char(d, &st(), c)))
 }
 
+#[cfg(any(feature = "lang-sql", feature = "lang-shell", feature = "lang-rust", feature = "lang-python"))]
 fn typed_in(name: &str, s: &str, c: char) -> String {
     run_in(name, s, |d| Some(type_char(d, &st(), c)))
 }
@@ -711,4 +712,36 @@ fn lines_added_or_removed_inside_big_equal_text() {
     let no_end = old.strip_suffix('\n').unwrap();
     assert!(hunks(&old, no_end).is_empty());
     assert!(diff_lines(no_end, &old).iter().all(|d| d.tag == Tag::Equal));
+}
+
+#[test]
+fn line_commands_place_carets_from_the_right_line() {
+    // Duplicating below another line: the caret keeps its column in the copy.
+    assert_eq!(run("ab\nc|d\nef", |d| Some(duplicate(d))), "ab\ncd\nc|d\nef");
+    let dl = |s: &str| run(s, |d| Some(delete_line(d, &st())));
+    // The column is taken on the line that follows, not on the deleted one.
+    assert_eq!(dl("abc|\nx\nyyyy"), "x|\nyyyy");
+    // Deleting the last line: the caret goes to the line before, after earlier deletions.
+    assert_eq!(dl("ab\ncd\nef|"), "ab\ncd|");
+    assert_eq!(dl("a|\nb\ncccc\nxy|"), "b|\ncc|cc");
+    assert_eq!(dl("ab\n«c\nxyz»"), "ab|");
+    // A first block that does not start the text.
+    assert_eq!(dl("x\na|\nbc\nd|\nef"), "x\nb|c\ne|f");
+    // Blocks with neighbours of different length move by their own neighbour.
+    assert_eq!(run("a|\nxx\nb|\nyyy", |d| move_lines(d, false)), "xx\na|\nyyy\nb|");
+}
+
+#[test]
+fn rolling_back_a_block_at_the_end_keeps_the_old_final_line_break() {
+    let rolled = |old: &str, new: &str| {
+        let h = hunks(old, new);
+        assert_eq!(h.len(), 1, "{old:?} → {new:?}");
+        splice(new, rollback(old, new, &h[0]))
+    };
+    assert_eq!(rolled("a\n", "b"), "a\n");
+    assert_eq!(rolled("a", "b\n"), "a");
+    assert_eq!(rolled("x\na\n", "x\nb"), "x\na\n");
+    assert_eq!(rolled("x\na", "x\nb\n"), "x\na");
+    assert_eq!(rolled("x\n", "x\nb"), "x\n");
+    assert_eq!(rolled("x\nb", "x\n"), "x\nb");
 }
