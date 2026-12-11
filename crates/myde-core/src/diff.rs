@@ -610,3 +610,53 @@ mod qa_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod qa7_tests {
+    use super::*;
+
+    /// Every sequence of up to `n` lines over the words "x" and "y".
+    fn all(n: usize) -> Vec<Vec<&'static str>> {
+        let mut out = vec![vec![]];
+        for len in 1..=n {
+            for bits in 0..1u32 << len {
+                out.push((0..len).map(|i| if bits >> i & 1 == 1 { "x" } else { "y" }).collect());
+            }
+        }
+        out
+    }
+
+    fn lcs_len(a: &[&str], b: &[&str]) -> usize {
+        let mut t = vec![vec![0; b.len() + 1]; a.len() + 1];
+        for i in (0..a.len()).rev() {
+            for j in (0..b.len()).rev() {
+                t[i][j] = if a[i] == b[j] { t[i + 1][j + 1] + 1 } else { t[i + 1][j].max(t[i][j + 1]) };
+            }
+        }
+        t[0][0]
+    }
+
+    #[test]
+    fn myers_finds_a_shortest_valid_script_for_every_small_input() {
+        let seqs = all(6);
+        for a in &seqs {
+            for b in &seqs {
+                let tags = myers(a, b).expect("few edits");
+                let (mut i, mut j) = (0, 0);
+                for t in &tags {
+                    match t {
+                        Tag::Equal => {
+                            assert_eq!(a[i], b[j], "{a:?} → {b:?}: {tags:?}");
+                            (i, j) = (i + 1, j + 1);
+                        }
+                        Tag::Delete => i += 1,
+                        Tag::Insert => j += 1,
+                    }
+                }
+                assert_eq!((i, j), (a.len(), b.len()), "{a:?} → {b:?}: {tags:?}");
+                let equal = tags.iter().filter(|t| **t == Tag::Equal).count();
+                assert_eq!(equal, lcs_len(a, b), "{a:?} → {b:?}: {tags:?}");
+            }
+        }
+    }
+}
