@@ -119,6 +119,10 @@ fn parse(text: &str) -> (bool, Vec<Section>) {
 /// Whether the section `glob` covers `rel`, the file's path below the `.editorconfig`. A glob
 /// without `/` matches the file name in every folder, one with `/` the path from there.
 fn section_matches(glob: &str, rel: &[char]) -> bool {
+    // Real globs are short; a longer one would only cost time and stack (a project's file).
+    if glob.chars().count() > MAX_GLOB_CHARS {
+        return false;
+    }
     let glob = match glob.strip_prefix('/') {
         Some(g) => g.to_string(),
         None if glob.contains('/') => glob.to_string(),
@@ -127,13 +131,16 @@ fn section_matches(glob: &str, rel: &[char]) -> bool {
     alternatives(&glob).iter().any(|g| glob_match(&g.chars().collect::<Vec<_>>(), rel))
 }
 
-/// At most this many globs from one section's `{a,b}`: `{a,b}` 40 times would be 2^40.
-const MAX_ALTERNATIVES: usize = 4096;
+/// The longest section glob read; a longer section matches nothing.
+const MAX_GLOB_CHARS: usize = 1024;
+
+/// At most this many bytes of globs from one section's `{a,b}`: `{a,b}` 40 times would be 2^40.
+const MAX_ALTERNATIVE_BYTES: usize = 64 * 1024;
 
 /// The globs `{a,b}` stands for (nested too); braces without a comma are plain characters. None
-/// (a section that matches nothing) beyond `MAX_ALTERNATIVES`.
+/// (a section that matches nothing) beyond `MAX_ALTERNATIVE_BYTES`.
 fn alternatives(glob: &str) -> Vec<String> {
-    let mut left = MAX_ALTERNATIVES;
+    let mut left = MAX_ALTERNATIVE_BYTES;
     expand(glob, &mut left).unwrap_or_default()
 }
 
@@ -167,7 +174,7 @@ fn expand(glob: &str, left: &mut usize) -> Option<Vec<String>> {
         }
         i += 1;
     }
-    *left = left.checked_sub(1)?;
+    *left = left.checked_sub(glob.len().max(1))?;
     Some(vec![glob.to_string()])
 }
 
@@ -178,7 +185,8 @@ fn glob_match(p: &[char], s: &[char]) -> bool {
 }
 
 /// `failed`: the (pattern, path) rests already known not to match, by length. Without it every
-/// further `*` multiplies the work by the path's length (`*a*a*a…b`: minutes).
+/// further `*` multiplies the work by the path's length (`*a*a*a…b`: minutes). A star either ends
+/// here or takes one more character: at most pattern + path calls deep.
 fn matches(p: &[char], s: &[char], failed: &mut HashSet<(usize, usize)>) -> bool {
     if failed.contains(&(p.len(), s.len())) {
         return false;
@@ -187,10 +195,11 @@ fn matches(p: &[char], s: &[char], failed: &mut HashSet<(usize, usize)>) -> bool
         [] => s.is_empty(),
         ['*', '*', rest @ ..] => {
             rest.strip_prefix(&['/']).is_some_and(|r| matches(r, s, failed))
-                || (0..=s.len()).any(|i| matches(rest, &s[i..], failed))
+                || matches(rest, s, failed)
+                || (!s.is_empty() && matches(p, &s[1..], failed))
         }
         ['*', rest @ ..] => {
-            (0..=s.len()).take_while(|&i| i == 0 || s[i - 1] != '/').any(|i| matches(rest, &s[i..], failed))
+            matches(rest, s, failed) || (s.first().is_some_and(|&c| c != '/') && matches(p, &s[1..], failed))
         }
         ['?', rest @ ..] => s.first().is_some_and(|&c| c != '/') && matches(rest, &s[1..], failed),
         ['[', rest @ ..] if rest.contains(&']') => {
@@ -310,6 +319,26 @@ mod qa7_tests {
         assert!(!section_matches(&("*a".repeat(30) + "b"), &name));
         assert!(!section_matches(&("**a".repeat(30) + "b"), &name));
         assert!(section_matches(&"*a".repeat(30), &name));
+    }
+
+    #[test]
+    fn a_huge_section_header_is_ignored_instead_of_overflowing_the_stack() {
+        let name: Vec<char> = "a".repeat(60).chars().collect();
+        assert!(!section_matches(&"*".repeat(400_000), &name));
+        assert!(!section_matches(&("{".to_string() + &"aaaaaaaa,".repeat(3000) + "a}"), &name));
+        assert!(section_matches(&"*".repeat(1000), &name), "a long but sane glob still counts");
+    }
+
+    #[test]
+    fn long_alternatives_stay_within_a_byte_budget() {
+        // 512 alternatives of 959 characters each: about 500 KB, over the budget.
+        let glob = "{a,b}".repeat(9) + &"?".repeat(950);
+        let name: Vec<char> = ("a".repeat(9) + &"x".repeat(950)).chars().collect();
+        assert!(!section_matches(&glob, &name));
+        // 8 alternatives of the same length are fine.
+        let glob = "{a,b}".repeat(3) + &"?".repeat(950);
+        let name: Vec<char> = ("a".repeat(3) + &"x".repeat(950)).chars().collect();
+        assert!(section_matches(&glob, &name));
     }
 
     #[test]
