@@ -265,9 +265,10 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-mutants@27.1.0
-      # The checkout is the merge into the target branch: HEAD^1 is that branch.
+      # The checkout is the merge into the target branch: HEAD^1 is that branch. cargo-mutants
+      # counts shards from 0.
       - name: Mutanten in den geänderten Zeilen
-        run: scripts/mutants.sh --diff HEAD^1 -j 1 --max 45 -- --shard "$SHARD/3" --cargo-arg=--locked --annotations github
+        run: scripts/mutants.sh --diff HEAD^1 -j 1 --max 45 -- --shard "$((SHARD - 1))/3" --cargo-arg=--locked --annotations github
         env:
           SHARD: ${{ matrix.shard }}
       - name: Ergebnisse sichern
