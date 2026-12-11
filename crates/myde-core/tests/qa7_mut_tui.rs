@@ -404,6 +404,35 @@ mod markdown_view {
     }
 }
 
+/// Python triple quotes: a lone quote pair inside does not end the string, three equal letters
+/// start none.
+#[cfg(feature = "lang-python")]
+#[test]
+fn python_triple_quotes_need_three_quotes() {
+    let py = lang("python");
+    assert_eq!(strings(py, r#"x = """a"b"c""" + y"#, LexState::Normal).0, [r#""""a"b"c""""#]);
+    assert!(toks(py, "aaa = 1", Tok::String).is_empty());
+}
+
+/// Shell: a `'` inside `${…}` within double quotes is no quote; `$'…'` strings anywhere.
+#[cfg(feature = "lang-shell")]
+#[test]
+fn shell_quotes_inside_parameters_and_ansi_strings() {
+    let sh = shell();
+    assert_eq!(strings(sh, r#"echo "${x'}" ok"#, LexState::Normal).0, [r#""${x'}""#]);
+    assert_eq!(strings(sh, r#"echo "$(echo "${x'}")" ok"#, LexState::Normal).0, [r#""$(echo "${x'}")""#]);
+    assert_eq!(strings(sh, r#"y=${a:-"${x'}"} ok"#, LexState::Normal), (vec![], LexState::Normal));
+    assert_eq!(strings(sh, "echo $'a b' c", LexState::Normal).0, ["$'a b'"]);
+    assert_eq!(strings(sh, "x=1; echo $'a' b c d e", LexState::Normal).0, ["$'a'"]);
+}
+
+/// An indented inner attribute ends at its own bracket.
+#[cfg(feature = "lang-rust")]
+#[test]
+fn indented_inner_attribute() {
+    assert_eq!(toks(lang("rust"), "   #![a[0]] x", Tok::Preproc), ["#![a[0]]"]);
+}
+
 /// Extract Function: which loop stands around the selected lines (a `break` or a variable read in
 /// the next round depends on it).
 mod extract_loops {
