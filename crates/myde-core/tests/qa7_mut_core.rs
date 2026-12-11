@@ -314,3 +314,82 @@ fn typing_over_a_selection_with_surround_off_replaces_and_can_be_undone() {
     assert!(d.undo());
     assert_eq!(d.rope().to_string(), "abc x");
 }
+
+// ---- lines.rs ----
+
+use myde_core::lines::{comment_block, comment_line, cut, delete_line, duplicate, join_lines, move_lines, toggle_case};
+
+#[test]
+fn carets_on_neighbouring_lines_move_as_one_block_others_alone() {
+    assert_eq!(run("a|\nb|\nc", |d| move_lines(d, false)), "c\na|\nb|");
+    assert_eq!(run("a|\nx\nb|\ny", |d| move_lines(d, false)), "x\na|\ny\nb|");
+    assert_eq!(run("x\na|\ny\nb|", |d| move_lines(d, true)), "a|\nx\nb|\ny");
+    assert_eq!(run("x\n«ab»\ny", |d| move_lines(d, true)), "«ab»\nx\ny");
+    assert_eq!(run("x\n»ab«\ny", |d| move_lines(d, false)), "x\ny\n»ab«");
+}
+
+#[test]
+fn deleting_several_lines_keeps_the_column_on_each_following_line() {
+    assert_eq!(run("a|\nbc\nd|\nef", |d| Some(delete_line(d, &st()))), "b|c\ne|f");
+    assert_eq!(run("ab\ncd|", |d| Some(delete_line(d, &st()))), "ab|");
+    assert_eq!(run("abc\nde|f\ng", |d| Some(delete_line(d, &st()))), "abc\ng|");
+    assert_eq!(run("a\n«b\nc»", |d| Some(delete_line(d, &st()))), "a|");
+}
+
+#[test]
+fn cutting_whole_lines_of_several_carets() {
+    let mut d = doc("a|\nb\nc|");
+    let (e, text, whole) = cut(&d, &st());
+    d.apply(e).unwrap();
+    assert_eq!((text.as_str(), whole), ("a\nc\n", true));
+    assert_eq!(d.rope().to_string(), "b");
+}
+
+#[test]
+fn duplicating_with_several_carets() {
+    assert_eq!(run("a|b\ncd|", |d| Some(duplicate(d))), "ab\na|b\ncd\ncd|");
+    assert_eq!(run("»ab«", |d| Some(duplicate(d))), "ab«ab»");
+}
+
+#[test]
+fn joining_lines_puts_one_blank_where_words_meet() {
+    assert_eq!(run("a |\nb", join_lines), "a |b", "a blank is there already");
+    assert_eq!(run("f(x|\n)", join_lines), "f(x|)");
+    assert_eq!(run("a|\n", join_lines), "a|");
+    assert_eq!(run("a|\n\nb", join_lines), "a|\nb");
+    assert_eq!(run("«a\n\nb»", join_lines), "a| b");
+    assert_eq!(run("«a\n   \n  b»", join_lines), "a| b");
+    assert_eq!(run("«\nb»", join_lines), "|b");
+    assert_eq!(run("a\nb|", join_lines), "a\nb|", "the last line joins nothing");
+    assert_eq!(run("a|\nb\nc|\nd", join_lines), "a| b\nc| d");
+}
+
+#[test]
+fn toggling_case_keeps_direction_and_caret() {
+    assert_eq!(run("»aBc«", |d| Some(toggle_case(d))), "»ABC«");
+    assert_eq!(run("«ABc»", |d| Some(toggle_case(d))), "«ABC»");
+    assert_eq!(run("«AB1»", |d| Some(toggle_case(d))), "«ab1»");
+    assert_eq!(run("x Fo|o y", |d| Some(toggle_case(d))), "x FO|O y");
+    assert_eq!(run("a|b c|d", |d| Some(toggle_case(d))), "A|B C|D");
+}
+
+#[test]
+fn line_comments_with_several_carets_and_blank_lines() {
+    let cl = |s: &str| run(s, |d| comment_line(d, &st()));
+    assert_eq!(cl("a|\nb|"), "//a|\n//b|");
+    assert_eq!(cl("//a|\nb|"), "////a|\n//b|", "not all commented: all get one more");
+    assert_eq!(cl("«//a\n  //b»"), "«a\n  b»");
+    // Only blank lines: they are commented.
+    assert_eq!(cl("«\n\n»x"), "«//\n//\n»x");
+    assert_eq!(cl("\tx|\ny"), "//\tx\ny|");
+}
+
+#[test]
+fn block_comment_around_the_caret_is_removed() {
+    assert_eq!(run("a /* x| */ b", comment_block), "a  x|  b");
+    assert_eq!(run("/*a*/ x| /*b*/", comment_block), "/*a*/ x/*|*/ /*b*/", "outside: a new one");
+    assert_eq!(run("s = \"/* |*/\";", comment_block), "s = \"/* /*|*/*/\";", "not in a string");
+    assert_eq!(run("«/**/»", comment_block), "|");
+    assert_eq!(run("«/*»", comment_block), "«/*/**/»", "too short to be a comment");
+    assert_eq!(run("a| b|", comment_block), "a/*|*/ b/*|*/");
+}
