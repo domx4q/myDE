@@ -585,6 +585,23 @@ mod qa7_mut_data_tests {
     }
 
     #[test]
+    fn files_of_one_name_trashed_in_the_same_millisecond_all_come_back() {
+        let d = tmp_in(&std::env::temp_dir(), "same-ms");
+        let t = Trash::new(d.join("trash"), TRASH_MAX);
+        let mut stored = Vec::new();
+        for text in ["1", "2", "3"] {
+            fs::write(d.join("a.c"), text).unwrap();
+            stored.push(t.put(&d.join("a.c"), 7, &[]).unwrap());
+        }
+        for (s, text) in stored.iter().zip(["1", "2", "3"]).rev() {
+            t.restore(s).unwrap();
+            assert_eq!(fs::read_to_string(d.join("a.c")).unwrap(), text);
+            fs::remove_file(d.join("a.c")).unwrap();
+        }
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn moving_to_another_file_system_copies_then_deletes() {
         // /dev/shm is a tmpfs; skipped where it is missing or on the same file system.
         let (a, b) = (std::env::temp_dir(), Path::new("/dev/shm"));
