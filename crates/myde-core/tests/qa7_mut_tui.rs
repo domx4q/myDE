@@ -573,13 +573,18 @@ mod extract_region {
         use myde_core::extract::{Pass, Var, build, names};
         let t = "void f(int *k, int n) {\n    n = --k;\nk = 1;\n}\n";
         let rope = Rope::from_str(t);
-        let r = region(&rope, Lang::C, 1, 2).unwrap();
-        let n: Vec<String> = names(&rope, Lang::C, &r).into_iter().map(|(n, _)| n).collect();
-        assert_eq!(n, ["n", "k"]);
         let vars = [Var { name: "k".into(), ty: "int".into(), pass: Pass::Pointer }];
-        let (changes, _) = build(&rope, Lang::C, &r, &vars, "teil", "    ");
-        assert!(changes[0].text.contains("n = --(*k);"), "{:?}", changes[0].text);
-        assert!(changes[0].text.contains("(*k) = 1;"), "{:?}", changes[0].text);
+        let body = |line: usize| {
+            let r = region(&rope, Lang::C, line, line).unwrap();
+            let n: Vec<String> = names(&rope, Lang::C, &r).into_iter().map(|(n, _)| n).collect();
+            (n, build(&rope, Lang::C, &r, &vars, "teil", "    ").0[0].text.clone())
+        };
+        let (n, f) = body(1);
+        assert_eq!(n, ["n", "k"]);
+        assert!(f.contains("n = --(*k);"), "{f:?}");
+        let (n, f) = body(2);
+        assert_eq!(n, ["k"]);
+        assert!(f.contains("(*k) = 1;"), "{f:?}");
     }
 
     /// `continue` needs its loop selected; another block among the lines does not count.
