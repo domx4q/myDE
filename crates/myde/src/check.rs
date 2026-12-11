@@ -307,7 +307,18 @@ pub fn clipboard_item(wayland: bool, x11: bool, has: impl Fn(&str) -> bool) -> I
     }
 }
 
-fn clipboard() -> Item {
+fn clipboard(cfg: &Config) -> Item {
+    // `[clipboard] copy` is tried first; the built-in tools stay the fallback.
+    if let Some(own) = cfg.clipboard.copy.first().filter(|p| !p.is_empty()) {
+        return match paths::on_path(own) {
+            true => Item::ok("Zwischenablage", format!("{own} ([clipboard] copy)")),
+            false => Item::warn(
+                "Zwischenablage",
+                format!("{own} ([clipboard] copy) nicht gefunden"),
+                "es gelten wl-copy, xclip, xsel bzw. OSC 52",
+            ),
+        };
+    }
     let path: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
     let has = |t: &str| path.iter().any(|d| d.join(t).is_file());
     clipboard_item(std::env::var_os("WAYLAND_DISPLAY").is_some(), std::env::var_os("DISPLAY").is_some(), has)
@@ -976,7 +987,7 @@ pub fn run_all(cfg: &Config, config_dir: &Path, dir: &Path) -> Vec<Item> {
     let mut items = tool_items(cfg, dir);
     items.push(terminal_item(query_tty(), std::env::var("TERM").ok(), std::env::var("COLORTERM").ok()));
     items.push(gui(dir));
-    items.push(clipboard());
+    items.push(clipboard(cfg));
     items.push(utf8());
     items.push(backups());
     items.push(settings(config_dir));

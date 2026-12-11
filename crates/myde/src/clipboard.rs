@@ -1,4 +1,5 @@
-//! Clipboard: internal copy plus system clipboard via wl-copy/xclip/xsel, OSC 52 as fallback.
+//! Clipboard: internal copy plus system clipboard via `[clipboard] copy/paste` of config.toml,
+//! then wl-copy/xclip/xsel, OSC 52 as fallback.
 
 use std::io::{Read, Write};
 use std::process::{Child, Command, Stdio};
@@ -10,6 +11,9 @@ pub struct Clipboard {
     system: bool,
     /// Copied texts, newest first (Ctrl+Shift+V); only in memory.
     history: Vec<(String, bool)>,
+    /// `[clipboard] copy` / `paste`: tried before the built-in tools (empty: none).
+    copy: Vec<String>,
+    paste: Vec<String>,
 }
 
 const TIMEOUT: Duration = Duration::from_millis(500);
@@ -19,7 +23,26 @@ const HISTORY_MAX_BYTES: usize = 1 << 20;
 
 impl Clipboard {
     pub fn new(system: bool) -> Self {
-        Self { text: String::new(), whole_line: false, system, history: Vec::new() }
+        Self {
+            text: String::new(),
+            whole_line: false,
+            system,
+            history: Vec::new(),
+            copy: Vec::new(),
+            paste: Vec::new(),
+        }
+    }
+
+    /// With the programs of `[clipboard]` tried first.
+    pub fn with_commands(mut self, cfg: &crate::config::ClipboardConfig) -> Self {
+        self.set_commands(cfg);
+        self
+    }
+
+    /// Takes the programs of `[clipboard]` (config.toml saved while running).
+    pub fn set_commands(&mut self, cfg: &crate::config::ClipboardConfig) {
+        self.copy = cfg.copy.clone();
+        self.paste = cfg.paste.clone();
     }
 
     pub fn set(&mut self, text: String, whole_line: bool) {
@@ -30,7 +53,7 @@ impl Clipboard {
     /// Like `set`, without an entry in the history.
     pub fn set_quiet(&mut self, text: String, whole_line: bool) {
         if self.system {
-            system_set(&text);
+            system_set(&self.copy, &text);
         }
         self.text = text;
         self.whole_line = whole_line;
@@ -59,7 +82,7 @@ impl Clipboard {
     /// Text and whether it was copied as whole lines (JetBrains line paste).
     pub fn get(&self) -> (String, bool) {
         if self.system {
-            if let Some(t) = system_get() {
+            if let Some(t) = system_get(&self.paste) {
                 if !t.is_empty() && t != self.text {
                     return (t, false);
                 }
@@ -69,8 +92,20 @@ impl Clipboard {
     }
 }
 
-fn tools(copy: bool) -> Vec<(&'static str, &'static [&'static str])> {
-    tools_for(copy, std::env::var_os("WAYLAND_DISPLAY").is_some(), std::env::var_os("DISPLAY").is_some())
+/// The programs tried in order: the own one (`[clipboard]`), then the session's tools.
+fn tools(own: &[String], copy: bool) -> Vec<(String, Vec<String>)> {
+    let builtin = tools_for(copy, std::env::var_os("WAYLAND_DISPLAY").is_some(), std::env::var_os("DISPLAY").is_some());
+    candidates(own, builtin)
+}
+
+/// `own` (unless empty or without a program name) before `builtin`.
+fn candidates(own: &[String], builtin: Vec<(&'static str, &'static [&'static str])>) -> Vec<(String, Vec<String>)> {
+    let mut v: Vec<(String, Vec<String>)> = Vec::new();
+    if let Some(prog) = own.first().filter(|p| !p.is_empty()) {
+        v.push((prog.clone(), own[1..].to_vec()));
+    }
+    v.extend(builtin.into_iter().map(|(t, args)| (t.to_string(), args.iter().map(|a| a.to_string()).collect())));
+    v
 }
 
 /// The tools tried in a Wayland and/or X11 session, in order.
@@ -105,10 +140,10 @@ pub(crate) fn wait_with_timeout(child: &mut Child, timeout: Duration) -> bool {
     }
 }
 
-fn system_set(text: &str) {
-    for (cmd, args) in tools(true) {
+fn system_set(own: &[String], text: &str) {
+    for (cmd, args) in tools(own, true) {
         let spawned =
-            Command::new(cmd).args(args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+            Command::new(&cmd).args(args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
         let Ok(mut child) = spawned else { continue };
         // Written from a thread: a tool that never reads (hung X server) would block on a pipe
         // fuller than 64 KiB; the timeout kills it, which ends the write.
@@ -128,10 +163,10 @@ fn system_set(text: &str) {
     let _ = out.flush();
 }
 
-fn system_get() -> Option<String> {
-    for (cmd, args) in tools(false) {
+fn system_get(own: &[String]) -> Option<String> {
+    for (cmd, args) in tools(own, false) {
         let spawned =
-            Command::new(cmd).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
+            Command::new(&cmd).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
         let Ok(mut child) = spawned else { continue };
         let mut stdout = child.stdout.take()?;
         let reader = std::thread::spawn(move || {
@@ -173,6 +208,19 @@ mod tests {
         assert_eq!(base64(b"Ma"), "TWE=");
         assert_eq!(base64(b"M"), "TQ==");
         assert_eq!(base64(b""), "");
+    }
+
+    #[test]
+    fn own_programs_come_first() {
+        let builtin = tools_for(true, true, true);
+        let names = |v: &[(String, Vec<String>)]| v.iter().map(|(t, _)| t.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&candidates(&[], builtin.clone())), ["wl-copy", "xclip", "xsel"]);
+        assert_eq!(names(&candidates(&["".into(), "x".into()], builtin.clone())), ["wl-copy", "xclip", "xsel"]);
+        let own: Vec<String> = ["sh", "-c", "cat > /tmp/x"].map(String::from).to_vec();
+        let c = candidates(&own, builtin);
+        assert_eq!(c[0], ("sh".to_string(), vec!["-c".to_string(), "cat > /tmp/x".to_string()]));
+        assert_eq!(c[1].0, "wl-copy");
+        assert_eq!(candidates(&own, Vec::new()).len(), 1);
     }
 
     #[test]

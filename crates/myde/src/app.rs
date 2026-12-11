@@ -268,6 +268,7 @@ impl App {
         let recent_file = opts.state_dir.join("recent").join(format!("{}.txt", hash_path(&root)));
         let bookmarks_file = opts.state_dir.join("bookmarks").join(format!("{}.txt", hash_path(&root)));
         let places_file = opts.state_dir.join("places").join(format!("{}.txt", hash_path(&root)));
+        let clipboard = Clipboard::new(opts.system_clipboard).with_commands(&config.clipboard);
         let mut app = App {
             docs: Vec::new(),
             active: 0,
@@ -280,7 +281,7 @@ impl App {
             glossary: Vec::new(),
             theme: Theme::darcula(),
             overlay: Overlay::None,
-            clipboard: Clipboard::new(opts.system_clipboard),
+            clipboard,
             last_query: Query::default(),
             last_path_query: Query::default(),
             hint: None,

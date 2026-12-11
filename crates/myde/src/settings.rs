@@ -540,6 +540,7 @@ impl App {
         // Functions and the language server stay as started (Spec 14.2: after a restart).
         cfg.features = self.config.features.clone();
         cfg.lsp = self.config.lsp.clone();
+        self.clipboard.set_commands(&cfg.clipboard);
         let old = std::mem::replace(&mut self.config, cfg);
         self.settings = self.config.settings();
         let h = &self.config.history;
