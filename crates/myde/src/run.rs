@@ -200,9 +200,11 @@ fn sanitizer_report(lines: &[String]) -> bool {
 }
 
 /// Names of the PBM/PGM/PPM files in `dir` written since `since` (by the program that ran),
-/// sorted, at most three; a folder of more than 10000 entries is looked at only so far.
+/// sorted, at most three; a folder of more than 10000 entries is looked at only so far. 10 ms
+/// earlier count too: coarse file-system timestamps date a file up to a tick before the start.
 #[cfg(feature = "media")]
 fn written_pictures(dir: &Path, since: std::time::SystemTime) -> Vec<String> {
+    let since = since.checked_sub(std::time::Duration::from_millis(10)).unwrap_or(since);
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut names: Vec<String> = entries
         .take(10_000)
@@ -1547,6 +1549,23 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// File systems with coarse timestamps can date a file written right after the start a tick
+    /// earlier: a few milliseconds before the start still count, a second before does not.
+    #[cfg(feature = "media")]
+    #[test]
+    fn written_pictures_allow_a_coarse_timestamp() {
+        let d = std::env::temp_dir().join(format!("myde-run-written-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let start = std::time::SystemTime::now();
+        for (name, before) in [("neu.pbm", 5), ("alt.ppm", 1000)] {
+            let f = std::fs::File::create(d.join(name)).unwrap();
+            f.set_modified(start - std::time::Duration::from_millis(before)).unwrap();
+        }
+        assert_eq!(written_pictures(&d, start), ["neu.pbm"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn sanitizer_reports_are_summaries_or_ubsan_places() {
