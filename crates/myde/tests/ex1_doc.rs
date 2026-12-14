@@ -335,18 +335,19 @@ fn man_width_follows_the_popup() {
 
 #[test]
 fn man_sections_per_language_and_an_empty_list_switch_man_off() {
+    // c and plaintext exist in every build (klausur has no shell or Markdown language).
     let d = tmp("man-cfg");
-    let cfg = fake_man(&d) + "\n[doc.man_sections]\nshellscript = [\"8\"]\nmarkdown = []\n";
-    let mut a = app_with(&d, Some(("fw.sh", "iptables -L\n")), &cfg);
+    let cfg = fake_man(&d) + "\n[doc.man_sections]\nc = [\"2\"]\nplaintext = []\n";
+    let mut a = app_with(&d, Some(("a.c", "n = read(0, b, 1);\n")), &cfg);
     assert_eq!(a.status(), None, "valid settings: {:?}", a.status());
-    caret_at(&mut a, "iptables", 0);
+    caret_at(&mut a, "read", 0);
     ctrl_q(&mut a);
-    assert_eq!(doc_lines(&a)[0], "── man 8 iptables ──");
-    assert_eq!(args(&d), ["-P cat 8 iptables"]);
+    assert_eq!(doc_lines(&a)[0], "── man 2 read ──");
+    assert_eq!(args(&d), ["-P cat 2 read"]);
 
-    let d = tmp("man-cfg-md");
-    let cfg = fake_man(&d) + "\n[doc.man_sections]\nmarkdown = []\n";
-    let mut a = app_with(&d, Some(("n.md", "sed\n")), &cfg);
+    let d = tmp("man-cfg-txt");
+    let cfg = fake_man(&d) + "\n[doc.man_sections]\nplaintext = []\n";
+    let mut a = app_with(&d, Some(("n.txt", "sed\n")), &cfg);
     caret_at(&mut a, "sed", 0);
     ctrl_q(&mut a);
     assert!(matches!(a.overlay, Overlay::None));
@@ -356,10 +357,10 @@ fn man_sections_per_language_and_an_empty_list_switch_man_off() {
 #[test]
 fn broken_man_settings_are_reported_and_fall_back() {
     let d = tmp("man-bad");
-    let cfg = fake_man(&d) + "\n[doc.man_sections]\nshellscript = [\"8; rm\"]\n";
+    let cfg = fake_man(&d) + "\n[doc.man_sections]\ndefault = [\"8; rm\"]\n";
     let mut a = app_with(&d, Some(("fw.sh", "iptables -L\n")), &cfg);
     let status = a.status().unwrap_or_default().to_string();
-    assert!(status.contains("[doc.man_sections] shellscript"), "{status}");
+    assert!(status.contains("[doc.man_sections] default"), "{status}");
     caret_at(&mut a, "iptables", 0);
     ctrl_q(&mut a);
     // The built-in order 1, 8 applies.

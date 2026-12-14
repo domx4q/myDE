@@ -922,7 +922,7 @@ In `[doc]` der `config.toml`; ohne Eintrag gilt der Standard:
 |---|---|---|
 | `inspect_numbers` | `true` | `Ctrl+Q` auf einer Zahl, einem Zeichen, einer IP-Adresse oder Markierung zeigt Bits und Bytes (`false`: Hover und `man` wie früher; „Wert untersuchen“ bleibt) |
 | `man_command` | `["man"]` | Programm und erste Argumente, dahinter `-P cat <Abschnitt> <Wort>` bzw. `-k <Wort>`; `[]` schaltet Handbuchseiten ab, z. B. `["man", "-L", "de"]` |
-| `[doc.man_sections]` | c, cpp: `["3", "2"]`, sonst `["1", "8"]` | Abschnitte, die zuerst gesucht werden, je Sprache (Namen wie bei `[lsp.<id>]`, `default` = alle ohne eigenen Eintrag); danach sucht `man` überall; `[]` = keine Handbuchseite für diese Sprache |
+| `[doc.man_sections]` | c, cpp: `["3", "2"]`, sonst `["1", "8"]` | Abschnitte, die zuerst gesucht werden, je Sprache (Namen wie bei `[lsp.<id>]`, `plaintext` für Text, `default` = alle ohne eigenen Eintrag); danach sucht `man` überall; `[]` = keine Handbuchseite für diese Sprache |
 
 Beispiel: `[doc.man_sections]` mit `shellscript = ["8", "1"]` und `c = ["3", "3p", "2"]`. Ein Abschnitt
 ist ein kurzer Name aus Buchstaben und Ziffern (`1`, `8`, `3p`); andere Werte meldet die Statusleiste,

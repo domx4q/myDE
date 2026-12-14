@@ -389,7 +389,8 @@ pub(crate) fn problems(text: &str) -> Option<String> {
                 // [doc.man_sections] c = ["3", "2"]
                 Some(own) if name == "doc" && k == "man_sections" => {
                     for (id, v) in own {
-                        if id != "default" {
+                        // `plaintext` (text files) is no language `Lang::from_name` knows.
+                        if id != "default" && id != "plaintext" {
                             unknown.extend(unknown_language("doc.man_sections", id));
                         }
                         wrong.extend(man_sections_problem(id, v));
@@ -1001,7 +1002,7 @@ mod ex1_doc_tests {
     #[test]
     fn doc_problems_name_the_entry() {
         assert_eq!(problems("[doc]\ninspect_numbers = false\nman_command = []\n"), None);
-        assert_eq!(problems("[doc.man_sections]\nc = [\"3\", \"3p\"]\ndefault = []\n"), None);
+        assert_eq!(problems("[doc.man_sections]\nc = [\"3\", \"3p\"]\ndefault = []\nplaintext = []\n"), None);
         let p = problems("[doc.man_sections]\nshellscript = [\"8; rm\"]\n").unwrap();
         assert!(p.contains("[doc.man_sections] shellscript: Abschnitte"), "{p}");
         let p = problems("[doc]\nman_command = [\"\"]\n").unwrap();
