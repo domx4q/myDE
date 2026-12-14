@@ -104,7 +104,7 @@ impl Feature {
             Feature::Terminal => "Alt+F12",
             Feature::FindInPath => "Ctrl+Shift+F / Ctrl+Shift+R",
             Feature::Notes => "Notizbaum Alt+2, Notizbereich Alt+3, Markdown-Leseansicht",
-            Feature::Media => "PDFs als Text, Bilder in kitty, externer Betrachter",
+            Feature::Media => "PDFs als Text, Bilder in kitty, PBM/XBM als Blockgrafik, externer Betrachter",
             Feature::EmbeddedNotes => "Notizen im Programm (release.sh --embed-notes)",
             Feature::Debugger => "Shift+F9, Haltepunkt Ctrl+F8, F7/F8/F9, Debug-Fenster Alt+5 (gdb ≥ 14)",
             Feature::Git => "Änderungen am Rand, Commit Ctrl+K, Push Ctrl+Shift+K, Diff, Annotate",
@@ -188,7 +188,8 @@ impl Feature {
                 "ResizeToolWindowLeft",
                 "ResizeToolWindowRight",
             ],
-            Feature::Media | Feature::EmbeddedNotes => &[],
+            Feature::Media => &["myDE.ImagePreview"],
+            Feature::EmbeddedNotes => &[],
             Feature::Debugger => &[
                 "Debug",
                 "ToggleLineBreakpoint",

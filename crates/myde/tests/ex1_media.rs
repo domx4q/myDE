@@ -1,0 +1,239 @@
+//! Round ex1, area media: PBM/PGM/PPM/XBM pictures as block graphics — the picture window
+//! (`myDE.ImagePreview`, Ctrl+Shift+A „Bildvorschau“) and picture notes in the notes panel.
+
+use myde::app::{App, Options};
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use ratatui::buffer::Buffer;
+use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers as M};
+use ratatui::style::Color;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+fn tmp(name: &str) -> PathBuf {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let d = std::env::temp_dir().join(format!("myde-ex1-media-{name}-{}-{nanos}", std::process::id()));
+    fs::create_dir_all(d.join("proj")).unwrap();
+    fs::create_dir_all(d.join("config/notes")).unwrap();
+    d
+}
+
+/// myDE on `proj/<files>` (config and state outside the project); `config` is added to config.toml.
+fn app(d: &Path, files: &[&str], config: &str) -> App {
+    fs::write(
+        d.join("config/config.toml"),
+        format!("[lsp]\ncommand = []\n\n[editor]\nautosave_idle_ms = 60000\n\n{config}\n"),
+    )
+    .unwrap();
+    App::new(Options {
+        files: files.iter().map(|f| d.join("proj").join(f)).collect(),
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    })
+}
+
+fn key(a: &mut App, code: KeyCode, mods: M) {
+    a.handle_event(Event::Key(KeyEvent::new(code, mods)));
+    a.after_event();
+}
+
+fn typ(a: &mut App, s: &str) {
+    for c in s.chars() {
+        key(a, KeyCode::Char(c), M::NONE);
+    }
+}
+
+/// Ctrl+Shift+A „Bildvorschau“ Enter, with real keys.
+fn preview_action(a: &mut App) {
+    key(a, KeyCode::Char('a'), M::CONTROL | M::SHIFT);
+    typ(a, "Bildvorschau");
+    key(a, KeyCode::Enter, M::NONE);
+}
+
+/// The next poll of the picture window (and of everything else on the tick).
+fn poll(a: &mut App, after: Duration) {
+    a.tick(Instant::now() + after);
+    a.after_event();
+}
+
+fn draw(a: &mut App, w: u16, h: u16) -> Buffer {
+    let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    term.backend().buffer().clone()
+}
+
+fn row(buf: &Buffer, y: u16) -> String {
+    (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_string()).collect()
+}
+
+fn screen(buf: &Buffer) -> String {
+    (0..buf.area.height).map(|y| row(buf, y) + "\n").collect()
+}
+
+/// The half-block cells, row by row: (x, y, upper pixel, lower pixel).
+fn blocks(buf: &Buffer) -> Vec<(u16, u16, Color, Color)> {
+    let mut v = Vec::new();
+    for y in 0..buf.area.height {
+        for x in 0..buf.area.width {
+            let c = &buf[(x, y)];
+            if c.symbol() == "▀" {
+                v.push((x, y, c.fg, c.bg));
+            }
+        }
+    }
+    v
+}
+
+const BLACK: Color = Color::Rgb(0, 0, 0);
+const WHITE: Color = Color::Rgb(255, 255, 255);
+
+#[test]
+fn preview_follows_the_file_a_program_rewrites() {
+    let d = tmp("follow");
+    // Black top left, white top right: the first block cell is black.
+    fs::write(d.join("proj/test.pbm"), "P1\n2 2\n1 0\n0 1\n").unwrap();
+    let mut a = app(&d, &["test.pbm"], "");
+    preview_action(&mut a);
+    assert!(a.status().unwrap_or_default().contains("Bildvorschau: test.pbm"), "{:?}", a.status());
+    let buf = draw(&mut a, 100, 30);
+    let text = screen(&buf);
+    assert!(text.contains("Bildvorschau test.pbm (Esc)"), "{text}");
+    assert!(text.contains("PBM 2×2 Pixel, vergrößert"), "{text}");
+    let first = blocks(&buf)[0];
+    assert_eq!((first.2, first.3), (BLACK, BLACK), "{text}");
+    assert!(first.0 >= 50, "at the right side of the screen: {first:?}");
+
+    // The program writes the file again (now raw P4 and inverted): the window follows.
+    fs::write(d.join("proj/test.pbm"), b"P4\n2 2\n\x40\x80").unwrap();
+    poll(&mut a, Duration::from_secs(1));
+    let buf = draw(&mut a, 100, 30);
+    let first = blocks(&buf)[0];
+    assert_eq!((first.2, first.3), (WHITE, WHITE), "{}", screen(&buf));
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn xbm_in_the_editor_is_shown_from_the_unsaved_text() {
+    let d = tmp("xbm");
+    let src = "#define p_width 8\n#define p_height 2\nstatic unsigned char p_bits[] = { 0x00, ";
+    fs::write(d.join("proj/bild.c"), src).unwrap();
+    let mut a = app(&d, &["bild.c"], "");
+    preview_action(&mut a);
+    let text = screen(&draw(&mut a, 140, 30));
+    assert!(text.contains("XBM 8×2 Pixel – Datei unvollständig (8 von 16 Pixeln)"), "{text}");
+
+    key(&mut a, KeyCode::End, M::CONTROL);
+    typ(&mut a, "0xff };");
+    poll(&mut a, Duration::from_secs(1));
+    let buf = draw(&mut a, 100, 30);
+    let text = screen(&buf);
+    assert!(text.contains("XBM 8×2 Pixel,"), "complete now: {text}");
+    // Upper row white, lower row black (enlarged: several cell rows each).
+    let b = blocks(&buf);
+    let (first, last) = (b[0], b[b.len() - 1]);
+    assert_eq!((first.2, first.3, last.2, last.3), (WHITE, WHITE, BLACK, BLACK));
+    assert_eq!(fs::read_to_string(d.join("proj/bild.c")).unwrap(), src, "nothing was saved: the tab's text counts");
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn esc_closes_the_window_and_the_action_toggles_it() {
+    let d = tmp("esc");
+    fs::write(d.join("proj/test.pbm"), "P1 1 1 1").unwrap();
+    let mut a = app(&d, &["test.pbm"], "");
+    preview_action(&mut a);
+    assert!(!blocks(&draw(&mut a, 80, 24)).is_empty());
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(blocks(&draw(&mut a, 80, 24)).is_empty(), "Esc closes it");
+    preview_action(&mut a);
+    assert!(!blocks(&draw(&mut a, 80, 24)).is_empty());
+    // Keys go on to the editor while it is open.
+    typ(&mut a, "x");
+    assert!(a.docs[a.active].doc.rope().to_string().starts_with("xP1"));
+    preview_action(&mut a);
+    assert!(blocks(&draw(&mut a, 80, 24)).is_empty(), "the same file again closes it");
+    assert_eq!(a.status().as_deref(), Some("Bildvorschau geschlossen"));
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn file_selected_in_the_project_tree_and_a_file_not_written_yet() {
+    let d = tmp("tree");
+    fs::write(d.join("proj/a.c"), "int main(void) { return 0; }\n").unwrap();
+    fs::write(d.join("proj/test.pbm"), "P2 1 1 255 0").unwrap();
+    let mut a = app(&d, &["a.c"], "");
+    key(&mut a, KeyCode::Char('1'), M::ALT);
+    while a.tree_selected_path().is_some_and(|p| !p.ends_with("test.pbm")) {
+        let before = a.tree_selected_path();
+        key(&mut a, KeyCode::Down, M::NONE);
+        assert_ne!(before, a.tree_selected_path(), "test.pbm is in the tree");
+    }
+    preview_action(&mut a);
+    let text = screen(&draw(&mut a, 100, 30));
+    assert!(text.contains("Bildvorschau test.pbm") && text.contains("PGM 1×1 Pixel"), "{text}");
+
+    // The program has not written it yet: the window waits for it.
+    fs::remove_file(d.join("proj/test.pbm")).unwrap();
+    poll(&mut a, Duration::from_secs(1));
+    let text = screen(&draw(&mut a, 100, 30));
+    assert!(text.contains("test.pbm gibt es (noch) nicht"), "{text}");
+    fs::write(d.join("proj/test.pbm"), "P1 3 1 1 1 1").unwrap();
+    poll(&mut a, Duration::from_secs(2));
+    let text = screen(&draw(&mut a, 100, 30));
+    assert!(text.contains("PBM 3×1 Pixel"), "{text}");
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn broken_and_huge_files_say_why() {
+    let d = tmp("broken");
+    fs::write(d.join("proj/gross.pbm"), "P4 100000 100000\n").unwrap();
+    fs::write(d.join("proj/kurz.pgm"), "P2 4 4 15 1 2 3").unwrap();
+    let mut a = app(&d, &["gross.pbm", "kurz.pgm"], "[media]\nmax_megapixels = 1\n");
+    preview_action(&mut a);
+    let text = screen(&draw(&mut a, 120, 30));
+    assert!(text.contains("Datei unvollständig (3 von 16 Pixeln)"), "{text}");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    key(&mut a, KeyCode::Left, M::ALT);
+    assert!(a.docs[a.active].doc.path.ends_with("gross.pbm"));
+    preview_action(&mut a);
+    let text = screen(&draw(&mut a, 120, 30));
+    assert!(text.contains("Bild zu groß: 100000×100000 Pixel (höchstens 1000000)"), "{text}");
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn picture_notes_are_drawn_in_the_notes_panel() {
+    let d = tmp("note");
+    let xbm = "#define s_width 2\n#define s_height 2\nstatic char s_bits[] = { 0x01, 0x02 };\n";
+    fs::write(d.join("config/notes/smiley.xbm"), xbm).unwrap();
+    let mut a = app(&d, &[], "");
+    assert!(a.open_note("smiley.xbm"));
+    let buf = draw(&mut a, 100, 30);
+    let text = screen(&buf);
+    assert!(text.contains("XBM 2×2 Pixel, vergrößert"), "{text}");
+    let b = blocks(&buf);
+    assert_eq!((b[0].2, b[0].3), (BLACK, BLACK), "{text}");
+
+    // Switched off: the note is text again, as before.
+    let d2 = tmp("note-off");
+    fs::write(d2.join("config/notes/smiley.xbm"), xbm).unwrap();
+    let mut a = app(&d2, &[], "[media]\npreview = false\n");
+    assert!(a.open_note("smiley.xbm"));
+    assert!(a.docs[a.active].doc.rope().to_string().contains("s_bits"));
+    assert!(blocks(&draw(&mut a, 100, 30)).is_empty());
+    preview_action(&mut a);
+    assert_eq!(a.status().as_deref(), Some("Bildvorschau ist aus ([media] preview = false in config.toml)"));
+    let _ = fs::remove_dir_all(&d);
+    let _ = fs::remove_dir_all(&d2);
+}
+
+#[test]
+fn odd_media_values_are_reported_and_fall_back() {
+    let d = tmp("config");
+    let a = app(&d, &[], "[media]\nrefresh_ms = 5\n");
+    assert!(a.status().unwrap_or_default().contains("[media] refresh_ms = 5 geht nicht"), "{:?}", a.status());
+    let _ = fs::remove_dir_all(&d);
+}

@@ -148,6 +148,9 @@ pub struct App {
     /// Picture wanted by the last frame and picture on screen: note path and cell area.
     pub(crate) image_want: Option<(PathBuf, ratatui::layout::Rect)>,
     pub(crate) image_shown: Option<(PathBuf, ratatui::layout::Rect)>,
+    /// PBM/XBM block graphics: the picture window and the shown picture note.
+    #[cfg(feature = "media")]
+    pub(crate) pictures: crate::media::Pictures,
     /// Terminal tool window (Alt+F12).
     pub term: crate::terminal::TermState,
     /// Run window (Alt+4), build and program.
@@ -324,6 +327,8 @@ impl App {
             graphics: false,
             image_want: None,
             image_shown: None,
+            #[cfg(feature = "media")]
+            pictures: Default::default(),
             term: Default::default(),
             run: Default::default(),
             debug: Default::default(),
@@ -889,6 +894,8 @@ impl App {
         }
         self.isolate(Part::Tree, |a| a.tick_tree(now));
         self.isolate(Part::Notes, |a| a.tick_notes(now));
+        #[cfg(feature = "media")]
+        self.isolate(Part::Notes, |a| a.tick_preview(now));
         #[cfg(feature = "find-in-path")]
         self.isolate(Part::FindInPath, |a| a.poll_find_path(now));
         self.poll_consoles(now);

@@ -309,7 +309,7 @@ pub fn render_message(buf: &mut Buffer, area: Rect, title: &str, text: &str, the
 }
 
 /// `line` in rows of at most `max` cells: broken at spaces, a longer word (a path) anywhere.
-fn wrap(line: &str, max: usize) -> Vec<&str> {
+pub fn wrap(line: &str, max: usize) -> Vec<&str> {
     let mut rows = Vec::new();
     let mut rest = line;
     // Measured up to the end of each row only: the width of all the rest per row made long

@@ -1,8 +1,11 @@
-//! PDFs and images in the notes (Spec 7.6): text of a PDF, private copies, the external viewer.
+//! PDFs and images in the notes (Spec 7.6): text of a PDF, private copies, the external viewer;
+//! PBM/PGM/PPM/XBM pictures as block graphics in the notes panel and the picture window.
 
 use crate::app::App;
 use crate::docview::{DocView, NoteLock};
 use myde_core::Document;
+use myde_core::image::{self, Cells, Picture};
+use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use std::io::Write;
 use std::os::unix::process::CommandExt;
@@ -238,7 +241,227 @@ pub fn pdf_text(cmd: &[String], file: &Path, limit: Duration) -> Result<String, 
     }
 }
 
+/// What a picture was made from: the file's stamp, the version of an open tab, an embedded note.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Seen {
+    File(Option<myde_core::fileio::Stamp>),
+    Tab(u64),
+    Note,
+}
+
+/// A decoded picture and its last fit into the room on screen.
+struct Shown {
+    path: PathBuf,
+    seen: Seen,
+    picture: Result<Picture, String>,
+    fit: Option<((usize, usize), Option<Cells>)>,
+}
+
+impl Shown {
+    /// The picture in `cols`×`rows` cells, computed again only when the room changes.
+    fn cells(&mut self, cols: usize, rows: usize) -> Option<&Cells> {
+        if self.fit.as_ref().is_none_or(|(room, _)| *room != (cols, rows)) {
+            let c = self.picture.as_ref().ok().and_then(|p| image::cells(p, cols, rows));
+            self.fit = Some(((cols, rows), c));
+        }
+        self.fit.as_ref().and_then(|(_, c)| c.as_ref())
+    }
+}
+
+/// The picture window (`myDE.ImagePreview`) and the picture of the shown note.
+#[derive(Default)]
+pub struct Pictures {
+    preview: Option<Preview>,
+    note: Option<Shown>,
+}
+
+/// The picture window: drawn at the right of code and notes panel, the keys stay in the editor;
+/// it follows the file (a program rewriting test.pbm) or the open tab's text (an XBM being typed).
+struct Preview {
+    shown: Shown,
+    /// From the tab of the file (its unsaved text) instead of the disk.
+    tab: bool,
+    polled: Instant,
+}
+
 impl App {
+    /// `myDE.ImagePreview`: the picture of the file selected in the project tree or of the active
+    /// tab; the same file again closes the window.
+    pub(crate) fn toggle_image_preview(&mut self) {
+        if !self.config.media.preview {
+            return self.set_status("Bildvorschau ist aus ([media] preview = false in config.toml)");
+        }
+        let path =
+            if self.tree_focused() { self.tree_selected_path() } else { self.active_doc().map(|d| d.doc.path.clone()) };
+        let Some(path) = path.filter(|p| !p.is_dir()) else {
+            return self.set_error("Bildvorschau: erst eine Datei öffnen oder im Projektbaum wählen");
+        };
+        if self.pictures.preview.as_ref().is_some_and(|p| p.shown.path == path) {
+            self.pictures.preview = None;
+            return self.set_status("Bildvorschau geschlossen");
+        }
+        // A tab's own text, unsaved edits included – but not a PDF/image tab's info text, and not
+        // for netpbm, which is binary (the hex view shows it).
+        let lower = path.to_string_lossy().to_ascii_lowercase();
+        let netpbm = image::is_picture(&lower) && !lower.ends_with(".xbm");
+        let tab = !netpbm && self.docs.iter().any(|d| d.doc.path == path && d.note != Some(NoteLock::Derived));
+        let seen = self.picture_seen(&path, tab);
+        let picture = self.picture_load(&path, seen);
+        let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let follows = if tab { "folgt dem Text" } else { "folgt der Datei" };
+        self.set_status(format!("Bildvorschau: {name} ({follows}) – Esc schließt"));
+        let shown = Shown { path, seen, picture, fit: None };
+        self.pictures.preview = Some(Preview { shown, tab, polled: Instant::now() });
+    }
+
+    /// Esc with nothing else to do: the picture window closes.
+    pub(crate) fn close_preview(&mut self) -> bool {
+        self.pictures.preview.take().is_some()
+    }
+
+    /// Looks every `[media] refresh_ms` whether the picture's file or tab changed and decodes it again.
+    pub(crate) fn tick_preview(&mut self, now: Instant) {
+        if !self.config.media.preview {
+            self.pictures.preview = None;
+        }
+        let every = self.config.media.limits().2;
+        let Some(p) = self.pictures.preview.as_ref().filter(|p| now.saturating_duration_since(p.polled) >= every)
+        else {
+            return;
+        };
+        let (path, tab, old) = (p.shown.path.clone(), p.tab, p.shown.seen);
+        let seen = self.picture_seen(&path, tab);
+        let picture = (seen != old).then(|| self.picture_load(&path, seen));
+        if let Some(p) = &mut self.pictures.preview {
+            p.polled = now;
+            if let Some(picture) = picture {
+                p.shown = Shown { path, seen, picture, fit: None };
+            }
+        }
+    }
+
+    fn picture_seen(&self, path: &Path, tab: bool) -> Seen {
+        if let Some(dv) = self.docs.iter().find(|d| tab && d.doc.path == path) {
+            return Seen::Tab(dv.doc.version());
+        }
+        match myde_core::fileio::stamp(path) {
+            Ok(s) => Seen::File(Some(s)),
+            Err(_) if self.note_rel(path).is_some() => Seen::Note,
+            Err(_) => Seen::File(None),
+        }
+    }
+
+    /// The picture from where `seen` says, within `[media] max_mb` and `max_megapixels`.
+    fn picture_load(&self, path: &Path, seen: Seen) -> Result<Picture, String> {
+        let (max_bytes, max_pixels, _) = self.config.media.limits();
+        let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let too_big =
+            || format!("{name} ist zu groß für die Bildvorschau (über {} MB, [media] max_mb)", max_bytes >> 20);
+        let data = match seen {
+            Seen::Tab(_) => {
+                let dv = self
+                    .docs
+                    .iter()
+                    .find(|d| d.doc.path == path)
+                    .ok_or_else(|| format!("{name} ist nicht mehr offen"))?;
+                if dv.doc.rope().len_bytes() as u64 > max_bytes {
+                    return Err(too_big());
+                }
+                dv.doc.contents().into_bytes()
+            }
+            Seen::File(None) => return Err(format!("{name} gibt es (noch) nicht")),
+            Seen::File(Some(s)) if s.len > max_bytes => return Err(too_big()),
+            Seen::File(Some(_)) => {
+                myde_core::fileio::read_bytes(path, max_bytes).map_err(|e| format!("{name}: {e}"))?
+            }
+            Seen::Note => {
+                let data = self.note_rel(path).and_then(|rel| self.notes.notes.read(&rel));
+                let data = data.ok_or_else(|| format!("{name} gibt es nicht mehr"))?;
+                if data.len() as u64 > max_bytes {
+                    return Err(too_big());
+                }
+                data
+            }
+        };
+        image::decode(&data, max_pixels)
+    }
+
+    /// Block graphics of this frame: the shown picture note in the notes panel (`side`, its body)
+    /// and the picture window at the right of `room` (code and notes panel).
+    pub(crate) fn draw_pictures(&mut self, buf: &mut Buffer, side: Rect, room: Rect) {
+        if !self.config.media.preview {
+            return;
+        }
+        if side.width > 0 {
+            self.draw_note_picture(buf, side);
+        }
+        self.draw_preview(buf, room);
+    }
+
+    fn draw_note_picture(&mut self, buf: &mut Buffer, body: Rect) {
+        let Some(dv) = self.shown_in(true).and_then(|i| self.docs.get(i)) else { return };
+        let path = dv.doc.path.clone();
+        if dv.note != Some(NoteLock::Derived) || !image::is_picture(&path.to_string_lossy()) || body.height < 6 {
+            return;
+        }
+        // A stat per frame: a note edited on disk is shown anew.
+        let seen = self.picture_seen(&path, false);
+        if self.pictures.note.as_ref().is_none_or(|s| s.path != path || s.seen != seen) {
+            let picture = self.picture_load(&path, seen);
+            self.pictures.note = Some(Shown { path, seen, picture, fit: None });
+        }
+        let Some(s) = &mut self.pictures.note else { return };
+        // Below the three info lines; the fourth says how the picture is shown.
+        let area = Rect::new(body.x + 1, body.y + 4, body.width.saturating_sub(2), body.height - 4);
+        s.cells(usize::from(area.width), usize::from(area.height));
+        let cells = s.fit.as_ref().and_then(|(_, c)| c.as_ref());
+        let label = match (&s.picture, cells) {
+            (Err(e), _) => e.clone(),
+            (Ok(p), c) => [p.summary(), c.map(|c| c.zoom.label()).unwrap_or_default()]
+                .into_iter()
+                .filter(|t| !t.is_empty())
+                .collect::<Vec<_>>()
+                .join(", "),
+        };
+        let style = ratatui::style::Style::default().fg(self.theme.gutter_fg).bg(self.theme.bg);
+        buf.set_stringn(area.x, body.y + 3, label, usize::from(area.width), style);
+        if let Some(c) = cells {
+            myde_tui::picture::render_cells(buf, area, c, self.theme.bg);
+        }
+    }
+
+    fn draw_preview(&mut self, buf: &mut Buffer, room: Rect) {
+        let Some(p) = &mut self.pictures.preview else { return };
+        if room.width < 12 || room.height < 5 {
+            return;
+        }
+        let name = p.shown.path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        // At most the right half of the room (but 24 columns), the full height.
+        let max_w = (room.width / 2).max(24).min(room.width);
+        let mut lines = match &p.shown.picture {
+            Ok(pic) => std::iter::once(pic.summary()).chain(pic.notes.iter().cloned()).collect(),
+            Err(e) => vec![e.clone()],
+        };
+        // The scale needs the room, the room the lines: the label is a line of its own when it
+        // does not fit beside the size.
+        let fit = |lines: &[String]| -> Vec<String> {
+            lines.iter().flat_map(|l| myde_tui::overlays::wrap(l, usize::from(max_w - 3))).map(String::from).collect()
+        };
+        let info = fit(&lines);
+        let rows = room.height.saturating_sub(2).saturating_sub(u16::try_from(info.len() + 1).unwrap_or(u16::MAX));
+        let cells = p.shown.cells(usize::from(max_w - 2), usize::from(rows));
+        if let Some(z) = cells.map(|c| c.zoom.label()).filter(|z| !z.is_empty()) {
+            lines[0] = format!("{}, {z}", lines[0]);
+        }
+        let info = fit(&lines);
+        let title = format!("Bildvorschau {name} (Esc)");
+        let text_w = info.iter().chain([&title]).map(|l| l.chars().count() + 2).max().unwrap_or(0);
+        let w = cells.map_or(0, |c| c.cols).max(text_w).saturating_add(2).min(usize::from(max_w)) as u16;
+        let h = (info.len() + cells.map_or(0, |c| c.rows) + 2).min(usize::from(room.height)) as u16;
+        let r = Rect::new(room.right() - w, room.y, w, h);
+        myde_tui::picture::render_picture(buf, r, &title, &info, cells, &self.theme);
+    }
+
     /// Text prepared by release.sh for a PDF note, with page breaks.
     #[cfg(feature = "find-in-path")]
     pub(crate) fn prepared_pdf_text(&self, rel: &str) -> Option<String> {
@@ -247,7 +470,8 @@ impl App {
 
     /// A PDF or image note opens as a read-only tab with text made from it. False for other notes.
     pub(crate) fn open_media_note(&mut self, rel: &str, name: &str, path: PathBuf, bytes: &[u8]) -> bool {
-        if is_image(rel) {
+        // PBM/XBM notes are drawn as block graphics below the info lines (`draw_note_picture`).
+        if is_image(rel) || (self.config.media.preview && image::is_picture(rel)) {
             let text = image_info(name, bytes);
             self.push_derived(path, &text, IMAGE_RO);
             return true;
@@ -313,6 +537,7 @@ impl App {
         let png = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png"));
         if !self.graphics
             || !png
+            || self.pictures.preview.is_some()
             || dv.note != Some(NoteLock::Derived)
             || !matches!(self.overlay, crate::overlay::Overlay::None)
         {
