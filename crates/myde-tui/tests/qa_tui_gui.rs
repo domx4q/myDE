@@ -174,6 +174,12 @@ fn every_widget_survives_every_area_and_stays_inside() {
                 overlays::render_form(b, a, s, &[], 0, s, &t);
             });
             check(&format!("message {tag}"), screen, area, |b, a| overlays::render_message(b, a, s, s, &t));
+            check(&format!("picture {tag}"), screen, area, |b, a| {
+                let p = myde_core::image::decode(b"P1 30 9 1 0 1", 1000).unwrap();
+                let c = myde_core::image::cells(&p, 25, 4).unwrap();
+                myde_tui::picture::render_picture(b, a, s, &lines, Some(&c), &t);
+                myde_tui::picture::render_cells(b, a, &c, t.bg);
+            });
             check(&format!("list dialog {tag}"), screen, area, |b, a| {
                 let d = ListDialog { title: s, items: &lines, selected: 3, diff: &diff, help: s };
                 overlays::render_list_dialog(b, a, &d, &t);
