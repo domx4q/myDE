@@ -351,3 +351,38 @@ fn the_picture_window_belongs_to_the_notes_part() {
     assert!(blocks(&draw(&mut a, 80, 24)).is_empty(), "the picture window was closed");
     let _ = fs::remove_dir_all(&d);
 }
+
+/// An XBM at the top of a C file whose next lines run under the picture window.
+fn long_xbm_app(name: &str) -> (PathBuf, App) {
+    let d = tmp(name);
+    let long = format!("// {}", "x".repeat(90));
+    let src =
+        format!("#define p_width 8\n#define p_height 2\nstatic char p_bits[] = {{ 0x00, 0xff }};\n{long}\n{long}\n");
+    fs::write(d.join("proj/m.c"), src).unwrap();
+    let mut a = app(&d, &["m.c"], "");
+    preview_action(&mut a);
+    (d, a)
+}
+
+#[test]
+fn a_click_on_the_picture_window_does_not_reach_the_code_below() {
+    use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    let (d, mut a) = long_xbm_app("click");
+    let buf = draw(&mut a, 100, 30);
+    let (x, y, _, _) = blocks(&buf)[0];
+    let before = a.docs[a.active].doc.sels().primary().head;
+    for kind in [MouseEventKind::Down(MouseButton::Left), MouseEventKind::Up(MouseButton::Left)] {
+        a.handle_event(Event::Mouse(MouseEvent { kind, column: x, row: y, modifiers: M::NONE }));
+        a.after_event();
+    }
+    assert_eq!(a.docs[a.active].doc.sels().primary().head, before, "the caret stays: {}", screen(&buf));
+    assert!(!blocks(&draw(&mut a, 100, 30)).is_empty(), "the window stays open");
+    // Beside it the click moves the caret as always.
+    std::thread::sleep(Duration::from_millis(450));
+    for kind in [MouseEventKind::Down(MouseButton::Left), MouseEventKind::Up(MouseButton::Left)] {
+        a.handle_event(Event::Mouse(MouseEvent { kind, column: 20, row: y, modifiers: M::NONE }));
+        a.after_event();
+    }
+    assert_ne!(a.docs[a.active].doc.sels().primary().head, before);
+    let _ = fs::remove_dir_all(&d);
+}

@@ -50,6 +50,8 @@ pub(crate) struct Layout {
     pub console: Rect,
     /// Notes tree in the left column.
     pub notes: Rect,
+    /// The picture window (`myDE.ImagePreview`): clicks stop there, the caret under it is not drawn.
+    pub preview: Rect,
     /// Rows and columns of the bottom slot's screen (last frame).
     pub console_size: Option<(u16, u16)>,
     /// The whole frame of the last draw.

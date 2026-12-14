@@ -471,6 +471,7 @@ impl App {
         let h = (info.len() + cells.map_or(0, |c| c.rows) + 2).min(usize::from(room.height)) as u16;
         let r = Rect::new(room.right() - w, room.y, w, h);
         myde_tui::picture::render_picture(buf, r, &title, &info, cells, &self.theme);
+        self.layout.preview = r;
     }
 
     /// Text prepared by release.sh for a PDF note, with page breaks.

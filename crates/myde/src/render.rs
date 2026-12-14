@@ -128,6 +128,8 @@ impl App {
         });
         let area = f.area();
         self.layout.screen = area;
+        // Set again when the picture window is drawn.
+        self.layout.preview = Rect::default();
         if area.height < 3 || area.width < 10 {
             // Nothing is drawn, so no picture either.
             self.image_want = None;
