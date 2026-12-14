@@ -89,13 +89,14 @@ pub fn find(bytes: &[u8], needle: &[u8], max: usize) -> Vec<(usize, usize)> {
 }
 
 /// A raw netpbm image: a file named `.pbm`/`.pgm`/`.ppm`/`.pnm` (any case) that starts with the
-/// binary magic `P4`/`P5`/`P6` and a blank. Its pixel bytes need not hold a NUL, so the editor's
+/// binary magic `P4`/`P5`/`P6` and a blank, or a `.pam` with `P7` (always binary). Its pixel bytes need not hold a NUL, so the editor's
 /// binary test alone would show it as text. Name and magic are the whole rule: a cut or broken
 /// image stays binary too (read-only is the safe side), and any other file is binary only by a NUL.
 pub fn raw_netpbm(path: &Path, head: &[u8]) -> bool {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default();
-    ["pbm", "pgm", "ppm", "pnm"].iter().any(|e| ext.eq_ignore_ascii_case(e))
-        && matches!(head, [b'P', b'4'..=b'6', c, ..] if c.is_ascii_whitespace())
+    let pam = ext.eq_ignore_ascii_case("pam") && matches!(head, [b'P', b'7', c, ..] if c.is_ascii_whitespace());
+    pam || (["pbm", "pgm", "ppm", "pnm"].iter().any(|e| ext.eq_ignore_ascii_case(e))
+        && matches!(head, [b'P', b'4'..=b'6', c, ..] if c.is_ascii_whitespace()))
 }
 
 /// `0x1f0` (also `0X1F0`): a byte offset for "Gehe zu".
@@ -108,6 +109,16 @@ pub fn parse_offset(text: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pam_is_a_raw_image_only_by_name_and_magic() {
+        let head = b"P7\nWIDTH 2\nHEIGHT 1\nDEPTH 1\nMAXVAL 255\nTUPLTYPE GRAYSCALE\nENDHDR\n\r\n";
+        assert!(raw_netpbm(Path::new("d.pam"), head));
+        assert!(raw_netpbm(Path::new("D.PAM"), head));
+        assert!(!raw_netpbm(Path::new("d.txt"), head));
+        assert!(!raw_netpbm(Path::new("d.pam"), b"P7"));
+        assert!(!raw_netpbm(Path::new("d.pbm"), head), "P7 belongs to .pam only");
+    }
 
     #[test]
     fn empty_file_is_only_the_length() {
