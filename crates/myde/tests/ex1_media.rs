@@ -305,3 +305,21 @@ fn xbm_tab_in_the_hex_view_is_shown_from_the_file() {
     assert!(text.contains("XBM 8×2 Pixel,"), "{text}");
     let _ = fs::remove_dir_all(&d);
 }
+
+#[test]
+fn plain_netpbm_in_the_editor_is_shown_from_the_unsaved_text() {
+    let d = tmp("p1-tab");
+    fs::write(d.join("proj/test.pbm"), "P1\n2 1\n1 ").unwrap();
+    let mut a = app(&d, &["test.pbm"], "");
+    preview_action(&mut a);
+    assert!(a.status().unwrap_or_default().contains("folgt dem Text"), "{:?}", a.status());
+    let text = screen(&draw(&mut a, 140, 30));
+    assert!(text.contains("Datei unvollständig (1 von 2 Pixeln)"), "{text}");
+    key(&mut a, KeyCode::End, M::CONTROL);
+    typ(&mut a, "0");
+    poll(&mut a, Duration::from_secs(1));
+    let text = screen(&draw(&mut a, 140, 30));
+    assert!(text.contains("PBM 2×1 Pixel,"), "complete now: {text}");
+    assert_eq!(fs::read_to_string(d.join("proj/test.pbm")).unwrap(), "P1\n2 1\n1 ", "nothing was saved");
+    let _ = fs::remove_dir_all(&d);
+}

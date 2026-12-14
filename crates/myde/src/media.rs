@@ -301,13 +301,15 @@ impl App {
             return self.set_status("Bildvorschau geschlossen");
         }
         // A tab's own text, unsaved edits included – but not a PDF/image tab's info text, not a
-        // hex view's dump, and not for netpbm, which is binary (the hex view shows it).
+        // hex view's dump, and for netpbm only the text formats P1–P3 (P4–P6 are binary).
         let lower = path.to_string_lossy().to_ascii_lowercase();
         let netpbm = image::is_picture(&lower) && !lower.ends_with(".xbm");
-        let tab = self
-            .docs
-            .iter()
-            .any(|d| d.doc.path == path && d.note != Some(NoteLock::Derived) && d.hex.is_none() && !netpbm);
+        let tab = self.docs.iter().any(|d| {
+            d.doc.path == path
+                && d.note != Some(NoteLock::Derived)
+                && d.hex.is_none()
+                && (!netpbm || d.doc.rope().get_slice(..2).is_some_and(|m| m == "P1" || m == "P2" || m == "P3"))
+        });
         let seen = self.picture_seen(&path, tab);
         let picture = self.picture_load(&path, seen);
         let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());

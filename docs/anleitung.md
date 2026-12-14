@@ -255,7 +255,8 @@ PBM/PGM/PPM (`P1` bis `P6`) und XBM zeigt myDE selbst als Blockgrafik, in jedem 
   schreibt `test.pbm` neu, das Bild folgt. Gibt es die Datei noch nicht, wartet das Fenster auf sie.
   In einer `.c`-, `.h`- oder `.xbm`-Datei im Editor zeigt es das erste XBM-Array
   (`#define name_width`, `name_height`, `name_bits[] = { … }`) aus dem Text im Editor, auch
-  ungespeichert, und folgt beim Tippen.
+  ungespeichert, und folgt beim Tippen. Ebenso eine im Editor offene Textform `P1` bis `P3`; die
+  Binärformate `P4` bis `P6` und Tabs in der Hex-Ansicht zeigen die Datei auf der Platte.
 - Kleine Bilder werden vergrößert („vergrößert 4:1“), große verkleinert („verkleinert 1:2“; dünne
   schwarze Linien bleiben sichtbar). Fehlen Daten, zeigt es den vorhandenen Teil und „Datei
   unvollständig (… von … Pixeln)“; ein überzähliges Byte, ein Wert, der keine Zahl ist, oder eine
