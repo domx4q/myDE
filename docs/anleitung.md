@@ -249,6 +249,8 @@ PBM/PGM/PPM (`P1` bis `P6`) und XBM zeigt myDE selbst als Blockgrafik, in jedem 
 `myde-gui` (ein Zeichen `▀` = zwei Pixel übereinander; schwarz auf weiß wie auf Papier):
 
 - Im Notizbereich erscheint eine solche Notiz als Bild unter der Infozeile (Größe, Maßstab).
+  Bei XBM und der Textform `P1` bis `P3` zeigt `F4` statt des Bildes den Quelltext (wie jede
+  Notiz schreibgeschützt; Ctrl+Shift+A „Bildvorschau“ zeigt das Bild daneben).
 - Ctrl+Shift+A „Bildvorschau“ zeigt das Bild der aktiven Datei – im Projektbaum (`Alt+1`) der gewählten –
   rechts neben dem Code; die Tasten bleiben im Editor. Eine `.pbm`/`.pgm`/`.ppm` wird von der Platte
   gelesen und neu gezeigt, sobald sie sich ändert: Fenster offen lassen, `Shift+F10` – das Programm

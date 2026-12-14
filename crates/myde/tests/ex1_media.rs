@@ -410,3 +410,28 @@ fn the_terminal_cursor_is_not_drawn_into_the_picture() {
     assert!(cursor(&mut a).is_some(), "the window closed: the cursor is back");
     let _ = fs::remove_dir_all(&d);
 }
+
+#[test]
+fn f4_on_an_xbm_note_shows_its_source() {
+    let d = tmp("note-src");
+    let xbm = "#define s_width 2\n#define s_height 2\nstatic char s_bits[] = { 0x01, 0x02 };\n";
+    fs::write(d.join("config/notes/smiley.xbm"), xbm).unwrap();
+    fs::write(d.join("config/notes/roh.pbm"), b"P4\n2 2\n\x40\x80").unwrap();
+    let mut a = app(&d, &[], "");
+    assert!(a.open_note("smiley.xbm"));
+    let text = screen(&draw(&mut a, 100, 30));
+    assert!(text.contains("F4 zeigt den Quelltext"), "{text}");
+    key(&mut a, KeyCode::F(4), M::NONE);
+    let tabs: Vec<_> = a.docs.iter().filter(|d| d.doc.path.ends_with("smiley.xbm")).collect();
+    assert_eq!(tabs.len(), 1, "the picture tab gave way");
+    assert_eq!(a.docs[a.active].doc.rope().to_string(), xbm, "the C source is readable");
+    assert!(a.docs[a.active].doc.read_only.is_some(), "read-only like any note until F4 again");
+    assert!(blocks(&draw(&mut a, 100, 30)).is_empty(), "no picture over the text");
+    // The picture window shows it from this text.
+    preview_action(&mut a);
+    assert!(screen(&draw(&mut a, 100, 30)).contains("XBM 2×2 Pixel"));
+    // Raw P4 has no source to read: F4 stays the viewer.
+    assert!(a.open_note("roh.pbm"));
+    assert!(!screen(&draw(&mut a, 100, 30)).contains("F4 zeigt den Quelltext"));
+    let _ = fs::remove_dir_all(&d);
+}

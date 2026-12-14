@@ -18,6 +18,15 @@ pub const PDF_LIMIT: Duration = Duration::from_secs(10);
 const PDF_TEXT_MAX: u64 = myde_core::fileio::MAX_EDITABLE;
 pub const PDF_RO: &str = "PDF – F4 öffnet das Original";
 pub const IMAGE_RO: &str = "Bild – F4 öffnet das Original";
+/// A picture note in a text format: F4 shows its source instead of a viewer.
+pub const PICTURE_RO: &str = "Bild – F4 zeigt den Quelltext";
+
+/// A picture whose file is text worth reading: XBM (C source) and plain PBM/PGM/PPM (P1–P3).
+fn text_picture(rel: &str, bytes: &[u8]) -> bool {
+    let lower = rel.to_ascii_lowercase();
+    lower.ends_with(".xbm")
+        || (image::is_picture(&lower) && [b"P1", b"P2", b"P3"].iter().any(|m| bytes.starts_with(*m)))
+}
 
 fn ext(rel: &str) -> String {
     rel.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default()
@@ -484,8 +493,13 @@ impl App {
     pub(crate) fn open_media_note(&mut self, rel: &str, name: &str, path: PathBuf, bytes: &[u8]) -> bool {
         // PBM/XBM notes are drawn as block graphics below the info lines (`draw_note_picture`).
         if is_image(rel) || (self.config.media.preview && image::is_picture(rel)) {
-            let text = image_info(name, bytes);
-            self.push_derived(path, &text, IMAGE_RO);
+            let mut text = image_info(name, bytes);
+            let mut reason = IMAGE_RO;
+            if text_picture(rel, bytes) {
+                text = text.replace("F4 öffnet das Bild im Betrachter.", "F4 zeigt den Quelltext.");
+                reason = PICTURE_RO;
+            }
+            self.push_derived(path, &text, reason);
             return true;
         }
         if is_pdf(rel) {
@@ -494,6 +508,20 @@ impl App {
             return true;
         }
         false
+    }
+
+    /// F4 on a picture note in a text format (XBM, P1–P3): the tab shows the note's text instead,
+    /// as any text note (read-only, F4 again edits it; the picture window can show it from there).
+    /// False for other notes.
+    pub(crate) fn picture_source(&mut self) -> bool {
+        let Some(path) = self.active_doc().map(|d| d.doc.path.clone()) else { return false };
+        let Some(rel) = self.note_rel(&path) else { return false };
+        if !self.notes.notes.read(&rel).is_some_and(|b| text_picture(&rel, &b)) {
+            return false;
+        }
+        // The derived tab gives way to the text one (the same path, so only one of them).
+        self.close_active();
+        self.open_note_as(&rel, false)
     }
 
     /// F4 on a PDF or image note: the file in the viewer; an embedded one via a private copy.
