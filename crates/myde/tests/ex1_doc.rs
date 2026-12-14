@@ -129,7 +129,7 @@ fn ctrl_q_on_a_marked_hex_string_shows_the_text() {
 #[test]
 fn ctrl_q_on_a_marked_array_reads_it_as_little_endian_text() {
     let d = tmp("array");
-    let src = "uint16_t numbers[] = { 28493, 28265, 8236, 25943, 29804, 33 };\n";
+    let src = "uint16_t gruss[] = { 28493, 28265, 8236, 25943, 29804, 33 };\n";
     let mut a = app_with(&d, Some(("a.c", src)), "");
     select(&mut a, "28493, 28265, 8236, 25943, 29804, 33");
     ctrl_q(&mut a);
