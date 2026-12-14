@@ -258,6 +258,7 @@ impl App {
             Overlay::Recovery(_) => self.recovery_key(k),
             Overlay::History(_) => self.history_key(k),
             Overlay::Doc(_) => self.doc_key(k),
+            Overlay::ManPage(_) => self.man_prompt_key(k),
             Overlay::Pick(_) => self.pick_key(k),
             #[cfg(feature = "lsp")]
             Overlay::Rename(_) => self.rename_key(k),

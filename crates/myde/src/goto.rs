@@ -232,6 +232,8 @@ pub fn action_name(id: &str) -> String {
         "myDE.RestartLanguageServer" => Some("Sprachserver neu starten"),
         "myDE.RestartComponents" => Some("Komponenten neu starten (nach internen Fehlern abgeschaltete)"),
         "myDE.Glossary" => Some("Glossar (Befehle und Syntax: Bash, SQL, C, Make, gdb)"),
+        "myDE.InspectValue" => Some("Wert untersuchen (Zahl, Bytes, IP)"),
+        "myDE.ManPage" => Some("Handbuch öffnen… (man-Seite)"),
         _ => None,
     };
     if let Some(n) = known {

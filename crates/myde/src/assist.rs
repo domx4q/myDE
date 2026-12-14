@@ -100,10 +100,22 @@ impl App {
         dv.diags = diags;
     }
 
-    pub(crate) fn on_hover(&mut self, result: Value, word: String, at: (PathBuf, usize, u64)) {
+    pub(crate) fn on_hover(
+        &mut self,
+        result: Value,
+        word: String,
+        at: (PathBuf, usize, u64),
+        inspected: Option<String>,
+    ) {
         let here = self.active_doc().map(|d| (d.doc.path.clone(), d.doc.sels().primary().head, d.doc.version()));
-        if here != Some(at) || !matches!(self.overlay, Overlay::None) {
-            return; // the user moved on or a dialog is open
+        if here != Some(at) {
+            return; // the user moved on
+        }
+        if let Some(title) = inspected {
+            return self.hover_below_inspector(parse_hover(&result), &title);
+        }
+        if !matches!(self.overlay, Overlay::None) {
+            return; // a dialog is open
         }
         self.show_doc(parse_hover(&result), &word);
     }
@@ -244,8 +256,8 @@ impl App {
                     Pending::Definition { from } => self.on_definition(Value::Null, from),
                     Pending::TypeDefinition { from } => self.on_type_definition(Value::Null, from),
                     Pending::References { word, from } => self.on_references(Value::Null, word, from),
-                    Pending::Hover { word, doc, head, version } => {
-                        self.on_hover(Value::Null, word, (doc, head, version))
+                    Pending::Hover { word, doc, head, version, inspected } => {
+                        self.on_hover(Value::Null, word, (doc, head, version), inspected)
                     }
                     Pending::TypeInfo { from, version } => self.on_type_info(Value::Null, from, version),
                     Pending::CodeActions { .. } => self.set_error(format!("Aktion fehlgeschlagen: {e}")),
@@ -281,7 +293,9 @@ impl App {
         match p {
             Pending::Completion => self.on_completion(id, v),
             Pending::Signature => self.on_signature(id, v),
-            Pending::Hover { word, doc, head, version } => self.on_hover(v, word, (doc, head, version)),
+            Pending::Hover { word, doc, head, version, inspected } => {
+                self.on_hover(v, word, (doc, head, version), inspected)
+            }
             Pending::Definition { from } => self.on_definition(v, from),
             Pending::TypeDefinition { from } => self.on_type_definition(v, from),
             Pending::References { word, from } => self.on_references(v, word, from),

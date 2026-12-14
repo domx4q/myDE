@@ -1,12 +1,25 @@
-//! Quick documentation (Ctrl+Q): the language server's hover plus `man 3` for library functions.
-//! Without a server (or the `lsp` feature) the man page alone. Part of the core.
+//! Quick documentation (Ctrl+Q): the number inspector for a literal or a marked value
+//! (myde_core::numinfo), the language server's hover and man pages, sections by language
+//! (`[doc]` in config.toml). „Handbuch öffnen…“ asks for a page. Without a server (or the `lsp`
+//! feature) inspector and man page alone. Part of the core.
 
 use crate::app::App;
 use crate::clipboard::wait_with_timeout;
 use crate::overlay::{DocState, Overlay};
 use myde_core::text::word_at;
+use myde_core::{Rope, Selection, manpage, numinfo};
+use myde_tui::field::TextField;
+use myde_tui::input;
+use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// How long all `man` calls of one lookup may take together.
+const MAN_TIMEOUT: Duration = Duration::from_secs(2);
+/// Lines of a page shown at most.
+const MAN_LINES: usize = 500;
+/// Lines of the `man -k` list shown at most.
+const APROPOS_LINES: usize = 40;
 
 /// Removes `x\bx` overstrike pairs and ANSI escapes from man output.
 pub fn strip_overstrike(s: &str) -> String {
@@ -33,14 +46,14 @@ pub fn strip_overstrike(s: &str) -> String {
     out.into_iter().collect()
 }
 
-/// `man 3 <word>` as plain lines (libc reference); None if missing or not an identifier.
-pub fn man_page(word: &str) -> Option<Vec<String>> {
-    if word.is_empty() || !word.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-        return None;
-    }
-    let mut child = Command::new("man")
-        .args(["-P", "cat", "3", word])
-        .env("MANWIDTH", "80")
+/// `cmd args…` with `MANWIDTH`: its output if it ended well before `deadline` and printed something.
+fn run_man(cmd: &[String], args: &[&str], width: u16, deadline: Instant) -> Option<String> {
+    let (program, first) = cmd.split_first()?;
+    let left = deadline.checked_duration_since(Instant::now())?;
+    let mut child = Command::new(program)
+        .args(first)
+        .args(args)
+        .env("MANWIDTH", width.to_string())
         .env("MAN_KEEP_FORMATTING", "")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -48,23 +61,72 @@ pub fn man_page(word: &str) -> Option<Vec<String>> {
         .spawn()
         .ok()?;
     let reader = crate::clipboard::read_aside(child.stdout.take(), 8 << 20);
-    if !wait_with_timeout(&mut child, Duration::from_secs(2)) {
+    if !wait_with_timeout(&mut child, left) {
         return None;
     }
     let text = strip_overstrike(&reader.text());
-    let lines: Vec<String> = text.lines().take(500).map(str::to_string).collect();
-    (!lines.is_empty()).then_some(lines)
+    (!text.trim().is_empty()).then_some(text)
+}
+
+/// The page of `word` from the first of `sections` that has one, then (`any`) from wherever man
+/// finds it: the section the page names and its lines. None for anything that is no page name.
+pub fn man_page(
+    cmd: &[String],
+    sections: &[String],
+    any: bool,
+    word: &str,
+    width: u16,
+) -> Option<(String, Vec<String>)> {
+    if !manpage::valid_name(word) {
+        return None;
+    }
+    let deadline = Instant::now() + MAN_TIMEOUT;
+    let tries = sections.iter().map(|s| Some(s.as_str())).chain(any.then_some(None));
+    for section in tries {
+        let mut args = vec!["-P", "cat"];
+        args.extend(section);
+        args.push(word);
+        if let Some(text) = run_man(cmd, &args, width, deadline) {
+            let named = manpage::section_of(&text).or(section.map(str::to_string)).unwrap_or_default();
+            return Some((named, text.lines().take(MAN_LINES).map(str::to_string).collect()));
+        }
+    }
+    None
+}
+
+fn man_header(section: &str, word: &str) -> String {
+    if section.is_empty() { format!("── man {word} ──") } else { format!("── man {section} {word} ──") }
+}
+
+/// What Ctrl+Q inspects: the literal at the caret or the marked value; a marked name (Ctrl+W on
+/// `printf`) still asks for its documentation.
+fn inspect_here(rope: &Rope, sel: Selection) -> Option<numinfo::Info> {
+    let (from, to) = (sel.from(), sel.to());
+    if from < to && to - from <= 128 {
+        let marked = rope.slice(from..to).to_string();
+        if marked.starts_with(|c: char| c.is_alphabetic() || c == '_') && manpage::valid_name(&marked) {
+            return None;
+        }
+    }
+    numinfo::inspect(rope, from, to)
 }
 
 impl App {
     pub fn quick_doc(&mut self) {
         let Some(dv) = self.active_doc() else { return };
         let rope = dv.doc.rope();
-        let head = dv.doc.sels().primary().head;
-        let (a, b) = word_at(rope, head);
-        let word = rope.slice(a..b).to_string();
+        let sel = dv.doc.sels().primary();
+        let head = sel.head;
+        let inspected = if self.config.doc.inspect_numbers { inspect_here(rope, sel) } else { None };
+        // C names are identifiers (`ptr->read`); elsewhere commands like `iptables-save`.
+        let word = if matches!(dv.doc.lang.id, "c" | "cpp") {
+            let (a, b) = word_at(rope, head);
+            rope.slice(a..b).to_string()
+        } else {
+            manpage::word_at(rope, head).unwrap_or_default()
+        };
         #[cfg(feature = "lsp")]
-        {
+        let request = {
             use myde_core::textpos::to_lsp_in;
             use myde_lsp::protocol::{path_to_uri, pos_json};
             let params = myde_lsp::serde_json::json!({"textDocument": {"uri": path_to_uri(&dv.doc.path)}, "position": pos_json(to_lsp_in(rope, head, self.lsp.enc_of(&dv.doc.path)))});
@@ -73,15 +135,38 @@ impl App {
                 doc: dv.doc.path.clone(),
                 head,
                 version: dv.doc.version(),
+                inspected: inspected.as_ref().map(|i| i.title.clone()),
             };
+            (params, pending)
+        };
+        // The inspector first, at once; a server's hover goes below it when it answers.
+        let shown = inspected.is_some();
+        if let Some(info) = inspected {
+            self.overlay = Overlay::Doc(DocState::new(info.title, info.lines));
+        }
+        #[cfg(feature = "lsp")]
+        {
+            let (params, pending) = request;
             self.lsp.sync(&self.docs);
             if self.lsp.request("textDocument/hover", params, pending).is_some() {
                 return;
             }
         }
-        #[cfg(not(feature = "lsp"))]
-        let _ = head;
-        self.show_doc(None, &word);
+        if !shown {
+            self.show_doc(None, &word);
+        }
+    }
+
+    /// `myDE.InspectValue`: the inspector alone, also when Ctrl+Q leaves numbers to the hover.
+    pub fn inspect_value(&mut self) {
+        let info = self.active_doc().and_then(|dv| {
+            let s = dv.doc.sels().primary();
+            numinfo::inspect(dv.doc.rope(), s.from(), s.to())
+        });
+        match info {
+            Some(i) => self.overlay = Overlay::Doc(DocState::new(i.title, i.lines)),
+            None => self.set_status("Kein Wert an der Schreibmarke (Zahl, Zeichen, IP-Adresse) und nichts markiert"),
+        }
     }
 
     pub(crate) fn show_doc(&mut self, hover: Option<String>, word: &str) {
@@ -89,11 +174,14 @@ impl App {
         let mut lines: Vec<String> =
             hover.as_deref().map(|h| h.lines().map(str::to_string).collect()).unwrap_or_default();
         if wants_man {
-            if let Some(man) = man_page(word) {
+            let lang = self.active_doc().map_or("default", |d| d.doc.lang.id);
+            let sections = self.config.doc.man_sections(lang);
+            let cmd = self.config.doc.man_program().filter(|_| !sections.is_empty());
+            if let Some((section, man)) = cmd.and_then(|c| man_page(&c, &sections, true, word, self.man_width())) {
                 if !lines.is_empty() {
                     lines.push(String::new());
                 }
-                lines.push(format!("── man 3 {word} ──"));
+                lines.push(man_header(&section, word));
                 lines.extend(man);
             }
         }
@@ -102,6 +190,86 @@ impl App {
             return;
         }
         self.overlay = Overlay::Doc(DocState::new(word, lines));
+    }
+
+    /// A late hover for the inspector's popup (`title`): below it, if that popup is still open.
+    #[cfg(feature = "lsp")]
+    pub(crate) fn hover_below_inspector(&mut self, hover: Option<String>, title: &str) {
+        if let (Overlay::Doc(d), Some(h)) = (&mut self.overlay, hover) {
+            // Ctrl+Q pressed twice before a slow server answered: one hover is enough.
+            let shown = d.lines.iter().any(|l| l == "── Sprachserver ──");
+            if d.title == title && !h.trim().is_empty() && !shown {
+                d.lines.push(String::new());
+                d.lines.push("── Sprachserver ──".into());
+                d.lines.extend(h.lines().map(str::to_string));
+            }
+        }
+    }
+
+    /// `MANWIDTH`: the Doc popup's text width (80 % of the screen minus border and margin).
+    fn man_width(&self) -> u16 {
+        match self.layout.screen.width {
+            0 => 80,
+            w => ((u32::from(w) * 80 / 100) as u16).saturating_sub(3).clamp(20, 250),
+        }
+    }
+
+    /// `myDE.ManPage` („Handbuch öffnen…“): asks for a page name.
+    pub fn open_man_prompt(&mut self) {
+        self.overlay = Overlay::ManPage(TextField::default());
+    }
+
+    pub(crate) fn man_prompt_key(&mut self, k: &KeyEvent) -> bool {
+        let Overlay::ManPage(f) = &mut self.overlay else { return false };
+        match k.code {
+            KeyCode::Esc => self.overlay = Overlay::None,
+            KeyCode::Enter => {
+                let t = f.text.clone();
+                self.overlay = Overlay::None;
+                self.open_man_page(&t);
+            }
+            _ => {
+                if let Some(fk) = input::field_key(k) {
+                    f.apply(fk);
+                }
+            }
+        }
+        true
+    }
+
+    /// `iptables`, `8 iptables`, `iptables(8)`: the page in the Doc popup; none → `man -k` list.
+    pub fn open_man_page(&mut self, query: &str) {
+        let (section, name) = match manpage::parse_query(query) {
+            Ok(q) => q,
+            Err(e) => return self.set_error(e),
+        };
+        let Some(cmd) = self.config.doc.man_program() else {
+            return self.set_error("Handbuchseiten sind abgeschaltet ([doc] man_command = [])");
+        };
+        let width = self.man_width();
+        // Page and `man -k` list share one budget: the prompt never freezes longer than Ctrl+Q.
+        let deadline = Instant::now() + MAN_TIMEOUT;
+        let (sections, any) = match section {
+            Some(s) => (vec![s], false),
+            None => (self.config.doc.man_sections(self.active_doc().map_or("default", |d| d.doc.lang.id)), true),
+        };
+        if let Some((found, page)) = man_page(&cmd, &sections, any, &name, width) {
+            let mut lines = vec![man_header(&found, &name)];
+            lines.extend(page);
+            self.overlay = Overlay::Doc(DocState::new(name, lines));
+            return;
+        }
+        let similar = run_man(&cmd, &["-k", &name], width, deadline).unwrap_or_default();
+        let similar: Vec<&str> = similar.lines().filter(|l| !l.trim().is_empty()).collect();
+        if similar.is_empty() {
+            return self.set_error(format!("Keine Handbuchseite „{name}“ gefunden"));
+        }
+        let mut lines = vec![format!("Keine Seite „{name}“ – ähnliche Seiten:"), String::new()];
+        lines.extend(similar.iter().take(APROPOS_LINES).map(|l| l.to_string()));
+        if similar.len() > APROPOS_LINES {
+            lines.push(format!("… {} weitere: man -k {name} im Terminal", similar.len() - APROPOS_LINES));
+        }
+        self.overlay = Overlay::Doc(DocState::new(format!("man -k {name}"), lines));
     }
 }
 
@@ -127,8 +295,29 @@ mod tests {
             eprintln!("man 3 printf fehlt – Test übersprungen");
             return;
         }
-        let lines = man_page("printf").unwrap();
+        let man = ["man".to_string()];
+        let (section, lines) = man_page(&man, &["3".into()], false, "printf", 80).unwrap();
+        assert_eq!(section, "3");
         assert!(lines.iter().any(|l| l.contains("printf")));
-        assert!(man_page("rm -rf").is_none(), "only identifiers are passed to man");
+        assert!(man_page(&man, &["3".into()], true, "rm -rf", 80).is_none(), "only page names are passed to man");
+        assert!(man_page(&man, &["3".into()], true, "-k", 80).is_none());
+    }
+
+    #[test]
+    fn a_missing_man_program_or_page_gives_nothing() {
+        let none = ["/nonexistent/man".to_string()];
+        assert!(man_page(&none, &["1".into()], true, "ls", 80).is_none());
+        assert!(man_page(&[], &["1".into()], true, "ls", 80).is_none());
+        assert_eq!(man_header("8", "iptables"), "── man 8 iptables ──");
+        assert_eq!(man_header("", "x"), "── man x ──");
+    }
+
+    #[test]
+    fn a_marked_name_is_no_value_but_a_marked_number_is() {
+        let r = Rope::from_str("printf 42 0x41 cafe");
+        assert!(inspect_here(&r, Selection::new(0, 6)).is_none());
+        assert!(inspect_here(&r, Selection::new(10, 14)).is_some());
+        assert!(inspect_here(&r, Selection::new(15, 19)).is_none(), "a marked word asks for documentation");
+        assert!(inspect_here(&r, Selection::caret(8)).is_some());
     }
 }

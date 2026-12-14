@@ -613,6 +613,16 @@ impl App {
                         &self.theme,
                     ));
                 }
+                Overlay::ManPage(field) => {
+                    cursor = Some(overlays::render_prompt(
+                        buf,
+                        area,
+                        "Handbuch öffnen – z. B. 8 iptables",
+                        " Seite: ",
+                        field,
+                        &self.theme,
+                    ));
+                }
                 Overlay::Message(m) => {
                     overlays::render_message(buf, area, "myDE", m, &self.theme);
                     cursor = None;

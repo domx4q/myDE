@@ -41,6 +41,8 @@ pub enum Pending {
         doc: PathBuf,
         head: usize,
         version: u64,
+        /// Title of the number inspector's popup opened with it: the hover goes below that.
+        inspected: Option<String>,
     },
     Definition {
         from: (PathBuf, usize),

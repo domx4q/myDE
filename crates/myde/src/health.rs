@@ -566,6 +566,7 @@ fn dialog_name(o: &Overlay) -> &'static str {
         Overlay::FileOp(_) => "Dateioperation",
         Overlay::Diff(_) => "Vergleich",
         Overlay::Doc(_) => "Dokumentation",
+        Overlay::ManPage(_) => "Handbuch öffnen",
         _ => "Dialog",
     }
 }

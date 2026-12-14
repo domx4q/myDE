@@ -155,3 +155,13 @@
 # isolate = true
 # max_failures = 3
 # window_secs = 60
+
+[doc]
+## Ctrl+Q auf einer Zahl, einem Zeichen, einer IP-Adresse oder einer Markierung zeigt zuerst Bits und
+## Bytes (Ctrl+Shift+A „Wert untersuchen“ geht immer). false: Ctrl+Q wie früher (Hover, man).
+# inspect_numbers = true
+## man mit ersten Argumenten (-P cat <Abschnitt> <Wort> folgen); [] = keine Handbuchseiten.
+# man_command = ["man"]
+## Abschnitte, die zuerst gesucht werden, je Sprache (danach jeder): eingebaut c/cpp 3, 2, sonst 1, 8.
+## z. B. man_sections = { shellscript = ["1", "8"], c = ["3", "2", "3p"], default = ["1"] }; [] = kein man
+# man_sections = {}
