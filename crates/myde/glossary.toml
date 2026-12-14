@@ -4696,7 +4696,7 @@ P1 (Text): "P1", Breite Höhe, dann je Pixel eine Ziffer 0 oder 1
 Beispiel 10 x 1, Pixel 0 und 9 schwarz:  50 34 0a 31 30 20 31 0a 80 40
   ("P4\n10 1\n", dann 2 Bytes; 6 Füllbits)
 Ansehen: hexdump -C bild.pbm;  display bild.pbm;  pbmtopgm, pnmtopng (apt: netpbm)
-Vorlage in C: Kürzel pbm (Tab) – pbm_open, pbm_line, pbm_close
+Vorlage in C: Kürzel pbm (Tab) – bild_schreiben (ganzes Bild aus Textzeilen)
 '''
 
 [[entry]]
