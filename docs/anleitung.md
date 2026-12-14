@@ -17,7 +17,7 @@ Inhalt: [Klausurrechner](#checkliste-für-den-klausurrechner) · [Probelauf](#pr
 Der Rechner in der Klausur ist offline – was fehlt, lässt sich dort nicht nachinstallieren.
 Diese Pakete vorher installieren lassen:
 
-    sudo apt install gcc gdb make cmake clangd clang-format man-db manpages-dev kitty poppler-utils xdg-utils xclip shellcheck shfmt sqlite3 sqlformat
+    sudo apt install gcc gcc-multilib gdb make cmake clangd clang-format man-db manpages-dev kitty poppler-utils xdg-utils xclip shellcheck shfmt sqlite3 sqlformat
 
 `myde --check` prüft alles, was die eingebauten Funktionen brauchen (auch Formatierer und
 Sprachserver anderer Sprachen), und nennt am Ende alle fehlenden Pakete in **einer**
@@ -26,6 +26,7 @@ Sprachserver anderer Sprachen), und nennt am Ende alle fehlenden Pakete in **ein
 | Paket | bringt | ohne es |
 |---|---|---|
 | gcc | Bauen und Ausführen (Shift+F10), Speicherprüfung | kein Bauen |
+| gcc-multilib | `-m32`: 32-Bit-Programme (Speicherformate, `sizeof` wie in alten Klausuren) | nur 64 Bit |
 | gdb | Debugger (Shift+F9, ab Version 14) | kein Debugger; Bauen und Starten gehen |
 | clangd | Completion, Fehleranzeige, Navigation, Umbenennen | einfacher Ersatz ([C ohne clangd](#c-ohne-clangd)) |
 | clang-format | Formatieren (Ctrl+Alt+L) | kein Formatieren |
@@ -496,6 +497,23 @@ und `main.c`, apt: `make gcc pkg-config libgtk-4-dev`). Das Makefile schreibt au
 `compile_flags.txt`, damit clangd und die Fehleranzeige `<gtk/gtk.h>` finden. Nach `make` startet
 myDE das Programm, das wie die geöffnete Datei heißt (`main.c` → `main`), sonst das neueste.
 
+**Makefile, das die Datei nicht baut:** `make` läuft für eine C-/C++-Datei nur, wenn das Makefile
+sie plausibel baut. myDE liest es dafür nur (es führt nichts daraus aus): Das Standardziel (das
+erste Ziel, kein Muster wie `%.o`, nichts mit Punkt vorn wie `.PHONY`) muss für diesen Rechner
+übersetzen – `gcc`, `cc`, `clang`, `$(CC)`, `make`, `cmake` im Befehl, auch über Vorbedingungen und
+eingebaute Regeln wie `prog: prog.c` – oder `all` bzw. wie die Datei heißen. Hat die Datei ein
+eigenes `main()`, muss das Makefile sie außerdem nennen (`aufgabe.c`, `aufgabe.o`, Ziel `aufgabe`,
+`$(wildcard …)`). Erreicht das Standardziel die Datei nicht, ein Ziel gleichen Namens baut sie aber
+(nennt `aufgabe.c`/`aufgabe.o` oder `-o aufgabe`), startet `make aufgabe`. Kommt irgendwo in der
+Kette ein Compiler für einen anderen Prozessor vor, gilt das ganze Makefile als fremd. Ein Makefile
+ohne eigene Ziele, nur mit `include`, nimmt weiter make. Sonst – Standardziel wie `download`, `clean`, `flash`, nur ein Compiler für
+einen anderen Prozessor (`avr-gcc`, `arm-none-eabi-gcc`, `-mmcu=`) oder ein Makefile nur für andere
+Programme – baut myDE automatisch wie ohne Makefile (mit `CMakeLists.txt` daneben: CMake), und die
+erste Zeile im Run-Fenster sagt warum, z. B. „Makefile baut aufgabe-2 nicht (Standardziel
+„download“) – automatischer Bau“. Das gilt für `Shift+F10`, `Ctrl+F9` und `Shift+F9`; in der Datei
+`Makefile` selbst startet `Shift+F10` immer `make`. Einstellbar mit `[build] makefile` (siehe
+[Ausführen und Debuggen](#ausführen-und-debuggen)).
+
 **Run-Konfigurationen** (`Alt+Shift+F10`): Argumente, Eingabedatei für stdin (`< eingabe.txt`),
 Umgebung (`NAME=wert`) und Arbeitsordner je Hauptdatei, gespeichert in `.myde/run.toml` im
 (Unter-)Projekt der aktiven Datei.
@@ -512,6 +530,19 @@ automatischen Bau, den Debugger und die Fehleranzeige ohne clangd (clangd liest 
 gespeichert wird in `.myde/build.toml` des (Unter-)Projekts; alle Felder leer löscht die Datei. Die
 globalen Optionen bleiben unter Ctrl+Alt+S › Bauen. `-m32` braucht `sudo apt install gcc-multilib`
 (fehlt es, sagt das Run-Fenster das). Mit Makefile/CMake gelten deren eigene Flags.
+
+**Ausführen wie in der Aufgabe** (Ctrl+Shift+A „Ausführen wie in der Aufgabe“, ohne eigene Taste):
+Klausurprogramme enthalten absichtlich undefiniertes Verhalten (Pufferüberlauf, `printf("%s", &s)`),
+und die Aufgabe fragt nach der Ausgabe mit `gcc -Wall datei.c`. Der normale Bau (`Shift+F10`) bricht
+dort mit AddressSanitizer ab. Diese Aktion baut dieselben Dateien nur mit `[build] plain_cflags`
+(Vorgabe `-Wall`) plus den Optionen aus `cflags` und „Compiler-Optionen …“, die das Programm ändern
+(`-m32`, `-m64`, `-std=…`, `-D…`, `-U…`, `-I…`, `-fno-stack-protector`, `-no-pie`, `-fno-pie`,
+`-static`, `-z …`), und den Linker-Optionen (`-lm`), also ohne
+`-fsanitize` und `-O3`, nach `build/<name>-plain` (getrennt vom normalen Bau) und startet es im
+Run-Fenster wie `Shift+F10`. Die erste Zeile sagt „Wie in der Aufgabe: ohne Sanitizer …“, darunter
+steht der ganze gcc-Befehl. `Ctrl+F5` wiederholt diese Variante, `Ctrl+F2` hält an, `Shift+F10`
+baut wieder normal. Mit Makefile/CMake baut sie wie `Shift+F10` (die Flags stehen im Makefile);
+für andere Sprachen gibt es sie nicht.
 
 `Shift+F10` startet je nach Datei:
 
@@ -694,7 +725,8 @@ Was gewinnt, von oben nach unten:
 
 1. eine Run-Konfiguration der Datei (`Alt+Shift+F10`) – mit ihr startet der automatische Befehl samt
    ihren Argumenten;
-2. die Bauweise des Projekts: `Makefile`/`CMakeLists.txt` bei C und C++, `Cargo.toml` bei Rust
+2. die Bauweise des Projekts: `Makefile` (wenn es die Datei baut, `[build] makefile`)/`CMakeLists.txt`
+   bei C und C++, `Cargo.toml` bei Rust
    (`cargo run`), ein Kommentar `-- postgres: …`/`-- sqlite: …` in einer SQL-Datei;
 3. `[run.<sprache>] command`;
 4. der automatische Befehl (Tabelle oben).
@@ -704,6 +736,15 @@ eine Quelldatei mit `main()`; aus einer Hilfsdatei startet `Shift+F10` wie immer
 `Ctrl+F9` (nur bauen) und `Shift+F9` (Debugger) bauen immer wie gewohnt – ein eigener Befehl liefe
 nicht unter gdb. Run-Fenster, Fehlerstellen, `Ctrl+F5` und `Ctrl+F2` funktionieren wie sonst; fehlt das
 Programm, sagt das Run-Fenster „… nicht gefunden“.
+
+**`[build] makefile`** (auch Ctrl+Alt+S › Bauen): `"auto"` (Vorgabe) nimmt ein Makefile nur, wenn es
+die Datei baut (siehe „Makefile, das die Datei nicht baut“ unter [Andere Sprachen](#andere-sprachen-alltags-ausgabe)),
+`"always"` immer (wie bis myDE 0.3), `"never"` nie – dann bauen `Shift+F10`, `Ctrl+F9` und `Shift+F9`
+jede C-/C++-Datei automatisch (eine `CMakeLists.txt` gilt weiter). Einen anderen Wert meldet die
+Statuszeile bzw. `myde --check`, und `"auto"` gilt.
+
+**`[build] plain_cflags`** (Vorgabe `["-Wall"]`, auch Ctrl+Alt+S › Bauen): die Compiler-Optionen von
+„Ausführen wie in der Aufgabe“ statt `cflags`, z. B. `["-Wall", "-std=c99"]`; `[]` baut ganz ohne.
 
 **`[debugger] command`** ist das gdb für `Shift+F9` und `myde --check`, z. B. `["gdb-multiarch"]` oder
 `["/opt/gdb/bin/gdb", "-ex", "set print pretty on"]`. myDE hängt seine Optionen (`-q -nx … -i dap`)
