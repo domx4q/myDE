@@ -871,6 +871,13 @@ Statuszeile bzw. `myde --check`, und `"auto"` gilt.
 **`[build] plain_cflags`** (Vorgabe `["-Wall"]`, auch Ctrl+Alt+S › Bauen): die Compiler-Optionen von
 „Ausführen wie in der Aufgabe“ statt `cflags`, z. B. `["-Wall", "-std=c99"]`; `[]` baut ganz ohne.
 
+**`[build] upload_tools`** (auch Ctrl+Alt+S › Bauen): Programme, die nur ein fertiges Programm auf
+eine Platine laden. Ein Standardziel `all:` (oder wie die Datei), dessen Befehl eines davon aufruft,
+baut nichts – `Shift+F10` baut die Datei dann automatisch („Makefile-Ziel „all“ lädt nur hoch
+(avrdude) – automatischer Bau“). Vorgabe `["avrdude", "dfu-util", "st-flash", "openocd", "esptool",
+"esptool.py", "picotool", "download.sh", "flash.sh", "upload.sh"]`; myDE vergleicht den Dateinamen
+jedes Worts im Befehl, auch in einem Shell-Kommentar, und führt nichts davon aus.
+
 **`[debugger] command`** ist das gdb für `Shift+F9` und `myde --check`, z. B. `["gdb-multiarch"]` oder
 `["/opt/gdb/bin/gdb", "-ex", "set print pretty on"]`. myDE hängt seine Optionen (`-q -nx … -i dap`)
 hinter die aus `command` an. `command = []` heißt `gdb`. Fehlt das Programm, nennt die Statuszeile es

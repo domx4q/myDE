@@ -71,6 +71,8 @@
 # makefile = "auto"
 ## Ctrl+Shift+A "Ausführen wie in der Aufgabe": statt cflags nur diese (ohne Sanitizer und -O).
 # plain_cflags = ["-Wall"]
+## Makefile: ein Ziel "all:", das nur eines dieser Programme aufruft, lädt nur hoch (baut nichts).
+# upload_tools = ["avrdude", "dfu-util", "st-flash", "openocd", "esptool", "esptool.py", "picotool", "download.sh", "flash.sh", "upload.sh"]
 ## Nur für ein Projekt (z. B. -m32): Alt+Shift+F10 → "Compiler-Optionen …" (.myde/build.toml).
 
 [sql]

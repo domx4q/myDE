@@ -559,7 +559,7 @@ impl App {
         // Lossy: only names and commands count; at most 1 MB (a FIFO or device: make as before).
         let read =
             |m: &Path| myde_core::fileio::read_bytes(m, 1 << 20).ok().map(|b| String::from_utf8_lossy(&b).into_owned());
-        build::detect_for(root, &stem, own_main, mode, &read)
+        build::detect_for(root, &stem, own_main, mode, &self.config.build.upload_tools, &read)
     }
 
     /// Target for `path` with the project as it is now.

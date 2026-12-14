@@ -754,6 +754,9 @@ pub struct BuildConfig {
     pub makefile: String,
     /// `myDE.RunPlain` („Ausführen wie in der Aufgabe“): compiler flags instead of `cflags`.
     pub plain_cflags: Vec<String>,
+    /// Programs that only upload (`avrdude`): `all:` running one of them builds nothing
+    /// (`myde_core::build::UPLOAD_TOOLS`).
+    pub upload_tools: Vec<String>,
 }
 
 impl Default for BuildConfig {
@@ -766,6 +769,7 @@ impl Default for BuildConfig {
             ldflags: vec!["-lm".into()],
             makefile: "auto".into(),
             plain_cflags: vec!["-Wall".into()],
+            upload_tools: myde_core::build::UPLOAD_TOOLS.map(String::from).to_vec(),
         }
     }
 }

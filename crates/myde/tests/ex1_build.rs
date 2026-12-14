@@ -413,3 +413,30 @@ fn a_helper_file_still_runs_the_projects_program() {
     let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
     assert!(text.contains("$ make") && text.contains("PROG-OUT"), "{text}");
 }
+
+/// Review round 2: `all:` that only uploads (an avrdude stand-in): Shift+F10 does not run it.
+#[test]
+fn all_that_only_uploads_is_not_run() {
+    if !has("gcc") {
+        return eprintln!("gcc fehlt – übersprungen");
+    }
+    let root = tmp("allup", "");
+    fs::write(root.join("Makefile"), "all:\n\ttouch MARKER # avrdude -p m328p -U flash:w:main.hex\n").unwrap();
+    let mut a = app(&root, "main.c", INTS);
+    let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+    assert!(!root.join("MARKER").exists(), "make ran the upload:\n{text}");
+    assert!(text.contains("INTEGERS-OUT"), "{text}");
+}
+
+/// The list of upload tools comes from `[build] upload_tools` (late override).
+#[test]
+fn the_upload_tools_are_configurable() {
+    if !has("gcc") {
+        return eprintln!("gcc fehlt – übersprungen");
+    }
+    let root = tmp("uptools", "upload_tools = [\"my-flasher\"]\n");
+    fs::write(root.join("Makefile"), "all:\n\tmy-flasher main.hex && touch MARKER\n").unwrap();
+    let mut a = app(&root, "main.c", INTS);
+    let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+    assert!(!text.contains("$ make") && text.contains("INTEGERS-OUT"), "{text}");
+}

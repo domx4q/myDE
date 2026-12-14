@@ -1019,11 +1019,13 @@ pub fn makefile_in(root: &Path) -> Option<PathBuf> {
 /// `detect` for the C/C++ file `stem` (`own_main`: it defines `main()`): per `mode`, a Makefile
 /// counts only when it plausibly builds the file; else CMake or the automatic build, with the
 /// reason. `read` gives the Makefile's text; unreadable (too big, a FIFO) means make as before.
+/// `upload`: tools that only upload (`[build] upload_tools`, see `makefile_use_with`).
 pub fn detect_for(
     root: &Path,
     stem: &str,
     own_main: bool,
     mode: MakeMode,
+    upload: &[String],
     read: &dyn Fn(&Path) -> Option<String>,
 ) -> (Kind, Option<MakeUse>) {
     let without_make = || if root.join("CMakeLists.txt").is_file() { Kind::CMake } else { Kind::Auto };
@@ -1033,9 +1035,9 @@ pub fn detect_for(
     let usage = match mode {
         MakeMode::Always => MakeUse::Default,
         MakeMode::Never => return (without_make(), None),
-        MakeMode::Auto => {
-            makefile_in(root).and_then(|m| read(&m)).map_or(MakeUse::Default, |t| makefile_use(&t, stem, own_main))
-        }
+        MakeMode::Auto => makefile_in(root)
+            .and_then(|m| read(&m))
+            .map_or(MakeUse::Default, |t| makefile_use_with(&t, stem, own_main, upload)),
     };
     match usage {
         MakeUse::Skip(_) => (without_make(), Some(usage)),
@@ -1071,6 +1073,26 @@ pub fn programs_made_for(text: &str, stem: &str, found: Vec<PathBuf>) -> Vec<Pat
 /// compiler (`avr-gcc`, `-mmcu=`), and a Makefile for other programs while the file has its own
 /// `main()`, give the automatic build.
 pub fn makefile_use(text: &str, stem: &str, own_main: bool) -> MakeUse {
+    makefile_use_with(text, stem, own_main, &UPLOAD_TOOLS.map(String::from))
+}
+
+/// Programs that only load a built program onto a board (`[build] upload_tools`): `all:` or a
+/// goal named like the file whose recipe runs one of them builds nothing here.
+pub const UPLOAD_TOOLS: [&str; 10] = [
+    "avrdude",
+    "dfu-util",
+    "st-flash",
+    "openocd",
+    "esptool",
+    "esptool.py",
+    "picotool",
+    "download.sh",
+    "flash.sh",
+    "upload.sh",
+];
+
+/// `makefile_use` with the upload tools `upload` (the words of a recipe, by file name).
+pub fn makefile_use_with(text: &str, stem: &str, own_main: bool, upload: &[String]) -> MakeUse {
     let mk = Makefile::parse(text);
     // Reading and deciding have a budget each; a Makefile too big for either is unknown, so make
     // as before (like an unreadable one).
@@ -1078,11 +1100,11 @@ pub fn makefile_use(text: &str, stem: &str, own_main: bool) -> MakeUse {
         return MakeUse::Default;
     }
     mk.budget.set(MAKE_EXPAND_BUDGET);
-    let usage = decide(&mk, stem, own_main);
+    let usage = decide(&mk, stem, own_main, upload);
     if mk.budget.get() == 0 { MakeUse::Default } else { usage }
 }
 
-fn decide(mk: &Makefile, stem: &str, own_main: bool) -> MakeUse {
+fn decide(mk: &Makefile, stem: &str, own_main: bool, upload: &[String]) -> MakeUse {
     // An included file read before the first own goal may give the default goal: unknown, so make
     // as before.
     if mk.includes && !mk.vars.contains_key(".DEFAULT_GOAL") {
@@ -1111,7 +1133,11 @@ fn decide(mk: &Makefile, stem: &str, own_main: bool) -> MakeUse {
         }
         // `all` and the program's name say "build" whatever the recipe runs; `all: skript.pdf`
         // with a rule for the PDF builds a document.
-        Builds::Nothing if goal == "all" && !mk.makes_prereqs(&goal) || goal == stem => MakeUse::Default,
+        Builds::Nothing if goal == "all" && !mk.makes_prereqs(&goal) || goal == stem => match mk.uploads(&goal, upload)
+        {
+            Some(tool) => MakeUse::Skip(format!("Makefile-Ziel „{goal}“ lädt nur hoch ({tool}) – automatischer Bau")),
+            None => MakeUse::Default,
+        },
         // A prerequisite left unexpanded (`$(SRCS:.c=)`): make's built-in rules may compile it.
         Builds::Nothing if seen.iter().any(|t| t.contains('$')) => MakeUse::Default,
         Builds::Nothing => MakeUse::Skip(skip),
@@ -1275,6 +1301,20 @@ impl Makefile {
         self.rules_of(name)
             .flat_map(|r| &r.prereqs)
             .any(|p| self.index.contains_key(p) || self.pattern_for(p).is_some())
+    }
+
+    /// The first upload tool (`upload`, by file name) a recipe of `name` runs, also in a shell
+    /// comment (`touch x # avrdude …`): read statically, never run.
+    fn uploads(&self, name: &str, upload: &[String]) -> Option<String> {
+        self.rules_of(name).flat_map(|r| &r.recipe).find_map(|l| {
+            let line = self.expand(l);
+            let tool = line
+                .split(|c: char| c.is_whitespace() || "=;|&()<>'\"`#".contains(c))
+                .map(|w| w.trim_start_matches(['@', '-', '+']))
+                .map(|w| w.rsplit('/').next().unwrap_or(w))
+                .find(|w| upload.iter().any(|u| u == w));
+            tool.map(String::from)
+        })
     }
 
     /// Takes `n` steps from the budget; false (and none left) when it does not reach.
@@ -2522,19 +2562,22 @@ mod make_tests {
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join("Makefile"), AVR).unwrap();
         let read = |p: &Path| std::fs::read_to_string(p).ok();
-        let (k, u) = detect_for(&d, "aufgabe-2", true, MakeMode::Auto, &read);
+        let (k, u) = detect_for(&d, "aufgabe-2", true, MakeMode::Auto, &[], &read);
         assert_eq!(k, Kind::Auto);
         assert!(matches!(u, Some(MakeUse::Skip(_))));
-        assert_eq!(detect_for(&d, "aufgabe-2", true, MakeMode::Always, &read), (Kind::Make, Some(MakeUse::Default)));
-        assert_eq!(detect_for(&d, "aufgabe-2", true, MakeMode::Never, &read), (Kind::Auto, None));
+        assert_eq!(
+            detect_for(&d, "aufgabe-2", true, MakeMode::Always, &[], &read),
+            (Kind::Make, Some(MakeUse::Default))
+        );
+        assert_eq!(detect_for(&d, "aufgabe-2", true, MakeMode::Never, &[], &read), (Kind::Auto, None));
         // A skipped Makefile of an in-source CMake build leaves CMake.
         std::fs::write(d.join("CMakeLists.txt"), "project(x)\n").unwrap();
-        assert_eq!(detect_for(&d, "aufgabe-2", true, MakeMode::Auto, &read).0, Kind::CMake);
+        assert_eq!(detect_for(&d, "aufgabe-2", true, MakeMode::Auto, &[], &read).0, Kind::CMake);
         // Unreadable (too big, a FIFO): make as before.
         let none = |_: &Path| None;
-        assert_eq!(detect_for(&d, "aufgabe-2", true, MakeMode::Auto, &none), (Kind::Make, Some(MakeUse::Default)));
+        assert_eq!(detect_for(&d, "aufgabe-2", true, MakeMode::Auto, &[], &none), (Kind::Make, Some(MakeUse::Default)));
         std::fs::remove_dir_all(&d).unwrap();
-        assert_eq!(detect_for(&d, "x", true, MakeMode::Auto, &read), (Kind::Auto, None));
+        assert_eq!(detect_for(&d, "x", true, MakeMode::Auto, &[], &read), (Kind::Auto, None));
     }
 }
 
@@ -2677,6 +2720,35 @@ mod round2_tests {
             "src/a.b/c d.tar obj/x.o obj/y.o src/z.c y.c"
         );
         assert_eq!(mk.expand("$(patsubst %.c,%.o,$(wildcard *.c))"), "$(wildcard *.c)");
+    }
+
+    #[test]
+    fn all_that_only_uploads_is_no_build() {
+        // Review round 2: the upload stand-in of the reviewer (the tool only in a shell comment).
+        assert!(skips("all:\n\ttouch MARKER # avrdude -p m328p -U flash:w:main.hex\n", "main", true));
+        for tool in [
+            "avrdude -p m328p",
+            "dfu-util -D x.bin",
+            "st-flash write x.bin 0x8000000",
+            "openocd -f board.cfg",
+            "esptool.py write_flash 0 x.bin",
+            "picotool load x.uf2",
+            "./download.sh main.hex",
+            "sh flash.sh",
+        ] {
+            assert!(skips(&format!("all:\n\t{tool}\n"), "main", true), "{tool}");
+            assert!(skips(&format!("main:\n\t@{tool}\n"), "main", true), "{tool}");
+        }
+        // `all` that builds, or only echoes, stays make.
+        assert_eq!(makefile_use("all:\n\t@echo vom-makefile\n", "main", true), MakeUse::Default);
+        assert_eq!(
+            makefile_use("all:\n\tgcc -o main main.c\n\tavrdude -U flash:w:main\n", "main", true),
+            MakeUse::Default
+        );
+        // `[build] upload_tools` replaces the list.
+        let own = ["my-flasher".to_string()];
+        assert!(matches!(makefile_use_with("all:\n\tmy-flasher x\n", "main", true, &own), MakeUse::Skip(_)));
+        assert_eq!(makefile_use_with("all:\n\tavrdude x\n", "main", true, &own), MakeUse::Default);
     }
 
     #[test]
