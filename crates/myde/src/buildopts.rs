@@ -75,7 +75,7 @@ fn removes(r: &str, f: &str) -> bool {
     f == r || (!r.contains('=') && f.split_once('=').is_some_and(|(opt, _)| opt == r))
 }
 
-/// Optimisation flags `myDE.RunPlain` takes from `add` (exercises name e.g. `gcc -Wall -O -m32`).
+/// Optimisation flags `myDE.RunPlain` takes from `add` (a task may say e.g. `gcc -Wall -O2 -m32`).
 pub const OPTIMISATION: [&str; 7] = ["-O", "-O0", "-O1", "-O2", "-O3", "-Os", "-Og"];
 
 impl BuildOptions {

@@ -715,7 +715,7 @@ dort mit AddressSanitizer ab. Diese Aktion baut dieselben Dateien nur mit `[buil
 (`-m32`, `-m64`, `-std=…`, `--std=…`, `-ansi`, `-D…`, `-U…`, `-I…`, `-isystem …`,
 `-fno-stack-protector`, `-no-pie`, `-fno-pie`, `-static`, `-z …`, `-Wl,-z,…`), den
 Optimierungsstufen, die „Compiler-Optionen …“ ausdrücklich nennen (`-O`, `-O0` bis `-O3`, `-Os`,
-`-Og`; für eine Aufgabe mit `gcc -Wall -O -m32` dort `-O` und `-m32` eintragen), und den
+`-Og`; für eine Aufgabe mit `gcc -Wall -O2 -m32` dort `-O2` und `-m32` eintragen), und den
 Linker-Optionen (`-lm`), also ohne
 `-fsanitize` und das `-O3` aus `cflags`, nach `build/.plain/<name>` (getrennt vom normalen Bau; der Ordner ist versteckt, damit er nicht mit
 dem Programm einer Aufgabe `plain.c` zusammenstößt) und startet es im

@@ -506,7 +506,7 @@ impl App {
         let b = o.apply(&self.config.build);
         let mut cflags = self.config.build.plain_cflags.clone();
         cflags.extend(build::exercise_flags(&b.cflags));
-        // `-O` named for this project (`gcc -Wall -O -m32`), never the global `-O3`.
+        // `-O` named for this project (`gcc -Wall -O2 -m32`), never the global `-O3`.
         if self.config.build.plain_optimization {
             cflags.extend(o.optimisation());
         }

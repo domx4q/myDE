@@ -86,7 +86,7 @@ const HELLO: &str = "#include <stdio.h>\nint main(void) { printf(\"hallo\\n\"); 
 
 // ---- B1: -O… of the project's compiler options ----
 
-/// Exercises are compiled like `gcc -Wall -O -m32`: an `-O…` the project's compiler options name
+/// A task may name e.g. `gcc -Wall -O2 -m32`: an `-O…` the project's compiler options name
 /// explicitly reaches the plain build, the `-O3` of the global `cflags` never does.
 #[test]
 fn run_as_in_the_exercise_takes_the_projects_optimisation_flags() {
