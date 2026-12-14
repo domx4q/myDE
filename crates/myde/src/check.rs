@@ -308,17 +308,29 @@ fn clang_format(cfg: &Config, dir: &Path) -> Item {
     }
 }
 
-fn man_pages(dir: &Path) -> Item {
+fn man_pages(cfg: &Config, dir: &Path) -> Item {
+    let Some(argv) = cfg.doc.man_program() else {
+        return Item::ok("man-Seiten", "abgeschaltet ([doc] man_command = [])");
+    };
     let effect = "Ctrl+Q ohne man-Seiten (apt: manpages-dev)";
-    match run(Command::new("man").args(["-w", "3", "printf"]), dir, LIMIT) {
-        Ok(r) if r.status.success() => Item::ok("man-Seiten", first_line(&r.out)),
-        Ok(_) => Item::warn("man-Seiten", "printf(3) fehlt", effect),
-        Err(e) => Item::warn(
-            "man-Seiten",
-            format!("man {}", problem(&e)),
-            "Ctrl+Q ohne man-Seiten (apt: man-db manpages-dev)",
-        ),
+    // printf(3) for the C library, read(2) for system calls: both come with manpages-dev.
+    let mut found = Vec::new();
+    for (section, page) in [("3", "printf"), ("2", "read")] {
+        let mut cmd = Command::new(&argv[0]);
+        cmd.args(&argv[1..]).args(["-w", section, page]);
+        match run(&mut cmd, dir, LIMIT) {
+            Ok(r) if r.status.success() => found.push(first_line(&r.out)),
+            Ok(_) => return Item::warn("man-Seiten", format!("{page}({section}) fehlt"), effect),
+            Err(e) => {
+                return Item::warn(
+                    "man-Seiten",
+                    format!("{} {}", argv[0], problem(&e)),
+                    "Ctrl+Q ohne man-Seiten (apt: man-db manpages-dev)",
+                );
+            }
+        }
     }
+    Item::ok("man-Seiten", found.first().cloned().unwrap_or_default())
 }
 
 /// Copying to other programs needs wl-copy/xclip/xsel in a desktop session (OSC 52 is not enough
@@ -1017,7 +1029,7 @@ fn tool_items(cfg: &Config, dir: &Path) -> Vec<Item> {
         items.push(clang_format(cfg, dir));
         items.extend(formatter_items(cfg, dir));
     }
-    items.push(man_pages(dir));
+    items.push(man_pages(cfg, dir));
     if on(Feature::Run) {
         items.push(version("make", "make", "Makefile-Projekte lassen sich nicht bauen (apt: make)", dir));
         items.push(version("cmake", "cmake", "CMake-Projekte lassen sich nicht bauen (apt: cmake)", dir));

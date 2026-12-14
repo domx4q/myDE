@@ -30,7 +30,7 @@ Sprachserver anderer Sprachen), und nennt am Ende alle fehlenden Pakete in **ein
 | gdb | Debugger (Shift+F9, ab Version 14) | kein Debugger; Bauen und Starten gehen |
 | clangd | Completion, Fehleranzeige, Navigation, Umbenennen | einfacher Ersatz ([C ohne clangd](#c-ohne-clangd)) |
 | clang-format | Formatieren (Ctrl+Alt+L) | kein Formatieren |
-| man-db, manpages-dev | Doku zu printf & Co. (Ctrl+Q; `man` ist auf Desktop-Debian meist schon da) | Ctrl+Q nur mit clangd-Infos |
+| man-db, manpages-dev | Handbuchseiten für C (printf, read …) und Befehle (sed, ip, iptables) über Ctrl+Q; `man` ist auf Desktop-Debian meist schon da | Ctrl+Q nur mit clangd-Infos |
 | make, cmake | Projekte mit Makefile / CMakeLists.txt | nur automatischer Bau |
 | kitty | Terminal, das alle Tasten meldet (Ctrl+Shift+…, doppeltes Shift); zeigt Bilder in den Notizen | myDE läuft im vorhandenen Terminal, manche Tasten fehlen |
 | poppler-utils | Text aus PDFs in den Notizen (`pdftotext`) | nur PDFs, für die `scripts/release.sh` den Text vorbereitet hat |
@@ -46,6 +46,11 @@ die bessere Wahl – `myde --check` sagt es dann dazu.
 
 Sind clangd oder clang-format nur mit Versionsnummer installiert (`clangd-19`,
 `/usr/lib/llvm-19/bin/clangd`), nimmt myDE die neueste davon.
+
+Nicht für myDE, aber für die Aufgaben der Kurse (Glossar-Einträge zu diesen Befehlen; ihre
+Handbuchseiten kommen mit den Paketen):
+
+    sudo apt install mmv libjpeg-turbo-progs imagemagick netpbm xxd bsdextrautils netcat-traditional sipcalc recode
 
 Abgabe als Archiv mit Prüfsumme: den Block `[tools.abgabe]` aus [Eigene Aktionen](#eigene-aktionen)
 vorher in die `config.toml` kopieren und einmal ausprobieren.
