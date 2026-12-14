@@ -173,6 +173,11 @@ fn literal_lines(tok: &str) -> Option<Vec<String>> {
     if let Some(inner) = tok.strip_prefix('\'').and_then(|t| t.strip_suffix('\'')) {
         let (v, what) = parse_char(inner)?;
         let mut lines = vec![format!("Zeichen   '{inner}'  {what}")];
+        // Not ASCII in a UTF-8 file: in C its bytes make a multi-char constant (gcc: big-endian).
+        if !inner.starts_with('\\') && v > 0x7f {
+            let c = gcc_multichar(inner);
+            lines.push(format!("in C      Mehrzeichen-Konstante: gcc rechnet 0x{c:X} = {c} (Warnung -Wmultichar)"));
+        }
         lines.extend(int_lines(false, u128::from(v)));
         return Some(lines);
     }
@@ -312,6 +317,11 @@ fn parse_hex_float(s: &str) -> Option<f64> {
         }
     }
     Some(v)
+}
+
+/// gcc's `int` value of a char constant of several bytes: each byte shifted in from the right.
+fn gcc_multichar(s: &str) -> u32 {
+    s.bytes().fold(0u32, |v, b| (v << 8) | u32::from(b))
 }
 
 /// Inside `'…'`: the value and how to read it.
@@ -555,12 +565,14 @@ fn ipv4_lines(s: &str) -> Option<Vec<String>> {
 }
 
 /// Hex digits with optional spaces, `0x` or `\x` before each byte; None if anything else is in
-/// it or the count is odd. At most `MAX_BYTES` bytes (`true`: there were more).
+/// it or a group between separators has an odd count (`72 101 108` are values, not a hexdump).
+/// At most `MAX_BYTES` bytes (`true`: there were more).
 fn hex_bytes(s: &str) -> Option<(Vec<u8>, bool)> {
     let mut digits = Vec::new();
     let chars: Vec<char> = s.chars().collect();
     let mut i = 0;
     let mut cut = false;
+    let mut group = 0;
     while i < chars.len() {
         if digits.len() == 2 * MAX_BYTES {
             cut = true;
@@ -568,16 +580,20 @@ fn hex_bytes(s: &str) -> Option<(Vec<u8>, bool)> {
         }
         let c = chars[i];
         let at_group = i == 0 || chars[i - 1].is_whitespace() || chars[i - 1] == ',';
-        if c.is_whitespace() || c == ',' {
-            i += 1;
-        } else if (c == '\\' || (c == '0' && at_group)) && matches!(chars.get(i + 1), Some('x' | 'X')) {
-            i += 2;
+        let prefix = (c == '\\' || (c == '0' && at_group)) && matches!(chars.get(i + 1), Some('x' | 'X'));
+        if c.is_whitespace() || c == ',' || prefix {
+            if group % 2 != 0 {
+                return None;
+            }
+            group = 0;
+            i += if prefix { 2 } else { 1 };
         } else {
             digits.push(u8::try_from(c.to_digit(16)?).ok()?);
+            group += 1;
             i += 1;
         }
     }
-    if digits.is_empty() || digits.len() % 2 != 0 {
+    if digits.is_empty() || group % 2 != 0 {
         return None;
     }
     Some((digits.chunks(2).map(|p| (p[0] << 4) | p[1]).collect(), cut))
@@ -821,6 +837,7 @@ mod tests {
             assert!(lit(s).contains(&format!("dezimal   {v}\n")), "{s}");
         }
         assert!(lit("'ä'").contains("U+00E4, UTF-8 C3 A4"));
+        assert!(lit("'ä'").contains("0xC3A4 = 50084"), "gcc's value of the multi-char constant: {}", lit("'ä'"));
         for bad in ["'ab'", "''", "'\\q'", "'\\x'", "'\\777'", "'''"] {
             assert!(literal(bad).is_none(), "{bad}");
         }
@@ -933,6 +950,9 @@ mod tests {
         assert!(sel("44 69 65 73").contains("„Dies“"));
         assert!(sel("\\x48\\x61\\x6c\\x6c").contains("„Hall“"));
         assert!(sel("0x48 0x61").contains("„Ha“"));
+        // Groups of odd length are values, not a hexdump: no nibbles across a gap.
+        assert!(sel("72 101 108 108 111").contains("„Hello“"), "{}", sel("72 101 108 108 111"));
+        assert!(sel("0x1 0x2").contains("01 02"), "{}", sel("0x1 0x2"));
         let t = sel("25928, 27756, 11375, 30496, 29295, 25708, 33");
         assert!(t.contains("je 16 Bit") && t.contains("„Hello, world!\\0“"), "{t}");
         assert!(sel("{ 72, 105 }").contains("„Hi“"));
