@@ -108,9 +108,7 @@ fn token_at(chars: &[char], col: usize) -> Option<(usize, usize)> {
             if e - s > 1 && chars[e - 1] == '.' && chars.get(e).is_none_or(|c| c.is_whitespace()) {
                 e -= 1;
             }
-            let unary = s > 0
-                && chars[s - 1] == '-'
-                && (s == 1 || !(is_word(chars[s - 2]) || matches!(chars[s - 2], ')' | ']' | '.')));
+            let unary = s > 0 && chars[s - 1] == '-' && minus_is_unary(&chars[..s - 1]);
             let s = if unary { s - 1 } else { s };
             if s <= col && col <= e {
                 hit = Some((s, e));
@@ -127,6 +125,18 @@ fn token_at(chars: &[char], col: usize) -> Option<(usize, usize)> {
         }
     }
     hit
+}
+
+/// Whether a `-` after `before` is a sign: at the line's start, after `(`, `,`, `=`, `[`, `{`, an
+/// operator, `return` or `case`; after a name, `)` or `]` it subtracts (`a -1`).
+fn minus_is_unary(before: &[char]) -> bool {
+    let Some(p) = before.iter().rposition(|c| !c.is_whitespace()) else { return true };
+    if is_word(before[p]) {
+        let start = before[..p].iter().rposition(|c| !is_word(*c)).map_or(0, |i| i + 1);
+        let word: String = before[start..=p].iter().collect();
+        return word == "return" || word == "case";
+    }
+    "(,=[{+-*/%&|^!~<>?:;".contains(before[p])
 }
 
 fn scan_number(chars: &[char], start: usize) -> usize {
@@ -1094,5 +1104,29 @@ mod tests {
         assert!(literal("'\\ud800'").is_none(), "a surrogate is no char");
         // ASCII escapes stay as they were.
         assert!(lit("'\\n'").contains("ASCII 10") && in_c(&lit("'\\n'")).is_empty());
+    }
+
+    /// Review doc K1: a minus after a name, `)` or `]` is a subtraction.
+    #[test]
+    fn a_minus_after_a_name_is_a_subtraction() {
+        let title = |line: &str, needle: &str, off: usize| at(line, line.find(needle).unwrap() + off).map(|i| i.title);
+        assert_eq!(title("y = a -1;", "1", 0), Some("1".into()));
+        assert_eq!(title("y = f(x) -1;", "1", 0), Some("1".into()));
+        for line in [
+            "x = -1;",
+            "f(-1)",
+            "f(a, -1)",
+            "a[-1]",
+            "{-1}",
+            "return -1;",
+            "-1",
+            "  -1",
+            "x += -1",
+            "case -1:",
+            "x ? -1 : 2",
+            "n - -1",
+        ] {
+            assert_eq!(title(line, "-1", 1), Some("-1".into()), "{line}");
+        }
     }
 }
