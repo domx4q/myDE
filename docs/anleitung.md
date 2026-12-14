@@ -663,7 +663,8 @@ dort mit AddressSanitizer ab. Diese Aktion baut dieselben Dateien nur mit `[buil
 (`-m32`, `-m64`, `-std=…`, `--std=…`, `-ansi`, `-D…`, `-U…`, `-I…`, `-isystem …`,
 `-fno-stack-protector`, `-no-pie`, `-fno-pie`, `-static`, `-z …`, `-Wl,-z,…`), und den
 Linker-Optionen (`-lm`), also ohne
-`-fsanitize` und `-O3`, nach `build/plain/<name>` (getrennt vom normalen Bau) und startet es im
+`-fsanitize` und `-O3`, nach `build/.plain/<name>` (getrennt vom normalen Bau; der Ordner ist versteckt, damit er nicht mit
+dem Programm einer Aufgabe `plain.c` zusammenstößt) und startet es im
 Run-Fenster wie `Shift+F10`. Die erste Zeile sagt „Wie in der Aufgabe: ohne Sanitizer …“, darunter
 steht der ganze gcc-Befehl. `Ctrl+F5` wiederholt diese Variante, `Ctrl+F2` hält an, `Shift+F10`
 baut wieder normal. Mit Makefile/CMake baut sie wie `Shift+F10` (die Flags stehen im Makefile);

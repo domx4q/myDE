@@ -435,8 +435,9 @@ impl App {
         let root = self.build_root(&t.file);
         let cc = if lang.id == "cpp" { &b.cxx } else { &b.cc };
         let (mut argv, out) = build::auto_command(cc, &cflags, &b.ldflags, &t.sources, &root);
-        // Its own folder: never mixed up with the sanitizer build, nor with `foo-plain.c`'s program.
-        let plain = out.with_file_name("plain").join(out.file_name().unwrap_or_default());
+        // Its own folder: never mixed up with the sanitizer build, nor with `foo-plain.c`'s
+        // program; hidden, so no exercise (`plain.c` → `build/plain`) has its name.
+        let plain = out.with_file_name(".plain").join(out.file_name().unwrap_or_default());
         if let Some(o) = argv.iter().position(|a| a == "-o").and_then(|i| argv.get_mut(i + 1)) {
             *o = plain.strip_prefix(&root).unwrap_or(&plain).display().to_string();
         }
