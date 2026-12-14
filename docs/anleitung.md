@@ -675,7 +675,7 @@ eigenes `main()`, muss das Makefile sie außerdem nennen (`aufgabe.c`, `aufgabe.
 `$(wildcard …)`; Listen wie `$(SRC:%.c=%.o)`, `$(patsubst …)`, `$(addprefix …)` rechnet myDE aus). Erreicht das Standardziel die Datei nicht, ein Ziel gleichen Namens baut sie aber
 (nennt `aufgabe.c`/`aufgabe.o` oder `-o aufgabe`), startet `make aufgabe`. Kommt irgendwo in der
 Kette ein Compiler für einen anderen Prozessor vor, gilt das ganze Makefile als fremd. Ein Makefile
-ohne eigene Ziele, nur mit `include`, nimmt weiter make. Sonst – Standardziel wie `download`, `clean`, `flash`, nur ein Compiler für
+ohne eigene Ziele, nur mit `include`, nimmt weiter make. Sonst – Standardziel wie `flash`, `upload`, `clean`, nur ein Compiler für
 einen anderen Prozessor (`avr-gcc`, `arm-none-eabi-gcc`, `-mmcu=`) oder ein Makefile nur für andere
 Programme – baut myDE automatisch wie ohne Makefile (mit `CMakeLists.txt` daneben: CMake), und die
 erste Zeile im Run-Fenster sagt warum, z. B. „Makefile baut zaehler nicht (Standardziel

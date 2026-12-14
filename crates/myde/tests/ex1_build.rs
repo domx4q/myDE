@@ -127,7 +127,7 @@ fn a_target_named_like_the_file_is_made_by_name() {
         return eprintln!("gcc/make fehlt – übersprungen");
     }
     let root = tmp("byname", "");
-    fs::write(root.join("Makefile"), "download:\n\ttouch MARKER\n\nprog: prog.c\n\tgcc -o prog prog.c\n").unwrap();
+    fs::write(root.join("Makefile"), "flash:\n\ttouch MARKER\n\nprog: prog.c\n\tgcc -o prog prog.c\n").unwrap();
     let mut a = app(&root, "prog.c", HELLO);
     let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
     assert!(text.contains("$ make prog") && text.contains("hallo-aufgabe"), "{text}");

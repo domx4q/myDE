@@ -1154,7 +1154,7 @@ fn cmake_names(text: &str, root: &Path, file: &Path) -> bool {
 /// statically (never `make -n`: it runs the `$(shell …)` of a foreign Makefile). Make is used when
 /// its default goal compiles for this computer and the file has no `main()` (a helper file) or the
 /// Makefile names it, or when the default goal is `all` or the file's name; a target named like
-/// the file is made by name when the default goal does not reach it. A default goal that compiles nothing (`download`, `clean`) or only with a cross
+/// the file is made by name when the default goal does not reach it. A default goal that compiles nothing (`flash`, `clean`) or only with a cross
 /// compiler (`avr-gcc`, `-mmcu=`), and a Makefile for other programs while the file has its own
 /// `main()`, give the automatic build.
 pub fn makefile_use(text: &str, stem: &str, own_main: bool) -> MakeUse {
@@ -2476,13 +2476,13 @@ mod make_tests {
 
     #[test]
     fn a_target_named_like_the_file_is_made_by_name() {
-        let m = "download:\n\t./download.sh\n\nprog: prog.c\n\tgcc -o prog prog.c\n";
+        let m = "flash:\n\t./upload.sh\n\nprog: prog.c\n\tgcc -o prog prog.c\n";
         assert_eq!(makefile_use(m, "prog", true), MakeUse::Target("prog".into()));
         let two = "all: eins\neins: eins.c\n\tgcc -o eins eins.c\nzwei: zwei.c\n\tgcc -o zwei zwei.c\n";
         assert_eq!(makefile_use(two, "zwei", true), MakeUse::Target("zwei".into()));
         assert_eq!(makefile_use(two, "eins", true), MakeUse::Default);
         // A target of the same name that builds nothing (or for another processor) is not made.
-        let m = "download:\n\t./download.sh\nprog:\n\t./flash prog\n";
+        let m = "flash:\n\t./upload.sh\nprog:\n\t./flash prog\n";
         assert!(matches!(makefile_use(m, "prog", true), MakeUse::Skip(_)));
     }
 
@@ -2592,11 +2592,11 @@ mod make_tests {
         assert!(matches!(makefile_use(m, "test", true), MakeUse::Skip(_)));
         assert_eq!(makefile_use(m, "prog", true), MakeUse::Default);
         // make's built-in rules compile with $(CC): avr-gcc is no build for this computer.
-        let m = "CC = avr-gcc\nCFLAGS = -mmcu=atmega328p\ndownload: blink.hex\n\tavrdude -U flash:w:blink.hex\nblink.hex: blink\n\tavr-objcopy -O ihex blink blink.hex\nblink: blink.o\n";
+        let m = "CC = avr-gcc\nCFLAGS = -mmcu=atmega328p\nflash: blink.hex\n\tavrdude -U flash:w:blink.hex\nblink.hex: blink\n\tavr-objcopy -O ihex blink blink.hex\nblink: blink.o\n";
         assert!(matches!(makefile_use(m, "util", false), MakeUse::Skip(_)));
         // A cross build stays one when a recipe also says "make" or "gcc".
-        let m = "SRC = $(wildcard *.c)\ndownload: main.hex\n\t./download.sh\nmain.hex: main.elf\n\tavr-objcopy -O ihex $< $@\n\t@echo \"Hochladen mit make download\"\nmain.elf: $(SRC)\n\tavr-gcc -mmcu=atmega328p -o $@ $^\n\t$(MAKE) size\n";
-        assert!(matches!(makefile_use(m, "aufgabe", true), MakeUse::Skip(_)));
+        let m = "SRC = $(wildcard *.c)\nflash: main.hex\n\t./upload.sh\nmain.hex: main.elf\n\tavr-objcopy -O ihex $< $@\n\t@echo \"Auf den Chip: make flash\"\nmain.elf: $(SRC)\n\tavr-gcc -mmcu=atmega2560 -o $@ $^\n\t$(MAKE) size\n";
+        assert!(matches!(makefile_use(m, "main", true), MakeUse::Skip(_)));
         // An echo line compiles nothing.
         assert!(matches!(makefile_use("info:\n\t@echo \"gcc fehlt\"\n", "x", true), MakeUse::Skip(_)));
         // Rules only in an included file: unknown, so make as before.
@@ -2810,7 +2810,8 @@ mod round2_tests {
             "openocd -f board.cfg",
             "esptool.py write_flash 0 x.bin",
             "picotool load x.uf2",
-            "./download.sh main.hex",
+            "./upload.sh main.hex",
+            "sh download.sh",
             "sh flash.sh",
         ] {
             assert!(skips(&format!("all:\n\t{tool}\n"), "main", true), "{tool}");
