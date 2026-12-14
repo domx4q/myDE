@@ -46,6 +46,9 @@ die bessere Wahl – `myde --check` sagt es dann dazu.
 Sind clangd oder clang-format nur mit Versionsnummer installiert (`clangd-19`,
 `/usr/lib/llvm-19/bin/clangd`), nimmt myDE die neueste davon.
 
+Abgabe als Archiv mit Prüfsumme: den Block `[tools.abgabe]` aus [Eigene Aktionen](#eigene-aktionen)
+vorher in die `config.toml` kopieren und einmal ausprobieren.
+
 ## Probelauf (z. B. im Praktikum am Klausurrechner)
 
 1. Archiv im Terminal entpacken: `tar -xzf myde.tar.gz` oder `unzip myde.zip`. Grafische Entpacker
@@ -884,6 +887,50 @@ Argument, auch mit Leerzeichen; andere `{…}` bleiben stehen. Das Programm läu
   die Statuszeile und `myde --check` nennen den Grund.
 - `output = "run"` ohne Run-Fenster (Funktion `run` abgeschaltet oder nicht eingebaut): eine Meldung,
   dann `output = "message"` nehmen.
+
+**Beispiel: Abgabe-Archiv für die Klausur.** Hochgeladen wird **eine** Archivdatei (tar.gz, tar.bz2,
+tar.xz, zip oder 7z), ihre Prüfsumme gehört auf das Klausurblatt – welches Verfahren, steht dort
+nicht, darum zeigt das Tool SHA-256 und MD5. Der Block speichert alle Dateien, packt den
+Projektordner (`{root}`) nach `~/abgabe-<ordner>-<JJJJMMTT-HHMM>.tar.gz` und zeigt Archiv, Inhalt und
+Prüfsummen in einem Fenster (`Ctrl+C` kopiert). Ins Archiv kommen Quelltexte, Antworten (`.md`,
+`.txt`) und Skripte, nicht aber `build/`, `.myde/`, `.git/`, `*.o`, fertige Programme (ELF-Dateien
+wie `a.out`) und frühere Abgaben. Ordnernamen mit Leerzeichen und Dateien wie `-r *` sind kein
+Problem; ist der Projektordner das Home-Verzeichnis selbst, bricht es ab. Aufruf: `Ctrl+Shift+A` →
+„Tool: abgabe“ (für eine Taste `key = "…"` ergänzen). Nach einer Änderung neu packen: die Prüfsumme
+gilt nur für genau diese Datei.
+
+```toml
+[tools.abgabe]
+command = ["bash", "-c", '''
+set -eu
+ordner=$(cd -- "$1" && pwd -P)
+if [ "$ordner" = / ] || [ "$ordner" = "$(cd -- "$HOME" && pwd -P)" ]; then
+  echo "Abbruch: $ordner ist kein Projektordner (Datei aus dem Projekt öffnen)"; exit 1
+fi
+name=$(basename -- "$ordner")
+archiv="$HOME/abgabe-$name-$(date +%Y%m%d-%H%M).tar.gz"
+liste=$(mktemp)
+trap 'rm -f -- "$liste"' EXIT
+cd -- "$ordner/.."
+# ohne build/ .myde/ .git/, Objektdateien, fertige Programme (ELF) und alte Abgaben
+find "./$name" -type d \( -name build -o -name .myde -o -name .git \) -prune -o \
+  \( -type f -o -type l \) ! -name '*.o' ! -name 'abgabe-*.tar.gz' -print0 |
+  while IFS= read -r -d '' f; do
+    [ "$(head -c 4 -- "$f" 2>/dev/null)" = "$(printf '\177ELF')" ] || printf '%s\0' "$f"
+  done >"$liste"
+tar -czf "$archiv" --no-recursion --null --verbatim-files-from -T "$liste"
+echo "Archiv: $archiv"
+echo "Inhalt:"
+tar -tzf "$archiv" | sed 's/^/  /'
+[ -s "$liste" ] || echo "  (leer – keine Datei gefunden)"
+echo
+sha256sum -- "$archiv" | cut -d' ' -f1 | sed 's/^/sha256: /'
+md5sum -- "$archiv" | cut -d' ' -f1 | sed 's/^/md5:    /'
+''', "abgabe", "{root}"]
+output = "message"
+save = true
+timeout = 60
+```
 
 ### Interne Fehler einer Komponente
 

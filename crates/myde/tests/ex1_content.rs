@@ -156,3 +156,89 @@ fn xbm_template_prints_the_image_as_text() {
     let Some(out) = compile_and_run(&d, &(t + main)) else { return };
     assert_eq!(String::from_utf8(out).unwrap(), "X        X\n XX    XX \nXXXXXXXXXX\n");
 }
+
+/// The `[tools.abgabe]` block of the manual's "Eigene Aktionen".
+fn abgabe_block() -> String {
+    let manual = include_str!("../../../docs/anleitung.md");
+    let rest = manual.split("```toml\n[tools.abgabe]\n").nth(1).expect("abgabe block in the manual");
+    format!("[tools.abgabe]\n{}", rest.split("```").next().unwrap())
+}
+
+/// Runs the block's command like the tool would, but with HOME in `home` (no real home touched).
+fn run_abgabe(home: &Path, root: &Path) -> std::process::Output {
+    let cfg: toml::Table = abgabe_block().parse().unwrap();
+    let argv: Vec<String> = cfg["tools"]["abgabe"]["command"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().replace("{root}", &root.display().to_string()))
+        .collect();
+    std::process::Command::new(&argv[0]).args(&argv[1..]).env("HOME", home).output().unwrap()
+}
+
+/// The hand-in example of the manual is a valid tool, and its script packs sources and answers
+/// (spaces, a file named `-r *`, a symlink) without build output, programs and old archives,
+/// and prints SHA-256 and MD5 of the archive.
+#[test]
+fn manual_abgabe_tool_packs_the_project_and_prints_both_checksums() {
+    let d = tmp("abgabe");
+    fs::write(d.join("config/config.toml"), format!("[lsp]\ncommand = []\n\n{}", abgabe_block())).unwrap();
+    let mut a = app(&d, "a.c", "int x;\n");
+    assert!(a.status().is_none(), "{:?}", a.status());
+    a.open_goto(myde::goto::GotoTab::Actions);
+    let Overlay::Goto(st) = &a.overlay else { panic!("no action list") };
+    assert!(st.items.iter().any(|i| i.name == "Tool: abgabe"), "not in Ctrl+Shift+A");
+    if !["bash", "tar", "gzip", "sha256sum", "md5sum"].iter().all(|t| has(t)) {
+        return eprintln!("bash/tar/gzip/coreutils fehlen – übersprungen");
+    }
+    let home = d.join("home");
+    let p = home.join("klausur/mein projekt");
+    for dir in ["build", ".myde", ".git", "sub"] {
+        fs::create_dir_all(p.join(dir)).unwrap();
+    }
+    for (f, body) in [
+        ("a 1.c", &b"int main(void) { return 0; }\n"[..]),
+        ("-r *", b"x\n"),
+        ("antwort.md", b"# Klausur\n"),
+        ("sub/build", b"echo kein Ordner\n"),
+        ("build/prog", b"\x7fELF.."),
+        ("prog", b"\x7fELF.."),
+        ("a.o", b"o"),
+        (".myde/session", b"s"),
+        (".git/HEAD", b"h"),
+        ("abgabe-alt.tar.gz", b"alt"),
+    ] {
+        fs::write(p.join(f), body).unwrap();
+    }
+    std::os::unix::fs::symlink("a 1.c", p.join("link.c")).unwrap();
+    let out = run_abgabe(&home, &p);
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(out.status.success(), "{stdout}{}", String::from_utf8_lossy(&out.stderr));
+    let archive: Vec<PathBuf> = fs::read_dir(&home)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|f| f.file_name().unwrap().to_string_lossy().starts_with("abgabe-mein projekt-"))
+        .collect();
+    assert_eq!(archive.len(), 1, "{archive:?}\n{stdout}");
+    let list = std::process::Command::new("tar").arg("-tzf").arg(&archive[0]).output().unwrap();
+    let mut names: Vec<String> = String::from_utf8_lossy(&list.stdout).lines().map(String::from).collect();
+    names.sort();
+    let want = ["-r *", "a 1.c", "antwort.md", "link.c", "sub/build"].map(|f| format!("./mein projekt/{f}"));
+    let mut want = want.to_vec();
+    want.sort();
+    assert_eq!(names, want, "{stdout}");
+    let sum = |tool: &str| {
+        let o = std::process::Command::new(tool).arg(&archive[0]).output().unwrap();
+        String::from_utf8_lossy(&o.stdout).split(' ').next().unwrap().to_string()
+    };
+    assert!(stdout.contains(&format!("sha256: {}\n", sum("sha256sum"))), "{stdout}");
+    assert!(stdout.contains(&format!("md5:    {}\n", sum("md5sum"))), "{stdout}");
+    assert!(stdout.contains("  ./mein projekt/-r *\n"), "content listed: {stdout}");
+
+    // An empty project says so; the home folder itself is refused.
+    fs::create_dir_all(home.join("leer")).unwrap();
+    let out = run_abgabe(&home, &home.join("leer"));
+    assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("(leer"), "{out:?}");
+    let out = run_abgabe(&home, &home);
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stdout).contains("Abbruch"), "{out:?}");
+}
