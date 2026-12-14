@@ -91,6 +91,10 @@ fn skipped(id: &str) -> bool {
             | "Annotate"
             | "FindInPath"
             | "ReplaceInPath"
+            | "myDE.RunPlain"
+            // Swaps the tab to a read-only dump of the file on disk (a view, not an edit); its
+            // round trip and data safety are tested in ex1_hex.rs.
+            | "myDE.HexView"
     ) || id.starts_with("Vcs")
 }
 
