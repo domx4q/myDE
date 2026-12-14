@@ -207,6 +207,9 @@ fn manual_abgabe_tool_packs_the_project_and_prints_both_checksums() {
         (".myde/session", b"s"),
         (".git/HEAD", b"h"),
         ("abgabe-alt.tar.gz", b"alt"),
+        // Binary data starting with NUL bytes, and almost an ELF header: both are packed.
+        ("daten.bin", b"\0\0\0\x01"),
+        ("fast", b"\x7fELX"),
     ] {
         fs::write(p.join(f), body).unwrap();
     }
@@ -214,6 +217,7 @@ fn manual_abgabe_tool_packs_the_project_and_prints_both_checksums() {
     let out = run_abgabe(&home, &p);
     let stdout = String::from_utf8_lossy(&out.stdout).to_string();
     assert!(out.status.success(), "{stdout}{}", String::from_utf8_lossy(&out.stderr));
+    assert!(out.stderr.is_empty(), "no warning in the result window: {}", String::from_utf8_lossy(&out.stderr));
     let archive: Vec<PathBuf> = fs::read_dir(&home)
         .unwrap()
         .map(|e| e.unwrap().path())
@@ -223,7 +227,8 @@ fn manual_abgabe_tool_packs_the_project_and_prints_both_checksums() {
     let list = std::process::Command::new("tar").arg("-tzf").arg(&archive[0]).output().unwrap();
     let mut names: Vec<String> = String::from_utf8_lossy(&list.stdout).lines().map(String::from).collect();
     names.sort();
-    let want = ["-r *", "a 1.c", "antwort.md", "link.c", "sub/build"].map(|f| format!("./mein projekt/{f}"));
+    let want = ["-r *", "a 1.c", "antwort.md", "daten.bin", "fast", "link.c", "sub/build"]
+        .map(|f| format!("./mein projekt/{f}"));
     let mut want = want.to_vec();
     want.sort();
     assert_eq!(names, want, "{stdout}");
@@ -241,4 +246,17 @@ fn manual_abgabe_tool_packs_the_project_and_prints_both_checksums() {
     assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("(leer"), "{out:?}");
     let out = run_abgabe(&home, &home);
     assert!(!out.status.success() && String::from_utf8_lossy(&out.stdout).contains("Abbruch"), "{out:?}");
+}
+
+/// Every table row of the manual is one line (a `'\n'` written with a real line break split one).
+#[test]
+fn manual_table_rows_are_whole() {
+    let manual = include_str!("../../../docs/anleitung.md");
+    let mut code = false;
+    for (i, line) in manual.lines().enumerate() {
+        code ^= line.starts_with("```");
+        if !code && line.starts_with('|') {
+            assert!(line.trim_end().ends_with('|'), "line {}: table row broken: {line}", i + 1);
+        }
+    }
 }

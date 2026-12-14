@@ -446,6 +446,13 @@ impl App {
                 return;
             }
         }
+        // The picture window lies over code and notes: a click or drag on it stops there.
+        if matches!(m.kind, MouseEventKind::Down(_) | MouseEventKind::Drag(_))
+            && matches!(self.overlay, Overlay::None | Overlay::Find(_))
+            && self.layout.preview.contains(Position::new(m.column, m.row))
+        {
+            return;
+        }
         if matches!(m.kind, MouseEventKind::Down(_)) {
             // A click moves the caret without an action: popups and template fields would refer to the old place.
             self.completion = None;

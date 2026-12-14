@@ -494,3 +494,82 @@ fn a_six_megabyte_binary_stays_fast() {
     assert!(slowest < Duration::from_secs(1), "a key took {slowest:?}");
     let _ = fs::remove_dir_all(&d);
 }
+
+/// Replace in Path over a file in the hex view: skipped, and the message names why.
+#[cfg(feature = "find-in-path")]
+#[test]
+fn replace_in_path_names_the_hex_view_as_the_reason_to_skip() {
+    let d = tmp("rip");
+    fs::write(d.join("a.c"), "int count;\n").unwrap();
+    fs::write(d.join("b.c"), "int count;\n").unwrap();
+    let mut a = app_cfg(&d, &["a.c", "b.c"], "");
+    toggle(&mut a);
+    assert!(a.docs[1].hex.is_some() && a.docs[0].hex.is_none());
+    key(&mut a, KeyCode::Char('r'), M::CONTROL | M::SHIFT);
+    typ(&mut a, "count");
+    let t0 = Instant::now();
+    while !matches!(&a.overlay, Overlay::FindPath(st) if st.done && st.due.is_none() && st.hits.len() == 2) {
+        assert!(t0.elapsed() < Duration::from_secs(10), "search finishes");
+        a.tick(Instant::now() + Duration::from_secs(1));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    key(&mut a, KeyCode::Tab, M::NONE);
+    typ(&mut a, "total");
+    key(&mut a, KeyCode::Enter, M::CONTROL | M::ALT);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    let msg = a.status().unwrap_or_default().to_string();
+    assert!(msg.starts_with("1 Treffer in 1 Datei ersetzt"), "{msg}");
+    assert!(msg.contains("1 übersprungen – Hex-Ansicht (schreibgeschützt)") && !msg.contains("geändert"), "{msg}");
+    assert_eq!(fs::read_to_string(d.join("b.c")).unwrap(), "int count;\n", "the file in the hex view is untouched");
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// A raw P4 without NUL bytes opened in the hex view: its text view stays read-only, or a CR/LF in
+/// the pixel bytes would be changed by a save.
+#[test]
+fn a_binary_without_nul_stays_read_only_out_of_the_hex_view() {
+    let d = tmp("p4-ro");
+    let raw = b"P4\n16 2\n\x0d\x0a\x81\x84";
+    fs::write(d.join("b.pbm"), raw).unwrap();
+    let mut a = app_cfg(&d, &["b.pbm"], "");
+    assert!(a.docs[0].hex.is_some());
+    toggle(&mut a);
+    assert!(a.docs[0].hex.is_none());
+    assert_eq!(a.docs[0].doc.read_only.as_deref(), Some("Binärdatei"));
+    typ(&mut a, "x");
+    ctrl(&mut a, 's');
+    assert_eq!(fs::read(d.join("b.pbm")).unwrap(), raw, "the file is untouched");
+    // A program writes it again: the reloaded text stays read-only.
+    let raw2 = b"P4\n16 2\n\x0a\x0d\x81\x84\x01";
+    fs::write(d.join("b.pbm"), raw2).unwrap();
+    let t0 = Instant::now();
+    while !text(&a).ends_with('\u{1}') {
+        assert!(t0.elapsed() < Duration::from_secs(10), "reloaded");
+        a.tick(Instant::now() + Duration::from_secs(5));
+        a.after_event();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(a.docs[0].doc.read_only.as_deref(), Some("Binärdatei"));
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// Parameter info without a server reads a declaration from a file in the hex view on disk.
+#[cfg(feature = "lsp")]
+#[test]
+fn parameter_info_reads_a_file_in_the_hex_view_from_disk() {
+    let d = tmp("sig");
+    fs::write(d.join("Makefile"), "all:\n").unwrap();
+    fs::write(d.join("helfer.c"), "int helfer(int x)\n{\n    return 2 * x;\n}\n").unwrap();
+    fs::write(d.join("main.c"), "int main(void)\n{\n    return 0;\n}\n").unwrap();
+    let mut a = app_cfg(&d, &["main.c", "helfer.c"], "");
+    toggle(&mut a);
+    assert!(a.docs[1].hex.is_some());
+    a.activate(0);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::End, M::NONE);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    typ(&mut a, "helfer(");
+    let label = a.signature.as_ref().and_then(|s| s.sig.as_ref()).map(|s| s.label.clone());
+    assert_eq!(label.as_deref(), Some("int helfer(int x)"));
+    let _ = fs::remove_dir_all(&d);
+}

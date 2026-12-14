@@ -173,6 +173,11 @@ impl App {
 
     /// Opens a note read-only (or activates its tab). False when it cannot be shown.
     pub fn open_note(&mut self, rel: &str) -> bool {
+        self.open_note_as(rel, true)
+    }
+
+    /// `open_note`; with `derived` false a PDF or picture note opens as its plain text, if it is text.
+    pub(crate) fn open_note_as(&mut self, rel: &str, derived: bool) -> bool {
         let path = self.notes.notes.path(rel);
         if let Some(i) = self.docs.iter().position(|d| d.doc.path == path) {
             self.activate(i);
@@ -184,7 +189,7 @@ impl App {
         #[cfg(feature = "media")]
         let media = crate::media::is_pdf(rel) || crate::media::is_image(rel);
         #[cfg(not(feature = "media"))]
-        let media = false;
+        let (media, _) = (false, derived);
         let max = if media { MAX_MEDIA_BYTES } else { myde_core::fileio::MAX_EDITABLE };
         if std::fs::metadata(&path).is_ok_and(|m| m.len() > max) {
             self.set_error(format!("{name} ist zu groß zum Anzeigen (über {} MB)", max / 1_000_000));
@@ -196,7 +201,10 @@ impl App {
             return false;
         };
         #[cfg(feature = "media")]
-        if self.feature_on(crate::features::Feature::Media) && self.open_media_note(rel, &name, path.clone(), &bytes) {
+        if derived
+            && self.feature_on(crate::features::Feature::Media)
+            && self.open_media_note(rel, &name, path.clone(), &bytes)
+        {
             return true;
         }
         let Some(text) = displayable(bytes) else {
@@ -265,7 +273,9 @@ impl App {
             }
             #[cfg(feature = "media")]
             Some(NoteLock::Derived) => {
-                self.open_original(&path);
+                if !self.picture_source() {
+                    self.open_original(&path);
+                }
                 true
             }
             _ => false,

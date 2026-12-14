@@ -271,3 +271,167 @@ fn a_fifo_or_device_in_place_of_the_picture_never_blocks() {
     assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
     let _ = fs::remove_dir_all(&d);
 }
+
+/// Ctrl+Shift+A „Hex-Ansicht“ Enter.
+fn hex_toggle(a: &mut App) {
+    key(a, KeyCode::Char('a'), M::CONTROL | M::SHIFT);
+    typ(a, "Hex-Ansicht");
+    key(a, KeyCode::Enter, M::NONE);
+}
+
+#[test]
+fn xbm_tab_in_the_hex_view_is_shown_from_the_file() {
+    let d = tmp("xbm-hex");
+    fs::write(
+        d.join("proj/bild.xbm"),
+        "#define p_width 8\n#define p_height 2\nstatic char p_bits[] = { 0x00, 0xff };\n",
+    )
+    .unwrap();
+    let mut a = app(&d, &["bild.xbm"], "");
+    // Hex view first, then the picture: from the file, not from the dump.
+    hex_toggle(&mut a);
+    assert!(a.docs[a.active].hex.is_some());
+    preview_action(&mut a);
+    let text = screen(&draw(&mut a, 140, 30));
+    assert!(text.contains("XBM 8×2 Pixel,"), "{text}");
+    // Back to the editor; picture first (from the tab's text), then the hex view: still the picture.
+    preview_action(&mut a);
+    hex_toggle(&mut a);
+    assert!(a.docs[a.active].hex.is_none());
+    preview_action(&mut a);
+    hex_toggle(&mut a);
+    poll(&mut a, Duration::from_secs(1));
+    let text = screen(&draw(&mut a, 140, 30));
+    assert!(text.contains("XBM 8×2 Pixel,"), "{text}");
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn plain_netpbm_in_the_editor_is_shown_from_the_unsaved_text() {
+    let d = tmp("p1-tab");
+    fs::write(d.join("proj/test.pbm"), "P1\n2 1\n1 ").unwrap();
+    let mut a = app(&d, &["test.pbm"], "");
+    preview_action(&mut a);
+    assert!(a.status().unwrap_or_default().contains("folgt dem Text"), "{:?}", a.status());
+    let text = screen(&draw(&mut a, 140, 30));
+    assert!(text.contains("Datei unvollständig (1 von 2 Pixeln)"), "{text}");
+    key(&mut a, KeyCode::End, M::CONTROL);
+    typ(&mut a, "0");
+    poll(&mut a, Duration::from_secs(1));
+    let text = screen(&draw(&mut a, 140, 30));
+    assert!(text.contains("PBM 2×1 Pixel,"), "complete now: {text}");
+    assert_eq!(fs::read_to_string(d.join("proj/test.pbm")).unwrap(), "P1\n2 1\n1 ", "nothing was saved");
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn the_picture_window_belongs_to_the_notes_part() {
+    use myde::health::{Part, RenderFault};
+    let d = tmp("health");
+    fs::write(d.join("proj/test.pbm"), "P1 1 1 1").unwrap();
+    let mut a = app(&d, &["test.pbm"], "");
+    // A failure of the notes part starts it fresh: the picture window is gone with it.
+    preview_action(&mut a);
+    assert!(!blocks(&draw(&mut a, 80, 24)).is_empty());
+    a.health.inject(Part::Notes, 1);
+    poll(&mut a, Duration::from_secs(1));
+    assert_eq!(a.health.failures(Part::Notes), 1);
+    assert!(blocks(&draw(&mut a, 80, 24)).is_empty(), "reset closes the picture window");
+
+    // A render that keeps failing while it is shown: the window is closed, not the whole screen.
+    preview_action(&mut a);
+    a.health.inject_render(Some(RenderFault::WhileOpen(Part::Notes)));
+    let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    for _ in 0..2 {
+        term.draw(|f| a.render_safe(f)).unwrap();
+    }
+    assert!(!a.health.emergency(), "{}", screen(term.backend().buffer()));
+    assert!(a.status().unwrap_or_default().starts_with("Notizen: interner Fehler"), "{:?}", a.status());
+    a.health.inject_render(None);
+    assert!(blocks(&draw(&mut a, 80, 24)).is_empty(), "the picture window was closed");
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// An XBM at the top of a C file whose next lines run under the picture window.
+fn long_xbm_app(name: &str) -> (PathBuf, App) {
+    let d = tmp(name);
+    let long = format!("// {}", "x".repeat(90));
+    let src =
+        format!("#define p_width 8\n#define p_height 2\nstatic char p_bits[] = {{ 0x00, 0xff }};\n{long}\n{long}\n");
+    fs::write(d.join("proj/m.c"), src).unwrap();
+    let mut a = app(&d, &["m.c"], "");
+    preview_action(&mut a);
+    (d, a)
+}
+
+#[test]
+fn a_click_on_the_picture_window_does_not_reach_the_code_below() {
+    use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    let (d, mut a) = long_xbm_app("click");
+    let buf = draw(&mut a, 100, 30);
+    let (x, y, _, _) = blocks(&buf)[0];
+    let before = a.docs[a.active].doc.sels().primary().head;
+    for kind in [MouseEventKind::Down(MouseButton::Left), MouseEventKind::Up(MouseButton::Left)] {
+        a.handle_event(Event::Mouse(MouseEvent { kind, column: x, row: y, modifiers: M::NONE }));
+        a.after_event();
+    }
+    assert_eq!(a.docs[a.active].doc.sels().primary().head, before, "the caret stays: {}", screen(&buf));
+    assert!(!blocks(&draw(&mut a, 100, 30)).is_empty(), "the window stays open");
+    // Beside it the click moves the caret as always.
+    std::thread::sleep(Duration::from_millis(450));
+    for kind in [MouseEventKind::Down(MouseButton::Left), MouseEventKind::Up(MouseButton::Left)] {
+        a.handle_event(Event::Mouse(MouseEvent { kind, column: 20, row: y, modifiers: M::NONE }));
+        a.after_event();
+    }
+    assert_ne!(a.docs[a.active].doc.sels().primary().head, before);
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn the_terminal_cursor_is_not_drawn_into_the_picture() {
+    use ratatui::backend::Backend;
+    let (d, mut a) = long_xbm_app("cursor");
+    // Where the cursor was before the frame: unchanged means the frame hid it.
+    let cursor = |a: &mut App| {
+        let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        term.backend_mut().set_cursor_position((99, 29)).unwrap();
+        term.draw(|f| a.render(f)).unwrap();
+        let p = term.backend_mut().get_cursor_position().unwrap();
+        (p != (99, 29).into()).then_some(p)
+    };
+    assert!(cursor(&mut a).is_some(), "the caret at the start is beside the picture");
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::End, M::NONE);
+    let buf = draw(&mut a, 100, 30);
+    assert_eq!(cursor(&mut a), None, "the caret under the picture: {}", screen(&buf));
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(cursor(&mut a).is_some(), "the window closed: the cursor is back");
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn f4_on_an_xbm_note_shows_its_source() {
+    let d = tmp("note-src");
+    let xbm = "#define s_width 2\n#define s_height 2\nstatic char s_bits[] = { 0x01, 0x02 };\n";
+    fs::write(d.join("config/notes/smiley.xbm"), xbm).unwrap();
+    fs::write(d.join("config/notes/roh.pbm"), b"P4\n2 2\n\x40\x80").unwrap();
+    let mut a = app(&d, &[], "");
+    assert!(a.open_note("smiley.xbm"));
+    let text = screen(&draw(&mut a, 100, 30));
+    assert!(text.contains("F4 zeigt den Quelltext"), "{text}");
+    key(&mut a, KeyCode::F(4), M::NONE);
+    let tabs: Vec<_> = a.docs.iter().filter(|d| d.doc.path.ends_with("smiley.xbm")).collect();
+    assert_eq!(tabs.len(), 1, "the picture tab gave way");
+    assert_eq!(a.docs[a.active].doc.rope().to_string(), xbm, "the C source is readable");
+    assert!(a.docs[a.active].doc.read_only.is_some(), "read-only like any note until F4 again");
+    assert!(blocks(&draw(&mut a, 100, 30)).is_empty(), "no picture over the text");
+    // The picture window shows it from this text.
+    preview_action(&mut a);
+    assert!(screen(&draw(&mut a, 100, 30)).contains("XBM 2×2 Pixel"));
+    // Raw P4 has no source to read: F4 stays the viewer.
+    assert!(a.open_note("roh.pbm"));
+    assert!(!screen(&draw(&mut a, 100, 30)).contains("F4 zeigt den Quelltext"));
+    let _ = fs::remove_dir_all(&d);
+}

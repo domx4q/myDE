@@ -335,6 +335,9 @@ impl App {
             #[cfg(feature = "git")]
             Part::Git => matches!(self.overlay, Overlay::Commit(_)),
             Part::Tree => self.tree.open,
+            // The picture window is drawn and polled as part of the notes.
+            #[cfg(feature = "media")]
+            Part::Notes if self.preview_shown() => true,
             Part::Notes => self.notes.open,
             #[cfg(feature = "find-in-path")]
             Part::FindInPath => matches!(self.overlay, Overlay::FindPath(_)),
@@ -350,7 +353,11 @@ impl App {
             Part::Run => (self.run.open, self.run.focused) = (false, false),
             Part::Debugger => (self.debug.open, self.debug.focused) = (false, false),
             Part::Tree => (self.tree.open, self.tree.focused) = (false, false),
-            Part::Notes => (self.notes.open, self.notes.focused) = (false, false),
+            Part::Notes => {
+                (self.notes.open, self.notes.focused) = (false, false);
+                #[cfg(feature = "media")]
+                self.close_preview();
+            }
             Part::Git | Part::FindInPath if self.window_open(part) => self.overlay = Overlay::None,
             Part::Git | Part::FindInPath | Part::Tools => {}
         }
@@ -415,6 +422,11 @@ impl App {
                     self.notes.notes.set_embedded(Vec::new());
                 }
                 (self.notes.open, self.notes.focused) = (open, focused);
+                // The picture window and the shown picture note are decoded again when wanted.
+                #[cfg(feature = "media")]
+                {
+                    self.pictures = Default::default();
+                }
             }
             // The tool's thread ends at its timeout; its result is dropped. Ctrl+F5 no longer reruns it.
             Part::Tools => {

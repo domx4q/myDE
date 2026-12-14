@@ -263,6 +263,37 @@ fn define_value(v: &[u8]) -> Option<u64> {
     c_int(trim(&inner[last..]))
 }
 
+/// Whether the declaration `d[from..to]` (before an array name) has the word `short`; comments
+/// don't count (`/* short version */ static char x_bits[]` stays bytes).
+fn names_short(d: &[u8], from: usize, to: usize) -> bool {
+    let find = |s: &[u8], pat: &[u8]| s.windows(2).position(|w| w == pat);
+    let mut s = &d[from..to];
+    // A block comment that began before the window ends in it: only what follows counts.
+    if let Some(e) = find(s, b"*/").filter(|&e| find(s, b"/*").is_none_or(|o| o > e)) {
+        s = &s[e + 2..];
+    } else if from > 0 && d[from - 1] != b'\n' {
+        // The window starts inside a line: a `//` earlier in that line comments out its rest.
+        let line = d[from.saturating_sub(256)..from].iter().rposition(|&c| c == b'\n').map_or(0, |i| i + 1);
+        if find(&d[from.saturating_sub(256)..from][line..], b"//").is_some() {
+            s = s.iter().position(|&c| c == b'\n').map_or(&[], |i| &s[i + 1..]);
+        }
+    }
+    let mut words = Vec::with_capacity(s.len());
+    let mut i = 0;
+    while i < s.len() {
+        if s[i..].starts_with(b"/*") {
+            i = find(&s[i + 2..], b"*/").map_or(s.len(), |k| i + 2 + k + 2);
+            words.push(b' ');
+        } else if s[i..].starts_with(b"//") {
+            i = s[i..].iter().position(|&c| c == b'\n').map_or(s.len(), |k| i + k);
+        } else {
+            words.push(s[i]);
+            i += 1;
+        }
+    }
+    words.split(|&c| !is_ident(c)).any(|w| w == b"short")
+}
+
 /// `#define <prefix>_width|_height <value>` lines: the first of each name counts.
 fn defines(d: &[u8]) -> HashMap<(&[u8], bool), &[u8]> {
     let mut defs = HashMap::new();
@@ -378,7 +409,7 @@ fn xbm(d: &[u8], max_pixels: usize) -> Result<Picture, String> {
         // The declaration before the name, also over line breaks: `short` as a word makes it X10.
         let floor = start.saturating_sub(64);
         let decl = d[floor..start].iter().rposition(|&c| b";{}#".contains(&c)).map_or(floor, |i| floor + i + 1);
-        let short = d[decl..start].split(|&c| !is_ident(c)).any(|w| w == b"short");
+        let short = names_short(d, decl, start);
         let unit = if short { 16 } else { 8 };
         let row = (w.min(max_pixels as u64) as usize).div_ceil(unit) * (unit / 8);
         let mut notes = Vec::new();
@@ -684,6 +715,25 @@ mod tests {
         let src = b"#define s_width 16\n#define s_height 1\nstatic unsigned char shorty, s_bits[] = { 1, 2 };";
         let p = decode(src, MAX).unwrap();
         assert!(p.complete() && p.notes.is_empty(), "{:?}", p.notes);
+    }
+
+    #[test]
+    fn short_in_a_comment_keeps_bytes() {
+        let long = "x".repeat(80);
+        for c in [
+            "/* short version */\n".to_string(),
+            "// a short picture\n".to_string(),
+            format!("// {long} short\n"),
+            format!("/* {long} short */ "),
+            "/* fix; short */\n".to_string(),
+        ] {
+            let src = format!("#define s_width 16\n#define s_height 1\n{c}static char s_bits[] = {{ 1, 2 }};");
+            let p = decode(src.as_bytes(), MAX).unwrap();
+            assert!(p.complete() && p.notes.is_empty(), "{c:?}: {:?}", p.notes);
+        }
+        // A comment between the words does not hide a real `short`.
+        let src = b"#define s_width 16\n#define s_height 1\nstatic short /* x */ s_bits[] = { 0x0001 };";
+        assert!(decode(src, MAX).unwrap().complete());
     }
 
     #[test]

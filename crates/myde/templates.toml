@@ -362,7 +362,8 @@ text = """
 #include <stdio.h>
 
 /* XBM-Bild als Text: 'X' = schwarz (Bit 1), LSB first (linkes Pixel = Bit 0),
-   je Zeile (width + 7) / 8 Bytes. Aufruf: xbm_print(bild_width, bild_height, bild_bits); */
+   je Zeile (width + 7) / 8 Bytes. Aufruf: xbm_print(bild_width, bild_height, bild_bits);
+   XBM mit "static char" (pbmtoxbm, convert): (const unsigned char *) bild_bits, sonst -Wpointer-sign */
 void xbm_print(int width, int height, const unsigned char *bits) {
 \tint bytes = (width + 7) / 8;
 \tfor (int y = 0; y < height; y++) {

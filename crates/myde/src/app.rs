@@ -50,6 +50,8 @@ pub(crate) struct Layout {
     pub console: Rect,
     /// Notes tree in the left column.
     pub notes: Rect,
+    /// The picture window (`myDE.ImagePreview`): clicks stop there, the caret under it is not drawn.
+    pub preview: Rect,
     /// Rows and columns of the bottom slot's screen (last frame).
     pub console_size: Option<(u16, u16)>,
     /// The whole frame of the last draw.
@@ -994,11 +996,12 @@ impl App {
         let Some(dv) = self.docs.get_mut(i) else { return false };
         dv.conflict = false;
         dv.end_sessions();
-        dv.doc.read_only = None;
+        // A binary stays one (a raw P4 has no NUL that would tell it again).
+        let binary = dv.doc.read_only.take().filter(|r| r == "Binärdatei");
         let _ = dv.doc.replace_all(&l.text);
         dv.doc.line_ending = l.line_ending;
         dv.doc.encoding = l.encoding;
-        dv.doc.read_only = l.read_only;
+        dv.doc.read_only = l.read_only.or(binary);
         if dv.note == Some(crate::notes::NoteLock::Locked) {
             dv.doc.read_only = Some(crate::notes::NOTE_RO.to_string());
         }

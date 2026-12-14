@@ -63,11 +63,12 @@ impl App {
     /// The project's C and C++ files: open ones as their tab shows them, others from disk.
     fn c_files(&self) -> Vec<(PathBuf, String)> {
         let listed = project::list_files(&self.root, MAX_FILES).files.into_iter().map(|r| self.root.join(r));
+        // A tab in the hex view shows a dump (and the server never got it): its file counts as closed.
         let mut out: Vec<(PathBuf, String)> = listed
-            .filter(|p| is_c(p) && !self.docs.iter().any(|d| d.doc.path == *p))
+            .filter(|p| is_c(p) && !self.docs.iter().any(|d| d.doc.path == *p && d.hex.is_none()))
             .filter_map(|p| disk_text(&p, MAX_BYTES).map(|t| (p, t)))
             .collect();
-        let open = self.docs.iter().filter(|d| is_c(&d.doc.path));
+        let open = self.docs.iter().filter(|d| is_c(&d.doc.path) && d.hex.is_none());
         out.extend(open.map(|d| (d.doc.path.clone(), d.doc.rope().to_string())));
         out
     }
@@ -78,7 +79,7 @@ impl App {
         let Some(read) = self.lsp.read_by(from).filter(|_| is_c(from) && from.starts_with(&self.root)) else {
             return Vec::new();
         };
-        let closed = |p: &Path| !self.docs.iter().any(|d| d.doc.path == p);
+        let closed = |p: &Path| !self.docs.iter().any(|d| d.doc.path == p && d.hex.is_none());
         let stamp = |p: &Path| std::fs::metadata(p).map_or((None, 0), |m| (m.modified().ok(), m.len()));
         let mut out = Vec::new();
         let files = self.c_files();
@@ -168,5 +169,28 @@ mod tests {
         assert_eq!(hits(0, "sum"), [(0, 21), (1, 4)]);
         assert_eq!(hits(0, "x"), []);
         assert_eq!(hits(1, "sum"), [(2, 17)]);
+    }
+
+    /// A file in the hex view counts with its text on disk, not with the dump its tab shows.
+    #[test]
+    fn a_file_in_the_hex_view_is_read_from_disk() {
+        let d = std::env::temp_dir().join(format!("myde-closed-hex-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("config")).unwrap();
+        std::fs::write(d.join("config/config.toml"), "[lsp]\ncommand = []\n").unwrap();
+        std::fs::write(d.join("Makefile"), "all:\n").unwrap();
+        std::fs::write(d.join("a.c"), "#define TWICE(x) ((x) * 2)\nint main(void) { return TWICE(1); }\n").unwrap();
+        let mut a = crate::app::App::new(crate::app::Options {
+            files: vec![d.join("a.c")],
+            state_dir: d.join("state"),
+            config_dir: d.join("config"),
+            system_clipboard: false,
+        });
+        assert!(a.is_project_macro("TWICE"));
+        a.toggle_hex();
+        assert!(a.docs[0].hex.is_some());
+        assert!(a.is_project_macro("TWICE"), "from the file, not the dump");
+        assert!(a.c_files().iter().all(|(_, t)| !t.starts_with("00000000")));
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

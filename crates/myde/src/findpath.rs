@@ -425,17 +425,19 @@ impl App {
 
 impl App {
     /// Replaces the given hits file by file as normal edits (journal, autosave, Ctrl+Z per file).
-    /// Returns (replaced, skipped, files).
-    fn replace_hits(&mut self, hits: &[Hit]) -> (usize, usize, usize) {
+    /// Returns (replaced, skipped as changed meanwhile, files, skipped in read-only tabs and why –
+    /// a hex view shows a dump, not the text the hits were found in).
+    fn replace_hits(&mut self, hits: &[Hit]) -> (usize, usize, usize, Option<(usize, String)>) {
         // A rename still being typed goes on first: ending its session below would drop it.
         self.finish_inplace_renames();
-        let Overlay::FindPath(st) = &self.overlay else { return (0, 0, 0) };
-        let Ok(Some(re)) = st.opts.compile() else { return (0, 0, 0) };
+        let Overlay::FindPath(st) = &self.overlay else { return (0, 0, 0, None) };
+        let Ok(Some(re)) = st.opts.compile() else { return (0, 0, 0, None) };
         let repl = st.replace.as_ref().map(|f| f.text.clone()).unwrap_or_default();
         let regex = st.opts.regex;
         let mut paths: Vec<PathBuf> = hits.iter().map(|h| h.path.clone()).collect();
         paths.dedup();
         let (mut done, mut skipped, mut files) = (0, 0, 0);
+        let mut locked: Option<(usize, String)> = None;
         for p in paths {
             let group: Vec<Hit> = hits.iter().filter(|h| h.path == p).cloned().collect();
             let Some(i) = self.open_background(&p) else {
@@ -443,6 +445,11 @@ impl App {
                 continue;
             };
             let dv = &mut self.docs[i];
+            if let Some(why) = &dv.doc.read_only {
+                let n = locked.as_ref().map_or(0, |l| l.0) + group.len();
+                locked = Some((n, locked.map_or_else(|| why.clone(), |l| l.1)));
+                continue;
+            }
             dv.end_sessions();
             let (edit, s) = myde_core::pathsearch::replacement_edit(&dv.doc, &group, &re, &repl, regex);
             skipped += s;
@@ -461,7 +468,7 @@ impl App {
             }
         }
         self.after_event();
-        (done, skipped, files)
+        (done, skipped, files, locked)
     }
 
     fn replace_selected_hit(&mut self) {
@@ -473,8 +480,10 @@ impl App {
         // A rename still being typed changes other files when it goes on: before measuring them.
         self.finish_inplace_renames();
         let before = self.open_background(&h.path).map_or(0, |i| self.docs[i].doc.rope().len_chars());
-        let (done, skipped, _) = self.replace_hits(std::slice::from_ref(&h));
-        if skipped > 0 {
+        let (done, skipped, _, locked) = self.replace_hits(std::slice::from_ref(&h));
+        if let Some((_, why)) = locked {
+            self.set_error(format!("Treffer übersprungen – {why}"));
+        } else if skipped > 0 {
             self.set_error("Treffer übersprungen (inzwischen geändert)");
         }
         // `foo` → `foobar` matches again: Enter must go on behind the new text.
@@ -527,10 +536,13 @@ impl App {
     pub(crate) fn replace_all_confirmed(&mut self, st: FindPathState) {
         let hits = st.hits.clone();
         self.overlay = Overlay::FindPath(st);
-        let (done, skipped, files) = self.replace_hits(&hits);
+        let (done, skipped, files, locked) = self.replace_hits(&hits);
         let mut msg = format!("{done} Treffer in {files} {} ersetzt", if files == 1 { "Datei" } else { "Dateien" });
         if skipped > 0 {
             msg.push_str(&format!(", {skipped} übersprungen (inzwischen geändert)"));
+        }
+        if let Some((n, why)) = locked {
+            msg.push_str(&format!(", {n} übersprungen – {why}"));
         }
         self.set_status(msg);
         self.start_find_path();

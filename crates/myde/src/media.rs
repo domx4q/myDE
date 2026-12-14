@@ -18,6 +18,15 @@ pub const PDF_LIMIT: Duration = Duration::from_secs(10);
 const PDF_TEXT_MAX: u64 = myde_core::fileio::MAX_EDITABLE;
 pub const PDF_RO: &str = "PDF – F4 öffnet das Original";
 pub const IMAGE_RO: &str = "Bild – F4 öffnet das Original";
+/// A picture note in a text format: F4 shows its source instead of a viewer.
+pub const PICTURE_RO: &str = "Bild – F4 zeigt den Quelltext";
+
+/// A picture whose file is text worth reading: XBM (C source) and plain PBM/PGM/PPM (P1–P3).
+fn text_picture(rel: &str, bytes: &[u8]) -> bool {
+    let lower = rel.to_ascii_lowercase();
+    lower.ends_with(".xbm")
+        || (image::is_picture(&lower) && [b"P1", b"P2", b"P3"].iter().any(|m| bytes.starts_with(*m)))
+}
 
 fn ext(rel: &str) -> String {
     rel.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default()
@@ -300,11 +309,16 @@ impl App {
             self.pictures.preview = None;
             return self.set_status("Bildvorschau geschlossen");
         }
-        // A tab's own text, unsaved edits included – but not a PDF/image tab's info text, and not
-        // for netpbm, which is binary (the hex view shows it).
+        // A tab's own text, unsaved edits included – but not a PDF/image tab's info text, not a
+        // hex view's dump, and for netpbm only the text formats P1–P3 (P4–P6 are binary).
         let lower = path.to_string_lossy().to_ascii_lowercase();
         let netpbm = image::is_picture(&lower) && !lower.ends_with(".xbm");
-        let tab = !netpbm && self.docs.iter().any(|d| d.doc.path == path && d.note != Some(NoteLock::Derived));
+        let tab = self.docs.iter().any(|d| {
+            d.doc.path == path
+                && d.note != Some(NoteLock::Derived)
+                && d.hex.is_none()
+                && (!netpbm || d.doc.rope().get_slice(..2).is_some_and(|m| m == "P1" || m == "P2" || m == "P3"))
+        });
         let seen = self.picture_seen(&path, tab);
         let picture = self.picture_load(&path, seen);
         let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
@@ -312,6 +326,11 @@ impl App {
         self.set_status(format!("Bildvorschau: {name} ({follows}) – Esc schließt"));
         let shown = Shown { path, seen, picture, fit: None };
         self.pictures.preview = Some(Preview { shown, tab, polled: Instant::now() });
+    }
+
+    /// The picture window is open (health: it belongs to the notes part).
+    pub(crate) fn preview_shown(&self) -> bool {
+        self.pictures.preview.is_some()
     }
 
     /// Esc with nothing else to do: the picture window closes.
@@ -341,7 +360,8 @@ impl App {
     }
 
     fn picture_seen(&self, path: &Path, tab: bool) -> Seen {
-        if let Some(dv) = self.docs.iter().find(|d| tab && d.doc.path == path) {
+        // A tab switched to the hex view meanwhile: the file on disk (the tab shows its dump).
+        if let Some(dv) = self.docs.iter().find(|d| tab && d.doc.path == path && d.hex.is_none()) {
             return Seen::Tab(dv.doc.version());
         }
         match myde_core::fileio::stamp(path) {
@@ -362,7 +382,7 @@ impl App {
                 let dv = self
                     .docs
                     .iter()
-                    .find(|d| d.doc.path == path)
+                    .find(|d| d.doc.path == path && d.hex.is_none())
                     .ok_or_else(|| format!("{name} ist nicht mehr offen"))?;
                 if dv.doc.rope().len_bytes() as u64 > max_bytes {
                     return Err(too_big());
@@ -460,6 +480,7 @@ impl App {
         let h = (info.len() + cells.map_or(0, |c| c.rows) + 2).min(usize::from(room.height)) as u16;
         let r = Rect::new(room.right() - w, room.y, w, h);
         myde_tui::picture::render_picture(buf, r, &title, &info, cells, &self.theme);
+        self.layout.preview = r;
     }
 
     /// Text prepared by release.sh for a PDF note, with page breaks.
@@ -472,8 +493,13 @@ impl App {
     pub(crate) fn open_media_note(&mut self, rel: &str, name: &str, path: PathBuf, bytes: &[u8]) -> bool {
         // PBM/XBM notes are drawn as block graphics below the info lines (`draw_note_picture`).
         if is_image(rel) || (self.config.media.preview && image::is_picture(rel)) {
-            let text = image_info(name, bytes);
-            self.push_derived(path, &text, IMAGE_RO);
+            let mut text = image_info(name, bytes);
+            let mut reason = IMAGE_RO;
+            if text_picture(rel, bytes) {
+                text = text.replace("F4 öffnet das Bild im Betrachter.", "F4 zeigt den Quelltext.");
+                reason = PICTURE_RO;
+            }
+            self.push_derived(path, &text, reason);
             return true;
         }
         if is_pdf(rel) {
@@ -482,6 +508,20 @@ impl App {
             return true;
         }
         false
+    }
+
+    /// F4 on a picture note in a text format (XBM, P1–P3): the tab shows the note's text instead,
+    /// as any text note (read-only, F4 again edits it; the picture window can show it from there).
+    /// False for other notes.
+    pub(crate) fn picture_source(&mut self) -> bool {
+        let Some(path) = self.active_doc().map(|d| d.doc.path.clone()) else { return false };
+        let Some(rel) = self.note_rel(&path) else { return false };
+        if !self.notes.notes.read(&rel).is_some_and(|b| text_picture(&rel, &b)) {
+            return false;
+        }
+        // The derived tab gives way to the text one (the same path, so only one of them).
+        self.close_active();
+        self.open_note_as(&rel, false)
     }
 
     /// F4 on a PDF or image note: the file in the viewer; an embedded one via a private copy.

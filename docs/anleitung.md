@@ -249,13 +249,18 @@ PBM/PGM/PPM (`P1` bis `P6`) und XBM zeigt myDE selbst als Blockgrafik, in jedem 
 `myde-gui` (ein Zeichen `▀` = zwei Pixel übereinander; schwarz auf weiß wie auf Papier):
 
 - Im Notizbereich erscheint eine solche Notiz als Bild unter der Infozeile (Größe, Maßstab).
+  Bei XBM und der Textform `P1` bis `P3` zeigt `F4` statt des Bildes den Quelltext (wie jede
+  Notiz schreibgeschützt; Ctrl+Shift+A „Bildvorschau“ zeigt das Bild daneben).
 - Ctrl+Shift+A „Bildvorschau“ zeigt das Bild der aktiven Datei – im Projektbaum (`Alt+1`) der gewählten –
   rechts neben dem Code; die Tasten bleiben im Editor. Eine `.pbm`/`.pgm`/`.ppm` wird von der Platte
   gelesen und neu gezeigt, sobald sie sich ändert: Fenster offen lassen, `Shift+F10` – das Programm
   schreibt `test.pbm` neu, das Bild folgt. Gibt es die Datei noch nicht, wartet das Fenster auf sie.
   In einer `.c`-, `.h`- oder `.xbm`-Datei im Editor zeigt es das erste XBM-Array
   (`#define name_width`, `name_height`, `name_bits[] = { … }`) aus dem Text im Editor, auch
-  ungespeichert, und folgt beim Tippen.
+  ungespeichert, und folgt beim Tippen. Ebenso eine im Editor offene Textform `P1` bis `P3`; die
+  Binärformate `P4` bis `P6` und Tabs in der Hex-Ansicht zeigen die Datei auf der Platte. Ein
+  Mausklick auf das Fenster bleibt dort (schließt es nicht); steht die Einfügemarke unter dem Fenster,
+  zeigt das Terminal dort keinen Cursor – `Esc` schließt das Fenster.
 - Kleine Bilder werden vergrößert („vergrößert 4:1“), große verkleinert („verkleinert 1:2“; dünne
   schwarze Linien bleiben sichtbar). Fehlen Daten, zeigt es den vorhandenen Teil und „Datei
   unvollständig (… von … Pixeln)“; ein überzähliges Byte, ein Wert, der keine Zahl ist, oder eine
@@ -429,8 +434,7 @@ darunter. Beispiele:
 |---|---|
 | `1819042120` | `0x6C6C6148`, Bytes little-endian `48 61 6C 6C` „Hall“ |
 | `-1`, `255` | `0xFF`; als `int8_t` −1 |
-| `0x2A`, `0b101010`, `052`, `'*'`, `42u`, `1'000'000` | jede C-Schreibweise, auch Zeichen wie `'
-'` |
+| `0x2A`, `0b101010`, `052`, `'*'`, `42u`, `1'000'000` | jede C-Schreibweise, auch Zeichen wie `'\n'` |
 | `42₁₆`, `17₈`, `0010 0000₂` (markiert) | Zahlen mit tiefgestellter Basis wie in den Aufgaben |
 | `0.1f`, `1e-3`, `0x1p3` | float und double: Vorzeichen, Exponent (mit Bias), Mantisse, gespeicherter Wert `0.100000001490116119384765625` |
 | `192.168.192.0/25` | Netzmaske, Netz, Broadcast, erster/letzter Host, Anzahl |
@@ -1045,7 +1049,8 @@ Projektordner (`{root}`) nach `~/abgabe-<ordner>-<JJJJMMTT-HHMM>.tar.gz` und zei
 Prüfsummen in einem Fenster (`Ctrl+C` kopiert). Ins Archiv kommen Quelltexte, Antworten (`.md`,
 `.txt`) und Skripte, nicht aber `build/`, `.myde/`, `.git/`, `*.o`, fertige Programme (ELF-Dateien
 wie `a.out`) und frühere Abgaben. Ordnernamen mit Leerzeichen und Dateien wie `-r *` sind kein
-Problem; ist der Projektordner das Home-Verzeichnis selbst, bricht es ab. Aufruf: `Ctrl+Shift+A` →
+Problem; ist der Projektordner das Home-Verzeichnis selbst, bricht es ab. Verknüpfungen (Symlinks)
+kommen nur als Verweis mit – Dateien von außerhalb des Projekts hineinkopieren. Aufruf: `Ctrl+Shift+A` →
 „Tool: abgabe“ (für eine Taste `key = "…"` ergänzen). Nach einer Änderung neu packen: die Prüfsumme
 gilt nur für genau diese Datei.
 
@@ -1066,7 +1071,7 @@ cd -- "$ordner/.."
 find "./$name" -type d \( -name build -o -name .myde -o -name .git \) -prune -o \
   \( -type f -o -type l \) ! -name '*.o' ! -name 'abgabe-*.tar.gz' -print0 |
   while IFS= read -r -d '' f; do
-    [ "$(head -c 4 -- "$f" 2>/dev/null)" = "$(printf '\177ELF')" ] || printf '%s\0' "$f"
+    [ "$(head -c 4 -- "$f" 2>/dev/null | od -An -tx1 | tr -d ' \n')" = 7f454c46 ] || printf '%s\0' "$f"
   done >"$liste"
 tar -czf "$archiv" --no-recursion --null --verbatim-files-from -T "$liste"
 echo "Archiv: $archiv"

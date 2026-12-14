@@ -1086,7 +1086,7 @@ summary = "Datei löschen, deren Name mit - beginnt (z. B. eine Datei namens \"-
 keywords = "minus bindestrich strich anfang option datei löschen entfernen sonderzeichen stern leerzeichen dateiname gefährlich"
 text = '''
 Ein Name mit - am Anfang ist für rm eine Option – Anführungszeichen helfen NICHT:
-  rm "-r *"          rm: Ungültige Option -- ' '
+  rm "-r *"          rm: Ungültige Option --     (englisch: invalid option -- ' ')
 Lösungen (gehen bei jedem Befehl):
   rm ./'-r *'        Pfad davor: das Argument beginnt mit .  (schlägt rm selbst vor)
   rm -- '-r *'       -- beendet die Optionen
@@ -1119,7 +1119,7 @@ Abhilfe:
   sed -e "s/@@@/$name/"     ein Argument: sed meldet "Unbekannte Option für »s«"
                             (/ & \ in $name wirken aber noch)
   Eingabe prüfen (Whitelist):
-    grep -q '^[A-Za-zÄÖÜäöüß]*$' <<< "$name" || exit 1
+    grep -q '^[A-Za-zÄÖÜäöüß]\+$' <<< "$name" || exit 1     (\+: leer geht nicht durch)
 '''
 
 [[entry]]
@@ -1151,12 +1151,17 @@ summary = "An ein JPEG angehängte Daten erkennen und herauslösen (Steganograph
 keywords = "jpeg jpg bild steganographie versteckt angehängt verlustfrei daten herauslösen verstecken"
 text = '''
 Bildbetrachter lesen nur bis zum Ende der Bilddaten – was dahinter steht, stört nicht.
-  jpegtran bild.jpg > sauber.jpg           verlustfrei neu schreiben (ohne Anhang)
+  jpegtran bild.jpg > sauber.jpg           verlustfrei neu schreiben (ohne Anhang);
+                                           macht die Länge reproduzierbar: jpegtran auf
+                                           sauber.jpg ergibt wieder genau dieselben Bytes
   cat sauber.jpg geheim.txt > bild2.jpg    Text anhängen (verstecken)
 Erkennen:
   wc -c < bild2.jpg                        Größe der Datei
-  jpegtran bild2.jpg | wc -c               Größe der echten Bilddaten
+  jpegtran bild2.jpg | wc -c               Größe der echten Bilddaten – nur wenn das Bild
+                                           schon durch jpegtran ging (darum der 1. jpegtran)
   -> Datei größer? Dann wurde etwas angehängt.
+  Fremdes JPEG (nicht durch jpegtran): jpegtran schreibt es anders, oft größer –
+  dann nach dem Ende-Marker ff d9 suchen:  xxd bild2.jpg | tail
 Herauslösen:
   dd status=none if=bild2.jpg bs=1 skip=$(jpegtran bild2.jpg | wc -c) > raus.txt
   tail -c +$(( $(jpegtran bild2.jpg | wc -c) + 1 )) bild2.jpg     dasselbe
@@ -1248,7 +1253,7 @@ df -h                       Belegung je Dateisystem
 mount /media/usb1           einhängen, wenn in /etc/fstab eingetragen (Option user)
 umount /media/usb1          aushängen, VOR dem Abziehen (umount, nicht unmount)
 mount -o ro /dev/sdb1 /mnt  nur lesend einhängen (root)
-"target is busy" (deutsch: "Das Ziel wird gerade benutzt"): eine Shell steht noch
+"target is busy" (deutsch: "das Ziel wird gerade benutzt"): eine Shell steht noch
   im Ordner (cd hinaus)
 grep usb1 /etc/fstab        wie der Stick eingetragen ist
 '''
@@ -3722,7 +3727,7 @@ static unsigned char bild_bits[] = { 0x01, 0x02 };
   1 = schwarz; LSB first: linkes Pixel = Bit 0 (0x01) – umgekehrt wie bei PBM!
   jede Zeile auf ganze Bytes aufgefüllt: (width + 7) / 8 Bytes
 Einbinden: #include "bild.xbm", dann bild_width, bild_height, bild_bits benutzen
-Als Text ausgeben (Vorlage: Kürzel xbm):
+Als Text ausgeben (Vorlage: Kürzel pxbm):
   bild_bits[y * ((bild_width + 7) / 8) + x / 8] & (1 << (x % 8))  -> 'X' sonst ' '
 XBM -> PBM: Bit i des XBM-Bytes wird Bit 7-i:
   if (xbm & (1 << i)) pbm |= 0x80 >> i;
