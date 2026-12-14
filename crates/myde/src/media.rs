@@ -319,6 +319,11 @@ impl App {
         self.pictures.preview = Some(Preview { shown, tab, polled: Instant::now() });
     }
 
+    /// The picture window is open (health: it belongs to the notes part).
+    pub(crate) fn preview_shown(&self) -> bool {
+        self.pictures.preview.is_some()
+    }
+
     /// Esc with nothing else to do: the picture window closes.
     pub(crate) fn close_preview(&mut self) -> bool {
         self.pictures.preview.take().is_some()

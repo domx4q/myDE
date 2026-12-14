@@ -323,3 +323,31 @@ fn plain_netpbm_in_the_editor_is_shown_from_the_unsaved_text() {
     assert_eq!(fs::read_to_string(d.join("proj/test.pbm")).unwrap(), "P1\n2 1\n1 ", "nothing was saved");
     let _ = fs::remove_dir_all(&d);
 }
+
+#[test]
+fn the_picture_window_belongs_to_the_notes_part() {
+    use myde::health::{Part, RenderFault};
+    let d = tmp("health");
+    fs::write(d.join("proj/test.pbm"), "P1 1 1 1").unwrap();
+    let mut a = app(&d, &["test.pbm"], "");
+    // A failure of the notes part starts it fresh: the picture window is gone with it.
+    preview_action(&mut a);
+    assert!(!blocks(&draw(&mut a, 80, 24)).is_empty());
+    a.health.inject(Part::Notes, 1);
+    poll(&mut a, Duration::from_secs(1));
+    assert_eq!(a.health.failures(Part::Notes), 1);
+    assert!(blocks(&draw(&mut a, 80, 24)).is_empty(), "reset closes the picture window");
+
+    // A render that keeps failing while it is shown: the window is closed, not the whole screen.
+    preview_action(&mut a);
+    a.health.inject_render(Some(RenderFault::WhileOpen(Part::Notes)));
+    let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    for _ in 0..2 {
+        term.draw(|f| a.render_safe(f)).unwrap();
+    }
+    assert!(!a.health.emergency(), "{}", screen(term.backend().buffer()));
+    assert!(a.status().unwrap_or_default().starts_with("Notizen: interner Fehler"), "{:?}", a.status());
+    a.health.inject_render(None);
+    assert!(blocks(&draw(&mut a, 80, 24)).is_empty(), "the picture window was closed");
+    let _ = fs::remove_dir_all(&d);
+}
