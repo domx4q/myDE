@@ -136,9 +136,9 @@ pub struct RunState {
     /// Workspace folder of each cargo step of the target (`cargo_workspace`), found once per
     /// start: the places are looked up on every frame.
     workspaces: Vec<Option<PathBuf>>,
-    /// When the current build started: after `make`, an older `build/<name>` is the automatic
-    /// build's (`build::without_auto_builds`).
-    build_start: std::time::SystemTime,
+    /// List of the programs myDE's automatic build wrote (`build::record_auto_build`), in the
+    /// state folder per project: after make/CMake an unchanged one is none of theirs.
+    pub(crate) auto_builds: PathBuf,
 }
 
 impl RunState {
@@ -175,7 +175,7 @@ impl Default for RunState {
             tool: None,
             automatic: false,
             workspaces: Vec::new(),
-            build_start: std::time::SystemTime::UNIX_EPOCH,
+            auto_builds: PathBuf::new(),
         }
     }
 }
@@ -559,12 +559,11 @@ impl App {
             return (build::detect(root), None);
         }
         let own_main = build::has_main(&self.read_text(path).unwrap_or_default());
-        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let mode = build::MakeMode::parse(&self.config.build.makefile).unwrap_or(build::MakeMode::Auto);
         // Lossy: only names and commands count; at most 1 MB (a FIFO or device: make as before).
         let read =
             |m: &Path| myde_core::fileio::read_bytes(m, 1 << 20).ok().map(|b| String::from_utf8_lossy(&b).into_owned());
-        build::detect_for(root, &stem, own_main, mode, &self.config.build.upload_tools, &read)
+        build::detect_for(root, path, own_main, mode, &self.config.build.upload_tools, &read)
     }
 
     /// Target for `path` with the project as it is now.
@@ -704,7 +703,6 @@ impl App {
         self.run.stopped = false;
         self.run.selected = None;
         self.run.make_dirs.clear();
-        self.run.build_start = std::time::SystemTime::now();
         self.run.tool = None;
         // The automatic build and rustc write to build/ (Spec 7.3: created when needed).
         let out = self.build_root(&target.file).join("build");
@@ -840,6 +838,10 @@ impl App {
     }
 
     fn build_done(&mut self) {
+        // The automatic build (also „wie in der Aufgabe“) wrote its program: noted with its stamp.
+        if let Some(p) = self.run.target.as_ref().filter(|t| t.kind == Kind::Auto).and_then(|t| t.program.as_ref()) {
+            build::record_auto_build(&self.run.auto_builds, p);
+        }
         let lines = self.build_output();
         let (_, warnings) = locations::count(&lines);
         if !self.run.run_after {
@@ -901,24 +903,13 @@ impl App {
     /// The program to start after a make/CMake build, or `None` (question asked or none found).
     fn find_program(&mut self, t: &Target) -> Option<PathBuf> {
         let root = self.build_root(&t.file);
-        // An old program of the automatic build (`build/<name>`) is none of make's or CMake's.
-        let read = |m: PathBuf| myde_core::fileio::read_bytes(&m, 1 << 20).ok();
-        let text = match t.kind {
-            Kind::Make => build::makefile_in(&root).and_then(read),
-            Kind::CMake => read(root.join("CMakeLists.txt")),
-            _ => None,
-        }
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
-        .unwrap_or_default();
-        let by = match t.kind {
-            Kind::Make => Some(build::BuiltBy::Make(&text)),
-            Kind::CMake => Some(build::BuiltBy::CMake(&text)),
-            _ => None,
-        };
-        let start = self.run.build_start;
-        let made = |found: Vec<PathBuf>| match by {
-            Some(by) => build::without_auto_builds(found, &root, by, start),
-            None => found,
+        // A program myDE's automatic build left unchanged is none of make's or CMake's; after
+        // CMake, in its build/ only its targets.
+        let list = self.run.auto_builds.clone();
+        let cmake = t.kind == Kind::CMake;
+        let made = |found: Vec<PathBuf>| {
+            let found = build::without_auto_builds(found, &list);
+            if cmake { build::cmake_targets(found, &root) } else { found }
         };
         let mut found = if t.kind == Kind::CMake { made(build::programs(&root.join("build"), 3)) } else { Vec::new() };
         // CMake may be told to put programs elsewhere (`CMAKE_RUNTIME_OUTPUT_DIRECTORY`).

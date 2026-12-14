@@ -617,9 +617,13 @@ Makefile im Projektordner verwenden. Vorlage: [`docs/beispiele/gtk/`](beispiele/
 und `main.c`, apt: `make gcc pkg-config libgtk-4-dev`). Das Makefile schreibt auch
 `compile_flags.txt`, damit clangd und die Fehleranzeige `<gtk/gtk.h>` finden. Nach `make` startet
 myDE das Programm, das wie die geöffnete Datei heißt (`main.c` → `main`), sonst das neueste.
-Ein altes `build/<name>` neben `<name>.c` stammt von myDEs automatischem Bau und zählt dabei nicht
-(schreibt das Makefile selbst nach `build/`, zählt es, wenn make es gerade neu gebaut hat oder das
-Makefile `build/<name>` nennt; bei CMake, wenn die `CMakeLists.txt` ein Ziel `<name>` hat).
+Ein Programm, das myDEs automatischer Bau (oder „Ausführen wie in der Aufgabe“) geschrieben hat,
+zählt dabei nicht, solange es unverändert ist: myDE merkt sich Pfad, Zeitstempel und Größe jedes
+selbst gebauten Programms (pro Projekt im Zustandsordner, `~/.local/state/myde/autobuilds/`).
+Schreibt make dieselbe Datei neu, ist es wieder das Programm von make. Nach CMake zählen in `build/`
+nur Ziele von CMake (`build/CMakeFiles/<name>.dir`); Programme anderswo (z. B.
+`CMAKE_RUNTIME_OUTPUT_DIRECTORY`) zählen weiter. Ist der Zustandsordner nicht beschreibbar, merkt
+myDE sich nichts – dann kann ein altes `build/<name>` wie früher wieder zur Wahl stehen.
 
 **Makefile, das die Datei nicht baut:** `make` läuft für eine C-/C++-Datei nur, wenn das Makefile
 sie plausibel baut. myDE liest es dafür nur (es führt nichts daraus aus): Das Standardziel (das
@@ -636,7 +640,10 @@ Programme – baut myDE automatisch wie ohne Makefile (mit `CMakeLists.txt` dane
 erste Zeile im Run-Fenster sagt warum, z. B. „Makefile baut aufgabe-2 nicht (Standardziel
 „download“) – automatischer Bau“. Das gilt für `Shift+F10`, `Ctrl+F9` und `Shift+F9`; in der Datei
 `Makefile` selbst startet `Shift+F10` immer `make`. Ebenso bei CMake: Hat die Datei ein eigenes
-`main()` und nennt die `CMakeLists.txt` sie nirgends (`aufgabe-2.c`, auch mit Ordner) und holt keine
+`main()` und nennt die `CMakeLists.txt` sie nirgends mit ihrem Pfad relativ zu sich (`aufgabe-2.c`,
+`./aufgabe-2.c`, `${CMAKE_CURRENT_SOURCE_DIR}/aufgabe-2.c`; eine Datei in `src/` als
+`src/aufgabe-2.c` – ein `sub/aufgabe-2.c` ist eine andere Datei, ein Pfad mit einer anderen
+Variablen wie `${SRC_DIR}/aufgabe-2.c` zählt nicht) und holt keine
 Dateien per `file(GLOB …)`/`aux_source_directory`, baut myDE sie automatisch („CMakeLists.txt baut
 aufgabe-2 nicht – automatischer Bau“). Unterordner mit eigener `CMakeLists.txt`
 (`add_subdirectory`) liest myDE nicht. Einstellbar mit `[build] makefile` (siehe
