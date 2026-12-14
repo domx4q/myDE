@@ -415,6 +415,40 @@ mod tests {
         has("printf ohne format", "format-security");
     }
 
+    /// Terminal tricks, ports, X forwarding, web quoting, trust and classic attacks on ciphers.
+    #[test]
+    fn shell_network_and_crypto_attacks_are_found() {
+        let e = builtin();
+        let has = |q: &str, want: &str| {
+            let t = top(q, &e);
+            assert!(t.iter().any(|n| n.to_lowercase().contains(&want.to_lowercase())), "{q:?} → {t:?}");
+        };
+        has("escape sequenz", "ansi");
+        has("bildschirm löschen printf", "ansi");
+        has("versteckte zeile signierter text", "ansi");
+        has("steuerzeichen sichtbar cat -v", "ansi");
+        has("port belegt", "lsof");
+        has("address already in use", "lsof");
+        has("welcher prozess benutzt port", "lsof");
+        has("konfiguration neu laden kill -hup", "lsof");
+        has("display variable", "display");
+        has("x11 weiterleiten", "display");
+        has("xss", "xss");
+        has("html quoting", "xss");
+        has("htmlspecialchars", "xss");
+        has("paketquelle vertrauen", "paket");
+        has("curl pipe sh", "paket");
+        has("cäsar knacken", "brechen");
+        has("buchstabenhäufigkeit", "brechen");
+        has("substitution brechen", "brechen");
+        has("iv wiederverwendet", "stromchiffre");
+        has("xor zweier geheimtexte", "stromchiffre");
+        has("verschlüsseln für mehrere empfänger", "gruppe");
+        has("sitzungsschlüssel gruppe", "gruppe");
+        has("web of trust", "web of trust");
+        has("fingerabdruck vergleichen", "web of trust");
+    }
+
     #[test]
     fn matching_and_typos() {
         assert!(one_typo("vergleichen", "verlgeichen"));

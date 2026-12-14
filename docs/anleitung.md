@@ -471,10 +471,10 @@ Paket des Programms.
 `Shift+F1` (oder `Ctrl+Shift+A` → „Glossar“) sucht in rund 225 Einträgen zu Bash, SQL (SQLite und
 PostgreSQL), C (auch Objekte mit Funktionszeigern, Stack, Ringpuffer, Listen, Bäume, Seiteneffekte), Make und gdb – auch mit ungefährer Beschreibung: „zeilen zählen“ findet `wc -l`,
 „speicher reservieren“ `malloc`, „linke tabelle alle“ `LEFT JOIN`. Für die Klausuren kommen dazu
-**Netz** (`ip`, Netzmasken, Ports, `ssh -L/-R`, `tcpdump`, `iptables`, HTTP/SMTP von Hand),
-**Krypto** (RSA, Diffie-Hellman, Hash/Signatur, Salt, `sha256sum`, `openssl`, `gpg`) und **Hardware**
+**Netz** (`ip`, Netzmasken, Ports, `ssh -L/-R`, `tcpdump`, `iptables`, HTTP/SMTP von Hand, `lsof -i`, `ssh -X`/`DISPLAY`, XSS),
+**Krypto** (RSA, Diffie-Hellman, Hash/Signatur, Salt, `sha256sum`, `openssl`, `gpg`, Cäsar/Substitution brechen, Stromchiffre mit wiederverwendetem IV, Gruppen, Web of Trust, Paketquellen) und **Hardware**
 (Endianness, struct-Padding mit `-m32`/`-m64`, Zweierkomplement, IEEE 754, Portregister, Landau,
-PBM/XBM, gcc-Warnungen): „netzmaske“ findet die CIDR-Tabelle, „datei minus löschen“ `rm --`,
+PBM/XBM, gcc-Warnungen, Zeiger in `int` unter `-m32`/`-m64`), in Bash auch ANSI-Escape-Sequenzen: „netzmaske“ findet die CIDR-Tabelle, „datei minus löschen“ `rm --`,
 „port weiterleiten“ `ssh -L / -R`. Unten steht eine Vorschau, `Enter`
 zeigt den ganzen Eintrag, `Ctrl+C` kopiert ihn (oder einen markierten Teil). Eigene Einträge:
 `glossary.toml` im Einstellungsordner, Format wie in `crates/myde/glossary.toml`; gleiches `topic`
