@@ -278,8 +278,12 @@ fn parse_float(s: &str) -> Option<(f64, f32, bool)> {
     let single = s.ends_with(['f', 'F']) && (!hex || s.contains(['p', 'P']));
     let body = if single || (s.ends_with(['l', 'L'])) { &s[..s.len() - 1] } else { &s[..] };
     if hex {
-        let d = parse_hex_float(&body[2..])?;
-        return Some((d, d as f32, single));
+        // Each type rounded from the exact value: via double, `0x1.0000010000000001p0f` would
+        // round twice and miss gcc's 0x3F800001.
+        let (m, e, sticky) = hex_float_parts(&body[2..])?;
+        let d = f64::from_bits(round_binary(m, e, sticky, 52, 11));
+        let f = f32::from_bits(round_binary(m, e, sticky, 23, 8) as u32);
+        return Some((d, f, single));
     }
     let plain = body.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | 'e' | 'E' | '+' | '-'));
     if !plain || !body.contains(['.', 'e', 'E']) || !body.starts_with(|c: char| c.is_ascii_digit() || c == '.') {
@@ -288,35 +292,63 @@ fn parse_float(s: &str) -> Option<(f64, f32, bool)> {
     Some((body.parse().ok()?, body.parse().ok()?, single))
 }
 
-/// `1.8p1` (after `0x`): mantissa in hex, binary exponent in decimal.
-fn parse_hex_float(s: &str) -> Option<f64> {
+/// `1.8p1` (after `0x`; mantissa in hex, binary exponent in decimal): the first 61 to 64 bits of
+/// the mantissa `m`, the exponent `e` of its last bit, and whether a digit beyond them is not 0
+/// (the sticky bit for rounding): the value is `(m + sticky·ε) · 2^e`.
+fn hex_float_parts(s: &str) -> Option<(u64, i64, bool)> {
     let (mant, exp) = s.split_once(['p', 'P'])?;
     let exp: i64 = exp.parse().ok()?;
     let (int, frac) = mant.split_once('.').unwrap_or((mant, ""));
     if int.is_empty() && frac.is_empty() {
         return None;
     }
-    let (mut m, mut e) = (0u64, exp.clamp(-20_000, 20_000));
+    let (mut m, mut e, mut sticky) = (0u64, exp.clamp(-20_000, 20_000), false);
     for (i, c) in int.chars().chain(frac.chars()).enumerate() {
         let d = u64::from(c.to_digit(16)?);
         let in_frac = i >= int.len();
         if m >> 60 == 0 {
             m = m * 16 + d;
             e -= if in_frac { 4 } else { 0 };
-        } else if !in_frac {
-            e += 4; // digits beyond 64 bit only scale
+        } else {
+            sticky |= d != 0;
+            if !in_frac {
+                e += 4; // digits beyond 64 bit only scale
+            }
         }
     }
-    let mut v = m as f64;
-    while e != 0 {
-        let step = e.clamp(-1000, 1000);
-        v *= 2f64.powi(step as i32);
-        e -= step;
-        if v == 0.0 || v.is_infinite() {
-            break;
-        }
+    Some((m, e, sticky))
+}
+
+/// The IEEE-754 bits nearest to `(m + sticky·ε) · 2^e` (ties to even) for a type with `man_bits`
+/// mantissa and `exp_bits` exponent bits: subnormals and overflow to infinity included.
+fn round_binary(m: u64, e: i64, sticky: bool, man_bits: u32, exp_bits: u32) -> u64 {
+    if m == 0 {
+        return 0;
     }
-    Some(v)
+    let bias = (1i64 << (exp_bits - 1)) - 1;
+    let max_exp = (1u64 << exp_bits) - 1;
+    // The value lies in [2^exp, 2^(exp+1)).
+    let exp = i64::from(63 - m.leading_zeros()) + e;
+    if exp > bias {
+        return max_exp << man_bits;
+    }
+    // Bits of `m` below the last bit the type keeps (normal or subnormal); with `sticky` set, `m`
+    // has 61+ bits, so this is always > 0 then.
+    let shift = exp.max(1 - bias) - i64::from(man_bits) - e;
+    let kept = if shift <= 0 {
+        m << -shift
+    } else if shift > 64 {
+        0 // below half the smallest step
+    } else {
+        let (mm, s) = (u128::from(m), shift as u32);
+        let (kept, rest, half) = (mm >> s, mm & ((1u128 << s) - 1), 1u128 << (s - 1));
+        let up = rest > half || (rest == half && (sticky || kept & 1 == 1));
+        (kept + u128::from(up)) as u64
+    };
+    // A subnormal is its mantissa; a carry out of it gives the smallest normal number, and one out
+    // of a normal mantissa the next exponent.
+    let bits = if exp < 1 - bias { kept } else { (((exp + bias) as u64) << man_bits) + kept - (1u64 << man_bits) };
+    if bits >> man_bits >= max_exp { max_exp << man_bits } else { bits }
 }
 
 /// gcc's `int` value of a char constant of several bytes: each byte shifted in from the right.
@@ -992,6 +1024,36 @@ mod tests {
             let col = if n == 0 { 0 } else { (next() as usize) % (n + 1) };
             let _ = inspect(&r, col, col);
             let _ = inspect(&r, 0, n);
+        }
+    }
+
+    /// Review doc B1: gcc rounds a hex float to float from its exact value (sticky bits beyond
+    /// 64 bits included), not via double. Expected bits printed by gcc 16 on x86_64.
+    #[test]
+    fn hex_floats_round_like_gcc() {
+        for (s, bits) in [
+            ("0x1.0000010000000001p0f", "0x3F800001"),
+            ("0x1.000001p0f", "0x3F800000"),
+            ("0x1.000003p0f", "0x3F800002"),
+            ("0x1p-149f", "0x00000001"),
+            ("0x1p-150f", "0x00000000"),
+            ("0x1.000001p-150f", "0x00000001"),
+            ("0x1.fffffep127f", "0x7F7FFFFF"),
+            ("0x1.ffffffp127f", "0x7F800000"),
+            ("0x123456789abcdef01p0f", "0x5F91A2B4"),
+        ] {
+            let t = lit(s);
+            assert!(t.contains(&format!("float  (32 Bit)  {bits}")), "{s}: {t}");
+        }
+        for (s, bits) in [
+            ("0x1.fffffffffffff8p0", "0x4000000000000000"),
+            ("0x1.00000000000008000000000000001p0", "0x3FF0000000000001"),
+            ("0x1p-1075", "0x0000000000000000"),
+            ("0x1.0000000000001p-1075", "0x0000000000000001"),
+            ("0x0.000000000000000000001p0", "0x3AB0000000000000"),
+        ] {
+            let t = lit(s);
+            assert!(t.contains(&format!("double (64 Bit)  {bits}")), "{s}: {t}");
         }
     }
 }
