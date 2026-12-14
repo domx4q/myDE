@@ -693,35 +693,84 @@ fn real_raw_netpbm_images_stay_read_only_in_background_tabs() {
     let _ = fs::remove_dir_all(&d);
 }
 
-/// Reload after an external change: a text tab becomes read-only only when the file really
-/// became a raw netpbm image.
+/// Reload after an external change: a tab becomes read-only only when a netpbm file (by name)
+/// really became a raw image. A text file stays editable, even with a whole raw header in it.
 #[test]
 fn a_reloaded_text_tab_becomes_binary_only_for_a_real_image() {
     let d = tmp("reload-p5");
-    let f = d.join("notizen.txt");
-    fs::write(&f, "Notizen\n").unwrap();
-    let mut a = app_cfg(&d, &["notizen.txt"], "");
-    let reload_to = |a: &mut App, bytes: &[u8]| {
+    fs::write(d.join("notizen.txt"), "Notizen\n").unwrap();
+    fs::write(d.join("bild.pgm"), "P2 2 1 255\n0 255\n").unwrap();
+    let mut a = app_cfg(&d, &["notizen.txt", "bild.pgm"], "");
+    let reload_to = |a: &mut App, i: usize, bytes: &[u8]| {
         std::thread::sleep(Duration::from_millis(20));
-        fs::write(&f, bytes).unwrap();
+        fs::write(&a.docs[i].doc.path, bytes).unwrap();
         let t0 = Instant::now();
-        while a.docs[0].doc.contents().as_bytes() != bytes && a.docs[0].doc.read_only.is_none() {
+        while a.docs[i].doc.contents().as_bytes() != bytes && a.docs[i].doc.read_only.is_none() {
             assert!(t0.elapsed() < Duration::from_secs(10), "reloaded");
             a.tick(Instant::now() + Duration::from_secs(5));
             a.after_event();
             std::thread::sleep(Duration::from_millis(20));
         }
     };
-    reload_to(&mut a, b"P5 3 Punkte\nNotizen\nmehr\n");
-    assert_eq!(text(&a), "P5 3 Punkte\nNotizen\nmehr\n");
-    assert_eq!(a.docs[0].doc.read_only, None, "still editable text");
+    assert_eq!(a.docs[1].doc.read_only, None, "plain P2 is text");
+    for new in ["P5 3 Punkte\nNotizen\nmehr\n", "P5 2 1 255\nab"] {
+        reload_to(&mut a, 0, new.as_bytes());
+        assert_eq!(a.docs[0].doc.contents(), new);
+        assert_eq!(a.docs[0].doc.read_only, None, "still editable text: {new:?}");
+    }
+    a.activate(0);
     key(&mut a, KeyCode::End, M::CONTROL);
     typ(&mut a, "X");
     ctrl(&mut a, 's');
-    assert_eq!(fs::read_to_string(&f).unwrap(), "P5 3 Punkte\nNotizen\nmehr\nX");
-    // A program writes a real raw image there: now it is a binary.
-    reload_to(&mut a, b"P5\n2 1\n255\n\x0d\x0a");
-    assert_eq!(a.docs[0].doc.read_only.as_deref(), Some("Binärdatei"));
+    assert_eq!(fs::read_to_string(d.join("notizen.txt")).unwrap(), "P5 2 1 255\nabX");
+    // A program writes a real raw image into the .pgm: now it is a binary.
+    reload_to(&mut a, 1, b"P5\n2 1\n255\n\x0d\x0a");
+    assert_eq!(a.docs[1].doc.read_only.as_deref(), Some("Binärdatei"));
+    a.force_quit();
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// Review round 4: only a netpbm file name makes a NUL-free file a raw image. Text whose first
+/// line is a valid-looking header stays editable under any other name; the same bytes named
+/// `.pbm`/`.PGM`/`.ppm` – also a cut image – are read-only and keep their bytes.
+#[test]
+fn only_a_netpbm_name_makes_a_header_a_raw_image() {
+    let d = tmp("rev4");
+    let text: &[(&str, &[u8])] = &[
+        ("punkte.txt", b"P4 12 13 14\nP5 1 2 3\nP6 7 8 9\nSumme: 42 Punkte fuer alle Aufgaben\n"),
+        ("koord.csv", b"P4 3 4\nP5 2 2\nP6 1 1\n"),
+        ("notiz.md", b"P6 2 1 3\nTeilaufgabe b\n"),
+        ("notizen.txt", b"P4 8 2\nNotizen zur Aufgabe\n"),
+        ("abc.c", b"P4 3 2\nabc\n"),
+        ("liste", b"P5 1 1 9\nAufgabe\n"),
+    ];
+    let image: &[(&str, &[u8])] = &[
+        ("full.pbm", b"P4\n8 4\n\x0d\x0a\x81\x84"),
+        ("cut.pbm", b"P4\n8 4\n\x0d\x0a\x81"),
+        ("komm.PBM", b"P4 8 # w\n4\n\x0d\x0a\x81\x84"),
+        ("grau.pgm", b"P5 2 2 65535\n\x0d\x0a\x81\x84"),
+        ("riesig.ppm", b"P6 4294967295 4294967295 255\n\x0d\x0a"),
+        ("any.pnm", b"P4 8 2\nNotizen zur Aufgabe\n"),
+    ];
+    for (n, t) in text.iter().chain(image) {
+        fs::write(d.join(n), t).unwrap();
+    }
+    let names: Vec<&str> = text.iter().chain(image).map(|c| c.0).collect();
+    let mut a = app_cfg(&d, &names, "[editor]\nhex_view_binary = false\n");
+    for (n, t) in text.iter().chain(image) {
+        let i = a.docs.iter().position(|dv| dv.doc.path.ends_with(n)).unwrap();
+        let is_image = image.iter().any(|c| c.0 == *n);
+        let want = is_image.then_some("Binärdatei");
+        assert_eq!(a.docs[i].doc.read_only.as_deref(), want, "{n}");
+        a.activate(i);
+        key(&mut a, KeyCode::Home, M::CONTROL);
+        typ(&mut a, "Z");
+        ctrl(&mut a, 's');
+        let mut typed = b"Z".to_vec();
+        typed.extend_from_slice(t);
+        let want: &[u8] = if is_image { t } else { &typed };
+        assert_eq!(fs::read(d.join(n)).unwrap(), want, "{n}");
+    }
     a.force_quit();
     let _ = fs::remove_dir_all(&d);
 }
