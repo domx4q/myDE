@@ -38,6 +38,19 @@ pub fn first_non_ws(rope: &Rope, line: usize) -> usize {
     line_start(rope, line) + indent_of(rope, line).chars().count()
 }
 
+/// How the editor draws a control character: `⎋` (U+238B, the Escape key's symbol) for ESC,
+/// `⍰` (U+2370) for every other one. Both are in DejaVu Sans Mono, Debian's monospace font and
+/// myde-gui's (the Control Pictures `␛` are not), and one cell wide like the `?` before; the text
+/// keeps the char itself. None for other chars and for tab and line break.
+pub fn control_picture(c: char) -> Option<char> {
+    match c {
+        '\t' | '\n' => None,
+        '\u{1b}' => Some('\u{238b}'),
+        c if c.is_control() => Some('\u{2370}'),
+        _ => None,
+    }
+}
+
 /// Display width of `c` when it starts at visual column `col`.
 pub fn char_cols(c: char, col: usize, tab: usize) -> usize {
     if c == '\t' { tab - col % tab } else { UnicodeWidthChar::width(c).unwrap_or(1) }
@@ -142,6 +155,19 @@ pub fn unary_operator(rope: &Rope, pos: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn control_pictures_take_one_cell() {
+        for c in (0..=0x9f).filter_map(char::from_u32).filter(|c| c.is_control() && !matches!(c, '\t' | '\n')) {
+            let p = control_picture(c).unwrap_or_else(|| panic!("{c:?}"));
+            assert_eq!(UnicodeWidthChar::width(p), Some(1), "{c:?}");
+        }
+        assert_eq!(control_picture('\u{1b}'), Some('⎋'));
+        assert_eq!(control_picture('\u{7f}'), Some('⍰'));
+        for c in ['\t', '\n', '?', 'a', ' ', 'ä', '\u{a0}'] {
+            assert_eq!(control_picture(c), None, "{c:?}");
+        }
+    }
 
     #[test]
     fn lines_and_indent() {

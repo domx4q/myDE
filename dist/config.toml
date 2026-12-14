@@ -33,6 +33,8 @@
 ## umschalten je Tab: Ctrl+Shift+A „Hex-Ansicht“. Größere Dateien zeigt sie nur bis hier (1 bis 64 MiB):
 # hex_view_binary = true
 # hex_view_max_mib = 16
+## Steuerzeichen im Text (ESC, BEL …) abgeblendet als ⎋ bzw. ⍰ zeigen (false: als ? wie früher):
+# control_chars = true
 
 [history]
 ## Local History: Versionen je Datei und Größe insgesamt.

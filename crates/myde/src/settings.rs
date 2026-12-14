@@ -261,6 +261,9 @@ pub fn all() -> Vec<Setting> {
             })
         },
     ];
+    v.push(s("Editor", "editor", "control_chars", "Steuerzeichen als ⎋/⍰ (sonst ?)", |c| {
+        Bool(c.editor.control_chars)
+    }));
     if built(Feature::Vim) {
         v.push(s("Editor", "editor", "vim", "Vim-Modus beim Start", |c| Bool(c.editor.vim)));
     }

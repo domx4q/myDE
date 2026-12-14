@@ -447,6 +447,11 @@ darunter. Beispiele:
 | `72 65 76 76` (markiert) | hex gelesen „revv“ und darunter dezimal gelesen „HALL“ (ASCII-Tabelle) |
 | `'\xff'`, `'\377'`, `'\u00e4'` | Wert in C mit gcc (x86, `char` signed): −1; `'\u00e4'` wie `'ä'`: U+00E4 und Mehrzeichen-Konstante 50084 |
 | anderer markierter Text | in Markdown- und Textdateien seine Bytes wie `xxd`; in Quelltext (C, Shell …) die Doku wie ohne Markierung – die Bytes dort mit „Wert untersuchen“ |
+| `⎋`, `⍰` (Caret darauf oder dahinter) | ein Steuerzeichen in der Datei: „U+001B ESC (Escape)“, dezimal/hex/oktal, C-Schreibweise `'\e'`, `'\x1b'`, `'\033'`, `cat -v`-Form `^[` |
+
+Steuerzeichen in der Datei (ein echtes ESC-Byte, BEL, DEL …) zeigt der Editor abgeblendet als `⎋`
+(ESC) bzw. `⍰` (alle anderen), damit sie nicht wie ein `?` aussehen; Text, Cursor und Kopieren
+bleiben unverändert (ein Zeichen, eine Spalte).
 
 Ein markiertes Wort (z. B. mit `Ctrl+W` auf `printf`) zeigt weiter seine Doku. `Ctrl+Shift+A` →
 „Wert untersuchen“ zeigt die Tabelle immer, auch wenn `Ctrl+Q` Zahlen nicht untersucht
@@ -1187,6 +1192,7 @@ Spalte „Standard“ steht – genau wie bisher:
 | `vim` | `false` | Vim-Modus beim Start |
 | `hex_view_binary` | `true` | Binärdateien öffnen in der Hex-Ansicht (`false`: wie früher als unlesbarer Text, schreibgeschützt) |
 | `hex_view_max_mib` | `16` | die Hex-Ansicht zeigt höchstens so viele MiB vom Anfang einer Datei, 1 bis 64 (andere Werte: Standard und Hinweis) |
+| `control_chars` | `true` | Steuerzeichen im Text (ESC, BEL, DEL …) abgeblendet als `⎋` (ESC) bzw. `⍰` (`false`: als `?` wie früher, z. B. wenn die Schrift diese Zeichen nicht hat) |
 
 Tasten: jede Aktion lässt sich in `keymap.xml` neu belegen oder ohne Taste eintragen – z. B. nimmt
 `<action id="SearchEverywhere"/>` auch das doppelte Shift und `Alt+Shift+S` weg. Die Namen der Aktionen

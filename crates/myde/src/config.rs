@@ -673,6 +673,8 @@ pub struct EditorConfig {
     /// The hex view shows at most this many MiB of a file, 1 to 64; others give the default.
     /// Signed like `autosave_idle_ms`.
     pub hex_view_max_mib: i64,
+    /// Control chars in the text drawn as a dimmed `⎋`/`⍰` (`text::control_picture`); off: `?`.
+    pub control_chars: bool,
 }
 
 const AUTOSAVE_IDLE_MS: std::ops::RangeInclusive<i64> = 1..=60_000;
@@ -711,6 +713,7 @@ impl Default for EditorConfig {
             exam_end: String::new(),
             hex_view_binary: true,
             hex_view_max_mib: 16,
+            control_chars: true,
         }
     }
 }
@@ -865,6 +868,7 @@ impl Config {
             surround_selection: self.editor.surround_selection,
             auto_pair_brackets: self.editor.auto_pair_brackets,
             auto_pair_quotes: self.editor.auto_pair_quotes,
+            control_chars: self.editor.control_chars,
         }
     }
 }

@@ -374,8 +374,8 @@ const PARTS: &[&str] =
 fn shown(c: char) -> String {
     if c == '\t' || c == '\n' {
         " ".into()
-    } else if c.is_control() {
-        "?".into()
+    } else if let Some(p) = myde_core::text::control_picture(c) {
+        p.to_string()
     } else {
         c.to_string()
     }
