@@ -86,7 +86,8 @@ pub struct Loaded {
     pub mixed_endings: bool,
     pub read_only: Option<String>,
     pub stamp: Option<Stamp>,
-    /// A NUL byte in the first 8 KiB: shown lossy and read-only, or in the hex view.
+    /// A NUL byte in the first 8 KiB (shown lossy and read-only), or a raw netpbm image: opens
+    /// in the hex view unless that is switched off.
     pub binary: bool,
 }
 
@@ -130,10 +131,11 @@ fn load_limited(path: &Path, max: u64) -> io::Result<Loaded> {
         bytes.truncate(max as usize);
         read_only = Some("Datei größer als 10 MB (gekürzt angezeigt)".to_string());
     }
-    let binary = bytes[..bytes.len().min(8192)].contains(&0);
-    if binary {
+    let nul = bytes[..bytes.len().min(8192)].contains(&0);
+    if nul {
         read_only.get_or_insert_with(|| "Binärdatei".to_string());
     }
+    let binary = nul || crate::hexdump::raw_netpbm(&bytes);
     let mut encoding = Encoding::Utf8;
     let text = match String::from_utf8(bytes) {
         Ok(s) => match s.strip_prefix(BOM) {
@@ -410,6 +412,10 @@ mod tests {
         assert!(load_limited(&d.join("big"), 50).unwrap().binary);
         fs::write(d.join("t"), "text").unwrap();
         assert!(!load(&d.join("t")).unwrap().binary);
+        // A P4 image without a NUL: for the hex view, but editable as before without it.
+        fs::write(d.join("p.pbm"), b"P4\n8 1\n\xa5").unwrap();
+        let l = load(&d.join("p.pbm")).unwrap();
+        assert!(l.binary && l.read_only.is_none());
     }
 
     #[test]

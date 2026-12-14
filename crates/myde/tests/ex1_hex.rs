@@ -101,6 +101,20 @@ fn a_binary_file_opens_in_the_hex_view() {
     let _ = fs::remove_dir_all(&d);
 }
 
+/// A P4 image whose pixel bytes hold no NUL is still an image, not ISO-8859-1 text.
+#[test]
+fn a_p4_image_without_nul_bytes_opens_in_the_hex_view_too() {
+    let d = tmp("p4");
+    fs::write(d.join("b.pbm"), b"P4\n14 2\n\xff\xfc\x81\x84").unwrap();
+    let a = app_cfg(&d, &["b.pbm"], "");
+    assert!(a.docs[0].hex.is_some());
+    assert!(text(&a).starts_with("00000000  50 34 0a 31 34 20 32 0a  ff fc 81 84"), "{}", text(&a));
+    // Switched off: exactly as before, editable ISO-8859-1 text.
+    let a = app_cfg(&d, &["b.pbm"], "[editor]\nhex_view_binary = false\n");
+    assert!(a.docs[0].hex.is_none() && a.docs[0].doc.read_only.is_none());
+    let _ = fs::remove_dir_all(&d);
+}
+
 #[test]
 fn hex_view_binary_false_keeps_the_lossy_text() {
     let d = tmp("off");

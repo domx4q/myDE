@@ -87,6 +87,17 @@ pub fn find(bytes: &[u8], needle: &[u8], max: usize) -> Vec<(usize, usize)> {
     out
 }
 
+/// A raw netpbm image (`P4`/`P5`/`P6`, then blanks and the width): its pixel bytes need not hold
+/// a NUL, so the editor's binary test alone would show a P4 file as ISO-8859-1 text.
+pub fn raw_netpbm(head: &[u8]) -> bool {
+    let rest = match head {
+        [b'P', b'4'..=b'6', rest @ ..] => rest,
+        _ => return false,
+    };
+    let start = rest.iter().position(|b| !b.is_ascii_whitespace());
+    start.is_some_and(|i| i > 0 && (rest[i].is_ascii_digit() || rest[i] == b'#'))
+}
+
 /// `0x1f0` (also `0X1F0`): a byte offset for "Gehe zu".
 pub fn parse_offset(text: &str) -> Option<usize> {
     let t = text.trim();
@@ -185,6 +196,18 @@ mod tests {
         assert_eq!(parse_bytes("fg d9"), None);
         assert_eq!(parse_bytes("ü d9"), None);
         assert_eq!(parse_bytes(""), None);
+    }
+
+    #[test]
+    fn raw_netpbm_images_are_known_by_their_header() {
+        assert!(raw_netpbm(b"P4\n14 14\n\xff\x80"));
+        assert!(raw_netpbm(b"P6 2 2 255 abc"));
+        assert!(raw_netpbm(b"P5\n# GIMP\n3 3\n255\n"));
+        assert!(!raw_netpbm(b"P1\n2 2\n0 1\n1 0\n"), "plain (text) PBM");
+        assert!(!raw_netpbm(b"P4 Projekt\n"));
+        assert!(!raw_netpbm(b"P4"));
+        assert!(!raw_netpbm(b"P42 1"));
+        assert!(!raw_netpbm(b""));
     }
 
     #[test]

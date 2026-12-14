@@ -324,7 +324,8 @@ GNOME Terminal nimmt einige Tasten selbst – siehe [GNOME Terminal einrichten](
 
 ## Hex-Ansicht
 
-Eine Binärdatei (ein Null-Byte in den ersten 8 KB: P4-Bild, JPEG, `a.out`) öffnet als Hex-Dump im
+Eine Binärdatei (ein Null-Byte in den ersten 8 KB: JPEG, `a.out`, mit `fwrite` geschriebene Zahlen;
+außerdem jedes rohe Netpbm-Bild `P4`/`P5`/`P6`) öffnet als Hex-Dump im
 Format von `hexdump -C`; der Tab heißt dann z. B. `test.pbm [hex]`, die Statusleiste sagt
 „Hex-Ansicht (schreibgeschützt)“:
 
