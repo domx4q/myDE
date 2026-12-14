@@ -346,7 +346,8 @@ impl App {
 
     /// The picture `path` stands for: a C/C++ file whose own text (the tab's, unsaved edits
     /// included) holds no XBM picture shows the file of its first `#include "name.xbm"`, if that
-    /// names a file in the same folder that exists; else `path` itself.
+    /// names a file in the same folder that exists – also after links (a project from elsewhere
+    /// could link to any file of the user); else `path` itself.
     fn xbm_include_of(&self, path: PathBuf) -> PathBuf {
         let lang = myde_core::lang::Lang::from_path(&path);
         if lang != myde_core::lang::Lang::C && lang.id != "cpp" {
@@ -361,7 +362,11 @@ impl App {
             None => myde_core::fileio::read_text(&path, self.config.media.limits().0).unwrap_or_default(),
         };
         let dir = path.parent().unwrap_or(Path::new(""));
-        xbm_include(&text).map(|name| dir.join(name)).filter(|p| p.is_file()).unwrap_or(path)
+        let inside = |p: &Path| match (p.canonicalize(), dir.canonicalize()) {
+            (Ok(p), Ok(dir)) => p.parent() == Some(dir.as_path()),
+            _ => false,
+        };
+        xbm_include(&text).map(|name| dir.join(name)).filter(|p| p.is_file() && inside(p)).unwrap_or(path)
     }
 
     /// The picture window is open (health: it belongs to the notes part).
