@@ -316,3 +316,28 @@ fn the_plain_build_never_overwrites_the_program_of_a_file_named_plain() {
     let out = std::process::Command::new(root.join("build/plain/main")).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&out.stdout), "hallo-aufgabe\n");
 }
+
+/// The compiler-options form warns about make only where make builds the file (decided once when
+/// the form opens, not on every frame: Review build K5).
+#[test]
+fn the_compiler_options_form_names_make_only_where_it_builds_the_file() {
+    for (n, (mk, file, warned)) in
+        [("prog: prog.c\n\tgcc -o prog prog.c\n", "prog.c", true), (AVR, "aufgabe-2.c", false)].into_iter().enumerate()
+    {
+        let root = tmp(&format!("form-{n}"), "");
+        fs::write(root.join("Makefile"), mk).unwrap();
+        let mut a = app(&root, file, HELLO);
+        key(&mut a, KeyCode::F(10), M::ALT | M::SHIFT);
+        let myde::overlay::Overlay::Pick(p) = &a.overlay else { panic!("run configuration list") };
+        let at = p.rows.iter().position(|r| r.starts_with("Compiler-Optionen")).expect("entry in the list");
+        for _ in 0..at {
+            key(&mut a, KeyCode::Down, M::NONE);
+        }
+        key(&mut a, KeyCode::Enter, M::NONE);
+        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 30)).unwrap();
+        t.draw(|f| a.render(f)).unwrap();
+        let screen = myde_tui::buffer_lines(t.backend().buffer()).join("\n");
+        assert!(screen.contains("Ergebnis:"), "{screen}");
+        assert_eq!(screen.contains("hier baut make"), warned, "{mk}\n{screen}");
+    }
+}
