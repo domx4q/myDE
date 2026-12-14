@@ -649,7 +649,7 @@ VALUES ($K$, $V$)
 ON CONFLICT ($KEY$) DO UPDATE SET $COL$ = excluded.$COL$;$END$"""
 
 # runs = ["sqlite"] / ["postgres"]: mit den Startwerten der Felder ein lauffähiges Skript
-# (ein Test führt es mit sqlite3 bzw. psql aus).
+# (ein Test führt es mit sqlite3 bzw. psql aus; eine Tabelle konto(id, saldo) gibt es dort schon).
 
 [[template]]
 abbr = "trig"
