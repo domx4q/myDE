@@ -29,6 +29,7 @@ pub mod markdown;
 pub mod movement;
 pub mod notes;
 pub mod notes_pack;
+pub mod numinfo;
 pub mod paths;
 pub mod pathsearch;
 pub mod project;
