@@ -552,3 +552,24 @@ fn a_binary_without_nul_stays_read_only_out_of_the_hex_view() {
     assert_eq!(a.docs[0].doc.read_only.as_deref(), Some("Binärdatei"));
     let _ = fs::remove_dir_all(&d);
 }
+
+/// Parameter info without a server reads a declaration from a file in the hex view on disk.
+#[cfg(feature = "lsp")]
+#[test]
+fn parameter_info_reads_a_file_in_the_hex_view_from_disk() {
+    let d = tmp("sig");
+    fs::write(d.join("Makefile"), "all:\n").unwrap();
+    fs::write(d.join("helfer.c"), "int helfer(int x)\n{\n    return 2 * x;\n}\n").unwrap();
+    fs::write(d.join("main.c"), "int main(void)\n{\n    return 0;\n}\n").unwrap();
+    let mut a = app_cfg(&d, &["main.c", "helfer.c"], "");
+    toggle(&mut a);
+    assert!(a.docs[1].hex.is_some());
+    a.activate(0);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::End, M::NONE);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    typ(&mut a, "helfer(");
+    let label = a.signature.as_ref().and_then(|s| s.sig.as_ref()).map(|s| s.label.clone());
+    assert_eq!(label.as_deref(), Some("int helfer(int x)"));
+    let _ = fs::remove_dir_all(&d);
+}

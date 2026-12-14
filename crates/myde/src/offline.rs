@@ -537,7 +537,8 @@ impl App {
 /// `int f(int a, char *b)` from the declaration starting on `line` of `path` (open text first),
 /// joined when it spans lines.
 fn declaration_at(path: &std::path::Path, line: usize, docs: &[crate::docview::DocView]) -> Option<String> {
-    let text = match docs.iter().find(|d| d.doc.path == path) {
+    // A hex view's tab holds a dump: its file is read from disk, as the scanner did.
+    let text = match docs.iter().find(|d| d.doc.path == path && d.hex.is_none()) {
         Some(d) => d.doc.rope().to_string(),
         None => myde_core::fileio::read_text(path, myde_core::fileio::MAX_EDITABLE).ok()?,
     };
