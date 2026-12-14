@@ -203,6 +203,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "myDE.InspectValue",
     "myDE.ManPage",
     "myDE.ImagePreview",
+    "myDE.HexView",
     "SearchEverywhere",
     "RecentFiles",
     "FileStructurePopup",
@@ -687,6 +688,10 @@ pub fn dispatch(app: &mut App, id: &str) -> bool {
         app.set_error(msg);
         return true;
     }
+    if let Some(msg) = crate::hexview::refuses(app, id) {
+        app.set_error(msg);
+        return true;
+    }
     if let Some(name) = id.strip_prefix(crate::tools::PREFIX) {
         return app.run_tool(name);
     }
@@ -922,6 +927,10 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         #[cfg(feature = "media")]
         "myDE.ImagePreview" => {
             app.toggle_image_preview();
+            true
+        }
+        "myDE.HexView" => {
+            app.toggle_hex();
             true
         }
         "SearchEverywhere" => {

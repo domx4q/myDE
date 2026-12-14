@@ -610,7 +610,7 @@ impl App {
                     dv.doc.set_sels(Selections::caret(pos));
                     self.mouse.drag_anchor = None;
                     #[cfg(feature = "lsp")]
-                    if self.action_on("GotoDeclaration") {
+                    if self.action_on("GotoDeclaration") && crate::hexview::refuses(self, "GotoDeclaration").is_none() {
                         self.goto_declaration();
                     }
                     return;

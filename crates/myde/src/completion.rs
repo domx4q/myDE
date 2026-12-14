@@ -381,8 +381,9 @@ impl App {
     /// Completion and parameter-info reactions to a typed character.
     pub fn after_typed(&mut self, c: char) {
         let Some(dv) = self.active_doc() else { return };
-        if dv.rename.is_some() {
-            // A new name is typed, not code: Enter must commit the rename, not pick an entry.
+        // A new name is typed, not code: Enter must commit the rename, not pick an entry. Into a
+        // read-only tab (a hex view: its places are no source places) nothing was typed at all.
+        if dv.rename.is_some() || dv.doc.read_only.is_some() {
             self.completion = None;
             return;
         }

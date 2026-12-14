@@ -374,7 +374,8 @@ impl App {
 
     /// Sets or clears the breakpoint on `line` of tab `i`; a running session learns it at once.
     pub(crate) fn toggle_breakpoint_at(&mut self, i: usize, line: usize) {
-        let Some(dv) = self.docs.get_mut(i) else { return };
+        // Lines of a hex view are no source lines (crate::hexview).
+        let Some(dv) = self.docs.get_mut(i).filter(|d| d.hex.is_none()) else { return };
         dv.doc.toggle_mark_line(line);
         let path = dv.doc.path.clone();
         let lines = dv.doc.mark_lines();

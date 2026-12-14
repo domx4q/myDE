@@ -203,7 +203,8 @@ impl App {
         let buffers: Vec<(PathBuf, String)> = self
             .docs
             .iter()
-            .filter(|d| d.note.is_none())
+            // A hex view shows a dump: its file is searched on disk.
+            .filter(|d| d.note.is_none() && d.hex.is_none())
             .map(|d| (d.doc.path.clone(), d.doc.rope().to_string()))
             .collect();
         let root = self.root.clone();

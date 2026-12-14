@@ -29,6 +29,10 @@
 ## Uhr rechts in der Statusleiste; mit Klausurende ("11:30") zusätzlich die Restzeit:
 # clock = true
 # exam_end = ""
+## Binärdateien in der Hex-Ansicht öffnen (false: wie früher als unlesbarer Text, schreibgeschützt);
+## umschalten je Tab: Ctrl+Shift+A „Hex-Ansicht“. Größere Dateien zeigt sie nur bis hier (1 bis 64 MiB):
+# hex_view_binary = true
+# hex_view_max_mib = 16
 
 [history]
 ## Local History: Versionen je Datei und Größe insgesamt.

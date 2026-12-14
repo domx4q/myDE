@@ -235,6 +235,7 @@ pub fn action_name(id: &str) -> String {
         "myDE.InspectValue" => Some("Wert untersuchen (Zahl, Bytes, IP)"),
         "myDE.ManPage" => Some("Handbuch öffnen… (man-Seite)"),
         "myDE.ImagePreview" => Some("Bildvorschau (PBM/PGM/PPM, XBM im Quelltext)"),
+        "myDE.HexView" => Some("Hex-Ansicht (Datei wie gespeichert, schreibgeschützt; umschalten)"),
         _ => None,
     };
     if let Some(n) = known {
@@ -565,7 +566,9 @@ impl App {
             }
         }
         let docs = &self.docs;
-        let open = |p: &Path| docs.iter().find(|d| d.doc.path == p).map(|d| d.doc.rope().to_string());
+        // A hex view holds a dump: its file is read from disk.
+        let open =
+            |p: &Path| docs.iter().find(|d| d.doc.path == p && d.hex.is_none()).map(|d| d.doc.rope().to_string());
         self.symbols.collect(&files, &open)
     }
 

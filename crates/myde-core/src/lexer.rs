@@ -751,6 +751,11 @@ impl Highlighter {
 
     /// Lexer state at the start of `line` (computed incrementally and cached).
     pub fn state_at(&mut self, rope: &Rope, line: usize) -> LexState {
+        // Plain text has no state across lines: a jump to the end of a big one (a hex view's
+        // dump) must not lex every line before it.
+        if self.lang.syntax == Syntax::Plain {
+            return LexState::Normal;
+        }
         while self.states.len() <= line {
             let l = self.states.len() - 1;
             let (_, st) = lex_line(self.lang, &line_string(rope, l), self.states[l]);

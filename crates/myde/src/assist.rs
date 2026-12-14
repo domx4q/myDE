@@ -75,7 +75,8 @@ impl App {
     fn on_diagnostics(&mut self, params: &Value) {
         let Some((path, list)) = parse_diagnostics(params) else { return };
         let enc = self.lsp.enc_of(&path);
-        let Some(dv) = self.docs.iter_mut().find(|d| d.doc.path == path) else { return };
+        // Not for a hex view of the file: its places are no source places.
+        let Some(dv) = self.docs.iter_mut().find(|d| d.doc.path == path && d.hex.is_none()) else { return };
         // Late ones for an older text: their places no longer fit (the current ones follow).
         if params["version"].as_u64().is_some_and(|v| v != dv.doc.version()) {
             return;

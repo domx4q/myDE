@@ -18,6 +18,18 @@ pub enum FileUndo {
     Trashed(Trashed),
 }
 
+/// A tab's file moved to `to`: the tab follows (a hex view stays plain text).
+fn retarget_doc(dv: &mut crate::docview::DocView, to: PathBuf) {
+    dv.doc.path = to;
+    dv.doc.stamp = myde_core::fileio::stamp(&dv.doc.path).ok();
+    dv.editorconfig = crate::editorconfig::Indent::of(&dv.doc.path);
+    let lang = myde_core::Lang::from_path(&dv.doc.path);
+    if lang != dv.doc.lang && dv.hex.is_none() {
+        dv.doc.lang = lang;
+        dv.hl = myde_core::lexer::Highlighter::new(lang);
+    }
+}
+
 impl App {
     /// `src/util.c`; folders end with `/`; the root is empty.
     pub(crate) fn rel_text(&self, p: &Path) -> String {
@@ -191,14 +203,11 @@ impl App {
         };
         for dv in &mut self.docs {
             if let Some(n) = map(&dv.doc.path) {
-                dv.doc.path = n;
-                dv.doc.stamp = myde_core::fileio::stamp(&dv.doc.path).ok();
-                dv.editorconfig = crate::editorconfig::Indent::of(&dv.doc.path);
-                let lang = myde_core::Lang::from_path(&dv.doc.path);
-                if lang != dv.doc.lang {
-                    dv.doc.lang = lang;
-                    dv.hl = myde_core::lexer::Highlighter::new(lang);
+                // The editor tab waiting inside a hex view moves along.
+                if let Some(t) = dv.hex.as_mut().and_then(|h| h.text.as_mut()) {
+                    retarget_doc(t, n.clone());
                 }
+                retarget_doc(dv, n);
             }
         }
         for p in self

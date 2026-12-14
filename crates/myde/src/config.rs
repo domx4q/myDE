@@ -466,6 +466,11 @@ pub(crate) fn problems(text: &str) -> Option<String> {
                         .filter(|n| !AUTOSAVE_IDLE_MS.contains(n))
                         .map(|n| format!("[editor] {k} = {n} geht nicht (1 bis 60000) – Standard gilt")),
                 ),
+                None if name == "editor" && k == "hex_view_max_mib" => wrong.extend(
+                    v.as_integer()
+                        .filter(|n| !HEX_VIEW_MAX_MIB.contains(n))
+                        .map(|n| format!("[editor] {k} = {n} geht nicht (1 bis 64) – Standard gilt")),
+                ),
                 _ if !keys.contains_key(k) && !(name == "features" && keys.contains_key(&k.replace('-', "_"))) => {
                     unknown.push(format!("[{name}] {k}"));
                 }
@@ -655,15 +660,27 @@ pub struct EditorConfig {
     pub clock: bool,
     /// End of the exam as `HH:MM`: the clock shows the time left (empty: none).
     pub exam_end: String,
+    /// Binary files open in the hex view (off: as lossy text, read-only).
+    pub hex_view_binary: bool,
+    /// The hex view shows at most this many MiB of a file, 1 to 64; others give the default.
+    /// Signed like `autosave_idle_ms`.
+    pub hex_view_max_mib: i64,
 }
 
 const AUTOSAVE_IDLE_MS: std::ops::RangeInclusive<i64> = 1..=60_000;
+const HEX_VIEW_MAX_MIB: std::ops::RangeInclusive<i64> = 1..=64;
 
 impl EditorConfig {
     /// The pause before autosave; outside 1 to 60000 ms the default (reported by `problems`).
     pub fn autosave_idle(&self) -> std::time::Duration {
         let ms = Some(self.autosave_idle_ms).filter(|ms| AUTOSAVE_IDLE_MS.contains(ms));
         std::time::Duration::from_millis(ms.unwrap_or(Self::default().autosave_idle_ms) as u64)
+    }
+
+    /// Bytes the hex view reads at most; outside 1 to 64 MiB the default (reported by `problems`).
+    pub fn hex_view_cap(&self) -> u64 {
+        let mib = Some(self.hex_view_max_mib).filter(|m| HEX_VIEW_MAX_MIB.contains(m));
+        mib.unwrap_or(Self::default().hex_view_max_mib) as u64 * 1024 * 1024
     }
 }
 
@@ -684,6 +701,8 @@ impl Default for EditorConfig {
             inlay_hints: true,
             clock: true,
             exam_end: String::new(),
+            hex_view_binary: true,
+            hex_view_max_mib: 16,
         }
     }
 }

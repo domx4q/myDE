@@ -100,12 +100,14 @@ impl App {
         dv.sem = sem;
         let rope = dv.doc.rope();
         let head = dv.doc.sels().primary().head;
+        // A hex view names itself where line ending and encoding stand.
+        let hex = dv.hex.is_some();
         let pos = (
             rope.char_to_line(head) + 1,
             visual_col(rope, head, self.settings.tab_width) + 1,
-            dv.doc.line_ending.label(),
-            dv.doc.encoding.label(),
-            dv.doc.read_only.is_some(),
+            if hex { crate::hexview::RO } else { dv.doc.line_ending.label() },
+            if hex { "" } else { dv.doc.encoding.label() },
+            dv.doc.read_only.is_some() && !hex,
         );
         (cursor, Some(pos), gutter)
     }
