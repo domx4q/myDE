@@ -50,10 +50,34 @@ Sind clangd oder clang-format nur mit Versionsnummer installiert (`clangd-19`,
 Nicht für myDE, aber für typische Aufgaben (Glossar-Einträge zu diesen Befehlen; ihre
 Handbuchseiten kommen mit den Paketen):
 
-    sudo apt install mmv libjpeg-turbo-progs imagemagick netpbm xxd bsdextrautils netcat-traditional sipcalc recode
+    sudo apt install mmv libjpeg-turbo-progs imagemagick netpbm xxd bsdextrautils netcat-traditional sipcalc recode postgresql-client gnupg lsof
 
 Abgabe als Archiv mit Prüfsumme: den Block `[tools.abgabe]` aus [Eigene Aktionen](#eigene-aktionen)
 vorher in die `config.toml` kopieren und einmal ausprobieren.
+
+### Klausur-Checkliste
+
+Vorher (im Praktikum oder Probelauf am selben Rechnertyp):
+
+- `myde --check` ohne ✗; fehlende Pakete mit der Zeile, die es am Ende nennt, nachinstallieren lassen.
+- Eigenes Material als Notizen ablegen: `~/.config/myde/notes/` (oder `notes/` neben dem Programm),
+  Unterordner je Thema; eigene Glossar-Einträge in `glossary.toml`, eigene Vorlagen in
+  `templates.toml` im Einstellungsordner (siehe [Glossar](#glossar), [Live Templates](#live-templates)).
+  `Shift+F1` mit einem Stichwort ausprobieren.
+- `-m32` prüfen: eine C-Datei mit `-m32` in den Compiler-Optionen (Ctrl+Shift+A „Compiler-Optionen“)
+  bauen – geht es nicht, fehlt `gcc-multilib` (`myde --check` sagt es auch).
+- Abgabe: `[tools.abgabe]` einrichten und einmal ein Probe-Archiv erzeugen.
+- Klausurende in die `config.toml`: `[editor] exam_end = "11:30"` zeigt die Restzeit in der Statusleiste.
+
+In der Klausur:
+
+- Die Ausgabe soll genau wie in der Aufgabe sein (ohne Speicherprüfung, mit den Optionen der
+  Aufgabe): Ctrl+Shift+A „Ausführen wie in der Aufgabe“.
+- Stören Leck-Meldungen der Speicherprüfung (die Aufgabe gibt Speicher absichtlich nicht frei):
+  in der `config.toml` `[run] env = { ASAN_OPTIONS = "detect_leaks=0" }` (siehe
+  [Ausführen und Debuggen](#ausführen-und-debuggen)); andere Speicherfehler meldet sie weiter.
+- Zwischendurch speichert myDE von selbst; nach einem Absturz bietet der nächste Start die
+  Wiederherstellung an.
 
 ## Probelauf (z. B. im Praktikum am Klausurrechner)
 
@@ -468,7 +492,7 @@ Paket des Programms.
 
 ## Glossar
 
-`Shift+F1` (oder `Ctrl+Shift+A` → „Glossar“) sucht in rund 225 Einträgen zu Bash, SQL (SQLite und
+`Shift+F1` (oder `Ctrl+Shift+A` → „Glossar“) sucht in rund 245 Einträgen zu Bash, SQL (SQLite und
 PostgreSQL), C (auch Objekte mit Funktionszeigern, Stack, Ringpuffer, Listen, Bäume, Seiteneffekte), Make und gdb – auch mit ungefährer Beschreibung: „zeilen zählen“ findet `wc -l`,
 „speicher reservieren“ `malloc`, „linke tabelle alle“ `LEFT JOIN`. Für die Klausuren kommen dazu
 **Netz** (`ip`, Netzmasken, Ports, `ssh -L/-R`, `tcpdump`, `iptables`, HTTP/SMTP von Hand, `lsof -i`, `ssh -X`/`DISPLAY`, XSS),
