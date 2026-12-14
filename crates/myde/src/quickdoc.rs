@@ -167,6 +167,13 @@ impl App {
             None if self.config.doc.inspect_numbers => inspect_here(rope, sel, code),
             None => None,
         };
+        // The hex view: the server forgot the file and the positions are the dump's; no man either.
+        if dv.hex.is_some() {
+            return match inspected {
+                Some(i) => self.overlay = Overlay::Doc(DocState::new(i.title, i.lines)),
+                None => self.set_status("Kein Byte an der Schreibmarke (Hex-Ansicht)"),
+            };
+        }
         // C names are identifiers (`ptr->read`); elsewhere commands like `iptables-save`.
         let word = if matches!(dv.doc.lang.id, "c" | "cpp") {
             let (a, b) = word_at(rope, head);

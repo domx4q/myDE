@@ -547,3 +547,22 @@ fn ctrl_q_in_the_hex_view_reads_the_bytes() {
     assert!(has(&l, "„Welt 12345\\n“"), "{l:#?}");
     assert!(calls(&d).is_empty(), "no man in the hex view: {:?}", calls(&d));
 }
+
+/// Review hex H2: in the hex view of a C file Ctrl+Q asks the server nothing (it forgot the file;
+/// positions in the dump mean nothing to it).
+#[cfg(feature = "lsp")]
+#[test]
+fn ctrl_q_in_the_hex_view_sends_no_hover() {
+    let d = tmp("hexh2");
+    let hover = json!({"textDocument/hover": {"contents": {"kind": "plaintext", "value": "Hover: Value = 42"}}});
+    let mut a = fake_lsp_app(&d, "int x = 42;\n", &hover);
+    assert!(pump(&mut a, |a| a.lsp.is_ready()));
+    toggle_hex(&mut a);
+    a.docs[a.active].doc.set_sels(Selections::caret(10));
+    ctrl_q(&mut a);
+    assert!(has(&doc_lines(&a), "dezimal   105"), "{:#?}", doc_lines(&a));
+    pump(&mut a, |_| false);
+    let log = fs::read_to_string(d.join("record.txt")).unwrap_or_default();
+    assert!(!log.contains("textDocument/hover"), "{log}");
+    assert!(!has(&doc_lines(&a), "Hover:"));
+}

@@ -449,7 +449,8 @@ Ein markiertes Wort (z. B. mit `Ctrl+W` auf `printf`) zeigt weiter seine Doku. `
 
 In der Hex-Ansicht lesen `Ctrl+Q` und „Wert untersuchen“ die Bytes der Datei, nicht den Text der
 Anzeige: das Paar (oder ASCII-Zeichen) unter dem Caret, den Offset (hex) in der ersten Spalte,
-markierte Bytes auch über Offset- und ASCII-Spalte hinweg.
+markierte Bytes auch über Offset- und ASCII-Spalte hinweg. Sprachserver und `man` fragt `Ctrl+Q`
+dort nicht.
 
 Handbuchseiten: In C/C++ sucht `Ctrl+Q` zuerst in Abschnitt 3 (Bibliothek), dann 2 (Systemaufrufe:
 `open`, `read`, `fork`); in Shell-Skripten, Markdown, Text und allen anderen Dateien zuerst in 1 und
