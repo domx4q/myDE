@@ -177,7 +177,12 @@ fn literal_lines(tok: &str) -> Option<Vec<String>> {
         return Some(lines);
     }
     let body = tok.trim_end_matches(is_subscript);
-    let base = (body.len() < tok.len()).then(|| subscript_value(&tok[body.len()..])).flatten();
+    let base = (body.len() < tok.len()).then(|| subscript_value(&tok[body.len()..]));
+    // A base written below that is none (`5₁`, `5₉₉`): no number.
+    let base = match base {
+        Some(None) => return None,
+        b => b.flatten(),
+    };
     if body.matches('.').count() == 3 && base.is_none_or(|b| b == 256) {
         return ipv4_lines(body);
     }
@@ -221,7 +226,8 @@ fn too_big(tok: &str) -> Vec<String> {
 
 /// `v` written in `radix` (no prefix, no separators); `Err` beyond 128 bit.
 fn digits_value(digits: &str, radix: u32) -> Option<Result<u128, ()>> {
-    if digits.is_empty() {
+    // `to_digit` panics beyond 36 (`42₂₅₆` is no IPv4 address).
+    if digits.is_empty() || !(2..=36).contains(&radix) {
         return None;
     }
     let mut v: u128 = 0;
@@ -788,7 +794,8 @@ mod tests {
             assert!(lit(s).starts_with(&format!("dezimal   {v}\n")), "{s}: {}", lit(s));
         }
         assert!(lit("0755").contains("oktal     0755"));
-        for bad in ["09", "0x", "0b2", "1'", "'1", "12abc", "0x1g", "4_", "1.2.3", "08.5.", "_1"] {
+        for bad in ["42₂₅₆", "1₁", "5₉₉", "09", "0x", "0b2", "1'", "'1", "12abc", "0x1g", "4_", "1.2.3", "08.5.", "_1"]
+        {
             assert!(literal(bad).is_none(), "{bad}");
         }
     }
@@ -947,7 +954,7 @@ mod tests {
     /// Deterministic random strings from literal-ish characters: no input panics.
     #[test]
     fn random_input_never_panics() {
-        let alphabet: Vec<char> = "0123456789abcdefxXpPeE.'_-+/uUlLfF₀₁₂₆₈\\ ,{};\n\tä€".chars().collect();
+        let alphabet: Vec<char> = "0123456789abcdefxXpPeE.'_-+/uUlLfF₀₁₂₃₄₅₆₈\\ ,{};\n\tä€".chars().collect();
         let mut seed: u64 = 0x2545_F491_4F6C_DD1D;
         let mut next = || {
             seed ^= seed << 13;
