@@ -648,6 +648,66 @@ INSERT INTO $TABLE$ ($KEY$, $COL$)
 VALUES ($K$, $V$)
 ON CONFLICT ($KEY$) DO UPDATE SET $COL$ = excluded.$COL$;$END$"""
 
+# runs = ["sqlite"] / ["postgres"]: mit den Startwerten der Felder ein lauffähiges Skript
+# (ein Test führt es mit sqlite3 bzw. psql aus).
+
+[[template]]
+abbr = "trig"
+lang = "sql"
+description = "Trigger mit Protokolltabelle (SQLite)"
+runs = ["sqlite"]
+text = """
+CREATE TABLE $LOG:protokoll$ (
+\tid INTEGER PRIMARY KEY,
+\tzeile INTEGER,
+\taktion TEXT,
+\tzeit TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TRIGGER $NAME:protokoll_trg$
+AFTER $EVENT:UPDATE$ ON $TABLE:konto$
+FOR EACH ROW
+BEGIN
+\tINSERT INTO $LOG$ (zeile, aktion) VALUES (NEW.id, '$EVENT$');$END$
+END;"""
+
+[[template]]
+abbr = "fnpg"
+lang = "sql"
+description = "Funktion in PL/pgSQL (PostgreSQL)"
+runs = ["postgres"]
+text = """
+CREATE OR REPLACE FUNCTION $NAME:f$($PARAMS:x INTEGER$)
+RETURNS $TYPE:INTEGER$ AS $$$$
+DECLARE
+\t$VAR:ergebnis$ $TYPE$;
+BEGIN
+\t$END$
+\tRETURN $VAR$;
+END;
+$$$$ LANGUAGE plpgsql;"""
+
+[[template]]
+abbr = "proc"
+lang = "sql"
+description = "Prozedur mit LANGUAGE sql (PostgreSQL, Aufruf mit CALL)"
+runs = ["postgres"]
+text = """
+CREATE OR REPLACE PROCEDURE $NAME:p$($PARAMS:x INTEGER$)
+LANGUAGE sql
+AS $$$$
+\t$END$
+$$$$;"""
+
+[[template]]
+abbr = "tx"
+lang = "sql"
+description = "Transaktion BEGIN … COMMIT"
+runs = ["sqlite", "postgres"]
+text = """
+BEGIN;
+$END$
+COMMIT;"""
+
 # ---- Python (lang = "python") ----
 
 [[template]]

@@ -496,7 +496,7 @@ Vorschlagsliste offen, übernimmt das erste `Tab` den Vorschlag), gleiche Felder
 | Rust | `main` `fn` `fori` `for` `match` `st` `impl` `test` `pl` |
 | JavaScript, TypeScript | `fn` `af` (Pfeilfunktion) `cl` `fori` `forof` `if` `try` `cls` |
 | Shell | `sh` `if` `ife` `for` `fori` `while` `case` `fn` `args` |
-| SQL | `sel` `selj` `selg` `ins` `upd` `del` `ct` `fk` `view` · PostgreSQL: `pg` `ctpg` `insr` `ups` |
+| SQL | `sel` `selj` `selg` `ins` `upd` `del` `ct` `fk` `view` `tx` (BEGIN … COMMIT) `trig` (Trigger mit Protokolltabelle, SQLite) · PostgreSQL: `pg` `ctpg` `insr` `ups` `fnpg` (PL/pgSQL-Funktion) `proc` (Prozedur) |
 | Makefile | `make` (Gerüst für ein C-Programm) `rule` |
 | Markdown | `code` `tbl` · Klausur: `kl` (Antwortdatei mit Name, Matrikelnummer, Aufgabe 1) `aufg` (weitere Aufgabe) |
 
@@ -528,8 +528,9 @@ der Datei (Template `pg`) oder `[sql] engine = "postgres"` (Ctrl+Alt+S › SQL) 
 Kein Server, unbekannter Benutzer oder fehlende Datenbank: das Run-Fenster nennt den Befehl, der
 hilft (`createuser`, `createdb`, `systemctl start postgresql`). `-- sqlite: daten.db` wählt eine
 SQLite-Datei. Live Templates: `sel`, `selj` (JOIN), `selg` (GROUP BY), `ins`, `upd`, `del`, `ct`
-(CREATE TABLE), `fk`, `view`; PostgreSQL: `pg`, `ctpg` (SERIAL), `insr` (RETURNING), `ups`
-(ON CONFLICT).
+(CREATE TABLE), `fk`, `view`, `tx` (Transaktion), `trig` (Trigger mit Protokolltabelle, SQLite); PostgreSQL:
+`pg`, `ctpg` (SERIAL), `insr` (RETURNING), `ups` (ON CONFLICT), `fnpg` (PL/pgSQL-Funktion), `proc`
+(Prozedur, Aufruf mit `CALL`).
 Das Glossar (`Shift+F1`) erklärt dazu Normalformen, Funktionen, Prozeduren und Trigger (PostgreSQL
 und SQLite), Transaktionen, SQL-Injection, `pg_dump`, `GRANT`, materialisierte Sichten und Graphen
 in Tabellen; die SERIAL-Falle in SQLite steht bei „Autoincrement / SERIAL“.

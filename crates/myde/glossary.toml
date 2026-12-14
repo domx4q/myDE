@@ -2657,6 +2657,7 @@ ACID: atomar (ganz oder gar nicht), konsistent (Regeln gelten danach wieder),
 Isolation: wie viel gleichzeitige Transaktionen voneinander sehen; PostgreSQL-Standard
   READ COMMITTED (nur Bestätigtes), strenger:
   BEGIN ISOLATION LEVEL SERIALIZABLE;
+Vorlage: Kürzel tx
 '''
 
 [[entry]]
@@ -2906,6 +2907,7 @@ SELECT * FROM konto ORDER BY id;          -- 70.00 und 50.00, dazu eine Zeile in
 -- Mehrere Zeilen zurück: RETURNS TABLE(name TEXT, saldo NUMERIC) bzw. RETURNS SETOF konto
 --   mit RETURN QUERY SELECT …;  Aufruf: SELECT * FROM f();
 -- Entfernen: DROP FUNCTION ueberweisen(INTEGER, INTEGER, NUMERIC);   psql: \df
+-- Vorlage: Kürzel fnpg
 '''
 
 [[entry]]
@@ -2946,6 +2948,7 @@ CALL ueberweisung(1, 2, 30);
 SELECT * FROM konto ORDER BY id;          -- 70.00 und 55.00
 -- CALL ueberweisung(1, 2, 500);  -> ERROR: Deckung fehlt, nichts geändert
 -- Entfernen: DROP PROCEDURE ueberweisung(INTEGER, INTEGER, NUMERIC);
+-- Vorlage: Kürzel proc
 '''
 
 [[entry]]
@@ -3045,6 +3048,7 @@ SELECT konto_id, alt, neu FROM konto_log;
 --   -> Runtime error near line …: Saldo darf nicht negativ werden (19)
 -- OLD/NEW wie in PostgreSQL; nur FOR EACH ROW; .schema konto zeigt auch die Trigger.
 -- Entfernen: DROP TRIGGER konto_log_upd;
+-- Vorlage: Kürzel trig
 '''
 
 [[entry]]

@@ -353,7 +353,9 @@ fn every_builtin_template_expands_in_its_language() {
             assert!(!text.lines().any(|l| l.starts_with(' ')), "{}: spaces in a Makefile:\n{text}", t.abbr);
         }
         if !["shellscript", "makefile"].contains(&t.lang.as_str()) {
-            assert!(!text.contains('$'), "{}/{} left a marker:\n{text}", t.lang, t.abbr);
+            // PostgreSQL quotes function bodies with `$$`.
+            let rest = if t.lang == "sql" { text.replace("$$", "") } else { text.clone() };
+            assert!(!rest.contains('$'), "{}/{} left a marker:\n{text}", t.lang, t.abbr);
         }
         tried += 1;
     }
