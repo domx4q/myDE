@@ -36,12 +36,10 @@ pub fn inspect(rope: &Rope, from: usize, to: usize) -> Option<Info> {
         }
         return Some(info);
     }
-    // A control char (drawn as `⎋`, `⍰`) at the caret, else a literal, else one right before it.
+    // A literal (also one ending at the caret) first, else a control char (drawn as `⎋`, `⍰`) at
+    // the caret, else one right before it.
     let control_at = |p: usize| (p < len).then(|| rope.char(p)).filter(|c| crate::text::control_picture(*c).is_some());
-    if let Some(c) = control_at(from) {
-        return Some(control(c));
-    }
-    let before = || from.checked_sub(1).and_then(control_at).map(control);
+    let control_here = || control_at(from).or_else(|| from.checked_sub(1).and_then(control_at)).map(control);
     let line = rope.char_to_line(from);
     let start = rope.line_to_char(line);
     let full = rope.line(line).len_chars();
@@ -57,7 +55,7 @@ pub fn inspect(rope: &Rope, from: usize, to: usize) -> Option<Info> {
         }
         None => hi < start + full,
     };
-    literal_at(&chars, col, lo > start, cut_right).or_else(before)
+    literal_at(&chars, col, lo > start, cut_right).or_else(control_here)
 }
 
 /// Names of the C0 controls (0–31) and DEL: abbreviation and German meaning.
@@ -1059,6 +1057,9 @@ mod tests {
         assert!(at("\tx", 0).is_none() && at("\n", 0).is_none());
         assert!(at("\u{1b}27", 1).unwrap().0.contains("27"));
         assert!(!at("\u{1b}27", 1).unwrap().0.contains("ESC"));
+        // A number ending at the caret wins over the control char at the caret.
+        assert_eq!(at("x = 27\u{1}", 6).unwrap().0, "27");
+        assert_eq!(at("x = \u{1}", 4).unwrap().0, "U+0001 SOH (Kopfanfang)");
     }
 
     #[test]
