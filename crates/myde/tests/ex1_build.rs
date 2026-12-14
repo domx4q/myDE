@@ -216,12 +216,12 @@ fn run_as_in_the_exercise_builds_without_sanitizers_and_ctrl_f5_repeats_it() {
     assert!(text.contains("AddressSanitizer") && !text.contains("weiter-nach-ueberlauf"), "{text}");
     let text = run_as_exercise(&mut a);
     assert!(text.contains("Wie in der Aufgabe: ohne Sanitizer"), "{text}");
-    assert!(text.contains("$ gcc -Wall ueberlauf.c -o build/plain/ueberlauf -lm"), "{text}");
+    assert!(text.contains("$ gcc -Wall ueberlauf.c -o build/.plain/ueberlauf -lm"), "{text}");
     assert!(text.contains("weiter-nach-ueberlauf") && !text.contains("AddressSanitizer"), "{text}");
-    assert!(root.join("build/ueberlauf").is_file() && root.join("build/plain/ueberlauf").is_file());
+    assert!(root.join("build/ueberlauf").is_file() && root.join("build/.plain/ueberlauf").is_file());
     // Ctrl+F5 repeats the plain build, Shift+F10 goes back to the normal one.
     let text = run_key(&mut a, KeyCode::F(5), M::CONTROL);
-    assert!(text.contains("-o build/plain/ueberlauf") && text.contains("weiter-nach-ueberlauf"), "{text}");
+    assert!(text.contains("-o build/.plain/ueberlauf") && text.contains("weiter-nach-ueberlauf"), "{text}");
     let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
     assert!(text.contains("-o build/ueberlauf ") && text.contains("AddressSanitizer"), "{text}");
 }
@@ -238,7 +238,7 @@ fn run_as_in_the_exercise_keeps_the_projects_target_flags_and_its_own_cflags() {
     let mut a =
         app(&root, "main.c", "#include <stdio.h>\nint main(void) { printf(\"zwei=%d\\n\", ZWEI); return 0; }\n");
     let text = run_as_exercise(&mut a);
-    assert!(text.contains("$ gcc -Wall -Wextra -std=c99 -DZWEI=2 main.c -o build/plain/main -lm -lpthread"), "{text}");
+    assert!(text.contains("$ gcc -Wall -Wextra -std=c99 -DZWEI=2 main.c -o build/.plain/main -lm -lpthread"), "{text}");
     assert!(text.contains("zwei=2"), "{text}");
 }
 
@@ -279,7 +279,7 @@ fn run_as_in_the_exercise_stays_plain_after_the_compile_flags_question() {
     key(&mut a, KeyCode::Enter, M::NONE);
     assert!(matches!(a.overlay, myde::overlay::Overlay::Confirm(_)), "compile_flags.txt question");
     let text = run_key(&mut a, KeyCode::Enter, M::NONE);
-    assert!(text.contains("-o build/plain/main") && text.contains("hallo-aufgabe"), "{text}");
+    assert!(text.contains("-o build/.plain/main") && text.contains("hallo-aufgabe"), "{text}");
 }
 
 /// Shift+F10 in a helper file after the plain run builds the normal way again.
@@ -291,7 +291,7 @@ fn shift_f10_from_a_helper_file_forgets_the_plain_build() {
     let root = tmp("plain-helper", "");
     fs::write(root.join("hilfe.c"), "int hilfe(void) { return 1; }\n").unwrap();
     let mut a = app(&root, "main.c", HELLO);
-    assert!(run_as_exercise(&mut a).contains("-o build/plain/main"));
+    assert!(run_as_exercise(&mut a).contains("-o build/.plain/main"));
     a.open(&root.join("hilfe.c"));
     let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
     assert!(text.contains("-o build/main ") && !text.contains("Wie in der Aufgabe"), "{text}");
@@ -309,11 +309,11 @@ fn the_plain_build_never_overwrites_the_program_of_a_file_named_plain() {
     fs::write(root.join("main-plain.c"), other).unwrap();
     let mut a = app(&root, "main.c", HELLO);
     let text = run_as_exercise(&mut a);
-    assert!(text.contains("-o build/plain/main ") && text.contains("hallo-aufgabe"), "{text}");
+    assert!(text.contains("-o build/.plain/main ") && text.contains("hallo-aufgabe"), "{text}");
     a.open(&root.join("main-plain.c"));
     let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
     assert!(text.contains("-o build/main-plain ") && text.contains("ich-bin-main-plain"), "{text}");
-    let out = std::process::Command::new(root.join("build/plain/main")).output().unwrap();
+    let out = std::process::Command::new(root.join("build/.plain/main")).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&out.stdout), "hallo-aufgabe\n");
 }
 
@@ -340,4 +340,127 @@ fn the_compiler_options_form_names_make_only_where_it_builds_the_file() {
         assert!(screen.contains("Ergebnis:"), "{screen}");
         assert_eq!(screen.contains("hier baut make"), warned, "{mk}\n{screen}");
     }
+}
+
+// ---- Fix round 2 (Gegenprüfung): Shift+F10 never starts the program of another file ----
+
+const INTS: &str = "#include <stdio.h>\nint main(void)\n{\n  printf(\"INTEGERS-OUT\\n\");\n  return 0;\n}\n";
+
+/// The most common university Makefile: its objects computed from the sources.
+const TYPICAL: &str = "CC=gcc\nCFLAGS=-Wall -std=c11\nTARGET=prog\nSRC=main.c list.c\nOBJ=$(SRC:%.c=%.o)\n\
+                       all: $(TARGET)\n$(TARGET): $(OBJ)\n\t$(CC) $(CFLAGS) -o $@ $^\n%.o: %.c\n\t$(CC) $(CFLAGS) -c $<\n\
+                       clean:\n\trm -f $(OBJ) $(TARGET)\n.PHONY: all clean\n";
+
+fn typical_project(name: &str) -> PathBuf {
+    let root = tmp(name, "");
+    fs::write(root.join("Makefile"), TYPICAL).unwrap();
+    fs::write(root.join("main.c"), "#include \"list.h\"\nint main(void){ return hello(); }\n").unwrap();
+    fs::write(root.join("list.h"), "int hello(void);\n").unwrap();
+    fs::write(root.join("list.c"), "#include <stdio.h>\nint hello(void){ puts(\"PROG-OUT\"); return 0; }\n").unwrap();
+    root
+}
+
+/// Review round 2: `OBJ=$(SRC:%.c=%.o)` beside a second exercise with its own main().
+#[test]
+fn a_typical_makefile_beside_another_exercise_runs_that_exercise() {
+    if !has("gcc") || !has("make") {
+        return eprintln!("gcc/make fehlt – übersprungen");
+    }
+    let root = typical_project("typical");
+    let mut a = app(&root, "aufgabe-2.c", INTS);
+    let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+    assert!(text.contains("INTEGERS-OUT") && !text.contains("PROG-OUT"), "wrong program ran:\n{text}");
+    // The file the Makefile is for still builds with make.
+    let mut b = app(&root, "main.c", &fs::read_to_string(root.join("main.c")).unwrap());
+    let text = run_key(&mut b, KeyCode::F(10), M::SHIFT);
+    assert!(text.contains("$ make") && text.contains("PROG-OUT"), "{text}");
+}
+
+/// Review round 2: shared flags included before the rules leave the goal to make; make builds
+/// only `prog`, so the exercise beside it is built on its own, and the Run window says why.
+#[test]
+fn make_without_a_program_for_the_file_builds_the_file_itself() {
+    if !has("gcc") || !has("make") {
+        return eprintln!("gcc/make fehlt – übersprungen");
+    }
+    let root = tmp("incl", "");
+    fs::write(root.join("common.mk"), "CFLAGS = -Wall\n").unwrap();
+    fs::write(root.join("Makefile"), "include common.mk\nall: prog\nprog: prog.c\n\t$(CC) $(CFLAGS) -o $@ $<\n")
+        .unwrap();
+    fs::write(root.join("prog.c"), HELLO).unwrap();
+    let mut a = app(&root, "aufgabe-2.c", INTS);
+    let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+    assert!(text.contains("$ make"), "{text}");
+    assert!(text.contains("make hat kein Programm für aufgabe-2 gebaut – automatischer Bau"), "{text}");
+    assert!(text.contains("INTEGERS-OUT") && !text.contains("hallo-aufgabe"), "wrong program ran:\n{text}");
+    // Ctrl+F5 does the same again.
+    let text = run_key(&mut a, KeyCode::F(5), M::CONTROL);
+    assert!(text.contains("INTEGERS-OUT") && !text.contains("hallo-aufgabe"), "wrong program ran:\n{text}");
+    // prog.c is the Makefile's program.
+    let mut b = app(&root, "prog.c", HELLO);
+    let text = run_key(&mut b, KeyCode::F(10), M::SHIFT);
+    assert!(text.contains("$ make") && text.contains("hallo-aufgabe"), "{text}");
+}
+
+/// A helper file without main() keeps running the project's program.
+#[test]
+fn a_helper_file_still_runs_the_projects_program() {
+    if !has("gcc") || !has("make") {
+        return eprintln!("gcc/make fehlt – übersprungen");
+    }
+    let root = typical_project("helper");
+    let mut a = app(&root, "list.c", &fs::read_to_string(root.join("list.c")).unwrap());
+    let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+    assert!(text.contains("$ make") && text.contains("PROG-OUT"), "{text}");
+}
+
+/// Review round 2: `all:` that only uploads (an avrdude stand-in): Shift+F10 does not run it.
+#[test]
+fn all_that_only_uploads_is_not_run() {
+    if !has("gcc") {
+        return eprintln!("gcc fehlt – übersprungen");
+    }
+    let root = tmp("allup", "");
+    fs::write(root.join("Makefile"), "all:\n\ttouch MARKER # avrdude -p m328p -U flash:w:main.hex\n").unwrap();
+    let mut a = app(&root, "main.c", INTS);
+    let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+    assert!(!root.join("MARKER").exists(), "make ran the upload:\n{text}");
+    assert!(text.contains("INTEGERS-OUT"), "{text}");
+}
+
+/// The list of upload tools comes from `[build] upload_tools` (late override).
+#[test]
+fn the_upload_tools_are_configurable() {
+    if !has("gcc") {
+        return eprintln!("gcc fehlt – übersprungen");
+    }
+    let root = tmp("uptools", "upload_tools = [\"my-flasher\"]\n");
+    fs::write(root.join("Makefile"), "all:\n\tmy-flasher main.hex && touch MARKER\n").unwrap();
+    let mut a = app(&root, "main.c", INTS);
+    let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+    assert!(!text.contains("$ make") && text.contains("INTEGERS-OUT"), "{text}");
+}
+
+/// Review round 2: an exercise named plain.c beside „wie in der Aufgabe“, in both orders: its
+/// program and the folder of the exercise build never collide.
+#[test]
+fn an_exercise_named_plain_and_the_exercise_build_live_side_by_side() {
+    if !has("gcc") {
+        return eprintln!("gcc fehlt – übersprungen");
+    }
+    let root = tmp("plainc", "");
+    let mut a = app(&root, "main.c", HELLO);
+    assert!(run_as_exercise(&mut a).contains("hallo-aufgabe"));
+    fs::write(root.join("plain.c"), INTS).unwrap();
+    a.open(&root.join("plain.c"));
+    let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+    assert!(text.contains("INTEGERS-OUT"), "{text}");
+
+    let root = tmp("plainc2", "");
+    let mut a = app(&root, "plain.c", INTS);
+    assert!(run_key(&mut a, KeyCode::F(10), M::SHIFT).contains("INTEGERS-OUT"));
+    fs::write(root.join("main.c"), HELLO).unwrap();
+    a.open(&root.join("main.c"));
+    let text = run_as_exercise(&mut a);
+    assert!(text.contains("hallo-aufgabe"), "{text}");
 }

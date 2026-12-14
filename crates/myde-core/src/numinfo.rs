@@ -205,7 +205,9 @@ fn literal_lines(tok: &str) -> Option<Vec<String>> {
             // Not ASCII (also `'\u00e4'`): in C its UTF-8 bytes make a multi-char constant (gcc:
             // big-endian).
             let c = gcc_multichar(&char::from_u32(v)?.to_string());
-            lines.push(format!("in C      Mehrzeichen-Konstante: gcc rechnet 0x{c:X} = {c} (Warnung -Wmultichar)"));
+            // An `int`: four bytes from 0x80 on are negative.
+            let n = c as i32;
+            lines.push(format!("in C      Mehrzeichen-Konstante: gcc rechnet 0x{c:X} = {n} (Warnung -Wmultichar)"));
         }
         lines.extend(int_lines(false, u128::from(v)));
         return Some(lines);
@@ -1244,5 +1246,16 @@ mod tests {
         assert!(lit("08.1.1.1").contains("08 ungültig"));
         assert!(!lit("10.1.1.1").contains("oktal"));
         assert!(lit("0.0.0.0").contains("Netzmaske = /0"), "{}", lit("0.0.0.0"));
+    }
+
+    #[test]
+    fn four_byte_chars_show_gccs_signed_int() {
+        // Review round 2: UTF-8 F0 9F 98 80 shifted into an int is negative with gcc.
+        let in_c = |t: &str| t.lines().find(|l| l.starts_with("in C")).unwrap_or_default().to_string();
+        for s in ["'😀'", "'\\U0001F600'"] {
+            let t = lit(s);
+            assert!(in_c(&t).contains("0xF09F9880 = -257976192"), "{t}");
+        }
+        assert!(in_c(&lit("'ä'")).contains("0xC3A4 = 50084"));
     }
 }

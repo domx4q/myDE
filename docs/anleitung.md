@@ -623,7 +623,7 @@ erste Ziel, kein Muster wie `%.o`, nichts mit Punkt vorn wie `.PHONY`) muss für
 übersetzen – `gcc`, `cc`, `clang`, `$(CC)`, `make`, `cmake` im Befehl, auch über Vorbedingungen und
 eingebaute Regeln wie `prog: prog.c` – oder `all` bzw. wie die Datei heißen. Hat die Datei ein
 eigenes `main()`, muss das Makefile sie außerdem nennen (`aufgabe.c`, `aufgabe.o`, Ziel `aufgabe`,
-`$(wildcard …)`). Erreicht das Standardziel die Datei nicht, ein Ziel gleichen Namens baut sie aber
+`$(wildcard …)`; Listen wie `$(SRC:%.c=%.o)`, `$(patsubst …)`, `$(addprefix …)` rechnet myDE aus). Erreicht das Standardziel die Datei nicht, ein Ziel gleichen Namens baut sie aber
 (nennt `aufgabe.c`/`aufgabe.o` oder `-o aufgabe`), startet `make aufgabe`. Kommt irgendwo in der
 Kette ein Compiler für einen anderen Prozessor vor, gilt das ganze Makefile als fremd. Ein Makefile
 ohne eigene Ziele, nur mit `include`, nimmt weiter make. Sonst – Standardziel wie `download`, `clean`, `flash`, nur ein Compiler für
@@ -631,7 +631,11 @@ einen anderen Prozessor (`avr-gcc`, `arm-none-eabi-gcc`, `-mmcu=`) oder ein Make
 Programme – baut myDE automatisch wie ohne Makefile (mit `CMakeLists.txt` daneben: CMake), und die
 erste Zeile im Run-Fenster sagt warum, z. B. „Makefile baut aufgabe-2 nicht (Standardziel
 „download“) – automatischer Bau“. Das gilt für `Shift+F10`, `Ctrl+F9` und `Shift+F9`; in der Datei
-`Makefile` selbst startet `Shift+F10` immer `make`. Einstellbar mit `[build] makefile` (siehe
+`Makefile` selbst startet `Shift+F10` immer `make`. Nach `make` startet für eine Datei mit eigenem
+`main()` nur ein Programm, das make für sie gebaut hat (heißt wie die Datei, oder seine Regel nennt
+`aufgabe.c`/`aufgabe.o`); gibt es keins, baut myDE die Datei danach selbst: „make hat kein Programm
+für aufgabe-2 gebaut – automatischer Bau“. Nie läuft das Programm einer anderen Aufgabe. Eine
+Hilfsdatei ohne `main()` startet wie bisher das Programm des Projekts. Einstellbar mit `[build] makefile` (siehe
 [Ausführen und Debuggen](#ausführen-und-debuggen)).
 
 **Run-Konfigurationen** (`Alt+Shift+F10`): Argumente, Eingabedatei für stdin (`< eingabe.txt`),
@@ -659,7 +663,8 @@ dort mit AddressSanitizer ab. Diese Aktion baut dieselben Dateien nur mit `[buil
 (`-m32`, `-m64`, `-std=…`, `--std=…`, `-ansi`, `-D…`, `-U…`, `-I…`, `-isystem …`,
 `-fno-stack-protector`, `-no-pie`, `-fno-pie`, `-static`, `-z …`, `-Wl,-z,…`), und den
 Linker-Optionen (`-lm`), also ohne
-`-fsanitize` und `-O3`, nach `build/plain/<name>` (getrennt vom normalen Bau) und startet es im
+`-fsanitize` und `-O3`, nach `build/.plain/<name>` (getrennt vom normalen Bau; der Ordner ist versteckt, damit er nicht mit
+dem Programm einer Aufgabe `plain.c` zusammenstößt) und startet es im
 Run-Fenster wie `Shift+F10`. Die erste Zeile sagt „Wie in der Aufgabe: ohne Sanitizer …“, darunter
 steht der ganze gcc-Befehl. `Ctrl+F5` wiederholt diese Variante, `Ctrl+F2` hält an, `Shift+F10`
 baut wieder normal. Mit Makefile/CMake baut sie wie `Shift+F10` (die Flags stehen im Makefile);
@@ -866,6 +871,13 @@ Statuszeile bzw. `myde --check`, und `"auto"` gilt.
 
 **`[build] plain_cflags`** (Vorgabe `["-Wall"]`, auch Ctrl+Alt+S › Bauen): die Compiler-Optionen von
 „Ausführen wie in der Aufgabe“ statt `cflags`, z. B. `["-Wall", "-std=c99"]`; `[]` baut ganz ohne.
+
+**`[build] upload_tools`** (auch Ctrl+Alt+S › Bauen): Programme, die nur ein fertiges Programm auf
+eine Platine laden. Ein Standardziel `all:` (oder wie die Datei), dessen Befehl eines davon aufruft,
+baut nichts – `Shift+F10` baut die Datei dann automatisch („Makefile-Ziel „all“ lädt nur hoch
+(avrdude) – automatischer Bau“). Vorgabe `["avrdude", "dfu-util", "st-flash", "openocd", "esptool",
+"esptool.py", "picotool", "download.sh", "flash.sh", "upload.sh"]`; myDE vergleicht den Dateinamen
+jedes Worts im Befehl, auch in einem Shell-Kommentar, und führt nichts davon aus.
 
 **`[debugger] command`** ist das gdb für `Shift+F9` und `myde --check`, z. B. `["gdb-multiarch"]` oder
 `["/opt/gdb/bin/gdb", "-ex", "set print pretty on"]`. myDE hängt seine Optionen (`-q -nx … -i dap`)

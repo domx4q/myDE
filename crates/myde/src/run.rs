@@ -435,8 +435,9 @@ impl App {
         let root = self.build_root(&t.file);
         let cc = if lang.id == "cpp" { &b.cxx } else { &b.cc };
         let (mut argv, out) = build::auto_command(cc, &cflags, &b.ldflags, &t.sources, &root);
-        // Its own folder: never mixed up with the sanitizer build, nor with `foo-plain.c`'s program.
-        let plain = out.with_file_name("plain").join(out.file_name().unwrap_or_default());
+        // Its own folder: never mixed up with the sanitizer build, nor with `foo-plain.c`'s
+        // program; hidden, so no exercise (`plain.c` → `build/plain`) has its name.
+        let plain = out.with_file_name(".plain").join(out.file_name().unwrap_or_default());
         if let Some(o) = argv.iter().position(|a| a == "-o").and_then(|i| argv.get_mut(i + 1)) {
             *o = plain.strip_prefix(&root).unwrap_or(&plain).display().to_string();
         }
@@ -559,7 +560,7 @@ impl App {
         // Lossy: only names and commands count; at most 1 MB (a FIFO or device: make as before).
         let read =
             |m: &Path| myde_core::fileio::read_bytes(m, 1 << 20).ok().map(|b| String::from_utf8_lossy(&b).into_owned());
-        build::detect_for(root, &stem, own_main, mode, &read)
+        build::detect_for(root, &stem, own_main, mode, &self.config.build.upload_tools, &read)
     }
 
     /// Target for `path` with the project as it is now.
@@ -655,32 +656,77 @@ impl App {
                     plain: false,
                 })
             }
-            Kind::Auto | Kind::Script => {
-                let text = self.read_text(&path).unwrap_or_default();
-                let source = path.extension().is_some_and(|e| if cpp { e != "h" && e != "hpp" } else { e == "c" });
-                if !source || !build::has_main(&text) {
-                    return None;
-                }
-                let read = |p: &Path| self.read_text(p);
-                let exts = if cpp { build::CPP_SOURCES } else { build::C_SOURCES };
-                let src = build::auto_sources_ext(&path, &root, &read, exts);
-                let b = self.build_config_for(&path);
-                let cc = if cpp { &b.cxx } else { &b.cc };
-                let (argv, out) = build::auto_command(cc, &b.cflags, &b.ldflags, &src.files, &root);
-                Some(Target {
-                    kind: Kind::Auto,
-                    steps: vec![Step { argv: with_byte_columns(argv), cwd: root.clone() }],
-                    program: Some(out),
-                    command: None,
-                    stem,
-                    cwd: path.parent().unwrap_or(&root).to_path_buf(),
-                    file: path,
-                    sources: src.files,
-                    config: None,
-                    plain: false,
-                })
+            Kind::Auto | Kind::Script => self.auto_target(path),
+        }
+    }
+
+    /// The automatic build of the C/C++ file `path` with its `main()`, whatever builds the project.
+    fn auto_target(&mut self, path: PathBuf) -> Option<Target> {
+        let root = self.build_root(&path);
+        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned());
+        let cpp = self.lang_of(&path).id == "cpp";
+        let text = self.read_text(&path).unwrap_or_default();
+        let source = path.extension().is_some_and(|e| if cpp { e != "h" && e != "hpp" } else { e == "c" });
+        if !source || !build::has_main(&text) {
+            return None;
+        }
+        let read = |p: &Path| self.read_text(p);
+        let exts = if cpp { build::CPP_SOURCES } else { build::C_SOURCES };
+        let src = build::auto_sources_ext(&path, &root, &read, exts);
+        let b = self.build_config_for(&path);
+        let cc = if cpp { &b.cxx } else { &b.cc };
+        let (argv, out) = build::auto_command(cc, &b.cflags, &b.ldflags, &src.files, &root);
+        Some(Target {
+            kind: Kind::Auto,
+            steps: vec![Step { argv: with_byte_columns(argv), cwd: root.clone() }],
+            program: Some(out),
+            command: None,
+            stem,
+            cwd: path.parent().unwrap_or(&root).to_path_buf(),
+            file: path,
+            sources: src.files,
+            config: None,
+            plain: false,
+        })
+    }
+
+    /// After `make` for a C/C++ file with its own `main()`: the programs made for it (another
+    /// exercise's program never starts for it). `None`: any program of the project.
+    fn programs_of_file(&self, t: &Target) -> Option<Vec<PathBuf>> {
+        let lang = self.lang_of(&t.file);
+        let c = lang == Lang::C || lang.id == "cpp";
+        if t.kind != Kind::Make || !c || !build::has_main(&self.read_text(&t.file).unwrap_or_default()) {
+            return None;
+        }
+        let root = self.build_root(&t.file);
+        let read = |m: PathBuf| myde_core::fileio::read_bytes(&m, 1 << 20).ok();
+        let text = build::makefile_in(&root).and_then(read).map(|b| String::from_utf8_lossy(&b).into_owned());
+        let stem = t.stem.clone().unwrap_or_default();
+        Some(build::programs_made_for(&text.unwrap_or_default(), &stem, build::programs(&root, 3)))
+    }
+
+    /// `make` made no program for the file `t` with its own `main()`: builds the file itself and
+    /// says so in the Run window. False if it cannot (no source file).
+    fn build_file_itself(&mut self, t: &Target) -> bool {
+        let stem = t.stem.clone().unwrap_or_default();
+        let Some(auto) = self.auto_target(t.file.clone()) else { return false };
+        let auto = self.with_config(auto, t.config.clone());
+        let auto = if t.plain { self.as_exercise(auto) } else { auto };
+        let why = format!("make hat kein Programm für {stem} gebaut – automatischer Bau");
+        self.run.console.line_start();
+        self.run.console.print(&format!("\x1b[90m{}\x1b[0m\n", printable(&why)));
+        self.set_status(why);
+        if let Some(dir) = auto.program.as_ref().and_then(|p| p.parent()) {
+            if let Err(e) = std::fs::create_dir_all(dir) {
+                self.run.console.print(&format!("\x1b[31mbuild/: {e}\x1b[0m\n"));
+                self.build_failed(None);
+                return true;
             }
         }
+        self.run.pending = auto.steps.iter().cloned().collect();
+        self.run.target = Some(auto);
+        self.next_step();
+        true
     }
 
     pub(crate) fn start_target(&mut self, target: Target, run: bool) {
@@ -848,9 +894,14 @@ impl App {
             self.run.phase = Phase::Idle;
             return self.launch_argv(cmd, true);
         }
+        // A file with its own main() never starts another exercise's program.
+        let own = if t.program.is_none() { self.programs_of_file(&t) } else { None };
+        if own.as_ref().is_some_and(Vec::is_empty) && self.build_file_itself(&t) {
+            return;
+        }
         let program = match t.program.clone() {
             Some(p) => Some(p),
-            None => self.find_program(&t),
+            None => self.find_program(&t, own),
         };
         self.run.phase = Phase::Idle;
         if let Some(p) = program {
@@ -893,14 +944,23 @@ impl App {
     }
 
     /// The program to start after a make/CMake build, or `None` (question asked or none found).
-    fn find_program(&mut self, t: &Target) -> Option<PathBuf> {
+    /// `own`: only these may start (`programs_of_file`).
+    fn find_program(&mut self, t: &Target, own: Option<Vec<PathBuf>>) -> Option<PathBuf> {
         let root = self.build_root(&t.file);
+        if let Some(own) = own {
+            return self.choose_program(build::choose(own, t.stem.as_deref()));
+        }
         let mut found = if t.kind == Kind::CMake { build::programs(&root.join("build"), 3) } else { Vec::new() };
         // CMake may be told to put programs elsewhere (`CMAKE_RUNTIME_OUTPUT_DIRECTORY`).
         if found.is_empty() {
             found = build::programs(&root, 3);
         }
-        match build::choose(found, t.stem.as_deref()) {
+        self.choose_program(build::choose(found, t.stem.as_deref()))
+    }
+
+    /// The program of `choice`, or `None` after asking which one (or saying there is none).
+    fn choose_program(&mut self, choice: Choice) -> Option<PathBuf> {
+        match choice {
             Choice::One(p) => Some(p),
             Choice::Ask(list) => {
                 if let Some(c) = self.run.chosen.clone().filter(|c| list.contains(c)) {
