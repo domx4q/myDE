@@ -150,13 +150,8 @@ impl App {
         let mut text = match hex.text.take() {
             Some(t) => t,
             // A binary file opened in the hex view: the text view as before (lossy, read-only).
-            // Read-only also without a NUL byte (a raw P4): a save would rewrite CR/LF in its data.
             None => match fileio::load(&path) {
-                Ok(l) => {
-                    let mut doc = Document::from_loaded(path.clone(), l);
-                    doc.read_only.get_or_insert_with(|| "Binärdatei".to_string());
-                    DocView::new(doc)
-                }
+                Ok(l) => DocView::new(Document::from_loaded(path.clone(), l)),
                 Err(e) => {
                     self.docs[i].hex = Some(hex);
                     return self.set_error(format!("{}: {e}", path.display()));

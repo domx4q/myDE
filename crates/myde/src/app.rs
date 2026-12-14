@@ -996,12 +996,11 @@ impl App {
         let Some(dv) = self.docs.get_mut(i) else { return false };
         dv.conflict = false;
         dv.end_sessions();
-        // A binary stays one (a raw P4 has no NUL that would tell it again).
-        let binary = dv.doc.read_only.take().filter(|r| r == "Binärdatei");
+        dv.doc.read_only = None;
         let _ = dv.doc.replace_all(&l.text);
         dv.doc.line_ending = l.line_ending;
         dv.doc.encoding = l.encoding;
-        dv.doc.read_only = l.read_only.or(binary);
+        dv.doc.read_only = l.read_only;
         if dv.note == Some(crate::notes::NoteLock::Locked) {
             dv.doc.read_only = Some(crate::notes::NOTE_RO.to_string());
         }
