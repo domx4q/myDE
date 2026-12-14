@@ -300,11 +300,14 @@ impl App {
             self.pictures.preview = None;
             return self.set_status("Bildvorschau geschlossen");
         }
-        // A tab's own text, unsaved edits included – but not a PDF/image tab's info text, and not
-        // for netpbm, which is binary (the hex view shows it).
+        // A tab's own text, unsaved edits included – but not a PDF/image tab's info text, not a
+        // hex view's dump, and not for netpbm, which is binary (the hex view shows it).
         let lower = path.to_string_lossy().to_ascii_lowercase();
         let netpbm = image::is_picture(&lower) && !lower.ends_with(".xbm");
-        let tab = !netpbm && self.docs.iter().any(|d| d.doc.path == path && d.note != Some(NoteLock::Derived));
+        let tab = self
+            .docs
+            .iter()
+            .any(|d| d.doc.path == path && d.note != Some(NoteLock::Derived) && d.hex.is_none() && !netpbm);
         let seen = self.picture_seen(&path, tab);
         let picture = self.picture_load(&path, seen);
         let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
@@ -341,7 +344,8 @@ impl App {
     }
 
     fn picture_seen(&self, path: &Path, tab: bool) -> Seen {
-        if let Some(dv) = self.docs.iter().find(|d| tab && d.doc.path == path) {
+        // A tab switched to the hex view meanwhile: the file on disk (the tab shows its dump).
+        if let Some(dv) = self.docs.iter().find(|d| tab && d.doc.path == path && d.hex.is_none()) {
             return Seen::Tab(dv.doc.version());
         }
         match myde_core::fileio::stamp(path) {
@@ -362,7 +366,7 @@ impl App {
                 let dv = self
                     .docs
                     .iter()
-                    .find(|d| d.doc.path == path)
+                    .find(|d| d.doc.path == path && d.hex.is_none())
                     .ok_or_else(|| format!("{name} ist nicht mehr offen"))?;
                 if dv.doc.rope().len_bytes() as u64 > max_bytes {
                     return Err(too_big());

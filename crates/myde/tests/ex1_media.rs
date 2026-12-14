@@ -271,3 +271,37 @@ fn a_fifo_or_device_in_place_of_the_picture_never_blocks() {
     assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
     let _ = fs::remove_dir_all(&d);
 }
+
+/// Ctrl+Shift+A „Hex-Ansicht“ Enter.
+fn hex_toggle(a: &mut App) {
+    key(a, KeyCode::Char('a'), M::CONTROL | M::SHIFT);
+    typ(a, "Hex-Ansicht");
+    key(a, KeyCode::Enter, M::NONE);
+}
+
+#[test]
+fn xbm_tab_in_the_hex_view_is_shown_from_the_file() {
+    let d = tmp("xbm-hex");
+    fs::write(
+        d.join("proj/bild.xbm"),
+        "#define p_width 8\n#define p_height 2\nstatic char p_bits[] = { 0x00, 0xff };\n",
+    )
+    .unwrap();
+    let mut a = app(&d, &["bild.xbm"], "");
+    // Hex view first, then the picture: from the file, not from the dump.
+    hex_toggle(&mut a);
+    assert!(a.docs[a.active].hex.is_some());
+    preview_action(&mut a);
+    let text = screen(&draw(&mut a, 140, 30));
+    assert!(text.contains("XBM 8×2 Pixel,"), "{text}");
+    // Back to the editor; picture first (from the tab's text), then the hex view: still the picture.
+    preview_action(&mut a);
+    hex_toggle(&mut a);
+    assert!(a.docs[a.active].hex.is_none());
+    preview_action(&mut a);
+    hex_toggle(&mut a);
+    poll(&mut a, Duration::from_secs(1));
+    let text = screen(&draw(&mut a, 140, 30));
+    assert!(text.contains("XBM 8×2 Pixel,"), "{text}");
+    let _ = fs::remove_dir_all(&d);
+}
