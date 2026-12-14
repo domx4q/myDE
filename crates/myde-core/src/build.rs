@@ -1128,6 +1128,8 @@ struct Makefile {
     open_list: bool,
     /// `include`: rules may come from elsewhere.
     includes: bool,
+    /// Values assigned inside conditionals: they name files, but set nothing that is already set.
+    cond_values: Vec<String>,
     /// Steps left for all the work on the text (expanding, matching patterns).
     budget: std::cell::Cell<usize>,
     /// Rules by target, and the first pattern rules (`%.o: %.c`) with a recipe.
@@ -1151,12 +1153,13 @@ impl Makefile {
             vars,
             open_list: false,
             includes: false,
+            cond_values: Vec::new(),
             budget: MAKE_EXPAND_BUDGET.into(),
             index: Default::default(),
             patterns: Vec::new(),
         };
         let mut lines = text.lines().map(|l| l.strip_suffix('\r').unwrap_or(l));
-        let (mut current, mut define): (Option<usize>, bool) = (None, false);
+        let (mut current, mut define, mut cond): (Option<usize>, bool, usize) = (None, false, 0);
         while let Some(first) = lines.next() {
             let mut line = first.to_string();
             // An odd number of backslashes at the end continues the line.
@@ -1185,7 +1188,15 @@ impl Makefile {
             let mut code = code.trim();
             let word = code.split_whitespace().next().unwrap_or("");
             match word {
-                "" | "ifeq" | "ifneq" | "ifdef" | "ifndef" | "else" | "endif" => continue,
+                "ifeq" | "ifneq" | "ifdef" | "ifndef" => {
+                    cond += 1;
+                    continue;
+                }
+                "endif" => {
+                    cond = cond.saturating_sub(1);
+                    continue;
+                }
+                "" | "else" => continue,
                 "define" => {
                     (define, current) = (true, None);
                     continue;
@@ -1198,7 +1209,7 @@ impl Makefile {
                 "export" | "override" | "private" => code = code[word.len()..].trim_start(),
                 _ => {}
             }
-            current = mk.add_line(code);
+            current = mk.add_line(code, cond > 0);
         }
         for (i, r) in mk.rules.iter().enumerate() {
             for t in r.targets.iter().filter(|t| !t.contains('%')) {
@@ -1257,8 +1268,10 @@ impl Makefile {
         })
     }
 
-    /// Adds an assignment or a rule; the index of a rule its recipe lines belong to.
-    fn add_line(&mut self, code: &str) -> Option<usize> {
+    /// Adds an assignment or a rule; the index of a rule its recipe lines belong to. Inside a
+    /// conditional (`in_cond`) an assignment only sets an unset variable: `ifdef MCU` / `CC =
+    /// avr-gcc` is a branch the plain `make` usually does not take.
+    fn add_line(&mut self, code: &str, in_cond: bool) -> Option<usize> {
         let at = top_level(code, b":=")?;
         let (head, rest) = (&code[..at], &code[at + 1..]);
         let assign = if code.as_bytes()[at] == b'=' {
@@ -1275,6 +1288,14 @@ impl Makefile {
                 return None;
             }
             let value = value.trim().to_string();
+            if in_cond {
+                self.cond_values.push(value.clone());
+                // `+=` adds to a value the plain `make` may not have; `!=` runs a shell command.
+                if matches!(op, None | Some('?')) {
+                    self.vars.entry(name.to_string()).or_insert(value);
+                }
+                return None;
+            }
             match op {
                 Some('+') => {
                     let v = self.vars.entry(name.to_string()).or_default();
@@ -1443,7 +1464,7 @@ impl Makefile {
                 .rules
                 .iter()
                 .any(|r| r.prereqs.iter().any(|t| named(t)) || r.recipe.iter().any(|l| split(&self.expand(l))))
-            || self.vars.values().any(|v| split(v))
+            || self.vars.values().chain(&self.cond_values).any(|v| split(v))
     }
 }
 
@@ -2470,5 +2491,19 @@ mod review_fix_tests {
             assert_eq!(makefile_use(&m, "prog", true), MakeUse::Default, "{cc}");
         }
         assert!(skips("CC = ccache avr-gcc\nprog: prog.c\n\t$(CC) -o $@ $<\n", "prog", true));
+    }
+
+    #[test]
+    fn a_cross_compiler_only_in_a_conditional_is_no_cross_build() {
+        let m = "CC = gcc\nCFLAGS = -Wall\nifdef MCU\nCC = avr-gcc\nCFLAGS += -mmcu=$(MCU)\nendif\n\nprog: prog.o util.o\n";
+        assert_eq!(makefile_use(m, "prog", true), MakeUse::Default);
+        assert_eq!(makefile_use(m, "util", false), MakeUse::Default);
+        // Unconditional, it is.
+        let m = "CC = avr-gcc\nCFLAGS = -mmcu=atmega328p\nprog: prog.o util.o\n";
+        assert!(skips(m, "prog", true));
+        // A file named only in a conditional still belongs to the project.
+        let m = "SRCS = main.c\nifdef EXTRA\nSRCS += extra.c\nendif\nprog: $(SRCS)\n\t$(CC) -o $@ $^\n";
+        assert_eq!(makefile_use(m, "extra", true), MakeUse::Default);
+        assert!(skips(m, "fremd", true));
     }
 }
