@@ -3722,7 +3722,7 @@ static unsigned char bild_bits[] = { 0x01, 0x02 };
   1 = schwarz; LSB first: linkes Pixel = Bit 0 (0x01) – umgekehrt wie bei PBM!
   jede Zeile auf ganze Bytes aufgefüllt: (width + 7) / 8 Bytes
 Einbinden: #include "bild.xbm", dann bild_width, bild_height, bild_bits benutzen
-Als Text ausgeben (Vorlage: Kürzel xbm):
+Als Text ausgeben (Vorlage: Kürzel pxbm):
   bild_bits[y * ((bild_width + 7) / 8) + x / 8] & (1 << (x % 8))  -> 'X' sonst ' '
 XBM -> PBM: Bit i des XBM-Bytes wird Bit 7-i:
   if (xbm & (1 << i)) pbm |= 0x80 >> i;

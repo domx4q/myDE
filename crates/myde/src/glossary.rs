@@ -262,6 +262,18 @@ mod tests {
         }
     }
 
+    /// "Vorlage: Kürzel x" in an entry names a built-in template (one was renamed once).
+    #[test]
+    fn named_template_abbreviations_exist() {
+        let templates = include_str!("../templates.toml");
+        for x in builtin() {
+            for part in x.text.split("Kürzel ").skip(1) {
+                let abbr: String = part.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+                assert!(templates.contains(&format!("abbr = \"{abbr}\"")), "{}: no template {abbr:?}", x.name);
+            }
+        }
+    }
+
     #[test]
     fn rough_descriptions_find_the_command() {
         let e = builtin();
