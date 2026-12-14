@@ -16,7 +16,7 @@ It was built for programming exams on offline Debian PCs. The UI and docs are in
 - **Bauen, Starten, Debuggen**: `Shift+F10` baut mit gcc/make/CMake und startet, `Shift+F9` startet
   gdb mit Haltepunkten, Variablen und Aufrufstapel
 - **Klausurtauglich**: Notizen (Markdown, PDF, Bilder) direkt in der IDE, Glossar zu C, Bash, SQL,
-  Make und gdb, Live Templates, Absturz-Journal und Local History, `myde --check` prüft den Rechner
+  Make, gdb, Netz, Krypto und hardwarenaher Programmierung, Live Templates, Absturz-Journal und Local History, `myde --check` prüft den Rechner
 - **Alltags-Ausgabe**: Git (Änderungen am Rand, Commit, Push, Annotate), Vim-Modus,
   weitere Sprachen (C++, Rust, Python, Shell, Go, JS/TS, Java, SQL) über deren Sprachserver
 - **`myde-gui`**: dieselbe Oberfläche im eigenen Fenster (X11/Wayland), dort kommen alle Tasten an
@@ -39,7 +39,7 @@ Läuft unter Linux (x86_64 und aarch64). Windows und macOS werden nicht unterst�
 Empfohlene Pakete (Debian/Ubuntu) für C, Shell und SQL; was für die übrigen Sprachen fehlt, nennt
 `myde --check` in einer Zeile:
 
-    sudo apt install gcc gdb make cmake clangd clang-format man-db manpages-dev kitty poppler-utils xdg-utils xclip shellcheck shfmt sqlite3 sqlformat
+    sudo apt install gcc gcc-multilib gdb make cmake clangd clang-format man-db manpages-dev kitty poppler-utils xdg-utils xclip shellcheck shfmt sqlite3 sqlformat
 
 Weitere Wege (Klausur-PCs mit Debian-Rust, reproduzierbarer Bau, Prüfsummen): [docs/bauen.md](docs/bauen.md).
 

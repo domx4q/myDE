@@ -58,7 +58,8 @@ impl App {
     pub(crate) fn on_semantic(&mut self, result: Value, doc: PathBuf, version: u64) {
         let Some(legend) = self.lsp.legend_of(&doc).cloned() else { return };
         let enc = self.lsp.enc_of(&doc);
-        let Some(dv) = self.docs.iter_mut().find(|d| d.doc.path == doc) else { return };
+        // Asked before the tab became a hex view: its dump has other places.
+        let Some(dv) = self.docs.iter_mut().find(|d| d.doc.path == doc && d.hex.is_none()) else { return };
         dv.sem_asked = None;
         if dv.doc.version() != version {
             return; // stale: the next tick asks again

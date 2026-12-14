@@ -228,9 +228,14 @@ pub fn action_name(id: &str) -> String {
         "VimPluginToggle" => Some("Vim Emulator"),
         "ToggleInlayHints" => Some("Show Parameter Name Hints"),
         "myDE.BuildOptions" => Some("Compiler-Optionen (dieses Projekt, z. B. -m32)"),
+        "myDE.RunPlain" => Some("Ausführen wie in der Aufgabe (gcc -Wall, ohne Sanitizer)"),
         "myDE.RestartLanguageServer" => Some("Sprachserver neu starten"),
         "myDE.RestartComponents" => Some("Komponenten neu starten (nach internen Fehlern abgeschaltete)"),
-        "myDE.Glossary" => Some("Glossar (Befehle und Syntax: Bash, SQL, C, Make, gdb)"),
+        "myDE.Glossary" => Some("Glossar (Befehle und Syntax: Bash, Netz, Krypto, SQL, C, HP, Make, gdb)"),
+        "myDE.InspectValue" => Some("Wert untersuchen (Zahl, Bytes, IP)"),
+        "myDE.ManPage" => Some("Handbuch öffnen… (man-Seite)"),
+        "myDE.ImagePreview" => Some("Bildvorschau (PBM/PGM/PPM, XBM im Quelltext)"),
+        "myDE.HexView" => Some("Hex-Ansicht (Datei wie gespeichert, schreibgeschützt; umschalten)"),
         _ => None,
     };
     if let Some(n) = known {
@@ -561,7 +566,9 @@ impl App {
             }
         }
         let docs = &self.docs;
-        let open = |p: &Path| docs.iter().find(|d| d.doc.path == p).map(|d| d.doc.rope().to_string());
+        // A hex view holds a dump: its file is read from disk.
+        let open =
+            |p: &Path| docs.iter().find(|d| d.doc.path == p && d.hex.is_none()).map(|d| d.doc.rope().to_string());
         self.symbols.collect(&files, &open)
     }
 

@@ -109,7 +109,8 @@ fn empty_and_read_only_files_stay_as_they_are() {
     let mut a = open(&d, "b.bin");
     assert!(a.save_all());
     assert_eq!(fs::read(d.join("b.bin")).unwrap(), b"a\0b");
-    assert_eq!(a.docs[0].doc.rope().to_string().chars().last(), Some('b'));
+    // No final newline added to the buffer either (it shows the hex view, ending in the length).
+    assert_ne!(a.docs[0].doc.rope().to_string().chars().last(), Some('\n'));
 }
 
 #[test]

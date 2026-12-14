@@ -100,12 +100,14 @@ impl App {
         dv.sem = sem;
         let rope = dv.doc.rope();
         let head = dv.doc.sels().primary().head;
+        // A hex view names itself where line ending and encoding stand.
+        let hex = dv.hex.is_some();
         let pos = (
             rope.char_to_line(head) + 1,
             visual_col(rope, head, self.settings.tab_width) + 1,
-            dv.doc.line_ending.label(),
-            dv.doc.encoding.label(),
-            dv.doc.read_only.is_some(),
+            if hex { crate::hexview::RO } else { dv.doc.line_ending.label() },
+            if hex { "" } else { dv.doc.encoding.label() },
+            dv.doc.read_only.is_some() && !hex,
         );
         (cursor, Some(pos), gutter)
     }
@@ -126,6 +128,8 @@ impl App {
         });
         let area = f.area();
         self.layout.screen = area;
+        // Set again when the picture window is drawn.
+        self.layout.preview = Rect::default();
         if area.height < 3 || area.width < 10 {
             // Nothing is drawn, so no picture either.
             self.image_want = None;
@@ -134,6 +138,8 @@ impl App {
         #[cfg(feature = "find-in-path")]
         self.update_find_preview();
         let mut cursor = None;
+        // The editor's caret as drawn by `draw_doc` (hidden under the picture window, see below).
+        let mut caret = None;
         let mut goto_rows = None;
         let mut pick_rows = None;
         let mut lookup_rows = None;
@@ -256,6 +262,7 @@ impl App {
                         if i == self.active {
                             // The caret blinks only where the keys go.
                             cursor = c.filter(|_| editor_focused);
+                            caret = cursor;
                             position = p;
                         }
                     }
@@ -283,6 +290,7 @@ impl App {
             #[cfg(feature = "media")]
             {
                 self.image_want = if side_pane.body.width > 0 { self.wanted_image(side_pane.body) } else { None };
+                self.draw_pictures(buf, side_pane.body, Rect::new(main.x, main.y, main.width, panes_h));
             }
             self.layout.code = code_pane;
             self.layout.side = side_pane;
@@ -609,6 +617,16 @@ impl App {
                         area,
                         "Gehe zu Zeile",
                         " Zeile[:Spalte]: ",
+                        field,
+                        &self.theme,
+                    ));
+                }
+                Overlay::ManPage(field) => {
+                    cursor = Some(overlays::render_prompt(
+                        buf,
+                        area,
+                        "Handbuch öffnen – z. B. 8 iptables",
+                        " Seite: ",
                         field,
                         &self.theme,
                     ));
@@ -942,7 +960,11 @@ impl App {
         if let (Overlay::FindPath(st), Some((_, first))) = (&mut self.overlay, find_rows) {
             st.first = first;
         }
-        if let Some((x, y)) = cursor {
+        // The editor's caret under the picture window: no cursor blinking inside the picture. A
+        // cursor of the find bar or a popup is another place and stays.
+        let under_picture =
+            |(x, y)| Some((x, y)) == caret && self.layout.preview.contains(ratatui::layout::Position::new(x, y));
+        if let Some((x, y)) = cursor.filter(|&p| !under_picture(p)) {
             f.set_cursor_position((x, y));
         }
     }

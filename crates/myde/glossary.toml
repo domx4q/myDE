@@ -1,4 +1,4 @@
-# Glossar von myDE: eingebaute Befehls- und Syntaxübersicht (Bash, SQL, C, Make, gdb).
+# Glossar von myDE: eingebaute Befehls- und Syntaxübersicht (Bash, Netz, Krypto, SQL, C, HP, Make, gdb).
 # Jeder Eintrag ist ein [[entry]] mit name, topic, summary, keywords (Suchwörter) und text.
 # Eigene Einträge: glossary.toml im Einstellungsordner im selben Format anlegen.
 
@@ -181,13 +181,16 @@ Beispiele:
 [[entry]]
 name = "ln -s"
 topic = "Bash"
-summary = "Symbolischen Link (Verknüpfung) anlegen"
-keywords = "link verknüpfung symlink symbolisch verweis shortcut"
+summary = "Symbolischen oder harten Link anlegen (Verknüpfung, Inode)"
+keywords = "link verknüpfung symlink symbolisch verweis shortcut harter hardlink inode linkzähler"
 text = '''
-ln -s ziel linkname       symbolischer Link (zeigt auf Pfad)
-ln ziel linkname          harter Link (gleiche Datei, nur im selben Dateisystem)
-ls -l linkname            zeigt: linkname -> ziel
+ln -s ziel linkname       symbolischer Link: zeigt auf den Pfad (Richtung wie bei cp)
+ln ziel linkname          harter Link: zweiter Name derselben Datei (gleiche Inode)
+ls -l linkname            zeigt: linkname -> ziel; 2. Spalte = Anzahl harter Links
+ls -li                    Inode-Nummer vorne: harte Links haben dieselbe
 readlink -f linkname      aufgelöster absoluter Pfad
+Harter Link: Inhalt bleibt, bis der LETZTE Name gelöscht ist; nur im selben
+  Dateisystem, nicht für Ordner. Symlink: zeigt ins Leere, wenn das Ziel verschwindet.
 
 Beispiel:
   ln -s ~/uni/aktuell akt
@@ -411,6 +414,7 @@ Beispiele:
   echo "hallo" | tr 'a-z' 'A-Z'          -> HALLO
   tr -d '\r' < win.txt > unix.txt        Windows-Zeilenenden entfernen
   tr ',' '\n' < liste.csv
+  tr 'A-Za-z' 'N-ZA-Mn-za-m'             rot13 (Cäsar um 13)
 '''
 
 [[entry]]
@@ -1050,6 +1054,886 @@ befehl --help      Kurzhilfe
 help cd            Hilfe zu Bash-Builtins
 type befehl        Builtin, Alias, Funktion oder Datei?
 which befehl       Pfad des Programms
+'''
+
+# ----- Bash: Dateien, Bytes, Rechte -----
+
+[[entry]]
+name = "mmv"
+topic = "Bash"
+summary = "Viele Dateien nach Muster umbenennen (*.jpeg -> #1.jpg)"
+keywords = "umbenennen mehrere dateien muster massenhaft rename move wildcard platzhalter endung ändern"
+text = '''
+mmv 'von-muster' 'nach-muster'    Muster IMMER quoten (sonst ersetzt die Shell das *)
+  * ? [abc]    im Von-Muster wie in der Shell
+  #1 #2 …      im Nach-Muster: was der 1., 2. Platzhalter getroffen hat
+  #l1 / #u1    dasselbe in Klein- / Großbuchstaben
+  -n           nur anzeigen, was passieren würde (Probelauf)
+  -v           jede Umbenennung anzeigen
+  -c           kopieren statt verschieben
+
+Beispiele:
+  mmv "dbs-20251006.*" "dbs-20261016.#1"   Datum im Namen ändern, Endung bleibt
+  mmv -v '*.JPEG' '#l1.jpg'                FOTO.JPEG -> foto.jpg
+  mmv -n '* - *.ogg' '#2 - #1.ogg'         Teile tauschen, erst nur ansehen
+Ohne mmv:  for f in *.jpeg; do mv -- "$f" "${f%.jpeg}.jpg"; done
+'''
+
+[[entry]]
+name = "rm -- / rm ./-datei"
+topic = "Bash"
+summary = "Datei löschen, deren Name mit - beginnt (z. B. eine Datei namens \"-r *\")"
+keywords = "minus bindestrich strich anfang option datei löschen entfernen sonderzeichen stern leerzeichen dateiname gefährlich"
+text = '''
+Ein Name mit - am Anfang ist für rm eine Option – Anführungszeichen helfen NICHT:
+  rm "-r *"          rm: Ungültige Option --     (englisch: invalid option -- ' ')
+Lösungen (gehen bei jedem Befehl):
+  rm ./'-r *'        Pfad davor: das Argument beginnt mit .  (schlägt rm selbst vor)
+  rm -- '-r *'       -- beendet die Optionen
+  rm ./-r\ \*        so entsteht es mit ./- und Tab
+Gefahr: auch * kann eine Option werden. Liegt eine Datei "-r" im Ordner, wird
+  rm *               zu  rm -r a sub  -> löscht rekursiv!
+  (liegt "-r *" daneben, bricht rm mit "Ungültige Option" ab)
+  rm ./*  oder  rm -- *    sicher
+Erst ansehen:  echo rm ./*    ls -l -- *
+'''
+
+[[entry]]
+name = "Quoting / Injection"
+topic = "Bash"
+summary = "\"$var\" statt $var; Eingaben, die zu Optionen werden (sed -e, Command Injection)"
+keywords = "anführungszeichen quoting injection einschleusen sicherheit benutzereingabe sed angriff command eingabe prüfen"
+text = '''
+$var ohne Quotes: an Leerzeichen zerlegt, * ? [ ] werden zu Dateinamen.
+  read name  (Eingabe: *)    echo Hallo, $name    -> alle Dateinamen!
+  FOO=ls; $FOO               führt ls aus
+Darum immer:  echo "$name"   cp -- "$a" "$b"
+
+Injection (DBS Übung 3):
+  echo "Sei gegrüßt, @@@!" | sed -e s/@@@/$name/
+  Eingabe: x/ -e 1wtest.txt -e s/foo/bar
+  -> sed bekommt 3 Skripte: s/@@@/x/   1wtest.txt   s/foo/bar/
+     1w schreibt Zeile 1 in die Datei test.txt – wer Dateien schreiben kann,
+     kann z. B. Konfigurationen ändern (Admin-Konto anlegen)
+Abhilfe:
+  sed -e "s/@@@/$name/"     ein Argument: sed meldet "Unbekannte Option für »s«"
+                            (/ & \ in $name wirken aber noch)
+  Eingabe prüfen (Whitelist):
+    grep -q '^[A-Za-zÄÖÜäöüß]\+$' <<< "$name" || exit 1     (\+: leer geht nicht durch)
+'''
+
+[[entry]]
+name = "dd"
+topic = "Bash"
+summary = "Bytes kopieren oder ausschneiden: ab Position, bestimmte Anzahl"
+keywords = "bytes ausschneiden kopieren position offset überspringen block blockgröße abschneiden anhängen steganographie"
+text = '''
+dd if=eingabe of=ausgabe bs=N skip=S count=C status=none
+  if= / of=      Eingabe / Ausgabe (fehlt: stdin / stdout)
+  bs=512         Blockgröße in Bytes (auch 1K, 1M)
+  skip=S         S Blöcke der EINGABE überspringen
+  seek=S         S Blöcke in der AUSGABE überspringen
+  count=C        nur C Blöcke kopieren
+  status=none    keine Statistik ("1+0 Datensätze ein …") auf stderr
+  conv=notrunc   Ausgabedatei nicht kürzen (nur Bytes überschreiben)
+Mit bs=1 zählen skip und count in Bytes.
+
+Beispiele:
+  dd if=datei bs=1 skip=10 count=4 status=none | xxd    Bytes 10 bis 13
+  dd if=/dev/zero of=null.bin bs=1K count=4             4096 Null-Bytes
+  head -c 100 datei  /  tail -c +101 datei              erste 100 / ab Byte 101
+'''
+
+[[entry]]
+name = "jpegtran / Daten im Bild"
+topic = "Bash"
+summary = "An ein JPEG angehängte Daten erkennen und herauslösen (Steganographie)"
+keywords = "jpeg jpg bild steganographie versteckt angehängt verlustfrei daten herauslösen verstecken"
+text = '''
+Bildbetrachter lesen nur bis zum Ende der Bilddaten – was dahinter steht, stört nicht.
+  jpegtran bild.jpg > sauber.jpg           verlustfrei neu schreiben (ohne Anhang);
+                                           macht die Länge reproduzierbar: jpegtran auf
+                                           sauber.jpg ergibt wieder genau dieselben Bytes
+  cat sauber.jpg geheim.txt > bild2.jpg    Text anhängen (verstecken)
+Erkennen:
+  wc -c < bild2.jpg                        Größe der Datei
+  jpegtran bild2.jpg | wc -c               Größe der echten Bilddaten – nur wenn das Bild
+                                           schon durch jpegtran ging (darum der 1. jpegtran)
+  -> Datei größer? Dann wurde etwas angehängt.
+  Fremdes JPEG (nicht durch jpegtran): jpegtran schreibt es anders, oft größer –
+  dann nach dem Ende-Marker ff d9 suchen:  xxd bild2.jpg | tail
+Herauslösen:
+  dd status=none if=bild2.jpg bs=1 skip=$(jpegtran bild2.jpg | wc -c) > raus.txt
+  tail -c +$(( $(jpegtran bild2.jpg | wc -c) + 1 )) bild2.jpg     dasselbe
+Ansehen: display bild.jpg;  Text in Programmen: strings
+(apt: libjpeg-turbo-progs, imagemagick)
+'''
+
+[[entry]]
+name = "xxd / hexdump -C / od"
+topic = "Bash"
+summary = "Bytes einer Datei hexadezimal ansehen (Hexdump) und zurückwandeln"
+keywords = "hexdump hex bytes binär anzeigen ansehen hexadezimal dump oktal zurück rückwärts"
+text = '''
+hexdump -C datei       00000000  41 42 01 0a     |AB..|    Offset, Bytes, Text
+xxd datei              00000000: 4142 010a       AB..
+xxd -p datei           nur Hex: 4142010a
+xxd -b datei           binär: 01000001 01000010 …
+xxd -s 16 -l 32 datei  ab Byte 16, 32 Bytes
+xxd -r -p hex.txt > b  Hex-Text zurück in Bytes
+od -A x -t x1z datei   wie hexdump -C (Offset hex, Bytes, >Text<)
+od -c datei            Zeichen, mit \n \0 …
+od -t x4 datei         4-Byte-Zahlen in der Byte-Reihenfolge des Rechners (Endianness!)
+  Bytes 01 02 03 04 -> 04030201 auf x86
+echo -n "Ä" | hexdump -C    c3 84 (UTF-8: 2 Bytes)
+(apt: bsdextrautils für hexdump; xxd für xxd)
+'''
+
+[[entry]]
+name = "strings / file"
+topic = "Bash"
+summary = "Lesbaren Text in Binärdateien finden; Dateityp am Inhalt erkennen"
+keywords = "dateityp erkennen typ text binär lesbar zeichenketten passwort programm magic inhalt"
+text = '''
+strings programm             Zeichenketten ab 4 Zeichen (z. B. ein Passwort im Programm)
+strings -n 8 datei           erst ab 8 Zeichen
+strings programm | grep -i pass
+file datei                   Typ nach dem Inhalt, nicht nach der Endung:
+  ELF 64-bit LSB pie executable …   ASCII text   JPEG image data …   data
+file -i datei                MIME-Typ und Zeichensatz: text/plain; charset=utf-8
+Erkennung an den ersten Bytes (magic number): 7f 45 4c 46 = ELF, ff d8 = JPEG, P4 = PBM
+(apt: binutils für strings; file für file)
+'''
+
+[[entry]]
+name = "bc"
+topic = "Bash"
+summary = "Rechner: Nachkommastellen (scale), Zahlensysteme umrechnen (ibase/obase)"
+keywords = "rechner rechnen taschenrechner zahlensystem umrechnen binär hex dezimal basis kommastellen calculator"
+text = '''
+echo "10/3" | bc              3       ohne scale ganzzahlig!
+echo "scale=3; 10/3" | bc     3.333
+bc -l                         scale=20, Funktionen s() c() a() l() e() sqrt()
+bc <<< "2^10"                 1024
+Zahlensysteme:
+  echo "obase=2; 10" | bc             1010
+  echo "obase=16; 255" | bc           FF
+  echo "ibase=16; FF" | bc            255  (Hex-Ziffern GROSS: ff ist eine Variable = 0)
+  echo "obase=10; ibase=2; 1010" | bc 10
+Falle: obase ZUERST setzen. Nach ibase=2 wird auch "obase=10" binär gelesen (= 2):
+  echo "ibase=2; obase=10; 1010" | bc 1010 (!)
+Ohne bc:  echo $((16#FF)) $((2#1010))   printf '%x %o\n' 255 8
+'''
+
+[[entry]]
+name = "umask"
+topic = "Bash"
+summary = "Standardrechte neuer Dateien und Ordner (Maske)"
+keywords = "rechte standard neue dateien maske voreinstellung berechtigung default permission standardrechte"
+text = '''
+umask              aktuelle Maske, z. B. 0022
+umask 077          ab jetzt: neue Dateien nur für mich
+umask -S           symbolisch: u=rwx,g=rx,o=rx
+Die Maske NIMMT Rechte weg (Bits, keine Subtraktion):
+  neue Datei:  666 ohne Maske   022 -> 644 rw-r--r--   027 -> 640   077 -> 600
+  neuer Ordner: 777 ohne Maske  022 -> 755 rwxr-xr-x   027 -> 750   077 -> 700
+Gilt nur für diese Shell; dauerhaft: in ~/.bashrc
+Rechte danach ändern: chmod
+'''
+
+[[entry]]
+name = "mount / umount"
+topic = "Bash"
+summary = "Dateisysteme (USB-Stick) einhängen, aushängen und anzeigen"
+keywords = "einhängen aushängen usb stick laufwerk dateisystem partition blockgerät lsblk fstab mounten"
+text = '''
+lsblk                       Platten, Partitionen, USB-Sticks mit Einhängepunkt
+mount                       alles Eingehängte;  findmnt: als Baum
+df -h                       Belegung je Dateisystem
+mount /media/usb1           einhängen, wenn in /etc/fstab eingetragen (Option user)
+umount /media/usb1          aushängen, VOR dem Abziehen (umount, nicht unmount)
+mount -o ro /dev/sdb1 /mnt  nur lesend einhängen (root)
+"target is busy" (deutsch: "das Ziel wird gerade benutzt"): eine Shell steht noch
+  im Ordner (cd hinaus)
+grep usb1 /etc/fstab        wie der Stick eingetragen ist
+'''
+
+[[entry]]
+name = "stat"
+topic = "Bash"
+summary = "Alle Angaben zu einer Datei: Größe, Inode, Links, Rechte, Zeitstempel"
+keywords = "inode größe zeitstempel änderungszeit rechte links dateiinfo metadaten verknüpfungen"
+text = '''
+stat datei
+  Größe (Bytes)  Blöcke  Inode  Verknüpfungen (Anzahl harter Links)
+  Zugriff: (0644/-rw-r--r--)  Uid  Gid
+  Zugriff / Modifiziert / Geändert / Geburt: gelesen / Inhalt / Metadaten / erzeugt
+stat -c '%s %i %h %a %n' datei    Größe Inode Links Rechte(oktal) Name
+stat -c %s datei                  nur die Größe (wie wc -c < datei)
+ls -li                            Inode-Nummer vor jeder Zeile
+'''
+
+[[entry]]
+name = "$PATH und ./"
+topic = "Bash"
+summary = "Warum ./programm: die Shell sucht Befehle nur in den Ordnern von $PATH"
+keywords = "path pfad suchpfad programm starten aktuell ordner kommando nicht gefunden befehl ausführen punkt"
+text = '''
+echo "$PATH"                        /usr/local/bin:/usr/bin:/bin …  (durch : getrennt)
+echo "$PATH" | sed -e 's/:/\n/g'    je Zeile ein Ordner
+./hello                             Programm im aktuellen Ordner starten
+hello                               -> "Kommando nicht gefunden": . steht nicht in PATH
+. gehört aus Sicherheitsgründen NICHT in PATH (ein fremdes "ls" im Ordner liefe sonst)
+type ls  /  which ls                woher ein Befehl kommt
+export PATH="$HOME/bin:$PATH"       eigenen Ordner vorne anfügen (nur diese Shell)
+"Keine Berechtigung":  chmod +x hello
+'''
+
+[[entry]]
+name = "iconv / recode"
+topic = "Bash"
+summary = "Zeichensatz umwandeln (UTF-8 <-> Latin-1) und erkennen"
+keywords = "zeichensatz kodierung encoding umlaute utf8 latin1 iso-8859-1 umwandeln konvertieren charset"
+text = '''
+file -i datei                              charset=utf-8 / iso-8859-1 / us-ascii
+iconv -f latin1 -t utf-8 alt.txt > neu.txt
+iconv -f utf-8 -t latin1 neu.txt > alt.txt   Zeichen ohne Latin-1-Gegenstück: Fehler
+recode utf-8..latin1 datei                 ändert die Datei SELBST (apt: recode)
+UTF-8: ASCII 1 Byte, ä ö ü ß 2 Bytes (ä = c3 a4), € 3 Bytes (e2 82 ac)
+Latin-1: immer 1 Byte (ä = e4), kein €
+-> wc -c zählt Bytes, wc -m Zeichen; cut -b verrutscht bei Umlauten
+'''
+
+[[entry]]
+name = "display / convert (ImageMagick)"
+topic = "Bash"
+summary = "Bilder anzeigen und umwandeln (PNG, JPEG, PBM, XBM …)"
+keywords = "bild anzeigen umwandeln konvertieren format png jpeg pbm xbm größe imagemagick grafik"
+text = '''
+display bild.png                     Bild in einem Fenster anzeigen
+convert bild.png bild.pbm            Format nach der Endung (auch .xbm .jpg .gif)
+convert bild.png -resize 50% klein.png
+convert bild.pbm -scale 800% gross.png     Pixelbild vergrößern ohne Verwischen
+identify bild.png                    Format und Breite x Höhe
+Debian 13 hat ImageMagick 7: dort auch "magick"; convert geht weiter (apt: imagemagick)
+netpbm (apt: netpbm): pbmtopgm, pnmtopng, pngtopnm …
+'''
+
+[[entry]]
+name = "screen / tmux"
+topic = "Bash"
+summary = "Terminal-Sitzungen: mehrere Fenster, abkoppeln und später wieder holen"
+keywords = "sitzung abkoppeln terminal fenster ssh weiterlaufen detach attach multiplexer hintergrund"
+text = '''
+screen              neue Sitzung         screen -r / screen -x   wieder anhängen (-x: mitbenutzen)
+  Ctrl+A c          neues Fenster        Ctrl+A Leertaste        nächstes Fenster
+  Ctrl+A 3          Fenster 3            Ctrl+A d                abkoppeln (läuft weiter)
+  Ctrl+A Esc        zurückblättern (Esc beendet)    Ctrl+A ]     Kopiertes einfügen
+tmux                neue Sitzung         tmux attach             wieder anhängen
+  Ctrl+B c          neues Fenster        Ctrl+B n / 3            nächstes / Fenster 3
+  Ctrl+B d          abkoppeln            Ctrl+B % bzw. "         Fenster teilen
+  Ctrl+B [          zurückblättern (q beendet)
+screen -ls  /  tmux ls    laufende Sitzungen
+Nutzen: Programm über ssh starten, abkoppeln, abmelden – es läuft weiter.
+'''
+
+[[entry]]
+name = "nc (netcat)"
+topic = "Bash"
+summary = "Daten über TCP schicken und empfangen, Dateien übertragen, Port prüfen"
+keywords = "netcat netzwerk senden empfangen datei übertragen port verbindung tcp server client lauschen socket"
+text = '''
+nc -l -p 1234 > datei         Empfänger: auf Port 1234 lauschen (nc.openbsd auch: nc -l 1234)
+nc -q0 rechner 1234 < datei   Sender: nach dem Dateiende sofort beenden
+  ohne -q0 wartet der Sender nach dem Dateiende auf weitere Eingaben
+gzip < datei | nc -q0 rechner 1234     nc -l -p 1234 | gunzip > datei
+nc rechner 80                 von Hand mit einem Server reden (siehe HTTP, SMTP)
+nc -z -v rechner 22           nur prüfen, ob der Port offen ist
+nc -u …                       UDP statt TCP
+nc.traditional -l -p 2345 -c ./skript.sh    Skript bedient die Verbindung (gefährlich!)
+Debian: nc ist nc.openbsd (ohne -c/-e); nc.traditional: apt netcat-traditional
+'''
+
+# ===== Netz =====
+
+[[entry]]
+name = "ip addr / ip link"
+topic = "Netz"
+summary = "Netzwerkschnittstellen, eigene IP- und MAC-Adresse anzeigen (früher ifconfig)"
+keywords = "ip adresse anzeigen eigene netzwerkkarte schnittstelle interface mac netzwerk ifconfig ipconfig"
+text = '''
+ip addr              alle Schnittstellen mit Adressen (kurz: ip a; knapp: ip -br a)
+  lo                      127.0.0.1/8, ::1/128 – Loopback (dieser Rechner)
+  eth0 enp3s0 / wlan0 wlp2s0   Kabel / WLAN
+  inet 192.168.1.42/24 brd 192.168.1.255    IPv4-Adresse / Präfix, Broadcast
+  link/ether 3c:52:82:aa:bb:cc              MAC-Adresse
+ip link              Schnittstellen mit Zustand (UP / DOWN) und MAC
+ip addr add 192.168.1.42/24 dev eth0      Adresse setzen (root)
+ip link set eth0 up                       einschalten (root)
+ip -6 addr           nur IPv6
+alt: ifconfig (apt: net-tools); Windows: ipconfig
+'''
+
+[[entry]]
+name = "ip route"
+topic = "Netz"
+summary = "Routing-Tabelle: Standardgateway und Netze anzeigen (früher route -n)"
+keywords = "route routing standardgateway gateway router weg netz tabelle default"
+text = '''
+ip route
+  default via 192.168.1.1 dev eth0               Standardgateway: alles andere zum Router
+  192.168.1.0/24 dev eth0 … src 192.168.1.42     eigenes Netz: direkt erreichbar
+ip route get 8.8.8.8         welchen Weg ein Paket zu dieser Adresse nimmt
+route -n  /  netstat -rn     alt: Genmask = Netzmaske, Flags UG = über Gateway
+ip route add 10.0.0.0/8 via 192.168.1.254      Route setzen (root)
+Regel: (Ziel & Maske) == eigenes Netz -> direkt, sonst zum Gateway.
+Der Gateway muss im EIGENEN Netz liegen, sonst ist er nicht erreichbar.
+'''
+
+[[entry]]
+name = "ip neigh (ARP, MAC)"
+topic = "Netz"
+summary = "MAC-Adressen der Nachbarn im lokalen Netz (ARP-Tabelle)"
+keywords = "mac adresse arp nachbar hardware ethernet adresse lokal tabelle media access control"
+text = '''
+MAC (Media Access Control) = Hardware- = Ethernet-Adresse, 48 Bit: 3c:52:82:aa:bb:cc
+  gilt nur im lokalen Netz; an jedem Router wechselt die MAC, die IP bleibt
+ARP: "Wer hat 192.168.1.1?" – die Antwort nennt die MAC (nur im eigenen Netz)
+ip neigh                 Tabelle IP -> MAC   (alt: arp -n)
+  192.168.1.1 dev eth0 lladdr 3c:52:82:aa:bb:cc REACHABLE
+ip link                  eigene MAC (link/ether)
+'''
+
+[[entry]]
+name = "ifconfig / route / netstat (alt)"
+topic = "Netz"
+summary = "Alte net-tools-Befehle und ihre Gegenstücke mit ip und ss"
+keywords = "ifconfig route netstat arp alt veraltet net-tools ersatz neu ipconfig"
+text = '''
+alt (apt: net-tools)    neu (iproute2)
+ifconfig                ip addr
+ifconfig eth0 up        ip link set eth0 up
+route -n                ip route
+arp -n                  ip neigh
+netstat -tlnp           ss -tlnp
+netstat -rn             ip route
+Windows: ipconfig, route print;  macOS: ifconfig, netstat -nr
+'''
+
+[[entry]]
+name = "CIDR / Netzmaske"
+topic = "Netz"
+summary = "Präfix /24 <-> 255.255.255.0, Anzahl Hosts, Netz- und Broadcastadresse berechnen"
+keywords = "netzmaske subnetz subnetting maske präfix cidr hosts anzahl broadcast netzadresse berechnen rechnen gleiches netz"
+text = '''
+/n: die ersten n Bits sind das Netz (bleiben fest), 32-n Bits sind für Hosts
+Präfix  Maske              Adressen   Hosts (ohne Netz- und Broadcastadresse)
+/8      255.0.0.0          16777216   16777214
+/16     255.255.0.0           65536      65534
+/20     255.255.240.0          4096       4094
+/24     255.255.255.0           256        254
+/25     255.255.255.128         128        126
+/26     255.255.255.192          64         62
+/27     255.255.255.224          32         30
+/28     255.255.255.240          16         14
+/30     255.255.255.252           4          2
+/32     255.255.255.255           1   (ein Rechner)
+Netzadresse = IP & Maske (Hostbits 0);  Broadcast = Hostbits alle 1
+Beispiel 10.1.37.5/20: 37 = 0010 0101, Maske 240 = 1111 0000 -> 32
+  Netz 10.1.32.0, Broadcast 10.1.47.255, Hosts 10.1.32.1 – 10.1.47.254
+Beispiel 192.168.192.130/25: Netz 192.168.192.128, Broadcast .255, Hosts .129 – .254
+Gleiches Netz?  (A & Maske) == (B & Maske)
+Nachrechnen: sipcalc 10.1.37.5/20 (apt: sipcalc)
+'''
+
+[[entry]]
+name = "Private und besondere Adressen"
+topic = "Netz"
+summary = "Private Netze (10/8, 172.16/12, 192.168/16), Loopback, Link-local, Beispielnetze"
+keywords = "privat private adressen lokal intern rfc1918 loopback localhost link local reserviert nat beispieladressen"
+text = '''
+10.0.0.0/8        10.0.0.0 – 10.255.255.255
+172.16.0.0/12     172.16.0.0 – 172.31.255.255
+192.168.0.0/16    192.168.0.0 – 192.168.255.255
+  privat (RFC 1918): im Internet nicht geroutet -> der Router übersetzt (NAT)
+127.0.0.0/8       Loopback: 127.0.0.1 = localhost = dieser Rechner
+169.254.0.0/16    Link-local (kein DHCP bekommen)
+0.0.0.0           beim Lauschen: alle Adressen; 0.0.0.0/0 = Standardroute
+255.255.255.255   Broadcast im eigenen Netz
+Beispielnetze für Texte: 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24
+'''
+
+[[entry]]
+name = "ping / traceroute"
+topic = "Netz"
+summary = "Erreichbarkeit prüfen (ICMP) und den Weg der Pakete über die Router zeigen"
+keywords = "erreichbar prüfen erreichbarkeit verbindung testen weg router hops icmp echo laufzeit"
+text = '''
+ping 192.168.1.1        ICMP Echo Request, bis Ctrl+C;  -c 4: nur 4 Pakete
+  64 bytes from 192.168.1.1: icmp_seq=1 ttl=64 time=0.4 ms
+ping -6 ::1             IPv6
+traceroute -n host      jeden Router auf dem Weg (über die TTL); -n: ohne Namen
+                        (apt: traceroute)
+Keine Antwort heißt nicht "aus": Firewalls verwerfen ICMP oft.
+Fehlersuche der Reihe nach:
+  ping 127.0.0.1 -> eigene IP -> Gateway -> 8.8.8.8 -> ein Name (DNS)
+'''
+
+[[entry]]
+name = "ss -tlnp / netstat"
+topic = "Netz"
+summary = "Offene Ports und Verbindungen anzeigen: welches Programm lauscht wo"
+keywords = "offene ports anzeigen lauschen listen verbindungen socket dienst server programm welcher port"
+text = '''
+ss -tlnp      lauschende TCP-Ports mit Programm
+  -t TCP  -u UDP  -l nur lauschend  -n Zahlen statt Namen  -p Programm (fremde: root)
+  -a alle, auch Verbindungen
+  LISTEN 0 128  0.0.0.0:22  0.0.0.0:*  users:(("sshd",pid=…))
+    0.0.0.0 / [::] = alle Schnittstellen, 127.0.0.1 = nur von diesem Rechner aus
+ss -tn        bestehende TCP-Verbindungen (ESTAB)
+netstat -tlnp dasselbe, alt (apt: net-tools)
+'''
+
+[[entry]]
+name = "Bekannte Ports"
+topic = "Netz"
+summary = "Portnummern wichtiger Dienste, /etc/services"
+keywords = "port ports nummer dienst bekannte standard well known services liste tcp udp"
+text = '''
+20/21 FTP (Daten / Steuerung)  22 SSH, scp     23 Telnet      25 SMTP (Mail zwischen Servern)
+53 DNS (UDP, auch TCP)         67/68 DHCP      80 HTTP        110 POP3     123 NTP
+143 IMAP     443 HTTPS     465 SMTP über TLS     587 Submission (Mail einliefern)
+631 IPP (Drucken, CUPS)    993 IMAPS     995 POP3S
+3306 MySQL/MariaDB    5432 PostgreSQL    5900 VNC    6000 X11 (Display :0)
+0 – 1023: nur root darf dort lauschen ("privilegierte Ports")
+grep -w 631 /etc/services      Nummer <-> Name nachschlagen
+'''
+
+[[entry]]
+name = "ssh"
+topic = "Netz"
+summary = "Auf einem anderen Rechner anmelden und Befehle ausführen; Schlüssel statt Passwort"
+keywords = "ssh anmelden einloggen fernzugriff remote rechner schlüssel key login secure shell"
+text = '''
+ssh user@rechner              anmelden (Port 22)
+ssh -p 2222 user@rechner      anderer Port
+ssh user@rechner 'ls -l'      nur einen Befehl ausführen
+ssh -C …                      Daten komprimieren
+ssh -X user@rechner           Fenster (X11) des entfernten Programms hier zeigen;
+                              -Y ohne Schutz (Debian: -X ist dort schon wie -Y).
+                              Vorsicht: dort kann man die Tastatur mitlesen
+ssh -J sprung@a user@b        über Rechner a nach b (Jump Host)
+Schlüssel statt Passwort:
+  ssh-keygen -t ed25519       ~/.ssh/id_ed25519 (geheim) und id_ed25519.pub (öffentlich)
+  ssh-copy-id user@rechner    .pub dort in ~/.ssh/authorized_keys eintragen
+Erste Verbindung: Fingerprint prüfen, landet in ~/.ssh/known_hosts
+Tunnel: siehe ssh -L / -R
+'''
+
+[[entry]]
+name = "ssh -L / -R / -D (Port weiterleiten)"
+topic = "Netz"
+summary = "Tunnel: lokalen Port zu einem Ziel hinter dem Server (-L) oder umgekehrt (-R)"
+keywords = "port weiterleiten weiterleitung tunnel portweiterleitung forwarding lokal remote socks umleiten"
+text = '''
+ssh -L [bind:]lport:ziel:zport user@server
+  MEIN Rechner lauscht auf lport; jede Verbindung dorthin geht durch ssh zum server,
+  der verbindet sich mit ziel:zport (ziel aus Sicht des SERVERS)
+ssh -R [bind:]rport:ziel:zport user@server
+  der SERVER lauscht auf rport; jede Verbindung dorthin geht zurück zu MIR,
+  ich verbinde mich mit ziel:zport (ziel aus MEINER Sicht)
+ssh -D 1080 user@server     SOCKS-Proxy: Programme gehen über den Server ins Netz
+-N  nur Tunnel, kein Befehl     -f  in den Hintergrund
+Beispiel: ssh -L 8631:192.168.65.47:631 user@gw
+  http://localhost:8631 hier = Drucker 192.168.65.47:631, vom gw aus erreicht
+Beispiel: ICH sehe den Drucker 192.168.65.47, Rechner B erreicht nur fw-b:
+  ssh -R 4242:192.168.65.47:631 user@fw-b      B druckt dann über fw-b:4242
+  -R lauscht sonst nur auf 127.0.0.1 von fw-b; für B die Anbindeadresse nennen:
+  ssh -R 192.168.66.1:4242:192.168.65.47:631 user@fw-b
+  (braucht GatewayPorts clientspecified oder yes in sshd_config von fw-b)
+Ports unter 1024 nur als root.
+'''
+
+[[entry]]
+name = "scp / rsync"
+topic = "Netz"
+summary = "Dateien über ssh kopieren und abgleichen"
+keywords = "dateien kopieren übertragen ssh entfernt remote hochladen herunterladen synchronisieren"
+text = '''
+scp datei user@rechner:ziel/          hochladen (Pfad nach dem : relativ zum Home)
+scp user@rechner:datei.txt .          herunterladen
+scp -r ordner user@rechner:           ganzer Ordner
+scp -P 2222 …                         Port: großes P (bei ssh kleines -p)
+rsync -av ordner/ user@rechner:ziel/  nur Geändertes; -a Rechte und Zeiten, -v anzeigen
+  ordner/ = der INHALT,  ordner = der Ordner selbst
+rsync -av --delete quelle/ ziel/      Ziel genau gleich machen (löscht dort!)
+rsync -e "ssh -p 2222" …              anderer Port
+'''
+
+[[entry]]
+name = "HTTP von Hand (nc)"
+topic = "Netz"
+summary = "Webseite mit nc abrufen: die GET-Anfrage selbst tippen"
+keywords = "http webseite von hand abrufen get anfrage request header host webserver browser nc telnet"
+text = '''
+nc www.example.com 80
+GET / HTTP/1.1
+Host: www.example.com
+                                 <- Leerzeile beendet die Anfrage
+Antwort: HTTP/1.1 200 OK, Kopfzeilen (Content-Type, Content-Length …), Leerzeile, Inhalt
+  301/302 umgeleitet (Location:)  404 nicht gefunden  400 fehlerhafte Anfrage  500 Serverfehler
+In einem Rutsch:
+  printf 'GET / HTTP/1.0\r\nHost: example.com\r\n\r\n' | nc example.com 80
+HTTPS (443) geht so nicht:  openssl s_client -connect example.com:443 -crlf
+'''
+
+[[entry]]
+name = "SMTP von Hand (nc)"
+topic = "Netz"
+summary = "Mail mit nc einliefern: HELO, MAIL FROM, RCPT TO, DATA, Punkt"
+keywords = "mail email von hand senden smtp mailserver helo rcpt data nc telnet einliefern"
+text = '''
+nc 127.0.0.1 25                     220 … ESMTP
+HELO meinrechner                    250 …
+MAIL FROM: <ich@example.org>        250 OK   (ohne Doppelpunkt: 500)
+RCPT TO: <du@example.org>           250 Accepted
+DATA                                354 … end with "." on a line by itself
+From: ich@example.org
+To: du@example.org
+Subject: Test
+                                    <- Leerzeile trennt Kopf und Text
+Hallo!
+.                                   250 OK   (Punkt allein beendet die Mail)
+QUIT                                221
+Umschlag (MAIL FROM, RCPT TO) und Kopf (From:, To:) sind unabhängig -> Absender fälschbar.
+'''
+
+[[entry]]
+name = "tcpdump"
+topic = "Netz"
+summary = "Netzwerkpakete mitschneiden und filtern (root)"
+keywords = "pakete mitschneiden mitlesen sniffer netzwerk verkehr aufzeichnen filter capture wireshark"
+text = '''
+sudo tcpdump -n -i eth0         Schnittstelle eth0, Adressen und Ports als Zahlen
+  -i any  alle     -c 10  nur 10 Pakete     -l  zeilenweise ausgeben
+  -X  Inhalt hex + ASCII        -A  Inhalt als Text
+  -w x.pcap  in Datei schreiben, -r x.pcap lesen (auch mit Wireshark)
+Filter am Ende, verknüpft mit and / or / not:
+  host 192.168.1.5   src host …   dst host …   net 192.168.1.0/24
+  port 80   tcp   udp   icmp   'tcp port 22'   'tcp and not port 22'
+Beispiele:
+  sudo tcpdump -n -i eth0 icmp
+  sudo tcpdump -n -A -i lo tcp port 8080     HTTP im Klartext mitlesen
+Zeilen lesen: siehe tcpdump-Zeile lesen
+'''
+
+[[entry]]
+name = "tcpdump-Zeile lesen (Flags)"
+topic = "Netz"
+summary = "Absender > Empfänger und Flags [S] [S.] [.] [P.] [F.] [R] verstehen"
+keywords = "tcpdump lesen flags syn ack fin rst push zeile verstehen ausgabe handshake verbindung"
+text = '''
+13:42:02.731542 IP 127.0.0.1.40064 > 127.0.0.1.5555: Flags [S], seq 4049107891, win …
+  Zeit  IP  Absender-IP.Port > Empfänger-IP.Port  (die letzte Zahl ist der Port)
+  Flags: S = SYN   . = ACK   P = PUSH (Daten)   F = FIN   R = RST
+Echter Mitschnitt: Client (Port 40064) schickt "hallo" an Port 5555:
+  40064 > 5555  [S]    SYN: Verbindungswunsch
+  5555 > 40064  [S.]   SYN + ACK: angenommen
+  40064 > 5555  [.]    ACK -> Verbindung steht (Drei-Wege-Handshake)
+  40064 > 5555  [P.]   seq 1:7, length 6    6 Bytes Daten
+  5555 > 40064  [.]    ack 7                bestätigt
+  40064 > 5555  [F.]   FIN: fertig;  dann 5555 > 40064 [F.] und [.]
+  [R.] als Antwort auf [S]: Port zu, niemand lauscht
+Hoher Port (über 1024) = meist der Client.
+Port 53 = DNS: "A? name.example." ist eine Anfrage nach der IPv4-Adresse
+'''
+
+[[entry]]
+name = "TCP / UDP / ICMP"
+topic = "Netz"
+summary = "Verbindung (TCP), einzelne Pakete (UDP), Steuermeldungen (ICMP); Schichten"
+keywords = "tcp udp icmp protokoll verbindung handshake drei wege schichten osi unterschied paket port"
+text = '''
+TCP: Verbindung (Drei-Wege-Handshake SYN, SYN+ACK, ACK); Reihenfolge und Ankunft
+     prüft TCP auf den beiden Endrechnern (Bestätigung, Wiederholung). HTTP, SSH, SMTP
+     Ende: FIN in beide Richtungen; Abbruch: RST
+UDP: einzelne Pakete ohne Verbindung – die Anwendung muss selbst prüfen. DNS, DHCP, NTP
+ICMP: keine Ports, nur Rechner: ping (Echo), "Ziel nicht erreichbar", TTL abgelaufen
+Schichten (unten -> oben):
+  Kabel / Funk -> Ethernet, WLAN (MAC) -> IP (Adressen, Routing)
+  -> TCP, UDP (Ports) -> Anwendung (HTTP, SMTP, SSH …)
+'''
+
+[[entry]]
+name = "iptables"
+topic = "Netz"
+summary = "Firewall-Regeln: Ketten INPUT/OUTPUT/FORWARD, -A/-I/-D, -j ACCEPT/DROP/REJECT"
+keywords = "firewall regel paketfilter iptables blockieren erlauben sperren kette chain accept drop reject"
+text = '''
+iptables -L -n -v --line-numbers       Regeln anzeigen (root);  -S: als Befehle
+Ketten: INPUT (an mich)  OUTPUT (von mir)  FORWARD (durch mich hindurch, Router)
+  -A kette regel   anhängen       -I kette [nr] regel   oben / an Stelle nr einfügen
+  -D kette nr      löschen        -P kette DROP         Standard (Policy)
+  -F  alle Regeln weg – die Policy bleibt (nach -P INPUT DROP ist dann alles zu!)
+Bedingungen: -i eth0 (rein)  -o ppp0 (raus)  -s / --source 192.168.0.0/24  -d (Ziel)
+  -p tcp --dport 22 (Zielport)  --sport …  -m conntrack --ctstate ESTABLISHED,RELATED
+Ziel: -j ACCEPT (durchlassen)  DROP (still verwerfen)  REJECT (ablehnen mit Antwort)
+Die erste passende Regel gilt, sonst die Policy.
+Beispiele:
+  iptables -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+  iptables -A INPUT -p tcp --dport 22 -s 192.168.1.0/24 -j ACCEPT
+  iptables -P INPUT DROP
+  iptables -I FORWARD -i eth0 -o ppp0 --source 192.168.0.197 -j ACCEPT
+alt: -m state --state ESTABLISHED;  Debian 13 setzt es intern in nftables um
+Firewall-Arten: Paketfilter, Stateful (Verbindungszustand), Deep Packet Inspection
+  (Inhalt), Proxy (stellvertretend)
+'''
+
+[[entry]]
+name = "NAT / MASQUERADE / DNAT"
+topic = "Netz"
+summary = "Adressübersetzung: privates Netz ins Internet, Port nach innen weiterleiten"
+keywords = "nat masquerade dnat snat adressübersetzung portweiterleitung router weiterleiten privat öffentlich"
+text = '''
+NAT: der Router ersetzt die private Absenderadresse durch seine öffentliche und merkt
+     sich die Verbindung, damit Antworten zurückfinden; von außen nicht direkt erreichbar.
+iptables -t nat -A POSTROUTING -o eth0 -j MASQUERADE
+  alles, was über eth0 hinausgeht, bekommt die Adresse von eth0 (Quell-NAT)
+iptables -t nat -A PREROUTING -i eth0 -p tcp --dport 8080 -j DNAT --to-destination 10.0.0.5:80
+  Portweiterleitung: von außen Port 8080 -> innen 10.0.0.5 Port 80 (Ziel-NAT)
+  dazu FORWARD erlauben und  sysctl -w net.ipv4.ip_forward=1
+iptables -t nat -L -n -v     NAT-Regeln ansehen
+'''
+
+[[entry]]
+name = "DNS (host, dig, /etc/hosts)"
+topic = "Netz"
+summary = "Namensauflösung: Name -> IP-Adresse und zurück"
+keywords = "dns namensauflösung name auflösen nameserver domain hostname adresse nachschlagen resolv"
+text = '''
+host www.example.com          IPv4 (A), IPv6 (AAAA), Mailserver (MX)
+host 8.8.8.8                  rückwärts: IP -> Name (PTR)
+dig www.example.com           ausführlich;  dig +short www.example.com  nur die Adresse
+dig MX example.com            bestimmter Typ;  dig @8.8.8.8 example.com  bestimmter Server
+getent hosts name             wie Programme auflösen (mit /etc/hosts)
+/etc/hosts                    feste Zuordnungen, z. B. 127.0.0.1 localhost
+/etc/resolv.conf              gefragter DNS-Server (nameserver …)
+Typen: A (IPv4)  AAAA (IPv6)  MX (Mail)  CNAME (Alias)  NS (Nameserver)  PTR (rückwärts)
+Port 53, meist UDP.  (apt: bind9-host, bind9-dnsutils)
+'''
+
+[[entry]]
+name = "IPv6"
+topic = "Netz"
+summary = "128-Bit-Adressen kürzen, ::1, fe80::, ::/0"
+keywords = "ipv6 adresse kürzen schreibweise doppelpunkt link local loopback 128 bit"
+text = '''
+8 Gruppen zu 4 Hex-Ziffern: 2001:0db8:0000:0000:0000:ff00:0042:8329
+Kürzen: führende Nullen je Gruppe weg; EINMAL :: für eine Folge von Null-Gruppen
+  -> 2001:db8::ff00:42:8329
+::1/128      Loopback (wie 127.0.0.1)          ::/0   alle Adressen = Standardroute
+fe80::/10    link-local (genutzt: fe80::/64), nur im eigenen Netz; mit %: fe80::1%eth0
+fc00::/7     privat (meist fd00::/8, wie 10.x)
+ff02::1      alle Rechner im Netz,  ff02::2  alle Router
+2001:db8::/32   Beispieladressen für Texte
+In URLs in Klammern: http://[::1]:8080/
+ip -6 addr    ip -6 route    ping -6 ::1
+'''
+
+[[entry]]
+name = "VPN"
+topic = "Netz"
+summary = "Verschlüsselte Verbindung von Netzen über das unsichere Internet"
+keywords = "vpn tunnel verschlüsselt netz verbinden außendienst homeoffice wireguard openvpn ipsec"
+text = '''
+VPN: verschlüsselte Verbindung von Netzwerken (oder eines Rechners mit einem Netz)
+     über eine ansonsten unsichere Verbindung (Internet).
+Der Rechner bekommt eine zusätzliche Schnittstelle (tun0, wg0) mit einer Adresse aus
+dem Zielnetz; Pakete dorthin gehen verschlüsselt zum VPN-Gateway und werden dort
+ausgepackt (ip route zeigt die Route über tun0).
+Beispiele: WireGuard, OpenVPN, IPsec;  für einen einzelnen Port reicht ssh -L / -R.
+'''
+
+# ===== Krypto =====
+
+[[entry]]
+name = "Symmetrisch / asymmetrisch / hybrid"
+topic = "Krypto"
+summary = "Ein gemeinsamer Schlüssel oder ein Paar aus öffentlichem und privatem Schlüssel"
+keywords = "verschlüsselung symmetrisch asymmetrisch öffentlicher privater schlüssel public key hybrid aes forward secrecy"
+text = '''
+Symmetrisch: derselbe Schlüssel ver- und entschlüsselt. Schnell.
+  Cäsar, monoalphabetische Substitution, One-Time-Pad, DES (unsicher), AES
+  Problem: der Schlüsselaustausch
+Asymmetrisch: der öffentliche Schlüssel verschlüsselt (darf jeder haben),
+  nur der private entschlüsselt. Langsam. RSA, ElGamal; Diffie-Hellman zum Austausch
+  Idee: einfach durchzuführen, schwer rückgängig zu machen
+  (73 · 97 = 7081 ist leicht, 7081 zu zerlegen schwer)
+Hybrid: nur den Schlüssel asymmetrisch austauschen, die Daten symmetrisch
+  verschlüsseln (TLS, ssh, gpg)
+Forward Secrecy: je Sitzung ein neuer Schlüssel – ein später gestohlener privater
+  Schlüssel entschlüsselt alte Mitschnitte nicht
+Cäsar mit tr:  tr 'A-Z' 'B-ZA'      rot13:  tr 'A-Za-z' 'N-ZA-Mn-za-m'
+'''
+
+[[entry]]
+name = "RSA"
+topic = "Krypto"
+summary = "Schlüssel erzeugen (N = p·q, e, d), verschlüsseln c = m^e mod N, entschlüsseln"
+keywords = "rsa schlüssel berechnen erzeugen primzahlen modulo phi öffentlich privat verschlüsseln entschlüsseln"
+text = '''
+Schlüssel erzeugen:
+  Primzahlen p, q;   N = p·q;   φ = (p-1)·(q-1)
+  e teilerfremd zu φ (ggT(e, φ) = 1), z. B. 3, 17, 65537
+  d mit e·d ≡ 1 (mod φ), also (e·d) % φ == 1   (erweiterter Euklid oder probieren)
+  öffentlich: N, e        geheim: d (und p, q)
+Verschlüsseln:  c = m^e mod N     (0 <= m < N)
+Entschlüsseln:  m = c^d mod N
+Signieren:      s = m^d mod N,  prüfen: s^e mod N == m
+Beispiel: p = 5, q = 11 -> N = 55, φ = 40, e = 3, d = 27 (3 · 27 = 81 = 2 · 40 + 1)
+  m = 2:  c = 2^3 mod 55 = 8;   8^27 mod 55 = 2
+Brechen: N in p·q zerlegen -> φ -> d; sicher nur mit großem N (2048 Bit)
+In C nach JEDER Multiplikation % N, sonst Überlauf: siehe Square-and-Multiply
+'''
+
+[[entry]]
+name = "Square-and-Multiply (m^e mod N)"
+topic = "Krypto"
+summary = "Modulare Potenz schnell: O(log e) statt O(e) Multiplikationen"
+keywords = "modulare potenz schnell potenzieren square multiply quadrieren modulo exponent rsa algorithmus"
+text = '''
+Exponent binär lesen: je Bit quadrieren, bei einer 1 zusätzlich multiplizieren.
+uint64_t powmod (uint64_t m, uint64_t e, uint64_t n)
+{
+  uint64_t r = 1;
+  m %= n;
+  while (e > 0) {
+    if (e & 1)
+      r = r * m % n;    /* Bit 1: multiplizieren */
+    m = m * m % n;      /* quadrieren */
+    e >>= 1;
+  }
+  return r;
+}
+n muss unter 2^32 liegen, sonst läuft m * m über.
+Naiv (e-mal multiplizieren): O(e);  so: O(log e) Multiplikationen
+Beispiel 3^13 mod 7: 13 = 1101b -> 3^1 · 3^4 · 3^8 ≡ 3 · 4 · 2 = 24 ≡ 3
+'''
+
+[[entry]]
+name = "Diffie-Hellman"
+topic = "Krypto"
+summary = "Gemeinsamen geheimen Schlüssel über eine offene Leitung vereinbaren"
+keywords = "diffie hellman schlüsselaustausch schlüssel vereinbaren gemeinsam geheim öffentlich modulo"
+text = '''
+Öffentlich: Primzahl p und Basis g.
+  A wählt geheim a und schickt  A = g^a mod p
+  B wählt geheim b und schickt  B = g^b mod p
+  A rechnet B^a mod p, B rechnet A^b mod p -> beide haben g^(a·b) mod p
+Ein Lauscher sieht p, g, A, B; a aus A zu berechnen (diskreter Logarithmus) ist schwer.
+Beispiel: p = 23, g = 5, a = 6, b = 15
+  A = 5^6 mod 23 = 8,   B = 5^15 mod 23 = 19
+  8^15 mod 23 = 2  und  19^6 mod 23 = 2   -> Schlüssel 2
+Schützt NICHT gegen Man-in-the-middle: A und B müssen sich zusätzlich
+authentifizieren (Signatur). Neuer Schlüssel je Sitzung = Forward Secrecy.
+'''
+
+[[entry]]
+name = "Hash / Signatur / MAC"
+topic = "Krypto"
+summary = "Hashfunktion, digitale Signatur (privater Schlüssel), MAC (gemeinsamer Schlüssel)"
+keywords = "hash hashfunktion digitale signatur unterschrift mac prüfsumme integrität echtheit man in the middle"
+text = '''
+Hash: feste Länge, nicht zurückzurechnen, zwei Texte mit gleichem Hash praktisch
+  nicht zu finden. SHA-256 / SHA-3: Stand der Technik; MD5, SHA-1: unsicher.
+  CRC ist KEIN kryptographischer Hash (nur gegen Übertragungsfehler).
+Signatur: Hash der Nachricht, mit dem PRIVATEN Schlüssel verschlüsselt.
+  Jeder prüft mit dem öffentlichen Schlüssel -> Absender echt, Text unverändert.
+MAC: Hash über Nachricht + gemeinsamen geheimen Schlüssel (HMAC).
+  Nur wer den Schlüssel kennt, kann ihn bilden und prüfen.
+Man-in-the-middle: sitzt dazwischen und gibt sich jeweils als der andere aus
+  -> öffentliche Schlüssel auf sicherem Weg prüfen (Fingerprint, Zertifikat)
+'''
+
+[[entry]]
+name = "Authentisieren / Authentifizieren / Autorisieren"
+topic = "Krypto"
+summary = "Wer weist sich aus, wer prüft – und was darf man danach"
+keywords = "authentisieren authentifizieren autorisieren authentisierung authentifizierung autorisierung anmelden prüfen rechte login"
+text = '''
+Der Benutzer authentisiert sich am Server     (legt einen Nachweis vor: Passwort, Schlüssel)
+Der Server authentifiziert den Benutzer       (prüft den Nachweis)
+Der Server autorisiert den Benutzer           (gibt ihm Rechte: was darf er jetzt?)
+Englisch: authentication (beides) / authorization
+Nachweise: Wissen (Passwort), Besitz (Karte, Schlüssel), Merkmal (Fingerabdruck);
+  zwei davon zusammen = Zwei-Faktor-Authentisierung
+'''
+
+[[entry]]
+name = "Passwörter speichern (Hash, Salt)"
+topic = "Krypto"
+summary = "Nie das Passwort speichern: Hash mit Salt; /etc/shadow"
+keywords = "passwort speichern salt salz hash shadow crypt rainbow tabelle sicher ablegen login"
+text = '''
+Gespeichert werden nur das Salt und hash(salt + passwort), nie das Passwort selbst.
+Login: hash(salt + eingabe) berechnen und vergleichen.
+Salt: zufällig je Benutzer -> gleiche Passwörter ergeben verschiedene Hashes,
+  vorberechnete Tabellen (Rainbow Tables) nützen nichts.
+Langsame Verfahren (yescrypt, bcrypt) bremsen das Durchprobieren; MD5, DES: unsicher.
+/etc/shadow:  name:$y$j9T$<salt>$<hash>:…    $y$ = yescrypt, $6$ = SHA-512 (man 5 crypt)
+Von Hand:
+  echo -n "${salt}1234" | sha256sum     -n: ohne Zeilenende (sonst anderer Hash)
+  "$salt1234" wäre eine andere Variable!   gespeichert z. B. als user:salt:hash
+'''
+
+[[entry]]
+name = "sha256sum / md5sum"
+topic = "Krypto"
+summary = "Prüfsumme (Hash) einer Datei berechnen und vergleichen"
+keywords = "prüfsumme checksumme hash datei vergleichen integrität sha256 md5 checksum abgabe"
+text = '''
+sha256sum datei              64 Hex-Zeichen + Dateiname
+md5sum datei                 32 Hex-Zeichen (gegen Übertragungsfehler, nicht sicher)
+sha1sum, sha512sum, b2sum    andere Verfahren
+sha256sum *.tar.gz > SUMS    speichern …
+sha256sum -c SUMS            … und später prüfen: "datei: OK"
+echo -n "text" | sha256sum   Hash eines Textes (-n: ohne Zeilenende)
+Immer gleich lang, egal wie groß die Datei; ein Bit anders -> völlig anderer Hash
+'''
+
+[[entry]]
+name = "openssl"
+topic = "Krypto"
+summary = "Verschlüsseln, Hashes, Schlüssel und TLS auf der Kommandozeile"
+keywords = "openssl verschlüsseln entschlüsseln aes passwort datei zufall schlüssel rsa zertifikat tls"
+text = '''
+openssl enc -aes-256-cbc -pbkdf2 -salt -in klar.txt -out geheim.bin   (fragt Passwort)
+openssl enc -d -aes-256-cbc -pbkdf2 -in geheim.bin -out klar.txt      entschlüsseln
+openssl dgst -sha256 datei              Hash (wie sha256sum)
+openssl rand -hex 16                    16 Zufallsbytes als Hex
+openssl genpkey -algorithm RSA -out priv.pem       RSA-Schlüssel (privat)
+openssl pkey -in priv.pem -pubout -out pub.pem     öffentlichen Teil herausziehen
+openssl pkeyutl -encrypt -pubin -inkey pub.pem -in m.txt -out c.bin
+openssl pkeyutl -decrypt -inkey priv.pem -in c.bin
+openssl s_client -connect host:443      TLS-Verbindung von Hand, Zertifikat ansehen
+'''
+
+[[entry]]
+name = "gpg"
+topic = "Krypto"
+summary = "Dateien verschlüsseln und signieren (OpenPGP), Schlüssel verwalten"
+keywords = "gpg gnupg pgp verschlüsseln signieren signatur prüfen schlüssel email öffentlich"
+text = '''
+gpg --full-generate-key                Schlüsselpaar erzeugen
+gpg --list-keys                        Schlüssel anzeigen (--fingerprint: mit Fingerabdruck)
+gpg --export -a name > pub.asc         öffentlichen Schlüssel weitergeben
+gpg --import pub.asc                   fremden Schlüssel aufnehmen
+gpg -e -r name datei                   für name verschlüsseln -> datei.gpg
+gpg -d datei.gpg > datei               entschlüsseln
+gpg -c datei                           symmetrisch, nur mit Passwort
+gpg --clearsign -a text.txt            lesbar signieren -> text.txt.asc
+gpg --verify text.txt.asc              Signatur prüfen ("Korrekte Signatur von …")
+gpg -b -a datei                        Signatur als eigene Datei (datei.asc)
 '''
 
 # ===== SQL (SQLite und PostgreSQL) =====
@@ -2540,6 +3424,354 @@ Meldungen:
   definitely lost: 40 bytes       Leck (free fehlt)
   ERROR SUMMARY: 0 errors          Ziel
 Nicht zusammen mit -fsanitize=address verwenden.
+'''
+
+[[entry]]
+name = "fgets statt scanf"
+topic = "C"
+summary = "Ganze Zeile sicher einlesen (mit Leerzeichen, ohne Pufferüberlauf)"
+keywords = "fgets scanf zeile einlesen eingabe leerzeichen pufferüberlauf string lesen tastatur newline"
+text = '''
+char buffer[100];
+if (fgets (buffer, sizeof buffer, stdin) != NULL) {
+  buffer[strcspn (buffer, "\n")] = '\0';     /* Zeilenende entfernen */
+  …
+}
+fgets liest bis '\n' (bleibt im Puffer!) oder höchstens size-1 Zeichen, hängt '\0' an,
+  akzeptiert Leerzeichen und vermeidet Pufferüberläufe; NULL bei Dateiende.
+scanf ("%s", buffer) liest nur bis zum Leerzeichen und kennt die Puffergröße nicht.
+Zahl aus der Zeile: sscanf (buffer, "%d", &n) == 1  oder  strtol
+gets gibt es nicht mehr (nie benutzen).
+'''
+
+[[entry]]
+name = "pkg-config / GTK"
+topic = "C"
+summary = "Compiler-Flags einer Bibliothek holen; GTK-Programm übersetzen"
+keywords = "pkg-config gtk kompilieren bibliothek flags cflags libs linken grafik fenster"
+text = '''
+pkg-config --cflags --libs gtk4     -I-Pfade und -l-Bibliotheken ausgeben
+gcc -Wall -O $(pkg-config --cflags gtk4) hello-gtk.c $(pkg-config --libs gtk4) -o hello-gtk
+  die --libs NACH der Quelldatei (der Linker liest von links nach rechts)
+Makefile:
+  CFLAGS += $(shell pkg-config --cflags gtk4)
+  LDLIBS += $(shell pkg-config --libs gtk4)
+pkg-config --list-all | grep -i gtk    welche es gibt (gtk4, gtk+-3.0)
+"Package gtk4 was not found": apt: libgtk-4-dev
+#include <gtk/gtk.h>;  Mathe: gcc x.c -lm  (-lm ans Ende)
+'''
+
+# ===== HP (hardwarenahe Programmierung) =====
+
+[[entry]]
+name = "Endianness (Byte-Reihenfolge)"
+topic = "HP"
+summary = "Little- und Big-Endian: in welcher Reihenfolge die Bytes einer Zahl im Speicher liegen"
+keywords = "endianness endian byte reihenfolge little big speicher mehrbyte msb lsb x86 netzwerk"
+text = '''
+1027 = 0x0403:  Big-Endian     04 03   "großes Ende zuerst" (TCP/IP; PBM: Bits MSB first)
+                Little-Endian  03 04   "kleines Ende zuerst" (x86, meist ARM, .wav)
+Feststellen:
+  uint32_t x = 0x01020304;
+  uint8_t *p = (uint8_t *) &x;
+  printf ("%02x\n", p[0]);     /* 04: Little-Endian, 01: Big-Endian */
+Hexdump zeigt die Speicherreihenfolge: 0x12345678 auf x86 -> 78 56 34 12
+"Für welche Zahl steht a3 90?"  Kommt darauf an:
+  uint16_t LE 0x90a3 = 37027,  BE 0xa390 = 41872;  einzeln als int8_t a3 = -93
+Netz: htons / htonl (Host -> Netz = Big-Endian), ntohs / ntohl zurück (arpa/inet.h)
+Zahl als Text ausgeben (Klausurmuster): siehe Zahlen als String ausgeben
+'''
+
+[[entry]]
+name = "Zahlen als String ausgeben (%s)"
+topic = "HP"
+summary = "Klausurmuster printf (\"%s\", zahlen): Bytes als Text lesen, Endianness bestimmen"
+keywords = "zahl als string ausgeben printf %s zahlen text hello world trick endianness ascii bytes"
+text = '''
+uint16_t numbers[] = { 25928, …, 0 };   printf ("%s\n", numbers);
+Warnung: %s erwartet char *, bekommt uint16_t * [-Wformat=] – läuft trotzdem.
+Lösung: jede Zahl in Hex, in Bytes zerlegen, Bytes als ASCII lesen:
+  25928 = 0x6548  -> Little-Endian im Speicher 48 65 = "He"  (Big-Endian: 65 48 = "eH")
+  Ergibt der Text in LE-Reihenfolge Sinn, ist der Rechner Little-Endian.
+uint32_t statt uint16_t: 0x00006548 -> 48 65 00 00 -> "He", dann Schluss (0-Byte)
+uint8_t: 25928 passt nicht -> nur das untere Byte 0x48 bleibt [-Woverflow]
+struct mit Füll-Bytes dazwischen: siehe struct-Padding
+Umrechnen:  printf ("%x\n", 25928);   printf ("%c%c\n", 0x48, 0x65);
+  Shell: printf '%x\n' 25928    echo "obase=16; 25928" | bc    printf '\x48\x65\n'
+ASCII: 0x20 Leerz.  0x21 !  0x2c ,  0x30 '0'  0x41 'A'  0x61 'a'  0x0a '\n'  (man ascii)
+'''
+
+[[entry]]
+name = "struct-Padding / Alignment"
+topic = "HP"
+summary = "Füll-Bytes in structs: sizeof, offsetof, Ausrichtung bei -m32 und -m64"
+keywords = "struct padding alignment ausrichtung füllbytes größe sizeof offsetof m32 m64 speicher layout"
+text = '''
+Jede Variable liegt an einer Adresse, die durch ihre Ausrichtung teilbar ist; dafür
+fügt der Compiler Füll-Bytes ein (Inhalt undefiniert). Ausrichtung = Größe, höchstens
+die Registerbreite: mit -m32 (i386) braucht uint64_t / double im struct nur 4.
+typedef struct { uint32_t a; uint64_t b; uint8_t c; } t;
+  -m64: a bei 0, 4 Füll-Bytes, b bei 8, c bei 16, Ende auf 8 aufgefüllt -> sizeof 24
+  -m32: a bei 0, b bei 4, c bei 12, Ende auf 4 aufgefüllt              -> sizeof 16
+printf ("%zu %zu\n", sizeof (t), offsetof (t, b));      offsetof: #include <stddef.h>
+Große Typen zuerst spart Platz: { b, a, c } -> 16 auch mit -m64
+Klausur: printf ("%s", &xyz) gibt mit -m32 den ganzen Text aus, mit -m64 stehen
+  4 zufällige Füll-Bytes zwischen a und b.
+Wer sich auf das Speicher-Layout verlässt, schreibt systemabhängige Programme.
+gcc -m32 braucht gcc-multilib (apt).
+'''
+
+[[entry]]
+name = "-m32 / -m64 Typgrößen"
+topic = "HP"
+summary = "sizeof von long, Zeigern und size_t in 32- und 64-Bit-Programmen"
+keywords = "m32 m64 32 bit 64 bit typgröße sizeof long zeiger pointer multilib i386 amd64 x86"
+text = '''
+                 -m32 (i386)   -m64 (x86-64)
+char             1             1
+short            2             2
+int              4             4
+long             4             8       <- verschieden
+long long        8             8
+Zeiger, size_t   4             8       <- verschieden
+float / double   4 / 8         4 / 8
+long double      12            16
+uint64_t, double im struct ausgerichtet auf: 4 (-m32)   8 (-m64)
+printf: long %ld, long long %lld, size_t %zu,
+  uint64_t: printf ("%" PRIx64 "\n", x);  (#include <inttypes.h>; %lx nur bei -m64 richtig)
+gcc -m32 -Wall x.c     braucht gcc-multilib (apt)
+'''
+
+[[entry]]
+name = "Zweierkomplement"
+topic = "HP"
+summary = "Negative Ganzzahlen: -x = ~x + 1, Wertebereiche, Überlauf"
+keywords = "zweierkomplement negative zahl binär vorzeichen invertieren überlauf wertebereich signed unsigned"
+text = '''
+-x: alle Bits invertieren, dann 1 addieren:
+  44 = 0010 1100,  ~44 = 1101 0011,  +1 -> 1101 0100 = 0xd4 = -44
+Oberstes Bit 1 = negativ.  int8_t: Wert = -128·b7 + 64·b6 + … + 1·b0
+n Bit: -2^(n-1) … 2^(n-1) - 1;   unsigned: 0 … 2^n - 1
+  int8_t  -128 … 127        uint8_t  0 … 255
+  int16_t -32768 … 32767    uint16_t 0 … 65535
+  int32_t -2147483648 … 2147483647    uint32_t 0 … 4294967295
+Überlauf: 127 + 1 = -128 (int8_t), 32767 + 1 = -32768 (int16_t), 255 + 1 = 0 (uint8_t)
+  unsigned rechnet modulo 2^n; Überlauf bei signed int ist in C undefiniert
+0xff: als uint8_t 255, als int8_t -1;   (int8_t) 200 = -56
+printf ("%d %u %x\n", -1, (unsigned) -1, (unsigned) -1);   -1 4294967295 ffffffff
+'''
+
+[[entry]]
+name = "IEEE 754 float / double"
+topic = "HP"
+summary = "Gleitkomma-Bits: Vorzeichen, Exponent mit Bias, Mantisse"
+keywords = "ieee 754 gleitkomma float double bits exponent mantisse bias vorzeichen kommazahl rundung"
+text = '''
+float  (32 Bit): 1 Vorzeichen | 8 Exponent (Bias 127)   | 23 Mantisse   ~6 Stellen
+double (64 Bit): 1 Vorzeichen | 11 Exponent (Bias 1023) | 52 Mantisse   ~15 Stellen
+Wert = (-1)^V · 1,Mantisse (binär) · 2^(Exponent - Bias); die führende 1 fehlt im Speicher
+Beispiel 5.0f = 101b = 1,01b · 2^2:  V = 0, E = 2 + 127 = 129 = 1000 0001, M = 01000…
+  -> 0 10000001 01000000000000000000000 = 0x40a00000
+  -1.0f = 0xbf800000   0.5f = 0x3f000000   1.0 (double) = 0x3ff0000000000000
+Exponent nur Nullen: 0 bzw. sehr kleine Zahlen; nur Einsen: inf (Mantisse 0) oder NaN
+0.1 ist binär periodisch -> Rundungsfehler: 0.1 + 0.2 != 0.3 (mit Toleranz vergleichen)
+Auslöschung: a - b mit a ≈ b verliert die vorderen Stellen
+Bits ansehen:  float f = 5.0f;  uint32_t u;  memcpy (&u, &f, 4);  printf ("%08x\n", u);
+'''
+
+[[entry]]
+name = "volatile"
+topic = "HP"
+summary = "Variable bei jedem Zugriff im Speicher lesen: für ISR-Variablen und I/O-Ports"
+keywords = "volatile optimierung register speicher interrupt isr hardware port wegoptimieren"
+text = '''
+volatile: der Compiler muss die Variable immer im Speicher (RAM) lesen und schreiben und
+darf sie nicht in einem Prozessorregister zwischenspeichern ("nicht wegoptimieren").
+Nötig für
+  - Variablen, die eine Interrupt-Routine ändert:
+      volatile uint8_t key_pressed = 0;
+      ISR (INT0_vect) { key_pressed = 1; }
+      while (!key_pressed) ;     /* ohne volatile mit -O evtl. Endlosschleife */
+  - I/O-Register: PORTD ist beim ATmega328P (*(volatile uint8_t *) ((0x0B) + 0x20))
+volatile macht nichts atomar und ersetzt keine Thread-Synchronisation.
+'''
+
+[[entry]]
+name = "Interrupt / ISR"
+topic = "HP"
+summary = "Unterprogramm, das ein Gerät per Signal auslöst; Interrupt-Vektor, sei/cli"
+keywords = "interrupt isr unterbrechung vektor handler sei cli avr timer externes signal busy waiting"
+text = '''
+Interrupt: Unterprogramm, das nicht vom Programm, sondern von einem Gerät (Stromsignal,
+Timer) aufgerufen wird; seine Adresse steht im Interrupt-Vektor. Die ISR sichert die
+Register, die sie benutzt, und SREG (macht avr-gcc); die Hardware legt nur die Rücksprungadresse ab.
+AVR ATmega328P (avr-gcc -mmcu=atmega328p, #include <avr/interrupt.h>):
+  ISR (INT0_vect) { … }              externer Interrupt 0 (Pin PD2)
+  ISR (TIMER0_COMPA_vect) { … }      Timer 0 (ATmega16/32: TIMER0_COMP_vect, MCUCR/GICR)
+  cli ();                            Interrupts aus, dann einrichten:
+  EICRA = 1 << ISC00 | 1 << ISC01;   INT0 bei steigender Flanke
+  EIMSK = 1 << INT0;                 INT0 einschalten
+  sei ();                            Interrupts ein
+Gegenstück Busy Waiting (ständig abfragen):  while ((PINC & 0x02) == 0) ;
+Mit dem Hauptprogramm geteilte Variablen: volatile. ISR kurz halten.
+'''
+
+[[entry]]
+name = "Portregister: Bits setzen (PORTB, DDRB, PINB)"
+topic = "HP"
+summary = "Mikrocontroller-Ports: DDR = Richtung, PORT = Ausgabe bzw. Pull-up, PIN = Eingang"
+keywords = "port portregister bit setzen löschen ddr pin ausgang eingang led taster mikrocontroller avr"
+text = '''
+Bits zählen von rechts ab 0:
+  a |= 1 << 3;          Bit 3 setzen
+  a &= ~(1 << 4);       Bit 4 löschen
+  a ^= 1 << 0;          Bit 0 umschalten
+  if (a & (1 << 1))     Bit 1 abfragen
+AVR (ATmega):
+  DDRB   Data Direction Register: Bit 1 = Ausgang, 0 = Eingang
+  PORTB  Ausgang: Pegel;  bei Eingang: 1 = internen Pull-up einschalten
+  PINB   Eingang lesen
+  DDRB |= 1 << 5;  PORTB |= 1 << 5;     PB5 als Ausgang auf 1 (LED an)
+  DDRC = 0x70;  PORTC = 0x40;           0111 0000: PC4 – PC6 Ausgang, nur PC6 an
+Fallen:  DDRA, DDRB = 0xff;    Komma-Operator: setzt nur DDRB!
+         PORTA = PORTB = PORTC = 0;    schlechte Idee – einzeln zuweisen
+Ohne Betriebssystem darf main nicht enden:  while (1) { … }
+'''
+
+[[entry]]
+name = "Pull-up / Pull-down"
+topic = "HP"
+summary = "Widerstand gibt einem offenen Eingang (Taster) einen festen Pegel"
+keywords = "pull up pull down widerstand taster schalter eingang offen pegel undefiniert intern"
+text = '''
+Offener Schalter am Eingang: Zustand undefiniert (der Eingang "schwebt").
+Pull-Down: Widerstand nach Masse  -> offen 0;  Taster nach +5 V gedrückt: 1
+Pull-Up:   Widerstand nach +5 V   -> offen 1;  Taster nach Masse gedrückt: 0 (umgekehrt!)
+Interner Pull-Up (AVR): Pin als Eingang (DDR-Bit 0) und PORT-Bit 1:
+  DDRD &= ~(1 << 2);  PORTD |= 1 << 2;     PD2 (INT0) mit Pull-up
+  gedrückt, wenn  (PIND & (1 << 2)) == 0
+'''
+
+[[entry]]
+name = "Landau-Symbole O(n)"
+topic = "HP"
+summary = "Ordnung eines Algorithmus: O(1), O(log n), O(n), O(n log n), O(n²), O(2^n)"
+keywords = "landau o notation komplexität laufzeit ordnung algorithmus schnell langsam aufwand"
+text = '''
+O(1) konstant – O(log n) "traumhaft schnell" – O(n) – O(n log n) – O(n²) – O(2^n) "inakzeptabel"
+Regeln: Vorfaktoren und kleinere Summanden fallen weg (3n² + 5n -> O(n²));
+  k Schleifen über n ineinander -> O(n^k);  Halbieren je Schritt -> O(log n)
+Typisch:
+  Maximum, lineare Suche O(n)          binäre Suche (sortiert) O(log n)
+  Bubblesort O(n²) (schon sortiert, mit Abbruch: O(n))    Selectionsort O(n²)
+  Quicksort O(n log n), ungünstig O(n²)                  Türme von Hanoi O(2^n)
+  Fakultät: O(n) Multiplikationen; Speicher iterativ O(1), rekursiv O(n)
+  In sortiertes Array einfügen: O(n) – die Stelle per binärer Suche in O(log n),
+    aber das Verschieben bleibt O(n)
+  RSA m^e mod N: naiv O(e), Square-and-Multiply O(log e)
+Antwort mit Begründung: "O(n²), weil die innere Schleife für jedes i bis zu n-mal läuft"
+'''
+
+[[entry]]
+name = "Rekursion (Fakultät, Hanoi)"
+topic = "HP"
+summary = "Funktion ruft sich selbst auf: Abbruchbedingung, Fakultät, Türme von Hanoi"
+keywords = "rekursion rekursiv fakultät türme von hanoi selbst aufruf abbruch stack"
+text = '''
+int fak (int n)
+{
+  if (n <= 1)
+    return 1;               /* Abbruchbedingung */
+  return n * fak (n - 1);   /* int reicht bis 12! */
+}
+Türme von Hanoi: n Scheiben von start nach ziel
+void verschiebe (int n, int start, int ziel, int hilf)
+{
+  if (n == 0)
+    return;
+  verschiebe (n - 1, start, hilf, ziel);     /* n-1 zur Seite */
+  printf ("Scheibe %d: %d -> %d\n", n, start, ziel);
+  verschiebe (n - 1, hilf, ziel, start);     /* n-1 obendrauf */
+}
+Züge: 2^n - 1 (3 Scheiben: 7) -> O(2^n)
+Jeder Aufruf belegt Stack: Tiefe n -> Speicher O(n); zu tief -> Segmentation fault
+'''
+
+[[entry]]
+name = "PBM (P4 / P1)"
+topic = "HP"
+summary = "Schwarzweiß-Bild: Kopf P4, Breite Höhe, Bits MSB first, Zeilen auf Bytes aufgefüllt"
+keywords = "pbm bild format schwarz weiß bitmap p4 p1 netpbm pixel msb grafik datei"
+text = '''
+P4 (binär): "P4", Breite und Höhe als ASCII-Zahlen, GENAU EIN Trennzeichen ("\n"),
+  dann die Bits: 1 = schwarz, 0 = weiß; MSB first (linkes Pixel = Bit 7 = 0x80)
+  jede Zeile auf ganze Bytes aufgefüllt: (breite + 7) / 8 Bytes pro Zeile
+  fprintf (f, "P4\n%d %d\n", breite, hoehe);
+  if (schwarz) byte |= 0x80 >> (x % 8);      (LSB first wäre 1 << (x % 8))
+P1 (Text): "P1", Breite Höhe, dann je Pixel eine Ziffer 0 oder 1
+Beispiel 10 x 1, Pixel 0 und 9 schwarz:  50 34 0a 31 30 20 31 0a 80 40
+  ("P4\n10 1\n", dann 2 Bytes; 6 Füllbits)
+Ansehen: hexdump -C bild.pbm;  display bild.pbm;  pbmtopgm, pnmtopng (apt: netpbm)
+Vorlage in C: Kürzel pbm (Tab) – pbm_open, pbm_line, pbm_close
+'''
+
+[[entry]]
+name = "XBM"
+topic = "HP"
+summary = "Bild als C-Array: LSB first, Breite und Höhe als #define, per #include einbinden"
+keywords = "xbm bild c array lsb x bitmap include define bits grafik format"
+text = '''
+#define bild_width 10
+#define bild_height 1
+static unsigned char bild_bits[] = { 0x01, 0x02 };
+  1 = schwarz; LSB first: linkes Pixel = Bit 0 (0x01) – umgekehrt wie bei PBM!
+  jede Zeile auf ganze Bytes aufgefüllt: (width + 7) / 8 Bytes
+Einbinden: #include "bild.xbm", dann bild_width, bild_height, bild_bits benutzen
+Als Text ausgeben (Vorlage: Kürzel pxbm):
+  bild_bits[y * ((bild_width + 7) / 8) + x / 8] & (1 << (x % 8))  -> 'X' sonst ' '
+XBM -> PBM: Bit i des XBM-Bytes wird Bit 7-i:
+  if (xbm & (1 << i)) pbm |= 0x80 >> i;
+convert bild.xbm bild.png (ImageMagick)
+'''
+
+[[entry]]
+name = "printf %02x / %c (Bytes)"
+topic = "HP"
+summary = "Bytes als Hex mit führender Null, Zahl als Zeichen, Hex-Ziffern von Hand"
+keywords = "printf hex mit führender null %02x %c zeichen byte ascii hexziffer ausgeben ohne %x"
+text = '''
+printf ("%02x ", *p);         ein Byte als 2 Hex-Ziffern: 0a statt a
+printf ("%08x", u);           32 Bit, 8 Stellen;  %X Großbuchstaben, %#x mit 0x
+printf ("%c", 72);            Zahl als Zeichen: H;   printf ("%d", 'H')  -> 72
+Bytes eines Objekts ausgeben:
+  unsigned char *p = (unsigned char *) &x;
+  for (size_t i = 0; i < sizeof x; i++) printf ("%02x ", p[i]);
+Hex-Ziffer von Hand:
+  ziffer < 10 ? '0' + ziffer : 'a' + ziffer - 10      Ziffern über x % 16 und x / 16
+Zurück: c >= 'a' ? c - 'a' + 10 : c - '0'
+char kann vorzeichenbehaftet sein: (char) 0xe4 als %02x -> ffffffe4; unsigned char nehmen
+'''
+
+[[entry]]
+name = "gcc-Warnungen verstehen"
+topic = "HP"
+summary = "Häufige Meldungen von gcc -Wall erklären; was gcc 14 zum Fehler gemacht hat"
+keywords = "warnung warning gcc wall erklären compiler meldung format overflow pointer implicit unused fehler"
+text = '''
+format '%s' expects argument of type 'char *', but argument 2 has type 'uint16_t *' [-Wformat=]
+  Format passt nicht zum Typ – printf liest die Bytes trotzdem
+unsigned conversion from 'int' to 'unsigned char' changes value from '25928' to '72' [-Woverflow]
+  Wert passt nicht in den Typ, nur das untere Byte bleibt (0x6548 -> 0x48)
+statement with no effect [-Wunused-value]       z. B. x == 2; statt x = 2;
+too many arguments for format [-Wformat-extra-args]
+suggest parentheses around assignment used as truth value     if (x = n)
+'y' is used uninitialized [-Wuninitialized]
+comparison of integer expressions of different signedness   (nur mit -Wextra)
+Seit gcc 14 FEHLER statt Warnung (Programm wird nicht gebaut):
+  initialization of 'char *' from incompatible pointer type 'uint64_t *'
+    -> mit Cast schreiben: char *s = (char *) &x;
+  implicit declaration of function 'foo'  -> #include / Prototyp fehlt
+  zur Not: gcc -fpermissive (wieder nur Warnungen)
 '''
 
 # ===== Make =====

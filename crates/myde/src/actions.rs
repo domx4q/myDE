@@ -197,8 +197,13 @@ pub const IMPLEMENTED: &[&str] = &[
     "GotoAction",
     "myDE.Glossary",
     "myDE.BuildOptions",
+    "myDE.RunPlain",
     "myDE.RestartLanguageServer",
     "myDE.RestartComponents",
+    "myDE.InspectValue",
+    "myDE.ManPage",
+    "myDE.ImagePreview",
+    "myDE.HexView",
     "SearchEverywhere",
     "RecentFiles",
     "FileStructurePopup",
@@ -328,6 +333,17 @@ fn wrapped_vertical(
         n.goal = Some(x);
         n
     })
+}
+
+/// Esc with nothing else to do closes the picture window (`myDE.ImagePreview`).
+fn close_preview(app: &mut App) -> bool {
+    #[cfg(feature = "media")]
+    return app.close_preview();
+    #[cfg(not(feature = "media"))]
+    {
+        let _ = app;
+        false
+    }
 }
 
 fn sels(app: &mut App, f: impl FnOnce(&Document, &Settings) -> Option<Selections>) -> bool {
@@ -588,6 +604,7 @@ pub fn at_caret(id: &str) -> bool {
                 | "SmartTypeCompletion"
                 | "ParameterInfo"
                 | "QuickJavaDoc"
+                | "myDE.InspectValue"
                 | "ShowErrorDescription"
                 | "ExpressionTypeInfo"
                 | "HighlightUsagesInFile"
@@ -671,6 +688,10 @@ pub fn dispatch(app: &mut App, id: &str) -> bool {
         app.set_error(msg);
         return true;
     }
+    if let Some(msg) = crate::hexview::refuses(app, id) {
+        app.set_error(msg);
+        return true;
+    }
     if let Some(name) = id.strip_prefix(crate::tools::PREFIX) {
         return app.run_tool(name);
     }
@@ -736,6 +757,7 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
             (app.active_doc().and_then(|dv| carets::escape(&dv.doc)).is_some() && sels(app, |d, _| carets::escape(d)))
                 || app.docs.get_mut(app.active).is_some_and(|dv| dv.clear_pinned_usages())
                 || app.leave_locked_note()
+                || close_preview(app)
         }
         "EditorBackSpace" => edit_op(app, |d, st| Some(edit::backspace(d, st))),
         "$Delete" => edit_op(app, |d, _| Some(edit::delete(d))),
@@ -880,6 +902,11 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
             app.open_build_options();
             true
         }
+        #[cfg(feature = "run")]
+        "myDE.RunPlain" => {
+            app.run_plain();
+            true
+        }
         #[cfg(feature = "lsp")]
         "myDE.RestartLanguageServer" => {
             app.restart_language_server();
@@ -887,6 +914,23 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         }
         "myDE.RestartComponents" => {
             app.restart_components();
+            true
+        }
+        "myDE.InspectValue" => {
+            app.inspect_value();
+            true
+        }
+        "myDE.ManPage" => {
+            app.open_man_prompt();
+            true
+        }
+        #[cfg(feature = "media")]
+        "myDE.ImagePreview" => {
+            app.toggle_image_preview();
+            true
+        }
+        "myDE.HexView" => {
+            app.toggle_hex();
             true
         }
         "SearchEverywhere" => {

@@ -205,6 +205,31 @@ fn build_flags(cfg: &Config, dir: &Path) -> Item {
     }
 }
 
+/// `-m32` (32-bit programs in old exams) needs gcc-multilib: builds a small program with it in a
+/// folder of its own that goes away again.
+#[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
+fn m32(cfg: &Config, dir: &Path) -> Item {
+    let sub = dir.join("m32");
+    let built = std::fs::create_dir(&sub).map_err(|e| e.to_string()).and_then(|()| {
+        std::fs::write(sub.join("m32.c"), HELLO).map_err(|e| e.to_string())?;
+        let r = run(Command::new(&cfg.build.cc).args(["-m32", "m32.c", "-o", "m32"]), &sub, LIMIT)
+            .map_err(|e| problem(&e))?;
+        // gcc starts with "In file included from …": the error line says what is missing.
+        let error = r.out.lines().find(|l| l.contains("error")).map_or_else(|| first_line(&r.out), str::to_string);
+        if r.status.success() { Ok(()) } else { Err(format!("Bauen gescheitert: {}", error.trim())) }
+    });
+    let _ = std::fs::remove_dir_all(&sub);
+    m32_item(built)
+}
+
+#[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
+fn m32_item(built: Result<(), String>) -> Item {
+    match built {
+        Ok(()) => Item::ok("gcc -m32", "32-Bit-Programme lassen sich bauen"),
+        Err(m) => Item::warn("gcc -m32", m, "-m32 (32-Bit-Programme) geht nicht, nur 64 Bit (apt: gcc-multilib)"),
+    }
+}
+
 /// `exe --version` → ✓ with its first line, else ⚠ with `effect`.
 fn version(name: &'static str, exe: &str, effect: &str, dir: &Path) -> Item {
     // gopls only knows the subcommand and calls --version an error.
@@ -283,17 +308,29 @@ fn clang_format(cfg: &Config, dir: &Path) -> Item {
     }
 }
 
-fn man_pages(dir: &Path) -> Item {
+fn man_pages(cfg: &Config, dir: &Path) -> Item {
+    let Some(argv) = cfg.doc.man_program() else {
+        return Item::ok("man-Seiten", "abgeschaltet ([doc] man_command = [])");
+    };
     let effect = "Ctrl+Q ohne man-Seiten (apt: manpages-dev)";
-    match run(Command::new("man").args(["-w", "3", "printf"]), dir, LIMIT) {
-        Ok(r) if r.status.success() => Item::ok("man-Seiten", first_line(&r.out)),
-        Ok(_) => Item::warn("man-Seiten", "printf(3) fehlt", effect),
-        Err(e) => Item::warn(
-            "man-Seiten",
-            format!("man {}", problem(&e)),
-            "Ctrl+Q ohne man-Seiten (apt: man-db manpages-dev)",
-        ),
+    // printf(3) for the C library, read(2) for system calls: both come with manpages-dev.
+    let mut found = Vec::new();
+    for (section, page) in [("3", "printf"), ("2", "read")] {
+        let mut cmd = Command::new(&argv[0]);
+        cmd.args(&argv[1..]).args(["-w", section, page]);
+        match run(&mut cmd, dir, LIMIT) {
+            Ok(r) if r.status.success() => found.push(first_line(&r.out)),
+            Ok(_) => return Item::warn("man-Seiten", format!("{page}({section}) fehlt"), effect),
+            Err(e) => {
+                return Item::warn(
+                    "man-Seiten",
+                    format!("{} {}", argv[0], problem(&e)),
+                    "Ctrl+Q ohne man-Seiten (apt: man-db manpages-dev)",
+                );
+            }
+        }
     }
+    Item::ok("man-Seiten", found.first().cloned().unwrap_or_default())
 }
 
 /// Copying to other programs needs wl-copy/xclip/xsel in a desktop session (OSC 52 is not enough
@@ -977,6 +1014,8 @@ fn tool_items(cfg: &Config, dir: &Path) -> Vec<Item> {
         items.push(gcc);
         if ok {
             items.push(build_flags(cfg, dir));
+            #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
+            items.push(m32(cfg, dir));
         }
     }
     #[cfg(feature = "lsp")]
@@ -990,7 +1029,7 @@ fn tool_items(cfg: &Config, dir: &Path) -> Vec<Item> {
         items.push(clang_format(cfg, dir));
         items.extend(formatter_items(cfg, dir));
     }
-    items.push(man_pages(dir));
+    items.push(man_pages(cfg, dir));
     if on(Feature::Run) {
         items.push(version("make", "make", "Makefile-Projekte lassen sich nicht bauen (apt: make)", dir));
         items.push(version("cmake", "cmake", "CMake-Projekte lassen sich nicht bauen (apt: cmake)", dir));
@@ -1497,5 +1536,35 @@ mod qa2_tests {
         for arch in ["x86_64", "aarch64"] {
             assert!(LIB_DIRS.contains(&format!("/usr/lib/{arch}-linux-gnu").as_str()), "{arch}");
         }
+    }
+}
+
+#[cfg(all(test, any(target_arch = "x86_64", target_arch = "x86")))]
+mod ex1_tests {
+    use super::*;
+
+    /// `-m32` without gcc-multilib: ⚠ that names the package for the apt line.
+    #[test]
+    fn m32_item_names_gcc_multilib() {
+        assert_eq!(m32_item(Ok(())).level, Level::Ok);
+        let msg = "/usr/include/stdio.h:28:10: fatal error: bits/libc-header-start.h: No such file or directory";
+        let item = m32_item(Err(format!("Bauen gescheitert: {msg}")));
+        assert_eq!(item.level, Level::Warn);
+        assert!(item.result.contains("bits/libc-header-start.h"), "{item:?}");
+        assert_eq!(missing_packages(&[item]), ["gcc-multilib"]);
+        assert_eq!(missing_packages(&[m32_item(Err("antwortet nicht".into()))]), ["gcc-multilib"]);
+    }
+
+    /// The real compiler, if there is one: either result is fine, but fast and with no files left.
+    #[test]
+    fn m32_check_is_fast_and_cleans_up() {
+        let dir = std::env::temp_dir().join(format!("myde-check-m32-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let t = Instant::now();
+        let item = m32(&Config::default(), &dir);
+        assert!(t.elapsed() < Duration::from_secs(10), "{item:?}");
+        assert_eq!(item.name, "gcc -m32");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        std::fs::remove_dir(&dir).unwrap();
     }
 }

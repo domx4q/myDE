@@ -7,7 +7,7 @@ use crate::bottom::{DEFAULT_SIZE, marked_text};
 use crate::overlay::{ConfirmKind, ConfirmState, Overlay, PickKind, PickState};
 use crate::runconfig::{self, RunConfig};
 use myde_core::Lang;
-use myde_core::build::{self, CMakeState, Choice, Kind, Launch};
+use myde_core::build::{self, CMakeState, Choice, Kind, Launch, MakeUse};
 use myde_core::locations::{self, Loc, Severity};
 use myde_core::shellwords;
 use myde_core::symbols::SymKind;
@@ -87,6 +87,8 @@ pub struct Target {
     pub sources: Vec<PathBuf>,
     /// Run configuration (Spec 14.1): arguments, input, environment; `cwd` already applied.
     pub config: Option<RunConfig>,
+    /// Built "as in the exercise" (`myDE.RunPlain`): Ctrl+F5 builds it that way again.
+    pub plain: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -134,6 +136,9 @@ pub struct RunState {
     /// Workspace folder of each cargo step of the target (`cargo_workspace`), found once per
     /// start: the places are looked up on every frame.
     workspaces: Vec<Option<PathBuf>>,
+    /// List of the programs myDE's automatic build wrote (`build::record_auto_build`), in the
+    /// state folder per project: after make/CMake an unchanged one is none of theirs.
+    pub(crate) auto_builds: PathBuf,
 }
 
 impl RunState {
@@ -170,6 +175,7 @@ impl Default for RunState {
             tool: None,
             automatic: false,
             workspaces: Vec::new(),
+            auto_builds: PathBuf::new(),
         }
     }
 }
@@ -277,6 +283,12 @@ impl App {
         if !self.save_all() {
             return self.set_error("Nicht alle Dateien gespeichert – nichts gebaut");
         }
+        // Only Ctrl+F5 repeats „wie in der Aufgabe“; from a helper file the last program builds as usual.
+        if !rerun {
+            if let Some(t) = self.run.target.as_mut() {
+                t.plain = false;
+            }
+        }
         // Rerun before anything ran starts the current file (Shift+F10 is taken by some terminals).
         let target = if rerun {
             self.replan_last().or_else(|| self.plan_target())
@@ -382,14 +394,61 @@ impl App {
     /// includes, flags, the build kind and its run configuration may have changed since.
     pub(crate) fn replan_last(&mut self) -> Option<Target> {
         let last = self.run.target.as_ref()?;
-        let (file, name) = (last.file.clone(), last.config.as_ref().map(|c| c.name.clone()));
+        let (file, name, plain) = (last.file.clone(), last.config.as_ref().map(|c| c.name.clone()), last.plain);
         // Renamed since: the file's chosen configuration.
         let config = match name.and_then(|n| self.run_configs(&file).into_iter().find(|c| c.name == n)) {
             Some(c) => Some(c),
             None => self.config_of(&file),
         };
-        let t = self.own_or_plan(&file, config.is_some())?;
-        Some(self.with_config(t, config))
+        // "As in the exercise" never takes `[run.<id>] command`.
+        let t = if plain { self.plan_for(&file)? } else { self.own_or_plan(&file, config.is_some())? };
+        let t = self.with_config(t, config);
+        Some(if plain { self.as_exercise(t) } else { t })
+    }
+
+    /// `myDE.RunPlain`: the C/C++ file built like the exercise does (`gcc -Wall datei.c`:
+    /// `[build] plain_cflags`, the project's `-m32`/`-std=`/`-D`/`-I`, the linker flags) without
+    /// myDE's sanitizers and `-O3`, then started like Shift+F10; Ctrl+F5 repeats it.
+    pub fn run_plain(&mut self) {
+        let lang = self.active_doc().map(|d| d.doc.lang);
+        if lang.is_some_and(|l| l != Lang::C && l.id != "cpp") {
+            return self.set_status("Ausführen wie in der Aufgabe: nur für C und C++ – sonst Shift+F10");
+        }
+        self.run_planned("Keine main()-Funktion in dieser Datei".into(), |app| {
+            // Like the debugger: never `[run.<id>] command`.
+            app.run.automatic = true;
+            let path = app.active_doc()?.doc.path.clone();
+            let t = app.plan_configured(&path).or_else(|| app.replan_last())?;
+            Some(app.as_exercise(t))
+        });
+    }
+
+    /// `t` built as in the exercise; make, CMake and other languages keep their own build.
+    fn as_exercise(&mut self, mut t: Target) -> Target {
+        let lang = Lang::from_path(&t.file);
+        if t.kind != Kind::Auto || (lang != Lang::C && lang.id != "cpp") {
+            if matches!(t.kind, Kind::Make | Kind::CMake) {
+                self.set_status("Makefile/CMake: baut wie Shift+F10 mit den Flags des Projekts");
+            }
+            return t;
+        }
+        // `cflags` with the project's additions: of them only what changes the program.
+        let b = self.build_config_for(&t.file);
+        let mut cflags = self.config.build.plain_cflags.clone();
+        cflags.extend(build::exercise_flags(&b.cflags));
+        let root = self.build_root(&t.file);
+        let cc = if lang.id == "cpp" { &b.cxx } else { &b.cc };
+        let (mut argv, out) = build::auto_command(cc, &cflags, &b.ldflags, &t.sources, &root);
+        // Its own folder: never mixed up with the sanitizer build, nor with `foo-plain.c`'s
+        // program; hidden, so no exercise (`plain.c` → `build/plain`) has its name.
+        let plain = out.with_file_name(".plain").join(out.file_name().unwrap_or_default());
+        if let Some(o) = argv.iter().position(|a| a == "-o").and_then(|i| argv.get_mut(i + 1)) {
+            *o = plain.strip_prefix(&root).unwrap_or(&plain).display().to_string();
+        }
+        t.steps = vec![Step { argv: with_byte_columns(argv), cwd: root }];
+        t.program = Some(plain);
+        t.plain = true;
+        t
     }
 
     /// Folder whose `.myde/run.toml` holds the run configurations of `path`: its subproject.
@@ -435,16 +494,17 @@ impl App {
     /// The tab's text, else the file's as the editor reads it (ISO-8859-1 too: its includes and
     /// `main()` count).
     fn read_text(&self, p: &Path) -> Option<String> {
+        // A hex view holds a dump, not the file's text.
         self.docs
             .iter()
-            .find(|d| d.doc.path == p)
+            .find(|d| d.doc.path == p && d.hex.is_none())
             .map(|d| d.doc.rope().to_string())
             .or_else(|| crate::places::file_text(p, myde_core::fileio::MAX_EDITABLE))
     }
 
     /// Language of `path`: the open tab's, else from the name and the first line.
     fn lang_of(&self, path: &Path) -> Lang {
-        match self.docs.iter().find(|d| d.doc.path == path) {
+        match self.docs.iter().find(|d| d.doc.path == path && d.hex.is_none()) {
             Some(d) => d.doc.lang,
             None => Lang::detect(path, self.read_text(path).as_deref().and_then(|t| t.lines().next()).unwrap_or("")),
         }
@@ -470,7 +530,7 @@ impl App {
         if lang == Lang::C || cpp {
             // As the automatic build counts sources.
             let source = path.extension().is_some_and(|e| if cpp { e != "h" && e != "hpp" } else { e == "c" });
-            let project = !self.is_scratch(path) && build::detect(&root) != Kind::Auto;
+            let project = !self.is_scratch(path) && self.project_kind(path, &root).0 != Kind::Auto;
             if project || !source || !build::has_main(&text) {
                 return None;
             }
@@ -487,7 +547,23 @@ impl App {
             cwd: plan.cwd,
             sources: Vec::new(),
             config: None,
+            plain: false,
         })
+    }
+
+    /// How C/C++ file `path` in subproject `root` builds (`[build] makefile`), and what a Makefile
+    /// there means for it; other files (the Makefile itself, a text) build the project as before.
+    pub(crate) fn project_kind(&self, path: &Path, root: &Path) -> (Kind, Option<MakeUse>) {
+        let lang = self.lang_of(path);
+        if lang != Lang::C && lang.id != "cpp" {
+            return (build::detect(root), None);
+        }
+        let own_main = build::has_main(&self.read_text(path).unwrap_or_default());
+        let mode = build::MakeMode::parse(&self.config.build.makefile).unwrap_or(build::MakeMode::Auto);
+        // Lossy: only names and commands count; at most 1 MB (a FIFO or device: make as before).
+        let read =
+            |m: &Path| myde_core::fileio::read_bytes(m, 1 << 20).ok().map(|b| String::from_utf8_lossy(&b).into_owned());
+        build::detect_for(root, path, own_main, mode, &self.config.build.upload_tools, &read)
     }
 
     /// Target for `path` with the project as it is now.
@@ -527,19 +603,28 @@ impl App {
                 file: path,
                 sources: Vec::new(),
                 config: None,
+                plain: false,
             });
         }
-        match if scratch { Kind::Auto } else { build::detect(&root) } {
+        let (kind, make) = if scratch { (Kind::Auto, None) } else { self.project_kind(&path, &root) };
+        match kind {
             Kind::Make => Some(Target {
                 file: path,
                 kind: Kind::Make,
-                steps: vec![Step { argv: vec!["make".into()], cwd: root.clone() }],
+                steps: vec![Step {
+                    argv: match make {
+                        Some(MakeUse::Target(t)) => vec!["make".into(), t],
+                        _ => vec!["make".into()],
+                    },
+                    cwd: root.clone(),
+                }],
                 program: None,
                 command: None,
                 stem,
                 cwd: root.clone(),
                 sources: Vec::new(),
                 config: None,
+                plain: false,
             }),
             Kind::CMake => {
                 let mut steps = Vec::new();
@@ -571,6 +656,7 @@ impl App {
                     cwd: root.clone(),
                     sources: Vec::new(),
                     config: None,
+                    plain: false,
                 })
             }
             Kind::Auto | Kind::Script => {
@@ -595,6 +681,7 @@ impl App {
                     file: path,
                     sources: src.files,
                     config: None,
+                    plain: false,
                 })
             }
         }
@@ -619,16 +706,31 @@ impl App {
         self.run.tool = None;
         // The automatic build and rustc write to build/ (Spec 7.3: created when needed).
         let out = self.build_root(&target.file).join("build");
-        let auto = target.program.as_ref().is_some_and(|p| p.starts_with(&out));
+        let auto =
+            target.program.as_ref().filter(|p| p.starts_with(&out)).and_then(|p| p.parent()).map(Path::to_path_buf);
         let cargo = |s: &&Step| s.argv.first().is_some_and(|c| c == "cargo");
         self.run.workspaces = target
             .steps
             .iter()
             .map(|s| Some(s).filter(cargo).and_then(|s| cargo_workspace(&s.cwd, &self.root)))
             .collect();
+        // A Makefile that does not build the file: say why the automatic build runs.
+        let skipped = match self.is_scratch(&target.file) {
+            false if matches!(target.kind, Kind::Auto | Kind::CMake) => {
+                self.project_kind(&target.file, &self.build_root(&target.file)).1
+            }
+            _ => None,
+        };
         self.run.target = Some(target);
         self.show_run(run);
-        if auto {
+        if self.run.target.as_ref().is_some_and(|t| t.plain) {
+            self.run.console.print("\x1b[90mWie in der Aufgabe: ohne Sanitizer und -O ([build] plain_cflags)\x1b[0m\n");
+        }
+        if let Some(MakeUse::Skip(why)) = skipped {
+            self.run.console.print(&format!("\x1b[90m{}\x1b[0m\n", printable(&why)));
+            self.set_status(why);
+        }
+        if let Some(out) = auto {
             if let Err(e) = std::fs::create_dir_all(&out) {
                 self.run.console.print(&format!("\x1b[31mbuild/: {e}\x1b[0m\n"));
                 return self.build_failed(None);
@@ -736,6 +838,10 @@ impl App {
     }
 
     fn build_done(&mut self) {
+        // The automatic build (also „wie in der Aufgabe“) wrote its program: noted with its stamp.
+        if let Some(p) = self.run.target.as_ref().filter(|t| t.kind == Kind::Auto).and_then(|t| t.program.as_ref()) {
+            build::record_auto_build(&self.run.auto_builds, p);
+        }
         let lines = self.build_output();
         let (_, warnings) = locations::count(&lines);
         if !self.run.run_after {
@@ -784,7 +890,8 @@ impl App {
             }
             // Planned for the old subproject: build/ and the run configuration move along.
             if let Some(t) = self.run.pending_target.take() {
-                self.run.pending_target = self.plan_configured(&t.file).or(Some(t));
+                let again = self.plan_configured(&t.file).map(|n| if t.plain { self.as_exercise(n) } else { n });
+                self.run.pending_target = again.or(Some(t));
             }
         }
         match self.run.pending_target.take() {
@@ -796,10 +903,26 @@ impl App {
     /// The program to start after a make/CMake build, or `None` (question asked or none found).
     fn find_program(&mut self, t: &Target) -> Option<PathBuf> {
         let root = self.build_root(&t.file);
-        let mut found = if t.kind == Kind::CMake { build::programs(&root.join("build"), 3) } else { Vec::new() };
+        // A program myDE's automatic build left unchanged is none of make's or CMake's; after
+        // CMake, in its build/ only its targets.
+        let list = self.run.auto_builds.clone();
+        let cmake = t.kind == Kind::CMake;
+        // A program the Makefile names as a target is make's, even one myDE wrote first.
+        let owned = match t.kind {
+            Kind::Make => build::makefile_in(&root)
+                .and_then(|m| myde_core::fileio::read_bytes(&m, 1 << 20).ok())
+                .map(|b| build::makefile_targets(&String::from_utf8_lossy(&b), &root))
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        let made = |found: Vec<PathBuf>| {
+            let found = build::without_auto_builds(found, &list, &owned);
+            if cmake { build::cmake_targets(found, &root) } else { found }
+        };
+        let mut found = if t.kind == Kind::CMake { made(build::programs(&root.join("build"), 3)) } else { Vec::new() };
         // CMake may be told to put programs elsewhere (`CMAKE_RUNTIME_OUTPUT_DIRECTORY`).
         if found.is_empty() {
-            found = build::programs(&root, 3);
+            found = made(build::programs(&root, 3));
         }
         match build::choose(found, t.stem.as_deref()) {
             Choice::One(p) => Some(p),
@@ -856,7 +979,8 @@ impl App {
             .filter(|p| p.extension().is_some_and(|e| e == "c") && !t.sources.contains(p))
             .collect();
         let docs = &self.docs;
-        let open = |p: &Path| docs.iter().find(|d| d.doc.path == p).map(|d| d.doc.rope().to_string());
+        let open =
+            |p: &Path| docs.iter().find(|d| d.doc.path == p && d.hex.is_none()).map(|d| d.doc.rope().to_string());
         let syms = self.symbols.collect(&files, &open);
         names
             .iter()

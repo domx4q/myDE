@@ -50,6 +50,8 @@ pub(crate) struct Layout {
     pub console: Rect,
     /// Notes tree in the left column.
     pub notes: Rect,
+    /// The picture window (`myDE.ImagePreview`): clicks stop there, the caret under it is not drawn.
+    pub preview: Rect,
     /// Rows and columns of the bottom slot's screen (last frame).
     pub console_size: Option<(u16, u16)>,
     /// The whole frame of the last draw.
@@ -148,6 +150,9 @@ pub struct App {
     /// Picture wanted by the last frame and picture on screen: note path and cell area.
     pub(crate) image_want: Option<(PathBuf, ratatui::layout::Rect)>,
     pub(crate) image_shown: Option<(PathBuf, ratatui::layout::Rect)>,
+    /// PBM/XBM block graphics: the picture window and the shown picture note.
+    #[cfg(feature = "media")]
+    pub(crate) pictures: crate::media::Pictures,
     /// Terminal tool window (Alt+F12).
     pub term: crate::terminal::TermState,
     /// Run window (Alt+4), build and program.
@@ -279,6 +284,8 @@ impl App {
         let recent_file = opts.state_dir.join("recent").join(format!("{}.txt", hash_path(&root)));
         let bookmarks_file = opts.state_dir.join("bookmarks").join(format!("{}.txt", hash_path(&root)));
         let places_file = opts.state_dir.join("places").join(format!("{}.txt", hash_path(&root)));
+        #[cfg(feature = "run")]
+        let auto_builds = opts.state_dir.join("autobuilds").join(format!("{}.txt", hash_path(&root)));
         let clipboard = Clipboard::new(opts.system_clipboard).with_commands(&config.clipboard);
         let mut app = App {
             docs: Vec::new(),
@@ -324,6 +331,8 @@ impl App {
             graphics: false,
             image_want: None,
             image_shown: None,
+            #[cfg(feature = "media")]
+            pictures: Default::default(),
             term: Default::default(),
             run: Default::default(),
             debug: Default::default(),
@@ -387,6 +396,10 @@ impl App {
             .flatten()
             .and_then(|d| myde_core::paths::ignored_bundled_config(Some(&d)))
             .map(|bad| format!("{} wird ignoriert (für andere beschreibbar) – myde --check", bad.display()));
+        #[cfg(feature = "run")]
+        {
+            app.run.auto_builds = auto_builds;
+        }
         app.bind_tools();
         if let Some(e) = state_err.or(ignored_err).or(cfg_err).or(km_err).or(tpl_err) {
             app.set_error(e);
@@ -417,6 +430,11 @@ impl App {
         }
         match fileio::load(path) {
             Ok(l) => {
+                if let Some(dv) = l.binary.then(|| self.binary_view(path)).flatten() {
+                    self.docs.push(dv);
+                    self.activate(self.docs.len() - 1);
+                    return;
+                }
                 let mixed = l.mixed_endings;
                 let doc = Document::from_loaded(path.to_path_buf(), l);
                 if let Some(r) = &doc.read_only {
@@ -889,6 +907,8 @@ impl App {
         }
         self.isolate(Part::Tree, |a| a.tick_tree(now));
         self.isolate(Part::Notes, |a| a.tick_notes(now));
+        #[cfg(feature = "media")]
+        self.isolate(Part::Notes, |a| a.tick_preview(now));
         #[cfg(feature = "find-in-path")]
         self.isolate(Part::FindInPath, |a| a.poll_find_path(now));
         self.poll_consoles(now);
@@ -955,6 +975,9 @@ impl App {
     /// Replaces the buffer with the disk version; unsaved edits go to Local History first. `false`
     /// when the buffer stays as it is.
     pub fn reload(&mut self, i: usize) -> bool {
+        if self.docs.get(i).is_some_and(|d| d.hex.is_some()) {
+            return self.reload_hex(i);
+        }
         let Some(dv) = self.docs.get_mut(i) else { return false };
         let l = match fileio::load(&dv.doc.path) {
             Ok(l) => l,

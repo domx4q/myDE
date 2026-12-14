@@ -208,6 +208,7 @@ impl App {
         let due = self.docs.iter().position(|dv| {
             !matches!(self.lint_for(dv.doc.lang), Lint::Off)
                 && dv.note.is_none()
+                && dv.hex.is_none()
                 && dv.syntax_version != Some(dv.doc.version())
                 && dv.last_edit.is_none_or(|t| now.saturating_duration_since(t) >= IDLE)
                 && self.lsp.lacks_server(&dv.doc.path)
@@ -378,7 +379,7 @@ impl App {
         }
         let Some(lang) = self.docs.iter().find(|d| d.doc.path == path).map(|d| d.doc.lang) else { return };
         let own = matches!(self.lint_for(lang), Lint::Own(_));
-        let Some(dv) = self.docs.iter_mut().find(|d| d.doc.path == path) else { return };
+        let Some(dv) = self.docs.iter_mut().find(|d| d.doc.path == path && d.hex.is_none()) else { return };
         if dv.doc.version() != version {
             return; // stale: the next tick checks the current text
         }
@@ -536,7 +537,8 @@ impl App {
 /// `int f(int a, char *b)` from the declaration starting on `line` of `path` (open text first),
 /// joined when it spans lines.
 fn declaration_at(path: &std::path::Path, line: usize, docs: &[crate::docview::DocView]) -> Option<String> {
-    let text = match docs.iter().find(|d| d.doc.path == path) {
+    // A hex view's tab holds a dump: its file is read from disk, as the scanner did.
+    let text = match docs.iter().find(|d| d.doc.path == path && d.hex.is_none()) {
         Some(d) => d.doc.rope().to_string(),
         None => myde_core::fileio::read_text(path, myde_core::fileio::MAX_EDITABLE).ok()?,
     };

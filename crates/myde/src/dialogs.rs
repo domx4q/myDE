@@ -55,7 +55,10 @@ impl App {
         // A reading view is searched in what it shows, not in the Markdown source.
         let shown = dv.reading.as_ref().map(|r| r.search_text());
         match fs.opts.compile() {
-            Ok(Some(re)) => fs.matches = search::find_query(shown.as_ref().unwrap_or(dv.doc.rope()), &fs.opts, &re),
+            Ok(Some(re)) => {
+                fs.matches = crate::hexview::byte_matches(dv, &fs.opts)
+                    .unwrap_or_else(|| search::find_query(shown.as_ref().unwrap_or(dv.doc.rope()), &fs.opts, &re))
+            }
             Ok(None) => {}
             Err(e) => fs.error = Some(e),
         }
@@ -105,7 +108,8 @@ impl App {
         let dv = &self.docs[self.active];
         let shown = dv.reading.as_ref().map(|r| r.search_text());
         match self.last_query.compile() {
-            Ok(Some(re)) => search::find_query(shown.as_ref().unwrap_or(dv.doc.rope()), &self.last_query, &re),
+            Ok(Some(re)) => crate::hexview::byte_matches(dv, &self.last_query)
+                .unwrap_or_else(|| search::find_query(shown.as_ref().unwrap_or(dv.doc.rope()), &self.last_query, &re)),
             _ => Vec::new(),
         }
     }
@@ -291,7 +295,7 @@ impl App {
                     }
                 }
             },
-            Overlay::GotoLine(f) => {
+            Overlay::GotoLine(f) | Overlay::ManPage(f) => {
                 f.paste(text);
             }
             Overlay::FileOp(st) => {
@@ -353,7 +357,9 @@ impl App {
         let mut parts = text.trim().splitn(2, ':');
         let line = parts.next().and_then(|s| s.trim().parse::<usize>().ok()).filter(|l| *l >= 1);
         let col = parts.next().and_then(|s| s.trim().parse::<usize>().ok()).unwrap_or(1);
-        let Some(line) = line else {
+        // A hex view also takes a byte offset (`0x1f0`).
+        let offset = self.active_doc().and_then(|d| crate::hexview::offset_pos(d, text));
+        let Some(line) = line.or(offset.map(|_| 1)) else {
             self.set_error(format!("Ungültige Zeile: {text}"));
             return;
         };
@@ -366,7 +372,8 @@ impl App {
             return r.move_to(line - 1, false);
         }
         let rope = dv.doc.rope();
-        let pos = pos_at_col(rope, (line - 1).min(last_line(rope)), col.saturating_sub(1), tab);
+        let pos =
+            offset.unwrap_or_else(|| pos_at_col(rope, (line - 1).min(last_line(rope)), col.saturating_sub(1), tab));
         dv.doc.set_sels(Selections::caret(pos));
         dv.view.follow = true;
         if let Some(here) = here.filter(|h| h.1 != pos) {

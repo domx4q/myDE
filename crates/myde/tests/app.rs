@@ -237,6 +237,16 @@ fn file(name: &str, content: &str) -> (PathBuf, App) {
     (d, a)
 }
 
+/// A binary file as read-only lossy text (`hex_view_binary = false`; else it opens as hex dump).
+fn lossy(name: &str, content: &str) -> (PathBuf, App) {
+    let d = tmp(name);
+    fs::create_dir_all(d.join("config")).unwrap();
+    fs::write(d.join("config/config.toml"), "[lsp]\ncommand = []\n[editor]\nhex_view_binary = false\n").unwrap();
+    fs::write(d.join("a.c"), content).unwrap();
+    let a = app_in(&d, &["a.c"]);
+    (d, a)
+}
+
 fn sel(a: &App) -> (usize, usize) {
     let p = a.docs[a.active].doc.sels().primary();
     (p.from(), p.to())
@@ -298,7 +308,7 @@ fn find_and_replace_keys() {
 
 #[test]
 fn replace_all_in_a_read_only_file_reports_no_success() {
-    let (_, mut a) = file("rall-ro", "aa\0");
+    let (_, mut a) = lossy("rall-ro", "aa\0");
     ctrl(&mut a, 'r');
     typ(&mut a, "a");
     key(&mut a, KeyCode::Tab, M::NONE);
@@ -474,7 +484,7 @@ fn recovery_dialog_keys() {
 
 #[test]
 fn read_only_file_refuses_edits() {
-    let (_, mut a) = file("ro", "a\0b");
+    let (_, mut a) = lossy("ro", "a\0b");
     ch(&mut a, 'x');
     assert_eq!(text(&a), "a\0b");
     assert!(a.status().unwrap().contains("Schreibgeschützt"));
@@ -1557,7 +1567,7 @@ fn tab_without_template_still_indents() {
 
 #[test]
 fn read_only_file_gets_no_template_session() {
-    let (_, mut a) = file("tpl-ro", "fori\0");
+    let (_, mut a) = lossy("tpl-ro", "fori\0");
     a.docs[0].doc.set_sels(Selections::caret(4));
     key(&mut a, KeyCode::Tab, M::NONE);
     assert_eq!(text(&a), "fori\0");
@@ -1592,7 +1602,7 @@ fn templates_join_clangd_items_but_not_member_access() {
 fn ctrl_j_lists_templates_and_filters() {
     let (_, mut a) = file("tpl-ctrlj", "");
     ctrl(&mut a, 'j');
-    assert_eq!(shown(&a).len(), 36, "all C templates");
+    assert_eq!(shown(&a).len(), 38, "all C templates");
     typ(&mut a, "wh");
     assert_eq!(shown(&a), vec!["while"]);
     key(&mut a, KeyCode::Enter, M::NONE);

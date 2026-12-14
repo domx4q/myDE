@@ -34,6 +34,111 @@ pub struct Config {
     pub tools: ToolsConfig,
     /// `[robust]`: what happens when a component (terminal, Run window, language server …) fails inside.
     pub robust: RobustConfig,
+    /// `[doc]`: Ctrl+Q's number inspector and man pages.
+    pub doc: DocConfig,
+    /// `[media]`: PBM/PGM/PPM/XBM pictures as block graphics (picture window, picture notes).
+    pub media: MediaConfig,
+}
+
+/// `[doc]`: what Ctrl+Q (quickdoc.rs) shows besides the language server's hover.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct DocConfig {
+    /// Ctrl+Q on a number, character, IP address or marked text shows its bits and bytes first.
+    pub inspect_numbers: bool,
+    /// `man` and its first arguments (`-P cat <section> <word>` follow); `[]`: no man pages.
+    pub man_command: Vec<String>,
+    /// `[doc.man_sections]`: sections tried first per language id (`default`: all others).
+    pub man_sections: std::collections::BTreeMap<String, Vec<String>>,
+}
+
+impl Default for DocConfig {
+    fn default() -> Self {
+        Self { inspect_numbers: true, man_command: vec!["man".into()], man_sections: Default::default() }
+    }
+}
+
+impl DocConfig {
+    /// The man program with its arguments; None: switched off. An empty program is `man`.
+    pub fn man_program(&self) -> Option<Vec<String>> {
+        match self.man_command.first() {
+            None => None,
+            Some(p) if p.trim().is_empty() => Some(DocConfig::default().man_command),
+            Some(_) => Some(self.man_command.clone()),
+        }
+    }
+
+    /// Sections tried first for language `lang`: its own entry, else the built-in one of C/C++,
+    /// else `default` (own, then built-in). Entries `man_sections_problem` reports are left out.
+    pub fn man_sections(&self, lang: &str) -> Vec<String> {
+        let own = |id: &str| {
+            self.man_sections.get(id).filter(|v| v.iter().all(|s| myde_core::manpage::valid_section(s))).cloned()
+        };
+        let built_in = |id: &str| myde_core::manpage::default_sections(id).iter().map(|s| s.to_string()).collect();
+        match own(lang) {
+            Some(v) => v,
+            None if matches!(lang, "c" | "cpp") => built_in(lang),
+            None => own("default").unwrap_or_else(|| built_in(lang)),
+        }
+    }
+}
+
+/// Why `[doc.man_sections] <id> = …` keeps the built-in order.
+fn man_sections_problem(id: &str, value: &toml::Value) -> Option<String> {
+    let ok =
+        value.as_array().is_some_and(|a| a.iter().all(|s| s.as_str().is_some_and(myde_core::manpage::valid_section)));
+    (!ok).then(|| {
+        format!("[doc.man_sections] {id}: Abschnitte sind kurze Namen wie \"1\", \"8\", \"3p\" – Standard gilt")
+    })
+}
+
+/// `[media]`: pictures drawn with half blocks in the terminal (crate::media).
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct MediaConfig {
+    /// `false`: no picture window, picture notes as before (text or an info line).
+    pub preview: bool,
+    /// Larger files are not decoded (MB). Signed like `[robust]`: odd values give the default.
+    pub max_mb: i64,
+    /// Larger pictures are refused before anything is allocated (million pixels).
+    pub max_megapixels: i64,
+    /// How often the picture window looks for a changed file (ms).
+    pub refresh_ms: i64,
+}
+
+impl Default for MediaConfig {
+    fn default() -> Self {
+        Self { preview: true, max_mb: 32, max_megapixels: 16, refresh_ms: 500 }
+    }
+}
+
+const MEDIA_MB: std::ops::RangeInclusive<i64> = 1..=1024;
+const MEDIA_MEGAPIXELS: std::ops::RangeInclusive<i64> = 1..=64;
+const MEDIA_REFRESH_MS: std::ops::RangeInclusive<i64> = 50..=60_000;
+
+impl MediaConfig {
+    /// Bytes, pixels and refresh interval; odd values give the defaults.
+    pub fn limits(&self) -> (u64, usize, std::time::Duration) {
+        let d = Self::default();
+        let pick = |v: i64, r: &std::ops::RangeInclusive<i64>, d: i64| if r.contains(&v) { v } else { d };
+        (
+            pick(self.max_mb, &MEDIA_MB, d.max_mb) as u64 * 1024 * 1024,
+            pick(self.max_megapixels, &MEDIA_MEGAPIXELS, d.max_megapixels) as usize * 1_000_000,
+            std::time::Duration::from_millis(pick(self.refresh_ms, &MEDIA_REFRESH_MS, d.refresh_ms) as u64),
+        )
+    }
+}
+
+/// Why `[media] key = value` keeps the default.
+fn media_problem(key: &str, value: &toml::Value) -> Option<String> {
+    let n = value.as_integer()?;
+    let (ok, range) = match key {
+        "max_mb" => (MEDIA_MB.contains(&n), "1 bis 1024"),
+        "max_megapixels" => (MEDIA_MEGAPIXELS.contains(&n), "1 bis 64"),
+        "refresh_ms" => (MEDIA_REFRESH_MS.contains(&n), "50 bis 60000"),
+        _ => return None,
+    };
+    (!ok).then(|| format!("[media] {key} = {n} geht nicht ({range}) – Standard gilt"))
 }
 
 /// `[robust]`: a component that fails inside (a bug) is reset; failing again and again it is
@@ -332,6 +437,24 @@ pub(crate) fn problems(text: &str) -> Option<String> {
                 None if name == "theme" => wrong.extend(theme_problem(k, v)),
                 None if name == "gui" && k == "size" => wrong.extend(gui_size_problem(v)),
                 None if name == "robust" && keys.contains_key(k) => wrong.extend(robust_problem(k, v)),
+                // [doc.man_sections] c = ["3", "2"]
+                Some(own) if name == "doc" && k == "man_sections" => {
+                    for (id, v) in own {
+                        // `plaintext` (text files) is no language `Lang::from_name` knows.
+                        if id != "default" && id != "plaintext" {
+                            unknown.extend(unknown_language("doc.man_sections", id));
+                        }
+                        wrong.extend(man_sections_problem(id, v));
+                    }
+                }
+                None if name == "doc" && k == "man_command" => wrong.extend(
+                    v.as_array()
+                        .and_then(|a| a.first())
+                        .and_then(toml::Value::as_str)
+                        .filter(|p| p.trim().is_empty())
+                        .map(|_| "[doc] man_command: das Programm (erstes Element) fehlt – man gilt".to_string()),
+                ),
+                None if name == "media" && keys.contains_key(k) => wrong.extend(media_problem(k, v)),
                 // Clamped in `settings`: say so instead of silently using another width.
                 None if name == "editor" && (k == "tab_width" || k == "indent_size") => wrong.extend(
                     v.as_integer()
@@ -342,6 +465,11 @@ pub(crate) fn problems(text: &str) -> Option<String> {
                     v.as_integer()
                         .filter(|n| !AUTOSAVE_IDLE_MS.contains(n))
                         .map(|n| format!("[editor] {k} = {n} geht nicht (1 bis 60000) – Standard gilt")),
+                ),
+                None if name == "editor" && k == "hex_view_max_mib" => wrong.extend(
+                    v.as_integer()
+                        .filter(|n| !HEX_VIEW_MAX_MIB.contains(n))
+                        .map(|n| format!("[editor] {k} = {n} geht nicht (1 bis 64) – Standard gilt")),
                 ),
                 _ if !keys.contains_key(k) && !(name == "features" && keys.contains_key(&k.replace('-', "_"))) => {
                     unknown.push(format!("[{name}] {k}"));
@@ -368,6 +496,9 @@ pub(crate) fn text_problem(key: &str, v: &str) -> Option<String> {
                 .contains(&v.to_ascii_lowercase().as_str()) =>
         {
             Some(format!("engine „{v}“ gibt es nicht (sqlite oder postgres)"))
+        }
+        "makefile" if myde_core::build::MakeMode::parse(v).is_none() => {
+            Some(format!("[build] makefile „{v}“ gibt es nicht (auto, always oder never) – auto gilt"))
         }
         _ => None,
     }
@@ -529,15 +660,27 @@ pub struct EditorConfig {
     pub clock: bool,
     /// End of the exam as `HH:MM`: the clock shows the time left (empty: none).
     pub exam_end: String,
+    /// Binary files open in the hex view (off: as lossy text, read-only).
+    pub hex_view_binary: bool,
+    /// The hex view shows at most this many MiB of a file, 1 to 64; others give the default.
+    /// Signed like `autosave_idle_ms`.
+    pub hex_view_max_mib: i64,
 }
 
 const AUTOSAVE_IDLE_MS: std::ops::RangeInclusive<i64> = 1..=60_000;
+const HEX_VIEW_MAX_MIB: std::ops::RangeInclusive<i64> = 1..=64;
 
 impl EditorConfig {
     /// The pause before autosave; outside 1 to 60000 ms the default (reported by `problems`).
     pub fn autosave_idle(&self) -> std::time::Duration {
         let ms = Some(self.autosave_idle_ms).filter(|ms| AUTOSAVE_IDLE_MS.contains(ms));
         std::time::Duration::from_millis(ms.unwrap_or(Self::default().autosave_idle_ms) as u64)
+    }
+
+    /// Bytes the hex view reads at most; outside 1 to 64 MiB the default (reported by `problems`).
+    pub fn hex_view_cap(&self) -> u64 {
+        let mib = Some(self.hex_view_max_mib).filter(|m| HEX_VIEW_MAX_MIB.contains(m));
+        mib.unwrap_or(Self::default().hex_view_max_mib) as u64 * 1024 * 1024
     }
 }
 
@@ -558,6 +701,8 @@ impl Default for EditorConfig {
             inlay_hints: true,
             clock: true,
             exam_end: String::new(),
+            hex_view_binary: true,
+            hex_view_max_mib: 16,
         }
     }
 }
@@ -604,6 +749,14 @@ pub struct BuildConfig {
     pub cxx: String,
     pub cflags: Vec<String>,
     pub ldflags: Vec<String>,
+    /// Shift+F10 of a C/C++ file in a folder with a Makefile: `auto` uses make only when it
+    /// plausibly builds the file (`myde_core::build::makefile_use`), `always`, `never`.
+    pub makefile: String,
+    /// `myDE.RunPlain` („Ausführen wie in der Aufgabe“): compiler flags instead of `cflags`.
+    pub plain_cflags: Vec<String>,
+    /// Programs that only upload (`avrdude`): `all:` running one of them builds nothing
+    /// (`myde_core::build::UPLOAD_TOOLS`).
+    pub upload_tools: Vec<String>,
 }
 
 impl Default for BuildConfig {
@@ -614,6 +767,9 @@ impl Default for BuildConfig {
             cxx: "g++".into(),
             cflags: cflags.map(String::from).to_vec(),
             ldflags: vec!["-lm".into()],
+            makefile: "auto".into(),
+            plain_cflags: vec!["-Wall".into()],
+            upload_tools: myde_core::build::UPLOAD_TOOLS.map(String::from).to_vec(),
         }
     }
 }
@@ -898,5 +1054,65 @@ mod qa7_tests {
         assert_eq!(problems(&tool(1)), None);
         assert!(problems(&tool(TOOL_TIMEOUT_MAX + 1)).unwrap().contains("timeout"));
         assert!(problems(&tool(0)).unwrap().contains("timeout"));
+    }
+}
+
+#[cfg(test)]
+mod ex1_doc_tests {
+    use super::*;
+
+    fn doc(text: &str) -> DocConfig {
+        Config::parse(text).unwrap().doc
+    }
+
+    #[test]
+    fn man_sections_own_entry_then_built_in_then_default() {
+        let d = DocConfig::default();
+        assert!(d.inspect_numbers);
+        assert_eq!(d.man_program(), Some(vec!["man".to_string()]));
+        assert_eq!(d.man_sections("c"), ["3", "2"]);
+        assert_eq!(d.man_sections("shellscript"), ["1", "8"]);
+        let d = doc("[doc.man_sections]\nshellscript = [\"8\"]\ndefault = [\"1\"]\nmarkdown = []\nc = [\"x y\"]\n");
+        assert_eq!(d.man_sections("shellscript"), ["8"]);
+        assert_eq!(d.man_sections("plaintext"), ["1"], "default for the others");
+        assert_eq!(d.man_sections("cpp"), ["3", "2"], "C/C++ keep their built-in entry");
+        assert!(d.man_sections("markdown").is_empty(), "[] = no man");
+        assert_eq!(d.man_sections("c"), ["3", "2"], "a broken entry falls back");
+        assert_eq!(doc("[doc]\nman_command = []\n").man_program(), None);
+        assert_eq!(doc("[doc]\nman_command = [\" \"]\n").man_program(), Some(vec!["man".to_string()]));
+        let own = doc("[doc]\nman_command = [\"man\", \"-L\", \"de\"]\n").man_program().unwrap();
+        assert_eq!(own, ["man", "-L", "de"]);
+    }
+
+    #[test]
+    fn doc_problems_name_the_entry() {
+        assert_eq!(problems("[doc]\ninspect_numbers = false\nman_command = []\n"), None);
+        assert_eq!(problems("[doc.man_sections]\nc = [\"3\", \"3p\"]\ndefault = []\nplaintext = []\n"), None);
+        let p = problems("[doc.man_sections]\nshellscript = [\"8; rm\"]\n").unwrap();
+        assert!(p.contains("[doc.man_sections] shellscript: Abschnitte"), "{p}");
+        let p = problems("[doc]\nman_command = [\"\"]\n").unwrap();
+        assert!(p.contains("[doc] man_command: das Programm"), "{p}");
+        let p = problems("[doc]\nman_sektionen = 1\n").unwrap();
+        assert!(p.contains("unbekannt: [doc] man_sektionen"), "{p}");
+        // A wrong type makes the file unusable like everywhere else, with the line named.
+        assert!(Config::parse("[doc.man_sections]\nc = 3\n").unwrap_err().contains("Zeile 2"));
+    }
+}
+
+#[cfg(test)]
+mod ex1_media_tests {
+    use super::*;
+
+    #[test]
+    fn media_limits_fall_back_and_are_reported() {
+        let cfg: Config = toml::from_str("[media]\nmax_mb = 0\nmax_megapixels = 65\nrefresh_ms = 10\n").unwrap();
+        assert_eq!(cfg.media.limits(), MediaConfig::default().limits());
+        assert_eq!(MediaConfig::default().limits().0, 32 * 1024 * 1024);
+        let msg = problems("[media]\nmax_mb = 0\nrefresh_ms = 10\n").unwrap();
+        assert!(msg.contains("[media] max_mb = 0 geht nicht (1 bis 1024)") && msg.contains("refresh_ms = 10"), "{msg}");
+        assert_eq!(problems("[media]\npreview = false\nmax_mb = 2\n"), None);
+        assert!(problems("[media]\nvorschau = 1\n").unwrap().contains("[media] vorschau"));
+        let cfg: Config = toml::from_str("[media]\nmax_mb = 2\nmax_megapixels = 1\nrefresh_ms = 100\n").unwrap();
+        assert_eq!(cfg.media.limits(), (2 * 1024 * 1024, 1_000_000, std::time::Duration::from_millis(100)));
     }
 }

@@ -258,6 +258,7 @@ impl App {
             Overlay::Recovery(_) => self.recovery_key(k),
             Overlay::History(_) => self.history_key(k),
             Overlay::Doc(_) => self.doc_key(k),
+            Overlay::ManPage(_) => self.man_prompt_key(k),
             Overlay::Pick(_) => self.pick_key(k),
             #[cfg(feature = "lsp")]
             Overlay::Rename(_) => self.rename_key(k),
@@ -445,6 +446,13 @@ impl App {
                 return;
             }
         }
+        // The picture window lies over code and notes: a click or drag on it stops there.
+        if matches!(m.kind, MouseEventKind::Down(_) | MouseEventKind::Drag(_))
+            && matches!(self.overlay, Overlay::None | Overlay::Find(_))
+            && self.layout.preview.contains(Position::new(m.column, m.row))
+        {
+            return;
+        }
         if matches!(m.kind, MouseEventKind::Down(_)) {
             // A click moves the caret without an action: popups and template fields would refer to the old place.
             self.completion = None;
@@ -609,7 +617,7 @@ impl App {
                     dv.doc.set_sels(Selections::caret(pos));
                     self.mouse.drag_anchor = None;
                     #[cfg(feature = "lsp")]
-                    if self.action_on("GotoDeclaration") {
+                    if self.action_on("GotoDeclaration") && crate::hexview::refuses(self, "GotoDeclaration").is_none() {
                         self.goto_declaration();
                     }
                     return;

@@ -38,7 +38,7 @@ impl Query {
     }
 }
 
-const MAX_MATCHES: usize = 10_000;
+pub const MAX_MATCHES: usize = 10_000;
 
 pub fn find_all(rope: &Rope, re: &Regex) -> Vec<(usize, usize)> {
     let text = rope.to_string();

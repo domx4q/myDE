@@ -64,6 +64,8 @@ pub enum Overlay {
     /// Ctrl+F11: waits for the bookmark's mnemonic.
     Mnemonic,
     Doc(DocState),
+    /// „Handbuch öffnen…“: the page name.
+    ManPage(TextField),
     Pick(PickState),
     #[cfg(feature = "lsp")]
     Rename(RenameState),

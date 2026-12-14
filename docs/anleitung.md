@@ -17,7 +17,7 @@ Inhalt: [Klausurrechner](#checkliste-für-den-klausurrechner) · [Probelauf](#pr
 Der Rechner in der Klausur ist offline – was fehlt, lässt sich dort nicht nachinstallieren.
 Diese Pakete vorher installieren lassen:
 
-    sudo apt install gcc gdb make cmake clangd clang-format man-db manpages-dev kitty poppler-utils xdg-utils xclip shellcheck shfmt sqlite3 sqlformat
+    sudo apt install gcc gcc-multilib gdb make cmake clangd clang-format man-db manpages-dev kitty poppler-utils xdg-utils xclip shellcheck shfmt sqlite3 sqlformat
 
 `myde --check` prüft alles, was die eingebauten Funktionen brauchen (auch Formatierer und
 Sprachserver anderer Sprachen), und nennt am Ende alle fehlenden Pakete in **einer**
@@ -26,10 +26,11 @@ Sprachserver anderer Sprachen), und nennt am Ende alle fehlenden Pakete in **ein
 | Paket | bringt | ohne es |
 |---|---|---|
 | gcc | Bauen und Ausführen (Shift+F10), Speicherprüfung | kein Bauen |
+| gcc-multilib | `-m32`: 32-Bit-Programme (Speicherformate, `sizeof` wie in alten Klausuren) | nur 64 Bit |
 | gdb | Debugger (Shift+F9, ab Version 14) | kein Debugger; Bauen und Starten gehen |
 | clangd | Completion, Fehleranzeige, Navigation, Umbenennen | einfacher Ersatz ([C ohne clangd](#c-ohne-clangd)) |
 | clang-format | Formatieren (Ctrl+Alt+L) | kein Formatieren |
-| man-db, manpages-dev | Doku zu printf & Co. (Ctrl+Q; `man` ist auf Desktop-Debian meist schon da) | Ctrl+Q nur mit clangd-Infos |
+| man-db, manpages-dev | Handbuchseiten für C (printf, read …) und Befehle (sed, ip, iptables) über Ctrl+Q; `man` ist auf Desktop-Debian meist schon da | Ctrl+Q nur mit clangd-Infos |
 | make, cmake | Projekte mit Makefile / CMakeLists.txt | nur automatischer Bau |
 | kitty | Terminal, das alle Tasten meldet (Ctrl+Shift+…, doppeltes Shift); zeigt Bilder in den Notizen | myDE läuft im vorhandenen Terminal, manche Tasten fehlen |
 | poppler-utils | Text aus PDFs in den Notizen (`pdftotext`) | nur PDFs, für die `scripts/release.sh` den Text vorbereitet hat |
@@ -45,6 +46,14 @@ die bessere Wahl – `myde --check` sagt es dann dazu.
 
 Sind clangd oder clang-format nur mit Versionsnummer installiert (`clangd-19`,
 `/usr/lib/llvm-19/bin/clangd`), nimmt myDE die neueste davon.
+
+Nicht für myDE, aber für die Aufgaben der Kurse (Glossar-Einträge zu diesen Befehlen; ihre
+Handbuchseiten kommen mit den Paketen):
+
+    sudo apt install mmv libjpeg-turbo-progs imagemagick netpbm xxd bsdextrautils netcat-traditional sipcalc recode
+
+Abgabe als Archiv mit Prüfsumme: den Block `[tools.abgabe]` aus [Eigene Aktionen](#eigene-aktionen)
+vorher in die `config.toml` kopieren und einmal ausprobieren.
 
 ## Probelauf (z. B. im Praktikum am Klausurrechner)
 
@@ -234,13 +243,39 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
   Betrachter (`xdg-open`).
 - Verknüpfungen (Symlinks) im Notizordner werden übergangen – Dateien bitte hineinkopieren.
 
+### Bilder (PBM, PGM, PPM, XBM)
+
+PBM/PGM/PPM (`P1` bis `P6`) und XBM zeigt myDE selbst als Blockgrafik, in jedem Terminal und in
+`myde-gui` (ein Zeichen `▀` = zwei Pixel übereinander; schwarz auf weiß wie auf Papier):
+
+- Im Notizbereich erscheint eine solche Notiz als Bild unter der Infozeile (Größe, Maßstab).
+  Bei XBM und der Textform `P1` bis `P3` zeigt `F4` statt des Bildes den Quelltext (wie jede
+  Notiz schreibgeschützt; Ctrl+Shift+A „Bildvorschau“ zeigt das Bild daneben).
+- Ctrl+Shift+A „Bildvorschau“ zeigt das Bild der aktiven Datei – im Projektbaum (`Alt+1`) der gewählten –
+  rechts neben dem Code; die Tasten bleiben im Editor. Eine `.pbm`/`.pgm`/`.ppm` wird von der Platte
+  gelesen und neu gezeigt, sobald sie sich ändert: Fenster offen lassen, `Shift+F10` – das Programm
+  schreibt `test.pbm` neu, das Bild folgt. Gibt es die Datei noch nicht, wartet das Fenster auf sie.
+  In einer `.c`-, `.h`- oder `.xbm`-Datei im Editor zeigt es das erste XBM-Array
+  (`#define name_width`, `name_height`, `name_bits[] = { … }`) aus dem Text im Editor, auch
+  ungespeichert, und folgt beim Tippen. Ebenso eine im Editor offene Textform `P1` bis `P3`; die
+  Binärformate `P4` bis `P6` und Tabs in der Hex-Ansicht zeigen die Datei auf der Platte. Ein
+  Mausklick auf das Fenster bleibt dort (schließt es nicht); steht die Einfügemarke unter dem Fenster,
+  zeigt das Terminal dort keinen Cursor – `Esc` schließt das Fenster.
+- Kleine Bilder werden vergrößert („vergrößert 4:1“), große verkleinert („verkleinert 1:2“; dünne
+  schwarze Linien bleiben sichtbar). Fehlen Daten, zeigt es den vorhandenen Teil und „Datei
+  unvollständig (… von … Pixeln)“; ein überzähliges Byte, ein Wert, der keine Zahl ist, oder eine
+  Höhe wie `(printf ("…"), 12)` werden genannt.
+- `Esc` (wenn im Editor sonst nichts zu schließen ist) oder dieselbe Aktion noch einmal schließt das
+  Fenster. Abschalten und Grenzen: `[media]` in `config.toml` (siehe „Bilder (Blockgrafik)“ unter
+  „Nachträglich anpassen“).
+
 ## Wichtige Tasten
 
 | Taste | Funktion |
 |---|---|
 | Ctrl+Space | Completion (C: `p.` auf einem Zeiger wird beim Übernehmen zu `p->`) |
 | Ctrl+P | Parameter-Info (folgt dem Caret von Argument zu Argument) |
-| Ctrl+Q | Doku (`Ctrl+C` im Fenster kopiert sie) |
+| Ctrl+Q | Doku (`Ctrl+C` im Fenster kopiert sie): auf einer Zahl, einem Zeichen, einer IP-Adresse oder einer Markierung erst Bits und Bytes, sonst Hover des Sprachservers und Handbuchseite (`man`, Abschnitt je Sprache) – siehe [Zahlen, Bytes und Handbuch](#zahlen-bytes-und-handbuch-ctrlq) |
 | Ctrl+F1 | ganze Fehlermeldung am Caret (`Ctrl+C` kopiert sie) |
 | Ctrl+B / Ctrl+Klick | zur Definition |
 | Ctrl+Shift+B | zur Typdeklaration (des Typs der Variablen am Caret; braucht den Sprachserver) |
@@ -271,8 +306,9 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
 | Ctrl+Alt+S | Einstellungen (landen in `config.toml`, wirken sofort; Sprachserver und Funktionen nach Neustart) |
 | Ctrl+D im Projektbaum | Datei mit einer anderen vergleichen (im Editor: Ctrl+Shift+A „Compare Two Files“, „Compare Clipboard With Selection“); ab 120 Spalten nebeneinander |
 | Ctrl+Shift+A „TODO“ | alle `TODO`/`FIXME`-Kommentare des Projekts, Tippen filtert, Enter springt |
+| Ctrl+Shift+A „Bildvorschau“ | PBM/PGM/PPM-Bild (oder XBM-Array im Quelltext) rechts als Blockgrafik, folgt der Datei bzw. dem Text; `Esc` schließt (siehe „Bilder (PBM, PGM, PPM, XBM)“) |
 | Ctrl+Alt+S › Editor › Klausurende | Restzeit neben der Uhr unten rechts (`11:30` → „noch 1:25“, rot unter 15 min) |
-| Shift+F1 | Glossar: Befehle und Syntax von Bash, SQL, C, Make, gdb suchen (siehe „Glossar“) |
+| Shift+F1 | Glossar: Befehle und Syntax von Bash, Netz, Krypto, SQL, C, HP, Make, gdb suchen (siehe „Glossar“) |
 | Ctrl+Alt+Shift+Einfg | neue Scratch-Datei zum Ausprobieren (`Shift+F10` startet sie); Liste: Ctrl+Shift+A „Show Scratch Files“ |
 | Ctrl+F / Ctrl+R | Suchen / Ersetzen; `Alt+C` Groß/Klein, `Alt+W` ganze Wörter, `Alt+X` Regex (im Ersatz dann `$1` Gruppe, `\n` Zeilenumbruch, `\t` Tab, `\\` und `\$` die Zeichen selbst) |
 | Ctrl+Shift+F / Ctrl+Shift+R | in Dateien suchen / ersetzen (geschlossene Dateien über 1 MB bleiben außen vor, die Fußzeile nennt ihre Zahl) |
@@ -299,6 +335,7 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
 | Ctrl+/ | Kommentar umschalten |
 | Ctrl+W | Auswahl erweitern |
 | Ctrl+G | Gehe zu Zeile |
+| Ctrl+Shift+A „Hex-Ansicht“ | Datei als Hex-Dump wie `hexdump -C` (so wie gespeichert, schreibgeschützt), nochmals: zurück; siehe „Hex-Ansicht“ |
 | Alt+Z | Zeilenumbruch (Soft-Wrap) im aktiven Tab an/aus |
 | Ctrl+Shift+Enter | Anweisung vervollständigen (`)`, `;`, `{ }`, Python `:`) |
 | Alt+/ (Alt+Shift+/) | Wort aus dem Text vervollständigen, nochmals: nächster (voriger) Vorschlag |
@@ -320,6 +357,44 @@ gleich viele sind), ebenso bei Completion und `Alt+/`; mehr als 10 MB auf einmal
 („Zu viel Text zum Einfügen (über 10 MB)“, wie Vims `1000p`).
 
 GNOME Terminal nimmt einige Tasten selbst – siehe [GNOME Terminal einrichten](#gnome-terminal-einrichten).
+
+## Hex-Ansicht
+
+Eine Binärdatei (ein Null-Byte in den ersten 8 KB: JPEG, `a.out`, mit `fwrite` geschriebene Zahlen;
+außerdem jede Datei mit der Endung `.pbm`/`.pgm`/`.ppm`/`.pnm`, die mit `P4`/`P5`/`P6` beginnt, auch ein
+abgeschnittenes Bild; eine `.txt`, `.md`, `.c` … mit „P4 2024 Projektplan“ bleibt Text) öffnet als Hex-Dump im
+Format von `hexdump -C`; der Tab heißt dann z. B. `test.pbm [hex]`, die Statusleiste sagt
+„Hex-Ansicht (schreibgeschützt)“:
+
+```
+00000000  50 34 0a 31 34 20 31 34  0a 00 00 3f f0 40 08 80  |P4.14 14...?.@..|
+00000010  ff d9                                             |..|
+00000012
+```
+
+Links der Offset (hex), dann 16 Bytes in zwei Achtergruppen, rechts die Zeichen (`.` für alles
+außer ASCII 32–126); die letzte Zeile ist die Länge. Anders als `hexdump -C` fasst myDE gleiche Zeilen
+nicht zu `*` zusammen (wie `hexdump -Cv`): jedes Byte steht an seinem Platz.
+
+Ctrl+Shift+A „Hex-Ansicht“ schaltet jeden Tab um – auch eine Textdatei (`ü` sind die Bytes `c3 bc`,
+ein Windows-Zeilenende `0d 0a`). Gezeigt wird immer die Datei auf der Platte; Ungespeichertes
+speichert myDE vorher (wie Autosave es gleich täte). Nochmals Ctrl+Shift+A „Hex-Ansicht“: zurück in den
+Editor mit Caret und Undo; eine Binärdatei zeigt dann den alten unlesbaren Text.
+
+- Lesen, Markieren, `Ctrl+C`, Blättern und Suchen gehen wie überall. `Ctrl+F` mit Bytes
+  (`ff d9`, mindestens zwei, durch Leerzeichen getrennt) findet sie auch über die Lücke zwischen
+  den Achtergruppen und über Zeilenenden; anderes (`ffd9`, ein Wort, ein Regex) sucht im Text des
+  Dumps, also auch in der Zeichenspalte rechts.
+- `Ctrl+G` nimmt neben einer Zeile auch einen Offset: `0x1f0`.
+- Schreibgeschützt: nichts aus dem Dump landet je in der Datei, im Journal, in der Local History
+  oder beim Sprachserver; Formatieren, Lesezeichen, Haltepunkte und die Sprachserver-Aktionen
+  sagen „Hex-Ansicht: nicht für den Dump“.
+- Schreibt ein Programm die Datei neu, lädt die Ansicht ohne Rückfrage neu.
+- Größere Dateien als 16 MiB zeigt sie nur bis dahin (die Statusleiste sagt „nur die ersten … von
+  … Bytes“; `[editor] hex_view_max_mib`).
+- Eine Zeile ist 78 Zeichen breit; ist das Fenster schmaler, schneidet der Editor rechts ab wie bei jeder
+  langen Zeile (`Alt+Z` bricht um).
+- Ohne Hex-Ansicht öffnen Binärdateien wie früher: `[editor] hex_view_binary = false`.
 
 ## Debugger (C und C++)
 
@@ -349,11 +424,58 @@ Braucht gdb ab Version 14 (Debian 13: 16; Debian 12 hat nur 13 – dann meldet `
 Ein anderes gdb oder eigene gdb-Optionen: `[debugger] command`, siehe
 [Ausführen und Debuggen](#ausführen-und-debuggen).
 
+## Zahlen, Bytes und Handbuch (Ctrl+Q)
+
+`Ctrl+Q` auf einer Zahl – in C, Markdown, Shell, Text, mit und ohne clangd – zeigt eine Tabelle:
+dezimal, hex, oktal, binär, die Deutung als unsigned und signed (Zweierkomplement) für 8, 16, 32
+und 64 Bit und die Bytes in little- und big-endian samt ASCII. Mit clangd steht dessen Hover
+darunter. Beispiele:
+
+| Caret auf / markiert | zeigt u. a. |
+|---|---|
+| `1819042120` | `0x6C6C6148`, Bytes little-endian `48 61 6C 6C` „Hall“ |
+| `-1`, `255` | `0xFF`; als `int8_t` −1 |
+| `0x2A`, `0b101010`, `052`, `'*'`, `42u`, `1'000'000` | jede C-Schreibweise, auch Zeichen wie `'\n'` |
+| `42₁₆`, `17₈`, `0010 0000₂` (markiert) | Zahlen mit tiefgestellter Basis wie in den Aufgaben |
+| `0.1f`, `1e-3`, `0x1p3` | float und double: Vorzeichen, Exponent (mit Bias), Mantisse, gespeicherter Wert `0.100000001490116119384765625` |
+| `192.168.192.0/25` | Netzmaske, Netz, Broadcast, erster/letzter Host, Anzahl |
+| `255.255.240.0` | `/20` (oder „keine gültige Netzmaske“) |
+| `010.1.1.1`, `0.0.0.0` | Warnung: `ping` (inet_aton) liest `010` oktal = 8; `0.0.0.0` als Maske = `/0` |
+| `44696573206973742065696e` (auch `44 69 65 73`, `\x44\x69`) | die Bytes als Text „Dies ist ein“ |
+| `25928, 27756, 33` (markiert) | die Werte eines Felds als Bytes und Text („Hello, world!“) |
+| `cafe1234` (Caret) | Hex-Text, der mit einem Buchstaben beginnt: ab 8 Zeichen und mit mindestens einer Ziffer; `deadbeef` ist ein Wort – dafür markieren und „Wert untersuchen“ |
+| `72 65 76 76` (markiert) | hex gelesen „revv“ und darunter dezimal gelesen „HALL“ (ASCII-Tabelle) |
+| `'\xff'`, `'\377'`, `'\u00e4'` | Wert in C mit gcc (x86, `char` signed): −1; `'\u00e4'` wie `'ä'`: U+00E4 und Mehrzeichen-Konstante 50084 |
+| anderer markierter Text | in Markdown- und Textdateien seine Bytes wie `xxd`; in Quelltext (C, Shell …) die Doku wie ohne Markierung – die Bytes dort mit „Wert untersuchen“ |
+
+Ein markiertes Wort (z. B. mit `Ctrl+W` auf `printf`) zeigt weiter seine Doku. `Ctrl+Shift+A` →
+„Wert untersuchen“ zeigt die Tabelle immer, auch wenn `Ctrl+Q` Zahlen nicht untersucht
+(`[doc] inspect_numbers = false`, siehe [Doku und Handbuch](#doku-und-handbuch)).
+
+In der Hex-Ansicht lesen `Ctrl+Q` und „Wert untersuchen“ die Bytes der Datei, nicht den Text der
+Anzeige: das Paar (oder ASCII-Zeichen) unter dem Caret, den Offset (hex) in der ersten Spalte,
+markierte Bytes auch über Offset- und ASCII-Spalte hinweg. Sprachserver und `man` fragt `Ctrl+Q`
+dort nicht.
+
+Handbuchseiten: In C/C++ sucht `Ctrl+Q` zuerst in Abschnitt 3 (Bibliothek), dann 2 (Systemaufrufe:
+`open`, `read`, `fork`); in Shell-Skripten, Markdown, Text und allen anderen Dateien zuerst in 1 und
+8 (`sed`, `ssh`, `tcpdump`, `iptables`), dann überall. Namen wie `iptables-save`, `mount.cifs` oder
+`g++` gehen auch; Optionen (`-la`) und Pfade nie. Die Überschrift nennt den Abschnitt: `── man 8
+iptables ──`. `Ctrl+Shift+A` → „Handbuch öffnen…“ fragt nach einer Seite (`iptables`, `8 iptables`,
+`iptables(8)`) – auch ohne offene Datei; gibt es keine, steht dort die Liste von `man -k` („ähnliche
+Seiten“). Fehlt eine Seite ganz: Pakete `manpages` und `manpages-dev` (Abschnitte 2 und 3) bzw. das
+Paket des Programms.
+
 ## Glossar
 
-`Shift+F1` (oder `Ctrl+Shift+A` → „Glossar“) sucht in rund 160 Einträgen zu Bash, SQL (SQLite und
+`Shift+F1` (oder `Ctrl+Shift+A` → „Glossar“) sucht in rund 225 Einträgen zu Bash, SQL (SQLite und
 PostgreSQL), C, Make und gdb – auch mit ungefährer Beschreibung: „zeilen zählen“ findet `wc -l`,
-„speicher reservieren“ `malloc`, „linke tabelle alle“ `LEFT JOIN`. Unten steht eine Vorschau, `Enter`
+„speicher reservieren“ `malloc`, „linke tabelle alle“ `LEFT JOIN`. Für die Klausuren kommen dazu
+**Netz** (`ip`, Netzmasken, Ports, `ssh -L/-R`, `tcpdump`, `iptables`, HTTP/SMTP von Hand),
+**Krypto** (RSA, Diffie-Hellman, Hash/Signatur, Salt, `sha256sum`, `openssl`, `gpg`) und **HP**
+(Endianness, struct-Padding mit `-m32`/`-m64`, Zweierkomplement, IEEE 754, Portregister, Landau,
+PBM/XBM, gcc-Warnungen): „netzmaske“ findet die CIDR-Tabelle, „datei minus löschen“ `rm --`,
+„port weiterleiten“ `ssh -L / -R`. Unten steht eine Vorschau, `Enter`
 zeigt den ganzen Eintrag, `Ctrl+C` kopiert ihn (oder einen markierten Teil). Eigene Einträge:
 `glossary.toml` im Einstellungsordner, Format wie in `crates/myde/glossary.toml`; gleiches `topic`
 und `name` ersetzen einen eingebauten Eintrag, mit `disabled = true` statt `text` verschwindet er.
@@ -366,7 +488,7 @@ Vorschlagsliste offen, übernimmt das erste `Tab` den Vorschlag), gleiche Felder
 
 | Sprache | Kürzel |
 |---|---|
-| C | `main` `maina` `prog` `fn` · `fori` `forr` `while` `do` `if` `ife` `sw` · `pf` `sf` `fpf` `inc` `incl` `def` `guard` · `st` `en` `node` `forl` (Liste durchlaufen) · `mal` `fop` `fgl` (Zeile lesen) `gc` (Zeichen bis EOF) `args` · `pa` (Array ausgeben) `swap` `cmp` `qs` (qsort) · Bits: `bset` `bclr` `btog` `btst` `pbin` (binär ausgeben) |
+| C | `main` `maina` `prog` `fn` · `fori` `forr` `while` `do` `if` `ife` `sw` · `pf` `sf` `fpf` `inc` `incl` `def` `guard` · `st` `en` `node` `forl` (Liste durchlaufen) · `mal` `fop` `fgl` (Zeile lesen) `gc` (Zeichen bis EOF) `args` · `pa` (Array ausgeben) `swap` `cmp` `qs` (qsort) · Bits: `bset` `bclr` `btog` `btst` `pbin` (binär ausgeben) · Bilder: `pbm` (PBM-Datei schreiben: `pbm_open`, `pbm_line`, `pbm_close`) `pxbm` (XBM-Array als Text ausgeben) |
 | C++ | `main` (iostream) `cout` `cin` `fore` `vec` `cls` `uns`, dazu alle von C |
 | Python | `main` `def` `cls` `fori` `for` `ife` `try` `with` `inp` `pf` (f-String) `lc` |
 | Java | `main` `psvm` `sout` `souf` `fori` `fore` `if` `try` `sc` (Scanner) `cls` |
@@ -376,7 +498,7 @@ Vorschlagsliste offen, übernimmt das erste `Tab` den Vorschlag), gleiche Felder
 | Shell | `sh` `if` `ife` `for` `fori` `while` `case` `fn` `args` |
 | SQL | `sel` `selj` `selg` `ins` `upd` `del` `ct` `fk` `view` · PostgreSQL: `pg` `ctpg` `insr` `ups` |
 | Makefile | `make` (Gerüst für ein C-Programm) `rule` |
-| Markdown | `code` `tbl` |
+| Markdown | `code` `tbl` · Klausur: `kl` (Antwortdatei mit Name, Matrikelnummer, Aufgabe 1) `aufg` (weitere Aufgabe) |
 
 Eigene Vorlagen in `templates.toml` im Einstellungsordner (Format und Beispiele: die eingebauten in
 `crates/myde/templates.toml`); gleiches Kürzel und gleiche Sprache ersetzen eine eingebaute, und
@@ -495,6 +617,37 @@ Makefile im Projektordner verwenden. Vorlage: [`docs/beispiele/gtk/`](beispiele/
 und `main.c`, apt: `make gcc pkg-config libgtk-4-dev`). Das Makefile schreibt auch
 `compile_flags.txt`, damit clangd und die Fehleranzeige `<gtk/gtk.h>` finden. Nach `make` startet
 myDE das Programm, das wie die geöffnete Datei heißt (`main.c` → `main`), sonst das neueste.
+Ein Programm, das myDEs automatischer Bau (oder „Ausführen wie in der Aufgabe“) geschrieben hat,
+zählt dabei nicht, solange es unverändert ist: myDE merkt sich Pfad, Zeitstempel und Größe jedes
+selbst gebauten Programms (pro Projekt im Zustandsordner, `~/.local/state/myde/autobuilds/`).
+Schreibt make dieselbe Datei neu, ist es wieder das Programm von make. Nach CMake zählen in `build/`
+nur Ziele von CMake (`build/CMakeFiles/<name>.dir`); Programme anderswo (z. B.
+`CMAKE_RUNTIME_OUTPUT_DIRECTORY`) zählen weiter. Ist der Zustandsordner nicht beschreibbar, merkt
+myDE sich nichts – dann kann ein altes `build/<name>` wie früher wieder zur Wahl stehen.
+
+**Makefile, das die Datei nicht baut:** `make` läuft für eine C-/C++-Datei nur, wenn das Makefile
+sie plausibel baut. myDE liest es dafür nur (es führt nichts daraus aus): Das Standardziel (das
+erste Ziel, kein Muster wie `%.o`, nichts mit Punkt vorn wie `.PHONY`) muss für diesen Rechner
+übersetzen – `gcc`, `cc`, `clang`, `$(CC)`, `make`, `cmake` im Befehl, auch über Vorbedingungen und
+eingebaute Regeln wie `prog: prog.c` – oder `all` bzw. wie die Datei heißen. Hat die Datei ein
+eigenes `main()`, muss das Makefile sie außerdem nennen (`aufgabe.c`, `aufgabe.o`, Ziel `aufgabe`,
+`$(wildcard …)`; Listen wie `$(SRC:%.c=%.o)`, `$(patsubst …)`, `$(addprefix …)` rechnet myDE aus). Erreicht das Standardziel die Datei nicht, ein Ziel gleichen Namens baut sie aber
+(nennt `aufgabe.c`/`aufgabe.o` oder `-o aufgabe`), startet `make aufgabe`. Kommt irgendwo in der
+Kette ein Compiler für einen anderen Prozessor vor, gilt das ganze Makefile als fremd. Ein Makefile
+ohne eigene Ziele, nur mit `include`, nimmt weiter make. Sonst – Standardziel wie `download`, `clean`, `flash`, nur ein Compiler für
+einen anderen Prozessor (`avr-gcc`, `arm-none-eabi-gcc`, `-mmcu=`) oder ein Makefile nur für andere
+Programme – baut myDE automatisch wie ohne Makefile (mit `CMakeLists.txt` daneben: CMake), und die
+erste Zeile im Run-Fenster sagt warum, z. B. „Makefile baut aufgabe-2 nicht (Standardziel
+„download“) – automatischer Bau“. Das gilt für `Shift+F10`, `Ctrl+F9` und `Shift+F9`; in der Datei
+`Makefile` selbst startet `Shift+F10` immer `make`. Ebenso bei CMake: Hat die Datei ein eigenes
+`main()` und nennt die `CMakeLists.txt` sie nirgends mit ihrem Pfad relativ zu sich (`aufgabe-2.c`,
+`./aufgabe-2.c`, `${CMAKE_CURRENT_SOURCE_DIR}/aufgabe-2.c`; eine Datei in `src/` als
+`src/aufgabe-2.c` – ein `sub/aufgabe-2.c` ist eine andere Datei, ein Pfad mit einer anderen
+Variablen wie `${SRC_DIR}/aufgabe-2.c` zählt nicht) und holt keine
+Dateien per `file(GLOB …)`/`aux_source_directory`, baut myDE sie automatisch („CMakeLists.txt baut
+aufgabe-2 nicht – automatischer Bau“). Unterordner mit eigener `CMakeLists.txt`
+(`add_subdirectory`) liest myDE nicht. Einstellbar mit `[build] makefile` (siehe
+[Ausführen und Debuggen](#ausführen-und-debuggen)).
 
 **Run-Konfigurationen** (`Alt+Shift+F10`): Argumente, Eingabedatei für stdin (`< eingabe.txt`),
 Umgebung (`NAME=wert`) und Arbeitsordner je Hauptdatei, gespeichert in `.myde/run.toml` im
@@ -512,6 +665,21 @@ automatischen Bau, den Debugger und die Fehleranzeige ohne clangd (clangd liest 
 gespeichert wird in `.myde/build.toml` des (Unter-)Projekts; alle Felder leer löscht die Datei. Die
 globalen Optionen bleiben unter Ctrl+Alt+S › Bauen. `-m32` braucht `sudo apt install gcc-multilib`
 (fehlt es, sagt das Run-Fenster das). Mit Makefile/CMake gelten deren eigene Flags.
+
+**Ausführen wie in der Aufgabe** (Ctrl+Shift+A „Ausführen wie in der Aufgabe“, ohne eigene Taste):
+Klausurprogramme enthalten absichtlich undefiniertes Verhalten (Pufferüberlauf, `printf("%s", &s)`),
+und die Aufgabe fragt nach der Ausgabe mit `gcc -Wall datei.c`. Der normale Bau (`Shift+F10`) bricht
+dort mit AddressSanitizer ab. Diese Aktion baut dieselben Dateien nur mit `[build] plain_cflags`
+(Vorgabe `-Wall`) plus den Optionen aus `cflags` und „Compiler-Optionen …“, die das Programm ändern
+(`-m32`, `-m64`, `-std=…`, `--std=…`, `-ansi`, `-D…`, `-U…`, `-I…`, `-isystem …`,
+`-fno-stack-protector`, `-no-pie`, `-fno-pie`, `-static`, `-z …`, `-Wl,-z,…`), und den
+Linker-Optionen (`-lm`), also ohne
+`-fsanitize` und `-O3`, nach `build/.plain/<name>` (getrennt vom normalen Bau; der Ordner ist versteckt, damit er nicht mit
+dem Programm einer Aufgabe `plain.c` zusammenstößt) und startet es im
+Run-Fenster wie `Shift+F10`. Die erste Zeile sagt „Wie in der Aufgabe: ohne Sanitizer …“, darunter
+steht der ganze gcc-Befehl. `Ctrl+F5` wiederholt diese Variante, `Ctrl+F2` hält an, `Shift+F10`
+baut wieder normal. Mit Makefile/CMake baut sie wie `Shift+F10` (die Flags stehen im Makefile);
+für andere Sprachen gibt es sie nicht.
 
 `Shift+F10` startet je nach Datei:
 
@@ -547,7 +715,7 @@ allen Tasten ohne kitty: `Ctrl+Shift+…`, Doppel-Shift, AltGr-Zeichen. Dateien 
 Schrift: `fc-match monospace`, sonst DejaVu/Noto/Liberation Mono; eigene mit
 `MYDE_GUI_FONT=/pfad/schrift.ttf`, Größe `MYDE_GUI_SIZE=18` (Pixel bei 100 % Bildschirm-Skalierung; HiDPI vergrößert passend)
 oder dauerhaft in `config.toml` unter `[gui]` (siehe „Farben und Schrift“). Fenster schließen = Beenden wie
-`Ctrl+Shift+Q`. Bilder in Notizen zeigt nur kitty.
+`Ctrl+Shift+Q`. PNG-Bilder in Notizen zeigt nur kitty (PBM/PGM/PPM/XBM als Blockgrafik auch hier).
 
 Im Fenster sehen Dialoge, Popups, Tabs und Eingabefelder wie Fensterelemente aus: Schatten, runde
 Ecken, Kopfleiste, durchgehende Linien, blaue Linie unter dem aktiven Tab. Der Text bleibt im
@@ -694,7 +862,8 @@ Was gewinnt, von oben nach unten:
 
 1. eine Run-Konfiguration der Datei (`Alt+Shift+F10`) – mit ihr startet der automatische Befehl samt
    ihren Argumenten;
-2. die Bauweise des Projekts: `Makefile`/`CMakeLists.txt` bei C und C++, `Cargo.toml` bei Rust
+2. die Bauweise des Projekts: `Makefile` (wenn es die Datei baut, `[build] makefile`)/`CMakeLists.txt`
+   bei C und C++, `Cargo.toml` bei Rust
    (`cargo run`), ein Kommentar `-- postgres: …`/`-- sqlite: …` in einer SQL-Datei;
 3. `[run.<sprache>] command`;
 4. der automatische Befehl (Tabelle oben).
@@ -704,6 +873,23 @@ eine Quelldatei mit `main()`; aus einer Hilfsdatei startet `Shift+F10` wie immer
 `Ctrl+F9` (nur bauen) und `Shift+F9` (Debugger) bauen immer wie gewohnt – ein eigener Befehl liefe
 nicht unter gdb. Run-Fenster, Fehlerstellen, `Ctrl+F5` und `Ctrl+F2` funktionieren wie sonst; fehlt das
 Programm, sagt das Run-Fenster „… nicht gefunden“.
+
+**`[build] makefile`** (auch Ctrl+Alt+S › Bauen): `"auto"` (Vorgabe) nimmt ein Makefile nur, wenn es
+die Datei baut (siehe „Makefile, das die Datei nicht baut“ unter [Andere Sprachen](#andere-sprachen-alltags-ausgabe)),
+`"always"` immer (wie bis myDE 0.3), `"never"` nie – dann bauen `Shift+F10`, `Ctrl+F9` und `Shift+F9`
+jede C-/C++-Datei automatisch (eine `CMakeLists.txt` gilt weiter, dann für jede Datei; mit
+`"always"` ebenso). Einen anderen Wert meldet die
+Statuszeile bzw. `myde --check`, und `"auto"` gilt.
+
+**`[build] plain_cflags`** (Vorgabe `["-Wall"]`, auch Ctrl+Alt+S › Bauen): die Compiler-Optionen von
+„Ausführen wie in der Aufgabe“ statt `cflags`, z. B. `["-Wall", "-std=c99"]`; `[]` baut ganz ohne.
+
+**`[build] upload_tools`** (auch Ctrl+Alt+S › Bauen): Programme, die nur ein fertiges Programm auf
+eine Platine laden. Ein Standardziel `all:` (oder wie die Datei), dessen Befehl eines davon aufruft,
+baut nichts – `Shift+F10` baut die Datei dann automatisch („Makefile-Ziel „all“ lädt nur hoch
+(avrdude) – automatischer Bau“). Vorgabe `["avrdude", "dfu-util", "st-flash", "openocd", "esptool",
+"esptool.py", "picotool", "download.sh", "flash.sh", "upload.sh"]`; myDE vergleicht den Dateinamen
+jedes Worts im Befehl, auch in einem Shell-Kommentar, und führt nichts davon aus.
 
 **`[debugger] command`** ist das gdb für `Shift+F9` und `myde --check`, z. B. `["gdb-multiarch"]` oder
 `["/opt/gdb/bin/gdb", "-ex", "set print pretty on"]`. myDE hängt seine Optionen (`-q -nx … -i dap`)
@@ -880,6 +1066,65 @@ Argument, auch mit Leerzeichen; andere `{…}` bleiben stehen. Das Programm läu
 - `output = "run"` ohne Run-Fenster (Funktion `run` abgeschaltet oder nicht eingebaut): eine Meldung,
   dann `output = "message"` nehmen.
 
+**Beispiel: Abgabe-Archiv für die Klausur.** Hochgeladen wird **eine** Archivdatei (tar.gz, tar.bz2,
+tar.xz, zip oder 7z), ihre Prüfsumme gehört auf das Klausurblatt – welches Verfahren, steht dort
+nicht, darum zeigt das Tool SHA-256 und MD5. Der Block speichert alle Dateien, packt den
+Projektordner (`{root}`) nach `~/abgabe-<ordner>-<JJJJMMTT-HHMM>.tar.gz` und zeigt Archiv, Inhalt und
+Prüfsummen in einem Fenster (`Ctrl+C` kopiert). Ins Archiv kommen Quelltexte, Antworten (`.md`,
+`.txt`) und Skripte, nicht aber `build/`, `.myde/`, `.git/`, `*.o`, fertige Programme (ELF-Dateien
+wie `a.out`) und frühere Abgaben. Ordnernamen mit Leerzeichen und Dateien wie `-r *` sind kein
+Problem; ist der Projektordner das Home-Verzeichnis selbst, bricht es ab. Verknüpfungen (Symlinks)
+kommen nur als Verweis mit – Dateien von außerhalb des Projekts hineinkopieren. Aufruf: `Ctrl+Shift+A` →
+„Tool: abgabe“ (für eine Taste `key = "…"` ergänzen). Nach einer Änderung neu packen: die Prüfsumme
+gilt nur für genau diese Datei.
+
+```toml
+[tools.abgabe]
+command = ["bash", "-c", '''
+set -eu
+ordner=$(cd -- "$1" && pwd -P)
+if [ "$ordner" = / ] || [ "$ordner" = "$(cd -- "$HOME" && pwd -P)" ]; then
+  echo "Abbruch: $ordner ist kein Projektordner (Datei aus dem Projekt öffnen)"; exit 1
+fi
+name=$(basename -- "$ordner")
+archiv="$HOME/abgabe-$name-$(date +%Y%m%d-%H%M).tar.gz"
+liste=$(mktemp)
+trap 'rm -f -- "$liste"' EXIT
+cd -- "$ordner/.."
+# ohne build/ .myde/ .git/, Objektdateien, fertige Programme (ELF) und alte Abgaben
+find "./$name" -type d \( -name build -o -name .myde -o -name .git \) -prune -o \
+  \( -type f -o -type l \) ! -name '*.o' ! -name 'abgabe-*.tar.gz' -print0 |
+  while IFS= read -r -d '' f; do
+    [ "$(head -c 4 -- "$f" 2>/dev/null | od -An -tx1 | tr -d ' \n')" = 7f454c46 ] || printf '%s\0' "$f"
+  done >"$liste"
+tar -czf "$archiv" --no-recursion --null --verbatim-files-from -T "$liste"
+echo "Archiv: $archiv"
+echo "Inhalt:"
+tar -tzf "$archiv" | sed 's/^/  /'
+[ -s "$liste" ] || echo "  (leer – keine Datei gefunden)"
+echo
+sha256sum -- "$archiv" | cut -d' ' -f1 | sed 's/^/sha256: /'
+md5sum -- "$archiv" | cut -d' ' -f1 | sed 's/^/md5:    /'
+''', "abgabe", "{root}"]
+output = "message"
+save = true
+timeout = 60
+```
+
+### Doku und Handbuch
+
+In `[doc]` der `config.toml`; ohne Eintrag gilt der Standard:
+
+| Schalter | Standard | Was |
+|---|---|---|
+| `inspect_numbers` | `true` | `Ctrl+Q` auf einer Zahl, einem Zeichen, einer IP-Adresse oder Markierung zeigt Bits und Bytes (`false`: Hover und `man` wie früher; „Wert untersuchen“ bleibt) |
+| `man_command` | `["man"]` | Programm und erste Argumente, dahinter `-P cat <Abschnitt> <Wort>` bzw. `-k <Wort>`; `[]` schaltet Handbuchseiten ab, z. B. `["man", "-L", "de"]` |
+| `[doc.man_sections]` | c, cpp: `["3", "2"]`, sonst `["1", "8"]` | Abschnitte, die zuerst gesucht werden, je Sprache (Namen wie bei `[lsp.<id>]`, `plaintext` für Text, `default` = alle ohne eigenen Eintrag); danach sucht `man` überall; `[]` = keine Handbuchseite für diese Sprache |
+
+Beispiel: `[doc.man_sections]` mit `shellscript = ["8", "1"]` und `c = ["3", "3p", "2"]`. Ein Abschnitt
+ist ein kurzer Name aus Buchstaben und Ziffern (`1`, `8`, `3p`); andere Werte meldet die Statusleiste,
+dann gilt für diese Sprache der Standard. Die Breite der Seite folgt dem Doku-Fenster (`MANWIDTH`).
+
 ### Interne Fehler einer Komponente
 
 In `[robust]` der `config.toml`; ohne Eintrag gilt der Standard (siehe „Starten“):
@@ -891,6 +1136,22 @@ In `[robust]` der `config.toml`; ohne Eintrag gilt der Standard (siehe „Starte
 | `window_secs` | `60` | in so vielen Sekunden (1 bis 86400) |
 
 Andere Werte meldet die Statusleiste; dann gilt der Standard.
+
+### Bilder (Blockgrafik)
+
+In `[media]` der `config.toml` (PBM/PGM/PPM/XBM, siehe „Bilder (PBM, PGM, PPM, XBM)“); ohne Eintrag gilt
+der Standard:
+
+| Schalter | Standard | Was |
+|---|---|---|
+| `preview` | `true` | `false`: keine Bildvorschau, PBM/XBM-Notizen wieder als Text wie früher |
+| `max_mb` | `32` | größere Dateien werden nicht gezeigt (1 bis 1024) |
+| `max_megapixels` | `16` | größere Bilder (Millionen Pixel) lehnt myDE ab, bevor es Speicher dafür nimmt (1 bis 64) |
+| `refresh_ms` | `500` | so oft (Millisekunden) schaut das Bildvorschau-Fenster nach einer geänderten Datei (50 bis 60000) |
+
+Andere Werte meldet die Statusleiste; dann gilt der Standard. Die Aktion `myDE.ImagePreview` hat keine
+Taste; eine eigene in `keymap.xml`, z. B. `<action id="myDE.ImagePreview"><keyboard-shortcut
+first-keystroke="control shift Y"/></action>`.
 
 ### Verhalten des Editors
 
@@ -910,6 +1171,8 @@ Spalte „Standard“ steht – genau wie bisher:
 | `autosave_idle_ms` | `2000` | Speichern nach so vielen ms ohne Tastendruck, 1 bis 60000 (andere Werte: Standard und Hinweis; abschalten geht nicht: das Speichern schützt die Klausur) |
 | `clock`, `exam_end` | `true`, `""` | Uhr und Restzeit in der Statusleiste |
 | `vim` | `false` | Vim-Modus beim Start |
+| `hex_view_binary` | `true` | Binärdateien öffnen in der Hex-Ansicht (`false`: wie früher als unlesbarer Text, schreibgeschützt) |
+| `hex_view_max_mib` | `16` | die Hex-Ansicht zeigt höchstens so viele MiB vom Anfang einer Datei, 1 bis 64 (andere Werte: Standard und Hinweis) |
 
 Tasten: jede Aktion lässt sich in `keymap.xml` neu belegen oder ohne Taste eintragen – z. B. nimmt
 `<action id="SearchEverywhere"/>` auch das doppelte Shift und `Alt+Shift+S` weg. Die Namen der Aktionen
@@ -919,5 +1182,5 @@ stehen in `docs/reference/jetbrains-keymaps/$default.xml` und für myDEs eigene 
 Fest eingebaut (nicht einstellbar): die Einrückung nach Enter und das Ausrücken beim Tippen von `}`
 (folgen der Einrückung oben), Backspace in Einrückung löscht eine Stufe, Soft Wrap startet aus
 (`Alt+Z` je Tab), die aktuelle Zeile ist hinterlegt, Zeilennummern sind immer da, Leerzeichen werden nicht
-sichtbar gemacht, `Ctrl+Q` liest Handbuchseiten mit `man`. Die Projektwurzel bestimmen `.git`,
+sichtbar gemacht. Die Projektwurzel bestimmen `.git`,
 `Makefile`, `CMakeLists.txt` und `compile_commands.json` (siehe „Starten“).

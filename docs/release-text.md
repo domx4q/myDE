@@ -15,7 +15,7 @@ Entpackt ein grafischer Entpacker ohne Ausführungsrecht („Keine Berechtigung�
 
 Empfohlene Pakete (Debian/Ubuntu); `myde --check` nennt genau die fehlenden:
 
-    sudo apt install gcc gdb make cmake clangd clang-format man-db manpages-dev kitty poppler-utils xdg-utils xclip shellcheck shfmt sqlite3 sqlformat
+    sudo apt install gcc gcc-multilib gdb make cmake clangd clang-format man-db manpages-dev kitty poppler-utils xdg-utils xclip shellcheck shfmt sqlite3 sqlformat
 
 - `myde` ist statisch gebaut und läuft auf jedem Linux der Architektur.
 - `myde-gui` braucht ein Linux ab Debian 12 bzw. Ubuntu 22.04 (glibc ab 2.34).

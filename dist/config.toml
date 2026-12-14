@@ -29,6 +29,10 @@
 ## Uhr rechts in der Statusleiste; mit Klausurende ("11:30") zusätzlich die Restzeit:
 # clock = true
 # exam_end = ""
+## Binärdateien in der Hex-Ansicht öffnen (false: wie früher als unlesbarer Text, schreibgeschützt);
+## umschalten je Tab: Ctrl+Shift+A „Hex-Ansicht“. Größere Dateien zeigt sie nur bis hier (1 bis 64 MiB):
+# hex_view_binary = true
+# hex_view_max_mib = 16
 
 [history]
 ## Local History: Versionen je Datei und Größe insgesamt.
@@ -62,6 +66,13 @@
 # cxx = "g++"
 # cflags = ["-Wall", "-Wextra", "-O3", "-g", "-fsanitize=address,undefined"]
 # ldflags = ["-lm"]
+## Ordner mit Makefile: "auto" baut mit make nur, wenn das Makefile die Datei plausibel baut
+## (sonst automatischer Bau, der Grund steht im Run-Fenster), "always" immer make, "never" nie.
+# makefile = "auto"
+## Ctrl+Shift+A "Ausführen wie in der Aufgabe": statt cflags nur diese (ohne Sanitizer und -O).
+# plain_cflags = ["-Wall"]
+## Makefile: ein Ziel "all:", das nur eines dieser Programme aufruft, lädt nur hoch (baut nichts).
+# upload_tools = ["avrdude", "dfu-util", "st-flash", "openocd", "esptool", "esptool.py", "picotool", "download.sh", "flash.sh", "upload.sh"]
 ## Nur für ein Projekt (z. B. -m32): Alt+Shift+F10 → "Compiler-Optionen …" (.myde/build.toml).
 
 [sql]
@@ -128,6 +139,16 @@
 # pdf_text = ["pdftotext", "-layout"]
 # viewer = ["xdg-open"]
 
+[media]
+## Bilder als Blockgrafik (PBM/PGM/PPM/XBM): Ctrl+Shift+A „Bildvorschau“ und Bilder in den Notizen.
+## preview = false: aus (Notizen wie früher). Größere Dateien (max_mb) und Bilder (max_megapixels,
+## Millionen Pixel) werden nicht gezeigt; refresh_ms: so oft schaut das Fenster nach einer
+## geänderten Datei.
+# preview = true
+# max_mb = 32
+# max_megapixels = 16
+# refresh_ms = 500
+
 [features]
 ## Funktionen abschalten (false); "myde --features" zeigt, was eingebaut und aktiv ist.
 # lsp = true
@@ -150,3 +171,13 @@
 # isolate = true
 # max_failures = 3
 # window_secs = 60
+
+[doc]
+## Ctrl+Q auf einer Zahl, einem Zeichen, einer IP-Adresse oder einer Markierung zeigt zuerst Bits und
+## Bytes (Ctrl+Shift+A „Wert untersuchen“ geht immer). false: Ctrl+Q wie früher (Hover, man).
+# inspect_numbers = true
+## man mit ersten Argumenten (-P cat <Abschnitt> <Wort> folgen); [] = keine Handbuchseiten.
+# man_command = ["man"]
+## Abschnitte, die zuerst gesucht werden, je Sprache (danach jeder): eingebaut c/cpp 3, 2, sonst 1, 8.
+## z. B. man_sections = { shellscript = ["1", "8"], c = ["3", "2", "3p"], default = ["1"] }; [] = kein man
+# man_sections = {}

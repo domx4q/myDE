@@ -1,6 +1,6 @@
-//! Glossary (Shift+F1): commands and syntax of Bash, SQL, C, Make and gdb, found by a rough
-//! description ("zeilen zählen") or a part of the command; built in plus `glossary.toml` from the
-//! config directory.
+//! Glossary (Shift+F1): commands and syntax of Bash, networking, crypto, SQL, C, low-level C, Make
+//! and gdb, found by a rough description ("zeilen zählen") or a part of the command; built in plus
+//! `glossary.toml` from the config directory.
 
 use crate::app::App;
 use crate::goto::{GotoItem, GotoState, GotoTab, Target};
@@ -250,11 +250,27 @@ mod tests {
         let e = builtin();
         assert!(e.len() >= 100, "{}", e.len());
         for x in &e {
-            assert!(["Bash", "SQL", "C", "Make", "gdb"].contains(&x.topic.as_str()), "{}", x.topic);
+            assert!(
+                ["Bash", "Netz", "Krypto", "SQL", "C", "HP", "Make", "gdb"].contains(&x.topic.as_str()),
+                "{}",
+                x.topic
+            );
             assert!(!x.name.is_empty() && !x.summary.is_empty() && !x.text.trim().is_empty(), "{}", x.name);
             assert!(!x.text.contains('\t'), "{}: tab in the text", x.name);
             let same = e.iter().filter(|o| o.topic == x.topic && o.name == x.name).count();
             assert_eq!(same, 1, "{}/{} twice", x.topic, x.name);
+        }
+    }
+
+    /// "Vorlage: Kürzel x" in an entry names a built-in template (one was renamed once).
+    #[test]
+    fn named_template_abbreviations_exist() {
+        let templates = include_str!("../templates.toml");
+        for x in builtin() {
+            for part in x.text.split("Kürzel ").skip(1) {
+                let abbr: String = part.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+                assert!(templates.contains(&format!("abbr = \"{abbr}\"")), "{}: no template {abbr:?}", x.name);
+            }
         }
     }
 
@@ -279,6 +295,89 @@ mod tests {
         has("verlgeichen strings", "string");
         has("zeichenkette in zahl", "atoi");
         has("anzahl pro gruppe", "group by");
+    }
+
+    /// The exam topics of the shell/network/crypto and hardware courses, found by how a student
+    /// would describe them in German.
+    #[test]
+    fn exam_topics_are_found_by_german_phrases() {
+        let e = builtin();
+        let has = |q: &str, want: &str| {
+            let t = top(q, &e);
+            assert!(t.iter().any(|n| n.to_lowercase().contains(&want.to_lowercase())), "{q:?} → {t:?}");
+        };
+        // Bash
+        has("dateien umbenennen mit muster", "mmv");
+        has("datei minus löschen", "rm --");
+        has("datei mit minus am anfang", "rm --");
+        has("sed injection", "injection");
+        has("bytes ausschneiden", "dd");
+        has("hexdump", "xxd");
+        has("text aus binärdatei", "strings");
+        has("dateityp erkennen", "file");
+        has("zahlensystem umrechnen", "bc");
+        has("harter link inode", "ln");
+        has("standardrechte neue dateien", "umask");
+        has("dateisystem einhängen", "mount");
+        has("inode größe zeitstempel", "stat");
+        has("programm im aktuellen ordner starten", "path");
+        has("zeichensatz umwandeln", "iconv");
+        has("jpeg verlustfrei", "jpegtran");
+        has("bild umwandeln", "convert");
+        has("sitzung abkoppeln", "tmux");
+        has("netcat", "nc");
+        // Netz
+        has("netzmaske", "cidr");
+        has("broadcast berechnen", "cidr");
+        has("private adressen", "privat");
+        has("ip adresse anzeigen", "ip addr");
+        has("standardgateway", "ip route");
+        has("mac adresse arp", "ip neigh");
+        has("ifconfig", "ifconfig");
+        has("offene ports anzeigen", "ss");
+        has("bekannte ports", "port");
+        has("erreichbar prüfen", "ping");
+        has("port weiterleiten", "ssh -l");
+        has("dateien kopieren über ssh", "scp");
+        has("webseite von hand abrufen", "http");
+        has("mail von hand senden", "smtp");
+        has("pakete mitschneiden", "tcpdump");
+        has("tcp flags lesen", "tcpdump");
+        has("drei wege handshake", "tcp");
+        has("firewall regel", "iptables");
+        has("masquerade", "nat");
+        has("namensauflösung", "dns");
+        has("ipv6 kürzen", "ipv6");
+        has("vpn", "vpn");
+        // Krypto
+        has("öffentlicher schlüssel", "asymmetrisch");
+        has("rsa schlüssel berechnen", "rsa");
+        has("modulare potenz schnell", "square");
+        has("schlüsselaustausch", "diffie");
+        has("digitale signatur", "signatur");
+        has("authentifizierung autorisierung", "authenti");
+        has("passwort speichern", "salt");
+        has("prüfsumme datei", "sha256sum");
+        has("verschlüsseln openssl", "openssl");
+        has("gpg", "gpg");
+        // HP
+        has("byte reihenfolge", "endian");
+        has("zahl als string ausgeben", "als string");
+        has("struct größe padding", "padding");
+        has("m32", "m32");
+        has("negative zahl binär", "zweierkomplement");
+        has("gleitkomma bits", "ieee");
+        has("volatile", "volatile");
+        has("interrupt", "interrupt");
+        has("portregister bit setzen", "port");
+        has("pull up widerstand", "pull");
+        has("laufzeit komplexität", "landau");
+        has("türme von hanoi", "rekursion");
+        has("pbm bild", "pbm");
+        has("xbm", "xbm");
+        has("hex mit führender null", "%02x");
+        has("zeile einlesen fgets", "fgets");
+        has("gtk kompilieren", "pkg-config");
     }
 
     #[test]

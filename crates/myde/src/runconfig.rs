@@ -262,6 +262,8 @@ pub struct Form {
     pub editing: Option<String>,
     /// The compiler options of the subproject instead of a run configuration.
     pub build: bool,
+    /// make/CMake builds the active file (decided once on opening, not per frame).
+    pub make: bool,
 }
 
 impl Form {
@@ -274,12 +276,12 @@ impl Form {
             TextField::new(&shellwords::join(&c.env)),
             TextField::new(&c.cwd),
         ];
-        Form { fields, selected: 0, editing, build: false }
+        Form { fields, selected: 0, editing, build: false, make: false }
     }
 
-    fn build(o: &crate::buildopts::BuildOptions) -> Form {
+    fn build(o: &crate::buildopts::BuildOptions, make: bool) -> Form {
         let fields = [&o.add, &o.remove, &o.ldadd].map(|l| TextField::new(&shellwords::join(l))).to_vec();
-        Form { fields, selected: 0, editing: None, build: true }
+        Form { fields, selected: 0, editing: None, build: true, make }
     }
 
     /// The compiler options the fields describe.
@@ -466,7 +468,10 @@ impl App {
         if let Some(e) = err {
             return self.set_error(format!("{e} – erst reparieren"));
         }
-        self.overlay = Overlay::RunConfig(Box::new(Form::build(&o)));
+        let root = self.configs_root();
+        let kind =
+            self.active_path().map_or_else(|| myde_core::build::detect(&root), |p| self.project_kind(&p, &root).0);
+        self.overlay = Overlay::RunConfig(Box::new(Form::build(&o, kind != myde_core::build::Kind::Auto)));
     }
 
     /// Grey lines below the compiler-options form: the resulting command, where it applies.
@@ -494,10 +499,11 @@ impl App {
             "Gilt für {} (.myde/build.toml); global: Ctrl+Alt+S › Bauen",
             at.map_or_else(|| "das Projekt".to_string(), |r| format!("{}/", r.display()))
         ));
-        if myde_core::build::detect(&root) != myde_core::build::Kind::Auto {
+        if f.make {
             out.push("Achtung: hier baut make/CMake – Flags dort setzen (z. B. CFLAGS im Makefile)".into());
         }
         out.push("Beispiele: -m32 (braucht gcc-multilib) · -std=c99 · -O0 · Weglassen: -fsanitize -O3".into());
+        out.push("Ohne Sanitizer wie in der Aufgabe: Ctrl+Shift+A „Ausführen wie in der Aufgabe“".into());
         out
     }
 
