@@ -193,6 +193,7 @@ impl App {
     }
 
     /// A late hover for the inspector's popup (`title`): below it, if that popup is still open.
+    #[cfg(feature = "lsp")]
     pub(crate) fn hover_below_inspector(&mut self, hover: Option<String>, title: &str) {
         if let (Overlay::Doc(d), Some(h)) = (&mut self.overlay, hover) {
             if d.title == title && !h.trim().is_empty() {

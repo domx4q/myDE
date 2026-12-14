@@ -412,7 +412,7 @@ fn int_lines(neg: bool, v: u128) -> Vec<String> {
     ];
     for w in WIDTHS.into_iter().filter(|&w| fits(x, w)) {
         let p = pattern(w);
-        let signed = if p >> (w - 1) & 1 == 1 { i128::from(p) - (1i128 << w) } else { i128::from(p) };
+        let signed = if (p >> (w - 1)) & 1 == 1 { i128::from(p) - (1i128 << w) } else { i128::from(p) };
         let hex = format!("0x{p:0digits$X}", digits = (w / 4) as usize);
         l.push(format!("{w:<5} {hex:<20} {p:<21} {signed}"));
     }
@@ -476,7 +476,7 @@ fn exact(x: f64) -> String {
     let bits = x.to_bits();
     let raw_exp = ((bits >> 52) & 0x7ff) as i32;
     let man = bits & ((1 << 52) - 1);
-    let (m, e) = if raw_exp == 0 { (man, -1074) } else { (man | 1 << 52, raw_exp - 1075) };
+    let (m, e) = if raw_exp == 0 { (man, -1074) } else { (man | (1 << 52), raw_exp - 1075) };
     let e = e + m.trailing_zeros() as i32;
     if e >= 0 && x.abs() < 1e40 {
         format!("{x:.0}")
@@ -580,7 +580,7 @@ fn hex_bytes(s: &str) -> Option<(Vec<u8>, bool)> {
     if digits.is_empty() || digits.len() % 2 != 0 {
         return None;
     }
-    Some((digits.chunks(2).map(|p| p[0] << 4 | p[1]).collect(), cut))
+    Some((digits.chunks(2).map(|p| (p[0] << 4) | p[1]).collect(), cut))
 }
 
 /// Text of bytes: UTF-8 where valid, `\n`, `\t`, `\r`, `\0` written out, other control bytes `.`.
