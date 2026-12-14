@@ -1035,3 +1035,38 @@ text = """
 | $A:Spalte 1$ | $B:Spalte 2$ |
 |---|---|
 | $END$ |  |"""
+
+[[template]]
+abbr = "kl"
+lang = "markdown"
+description = "Antwortdatei für eine Klausur"
+text = """
+# Klausur $FACH:Hardwarenahe Programmierung$
+
+- Name: $NAME:Vorname Nachname$
+- Matrikelnummer: $MATR:0000000$
+
+## Aufgabe 1
+
+### (a)
+
+$END$
+
+### (b)
+
+```c
+
+```"""
+
+[[template]]
+abbr = "aufg"
+lang = "markdown"
+description = "Weitere Aufgabe mit Teilaufgaben"
+text = """
+## Aufgabe $N:2$
+
+### (a)
+
+$END$
+
+### (b)"""

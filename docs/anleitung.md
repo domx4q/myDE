@@ -376,7 +376,7 @@ Vorschlagsliste offen, übernimmt das erste `Tab` den Vorschlag), gleiche Felder
 | Shell | `sh` `if` `ife` `for` `fori` `while` `case` `fn` `args` |
 | SQL | `sel` `selj` `selg` `ins` `upd` `del` `ct` `fk` `view` · PostgreSQL: `pg` `ctpg` `insr` `ups` |
 | Makefile | `make` (Gerüst für ein C-Programm) `rule` |
-| Markdown | `code` `tbl` |
+| Markdown | `code` `tbl` · Klausur: `kl` (Antwortdatei mit Name, Matrikelnummer, Aufgabe 1) `aufg` (weitere Aufgabe) |
 
 Eigene Vorlagen in `templates.toml` im Einstellungsordner (Format und Beispiele: die eingebauten in
 `crates/myde/templates.toml`); gleiches Kürzel und gleiche Sprache ersetzen eine eingebaute, und
