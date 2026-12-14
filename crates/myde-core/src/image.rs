@@ -182,7 +182,13 @@ fn netpbm(d: &[u8], kind: u8, max_pixels: usize) -> Result<Picture, String> {
             }
         }
         _ => {
-            // Exactly one whitespace byte ends the header; the next may already be a pixel.
+            // Exactly one whitespace byte ends the header (a comment may come before it); the next
+            // may already be a pixel.
+            if d.get(s.i) == Some(&b'#') {
+                while d.get(s.i).is_some_and(|&c| c != b'\n' && c != b'\r') {
+                    s.i += 1;
+                }
+            }
             if d.get(s.i).is_some_and(u8::is_ascii_whitespace) {
                 s.i += 1;
             }
@@ -369,11 +375,10 @@ fn xbm(d: &[u8], max_pixels: usize) -> Result<Picture, String> {
         let name = String::from_utf8_lossy(prefix);
         let w = define_value(wv)
             .ok_or_else(|| format!("{name}_width ist keine Zahl: {}", String::from_utf8_lossy(trim(wv))))?;
-        let line_start = d[start.saturating_sub(64)..start]
-            .iter()
-            .rposition(|&c| c == b'\n' || c == b';' || c == b'}')
-            .map_or(start.saturating_sub(64), |i| start.saturating_sub(64) + i);
-        let short = d[line_start..start].windows(5).any(|w| w == b"short");
+        // The declaration before the name, also over line breaks: `short` as a word makes it X10.
+        let floor = start.saturating_sub(64);
+        let decl = d[floor..start].iter().rposition(|&c| b";{}#".contains(&c)).map_or(floor, |i| floor + i + 1);
+        let short = d[decl..start].split(|&c| !is_ident(c)).any(|w| w == b"short");
         let unit = if short { 16 } else { 8 };
         let row = (w.min(max_pixels as u64) as usize).div_ceil(unit) * (unit / 8);
         let mut notes = Vec::new();
@@ -662,6 +667,23 @@ mod tests {
         let src = b"#define s_width 17\n#define s_height 1\nstatic unsigned short s_bits[] = { 0x8001, 0x0001 };";
         let p = decode(src, MAX).unwrap();
         assert_eq!(art(&p), ["#..............##"]);
+    }
+
+    #[test]
+    fn a_comment_may_end_the_header_before_raw_data() {
+        assert_eq!(decode(b"P5 2 1 255#c\n\x00\xff", MAX).unwrap().px, [0, 255]);
+        assert_eq!(decode(b"P4 8 1# kommentar\r\x80", MAX).unwrap().px, [0, 255, 255, 255, 255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn x10_declaration_over_two_lines_and_short_only_as_a_word() {
+        let src = b"#define s_width 16\n#define s_height 1\nstatic unsigned short\ns_bits[] = { 0x0001 };";
+        let p = decode(src, MAX).unwrap();
+        assert!(p.complete(), "{:?}", p.summary());
+        // `shorty` is no `short`: two bytes, not two shorts with two left over.
+        let src = b"#define s_width 16\n#define s_height 1\nstatic unsigned char shorty, s_bits[] = { 1, 2 };";
+        let p = decode(src, MAX).unwrap();
+        assert!(p.complete() && p.notes.is_empty(), "{:?}", p.notes);
     }
 
     #[test]
