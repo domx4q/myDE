@@ -1230,8 +1230,8 @@ impl Makefile {
             }
         }
         // Only where it reaches a target or prerequisite list: `$(shell pkg-config …)` in the
-        // flags computes no file names.
-        let computed = |w: &String| w.contains("$(") || w.contains("${");
+        // flags computes no file names. Substitutions (`$(SRC:.c=.o)`, `patsubst`) are read.
+        let computed = |w: &String| ["$(wildcard", "${wildcard", "$(shell", "${shell"].iter().any(|f| w.contains(f));
         mk.open_list = mk.rules.iter().any(|r| r.targets.iter().chain(&r.prereqs).any(computed));
         mk
     }
@@ -1345,7 +1345,8 @@ impl Makefile {
     }
 
     /// `s` with its variables replaced (`$(X)`, `${X}`; unknown ones empty), automatic variables
-    /// (`$@`) left out, function calls and substitution references kept as written.
+    /// (`$@`) left out, substitutions of file lists done (`$(SRC:.c=.o)`, `patsubst`,
+    /// `addprefix`, `addsuffix`, `basename`, `notdir`), other function calls kept as written.
     fn expand(&self, s: &str) -> String {
         let mut out = String::new();
         self.expand_into(s, 0, &mut out);
@@ -1398,12 +1399,58 @@ impl Makefile {
                 return;
             };
             let inner = &s[d + 2..end];
-            if inner.contains(|c: char| c.is_whitespace() || c == ':' || c == '$' || c == ',') {
+            if let Some(v) = self.substitute(inner, depth) {
+                self.push(out, &v);
+            } else if inner.contains(|c: char| c.is_whitespace() || c == ':' || c == '$' || c == ',') {
                 self.push(out, &s[d..=end]);
             } else if let Some(v) = self.vars.get(inner).filter(|_| depth < MAKE_VAR_DEPTH) {
                 self.expand_into(v, depth + 1, out);
             }
             i = end + 1;
+        }
+    }
+
+    /// The value of the substitution `$(inner)`, else `None` (another function). A word left
+    /// unexpanded (`$(wildcard *.c)`) stays as it is: the list stays open.
+    fn substitute(&self, inner: &str, depth: usize) -> Option<String> {
+        if depth >= MAKE_VAR_DEPTH {
+            return None;
+        }
+        let sub = |s: &str| {
+            let mut o = String::new();
+            self.expand_into(s, depth + 1, &mut o);
+            o
+        };
+        let each = |list: &str, f: &dyn Fn(&str) -> String| {
+            list.split_whitespace().map(|w| if w.contains('$') { w.into() } else { f(w) }).collect::<Vec<_>>().join(" ")
+        };
+        // `$(VAR:a=b)`, `$(VAR:%.c=%.o)`.
+        let var = inner
+            .split_once(':')
+            .filter(|(v, _)| !v.is_empty() && !v.contains(|c: char| c.is_whitespace() || c == '$'));
+        if let Some((var, rule)) = var {
+            let (from, to) = rule.split_once('=')?;
+            let (from, to) =
+                if from.contains('%') { (from.into(), to.into()) } else { (format!("%{from}"), format!("%{to}")) };
+            return Some(each(&sub(&format!("$({var})")), &|w| patsubst(&from, &to, w)));
+        }
+        let (f, args) = inner.split_once(char::is_whitespace)?;
+        let args = sub(args.trim_start());
+        let file = |w: &str| w.rsplit('/').next().unwrap_or(w).len();
+        match f {
+            "patsubst" => {
+                let mut a = args.splitn(3, ',');
+                let (p, r, list) = (a.next()?.trim(), a.next()?.trim(), a.next()?);
+                Some(each(list, &|w| patsubst(p, r, w)))
+            }
+            "addprefix" => args.split_once(',').map(|(p, list)| each(list, &|w| format!("{}{w}", p.trim()))),
+            "addsuffix" => args.split_once(',').map(|(x, list)| each(list, &|w| format!("{w}{}", x.trim()))),
+            "basename" => Some(each(&args, &|w| match w.rfind('.').filter(|&i| i >= w.len() - file(w)) {
+                Some(i) => w[..i].into(),
+                None => w.into(),
+            })),
+            "notdir" => Some(each(&args, &|w| w[w.len() - file(w)..].into())),
+            _ => None,
         }
     }
 
@@ -1488,6 +1535,17 @@ impl Makefile {
 }
 
 const SOURCE_OR_OBJECT: [&str; 6] = [".c", ".cc", ".cpp", ".cxx", ".C", ".o"];
+
+/// `word` replaced by `rep` if it matches the pattern `pat` (`%.c` → `%.o`), as `$(patsubst)`.
+fn patsubst(pat: &str, rep: &str, word: &str) -> String {
+    match pat.split_once('%') {
+        Some((pre, suf)) if word.len() >= pre.len() + suf.len() && word.starts_with(pre) && word.ends_with(suf) => {
+            rep.replacen('%', &word[pre.len()..word.len() - suf.len()], 1)
+        }
+        None if word == pat => rep.into(),
+        _ => word.into(),
+    }
+}
 
 /// True if `word` is `stem`'s source or object (`stem.c`, `dir/stem.o`).
 fn source_of(word: &str, stem: &str) -> bool {
@@ -2565,5 +2623,39 @@ mod review_fix_tests {
                 .map(String::from)
                 .to_vec();
         assert_eq!(exercise_flags(&add), ["-ansi", "--std=c89", "-isystem", "inc", "-zexecstack", "-Wl,-z,execstack"]);
+    }
+}
+
+#[cfg(test)]
+mod round2_tests {
+    use super::*;
+
+    fn skips(m: &str, stem: &str, own_main: bool) -> bool {
+        matches!(makefile_use(m, stem, own_main), MakeUse::Skip(_))
+    }
+
+    const SUBST: &str = "SRCS = main.c list.c\nOBJS = $(SRCS:.c=.o)\nprog: $(OBJS)\n\t$(CC) -o $@ $^\n";
+    const PATSUBST: &str =
+        "SRCS = main.c list.c\nOBJS = $(patsubst %.c,%.o,$(SRCS))\nprog: $(OBJS)\n\t$(CC) -o $@ $^\n";
+    const ADDPREFIX: &str =
+        "OBJS = main.o list.o\nprog: $(addprefix obj/,$(OBJS))\n\t$(CC) -o $@ $^\nobj/%.o: %.c\n\t$(CC) -c $< -o $@\n";
+    const BASENAME: &str = "PROGS = $(basename $(wildcard aufgabe*.c))\nall: $(PROGS)\n";
+
+    #[test]
+    fn computed_lists_of_the_sources_are_read_not_open() {
+        for m in [SUBST, PATSUBST, ADDPREFIX] {
+            assert!(skips(m, "other", true), "{m}");
+            assert!(!skips(m, "main", true), "{m}");
+            assert!(!skips(m, "list", false), "{m}");
+        }
+        // `$(wildcard …)` stays open: every file may be one of them.
+        assert!(!skips(BASENAME, "aufgabe-7", true));
+        let mk = Makefile::parse("A = src/x.c y.c\nB = $(notdir $(A:.c=.o))\nC = $(basename src/a.b/c d.tar.gz)\n");
+        assert_eq!(mk.expand("$(B) $(addsuffix .h,$(basename $(A)))"), "x.o y.o src/x.h y.h");
+        assert_eq!(
+            mk.expand("$(C) $(patsubst %.o,obj/%.o,$(B)) $(A:x.c=z.c)"),
+            "src/a.b/c d.tar obj/x.o obj/y.o src/z.c y.c"
+        );
+        assert_eq!(mk.expand("$(patsubst %.c,%.o,$(wildcard *.c))"), "$(wildcard *.c)");
     }
 }
