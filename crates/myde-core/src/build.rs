@@ -1111,7 +1111,8 @@ struct MakeRule {
 struct Makefile {
     rules: Vec<MakeRule>,
     vars: std::collections::HashMap<String, String>,
-    /// `$(wildcard …)`/`$(shell …)`: any file may belong to it.
+    /// A target or prerequisite list is computed (`$(wildcard …)`, `$(shell …)`, `$(SRCS:.c=)`):
+    /// any file may belong to it.
     open_list: bool,
     /// `include`: rules may come from elsewhere.
     includes: bool,
@@ -1133,11 +1134,10 @@ impl Makefile {
         {
             vars.insert(k.to_string(), v.to_string());
         }
-        let open_list = ["$(wildcard", "${wildcard", "$(shell", "${shell"].iter().any(|f| text.contains(f));
         let mut mk = Makefile {
             rules: Vec::new(),
             vars,
-            open_list,
+            open_list: false,
             includes: false,
             budget: MAKE_EXPAND_BUDGET.into(),
             index: Default::default(),
@@ -1199,6 +1199,10 @@ impl Makefile {
                 mk.patterns.push(i);
             }
         }
+        // Only where it reaches a target or prerequisite list: `$(shell pkg-config …)` in the
+        // flags computes no file names.
+        let computed = |w: &String| w.contains("$(") || w.contains("${");
+        mk.open_list = mk.rules.iter().any(|r| r.targets.iter().chain(&r.prereqs).any(computed));
         mk
     }
 
@@ -2389,5 +2393,28 @@ mod make_tests {
         assert_eq!(detect_for(&d, "aufgabe-2", true, MakeMode::Auto, &none), (Kind::Make, Some(MakeUse::Default)));
         std::fs::remove_dir_all(&d).unwrap();
         assert_eq!(detect_for(&d, "x", true, MakeMode::Auto, &read), (Kind::Auto, None));
+    }
+}
+
+#[cfg(test)]
+mod review_fix_tests {
+    use super::*;
+
+    fn skips(m: &str, stem: &str, own_main: bool) -> bool {
+        matches!(makefile_use(m, stem, own_main), MakeUse::Skip(_))
+    }
+
+    #[test]
+    fn a_shell_call_in_the_flags_does_not_claim_every_file() {
+        // hp 20261123/Makefile-02: pkg-config only in the recipe.
+        let m = "hello-gtk: hello-gtk.c\n\tgcc -Wall -O $(shell pkg-config --cflags gtk4) hello-gtk.c $(shell pkg-config --libs gtk4) -lm -o hello-gtk\n";
+        assert!(skips(m, "integers-01", true));
+        assert_eq!(makefile_use(m, "hello-gtk", true), MakeUse::Default);
+        let m = "CFLAGS = -Wall $(shell pkg-config --cflags gtk4)\nLDLIBS = $(shell pkg-config --libs gtk4)\nhello-gtk: hello-gtk.c\n";
+        assert!(skips(m, "integers-01", true));
+        assert_eq!(makefile_use(m, "hello-gtk", true), MakeUse::Default);
+        // In the prerequisites a computed list still takes in every file.
+        let m = "SRCS = $(wildcard *.c)\nprog: $(SRCS)\n\tgcc -o prog $(SRCS)\n";
+        assert_eq!(makefile_use(m, "aufgabe", true), MakeUse::Default);
     }
 }
