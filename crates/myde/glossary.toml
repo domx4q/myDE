@@ -1544,13 +1544,13 @@ ssh -R [bind:]rport:ziel:zport user@server
   ich verbinde mich mit ziel:zport (ziel aus MEINER Sicht)
 ssh -D 1080 user@server     SOCKS-Proxy: Programme gehen über den Server ins Netz
 -N  nur Tunnel, kein Befehl     -f  in den Hintergrund
-Beispiel: ssh -L 8631:10.8.0.25:631 user@gw
-  http://localhost:8631 hier = Drucker 10.8.0.25:631, vom gw aus erreicht
-Beispiel: ICH sehe den Drucker 10.8.0.25, Rechner B erreicht nur fw-b:
-  ssh -R 4242:10.8.0.25:631 user@fw-b      B druckt dann über fw-b:4242
-  -R lauscht sonst nur auf 127.0.0.1 von fw-b; für B die Anbindeadresse nennen:
-  ssh -R 10.9.0.1:4242:10.8.0.25:631 user@fw-b
-  (braucht GatewayPorts clientspecified oder yes in sshd_config von fw-b)
+Beispiel: ssh -L 6310:10.8.0.25:631 user@gw
+  http://localhost:6310 hier = Drucker 10.8.0.25:631, vom gw aus erreicht
+Beispiel: ICH sehe den Drucker 10.8.0.25, Rechner B erreicht nur pforte:
+  ssh -R 5000:10.8.0.25:631 user@pforte    B druckt dann über pforte:5000
+  -R lauscht sonst nur auf 127.0.0.1 von pforte; für B die Anbindeadresse nennen:
+  ssh -R 10.9.0.1:5000:10.8.0.25:631 user@pforte
+  (braucht GatewayPorts clientspecified oder yes in sshd_config von pforte)
 Ports unter 1024 nur als root.
 '''
 
@@ -1768,7 +1768,7 @@ Symmetrisch: derselbe Schlüssel ver- und entschlüsselt. Schnell.
 Asymmetrisch: der öffentliche Schlüssel verschlüsselt (darf jeder haben),
   nur der private entschlüsselt. Langsam. RSA, ElGamal; Diffie-Hellman zum Austausch
   Idee: einfach durchzuführen, schwer rückgängig zu machen
-  (73 · 97 = 7081 ist leicht, 7081 zu zerlegen schwer)
+  (61 · 89 = 5429 ist leicht, 5429 zu zerlegen schwer)
 Hybrid: nur den Schlüssel asymmetrisch austauschen, die Daten symmetrisch
   verschlüsseln (TLS, ssh, gpg)
 Forward Secrecy: je Sitzung ein neuer Schlüssel – ein später gestohlener privater
