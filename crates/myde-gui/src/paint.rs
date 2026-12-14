@@ -111,7 +111,7 @@ impl Painter {
 
     fn glyph(&mut self, c: char) -> &(Metrics, Vec<u8>) {
         let (font, px) = (&self.font, self.px);
-        self.glyphs.entry(c).or_insert_with(|| font.rasterize(c, px))
+        self.glyphs.entry(c).or_insert_with(|| font.rasterize(drawn(c, |c| font.lookup_glyph_index(c) != 0), px))
     }
 
     /// The pixel rectangle of a cell area.
@@ -416,6 +416,13 @@ fn indexed(i: u8) -> u32 {
     }
 }
 
+/// The char painted for `c`: the editor's control-char pictures (`⎋`, `⍰`,
+/// `myde_core::text::control_picture`) as `?` like before when the font (`has`) lacks them – the
+/// GUI has one font and no fallback; every other char as it is.
+fn drawn(c: char, has: impl Fn(char) -> bool) -> char {
+    if matches!(c, '\u{238b}' | '\u{2370}') && !has(c) { '?' } else { c }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -424,6 +431,19 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::style::Style;
     use ratatui::widgets::{Block, Paragraph};
+
+    #[test]
+    fn control_pictures_the_font_lacks_are_drawn_as_question_marks() {
+        let none = |_: char| false;
+        let all = |_: char| true;
+        assert_eq!(drawn('⎋', none), '?');
+        assert_eq!(drawn('⍰', none), '?');
+        assert_eq!(drawn('⎋', all), '⎋');
+        assert_eq!(drawn('⍰', all), '⍰');
+        // Other chars stay, whatever the font has (the font's own missing-glyph box).
+        assert_eq!(drawn('ä', none), 'ä');
+        assert_eq!(drawn('?', none), '?');
+    }
 
     fn painter() -> Option<Painter> {
         let path = find_font()?;

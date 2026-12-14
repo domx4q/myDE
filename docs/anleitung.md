@@ -1197,7 +1197,7 @@ Spalte „Standard“ steht – genau wie bisher:
 | `vim` | `false` | Vim-Modus beim Start |
 | `hex_view_binary` | `true` | Binärdateien öffnen in der Hex-Ansicht (`false`: wie früher als unlesbarer Text, schreibgeschützt) |
 | `hex_view_max_mib` | `16` | die Hex-Ansicht zeigt höchstens so viele MiB vom Anfang einer Datei, 1 bis 64 (andere Werte: Standard und Hinweis) |
-| `control_chars` | `true` | Steuerzeichen im Text (ESC, BEL, DEL …) abgeblendet als `⎋` (ESC) bzw. `⍰` (`false`: als `?` wie früher, z. B. wenn die Schrift diese Zeichen nicht hat) |
+| `control_chars` | `true` | Steuerzeichen im Text (ESC, BEL, DEL …) abgeblendet als `⎋` (ESC) bzw. `⍰` (`false`: als `?` wie früher, z. B. wenn die Schrift diese Zeichen nicht hat; `myde-gui` zeigt `?` von selbst, wenn seiner Schrift `⎋`/`⍰` fehlen) |
 
 Tasten: jede Aktion lässt sich in `keymap.xml` neu belegen oder ohne Taste eintragen – z. B. nimmt
 `<action id="SearchEverywhere"/>` auch das doppelte Shift und `Alt+Shift+S` weg. Die Namen der Aktionen
