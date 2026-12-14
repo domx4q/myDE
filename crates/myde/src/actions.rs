@@ -199,6 +199,8 @@ pub const IMPLEMENTED: &[&str] = &[
     "myDE.BuildOptions",
     "myDE.RestartLanguageServer",
     "myDE.RestartComponents",
+    "myDE.InspectValue",
+    "myDE.ManPage",
     "SearchEverywhere",
     "RecentFiles",
     "FileStructurePopup",
@@ -588,6 +590,7 @@ pub fn at_caret(id: &str) -> bool {
                 | "SmartTypeCompletion"
                 | "ParameterInfo"
                 | "QuickJavaDoc"
+                | "myDE.InspectValue"
                 | "ShowErrorDescription"
                 | "ExpressionTypeInfo"
                 | "HighlightUsagesInFile"
@@ -887,6 +890,14 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         }
         "myDE.RestartComponents" => {
             app.restart_components();
+            true
+        }
+        "myDE.InspectValue" => {
+            app.inspect_value();
+            true
+        }
+        "myDE.ManPage" => {
+            app.open_man_prompt();
             true
         }
         "SearchEverywhere" => {

@@ -291,7 +291,7 @@ impl App {
                     }
                 }
             },
-            Overlay::GotoLine(f) => {
+            Overlay::GotoLine(f) | Overlay::ManPage(f) => {
                 f.paste(text);
             }
             Overlay::FileOp(st) => {
