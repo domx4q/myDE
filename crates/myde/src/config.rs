@@ -757,6 +757,9 @@ pub struct BuildConfig {
     /// Programs that only upload (`avrdude`): `all:` running one of them builds nothing
     /// (`myde_core::build::UPLOAD_TOOLS`).
     pub upload_tools: Vec<String>,
+    /// `myDE.RunPlain` also takes the `-O…` flags of the project's compiler options
+    /// (`.myde/build.toml` `add`, `buildopts::OPTIMISATION`); never those of `cflags`.
+    pub plain_optimization: bool,
 }
 
 impl Default for BuildConfig {
@@ -770,6 +773,7 @@ impl Default for BuildConfig {
             makefile: "auto".into(),
             plain_cflags: vec!["-Wall".into()],
             upload_tools: myde_core::build::UPLOAD_TOOLS.map(String::from).to_vec(),
+            plain_optimization: true,
         }
     }
 }

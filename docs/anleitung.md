@@ -672,9 +672,11 @@ und die Aufgabe fragt nach der Ausgabe mit `gcc -Wall datei.c`. Der normale Bau 
 dort mit AddressSanitizer ab. Diese Aktion baut dieselben Dateien nur mit `[build] plain_cflags`
 (Vorgabe `-Wall`) plus den Optionen aus `cflags` und „Compiler-Optionen …“, die das Programm ändern
 (`-m32`, `-m64`, `-std=…`, `--std=…`, `-ansi`, `-D…`, `-U…`, `-I…`, `-isystem …`,
-`-fno-stack-protector`, `-no-pie`, `-fno-pie`, `-static`, `-z …`, `-Wl,-z,…`), und den
+`-fno-stack-protector`, `-no-pie`, `-fno-pie`, `-static`, `-z …`, `-Wl,-z,…`), den
+Optimierungsstufen, die „Compiler-Optionen …“ ausdrücklich nennen (`-O`, `-O0` bis `-O3`, `-Os`,
+`-Og`; für eine Aufgabe mit `gcc -Wall -O -m32` dort `-O` und `-m32` eintragen), und den
 Linker-Optionen (`-lm`), also ohne
-`-fsanitize` und `-O3`, nach `build/.plain/<name>` (getrennt vom normalen Bau; der Ordner ist versteckt, damit er nicht mit
+`-fsanitize` und das `-O3` aus `cflags`, nach `build/.plain/<name>` (getrennt vom normalen Bau; der Ordner ist versteckt, damit er nicht mit
 dem Programm einer Aufgabe `plain.c` zusammenstößt) und startet es im
 Run-Fenster wie `Shift+F10`. Die erste Zeile sagt „Wie in der Aufgabe: ohne Sanitizer …“, darunter
 steht der ganze gcc-Befehl. `Ctrl+F5` wiederholt diese Variante, `Ctrl+F2` hält an, `Shift+F10`
@@ -883,6 +885,10 @@ Statuszeile bzw. `myde --check`, und `"auto"` gilt.
 
 **`[build] plain_cflags`** (Vorgabe `["-Wall"]`, auch Ctrl+Alt+S › Bauen): die Compiler-Optionen von
 „Ausführen wie in der Aufgabe“ statt `cflags`, z. B. `["-Wall", "-std=c99"]`; `[]` baut ganz ohne.
+
+**`[build] plain_optimization`** (Vorgabe `true`, auch Ctrl+Alt+S › Bauen): „Ausführen wie in der
+Aufgabe“ übernimmt `-O`, `-O0` bis `-O3`, `-Os` und `-Og` aus „Compiler-Optionen …“
+(`.myde/build.toml`); `false` lässt jedes `-O…` weg.
 
 **`[build] upload_tools`** (auch Ctrl+Alt+S › Bauen): Programme, die nur ein fertiges Programm auf
 eine Platine laden. Ein Standardziel `all:` (oder wie die Datei), dessen Befehl eines davon aufruft,

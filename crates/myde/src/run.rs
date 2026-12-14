@@ -407,8 +407,9 @@ impl App {
     }
 
     /// `myDE.RunPlain`: the C/C++ file built like the exercise does (`gcc -Wall datei.c`:
-    /// `[build] plain_cflags`, the project's `-m32`/`-std=`/`-D`/`-I`, the linker flags) without
-    /// myDE's sanitizers and `-O3`, then started like Shift+F10; Ctrl+F5 repeats it.
+    /// `[build] plain_cflags`, the project's `-m32`/`-std=`/`-D`/`-I`, its explicit `-O…`
+    /// (`plain_optimization`), the linker flags) without myDE's sanitizers and `-O3`, then started
+    /// like Shift+F10; Ctrl+F5 repeats it.
     pub fn run_plain(&mut self) {
         let lang = self.active_doc().map(|d| d.doc.lang);
         if lang.is_some_and(|l| l != Lang::C && l.id != "cpp") {
@@ -433,9 +434,14 @@ impl App {
             return t;
         }
         // `cflags` with the project's additions: of them only what changes the program.
-        let b = self.build_config_for(&t.file);
+        let o = self.build_options_for(&t.file);
+        let b = o.apply(&self.config.build);
         let mut cflags = self.config.build.plain_cflags.clone();
         cflags.extend(build::exercise_flags(&b.cflags));
+        // `-O` named for this project (`gcc -Wall -O -m32`), never the global `-O3`.
+        if self.config.build.plain_optimization {
+            cflags.extend(o.optimisation());
+        }
         let root = self.build_root(&t.file);
         let cc = if lang.id == "cpp" { &b.cxx } else { &b.cc };
         let (mut argv, out) = build::auto_command(cc, &cflags, &b.ldflags, &t.sources, &root);
@@ -724,7 +730,9 @@ impl App {
         self.run.target = Some(target);
         self.show_run(run);
         if self.run.target.as_ref().is_some_and(|t| t.plain) {
-            self.run.console.print("\x1b[90mWie in der Aufgabe: ohne Sanitizer und -O ([build] plain_cflags)\x1b[0m\n");
+            self.run.console.print(
+                "\x1b[90mWie in der Aufgabe: ohne Sanitizer und ohne -O aus cflags ([build] plain_cflags)\x1b[0m\n",
+            );
         }
         if let Some(MakeUse::Skip(why)) = skipped {
             self.run.console.print(&format!("\x1b[90m{}\x1b[0m\n", printable(&why)));

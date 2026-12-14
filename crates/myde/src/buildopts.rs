@@ -75,7 +75,15 @@ fn removes(r: &str, f: &str) -> bool {
     f == r || (!r.contains('=') && f.split_once('=').is_some_and(|(opt, _)| opt == r))
 }
 
+/// Optimisation flags `myDE.RunPlain` takes from `add` (exercises name e.g. `gcc -Wall -O -m32`).
+pub const OPTIMISATION: [&str; 7] = ["-O", "-O0", "-O1", "-O2", "-O3", "-Os", "-Og"];
+
 impl BuildOptions {
+    /// The flags of `add` that are in `OPTIMISATION`, in their order (the last one counts).
+    pub fn optimisation(&self) -> Vec<String> {
+        self.add.iter().filter(|f| OPTIMISATION.contains(&f.as_str())).cloned().collect()
+    }
+
     /// The global build settings with these options applied.
     pub fn apply(&self, b: &BuildConfig) -> BuildConfig {
         let keep = |list: &[String]| -> Vec<String> {
@@ -95,12 +103,17 @@ impl crate::app::App {
     /// `[build]` for `file`: the global settings with its subproject's `.myde/build.toml`; a
     /// broken file is reported and ignored.
     pub fn build_config_for(&mut self, file: &Path) -> BuildConfig {
+        self.build_options_for(file).apply(&self.config.build)
+    }
+
+    /// `file`'s subproject's `.myde/build.toml`; a broken file is reported and ignored.
+    pub fn build_options_for(&mut self, file: &Path) -> BuildOptions {
         let root = myde_core::build::subproject(file, &self.root);
         let (o, err) = load(&root);
         if let Some(e) = err {
             self.set_error(e);
         }
-        o.apply(&self.config.build)
+        o
     }
 }
 
@@ -131,6 +144,14 @@ mod tests {
         assert_eq!(BuildOptions::default().apply(&b), b);
         assert!(!removes("-fsanitize=address", "-fsanitize=address,undefined"), "exact with =");
         assert!(removes("-fsanitize=address,undefined", "-fsanitize=address,undefined"));
+    }
+
+    #[test]
+    fn optimisation_flags_of_add_in_their_order() {
+        let add = v(&["-O2", "-O", "-Ofast", "-O4", "-Oz", "-O0", "-Os", "-Og", "-O1", "-O3", "-o", "-DO=1", "-Wall"]);
+        let o = BuildOptions { add, remove: v(&["-O3"]), ldadd: v(&["-O1"]) };
+        assert_eq!(o.optimisation(), v(&["-O2", "-O", "-O0", "-Os", "-Og", "-O1", "-O3"]));
+        assert!(BuildOptions::default().optimisation().is_empty());
     }
 
     #[cfg(feature = "run")]

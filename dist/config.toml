@@ -73,6 +73,8 @@
 # plain_cflags = ["-Wall"]
 ## Makefile: ein Ziel "all:", das nur eines dieser Programme aufruft, lädt nur hoch (baut nichts).
 # upload_tools = ["avrdude", "dfu-util", "st-flash", "openocd", "esptool", "esptool.py", "picotool", "download.sh", "flash.sh", "upload.sh"]
+## "Ausführen wie in der Aufgabe": auch -O, -O0..-O3, -Os, -Og aus "Compiler-Optionen …" (.myde/build.toml).
+# plain_optimization = true
 ## Nur für ein Projekt (z. B. -m32): Alt+Shift+F10 → "Compiler-Optionen …" (.myde/build.toml).
 
 [sql]

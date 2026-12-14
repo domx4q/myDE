@@ -1,0 +1,126 @@
+//! C exam material (round ex2), Run window: „Ausführen wie in der Aufgabe“ with the project's
+//! optimisation flags, the hint after a sanitizer report, and C programs modelled on typical tasks.
+
+#![cfg(feature = "run")]
+
+use myde::app::{App, Options};
+use myde::run::Phase;
+use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers as M};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// A project with the default `[build]` (sanitizers, `-O3`) plus `config`.
+fn project(name: &str, config: &str) -> PathBuf {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let d = std::env::temp_dir().join(format!("myde-ex2-run-{name}-{}-{nanos}", std::process::id()));
+    fs::create_dir_all(d.join("config")).unwrap();
+    fs::write(d.join("config/config.toml"), format!("[lsp]\ncommand = []\n{config}")).unwrap();
+    // Else Shift+F10 asks for compile_flags.txt first.
+    fs::write(d.join("compile_flags.txt"), "-Wall\n").unwrap();
+    d
+}
+
+/// `.myde/build.toml` of `root` with these `add` flags.
+fn add_flags(root: &Path, add: &[&str]) {
+    fs::create_dir_all(root.join(".myde")).unwrap();
+    let list: Vec<String> = add.iter().map(|f| format!("{f:?}")).collect();
+    fs::write(root.join(".myde/build.toml"), format!("add = [{}]\n", list.join(", "))).unwrap();
+}
+
+fn app(root: &Path, file: &str, text: &str) -> App {
+    fs::write(root.join(file), text).unwrap();
+    App::new(Options {
+        files: vec![root.join(file)],
+        state_dir: root.join("state"),
+        config_dir: root.join("config"),
+        system_clipboard: false,
+    })
+}
+
+fn key(a: &mut App, code: KeyCode, mods: M) {
+    a.handle_event(Event::Key(KeyEvent::new(code, mods)));
+    a.after_event();
+}
+
+fn has(cmd: &str) -> bool {
+    std::process::Command::new(cmd).arg("--version").output().is_ok_and(|o| o.status.success())
+}
+
+fn wait_for(a: &mut App, what: &str, f: impl Fn(&mut App) -> bool) {
+    let end = Instant::now() + Duration::from_secs(60);
+    while !f(a) {
+        if Instant::now() >= end {
+            let run = a.run.console.text();
+            panic!("timeout: {what}\nstatus {:?}\nRun:\n{run}", a.status());
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        a.tick(Instant::now());
+        a.after_event();
+    }
+}
+
+fn ended(a: &mut App) -> bool {
+    let t = a.run.console.text();
+    a.run.phase == Phase::Idle
+        && !a.run.console.running()
+        && ["Prozess beendet", "fehlgeschlagen", "nicht gefunden", "Kein Programm"].iter().any(|w| t.contains(w))
+}
+
+fn run_key(a: &mut App, code: KeyCode, mods: M) -> String {
+    key(a, code, mods);
+    wait_for(a, "end", ended);
+    a.run.console.text()
+}
+
+/// Ctrl+Shift+A, the action's name, Enter – as the user does it.
+fn run_as_exercise(a: &mut App) -> String {
+    key(a, KeyCode::Char('a'), M::CONTROL | M::SHIFT);
+    for c in "wie in der aufgabe".chars() {
+        key(a, KeyCode::Char(c), M::NONE);
+    }
+    run_key(a, KeyCode::Enter, M::NONE)
+}
+
+const HELLO: &str = "#include <stdio.h>\nint main(void) { printf(\"hallo\\n\"); return 0; }\n";
+
+// ---- B1: -O… of the project's compiler options ----
+
+/// Exercises are compiled like `gcc -Wall -O -m32`: an `-O…` the project's compiler options name
+/// explicitly reaches the plain build, the `-O3` of the global `cflags` never does.
+#[test]
+fn run_as_in_the_exercise_takes_the_projects_optimisation_flags() {
+    if !has("gcc") {
+        return eprintln!("gcc fehlt – übersprungen");
+    }
+    for (add, want) in [
+        (&["-O", "-DN=1"][..], "$ gcc -Wall -DN=1 -O t.c -o build/.plain/t -lm"),
+        (&["-Og"][..], "$ gcc -Wall -Og t.c"),
+        (&["-O2", "-O0"][..], "$ gcc -Wall -O2 -O0 t.c"),
+        (&["-Os", "-std=c99"][..], "$ gcc -Wall -std=c99 -Os t.c"),
+        (&[][..], "$ gcc -Wall t.c -o build/.plain/t -lm"),
+    ] {
+        let root = project("plain-o", "");
+        add_flags(&root, add);
+        let mut a = app(&root, "t.c", HELLO);
+        let text = run_as_exercise(&mut a);
+        assert!(text.contains(want) && text.contains("hallo"), "{add:?}: {text}");
+        assert!(!text.contains("-O3") && !text.contains("-fsanitize"), "{add:?}: {text}");
+    }
+}
+
+/// `[build] plain_optimization = false`: the plain build leaves out every `-O…` again.
+#[test]
+fn plain_optimization_can_be_switched_off() {
+    if !has("gcc") {
+        return eprintln!("gcc fehlt – übersprungen");
+    }
+    let root = project("plain-o-off", "[build]\nplain_optimization = false\n");
+    add_flags(&root, &["-O1", "-DN=1"]);
+    let mut a = app(&root, "t.c", HELLO);
+    let text = run_as_exercise(&mut a);
+    assert!(text.contains("$ gcc -Wall -DN=1 t.c -o build/.plain/t -lm"), "{text}");
+    // Shift+F10 still builds with it.
+    let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+    assert!(text.contains("-O3 -g -fsanitize=address,undefined -O1 -DN=1 t.c"), "{text}");
+}
