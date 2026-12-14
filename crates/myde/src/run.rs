@@ -435,14 +435,13 @@ impl App {
         let root = self.build_root(&t.file);
         let cc = if lang.id == "cpp" { &b.cxx } else { &b.cc };
         let (mut argv, out) = build::auto_command(cc, &cflags, &b.ldflags, &t.sources, &root);
-        // Its own name: never mixed up with the sanitizer build.
+        // Its own folder: never mixed up with the sanitizer build, nor with `foo-plain.c`'s program.
+        let plain = out.with_file_name("plain").join(out.file_name().unwrap_or_default());
         if let Some(o) = argv.iter().position(|a| a == "-o").and_then(|i| argv.get_mut(i + 1)) {
-            o.push_str("-plain");
+            *o = plain.strip_prefix(&root).unwrap_or(&plain).display().to_string();
         }
-        let mut name = out.file_name().unwrap_or_default().to_os_string();
-        name.push("-plain");
         t.steps = vec![Step { argv: with_byte_columns(argv), cwd: root }];
-        t.program = Some(out.with_file_name(name));
+        t.program = Some(plain);
         t.plain = true;
         t
     }
@@ -703,7 +702,8 @@ impl App {
         self.run.tool = None;
         // The automatic build and rustc write to build/ (Spec 7.3: created when needed).
         let out = self.build_root(&target.file).join("build");
-        let auto = target.program.as_ref().is_some_and(|p| p.starts_with(&out));
+        let auto =
+            target.program.as_ref().filter(|p| p.starts_with(&out)).and_then(|p| p.parent()).map(Path::to_path_buf);
         let cargo = |s: &&Step| s.argv.first().is_some_and(|c| c == "cargo");
         self.run.workspaces = target
             .steps
@@ -726,7 +726,7 @@ impl App {
             self.run.console.print(&format!("\x1b[90m{}\x1b[0m\n", printable(&why)));
             self.set_status(why);
         }
-        if auto {
+        if let Some(out) = auto {
             if let Err(e) = std::fs::create_dir_all(&out) {
                 self.run.console.print(&format!("\x1b[31mbuild/: {e}\x1b[0m\n"));
                 return self.build_failed(None);
