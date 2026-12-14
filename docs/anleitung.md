@@ -1040,7 +1040,8 @@ Projektordner (`{root}`) nach `~/abgabe-<ordner>-<JJJJMMTT-HHMM>.tar.gz` und zei
 Prüfsummen in einem Fenster (`Ctrl+C` kopiert). Ins Archiv kommen Quelltexte, Antworten (`.md`,
 `.txt`) und Skripte, nicht aber `build/`, `.myde/`, `.git/`, `*.o`, fertige Programme (ELF-Dateien
 wie `a.out`) und frühere Abgaben. Ordnernamen mit Leerzeichen und Dateien wie `-r *` sind kein
-Problem; ist der Projektordner das Home-Verzeichnis selbst, bricht es ab. Aufruf: `Ctrl+Shift+A` →
+Problem; ist der Projektordner das Home-Verzeichnis selbst, bricht es ab. Verknüpfungen (Symlinks)
+kommen nur als Verweis mit – Dateien von außerhalb des Projekts hineinkopieren. Aufruf: `Ctrl+Shift+A` →
 „Tool: abgabe“ (für eine Taste `key = "…"` ergänzen). Nach einer Änderung neu packen: die Prüfsumme
 gilt nur für genau diese Datei.
 
@@ -1061,7 +1062,7 @@ cd -- "$ordner/.."
 find "./$name" -type d \( -name build -o -name .myde -o -name .git \) -prune -o \
   \( -type f -o -type l \) ! -name '*.o' ! -name 'abgabe-*.tar.gz' -print0 |
   while IFS= read -r -d '' f; do
-    [ "$(head -c 4 -- "$f" 2>/dev/null)" = "$(printf '\177ELF')" ] || printf '%s\0' "$f"
+    [ "$(head -c 4 -- "$f" 2>/dev/null | od -An -tx1 | tr -d ' \n')" = 7f454c46 ] || printf '%s\0' "$f"
   done >"$liste"
 tar -czf "$archiv" --no-recursion --null --verbatim-files-from -T "$liste"
 echo "Archiv: $archiv"
