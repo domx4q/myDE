@@ -661,19 +661,22 @@ fn hex_bytes(s: &str) -> Option<(Vec<u8>, bool)> {
     Some((digits.chunks(2).map(|p| (p[0] << 4) | p[1]).collect(), cut))
 }
 
-/// Text of bytes: UTF-8 where valid, `\n`, `\t`, `\r`, `\0` written out, other control bytes `.`.
+/// Text of bytes: UTF-8 where valid, `\n`, `\t`, `\r`, `\0` written out, other control bytes and
+/// every byte of invalid UTF-8 `.` (one each, like hexdump -C).
 fn readable(bytes: &[u8]) -> String {
-    let text = String::from_utf8_lossy(bytes);
     let mut out = String::new();
-    for c in text.chars() {
-        match c {
-            '\n' => out.push_str("\\n"),
-            '\t' => out.push_str("\\t"),
-            '\r' => out.push_str("\\r"),
-            '\0' => out.push_str("\\0"),
-            c if c.is_control() => out.push('.'),
-            c => out.push(c),
+    for chunk in bytes.utf8_chunks() {
+        for c in chunk.valid().chars() {
+            match c {
+                '\n' => out.push_str("\\n"),
+                '\t' => out.push_str("\\t"),
+                '\r' => out.push_str("\\r"),
+                '\0' => out.push_str("\\0"),
+                c if c.is_control() => out.push('.'),
+                c => out.push(c),
+            }
         }
+        out.extend(chunk.invalid().iter().map(|_| '.'));
     }
     out
 }
@@ -1154,5 +1157,14 @@ mod tests {
         assert!(t.contains("hex gelesen") && t.contains("„revv“"), "{t}");
         assert!(t.contains("dezimal gelesen") && t.contains("„HALL“"), "{t}");
         assert!(!text(&selection("4a 41").unwrap()).contains("dezimal gelesen"));
+    }
+
+    /// Review doc K3: every invalid UTF-8 byte is one `.`, none merged.
+    #[test]
+    fn invalid_utf8_bytes_are_one_dot_each() {
+        let t = text(&selection("e2 82 41").unwrap());
+        assert!(t.contains("„..A“"), "{t}");
+        let t = text(&selection("41 c3 a4 ff 42").unwrap());
+        assert!(t.contains("„Aä.B“"), "{t}");
     }
 }
