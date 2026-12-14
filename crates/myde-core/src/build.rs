@@ -1161,10 +1161,10 @@ impl Makefile {
                 define = !line.trim_start().starts_with("endef");
                 continue;
             }
-            if let Some(cmd) = line.strip_prefix('\t') {
-                if let Some(r) = current {
-                    mk.rules[r].recipe.push(cmd.to_string());
-                }
+            // A tab line belongs to the open rule; with none, make reads it like any other line
+            // (`\tTARGET = prog` inside an `ifeq` before the first rule).
+            if let (Some(cmd), Some(r)) = (line.strip_prefix('\t'), current) {
+                mk.rules[r].recipe.push(cmd.to_string());
                 continue;
             }
             let code = match line.find('#') {
@@ -2431,5 +2431,11 @@ mod review_fix_tests {
         assert!(skips(m, "util", false));
         // `all` without prerequisites that make knows still says "build".
         assert_eq!(makefile_use("all:\n\t@echo vom-makefile\n", "main", true), MakeUse::Default);
+    }
+
+    #[test]
+    fn tab_indented_assignments_before_the_first_rule_count() {
+        let m = "ifeq ($(OS),Windows_NT)\n\tTARGET = prog.exe\nelse\n\tTARGET = prog\nendif\n\n$(TARGET): prog.c\n\t$(CC) -o $@ $<\n\nclean:\n\trm -f $(TARGET)\n";
+        assert_eq!(makefile_use(m, "prog", true), MakeUse::Default);
     }
 }
