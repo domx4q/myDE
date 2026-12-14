@@ -817,6 +817,11 @@ fn decimal_reading(t: &str) -> Vec<String> {
     }
 }
 
+/// Bytes read elsewhere (the hex view's mark): their text and value.
+pub fn bytes(b: &[u8]) -> Info {
+    Info { title: format!("{} Bytes", b.len()), lines: bytes_lines(b, false), dump: false }
+}
+
 /// A marked text: one literal, a list of integers, a hex string, or else its bytes.
 pub fn selection(text: &str) -> Option<Info> {
     let t = text.trim();

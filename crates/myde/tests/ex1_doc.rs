@@ -496,3 +496,54 @@ fn ctrl_q_on_a_marked_expression_in_c_gives_the_page_not_a_dump() {
     ctrl_q(&mut a);
     assert!(has(&doc_lines(&a), "9 Zeichen, 9 Bytes"), "{:#?}", doc_lines(&a));
 }
+
+/// Ctrl+Shift+A „Hex-Ansicht“ Enter, as the user does it.
+fn toggle_hex(a: &mut App) {
+    key(a, KeyCode::Char('a'), M::CONTROL | M::SHIFT);
+    typ(a, "Hex-Ansicht");
+    key(a, KeyCode::Enter, M::NONE);
+    assert!(a.docs[a.active].hex.is_some(), "hex view on");
+}
+
+fn select_range(a: &mut App, from: usize, to: usize) {
+    a.docs[a.active].doc.set_sels(Selections::single(Selection::new(from, to)));
+}
+
+/// Hex view K4: Ctrl+Q reads the bytes under the caret or the mark, not the dump's text.
+#[test]
+fn ctrl_q_in_the_hex_view_reads_the_bytes() {
+    let d = tmp("hexk4");
+    let man = fake_man(&d);
+    // 17 bytes: one full line and one byte.
+    let mut a = app_with(&d, Some(("a.c", "Hallo Welt 12345\n")), &man);
+    toggle_hex(&mut a);
+    let dump = a.docs[a.active].doc.rope().to_string();
+    assert!(dump.starts_with("00000000  48 61 6c 6c"), "{dump}");
+    // One pair: that byte (0x48 = 72), not the decimal number 48.
+    select_range(&mut a, 10, 12);
+    ctrl_q(&mut a);
+    let l = doc_lines(&a);
+    assert!(has(&l, "dezimal   72") && has(&l, "„H“"), "{l:#?}");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    // The caret on a pair, and on the offset column (hex: 0x10 = 16).
+    a.docs[a.active].doc.set_sels(Selections::caret(13));
+    ctrl_q(&mut a);
+    assert!(has(&doc_lines(&a), "dezimal   97"), "{:#?}", doc_lines(&a));
+    key(&mut a, KeyCode::Esc, M::NONE);
+    a.docs[a.active].doc.set_sels(Selections::caret(79 + 3));
+    ctrl_q(&mut a);
+    assert!(has(&doc_lines(&a), "dezimal   16"), "{:#?}", doc_lines(&a));
+    key(&mut a, KeyCode::Esc, M::NONE);
+    // A whole line with offset and ASCII column: its 16 bytes.
+    select_range(&mut a, 0, 78);
+    ctrl_q(&mut a);
+    let l = doc_lines(&a);
+    assert!(has(&l, "Bytes     16 (hex gelesen)") && has(&l, "„Hallo Welt 12345“"), "{l:#?}");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    // From `W` in the ASCII column to the first byte of the next line.
+    select_range(&mut a, 61 + 6, 79 + 12);
+    ctrl_q(&mut a);
+    let l = doc_lines(&a);
+    assert!(has(&l, "„Welt 12345\\n“"), "{l:#?}");
+    assert!(calls(&d).is_empty(), "no man in the hex view: {:?}", calls(&d));
+}
