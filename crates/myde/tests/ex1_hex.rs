@@ -692,3 +692,36 @@ fn real_raw_netpbm_images_stay_read_only_in_background_tabs() {
     a.force_quit();
     let _ = fs::remove_dir_all(&d);
 }
+
+/// Reload after an external change: a text tab becomes read-only only when the file really
+/// became a raw netpbm image.
+#[test]
+fn a_reloaded_text_tab_becomes_binary_only_for_a_real_image() {
+    let d = tmp("reload-p5");
+    let f = d.join("notizen.txt");
+    fs::write(&f, "Notizen\n").unwrap();
+    let mut a = app_cfg(&d, &["notizen.txt"], "");
+    let reload_to = |a: &mut App, bytes: &[u8]| {
+        std::thread::sleep(Duration::from_millis(20));
+        fs::write(&f, bytes).unwrap();
+        let t0 = Instant::now();
+        while a.docs[0].doc.contents().as_bytes() != bytes && a.docs[0].doc.read_only.is_none() {
+            assert!(t0.elapsed() < Duration::from_secs(10), "reloaded");
+            a.tick(Instant::now() + Duration::from_secs(5));
+            a.after_event();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    reload_to(&mut a, b"P5 3 Punkte\nNotizen\nmehr\n");
+    assert_eq!(text(&a), "P5 3 Punkte\nNotizen\nmehr\n");
+    assert_eq!(a.docs[0].doc.read_only, None, "still editable text");
+    key(&mut a, KeyCode::End, M::CONTROL);
+    typ(&mut a, "X");
+    ctrl(&mut a, 's');
+    assert_eq!(fs::read_to_string(&f).unwrap(), "P5 3 Punkte\nNotizen\nmehr\nX");
+    // A program writes a real raw image there: now it is a binary.
+    reload_to(&mut a, b"P5\n2 1\n255\n\x0d\x0a");
+    assert_eq!(a.docs[0].doc.read_only.as_deref(), Some("Binärdatei"));
+    a.force_quit();
+    let _ = fs::remove_dir_all(&d);
+}
