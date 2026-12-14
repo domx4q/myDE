@@ -230,7 +230,7 @@ pub fn action_name(id: &str) -> String {
         "myDE.BuildOptions" => Some("Compiler-Optionen (dieses Projekt, z. B. -m32)"),
         "myDE.RestartLanguageServer" => Some("Sprachserver neu starten"),
         "myDE.RestartComponents" => Some("Komponenten neu starten (nach internen Fehlern abgeschaltete)"),
-        "myDE.Glossary" => Some("Glossar (Befehle und Syntax: Bash, SQL, C, Make, gdb)"),
+        "myDE.Glossary" => Some("Glossar (Befehle und Syntax: Bash, Netz, Krypto, SQL, C, HP, Make, gdb)"),
         _ => None,
     };
     if let Some(n) = known {

@@ -272,7 +272,7 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
 | Ctrl+D im Projektbaum | Datei mit einer anderen vergleichen (im Editor: Ctrl+Shift+A „Compare Two Files“, „Compare Clipboard With Selection“); ab 120 Spalten nebeneinander |
 | Ctrl+Shift+A „TODO“ | alle `TODO`/`FIXME`-Kommentare des Projekts, Tippen filtert, Enter springt |
 | Ctrl+Alt+S › Editor › Klausurende | Restzeit neben der Uhr unten rechts (`11:30` → „noch 1:25“, rot unter 15 min) |
-| Shift+F1 | Glossar: Befehle und Syntax von Bash, SQL, C, Make, gdb suchen (siehe „Glossar“) |
+| Shift+F1 | Glossar: Befehle und Syntax von Bash, Netz, Krypto, SQL, C, HP, Make, gdb suchen (siehe „Glossar“) |
 | Ctrl+Alt+Shift+Einfg | neue Scratch-Datei zum Ausprobieren (`Shift+F10` startet sie); Liste: Ctrl+Shift+A „Show Scratch Files“ |
 | Ctrl+F / Ctrl+R | Suchen / Ersetzen; `Alt+C` Groß/Klein, `Alt+W` ganze Wörter, `Alt+X` Regex (im Ersatz dann `$1` Gruppe, `\n` Zeilenumbruch, `\t` Tab, `\\` und `\$` die Zeichen selbst) |
 | Ctrl+Shift+F / Ctrl+Shift+R | in Dateien suchen / ersetzen (geschlossene Dateien über 1 MB bleiben außen vor, die Fußzeile nennt ihre Zahl) |
@@ -351,9 +351,14 @@ Ein anderes gdb oder eigene gdb-Optionen: `[debugger] command`, siehe
 
 ## Glossar
 
-`Shift+F1` (oder `Ctrl+Shift+A` → „Glossar“) sucht in rund 160 Einträgen zu Bash, SQL (SQLite und
+`Shift+F1` (oder `Ctrl+Shift+A` → „Glossar“) sucht in rund 225 Einträgen zu Bash, SQL (SQLite und
 PostgreSQL), C, Make und gdb – auch mit ungefährer Beschreibung: „zeilen zählen“ findet `wc -l`,
-„speicher reservieren“ `malloc`, „linke tabelle alle“ `LEFT JOIN`. Unten steht eine Vorschau, `Enter`
+„speicher reservieren“ `malloc`, „linke tabelle alle“ `LEFT JOIN`. Für die Klausuren kommen dazu
+**Netz** (`ip`, Netzmasken, Ports, `ssh -L/-R`, `tcpdump`, `iptables`, HTTP/SMTP von Hand),
+**Krypto** (RSA, Diffie-Hellman, Hash/Signatur, Salt, `sha256sum`, `openssl`, `gpg`) und **HP**
+(Endianness, struct-Padding mit `-m32`/`-m64`, Zweierkomplement, IEEE 754, Portregister, Landau,
+PBM/XBM, gcc-Warnungen): „netzmaske“ findet die CIDR-Tabelle, „datei minus löschen“ `rm --`,
+„port weiterleiten“ `ssh -L / -R`. Unten steht eine Vorschau, `Enter`
 zeigt den ganzen Eintrag, `Ctrl+C` kopiert ihn (oder einen markierten Teil). Eigene Einträge:
 `glossary.toml` im Einstellungsordner, Format wie in `crates/myde/glossary.toml`; gleiches `topic`
 und `name` ersetzen einen eingebauten Eintrag, mit `disabled = true` statt `text` verschwindet er.
