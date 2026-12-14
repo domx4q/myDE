@@ -47,6 +47,9 @@ die bessere Wahl – `myde --check` sagt es dann dazu.
 Sind clangd oder clang-format nur mit Versionsnummer installiert (`clangd-19`,
 `/usr/lib/llvm-19/bin/clangd`), nimmt myDE die neueste davon.
 
+Abgabe als Archiv mit Prüfsumme: den Block `[tools.abgabe]` aus [Eigene Aktionen](#eigene-aktionen)
+vorher in die `config.toml` kopieren und einmal ausprobieren.
+
 ## Probelauf (z. B. im Praktikum am Klausurrechner)
 
 1. Archiv im Terminal entpacken: `tar -xzf myde.tar.gz` oder `unzip myde.zip`. Grafische Entpacker
@@ -295,7 +298,7 @@ PBM/PGM/PPM (`P1` bis `P6`) und XBM zeigt myDE selbst als Blockgrafik, in jedem 
 | Ctrl+Shift+A „TODO“ | alle `TODO`/`FIXME`-Kommentare des Projekts, Tippen filtert, Enter springt |
 | Ctrl+Shift+A „Bildvorschau“ | PBM/PGM/PPM-Bild (oder XBM-Array im Quelltext) rechts als Blockgrafik, folgt der Datei bzw. dem Text; `Esc` schließt (siehe „Bilder (PBM, PGM, PPM, XBM)“) |
 | Ctrl+Alt+S › Editor › Klausurende | Restzeit neben der Uhr unten rechts (`11:30` → „noch 1:25“, rot unter 15 min) |
-| Shift+F1 | Glossar: Befehle und Syntax von Bash, SQL, C, Make, gdb suchen (siehe „Glossar“) |
+| Shift+F1 | Glossar: Befehle und Syntax von Bash, Netz, Krypto, SQL, C, HP, Make, gdb suchen (siehe „Glossar“) |
 | Ctrl+Alt+Shift+Einfg | neue Scratch-Datei zum Ausprobieren (`Shift+F10` startet sie); Liste: Ctrl+Shift+A „Show Scratch Files“ |
 | Ctrl+F / Ctrl+R | Suchen / Ersetzen; `Alt+C` Groß/Klein, `Alt+W` ganze Wörter, `Alt+X` Regex (im Ersatz dann `$1` Gruppe, `\n` Zeilenumbruch, `\t` Tab, `\\` und `\$` die Zeichen selbst) |
 | Ctrl+Shift+F / Ctrl+Shift+R | in Dateien suchen / ersetzen (geschlossene Dateien über 1 MB bleiben außen vor, die Fußzeile nennt ihre Zahl) |
@@ -446,9 +449,14 @@ Paket des Programms.
 
 ## Glossar
 
-`Shift+F1` (oder `Ctrl+Shift+A` → „Glossar“) sucht in rund 160 Einträgen zu Bash, SQL (SQLite und
+`Shift+F1` (oder `Ctrl+Shift+A` → „Glossar“) sucht in rund 225 Einträgen zu Bash, SQL (SQLite und
 PostgreSQL), C, Make und gdb – auch mit ungefährer Beschreibung: „zeilen zählen“ findet `wc -l`,
-„speicher reservieren“ `malloc`, „linke tabelle alle“ `LEFT JOIN`. Unten steht eine Vorschau, `Enter`
+„speicher reservieren“ `malloc`, „linke tabelle alle“ `LEFT JOIN`. Für die Klausuren kommen dazu
+**Netz** (`ip`, Netzmasken, Ports, `ssh -L/-R`, `tcpdump`, `iptables`, HTTP/SMTP von Hand),
+**Krypto** (RSA, Diffie-Hellman, Hash/Signatur, Salt, `sha256sum`, `openssl`, `gpg`) und **HP**
+(Endianness, struct-Padding mit `-m32`/`-m64`, Zweierkomplement, IEEE 754, Portregister, Landau,
+PBM/XBM, gcc-Warnungen): „netzmaske“ findet die CIDR-Tabelle, „datei minus löschen“ `rm --`,
+„port weiterleiten“ `ssh -L / -R`. Unten steht eine Vorschau, `Enter`
 zeigt den ganzen Eintrag, `Ctrl+C` kopiert ihn (oder einen markierten Teil). Eigene Einträge:
 `glossary.toml` im Einstellungsordner, Format wie in `crates/myde/glossary.toml`; gleiches `topic`
 und `name` ersetzen einen eingebauten Eintrag, mit `disabled = true` statt `text` verschwindet er.
@@ -461,7 +469,7 @@ Vorschlagsliste offen, übernimmt das erste `Tab` den Vorschlag), gleiche Felder
 
 | Sprache | Kürzel |
 |---|---|
-| C | `main` `maina` `prog` `fn` · `fori` `forr` `while` `do` `if` `ife` `sw` · `pf` `sf` `fpf` `inc` `incl` `def` `guard` · `st` `en` `node` `forl` (Liste durchlaufen) · `mal` `fop` `fgl` (Zeile lesen) `gc` (Zeichen bis EOF) `args` · `pa` (Array ausgeben) `swap` `cmp` `qs` (qsort) · Bits: `bset` `bclr` `btog` `btst` `pbin` (binär ausgeben) |
+| C | `main` `maina` `prog` `fn` · `fori` `forr` `while` `do` `if` `ife` `sw` · `pf` `sf` `fpf` `inc` `incl` `def` `guard` · `st` `en` `node` `forl` (Liste durchlaufen) · `mal` `fop` `fgl` (Zeile lesen) `gc` (Zeichen bis EOF) `args` · `pa` (Array ausgeben) `swap` `cmp` `qs` (qsort) · Bits: `bset` `bclr` `btog` `btst` `pbin` (binär ausgeben) · Bilder: `pbm` (PBM-Datei schreiben: `pbm_open`, `pbm_line`, `pbm_close`) `xbm` (XBM-Array als Text ausgeben) |
 | C++ | `main` (iostream) `cout` `cin` `fore` `vec` `cls` `uns`, dazu alle von C |
 | Python | `main` `def` `cls` `fori` `for` `ife` `try` `with` `inp` `pf` (f-String) `lc` |
 | Java | `main` `psvm` `sout` `souf` `fori` `fore` `if` `try` `sc` (Scanner) `cls` |
@@ -471,7 +479,7 @@ Vorschlagsliste offen, übernimmt das erste `Tab` den Vorschlag), gleiche Felder
 | Shell | `sh` `if` `ife` `for` `fori` `while` `case` `fn` `args` |
 | SQL | `sel` `selj` `selg` `ins` `upd` `del` `ct` `fk` `view` · PostgreSQL: `pg` `ctpg` `insr` `ups` |
 | Makefile | `make` (Gerüst für ein C-Programm) `rule` |
-| Markdown | `code` `tbl` |
+| Markdown | `code` `tbl` · Klausur: `kl` (Antwortdatei mit Name, Matrikelnummer, Aufgabe 1) `aufg` (weitere Aufgabe) |
 
 Eigene Vorlagen in `templates.toml` im Einstellungsordner (Format und Beispiele: die eingebauten in
 `crates/myde/templates.toml`); gleiches Kürzel und gleiche Sprache ersetzen eine eingebaute, und
@@ -1014,6 +1022,50 @@ Argument, auch mit Leerzeichen; andere `{…}` bleiben stehen. Das Programm läu
   die Statuszeile und `myde --check` nennen den Grund.
 - `output = "run"` ohne Run-Fenster (Funktion `run` abgeschaltet oder nicht eingebaut): eine Meldung,
   dann `output = "message"` nehmen.
+
+**Beispiel: Abgabe-Archiv für die Klausur.** Hochgeladen wird **eine** Archivdatei (tar.gz, tar.bz2,
+tar.xz, zip oder 7z), ihre Prüfsumme gehört auf das Klausurblatt – welches Verfahren, steht dort
+nicht, darum zeigt das Tool SHA-256 und MD5. Der Block speichert alle Dateien, packt den
+Projektordner (`{root}`) nach `~/abgabe-<ordner>-<JJJJMMTT-HHMM>.tar.gz` und zeigt Archiv, Inhalt und
+Prüfsummen in einem Fenster (`Ctrl+C` kopiert). Ins Archiv kommen Quelltexte, Antworten (`.md`,
+`.txt`) und Skripte, nicht aber `build/`, `.myde/`, `.git/`, `*.o`, fertige Programme (ELF-Dateien
+wie `a.out`) und frühere Abgaben. Ordnernamen mit Leerzeichen und Dateien wie `-r *` sind kein
+Problem; ist der Projektordner das Home-Verzeichnis selbst, bricht es ab. Aufruf: `Ctrl+Shift+A` →
+„Tool: abgabe“ (für eine Taste `key = "…"` ergänzen). Nach einer Änderung neu packen: die Prüfsumme
+gilt nur für genau diese Datei.
+
+```toml
+[tools.abgabe]
+command = ["bash", "-c", '''
+set -eu
+ordner=$(cd -- "$1" && pwd -P)
+if [ "$ordner" = / ] || [ "$ordner" = "$(cd -- "$HOME" && pwd -P)" ]; then
+  echo "Abbruch: $ordner ist kein Projektordner (Datei aus dem Projekt öffnen)"; exit 1
+fi
+name=$(basename -- "$ordner")
+archiv="$HOME/abgabe-$name-$(date +%Y%m%d-%H%M).tar.gz"
+liste=$(mktemp)
+trap 'rm -f -- "$liste"' EXIT
+cd -- "$ordner/.."
+# ohne build/ .myde/ .git/, Objektdateien, fertige Programme (ELF) und alte Abgaben
+find "./$name" -type d \( -name build -o -name .myde -o -name .git \) -prune -o \
+  \( -type f -o -type l \) ! -name '*.o' ! -name 'abgabe-*.tar.gz' -print0 |
+  while IFS= read -r -d '' f; do
+    [ "$(head -c 4 -- "$f" 2>/dev/null)" = "$(printf '\177ELF')" ] || printf '%s\0' "$f"
+  done >"$liste"
+tar -czf "$archiv" --no-recursion --null --verbatim-files-from -T "$liste"
+echo "Archiv: $archiv"
+echo "Inhalt:"
+tar -tzf "$archiv" | sed 's/^/  /'
+[ -s "$liste" ] || echo "  (leer – keine Datei gefunden)"
+echo
+sha256sum -- "$archiv" | cut -d' ' -f1 | sed 's/^/sha256: /'
+md5sum -- "$archiv" | cut -d' ' -f1 | sed 's/^/md5:    /'
+''', "abgabe", "{root}"]
+output = "message"
+save = true
+timeout = 60
+```
 
 ### Doku und Handbuch
 
