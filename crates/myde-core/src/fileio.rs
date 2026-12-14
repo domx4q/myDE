@@ -131,11 +131,12 @@ fn load_limited(path: &Path, max: u64) -> io::Result<Loaded> {
         bytes.truncate(max as usize);
         read_only = Some("Datei größer als 10 MB (gekürzt angezeigt)".to_string());
     }
-    let nul = bytes[..bytes.len().min(8192)].contains(&0);
-    if nul {
+    // A raw PBM/PGM/PPM may hold no NUL, but CR/LF in its pixel data would change on a save: a
+    // binary too. Set before the write protection, which a `chmod +w` lifts while running.
+    let binary = bytes[..bytes.len().min(8192)].contains(&0) || crate::hexdump::raw_netpbm(&bytes);
+    if binary {
         read_only.get_or_insert_with(|| "Binärdatei".to_string());
     }
-    let binary = nul || crate::hexdump::raw_netpbm(&bytes);
     let mut encoding = Encoding::Utf8;
     let text = match String::from_utf8(bytes) {
         Ok(s) => match s.strip_prefix(BOM) {
@@ -412,10 +413,15 @@ mod tests {
         assert!(load_limited(&d.join("big"), 50).unwrap().binary);
         fs::write(d.join("t"), "text").unwrap();
         assert!(!load(&d.join("t")).unwrap().binary);
-        // A P4 image without a NUL: for the hex view, but editable as before without it.
+        // A P4 image without a NUL: binary and read-only too (a save would rewrite CR/LF in it),
+        // also when it is write-protected (that reason is lifted by `chmod +w`, this one never).
         fs::write(d.join("p.pbm"), b"P4\n8 1\n\xa5").unwrap();
         let l = load(&d.join("p.pbm")).unwrap();
-        assert!(l.binary && l.read_only.is_none());
+        assert!(l.binary && l.read_only.as_deref() == Some("Binärdatei"), "{:?}", l.read_only);
+        let mut perm = fs::metadata(d.join("p.pbm")).unwrap().permissions();
+        perm.set_readonly(true);
+        fs::set_permissions(d.join("p.pbm"), perm).unwrap();
+        assert_eq!(load(&d.join("p.pbm")).unwrap().read_only.as_deref(), Some("Binärdatei"));
     }
 
     #[test]

@@ -109,9 +109,9 @@ fn a_p4_image_without_nul_bytes_opens_in_the_hex_view_too() {
     let a = app_cfg(&d, &["b.pbm"], "");
     assert!(a.docs[0].hex.is_some());
     assert!(text(&a).starts_with("00000000  50 34 0a 31 34 20 32 0a  ff fc 81 84"), "{}", text(&a));
-    // Switched off: exactly as before, editable ISO-8859-1 text.
+    // Switched off: the lossy text, read-only like any binary (see a_raw_p4_without_the_hex_view…).
     let a = app_cfg(&d, &["b.pbm"], "[editor]\nhex_view_binary = false\n");
-    assert!(a.docs[0].hex.is_none() && a.docs[0].doc.read_only.is_none());
+    assert!(a.docs[0].hex.is_none() && a.docs[0].doc.read_only.as_deref() == Some("Binärdatei"));
     let _ = fs::remove_dir_all(&d);
 }
 
@@ -571,5 +571,51 @@ fn parameter_info_reads_a_file_in_the_hex_view_from_disk() {
     typ(&mut a, "helfer(");
     let label = a.signature.as_ref().and_then(|s| s.sig.as_ref()).map(|s| s.label.clone());
     assert_eq!(label.as_deref(), Some("int helfer(int x)"));
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// A write-protected raw P4 without NUL bytes, toggled to its text view: still a binary after
+/// `chmod +w`, so typing and Ctrl+S never rewrite it.
+#[test]
+fn a_protected_raw_p4_stays_binary_after_chmod() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = tmp("p4-0444");
+    let raw: &[u8] = b"P4\n16 2\n\x0d\x0a\x81\x84";
+    let f = d.join("b.pbm");
+    fs::write(&f, raw).unwrap();
+    fs::set_permissions(&f, fs::Permissions::from_mode(0o444)).unwrap();
+    let mut a = app_cfg(&d, &["b.pbm"], "");
+    assert!(a.docs[0].hex.is_some());
+    toggle(&mut a);
+    assert_eq!(a.docs[0].doc.read_only.as_deref(), Some("Binärdatei"));
+    fs::set_permissions(&f, fs::Permissions::from_mode(0o644)).unwrap();
+    for _ in 0..5 {
+        a.tick(Instant::now() + Duration::from_secs(5));
+        a.after_event();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(a.docs[0].doc.read_only.as_deref(), Some("Binärdatei"));
+    key(&mut a, KeyCode::End, M::CONTROL);
+    typ(&mut a, "x");
+    ctrl(&mut a, 's');
+    a.force_quit();
+    assert_eq!(fs::read(&f).unwrap(), raw, "the file is untouched");
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// `hex_view_binary = false`: a raw P4 without NUL opens as lossy text, read-only like any binary.
+#[test]
+fn a_raw_p4_without_the_hex_view_is_read_only_too() {
+    let d = tmp("p4-nohex");
+    let raw: &[u8] = b"P4\n16 2\n\x0d\x0a\x81\x84";
+    let f = d.join("b.pbm");
+    fs::write(&f, raw).unwrap();
+    let mut a = app_cfg(&d, &["b.pbm"], "[editor]\nhex_view_binary = false\n");
+    assert!(a.docs[0].hex.is_none());
+    assert_eq!(a.docs[0].doc.read_only.as_deref(), Some("Binärdatei"));
+    typ(&mut a, "x");
+    ctrl(&mut a, 's');
+    a.force_quit();
+    assert_eq!(fs::read(&f).unwrap(), raw, "the file is untouched");
     let _ = fs::remove_dir_all(&d);
 }

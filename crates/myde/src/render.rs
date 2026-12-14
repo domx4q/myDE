@@ -138,6 +138,8 @@ impl App {
         #[cfg(feature = "find-in-path")]
         self.update_find_preview();
         let mut cursor = None;
+        // The editor's caret as drawn by `draw_doc` (hidden under the picture window, see below).
+        let mut caret = None;
         let mut goto_rows = None;
         let mut pick_rows = None;
         let mut lookup_rows = None;
@@ -260,6 +262,7 @@ impl App {
                         if i == self.active {
                             // The caret blinks only where the keys go.
                             cursor = c.filter(|_| editor_focused);
+                            caret = cursor;
                             position = p;
                         }
                     }
@@ -957,12 +960,11 @@ impl App {
         if let (Overlay::FindPath(st), Some((_, first))) = (&mut self.overlay, find_rows) {
             st.first = first;
         }
-        // The editor's caret under the picture window: no cursor blinking inside the picture.
-        let under_picture = |x, y| {
-            matches!(self.overlay, Overlay::None | Overlay::Find(_))
-                && self.layout.preview.contains(ratatui::layout::Position::new(x, y))
-        };
-        if let Some((x, y)) = cursor.filter(|&(x, y)| !under_picture(x, y)) {
+        // The editor's caret under the picture window: no cursor blinking inside the picture. A
+        // cursor of the find bar or a popup is another place and stays.
+        let under_picture =
+            |(x, y)| Some((x, y)) == caret && self.layout.preview.contains(ratatui::layout::Position::new(x, y));
+        if let Some((x, y)) = cursor.filter(|&p| !under_picture(p)) {
             f.set_cursor_position((x, y));
         }
     }
