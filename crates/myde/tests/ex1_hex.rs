@@ -539,5 +539,16 @@ fn a_binary_without_nul_stays_read_only_out_of_the_hex_view() {
     typ(&mut a, "x");
     ctrl(&mut a, 's');
     assert_eq!(fs::read(d.join("b.pbm")).unwrap(), raw, "the file is untouched");
+    // A program writes it again: the reloaded text stays read-only.
+    let raw2 = b"P4\n16 2\n\x0a\x0d\x81\x84\x01";
+    fs::write(d.join("b.pbm"), raw2).unwrap();
+    let t0 = Instant::now();
+    while !text(&a).ends_with('\u{1}') {
+        assert!(t0.elapsed() < Duration::from_secs(10), "reloaded");
+        a.tick(Instant::now() + Duration::from_secs(5));
+        a.after_event();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(a.docs[0].doc.read_only.as_deref(), Some("Binärdatei"));
     let _ = fs::remove_dir_all(&d);
 }
