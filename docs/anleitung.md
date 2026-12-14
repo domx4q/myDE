@@ -240,7 +240,7 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
 |---|---|
 | Ctrl+Space | Completion (C: `p.` auf einem Zeiger wird beim Übernehmen zu `p->`) |
 | Ctrl+P | Parameter-Info (folgt dem Caret von Argument zu Argument) |
-| Ctrl+Q | Doku (`Ctrl+C` im Fenster kopiert sie) |
+| Ctrl+Q | Doku (`Ctrl+C` im Fenster kopiert sie): auf einer Zahl, einem Zeichen, einer IP-Adresse oder einer Markierung erst Bits und Bytes, sonst Hover des Sprachservers und Handbuchseite (`man`, Abschnitt je Sprache) – siehe [Zahlen, Bytes und Handbuch](#zahlen-bytes-und-handbuch-ctrlq) |
 | Ctrl+F1 | ganze Fehlermeldung am Caret (`Ctrl+C` kopiert sie) |
 | Ctrl+B / Ctrl+Klick | zur Definition |
 | Ctrl+Shift+B | zur Typdeklaration (des Typs der Variablen am Caret; braucht den Sprachserver) |
@@ -348,6 +348,40 @@ Aufruf oder Variable, Klick auf `▸` oder Doppelklick klappt auf, das Mausrad b
 Braucht gdb ab Version 14 (Debian 13: 16; Debian 12 hat nur 13 – dann meldet `myde --check` das).
 Ein anderes gdb oder eigene gdb-Optionen: `[debugger] command`, siehe
 [Ausführen und Debuggen](#ausführen-und-debuggen).
+
+## Zahlen, Bytes und Handbuch (Ctrl+Q)
+
+`Ctrl+Q` auf einer Zahl – in C, Markdown, Shell, Text, mit und ohne clangd – zeigt eine Tabelle:
+dezimal, hex, oktal, binär, die Deutung als unsigned und signed (Zweierkomplement) für 8, 16, 32
+und 64 Bit und die Bytes in little- und big-endian samt ASCII. Mit clangd steht dessen Hover
+darunter. Beispiele:
+
+| Caret auf / markiert | zeigt u. a. |
+|---|---|
+| `1819042120` | `0x6C6C6148`, Bytes little-endian `48 61 6C 6C` „Hall“ |
+| `-1`, `255` | `0xFF`; als `int8_t` −1 |
+| `0x2A`, `0b101010`, `052`, `'*'`, `42u`, `1'000'000` | jede C-Schreibweise, auch Zeichen wie `'
+'` |
+| `42₁₆`, `17₈`, `0010 0000₂` (markiert) | Zahlen mit tiefgestellter Basis wie in den Aufgaben |
+| `0.1f`, `1e-3`, `0x1p3` | float und double: Vorzeichen, Exponent (mit Bias), Mantisse, gespeicherter Wert `0.100000001490116119384765625` |
+| `192.168.192.0/25` | Netzmaske, Netz, Broadcast, erster/letzter Host, Anzahl |
+| `255.255.240.0` | `/20` (oder „keine gültige Netzmaske“) |
+| `44696573206973742065696e` (auch `44 69 65 73`, `\x44\x69`) | die Bytes als Text „Dies ist ein“ |
+| `25928, 27756, 33` (markiert) | die Werte eines Felds als Bytes und Text („Hello, world!“) |
+| anderer markierter Text | seine Bytes wie `xxd` |
+
+Ein markiertes Wort (z. B. mit `Ctrl+W` auf `printf`) zeigt weiter seine Doku. `Ctrl+Shift+A` →
+„Wert untersuchen“ zeigt die Tabelle immer, auch wenn `Ctrl+Q` Zahlen nicht untersucht
+(`[doc] inspect_numbers = false`, siehe [Doku und Handbuch](#doku-und-handbuch)).
+
+Handbuchseiten: In C/C++ sucht `Ctrl+Q` zuerst in Abschnitt 3 (Bibliothek), dann 2 (Systemaufrufe:
+`open`, `read`, `fork`); in Shell-Skripten, Markdown, Text und allen anderen Dateien zuerst in 1 und
+8 (`sed`, `ssh`, `tcpdump`, `iptables`), dann überall. Namen wie `iptables-save`, `mount.cifs` oder
+`g++` gehen auch; Optionen (`-la`) und Pfade nie. Die Überschrift nennt den Abschnitt: `── man 8
+iptables ──`. `Ctrl+Shift+A` → „Handbuch öffnen…“ fragt nach einer Seite (`iptables`, `8 iptables`,
+`iptables(8)`) – auch ohne offene Datei; gibt es keine, steht dort die Liste von `man -k` („ähnliche
+Seiten“). Fehlt eine Seite ganz: Pakete `manpages` und `manpages-dev` (Abschnitte 2 und 3) bzw. das
+Paket des Programms.
 
 ## Glossar
 
@@ -880,6 +914,20 @@ Argument, auch mit Leerzeichen; andere `{…}` bleiben stehen. Das Programm läu
 - `output = "run"` ohne Run-Fenster (Funktion `run` abgeschaltet oder nicht eingebaut): eine Meldung,
   dann `output = "message"` nehmen.
 
+### Doku und Handbuch
+
+In `[doc]` der `config.toml`; ohne Eintrag gilt der Standard:
+
+| Schalter | Standard | Was |
+|---|---|---|
+| `inspect_numbers` | `true` | `Ctrl+Q` auf einer Zahl, einem Zeichen, einer IP-Adresse oder Markierung zeigt Bits und Bytes (`false`: Hover und `man` wie früher; „Wert untersuchen“ bleibt) |
+| `man_command` | `["man"]` | Programm und erste Argumente, dahinter `-P cat <Abschnitt> <Wort>` bzw. `-k <Wort>`; `[]` schaltet Handbuchseiten ab, z. B. `["man", "-L", "de"]` |
+| `[doc.man_sections]` | c, cpp: `["3", "2"]`, sonst `["1", "8"]` | Abschnitte, die zuerst gesucht werden, je Sprache (Namen wie bei `[lsp.<id>]`, `default` = alle ohne eigenen Eintrag); danach sucht `man` überall; `[]` = keine Handbuchseite für diese Sprache |
+
+Beispiel: `[doc.man_sections]` mit `shellscript = ["8", "1"]` und `c = ["3", "3p", "2"]`. Ein Abschnitt
+ist ein kurzer Name aus Buchstaben und Ziffern (`1`, `8`, `3p`); andere Werte meldet die Statusleiste,
+dann gilt für diese Sprache der Standard. Die Breite der Seite folgt dem Doku-Fenster (`MANWIDTH`).
+
 ### Interne Fehler einer Komponente
 
 In `[robust]` der `config.toml`; ohne Eintrag gilt der Standard (siehe „Starten“):
@@ -919,5 +967,5 @@ stehen in `docs/reference/jetbrains-keymaps/$default.xml` und für myDEs eigene 
 Fest eingebaut (nicht einstellbar): die Einrückung nach Enter und das Ausrücken beim Tippen von `}`
 (folgen der Einrückung oben), Backspace in Einrückung löscht eine Stufe, Soft Wrap startet aus
 (`Alt+Z` je Tab), die aktuelle Zeile ist hinterlegt, Zeilennummern sind immer da, Leerzeichen werden nicht
-sichtbar gemacht, `Ctrl+Q` liest Handbuchseiten mit `man`. Die Projektwurzel bestimmen `.git`,
+sichtbar gemacht. Die Projektwurzel bestimmen `.git`,
 `Makefile`, `CMakeLists.txt` und `compile_commands.json` (siehe „Starten“).
