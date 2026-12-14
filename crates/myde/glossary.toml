@@ -1151,12 +1151,17 @@ summary = "An ein JPEG angehängte Daten erkennen und herauslösen (Steganograph
 keywords = "jpeg jpg bild steganographie versteckt angehängt verlustfrei daten herauslösen verstecken"
 text = '''
 Bildbetrachter lesen nur bis zum Ende der Bilddaten – was dahinter steht, stört nicht.
-  jpegtran bild.jpg > sauber.jpg           verlustfrei neu schreiben (ohne Anhang)
+  jpegtran bild.jpg > sauber.jpg           verlustfrei neu schreiben (ohne Anhang);
+                                           macht die Länge reproduzierbar: jpegtran auf
+                                           sauber.jpg ergibt wieder genau dieselben Bytes
   cat sauber.jpg geheim.txt > bild2.jpg    Text anhängen (verstecken)
 Erkennen:
   wc -c < bild2.jpg                        Größe der Datei
-  jpegtran bild2.jpg | wc -c               Größe der echten Bilddaten
+  jpegtran bild2.jpg | wc -c               Größe der echten Bilddaten – nur wenn das Bild
+                                           schon durch jpegtran ging (darum der 1. jpegtran)
   -> Datei größer? Dann wurde etwas angehängt.
+  Fremdes JPEG (nicht durch jpegtran): jpegtran schreibt es anders, oft größer –
+  dann nach dem Ende-Marker ff d9 suchen:  xxd bild2.jpg | tail
 Herauslösen:
   dd status=none if=bild2.jpg bs=1 skip=$(jpegtran bild2.jpg | wc -c) > raus.txt
   tail -c +$(( $(jpegtran bild2.jpg | wc -c) + 1 )) bild2.jpg     dasselbe
