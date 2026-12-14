@@ -679,7 +679,7 @@ ohne eigene Ziele, nur mit `include`, nimmt weiter make. Sonst – Standardziel 
 einen anderen Prozessor (`avr-gcc`, `arm-none-eabi-gcc`, `-mmcu=`) oder ein Makefile nur für andere
 Programme – baut myDE automatisch wie ohne Makefile (mit `CMakeLists.txt` daneben: CMake), und die
 erste Zeile im Run-Fenster sagt warum, z. B. „Makefile baut zaehler nicht (Standardziel
-„download“) – automatischer Bau“. Das gilt für `Shift+F10`, `Ctrl+F9` und `Shift+F9`; in der Datei
+„flash“) – automatischer Bau“. Das gilt für `Shift+F10`, `Ctrl+F9` und `Shift+F9`; in der Datei
 `Makefile` selbst startet `Shift+F10` immer `make`. Ebenso bei CMake: Hat die Datei ein eigenes
 `main()` und nennt die `CMakeLists.txt` sie nirgends mit ihrem Pfad relativ zu sich (`zaehler.c`,
 `./zaehler.c`, `${CMAKE_CURRENT_SOURCE_DIR}/zaehler.c`; eine Datei in `src/` als

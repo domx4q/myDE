@@ -2400,7 +2400,7 @@ mod qa2_tests {
 mod make_tests {
     use super::*;
 
-    const AVR: &str = "%.elf: %.c\n\tavr-gcc -Wall -Os -mmcu=atmega328p $< -o $@\n\n%.hex: %.elf\n\tavr-objcopy -O ihex $< $@\n\ndownload:\n\t./download.sh\n";
+    const AVR: &str = "%.elf: %.c\n\tavr-gcc -mmcu=attiny85 -O2 -DF_CPU=8000000UL -o $@ $<\n\n%.hex: %.elf\n\tavr-objcopy -j .text -j .data -O ihex $< $@\n\nflash:\n\tavrdude -p t85 -c usbasp -U flash:w:prog.hex:i\n";
 
     fn skipped(u: MakeUse) -> String {
         match u {
@@ -2412,9 +2412,9 @@ mod make_tests {
     #[test]
     fn the_avr_makefile_does_not_build_an_ordinary_example() {
         let why = skipped(makefile_use(AVR, "zaehler", true));
-        assert_eq!(why, "Makefile baut zaehler nicht (Standardziel „download“) – automatischer Bau");
-        // A helper file without main() does not go to make either: download.sh would run.
-        assert!(matches!(makefile_use(AVR, "answer", false), MakeUse::Skip(_)));
+        assert_eq!(why, "Makefile baut zaehler nicht (Standardziel „flash“) – automatischer Bau");
+        // A helper file without main() does not go to make either: avrdude would run.
+        assert!(matches!(makefile_use(AVR, "lcd", false), MakeUse::Skip(_)));
         // CRLF and spaces before the recipe change nothing.
         let crlf = AVR.replace('\n', "\r\n").replace('\t', "    ");
         assert!(matches!(makefile_use(&crlf, "zaehler", true), MakeUse::Skip(_)));
@@ -2467,8 +2467,8 @@ mod make_tests {
     #[test]
     fn a_makefile_for_other_programs_leaves_a_file_with_its_own_main_alone() {
         let m = "rechner: rechner.o hilfe.o\n\tgcc rechner.o hilfe.o -o rechner\n\nhilfe.o: hilfe.c hilfe.h\n\tgcc -Wall -O hilfe.c -c\n";
-        let why = skipped(makefile_use(m, "aufgabe-1", true));
-        assert_eq!(why, "Makefile baut aufgabe-1 nicht (Standardziel „rechner“) – automatischer Bau");
+        let why = skipped(makefile_use(m, "uebung1", true));
+        assert_eq!(why, "Makefile baut uebung1 nicht (Standardziel „rechner“) – automatischer Bau");
         assert_eq!(makefile_use(m, "rechner", true), MakeUse::Default);
         // hilfe.c has no main(): part of the project.
         assert_eq!(makefile_use(m, "hilfe", false), MakeUse::Default);
@@ -2752,7 +2752,7 @@ mod review_fix_tests {
     #[test]
     fn an_unresolved_prerequisite_list_means_make() {
         let m = "SRCS := $(wildcard *.c)\nPROGS := $(SRCS:.c=)\nCFLAGS = -Wall -g\n\nprograms: $(PROGS)\n\nclean:\n\trm -f $(PROGS)\n";
-        assert_eq!(makefile_use(m, "aufgabe-1", true), MakeUse::Default);
+        assert_eq!(makefile_use(m, "uebung1", true), MakeUse::Default);
         assert_eq!(makefile_use(m, "util", false), MakeUse::Default);
     }
 
@@ -2779,7 +2779,7 @@ mod round2_tests {
         "SRCS = main.c list.c\nOBJS = $(patsubst %.c,%.o,$(SRCS))\nprog: $(OBJS)\n\t$(CC) -o $@ $^\n";
     const ADDPREFIX: &str =
         "OBJS = main.o list.o\nprog: $(addprefix obj/,$(OBJS))\n\t$(CC) -o $@ $^\nobj/%.o: %.c\n\t$(CC) -c $< -o $@\n";
-    const BASENAME: &str = "PROGS = $(basename $(wildcard aufgabe*.c))\nall: $(PROGS)\n";
+    const BASENAME: &str = "PROGS = $(basename $(wildcard blatt*.c))\nall: $(PROGS)\n";
 
     #[test]
     fn computed_lists_of_the_sources_are_read_not_open() {
@@ -2789,7 +2789,7 @@ mod round2_tests {
             assert!(!skips(m, "list", false), "{m}");
         }
         // `$(wildcard …)` stays open: every file may be one of them.
-        assert!(!skips(BASENAME, "aufgabe-7", true));
+        assert!(!skips(BASENAME, "blatt3", true));
         let mk = Makefile::parse("A = src/x.c y.c\nB = $(notdir $(A:.c=.o))\nC = $(basename src/a.b/c d.tar.gz)\n");
         assert_eq!(mk.expand("$(B) $(addsuffix .h,$(basename $(A)))"), "x.o y.o src/x.h y.h");
         assert_eq!(

@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// A typical AVR Makefile, its upload replaced by a marker file.
-const AVR: &str = "%.elf: %.c\n\tavr-gcc -Wall -Os -mmcu=atmega328p $< -o $@\n\n%.hex: %.elf\n\t\
-                   avr-objcopy -O ihex $< $@\n\ndownload:\n\ttouch MARKER\n";
+const AVR: &str = "%.elf: %.c\n\tavr-gcc -mmcu=attiny85 -O2 -DF_CPU=8000000UL -o $@ $<\n\n%.hex: %.elf\n\t\
+                   avr-objcopy -j .text -j .data -O ihex $< $@\n\nflash:\n\ttouch MARKER\n";
 
 const HELLO: &str = "#include <stdio.h>\nint main(void)\n{\n  printf(\"hallo-aufgabe\\n\");\n  return 0;\n}\n";
 
@@ -81,7 +81,7 @@ fn shift_f10_beside_the_avr_makefile_builds_and_runs_the_file() {
     fs::write(root.join("Makefile"), AVR).unwrap();
     let mut a = app(&root, "zaehler.c", HELLO);
     let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
-    assert!(text.contains("Makefile baut zaehler nicht (Standardziel „download“) – automatischer Bau"), "{text}");
+    assert!(text.contains("Makefile baut zaehler nicht (Standardziel „flash“) – automatischer Bau"), "{text}");
     assert!(text.contains("$ gcc -Wall zaehler.c -o build/zaehler"), "{text}");
     assert!(text.contains("hallo-aufgabe"), "{text}");
     assert!(!root.join("MARKER").exists(), "make ran the default goal");
