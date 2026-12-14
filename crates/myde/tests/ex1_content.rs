@@ -227,7 +227,8 @@ fn manual_abgabe_tool_packs_the_project_and_prints_both_checksums() {
     let list = std::process::Command::new("tar").arg("-tzf").arg(&archive[0]).output().unwrap();
     let mut names: Vec<String> = String::from_utf8_lossy(&list.stdout).lines().map(String::from).collect();
     names.sort();
-    let want = ["-r *", "a 1.c", "antwort.md", "daten.bin", "fast", "link.c", "sub/build"].map(|f| format!("./mein projekt/{f}"));
+    let want = ["-r *", "a 1.c", "antwort.md", "daten.bin", "fast", "link.c", "sub/build"]
+        .map(|f| format!("./mein projekt/{f}"));
     let mut want = want.to_vec();
     want.sort();
     assert_eq!(names, want, "{stdout}");
