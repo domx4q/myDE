@@ -299,6 +299,7 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
 | Ctrl+/ | Kommentar umschalten |
 | Ctrl+W | Auswahl erweitern |
 | Ctrl+G | Gehe zu Zeile |
+| Ctrl+Shift+A „Hex-Ansicht“ | Datei als Hex-Dump wie `hexdump -C` (so wie gespeichert, schreibgeschützt), nochmals: zurück; siehe „Hex-Ansicht“ |
 | Alt+Z | Zeilenumbruch (Soft-Wrap) im aktiven Tab an/aus |
 | Ctrl+Shift+Enter | Anweisung vervollständigen (`)`, `;`, `{ }`, Python `:`) |
 | Alt+/ (Alt+Shift+/) | Wort aus dem Text vervollständigen, nochmals: nächster (voriger) Vorschlag |
@@ -320,6 +321,42 @@ gleich viele sind), ebenso bei Completion und `Alt+/`; mehr als 10 MB auf einmal
 („Zu viel Text zum Einfügen (über 10 MB)“, wie Vims `1000p`).
 
 GNOME Terminal nimmt einige Tasten selbst – siehe [GNOME Terminal einrichten](#gnome-terminal-einrichten).
+
+## Hex-Ansicht
+
+Eine Binärdatei (ein Null-Byte in den ersten 8 KB: P4-Bild, JPEG, `a.out`) öffnet als Hex-Dump im
+Format von `hexdump -C`; der Tab heißt dann z. B. `test.pbm [hex]`, die Statusleiste sagt
+„Hex-Ansicht (schreibgeschützt)“:
+
+```
+00000000  50 34 0a 31 34 20 31 34  0a 00 00 3f f0 40 08 80  |P4.14 14...?.@..|
+00000010  ff d9                                             |..|
+00000012
+```
+
+Links der Offset (hex), dann 16 Bytes in zwei Achtergruppen, rechts die Zeichen (`.` für alles
+außer ASCII 32–126); die letzte Zeile ist die Länge. Anders als `hexdump -C` fasst myDE gleiche Zeilen
+nicht zu `*` zusammen (wie `hexdump -Cv`): jedes Byte steht an seinem Platz.
+
+Ctrl+Shift+A „Hex-Ansicht“ schaltet jeden Tab um – auch eine Textdatei (`ü` sind die Bytes `c3 bc`,
+ein Windows-Zeilenende `0d 0a`). Gezeigt wird immer die Datei auf der Platte; Ungespeichertes
+speichert myDE vorher (wie Autosave es gleich täte). Nochmals Ctrl+Shift+A „Hex-Ansicht“: zurück in den
+Editor mit Caret und Undo; eine Binärdatei zeigt dann den alten unlesbaren Text.
+
+- Lesen, Markieren, `Ctrl+C`, Blättern und Suchen gehen wie überall. `Ctrl+F` mit Bytes
+  (`ff d9`, mindestens zwei, durch Leerzeichen getrennt) findet sie auch über die Lücke zwischen
+  den Achtergruppen und über Zeilenenden; anderes (`ffd9`, ein Wort, ein Regex) sucht im Text des
+  Dumps, also auch in der Zeichenspalte rechts.
+- `Ctrl+G` nimmt neben einer Zeile auch einen Offset: `0x1f0`.
+- Schreibgeschützt: nichts aus dem Dump landet je in der Datei, im Journal, in der Local History
+  oder beim Sprachserver; Formatieren, Lesezeichen, Haltepunkte und die Sprachserver-Aktionen
+  sagen „Hex-Ansicht: nicht für den Dump“.
+- Schreibt ein Programm die Datei neu, lädt die Ansicht ohne Rückfrage neu.
+- Größere Dateien als 16 MiB zeigt sie nur bis dahin (die Statusleiste sagt „nur die ersten … von
+  … Bytes“; `[editor] hex_view_max_mib`).
+- Eine Zeile ist 78 Zeichen breit; ist das Fenster schmaler, schneidet der Editor rechts ab wie bei jeder
+  langen Zeile (`Alt+Z` bricht um).
+- Ohne Hex-Ansicht öffnen Binärdateien wie früher: `[editor] hex_view_binary = false`.
 
 ## Debugger (C und C++)
 
@@ -910,6 +947,8 @@ Spalte „Standard“ steht – genau wie bisher:
 | `autosave_idle_ms` | `2000` | Speichern nach so vielen ms ohne Tastendruck, 1 bis 60000 (andere Werte: Standard und Hinweis; abschalten geht nicht: das Speichern schützt die Klausur) |
 | `clock`, `exam_end` | `true`, `""` | Uhr und Restzeit in der Statusleiste |
 | `vim` | `false` | Vim-Modus beim Start |
+| `hex_view_binary` | `true` | Binärdateien öffnen in der Hex-Ansicht (`false`: wie früher als unlesbarer Text, schreibgeschützt) |
+| `hex_view_max_mib` | `16` | die Hex-Ansicht zeigt höchstens so viele MiB vom Anfang einer Datei, 1 bis 64 (andere Werte: Standard und Hinweis) |
 
 Tasten: jede Aktion lässt sich in `keymap.xml` neu belegen oder ohne Taste eintragen – z. B. nimmt
 `<action id="SearchEverywhere"/>` auch das doppelte Shift und `Alt+Shift+S` weg. Die Namen der Aktionen
