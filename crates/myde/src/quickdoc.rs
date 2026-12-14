@@ -139,7 +139,11 @@ fn hex_value(bytes: &[u8], rope: &Rope, from: usize, to: usize) -> Option<numinf
             let offset = rope.get_slice(start..start.checked_add(8)?.min(rope.len_chars()))?.to_string();
             return numinfo::literal(&format!("0x{offset}"));
         }
-        let at = (hex_cut(col).1.checked_sub(1)?).checked_add(row.checked_mul(16)?).filter(|_| col < 59 || col > 60)?;
+        // Between the hex pairs and the ASCII column (`" |"`) is no byte.
+        if (59..=60).contains(&col) {
+            return None;
+        }
+        let at = row.checked_mul(16)?.checked_add(hex_cut(col).1.checked_sub(1)?)?;
         let b = *bytes.get(at)?;
         let mut i = numinfo::literal(&format!("0x{b:02X}"))?;
         i.title = format!("Byte 0x{at:x}: 0x{b:02X}");
