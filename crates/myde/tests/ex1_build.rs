@@ -342,77 +342,9 @@ fn the_compiler_options_form_names_make_only_where_it_builds_the_file() {
     }
 }
 
-// ---- Fix round 2 (Gegenprüfung): Shift+F10 never starts the program of another file ----
+// ---- Fix round 2 (Gegenprüfung) ----
 
 const INTS: &str = "#include <stdio.h>\nint main(void)\n{\n  printf(\"INTEGERS-OUT\\n\");\n  return 0;\n}\n";
-
-/// The most common university Makefile: its objects computed from the sources.
-const TYPICAL: &str = "CC=gcc\nCFLAGS=-Wall -std=c11\nTARGET=prog\nSRC=main.c list.c\nOBJ=$(SRC:%.c=%.o)\n\
-                       all: $(TARGET)\n$(TARGET): $(OBJ)\n\t$(CC) $(CFLAGS) -o $@ $^\n%.o: %.c\n\t$(CC) $(CFLAGS) -c $<\n\
-                       clean:\n\trm -f $(OBJ) $(TARGET)\n.PHONY: all clean\n";
-
-fn typical_project(name: &str) -> PathBuf {
-    let root = tmp(name, "");
-    fs::write(root.join("Makefile"), TYPICAL).unwrap();
-    fs::write(root.join("main.c"), "#include \"list.h\"\nint main(void){ return hello(); }\n").unwrap();
-    fs::write(root.join("list.h"), "int hello(void);\n").unwrap();
-    fs::write(root.join("list.c"), "#include <stdio.h>\nint hello(void){ puts(\"PROG-OUT\"); return 0; }\n").unwrap();
-    root
-}
-
-/// Review round 2: `OBJ=$(SRC:%.c=%.o)` beside a second exercise with its own main().
-#[test]
-fn a_typical_makefile_beside_another_exercise_runs_that_exercise() {
-    if !has("gcc") || !has("make") {
-        return eprintln!("gcc/make fehlt – übersprungen");
-    }
-    let root = typical_project("typical");
-    let mut a = app(&root, "aufgabe-2.c", INTS);
-    let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
-    assert!(text.contains("INTEGERS-OUT") && !text.contains("PROG-OUT"), "wrong program ran:\n{text}");
-    // The file the Makefile is for still builds with make.
-    let mut b = app(&root, "main.c", &fs::read_to_string(root.join("main.c")).unwrap());
-    let text = run_key(&mut b, KeyCode::F(10), M::SHIFT);
-    assert!(text.contains("$ make") && text.contains("PROG-OUT"), "{text}");
-}
-
-/// Review round 2: shared flags included before the rules leave the goal to make; make builds
-/// only `prog`, so the exercise beside it is built on its own, and the Run window says why.
-#[test]
-fn make_without_a_program_for_the_file_builds_the_file_itself() {
-    if !has("gcc") || !has("make") {
-        return eprintln!("gcc/make fehlt – übersprungen");
-    }
-    let root = tmp("incl", "");
-    fs::write(root.join("common.mk"), "CFLAGS = -Wall\n").unwrap();
-    fs::write(root.join("Makefile"), "include common.mk\nall: prog\nprog: prog.c\n\t$(CC) $(CFLAGS) -o $@ $<\n")
-        .unwrap();
-    fs::write(root.join("prog.c"), HELLO).unwrap();
-    let mut a = app(&root, "aufgabe-2.c", INTS);
-    let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
-    assert!(text.contains("$ make"), "{text}");
-    assert!(text.contains("make hat kein Programm für aufgabe-2 gebaut – automatischer Bau"), "{text}");
-    assert!(text.contains("INTEGERS-OUT") && !text.contains("hallo-aufgabe"), "wrong program ran:\n{text}");
-    // Ctrl+F5 does the same again.
-    let text = run_key(&mut a, KeyCode::F(5), M::CONTROL);
-    assert!(text.contains("INTEGERS-OUT") && !text.contains("hallo-aufgabe"), "wrong program ran:\n{text}");
-    // prog.c is the Makefile's program.
-    let mut b = app(&root, "prog.c", HELLO);
-    let text = run_key(&mut b, KeyCode::F(10), M::SHIFT);
-    assert!(text.contains("$ make") && text.contains("hallo-aufgabe"), "{text}");
-}
-
-/// A helper file without main() keeps running the project's program.
-#[test]
-fn a_helper_file_still_runs_the_projects_program() {
-    if !has("gcc") || !has("make") {
-        return eprintln!("gcc/make fehlt – übersprungen");
-    }
-    let root = typical_project("helper");
-    let mut a = app(&root, "list.c", &fs::read_to_string(root.join("list.c")).unwrap());
-    let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
-    assert!(text.contains("$ make") && text.contains("PROG-OUT"), "{text}");
-}
 
 /// Review round 2: `all:` that only uploads (an avrdude stand-in): Shift+F10 does not run it.
 #[test]
@@ -463,4 +395,187 @@ fn an_exercise_named_plain_and_the_exercise_build_live_side_by_side() {
     a.open(&root.join("main.c"));
     let text = run_as_exercise(&mut a);
     assert!(text.contains("hallo-aufgabe"), "{text}");
+}
+
+// ---- Fix round 3: when unsure, the automatic build of this file; make's program otherwise ----
+
+/// Built by make only (`-DFROM_MAKE`), with a helper file.
+const FROMMAKE: &str = "#include <stdio.h>\n#include \"util.h\"\n#ifndef FROM_MAKE\n#error nicht von make gebaut\n#endif\n\
+                        int main(void)\n{\n  util();\n  printf(\"MAKE-APP-OUT\\n\");\n  return 0;\n}\n";
+
+fn util(root: &Path) {
+    fs::write(root.join("util.h"), "void util(void);\n").unwrap();
+    fs::write(root.join("util.c"), "#include <stdio.h>\nvoid util(void){ puts(\"UTIL\"); }\n").unwrap();
+}
+
+/// Review round 3 R1, R1b, R2, R2b: a normal project runs make's program, whatever its name or folder.
+#[test]
+fn a_makefile_project_runs_makes_program_whatever_its_name() {
+    if !has("gcc") || !has("make") {
+        return eprintln!("gcc/make fehlt – übersprungen");
+    }
+    let makefiles = [
+        "PROG := app\nCFLAGS := -Wall -DFROM_MAKE\nSRCS := $(wildcard *.c)\nOBJS := $(SRCS:%.c=build/%.o)\n\nall: $(PROG)\n\n\
+         $(PROG): $(OBJS)\n\t$(CC) $(CFLAGS) -o $@ $^\n\nbuild/%.o: %.c | build\n\t$(CC) $(CFLAGS) -c -o $@ $<\n\nbuild:\n\t\
+         mkdir -p $@\n",
+        "prog: $(wildcard *.c) util.h\n\tgcc -Wall -DFROM_MAKE -o prog *.c\n",
+        "CFLAGS=-Wall -DFROM_MAKE\nall: bin/app\nbin/app: main.o util.o\n\tmkdir -p bin\n\t$(CC) -o $@ $^\n",
+        "BIN=out\nTARGET=app\nCFLAGS=-Wall -DFROM_MAKE\nOBJ=main.o util.o\nall: $(BIN)/$(TARGET)\n$(BIN)/$(TARGET): $(OBJ)\n\t\
+         mkdir -p $(BIN)\n\t$(CC) -o $@ $^\n",
+    ];
+    for (i, mk) in makefiles.iter().enumerate() {
+        let root = tmp(&format!("app{i}"), "");
+        fs::write(root.join("Makefile"), mk).unwrap();
+        util(&root);
+        let mut a = app(&root, "main.c", FROMMAKE);
+        let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+        assert!(text.contains("$ make") && text.contains("MAKE-APP-OUT"), "{mk}\n{text}");
+    }
+}
+
+/// Review round 2/3 (R12): shared flags included before the rules; a second exercise beside the
+/// Makefile's program is built on its own, also again after an edit.
+#[test]
+fn an_include_does_not_make_another_exercise_run_the_makefiles_program() {
+    if !has("gcc") {
+        return eprintln!("gcc fehlt – übersprungen");
+    }
+    let root = tmp("incl", "");
+    fs::write(root.join("common.mk"), "CFLAGS = -Wall\n").unwrap();
+    fs::write(root.join("Makefile"), "include common.mk\nall: prog\nprog: prog.c\n\t$(CC) $(CFLAGS) -o $@ $<\n")
+        .unwrap();
+    fs::write(root.join("prog.c"), HELLO).unwrap();
+    let mut a = app(&root, "aufgabe-2.c", &INTS.replace("INTEGERS-OUT", "AUFGABE-V1"));
+    let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+    assert!(!text.contains("$ make") && text.contains("AUFGABE-V1"), "{text}");
+    std::thread::sleep(Duration::from_millis(1100));
+    let mut b = app(&root, "aufgabe-2.c", &INTS.replace("INTEGERS-OUT", "AUFGABE-V2"));
+    let text = run_key(&mut b, KeyCode::F(10), M::SHIFT);
+    assert!(text.contains("AUFGABE-V2") && !text.contains("hallo-aufgabe"), "{text}");
+}
+
+/// Review round 3 R11: make's program built from $(wildcard *.c) runs the edited code.
+#[test]
+fn after_an_edit_make_runs_the_new_program() {
+    if !has("gcc") || !has("make") {
+        return eprintln!("gcc/make fehlt – übersprungen");
+    }
+    let root = tmp("edit", "");
+    fs::write(root.join("Makefile"), "SRCS := $(wildcard *.c)\nall: app\napp: $(SRCS)\n\t$(CC) -Wall -o $@ $^\n")
+        .unwrap();
+    util(&root);
+    let v1 = FROMMAKE
+        .replace("#ifndef FROM_MAKE\n#error nicht von make gebaut\n#endif\n", "")
+        .replace("MAKE-APP-OUT", "VERSION-1");
+    let mut a = app(&root, "main.c", &v1);
+    assert!(run_key(&mut a, KeyCode::F(10), M::SHIFT).contains("VERSION-1"));
+    std::thread::sleep(Duration::from_millis(1100));
+    let mut b = app(&root, "main.c", &v1.replace("VERSION-1", "VERSION-2"));
+    let text = run_key(&mut b, KeyCode::F(10), M::SHIFT);
+    assert!(text.contains("VERSION-2"), "stale program ran after an edit:\n{text}");
+}
+
+/// The automatic build (`makefile = "never"`) of main.c leaves build/main behind.
+fn stale_auto_build(root: &Path) {
+    let cfg = root.join("config/config.toml");
+    let normal = fs::read_to_string(&cfg).unwrap();
+    fs::write(&cfg, format!("{normal}makefile = \"never\"\n")).unwrap();
+    let stale = FROMMAKE.replace("#error nicht von make gebaut", "").replace("MAKE-APP-OUT", "STALE-AUTO-OUT");
+    let mut a = app(root, "main.c", &stale);
+    assert!(run_key(&mut a, KeyCode::F(10), M::SHIFT).contains("STALE-AUTO-OUT"));
+    assert!(root.join("build/main").is_file());
+    fs::write(&cfg, normal).unwrap();
+}
+
+/// Review round 3 R6 (N5): after make, myDE's own build/<file> from an earlier automatic build
+/// never wins over make's program, also when the Makefile writes to build/ itself.
+#[test]
+fn after_make_the_automatic_builds_old_program_does_not_run() {
+    if !has("gcc") || !has("make") {
+        return eprintln!("gcc/make fehlt – übersprungen");
+    }
+    let makefiles = [
+        "CFLAGS=-Wall -DFROM_MAKE\napp: main.o util.o\n\t$(CC) -o $@ $^\n",
+        "CFLAGS=-Wall -DFROM_MAKE\napp: build/main.o build/util.o\n\t$(CC) -o $@ $^\nbuild/%.o: %.c\n\tmkdir -p build\n\t\
+         $(CC) $(CFLAGS) -c -o $@ $<\n",
+    ];
+    for mk in makefiles {
+        let root = tmp("stale", "");
+        util(&root);
+        fs::write(root.join("Makefile"), mk).unwrap();
+        stale_auto_build(&root);
+        let mut a = app(&root, "main.c", FROMMAKE);
+        let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+        assert!(text.contains("$ make") && text.contains("MAKE-APP-OUT") && !text.contains("STALE"), "{mk}\n{text}");
+        // Up to date: make builds nothing, its program still runs.
+        let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+        assert!(text.contains("MAKE-APP-OUT") && !text.contains("STALE"), "{mk}\n{text}");
+    }
+}
+
+/// A Makefile whose program is build/app keeps it, also when make has nothing to do.
+#[test]
+fn a_program_the_makefile_writes_to_build_still_runs() {
+    if !has("gcc") || !has("make") {
+        return eprintln!("gcc/make fehlt – übersprungen");
+    }
+    let root = tmp("buildapp", "");
+    util(&root);
+    fs::write(
+        root.join("Makefile"),
+        "CFLAGS=-Wall -DFROM_MAKE\nbuild/app: main.c util.c\n\tmkdir -p build\n\t$(CC) $(CFLAGS) -o $@ $^\n",
+    )
+    .unwrap();
+    let mut a = app(&root, "main.c", FROMMAKE);
+    for _ in 0..2 {
+        let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+        assert!(text.contains("$ make") && text.contains("MAKE-APP-OUT"), "{text}");
+    }
+}
+
+/// Review round 3 R9 (N6): a CMake project with a second exercise it does not name: Shift+F10
+/// there builds the exercise itself; in main.c CMake builds and runs its program.
+#[test]
+fn an_exercise_beside_a_cmake_project_builds_itself() {
+    if !has("gcc") || !has("cmake") {
+        return eprintln!("gcc/cmake fehlt – übersprungen");
+    }
+    let root = tmp("cmake", "");
+    fs::write(
+        root.join("CMakeLists.txt"),
+        "cmake_minimum_required(VERSION 3.10)\nproject(p C)\nadd_executable(app main.c)\n",
+    )
+    .unwrap();
+    let main = HELLO.replace("hallo-aufgabe", "CMAKE-APP");
+    fs::write(root.join("main.c"), &main).unwrap();
+    let mut a = app(&root, "aufgabe-2.c", INTS);
+    let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+    assert!(text.contains("CMakeLists.txt baut aufgabe-2 nicht – automatischer Bau"), "{text}");
+    assert!(text.contains("INTEGERS-OUT") && !text.contains("CMAKE-APP") && !text.contains("$ cmake"), "{text}");
+    let mut b = app(&root, "main.c", &main);
+    let text = run_key(&mut b, KeyCode::F(10), M::SHIFT);
+    assert!(text.contains("$ cmake") && text.contains("CMAKE-APP"), "{text}");
+}
+
+/// Review round 3 R7 (N4): Shift+F9 beside a Makefile that does not build the file debugs an
+/// automatic build with `debug_cflags` (-O0 -g), never with `-O3`.
+#[test]
+fn shift_f9_beside_a_foreign_makefile_builds_for_the_debugger() {
+    if !has("gcc") {
+        return eprintln!("gcc fehlt – übersprungen");
+    }
+    let root = tmp("dbg", "");
+    fs::write(root.join("config/config.toml"), "[lsp]\ncommand = []\n[build]\ncflags = [\"-Wall\", \"-O3\"]\n")
+        .unwrap();
+    fs::write(root.join("common.mk"), "CFLAGS = -Wall\n").unwrap();
+    fs::write(root.join("Makefile"), "include common.mk\nall: prog\nprog: prog.c\n\t$(CC) $(CFLAGS) -o $@ $<\n")
+        .unwrap();
+    fs::write(root.join("prog.c"), HELLO).unwrap();
+    let mut a = app(&root, "aufgabe-2.c", INTS);
+    key(&mut a, KeyCode::F(9), M::SHIFT);
+    wait_for(&mut a, "gcc", |a| a.run.console.text().contains("$ gcc") && a.run.phase != Phase::Building);
+    let text = a.run.console.text();
+    let gcc = text.lines().find(|l| l.starts_with("$ gcc")).unwrap();
+    assert!(gcc.contains("-O0 -g") && !gcc.contains("-O3") && !text.contains("$ make"), "{text}");
+    let _ = a.stop_run();
 }

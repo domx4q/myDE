@@ -616,6 +616,9 @@ Makefile im Projektordner verwenden. Vorlage: [`docs/beispiele/gtk/`](beispiele/
 und `main.c`, apt: `make gcc pkg-config libgtk-4-dev`). Das Makefile schreibt auch
 `compile_flags.txt`, damit clangd und die Fehleranzeige `<gtk/gtk.h>` finden. Nach `make` startet
 myDE das Programm, das wie die geöffnete Datei heißt (`main.c` → `main`), sonst das neueste.
+Ein altes `build/<name>` neben `<name>.c` stammt von myDEs automatischem Bau und zählt dabei nicht
+(schreibt das Makefile selbst nach `build/`, zählt es, wenn make es gerade neu gebaut hat oder das
+Makefile `build/<name>` nennt; bei CMake, wenn die `CMakeLists.txt` ein Ziel `<name>` hat).
 
 **Makefile, das die Datei nicht baut:** `make` läuft für eine C-/C++-Datei nur, wenn das Makefile
 sie plausibel baut. myDE liest es dafür nur (es führt nichts daraus aus): Das Standardziel (das
@@ -631,11 +634,11 @@ einen anderen Prozessor (`avr-gcc`, `arm-none-eabi-gcc`, `-mmcu=`) oder ein Make
 Programme – baut myDE automatisch wie ohne Makefile (mit `CMakeLists.txt` daneben: CMake), und die
 erste Zeile im Run-Fenster sagt warum, z. B. „Makefile baut aufgabe-2 nicht (Standardziel
 „download“) – automatischer Bau“. Das gilt für `Shift+F10`, `Ctrl+F9` und `Shift+F9`; in der Datei
-`Makefile` selbst startet `Shift+F10` immer `make`. Nach `make` startet für eine Datei mit eigenem
-`main()` nur ein Programm, das make für sie gebaut hat (heißt wie die Datei, oder seine Regel nennt
-`aufgabe.c`/`aufgabe.o`); gibt es keins, baut myDE die Datei danach selbst: „make hat kein Programm
-für aufgabe-2 gebaut – automatischer Bau“. Nie läuft das Programm einer anderen Aufgabe. Eine
-Hilfsdatei ohne `main()` startet wie bisher das Programm des Projekts. Einstellbar mit `[build] makefile` (siehe
+`Makefile` selbst startet `Shift+F10` immer `make`. Ebenso bei CMake: Hat die Datei ein eigenes
+`main()` und nennt die `CMakeLists.txt` sie nirgends (`aufgabe-2.c`, auch mit Ordner) und holt keine
+Dateien per `file(GLOB …)`/`aux_source_directory`, baut myDE sie automatisch („CMakeLists.txt baut
+aufgabe-2 nicht – automatischer Bau“). Unterordner mit eigener `CMakeLists.txt`
+(`add_subdirectory`) liest myDE nicht. Einstellbar mit `[build] makefile` (siehe
 [Ausführen und Debuggen](#ausführen-und-debuggen)).
 
 **Run-Konfigurationen** (`Alt+Shift+F10`): Argumente, Eingabedatei für stdin (`< eingabe.txt`),
@@ -866,7 +869,8 @@ Programm, sagt das Run-Fenster „… nicht gefunden“.
 **`[build] makefile`** (auch Ctrl+Alt+S › Bauen): `"auto"` (Vorgabe) nimmt ein Makefile nur, wenn es
 die Datei baut (siehe „Makefile, das die Datei nicht baut“ unter [Andere Sprachen](#andere-sprachen-alltags-ausgabe)),
 `"always"` immer (wie bis myDE 0.3), `"never"` nie – dann bauen `Shift+F10`, `Ctrl+F9` und `Shift+F9`
-jede C-/C++-Datei automatisch (eine `CMakeLists.txt` gilt weiter). Einen anderen Wert meldet die
+jede C-/C++-Datei automatisch (eine `CMakeLists.txt` gilt weiter, dann für jede Datei; mit
+`"always"` ebenso). Einen anderen Wert meldet die
 Statuszeile bzw. `myde --check`, und `"auto"` gilt.
 
 **`[build] plain_cflags`** (Vorgabe `["-Wall"]`, auch Ctrl+Alt+S › Bauen): die Compiler-Optionen von

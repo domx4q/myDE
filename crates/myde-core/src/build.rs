@@ -7,6 +7,7 @@ use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
+use std::time::SystemTime;
 
 /// gcc ≥ 11 counts columns in display cells (a tab up to the next multiple of 8); this makes it
 /// count bytes, which myDE can map to chars.
@@ -855,6 +856,44 @@ pub enum Choice {
 }
 
 /// The program named like the current file, the only one, or a question.
+/// The build tool that ran, with the text of its Makefile / CMakeLists.txt.
+#[derive(Clone, Copy, Debug)]
+pub enum BuiltBy<'a> {
+    Make(&'a str),
+    CMake(&'a str),
+}
+
+/// Of the programs `found` after make or CMake in `root`, those not left behind by myDE's
+/// automatic build: `build/<name>` beside a source `<name>.c` (`.cpp`, `.cc`, `.cxx`) is its
+/// output, an old one never wins over the tool's program. It counts only if the tool may have
+/// made it: a Makefile that names a `build` folder made it since `since` (the start of this build)
+/// or names `build/<name>` itself; a CMakeLists.txt names `<name>` (a target).
+pub fn without_auto_builds(found: Vec<PathBuf>, root: &Path, by: BuiltBy, since: SystemTime) -> Vec<PathBuf> {
+    let out = root.join("build");
+    let auto = |p: &PathBuf| {
+        let Some(name) = p.file_name().and_then(|n| n.to_str()).filter(|_| p.parent() == Some(out.as_path())) else {
+            return false;
+        };
+        if !C_SOURCES.1.iter().chain(CPP_SOURCES.1).any(|e| root.join(format!("{name}.{e}")).is_file()) {
+            return false;
+        }
+        let new = || std::fs::metadata(p).and_then(|m| m.modified()).is_ok_and(|t| t >= since);
+        let words =
+            |text: &'_ str, w: &str| text.split(|c: char| c.is_whitespace() || "()\"';:=|".contains(c)).any(|x| x == w);
+        let kept = match by {
+            BuiltBy::Make(text) => makefile_writes_build(text) && (new() || words(text, &format!("build/{name}"))),
+            BuiltBy::CMake(text) => words(text, name),
+        };
+        !kept
+    };
+    found.into_iter().filter(|p| !auto(p)).collect()
+}
+
+/// True if the Makefile `text` names a `build` folder (`build/%.o`, `BUILD = build`).
+pub fn makefile_writes_build(text: &str) -> bool {
+    text.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-')).any(|w| w == "build")
+}
+
 pub fn choose(mut cands: Vec<PathBuf>, stem: Option<&str>) -> Choice {
     if let Some(stem) = stem {
         if let Some(p) = cands.iter().find(|p| p.file_name().and_then(|n| n.to_str()) == Some(stem)) {
@@ -1028,41 +1067,45 @@ pub fn detect_for(
     upload: &[String],
     read: &dyn Fn(&Path) -> Option<String>,
 ) -> (Kind, Option<MakeUse>) {
-    let without_make = || if root.join("CMakeLists.txt").is_file() { Kind::CMake } else { Kind::Auto };
-    if detect(root) != Kind::Make {
-        return (detect(root), None);
+    // In `auto`, a CMake project builds the file only if its CMakeLists.txt names it (or a GLOB
+    // may); else the automatic build, like a Makefile for other programs.
+    let cmake = || {
+        let lists = root.join("CMakeLists.txt");
+        let skip = mode == MakeMode::Auto && own_main && read(&lists).is_some_and(|t| !cmake_names(&t, stem));
+        match skip {
+            true => (Kind::Auto, Some(MakeUse::Skip(format!("CMakeLists.txt baut {stem} nicht – automatischer Bau")))),
+            false => (Kind::CMake, None),
+        }
+    };
+    let without_make = || if root.join("CMakeLists.txt").is_file() { cmake() } else { (Kind::Auto, None) };
+    match detect(root) {
+        Kind::CMake => return cmake(),
+        Kind::Make => {}
+        k => return (k, None),
     }
     let usage = match mode {
         MakeMode::Always => MakeUse::Default,
-        MakeMode::Never => return (without_make(), None),
+        MakeMode::Never => return without_make(),
         MakeMode::Auto => makefile_in(root)
             .and_then(|m| read(&m))
             .map_or(MakeUse::Default, |t| makefile_use_with(&t, stem, own_main, upload)),
     };
     match usage {
-        MakeUse::Skip(_) => (without_make(), Some(usage)),
+        MakeUse::Skip(_) => match without_make() {
+            (Kind::Auto, Some(why)) => (Kind::Auto, Some(why)),
+            (k, _) => (k, Some(usage)),
+        },
         u => (Kind::Make, Some(u)),
     }
 }
 
-/// Of the programs `found` after `make`, those made for the C/C++ file `stem` with its own
-/// `main()`: named like it, or a rule of the Makefile `text` for the program names the file's
-/// source or object (`prog: main.o list.o`, `gcc main.c -o prog`). Another exercise's program
-/// is never started for it.
-pub fn programs_made_for(text: &str, stem: &str, found: Vec<PathBuf>) -> Vec<PathBuf> {
-    let mk = Makefile::parse(text);
-    let names = |w: &str| source_of(w, stem);
-    let made = |p: &PathBuf| {
-        let Some(name) = p.file_name().and_then(|n| n.to_str()) else { return false };
-        name == stem
-            || mk.rules_of(name).any(|r| {
-                r.prereqs.iter().any(|w| names(w))
-                    || r.recipe.iter().any(|l| {
-                        mk.expand(l).split(|c: char| c.is_whitespace() || "=;|&()<>'\"`".contains(c)).any(names)
-                    })
-            })
-    };
-    found.into_iter().filter(made).collect()
+/// True if the CMake file `text` names the C/C++ file `stem` (`stem.c` in any list, also with a
+/// folder) or may take it from a folder (`file(GLOB …)`, `aux_source_directory`).
+fn cmake_names(text: &str, stem: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.contains("glob")
+        || lower.contains("aux_source_directory")
+        || text.split(|c: char| c.is_whitespace() || "()\"';".contains(c)).any(|w| source_of(w, stem))
 }
 
 /// Whether `make` in a folder with the Makefile `text` builds the C/C++ file `stem`; read
@@ -1105,12 +1148,11 @@ pub fn makefile_use_with(text: &str, stem: &str, own_main: bool, upload: &[Strin
 }
 
 fn decide(mk: &Makefile, stem: &str, own_main: bool, upload: &[String]) -> MakeUse {
-    // An included file read before the first own goal may give the default goal: unknown, so make
-    // as before.
-    if mk.includes && !mk.vars.contains_key(".DEFAULT_GOAL") {
-        return MakeUse::Default;
-    }
     let Some(goal) = mk.default_goal() else {
+        // The rules may all come from an included file: unknown, so make as before.
+        if mk.includes {
+            return MakeUse::Default;
+        }
         return MakeUse::Skip("Makefile hat kein Ziel – automatischer Bau".into());
     };
     let mut seen = std::collections::HashSet::new();
@@ -1177,7 +1219,7 @@ struct Makefile {
     /// A target or prerequisite list is computed (`$(wildcard …)`, `$(shell …)`, `$(SRCS:.c=)`):
     /// any file may belong to it.
     open_list: bool,
-    /// `include` before the first rule that can be the default goal: it may come from elsewhere.
+    /// `include`: rules may come from elsewhere.
     includes: bool,
     /// Values assigned inside conditionals: they name files, but set nothing that is already set.
     cond_values: Vec<String>,
@@ -1211,7 +1253,6 @@ impl Makefile {
         };
         let mut lines = text.lines().map(|l| l.strip_suffix('\r').unwrap_or(l));
         let (mut current, mut define, mut cond): (Option<usize>, bool, usize) = (None, false, 0);
-        let mut own_goal = false;
         while let Some(first) = lines.next() {
             let mut line = first.to_string();
             // An odd number of backslashes at the end continues the line.
@@ -1254,7 +1295,7 @@ impl Makefile {
                     continue;
                 }
                 "include" | "-include" | "sinclude" | "vpath" | "unexport" | "undefine" | "endef" => {
-                    mk.includes |= word.ends_with("include") && !own_goal;
+                    mk.includes |= word.ends_with("include");
                     current = None;
                     continue;
                 }
@@ -1262,7 +1303,6 @@ impl Makefile {
                 _ => {}
             }
             current = mk.add_line(code, cond > 0);
-            own_goal |= current.is_some_and(|r| mk.rules[r].targets.iter().any(|t| goal_candidate(t)));
         }
         for (i, r) in mk.rules.iter().enumerate() {
             for t in r.targets.iter().filter(|t| !t.contains('%')) {
@@ -1525,7 +1565,13 @@ impl Makefile {
     /// does not start with `.` (`.PHONY`, `.SUFFIXES`).
     fn default_goal(&self) -> Option<String> {
         let set = self.vars.get(".DEFAULT_GOAL").and_then(|g| self.words(g).into_iter().next());
-        set.or_else(|| self.rules.iter().flat_map(|r| &r.targets).find(|t| goal_candidate(t)).cloned())
+        set.or_else(|| {
+            self.rules
+                .iter()
+                .flat_map(|r| &r.targets)
+                .find(|t| !t.contains('%') && (!t.starts_with('.') || t.contains('/')))
+                .cloned()
+        })
     }
 
     /// What building `name` compiles, its prerequisites included; `seen` collects the targets.
@@ -1632,11 +1678,6 @@ fn top_level(s: &str, chars: &[u8]) -> Option<usize> {
         i += 1;
     }
     None
-}
-
-/// A target that can be the default goal: no pattern, no special target (`.PHONY`).
-fn goal_candidate(t: &str) -> bool {
-    !t.contains('%') && (!t.starts_with('.') || t.contains('/'))
 }
 
 /// What `%` stands for when pattern target `pattern` matches `name`.
@@ -2570,8 +2611,8 @@ mod make_tests {
             (Kind::Make, Some(MakeUse::Default))
         );
         assert_eq!(detect_for(&d, "aufgabe-2", true, MakeMode::Never, &[], &read), (Kind::Auto, None));
-        // A skipped Makefile of an in-source CMake build leaves CMake.
-        std::fs::write(d.join("CMakeLists.txt"), "project(x)\n").unwrap();
+        // A skipped Makefile of an in-source CMake build leaves CMake (if it names the file).
+        std::fs::write(d.join("CMakeLists.txt"), "project(x)\nadd_executable(a aufgabe-2.c)\n").unwrap();
         assert_eq!(detect_for(&d, "aufgabe-2", true, MakeMode::Auto, &[], &read).0, Kind::CMake);
         // Unreadable (too big, a FIFO): make as before.
         let none = |_: &Path| None;
@@ -2664,15 +2705,6 @@ mod review_fix_tests {
     }
 
     #[test]
-    fn an_include_before_the_first_rule_may_set_the_goal() {
-        let m = "include config.mk\nclean:\n\trm -f prog *.o\n";
-        assert_eq!(makefile_use(m, "prog", true), MakeUse::Default);
-        // After the first rule it does not.
-        let m = "clean:\n\trm -f prog *.o\ninclude config.mk\n";
-        assert!(skips(m, "prog", true));
-    }
-
-    #[test]
     fn an_unresolved_prerequisite_list_means_make() {
         let m = "SRCS := $(wildcard *.c)\nPROGS := $(SRCS:.c=)\nCFLAGS = -Wall -g\n\nprograms: $(PROGS)\n\nclean:\n\trm -f $(PROGS)\n";
         assert_eq!(makefile_use(m, "aufgabe-1", true), MakeUse::Default);
@@ -2750,24 +2782,72 @@ mod round2_tests {
         assert!(matches!(makefile_use_with("all:\n\tmy-flasher x\n", "main", true, &own), MakeUse::Skip(_)));
         assert_eq!(makefile_use_with("all:\n\tavrdude x\n", "main", true, &own), MakeUse::Default);
     }
+}
+
+#[cfg(test)]
+mod round3_tests {
+    use super::*;
+    use std::time::Duration;
 
     #[test]
-    fn only_a_program_made_for_the_file_is_started() {
-        let found = |names: &[&str]| names.iter().map(|n| PathBuf::from("/p").join(n)).collect::<Vec<_>>();
-        let made = |m: &str, stem: &str, names: &[&str]| {
-            programs_made_for(m, stem, found(names))
-                .iter()
-                .map(|p| p.file_name().unwrap().to_str().unwrap().to_string())
-                .collect::<Vec<_>>()
+    fn an_old_program_of_the_automatic_build_is_none_of_makes() {
+        let d = std::env::temp_dir().join(format!("myde-round3-auto-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("build")).unwrap();
+        for f in ["main.c", "build/main", "build/app", "prog"] {
+            std::fs::write(d.join(f), "x").unwrap();
+        }
+        let found = || ["build/main", "build/app", "prog"].map(|f| d.join(f)).to_vec();
+        let names =
+            |v: Vec<PathBuf>| v.iter().map(|p| p.strip_prefix(&d).unwrap().display().to_string()).collect::<Vec<_>>();
+        let now = SystemTime::now();
+        let make = |text: &str, since| names(without_auto_builds(found(), &d, BuiltBy::Make(text), since));
+        // build/main beside main.c is the automatic build's; build/app and prog are not.
+        assert_eq!(make("app: main.o\n", now), ["build/app", "prog"]);
+        // The Makefile writes to build/ too: a new build/main counts, or one it names.
+        let later = now + Duration::from_secs(3600);
+        assert_eq!(make("app: build/main.o\n", later), ["build/app", "prog"]);
+        assert_eq!(make("app: build/main.o\n", SystemTime::UNIX_EPOCH), ["build/main", "build/app", "prog"]);
+        assert_eq!(make("build/main: main.c\n", later), ["build/main", "build/app", "prog"]);
+        // CMake: a target of that name.
+        let cmake = |text: &str| names(without_auto_builds(found(), &d, BuiltBy::CMake(text), later));
+        assert_eq!(cmake("add_executable(main main.c)\n"), ["build/main", "build/app", "prog"]);
+        assert_eq!(cmake("add_executable(app app.c)\n"), ["build/app", "prog"]);
+        assert!(makefile_writes_build("build/%.o: %.c | build\n") && makefile_writes_build("OUT = build\n"));
+        assert!(!makefile_writes_build("prog: prog.c\n\tgcc -o prog prog.c # rebuild\n"));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_cmake_project_that_does_not_name_the_file_leaves_it_to_the_automatic_build() {
+        let d = std::env::temp_dir().join(format!("myde-round3-cmake-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let read = |p: &Path| std::fs::read_to_string(p).ok();
+        let cmake = |text: &str| {
+            std::fs::write(d.join("CMakeLists.txt"), text).unwrap();
+            (
+                detect_for(&d, "aufgabe-2", true, MakeMode::Auto, &[], &read),
+                detect_for(&d, "main", true, MakeMode::Auto, &[], &read).0,
+                detect_for(&d, "util", false, MakeMode::Auto, &[], &read).0,
+                detect_for(&d, "aufgabe-2", true, MakeMode::Always, &[], &read).0,
+            )
         };
-        let typical =
-            "TARGET=prog\nSRC=main.c list.c\nOBJ=$(SRC:%.c=%.o)\nall: $(TARGET)\n$(TARGET): $(OBJ)\n\t$(CC) -o $@ $^\n";
-        assert_eq!(made(typical, "main", &["prog"]), ["prog"]);
-        assert!(made(typical, "aufgabe-2", &["prog"]).is_empty());
-        // Named like the file, or its source in the recipe; another program of the folder is not.
-        assert_eq!(made("all: a b\n", "b", &["a", "b"]), ["b"]);
-        assert_eq!(made("p:\n\tgcc -o p sub/x.c\n", "x", &["p", "q"]), ["p"]);
-        assert_eq!(made(ADDPREFIX, "main", &["prog"]), ["prog"]);
-        assert!(made("include common.mk\nall: prog\nprog: prog.c\n", "aufgabe-2", &["prog"]).is_empty());
+        let (other, main, helper, always) =
+            cmake("cmake_minimum_required(VERSION 3.10)\nproject(p C)\nadd_executable(app main.c util.c)\n");
+        assert_eq!(other.0, Kind::Auto);
+        assert!(matches!(other.1, Some(MakeUse::Skip(_))));
+        assert_eq!((main, helper, always), (Kind::CMake, Kind::CMake, Kind::CMake));
+        // Named anywhere (a variable, a subfolder) or a GLOB: CMake as before.
+        for text in [
+            "set(SRC src/aufgabe-2.c)\nadd_executable(a ${SRC})\n",
+            "file(GLOB SRC *.c)\nadd_executable(a ${SRC})\n",
+            "file(GLOB_RECURSE S src/*.c)\n",
+            "aux_source_directory(. SRC)\n",
+            "add_executable(aufgabe-2 \"aufgabe-2.cpp\")\n",
+        ] {
+            assert_eq!(cmake(text).0.0, Kind::CMake, "{text}");
+        }
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }
