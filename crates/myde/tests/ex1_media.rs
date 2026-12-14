@@ -238,3 +238,36 @@ fn odd_media_values_are_reported_and_fall_back() {
     assert!(a.status().unwrap_or_default().contains("[media] refresh_ms = 5 geht nicht"), "{:?}", a.status());
     let _ = fs::remove_dir_all(&d);
 }
+
+#[test]
+fn a_fifo_or_device_in_place_of_the_picture_never_blocks() {
+    let d = tmp("fifo");
+    let fifo = d.join("proj/test.pbm");
+    let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+    // SAFETY: a valid path; nobody opens the FIFO for writing.
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+    std::os::unix::fs::symlink("/dev/zero", d.join("proj/null.pbm")).unwrap();
+    fs::write(d.join("proj/a.c"), "int x;\n").unwrap();
+    let mut a = app(&d, &["a.c"], "");
+    let t = Instant::now();
+    key(&mut a, KeyCode::Char('1'), M::ALT);
+    for name in ["null.pbm", "test.pbm"] {
+        for _ in 0..20 {
+            if a.tree_selected_path().is_some_and(|p| p.ends_with(name)) {
+                break;
+            }
+            let before = a.tree_selected_path();
+            key(&mut a, KeyCode::Down, M::NONE);
+            if before == a.tree_selected_path() {
+                key(&mut a, KeyCode::Home, M::NONE);
+            }
+        }
+        assert!(a.tree_selected_path().is_some_and(|p| p.ends_with(name)), "{name} is in the tree");
+        preview_action(&mut a);
+        poll(&mut a, Duration::from_secs(1));
+        let text = screen(&draw(&mut a, 120, 30));
+        assert!(text.contains("keine normale Datei"), "{name}: {text}");
+    }
+    assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
+    let _ = fs::remove_dir_all(&d);
+}
