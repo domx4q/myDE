@@ -7,7 +7,7 @@ use crate::app::App;
 use crate::clipboard::wait_with_timeout;
 use crate::overlay::{DocState, Overlay};
 use myde_core::text::word_at;
-use myde_core::{Rope, Selection, manpage, numinfo};
+use myde_core::{Rope, Selection, hexdump, manpage, numinfo};
 use myde_tui::field::TextField;
 use myde_tui::input;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
@@ -99,8 +99,9 @@ fn man_header(section: &str, word: &str) -> String {
 }
 
 /// What Ctrl+Q inspects: the literal at the caret or the marked value; a marked name (Ctrl+W on
-/// `printf`) still asks for its documentation.
-fn inspect_here(rope: &Rope, sel: Selection) -> Option<numinfo::Info> {
+/// `printf`) still asks for its documentation, and in source code (`code`) so does any marked text
+/// that is no value (`ptr->read`): its bytes only in Markdown and text files.
+fn inspect_here(rope: &Rope, sel: Selection, code: bool) -> Option<numinfo::Info> {
     let (from, to) = (sel.from(), sel.to());
     if from < to && to - from <= 128 {
         let marked = rope.slice(from..to).to_string();
@@ -108,7 +109,54 @@ fn inspect_here(rope: &Rope, sel: Selection) -> Option<numinfo::Info> {
             return None;
         }
     }
-    numinfo::inspect(rope, from, to)
+    numinfo::inspect(rope, from, to).filter(|i| !(code && i.dump))
+}
+
+/// Hex view row: a dump line with its break.
+const HEX_ROW: usize = hexdump::LINE + 1;
+
+/// Column `col` of a hex-view row: the first byte of the row at or after it, and how many bytes of
+/// the row lie at or before it (offset, hex pairs, ASCII column; the `" |"` gap starts the ASCII).
+fn hex_cut(col: usize) -> (usize, usize) {
+    let pair = |k: usize| 10 + 3 * k + usize::from(k >= 8);
+    match col {
+        0..10 => (0, 0),
+        10..59 => ((0..16).filter(|&k| pair(k) + 1 < col).count(), (0..16).filter(|&k| pair(k) <= col).count()),
+        59..61 => (0, 16),
+        61..77 => (col - 61, col - 60),
+        _ => (16, 16),
+    }
+}
+
+/// What Ctrl+Q and „Wert untersuchen“ read in the hex view (`rope` is the dump of `bytes`): the
+/// byte or offset under the caret, the bytes of the mark (also when it takes in offset or ASCII
+/// columns); never the dump's text.
+fn hex_value(bytes: &[u8], rope: &Rope, from: usize, to: usize) -> Option<numinfo::Info> {
+    let (row, col) = (from / HEX_ROW, from % HEX_ROW);
+    if from == to {
+        if col < 8 {
+            let start = row.checked_mul(HEX_ROW)?;
+            let offset = rope.get_slice(start..start.checked_add(8)?.min(rope.len_chars()))?.to_string();
+            return numinfo::literal(&format!("0x{offset}"));
+        }
+        // Between the hex pairs and the ASCII column (`" |"`) is no byte.
+        if (59..=60).contains(&col) {
+            return None;
+        }
+        let at = row.checked_mul(16)?.checked_add(hex_cut(col).1.checked_sub(1)?)?;
+        let b = *bytes.get(at)?;
+        let mut i = numinfo::literal(&format!("0x{b:02X}"))?;
+        i.title = format!("Byte 0x{at:x}: 0x{b:02X}");
+        return Some(i);
+    }
+    let last = to.checked_sub(1)?;
+    let a = row.checked_mul(16)?.checked_add(hex_cut(col).0)?;
+    let b = (last / HEX_ROW).checked_mul(16)?.checked_add(hex_cut(last % HEX_ROW).1)?.min(bytes.len());
+    match bytes.get(a..b)? {
+        [] => None,
+        [one] => numinfo::literal(&format!("0x{one:02X}")),
+        many => Some(numinfo::bytes(many)),
+    }
 }
 
 impl App {
@@ -117,7 +165,19 @@ impl App {
         let rope = dv.doc.rope();
         let sel = dv.doc.sels().primary();
         let head = sel.head;
-        let inspected = if self.config.doc.inspect_numbers { inspect_here(rope, sel) } else { None };
+        let code = !matches!(dv.doc.lang.id, "plaintext" | "markdown");
+        let inspected = match &dv.hex {
+            Some(h) => hex_value(&h.bytes, rope, sel.from(), sel.to()),
+            None if self.config.doc.inspect_numbers => inspect_here(rope, sel, code),
+            None => None,
+        };
+        // The hex view: the server forgot the file and the positions are the dump's; no man either.
+        if dv.hex.is_some() {
+            return match inspected {
+                Some(i) => self.overlay = Overlay::Doc(DocState::new(i.title, i.lines)),
+                None => self.set_status("Kein Byte an der Schreibmarke (Hex-Ansicht)"),
+            };
+        }
         // C names are identifiers (`ptr->read`); elsewhere commands like `iptables-save`.
         let word = if matches!(dv.doc.lang.id, "c" | "cpp") {
             let (a, b) = word_at(rope, head);
@@ -161,7 +221,10 @@ impl App {
     pub fn inspect_value(&mut self) {
         let info = self.active_doc().and_then(|dv| {
             let s = dv.doc.sels().primary();
-            numinfo::inspect(dv.doc.rope(), s.from(), s.to())
+            match &dv.hex {
+                Some(h) => hex_value(&h.bytes, dv.doc.rope(), s.from(), s.to()),
+                None => numinfo::inspect(dv.doc.rope(), s.from(), s.to()),
+            }
         });
         match info {
             Some(i) => self.overlay = Overlay::Doc(DocState::new(i.title, i.lines)),
@@ -314,10 +377,36 @@ mod tests {
 
     #[test]
     fn a_marked_name_is_no_value_but_a_marked_number_is() {
-        let r = Rope::from_str("printf 42 0x41 cafe");
-        assert!(inspect_here(&r, Selection::new(0, 6)).is_none());
-        assert!(inspect_here(&r, Selection::new(10, 14)).is_some());
-        assert!(inspect_here(&r, Selection::new(15, 19)).is_none(), "a marked word asks for documentation");
-        assert!(inspect_here(&r, Selection::caret(8)).is_some());
+        let r = Rope::from_str("printf 42 0x41 cafe a->b");
+        assert!(inspect_here(&r, Selection::new(0, 6), false).is_none());
+        assert!(inspect_here(&r, Selection::new(10, 14), true).is_some());
+        assert!(inspect_here(&r, Selection::new(15, 19), false).is_none(), "a marked word asks for documentation");
+        assert!(inspect_here(&r, Selection::caret(8), true).is_some());
+        // Marked text that is no value: its bytes in a text file, the documentation in code.
+        assert!(inspect_here(&r, Selection::new(20, 24), false).is_some());
+        assert!(inspect_here(&r, Selection::new(20, 24), true).is_none());
+    }
+
+    #[test]
+    fn hex_value_reads_every_place_of_the_dump_without_panic() {
+        let bytes: Vec<u8> = (0..=255u8).cycle().skip(30).take(37).collect();
+        let r = Rope::from_str(&hexdump::dump(&bytes));
+        let n = r.len_chars();
+        for from in 0..=n + 2 {
+            for to in [from, from + 1, from + 80, n, usize::MAX] {
+                let _ = hex_value(&bytes, &r, from, to.max(from));
+            }
+        }
+        // Each pair under the caret is its byte, each ASCII char too.
+        for (k, b) in bytes.iter().enumerate() {
+            let i = hex_value(&bytes, &r, hexdump::pos_of_byte(k), hexdump::pos_of_byte(k)).unwrap();
+            assert!(i.title.ends_with(&format!("0x{b:02X}")), "{k}: {}", i.title);
+            let ascii = k / 16 * HEX_ROW + 61 + k % 16;
+            assert!(hex_value(&bytes, &r, ascii, ascii).unwrap().title.ends_with(&format!("0x{b:02X}")));
+        }
+        // Marked across the groups' gap: bytes 7 and 8.
+        let (a, z) = (hexdump::pos_of_byte(7), hexdump::pos_of_byte(8) + 2);
+        assert_eq!(hex_value(&bytes, &r, a, z).unwrap().title, "2 Bytes");
+        assert!(hex_value(&[], &Rope::from_str(&hexdump::dump(&[])), 0, 0).is_some(), "offset 0");
     }
 }

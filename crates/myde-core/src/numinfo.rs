@@ -9,6 +9,8 @@ use ropey::Rope;
 pub struct Info {
     pub title: String,
     pub lines: Vec<String>,
+    /// Only the bytes of a marked text: no number, char, address, hex string or list in it.
+    pub dump: bool,
 }
 
 /// Chars looked at on each side of the caret: a longer literal is not inspected (its cut part
@@ -108,9 +110,7 @@ fn token_at(chars: &[char], col: usize) -> Option<(usize, usize)> {
             if e - s > 1 && chars[e - 1] == '.' && chars.get(e).is_none_or(|c| c.is_whitespace()) {
                 e -= 1;
             }
-            let unary = s > 0
-                && chars[s - 1] == '-'
-                && (s == 1 || !(is_word(chars[s - 2]) || matches!(chars[s - 2], ')' | ']' | '.')));
+            let unary = s > 0 && chars[s - 1] == '-' && minus_is_unary(&chars[..s - 1]);
             let s = if unary { s - 1 } else { s };
             if s <= col && col <= e {
                 hit = Some((s, e));
@@ -119,14 +119,37 @@ fn token_at(chars: &[char], col: usize) -> Option<(usize, usize)> {
                 }
             }
         } else if is_word(c) {
+            let s = i;
             while i < n && is_word(chars[i]) {
                 i += 1;
+            }
+            // `cafe1234` (xxd -p, a key): a hex string starting with a letter, if it is long and
+            // has a digit (`deadbeef` stays a word).
+            let w = &chars[s..i];
+            let hex = w.len() >= 8 && w.iter().all(char::is_ascii_hexdigit) && w.iter().any(char::is_ascii_digit);
+            if hex && s <= col && col <= i {
+                hit = Some((s, i));
+                if col < i {
+                    break;
+                }
             }
         } else {
             i += 1;
         }
     }
     hit
+}
+
+/// Whether a `-` after `before` is a sign: at the line's start, after `(`, `,`, `=`, `[`, `{`, an
+/// operator, `return` or `case`; after a name, `)` or `]` it subtracts (`a -1`).
+fn minus_is_unary(before: &[char]) -> bool {
+    let Some(p) = before.iter().rposition(|c| !c.is_whitespace()) else { return true };
+    if is_word(before[p]) {
+        let start = before[..p].iter().rposition(|c| !is_word(*c)).map_or(0, |i| i + 1);
+        let word: String = before[start..=p].iter().collect();
+        return word == "return" || word == "case";
+    }
+    "(,=[{+-*/%&|^!~<>?:;".contains(before[p])
 }
 
 fn scan_number(chars: &[char], start: usize) -> usize {
@@ -166,16 +189,22 @@ pub fn literal(tok: &str) -> Option<Info> {
         return None;
     }
     let lines = literal_lines(tok)?;
-    Some(Info { title: tok.to_string(), lines })
+    Some(Info { title: tok.to_string(), lines, dump: false })
 }
 
 fn literal_lines(tok: &str) -> Option<Vec<String>> {
     if let Some(inner) = tok.strip_prefix('\'').and_then(|t| t.strip_suffix('\'')) {
         let (v, what) = parse_char(inner)?;
         let mut lines = vec![format!("Zeichen   '{inner}'  {what}")];
-        // Not ASCII in a UTF-8 file: in C its bytes make a multi-char constant (gcc: big-endian).
-        if !inner.starts_with('\\') && v > 0x7f {
-            let c = gcc_multichar(inner);
+        let byte = inner.starts_with('\\') && !inner[1..].starts_with(['u', 'U']);
+        if v > 0x7f && byte {
+            // `'\xff'`, `'\377'`: char is signed with gcc on x86, so the constant is negative.
+            let c = v as i32 - 256;
+            lines.push(format!("in C      char ist bei gcc (x86) signed: '{inner}' = {c} (als unsigned char {v})"));
+        } else if v > 0x7f {
+            // Not ASCII (also `'\u00e4'`): in C its UTF-8 bytes make a multi-char constant (gcc:
+            // big-endian).
+            let c = gcc_multichar(&char::from_u32(v)?.to_string());
             lines.push(format!("in C      Mehrzeichen-Konstante: gcc rechnet 0x{c:X} = {c} (Warnung -Wmultichar)"));
         }
         lines.extend(int_lines(false, u128::from(v)));
@@ -278,8 +307,12 @@ fn parse_float(s: &str) -> Option<(f64, f32, bool)> {
     let single = s.ends_with(['f', 'F']) && (!hex || s.contains(['p', 'P']));
     let body = if single || (s.ends_with(['l', 'L'])) { &s[..s.len() - 1] } else { &s[..] };
     if hex {
-        let d = parse_hex_float(&body[2..])?;
-        return Some((d, d as f32, single));
+        // Each type rounded from the exact value: via double, `0x1.0000010000000001p0f` would
+        // round twice and miss gcc's 0x3F800001.
+        let (m, e, sticky) = hex_float_parts(&body[2..])?;
+        let d = f64::from_bits(round_binary(m, e, sticky, 52, 11));
+        let f = f32::from_bits(round_binary(m, e, sticky, 23, 8) as u32);
+        return Some((d, f, single));
     }
     let plain = body.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | 'e' | 'E' | '+' | '-'));
     if !plain || !body.contains(['.', 'e', 'E']) || !body.starts_with(|c: char| c.is_ascii_digit() || c == '.') {
@@ -288,35 +321,63 @@ fn parse_float(s: &str) -> Option<(f64, f32, bool)> {
     Some((body.parse().ok()?, body.parse().ok()?, single))
 }
 
-/// `1.8p1` (after `0x`): mantissa in hex, binary exponent in decimal.
-fn parse_hex_float(s: &str) -> Option<f64> {
+/// `1.8p1` (after `0x`; mantissa in hex, binary exponent in decimal): the first 61 to 64 bits of
+/// the mantissa `m`, the exponent `e` of its last bit, and whether a digit beyond them is not 0
+/// (the sticky bit for rounding): the value is `(m + sticky·ε) · 2^e`.
+fn hex_float_parts(s: &str) -> Option<(u64, i64, bool)> {
     let (mant, exp) = s.split_once(['p', 'P'])?;
     let exp: i64 = exp.parse().ok()?;
     let (int, frac) = mant.split_once('.').unwrap_or((mant, ""));
     if int.is_empty() && frac.is_empty() {
         return None;
     }
-    let (mut m, mut e) = (0u64, exp.clamp(-20_000, 20_000));
+    let (mut m, mut e, mut sticky) = (0u64, exp.clamp(-20_000, 20_000), false);
     for (i, c) in int.chars().chain(frac.chars()).enumerate() {
         let d = u64::from(c.to_digit(16)?);
         let in_frac = i >= int.len();
         if m >> 60 == 0 {
             m = m * 16 + d;
             e -= if in_frac { 4 } else { 0 };
-        } else if !in_frac {
-            e += 4; // digits beyond 64 bit only scale
+        } else {
+            sticky |= d != 0;
+            if !in_frac {
+                e += 4; // digits beyond 64 bit only scale
+            }
         }
     }
-    let mut v = m as f64;
-    while e != 0 {
-        let step = e.clamp(-1000, 1000);
-        v *= 2f64.powi(step as i32);
-        e -= step;
-        if v == 0.0 || v.is_infinite() {
-            break;
-        }
+    Some((m, e, sticky))
+}
+
+/// The IEEE-754 bits nearest to `(m + sticky·ε) · 2^e` (ties to even) for a type with `man_bits`
+/// mantissa and `exp_bits` exponent bits: subnormals and overflow to infinity included.
+fn round_binary(m: u64, e: i64, sticky: bool, man_bits: u32, exp_bits: u32) -> u64 {
+    if m == 0 {
+        return 0;
     }
-    Some(v)
+    let bias = (1i64 << (exp_bits - 1)) - 1;
+    let max_exp = (1u64 << exp_bits) - 1;
+    // The value lies in [2^exp, 2^(exp+1)).
+    let exp = i64::from(63 - m.leading_zeros()) + e;
+    if exp > bias {
+        return max_exp << man_bits;
+    }
+    // Bits of `m` below the last bit the type keeps (normal or subnormal); with `sticky` set, `m`
+    // has 61+ bits, so this is always > 0 then.
+    let shift = exp.max(1 - bias) - i64::from(man_bits) - e;
+    let kept = if shift <= 0 {
+        m << -shift
+    } else if shift > 64 {
+        0 // below half the smallest step
+    } else {
+        let (mm, s) = (u128::from(m), shift as u32);
+        let (kept, rest, half) = (mm >> s, mm & ((1u128 << s) - 1), 1u128 << (s - 1));
+        let up = rest > half || (rest == half && (sticky || kept & 1 == 1));
+        (kept + u128::from(up)) as u64
+    };
+    // A subnormal is its mantissa; a carry out of it gives the smallest normal number, and one out
+    // of a normal mantissa the next exponent.
+    let bits = if exp < 1 - bias { kept } else { (((exp + bias) as u64) << man_bits) + kept - (1u64 << man_bits) };
+    if bits >> man_bits >= max_exp { max_exp << man_bits } else { bits }
 }
 
 /// gcc's `int` value of a char constant of several bytes: each byte shifted in from the right.
@@ -332,13 +393,7 @@ fn parse_char(inner: &str) -> Option<(u32, String)> {
         if it.next().is_some() || first == '\'' {
             return None;
         }
-        let v = u32::from(first);
-        if first.is_ascii() {
-            return Some((v, format!("ASCII {v}")));
-        }
-        let mut b = [0u8; 4];
-        let utf8: Vec<String> = first.encode_utf8(&mut b).bytes().map(|x| format!("{x:02X}")).collect();
-        return Some((v, format!("U+{v:04X}, UTF-8 {}", utf8.join(" "))));
+        return Some((u32::from(first), code_point(first)));
     }
     let rest: String = it.collect();
     let simple = match rest.as_str() {
@@ -360,12 +415,32 @@ fn parse_char(inner: &str) -> Option<(u32, String)> {
         Some(v) => v,
         None => match rest.chars().next()? {
             'x' if rest.len() >= 2 && rest.len() <= 3 => u32::from_str_radix(&rest[1..], 16).ok()?,
-            'u' if rest.len() == 5 => u32::from_str_radix(&rest[1..], 16).ok()?,
+            // A universal character name is that char (a surrogate is none).
+            'u' | 'U' if rest.len() == if rest.starts_with('u') { 5 } else { 9 } => {
+                let c = char::from_u32(u32::from_str_radix(&rest[1..], 16).ok()?)?;
+                return Some((u32::from(c), code_point(c)));
+            }
             '0'..='7' if rest.len() <= 3 => u32::from_str_radix(&rest, 8).ok().filter(|v| *v <= 0o377)?,
             _ => return None,
         },
     };
-    Some((v, format!("Escape-Sequenz, ASCII {v}")))
+    let what = if v > 0x7f {
+        format!("Escape-Sequenz, Byte 0x{v:02X} (kein ASCII)")
+    } else {
+        format!("Escape-Sequenz, ASCII {v}")
+    };
+    Some((v, what))
+}
+
+/// `ASCII 65`, or the code point and UTF-8 bytes of a char beyond ASCII.
+fn code_point(c: char) -> String {
+    let v = u32::from(c);
+    if c.is_ascii() {
+        return format!("ASCII {v}");
+    }
+    let mut b = [0u8; 4];
+    let utf8: Vec<String> = c.encode_utf8(&mut b).bytes().map(|x| format!("{x:02X}")).collect();
+    format!("U+{v:04X}, UTF-8 {}", utf8.join(" "))
 }
 
 /// Printable ASCII as is, everything else `.` (like hexdump -C).
@@ -540,8 +615,18 @@ fn ipv4_lines(s: &str) -> Option<Vec<String>> {
         format!("dezimal   {v}  (32 Bit)"),
         format!("binär     {:08b}.{:08b}.{:08b}.{:08b}", b[0], b[1], b[2], b[3]),
     ];
+    // `010.1.1.1`: inet_aton (ping, getaddrinfo) reads a leading 0 as octal.
+    let octal: Vec<String> = addr
+        .split('.')
+        .filter(|p| p.len() > 1 && p.starts_with('0'))
+        .map(|p| u32::from_str_radix(&p[1..], 8).map_or_else(|_| format!("{p} ungültig"), |o| format!("{p} = {o}")))
+        .collect();
+    if !octal.is_empty() {
+        l.push(format!("Achtung   führende 0: inet_aton (z. B. ping) liest oktal: {}", octal.join(", ")));
+    }
     let ones = v.leading_ones();
-    if prefix.is_none() && v != 0 && v.checked_shl(ones).unwrap_or(0) == 0 {
+    // 0.0.0.0 as a mask is /0.
+    if prefix.is_none() && v.checked_shl(ones).unwrap_or(0) == 0 {
         l.push(format!("Netzmaske = /{ones}  ({} Adressen im Netz)", 1u64 << (32 - ones)));
     } else if prefix.is_none() && b[0] == 255 {
         l.push("keine gültige Netzmaske (die Einsen stehen nicht zusammenhängend vorn)".into());
@@ -566,7 +651,7 @@ fn ipv4_lines(s: &str) -> Option<Vec<String>> {
 
 /// Hex digits with optional spaces, `0x` or `\x` before each byte; None if anything else is in
 /// it or a group between separators has an odd count (`72 101 108` are values, not a hexdump).
-/// At most `MAX_BYTES` bytes (`true`: there were more).
+/// At most `MAX_BYTES` bytes (`true`: there were more); the rest is checked all the same.
 fn hex_bytes(s: &str) -> Option<(Vec<u8>, bool)> {
     let mut digits = Vec::new();
     let chars: Vec<char> = s.chars().collect();
@@ -574,10 +659,6 @@ fn hex_bytes(s: &str) -> Option<(Vec<u8>, bool)> {
     let mut cut = false;
     let mut group = 0;
     while i < chars.len() {
-        if digits.len() == 2 * MAX_BYTES {
-            cut = true;
-            break;
-        }
         let c = chars[i];
         let at_group = i == 0 || chars[i - 1].is_whitespace() || chars[i - 1] == ',';
         let prefix = (c == '\\' || (c == '0' && at_group)) && matches!(chars.get(i + 1), Some('x' | 'X'));
@@ -588,7 +669,12 @@ fn hex_bytes(s: &str) -> Option<(Vec<u8>, bool)> {
             group = 0;
             i += if prefix { 2 } else { 1 };
         } else {
-            digits.push(u8::try_from(c.to_digit(16)?).ok()?);
+            let d = u8::try_from(c.to_digit(16)?).ok()?;
+            if digits.len() < 2 * MAX_BYTES {
+                digits.push(d);
+            } else {
+                cut = true;
+            }
             group += 1;
             i += 1;
         }
@@ -599,19 +685,22 @@ fn hex_bytes(s: &str) -> Option<(Vec<u8>, bool)> {
     Some((digits.chunks(2).map(|p| (p[0] << 4) | p[1]).collect(), cut))
 }
 
-/// Text of bytes: UTF-8 where valid, `\n`, `\t`, `\r`, `\0` written out, other control bytes `.`.
+/// Text of bytes: UTF-8 where valid, `\n`, `\t`, `\r`, `\0` written out, other control bytes and
+/// every byte of invalid UTF-8 `.` (one each, like hexdump -C).
 fn readable(bytes: &[u8]) -> String {
-    let text = String::from_utf8_lossy(bytes);
     let mut out = String::new();
-    for c in text.chars() {
-        match c {
-            '\n' => out.push_str("\\n"),
-            '\t' => out.push_str("\\t"),
-            '\r' => out.push_str("\\r"),
-            '\0' => out.push_str("\\0"),
-            c if c.is_control() => out.push('.'),
-            c => out.push(c),
+    for chunk in bytes.utf8_chunks() {
+        for c in chunk.valid().chars() {
+            match c {
+                '\n' => out.push_str("\\n"),
+                '\t' => out.push_str("\\t"),
+                '\r' => out.push_str("\\r"),
+                '\0' => out.push_str("\\0"),
+                c if c.is_control() => out.push('.'),
+                c => out.push(c),
+            }
         }
+        out.extend(chunk.invalid().iter().map(|_| '.'));
     }
     out
 }
@@ -697,14 +786,40 @@ fn int_list(t: &str, seps: &[char]) -> Option<Vec<i128>> {
     if parts.len() < 2 || parts.len() > MAX_VALUES {
         return None;
     }
-    parts
-        .iter()
-        .map(|p| {
-            let (neg, r) = p.strip_prefix('-').map_or((false, *p), |r| (true, r));
-            let v = i128::try_from(parse_int(r)?.ok()?).ok()?;
-            Some(if neg { -v } else { v })
-        })
-        .collect()
+    parts.iter().map(|p| int_value(p)).collect()
+}
+
+/// One C integer of a list, with its sign.
+fn int_value(p: &str) -> Option<i128> {
+    let (neg, r) = p.strip_prefix('-').map_or((false, p), |r| (true, r));
+    let v = i128::try_from(parse_int(r)?.ok()?).ok()?;
+    Some(if neg { -v } else { v })
+}
+
+/// More integers than a list reads (`MAX_VALUES`): the text dump says why it is one.
+fn too_many_values(t: &str) -> bool {
+    let mut parts = t.split(|c: char| c.is_whitespace() || ",;{}[]".contains(c)).filter(|p| !p.is_empty());
+    parts.by_ref().take(MAX_VALUES + 1).filter(|p| int_value(p).is_some()).count() > MAX_VALUES
+}
+
+/// `72 65 76 76` reads as hex bytes, but may as well be decimal codes from an ASCII table: that
+/// reading too, labelled (nothing if a group is not all digits).
+fn decimal_reading(t: &str) -> Vec<String> {
+    let parts: Vec<&str> = t.split_whitespace().collect();
+    if parts.len() < 2 || parts.len() > MAX_VALUES || !parts.iter().all(|p| p.bytes().all(|b| b.is_ascii_digit())) {
+        return Vec::new();
+    }
+    // Decimal, also with a leading 0 (a table, not C).
+    let values: Option<Vec<i128>> = parts.iter().map(|p| p.parse().ok()).collect();
+    match values.as_deref().and_then(list_lines) {
+        Some(l) => [String::new(), "── dezimal gelesen ──".into()].into_iter().chain(l).collect(),
+        None => Vec::new(),
+    }
+}
+
+/// Bytes read elsewhere (the hex view's mark): their text and value.
+pub fn bytes(b: &[u8]) -> Info {
+    Info { title: format!("{} Bytes", b.len()), lines: bytes_lines(b, false), dump: false }
 }
 
 /// A marked text: one literal, a list of integers, a hex string, or else its bytes.
@@ -723,18 +838,28 @@ pub fn selection(text: &str) -> Option<Info> {
     let joined = (short && t.ends_with(is_subscript)).then(|| t.replace(' ', ""));
     // Commas or braces make a C array's values; space-separated pairs are rather a hexdump.
     let list = |seps: &[char]| int_list(t, seps).and_then(|v| list_lines(&v));
+    let mut dump = false;
     let lines = if let Some(l) = short.then(|| literal_lines(joined.as_deref().unwrap_or(t))).flatten() {
         l
     } else if let Some(l) = t.contains([',', '{']).then(|| list(&[',', ';', '{', '}', '[', ']'])).flatten() {
         l
     } else if let Some((b, cut)) = hex_bytes(t) {
-        bytes_lines(&b, cut)
+        let mut l = bytes_lines(&b, cut);
+        l.extend(decimal_reading(t));
+        l
     } else if let Some(l) = list(&[]) {
         l
+    } else if too_many_values(t) {
+        dump = true;
+        let mut l =
+            vec![format!("Feld      mehr als {MAX_VALUES} Werte: zu viele für die Feld-Ansicht – hier die Bytes")];
+        l.extend(text_lines(text));
+        l
     } else {
+        dump = true;
         text_lines(text)
     };
-    Some(Info { title, lines })
+    Some(Info { title, lines, dump })
 }
 
 #[cfg(test)]
@@ -993,5 +1118,131 @@ mod tests {
             let _ = inspect(&r, col, col);
             let _ = inspect(&r, 0, n);
         }
+    }
+
+    /// Review doc B1: gcc rounds a hex float to float from its exact value (sticky bits beyond
+    /// 64 bits included), not via double. Expected bits printed by gcc 16 on x86_64.
+    #[test]
+    fn hex_floats_round_like_gcc() {
+        for (s, bits) in [
+            ("0x1.0000010000000001p0f", "0x3F800001"),
+            ("0x1.000001p0f", "0x3F800000"),
+            ("0x1.000003p0f", "0x3F800002"),
+            ("0x1p-149f", "0x00000001"),
+            ("0x1p-150f", "0x00000000"),
+            ("0x1.000001p-150f", "0x00000001"),
+            ("0x1.fffffep127f", "0x7F7FFFFF"),
+            ("0x1.ffffffp127f", "0x7F800000"),
+            ("0x123456789abcdef01p0f", "0x5F91A2B4"),
+        ] {
+            let t = lit(s);
+            assert!(t.contains(&format!("float  (32 Bit)  {bits}")), "{s}: {t}");
+        }
+        for (s, bits) in [
+            ("0x1.fffffffffffff8p0", "0x4000000000000000"),
+            ("0x1.00000000000008000000000000001p0", "0x3FF0000000000001"),
+            ("0x1p-1075", "0x0000000000000000"),
+            ("0x1.0000000000001p-1075", "0x0000000000000001"),
+            ("0x0.000000000000000000001p0", "0x3AB0000000000000"),
+        ] {
+            let t = lit(s);
+            assert!(t.contains(&format!("double (64 Bit)  {bits}")), "{s}: {t}");
+        }
+    }
+
+    /// Review doc B2: `'\xff'` is no ASCII; in C on gcc/x86 (char signed) it is -1.
+    #[test]
+    fn char_escapes_above_127_show_the_c_value() {
+        let in_c = |t: &str| t.lines().find(|l| l.starts_with("in C")).unwrap_or_default().to_string();
+        for s in ["'\\xff'", "'\\377'"] {
+            let t = lit(s);
+            assert!(!t.contains("ASCII 255") && t.contains("kein ASCII"), "{t}");
+            assert!(in_c(&t).contains("= -1"), "{t}");
+        }
+        assert!(in_c(&lit("'\\x80'")).contains("= -128"));
+        // `'ä'` is `'ä'`: the code point and gcc's multi-char value.
+        let t = lit("'\\u00e4'");
+        assert!(t.contains("U+00E4, UTF-8 C3 A4") && in_c(&t).contains("= 50084"), "{t}");
+        assert!(lit("'\\U0001F600'").contains("U+1F600"));
+        assert!(literal("'\\ud800'").is_none(), "a surrogate is no char");
+        // ASCII escapes stay as they were.
+        assert!(lit("'\\n'").contains("ASCII 10") && in_c(&lit("'\\n'")).is_empty());
+    }
+
+    /// Review doc K1: a minus after a name, `)` or `]` is a subtraction.
+    #[test]
+    fn a_minus_after_a_name_is_a_subtraction() {
+        let title = |line: &str, needle: &str, off: usize| at(line, line.find(needle).unwrap() + off).map(|i| i.title);
+        assert_eq!(title("y = a -1;", "1", 0), Some("1".into()));
+        assert_eq!(title("y = f(x) -1;", "1", 0), Some("1".into()));
+        for line in [
+            "x = -1;",
+            "f(-1)",
+            "f(a, -1)",
+            "a[-1]",
+            "{-1}",
+            "return -1;",
+            "-1",
+            "  -1",
+            "x += -1",
+            "case -1:",
+            "x ? -1 : 2",
+            "n - -1",
+        ] {
+            assert_eq!(title(line, "-1", 1), Some("-1".into()), "{line}");
+        }
+    }
+
+    /// Review doc K2: `72 65 76 76` may be ASCII codes from a table: both readings, labelled.
+    #[test]
+    fn decimal_groups_are_read_both_ways() {
+        let t = text(&selection("72 65 76 76").unwrap());
+        assert!(t.contains("hex gelesen") && t.contains("„revv“"), "{t}");
+        assert!(t.contains("dezimal gelesen") && t.contains("„HALL“"), "{t}");
+        assert!(!text(&selection("4a 41").unwrap()).contains("dezimal gelesen"));
+    }
+
+    /// Review doc K3: every invalid UTF-8 byte is one `.`, none merged.
+    #[test]
+    fn invalid_utf8_bytes_are_one_dot_each() {
+        let t = text(&selection("e2 82 41").unwrap());
+        assert!(t.contains("„..A“"), "{t}");
+        let t = text(&selection("41 c3 a4 ff 42").unwrap());
+        assert!(t.contains("„Aä.B“"), "{t}");
+    }
+
+    /// Review doc K4: a hex string starting with a letter, at least 8 digits, one of them a digit.
+    #[test]
+    fn a_hex_string_that_starts_with_a_letter() {
+        let line = "key cafe1234 x";
+        let i = at(line, 6).expect("cafe1234");
+        assert_eq!(i.title, "cafe1234");
+        assert!(text(&i).contains("big-endian     0xCAFE1234"), "{}", text(&i));
+        assert_eq!(at("deadbeef", 2), None, "no digit: a word");
+        assert_eq!(at("x abc123 y", 4), None, "too short");
+        assert_eq!(at("x cafe12345 y", 4), None, "odd count: no bytes");
+    }
+
+    /// Review doc K5: the digits beyond the shown 4096 bytes are checked too; a list too long to
+    /// read says so.
+    #[test]
+    fn a_long_hex_string_is_checked_to_the_end_and_a_long_list_says_why() {
+        let bad = format!("{}zz", "ab".repeat(5000));
+        let t = text(&selection(&bad).unwrap());
+        assert!(t.starts_with("Text "), "{}", t.chars().take(80).collect::<String>());
+        assert!(text(&selection(&"ab".repeat(5000)).unwrap()).contains("hex gelesen"));
+        let many = (0..600).map(|i| (i % 100).to_string()).collect::<Vec<_>>().join(", ");
+        let t = text(&selection(&many).unwrap());
+        assert!(t.contains("mehr als 512 Werte"), "{}", t.chars().take(200).collect::<String>());
+    }
+
+    /// Review doc K6: `010.1.1.1` is 8.1.1.1 for inet_aton; `0.0.0.0` as a mask is /0.
+    #[test]
+    fn ipv4_with_a_leading_zero_and_the_zero_mask() {
+        let t = lit("010.1.1.1");
+        assert!(t.contains("oktal") && t.contains("010 = 8"), "{t}");
+        assert!(lit("08.1.1.1").contains("08 ungültig"));
+        assert!(!lit("10.1.1.1").contains("oktal"));
+        assert!(lit("0.0.0.0").contains("Netzmaske = /0"), "{}", lit("0.0.0.0"));
     }
 }

@@ -435,13 +435,22 @@ darunter. Beispiele:
 | `0.1f`, `1e-3`, `0x1p3` | float und double: Vorzeichen, Exponent (mit Bias), Mantisse, gespeicherter Wert `0.100000001490116119384765625` |
 | `192.168.192.0/25` | Netzmaske, Netz, Broadcast, erster/letzter Host, Anzahl |
 | `255.255.240.0` | `/20` (oder „keine gültige Netzmaske“) |
+| `010.1.1.1`, `0.0.0.0` | Warnung: `ping` (inet_aton) liest `010` oktal = 8; `0.0.0.0` als Maske = `/0` |
 | `44696573206973742065696e` (auch `44 69 65 73`, `\x44\x69`) | die Bytes als Text „Dies ist ein“ |
 | `25928, 27756, 33` (markiert) | die Werte eines Felds als Bytes und Text („Hello, world!“) |
-| anderer markierter Text | seine Bytes wie `xxd` |
+| `cafe1234` (Caret) | Hex-Text, der mit einem Buchstaben beginnt: ab 8 Zeichen und mit mindestens einer Ziffer; `deadbeef` ist ein Wort – dafür markieren und „Wert untersuchen“ |
+| `72 65 76 76` (markiert) | hex gelesen „revv“ und darunter dezimal gelesen „HALL“ (ASCII-Tabelle) |
+| `'\xff'`, `'\377'`, `'\u00e4'` | Wert in C mit gcc (x86, `char` signed): −1; `'\u00e4'` wie `'ä'`: U+00E4 und Mehrzeichen-Konstante 50084 |
+| anderer markierter Text | in Markdown- und Textdateien seine Bytes wie `xxd`; in Quelltext (C, Shell …) die Doku wie ohne Markierung – die Bytes dort mit „Wert untersuchen“ |
 
 Ein markiertes Wort (z. B. mit `Ctrl+W` auf `printf`) zeigt weiter seine Doku. `Ctrl+Shift+A` →
 „Wert untersuchen“ zeigt die Tabelle immer, auch wenn `Ctrl+Q` Zahlen nicht untersucht
 (`[doc] inspect_numbers = false`, siehe [Doku und Handbuch](#doku-und-handbuch)).
+
+In der Hex-Ansicht lesen `Ctrl+Q` und „Wert untersuchen“ die Bytes der Datei, nicht den Text der
+Anzeige: das Paar (oder ASCII-Zeichen) unter dem Caret, den Offset (hex) in der ersten Spalte,
+markierte Bytes auch über Offset- und ASCII-Spalte hinweg. Sprachserver und `man` fragt `Ctrl+Q`
+dort nicht.
 
 Handbuchseiten: In C/C++ sucht `Ctrl+Q` zuerst in Abschnitt 3 (Bibliothek), dann 2 (Systemaufrufe:
 `open`, `read`, `fork`); in Shell-Skripten, Markdown, Text und allen anderen Dateien zuerst in 1 und
@@ -643,9 +652,10 @@ Klausurprogramme enthalten absichtlich undefiniertes Verhalten (Pufferüberlauf,
 und die Aufgabe fragt nach der Ausgabe mit `gcc -Wall datei.c`. Der normale Bau (`Shift+F10`) bricht
 dort mit AddressSanitizer ab. Diese Aktion baut dieselben Dateien nur mit `[build] plain_cflags`
 (Vorgabe `-Wall`) plus den Optionen aus `cflags` und „Compiler-Optionen …“, die das Programm ändern
-(`-m32`, `-m64`, `-std=…`, `-D…`, `-U…`, `-I…`, `-fno-stack-protector`, `-no-pie`, `-fno-pie`,
-`-static`, `-z …`), und den Linker-Optionen (`-lm`), also ohne
-`-fsanitize` und `-O3`, nach `build/<name>-plain` (getrennt vom normalen Bau) und startet es im
+(`-m32`, `-m64`, `-std=…`, `--std=…`, `-ansi`, `-D…`, `-U…`, `-I…`, `-isystem …`,
+`-fno-stack-protector`, `-no-pie`, `-fno-pie`, `-static`, `-z …`, `-Wl,-z,…`), und den
+Linker-Optionen (`-lm`), also ohne
+`-fsanitize` und `-O3`, nach `build/plain/<name>` (getrennt vom normalen Bau) und startet es im
 Run-Fenster wie `Shift+F10`. Die erste Zeile sagt „Wie in der Aufgabe: ohne Sanitizer …“, darunter
 steht der ganze gcc-Befehl. `Ctrl+F5` wiederholt diese Variante, `Ctrl+F2` hält an, `Shift+F10`
 baut wieder normal. Mit Makefile/CMake baut sie wie `Shift+F10` (die Flags stehen im Makefile);
