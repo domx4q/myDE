@@ -294,6 +294,85 @@ abbr = "fpf"
 description = "fprintf auf stderr"
 text = """fprintf(stderr, "$format:Fehler: %s\\n$", $value$);$END$"""
 
+[[template]]
+abbr = "pbm"
+description = "PBM-Bild (P4) schreiben: pbm_open, pbm_line, pbm_close"
+text = """
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* PBM P4: "P4\\nbreite hoehe\\n", dann je Zeile (breite + 7) / 8 Bytes;
+   1 = schwarz, MSB first (linkes Pixel = 0x80), Zeilenrest mit 0 aufgefüllt. */
+static FILE *pbm_file;
+static int pbm_width, pbm_height, pbm_rows;
+
+static void pbm_error(const char *msg) {
+\tfprintf(stderr, "pbm: %s\\n", msg);
+\texit(1);
+}
+
+void pbm_open(int width, int height, const char *filename) {
+\tpbm_file = fopen(filename, "wb");
+\tif (pbm_file == NULL) {
+\t\tperror(filename);
+\t\texit(1);
+\t}
+\tpbm_width = width;
+\tpbm_height = height;
+\tpbm_rows = 0;
+\tfprintf(pbm_file, "P4\\n%d %d\\n", width, height);
+}
+
+/* Eine Bildzeile mit genau width Zeichen: ' ' = weiß, sonst (z. B. 'X') schwarz. */
+void pbm_line(const char *line) {
+\tif (pbm_file == NULL || line == NULL)
+\t\tpbm_error("pbm_open fehlt oder line ist NULL");
+\tif (strlen(line) != (size_t) pbm_width)
+\t\tpbm_error("Zeile hat nicht width Zeichen");
+\tif (pbm_rows >= pbm_height)
+\t\tpbm_error("zu viele Zeilen");
+\tunsigned char byte = 0;
+\tfor (int x = 0; x < pbm_width; x++) {
+\t\tif (line[x] != ' ')
+\t\t\tbyte |= 0x80 >> (x % 8);
+\t\tif (x % 8 == 7 || x == pbm_width - 1) {
+\t\t\tfputc(byte, pbm_file);
+\t\t\tbyte = 0;
+\t\t}
+\t}
+\tpbm_rows++;
+}
+
+void pbm_close(void) {
+\tif (pbm_file == NULL)
+\t\treturn;
+\tif (pbm_rows != pbm_height)
+\t\tpbm_error("zu wenige Zeilen");
+\tif (fclose(pbm_file) != 0)
+\t\tperror("pbm_close");
+\tpbm_file = NULL;
+}
+$END$"""
+
+[[template]]
+abbr = "xbm"
+description = "XBM-Bild als Text ausgeben (X = schwarz)"
+text = """
+#include <stdio.h>
+
+/* XBM-Bild als Text: 'X' = schwarz (Bit 1), LSB first (linkes Pixel = Bit 0),
+   je Zeile (width + 7) / 8 Bytes. Aufruf: xbm_print(bild_width, bild_height, bild_bits); */
+void xbm_print(int width, int height, const unsigned char *bits) {
+\tint bytes = (width + 7) / 8;
+\tfor (int y = 0; y < height; y++) {
+\t\tfor (int x = 0; x < width; x++)
+\t\t\tputchar(bits[y * bytes + x / 8] & (1 << (x % 8)) ? 'X' : ' ');
+\t\tputchar('\\n');
+\t}
+}
+$END$"""
+
 # ---- C++ (lang = "cpp"; ohne eigene Vorlage gilt die von C, z. B. fori, if, while) ----
 
 [[template]]
