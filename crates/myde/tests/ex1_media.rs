@@ -435,3 +435,18 @@ fn f4_on_an_xbm_note_shows_its_source() {
     assert!(!screen(&draw(&mut a, 100, 30)).contains("F4 zeigt den Quelltext"));
     let _ = fs::remove_dir_all(&d);
 }
+
+#[test]
+fn the_find_bar_keeps_its_cursor_beside_the_picture_window() {
+    use ratatui::backend::Backend;
+    let (d, mut a) = long_xbm_app("find-cursor");
+    assert!(!blocks(&draw(&mut a, 80, 24)).is_empty());
+    key(&mut a, KeyCode::Char('f'), M::CONTROL);
+    typ(&mut a, &"q".repeat(50));
+    let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    term.backend_mut().set_cursor_position((79, 23)).unwrap();
+    term.draw(|f| a.render(f)).unwrap();
+    let p = term.backend_mut().get_cursor_position().unwrap();
+    assert_ne!(p, (79, 23).into(), "the find bar's cursor is drawn: {}", screen(term.backend().buffer()));
+    let _ = fs::remove_dir_all(&d);
+}
