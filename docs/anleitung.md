@@ -631,11 +631,7 @@ einen anderen Prozessor (`avr-gcc`, `arm-none-eabi-gcc`, `-mmcu=`) oder ein Make
 Programme – baut myDE automatisch wie ohne Makefile (mit `CMakeLists.txt` daneben: CMake), und die
 erste Zeile im Run-Fenster sagt warum, z. B. „Makefile baut aufgabe-2 nicht (Standardziel
 „download“) – automatischer Bau“. Das gilt für `Shift+F10`, `Ctrl+F9` und `Shift+F9`; in der Datei
-`Makefile` selbst startet `Shift+F10` immer `make`. Nach `make` startet für eine Datei mit eigenem
-`main()` nur ein Programm, das make für sie gebaut hat (heißt wie die Datei, oder seine Regel nennt
-`aufgabe.c`/`aufgabe.o`); gibt es keins, baut myDE die Datei danach selbst: „make hat kein Programm
-für aufgabe-2 gebaut – automatischer Bau“. Nie läuft das Programm einer anderen Aufgabe. Eine
-Hilfsdatei ohne `main()` startet wie bisher das Programm des Projekts. Einstellbar mit `[build] makefile` (siehe
+`Makefile` selbst startet `Shift+F10` immer `make`. Einstellbar mit `[build] makefile` (siehe
 [Ausführen und Debuggen](#ausführen-und-debuggen)).
 
 **Run-Konfigurationen** (`Alt+Shift+F10`): Argumente, Eingabedatei für stdin (`< eingabe.txt`),

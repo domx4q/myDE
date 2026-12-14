@@ -342,77 +342,9 @@ fn the_compiler_options_form_names_make_only_where_it_builds_the_file() {
     }
 }
 
-// ---- Fix round 2 (Gegenprüfung): Shift+F10 never starts the program of another file ----
+// ---- Fix round 2 (Gegenprüfung) ----
 
 const INTS: &str = "#include <stdio.h>\nint main(void)\n{\n  printf(\"INTEGERS-OUT\\n\");\n  return 0;\n}\n";
-
-/// The most common university Makefile: its objects computed from the sources.
-const TYPICAL: &str = "CC=gcc\nCFLAGS=-Wall -std=c11\nTARGET=prog\nSRC=main.c list.c\nOBJ=$(SRC:%.c=%.o)\n\
-                       all: $(TARGET)\n$(TARGET): $(OBJ)\n\t$(CC) $(CFLAGS) -o $@ $^\n%.o: %.c\n\t$(CC) $(CFLAGS) -c $<\n\
-                       clean:\n\trm -f $(OBJ) $(TARGET)\n.PHONY: all clean\n";
-
-fn typical_project(name: &str) -> PathBuf {
-    let root = tmp(name, "");
-    fs::write(root.join("Makefile"), TYPICAL).unwrap();
-    fs::write(root.join("main.c"), "#include \"list.h\"\nint main(void){ return hello(); }\n").unwrap();
-    fs::write(root.join("list.h"), "int hello(void);\n").unwrap();
-    fs::write(root.join("list.c"), "#include <stdio.h>\nint hello(void){ puts(\"PROG-OUT\"); return 0; }\n").unwrap();
-    root
-}
-
-/// Review round 2: `OBJ=$(SRC:%.c=%.o)` beside a second exercise with its own main().
-#[test]
-fn a_typical_makefile_beside_another_exercise_runs_that_exercise() {
-    if !has("gcc") || !has("make") {
-        return eprintln!("gcc/make fehlt – übersprungen");
-    }
-    let root = typical_project("typical");
-    let mut a = app(&root, "aufgabe-2.c", INTS);
-    let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
-    assert!(text.contains("INTEGERS-OUT") && !text.contains("PROG-OUT"), "wrong program ran:\n{text}");
-    // The file the Makefile is for still builds with make.
-    let mut b = app(&root, "main.c", &fs::read_to_string(root.join("main.c")).unwrap());
-    let text = run_key(&mut b, KeyCode::F(10), M::SHIFT);
-    assert!(text.contains("$ make") && text.contains("PROG-OUT"), "{text}");
-}
-
-/// Review round 2: shared flags included before the rules leave the goal to make; make builds
-/// only `prog`, so the exercise beside it is built on its own, and the Run window says why.
-#[test]
-fn make_without_a_program_for_the_file_builds_the_file_itself() {
-    if !has("gcc") || !has("make") {
-        return eprintln!("gcc/make fehlt – übersprungen");
-    }
-    let root = tmp("incl", "");
-    fs::write(root.join("common.mk"), "CFLAGS = -Wall\n").unwrap();
-    fs::write(root.join("Makefile"), "include common.mk\nall: prog\nprog: prog.c\n\t$(CC) $(CFLAGS) -o $@ $<\n")
-        .unwrap();
-    fs::write(root.join("prog.c"), HELLO).unwrap();
-    let mut a = app(&root, "aufgabe-2.c", INTS);
-    let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
-    assert!(text.contains("$ make"), "{text}");
-    assert!(text.contains("make hat kein Programm für aufgabe-2 gebaut – automatischer Bau"), "{text}");
-    assert!(text.contains("INTEGERS-OUT") && !text.contains("hallo-aufgabe"), "wrong program ran:\n{text}");
-    // Ctrl+F5 does the same again.
-    let text = run_key(&mut a, KeyCode::F(5), M::CONTROL);
-    assert!(text.contains("INTEGERS-OUT") && !text.contains("hallo-aufgabe"), "wrong program ran:\n{text}");
-    // prog.c is the Makefile's program.
-    let mut b = app(&root, "prog.c", HELLO);
-    let text = run_key(&mut b, KeyCode::F(10), M::SHIFT);
-    assert!(text.contains("$ make") && text.contains("hallo-aufgabe"), "{text}");
-}
-
-/// A helper file without main() keeps running the project's program.
-#[test]
-fn a_helper_file_still_runs_the_projects_program() {
-    if !has("gcc") || !has("make") {
-        return eprintln!("gcc/make fehlt – übersprungen");
-    }
-    let root = typical_project("helper");
-    let mut a = app(&root, "list.c", &fs::read_to_string(root.join("list.c")).unwrap());
-    let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
-    assert!(text.contains("$ make") && text.contains("PROG-OUT"), "{text}");
-}
 
 /// Review round 2: `all:` that only uploads (an avrdude stand-in): Shift+F10 does not run it.
 #[test]
