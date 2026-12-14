@@ -954,18 +954,20 @@ pub fn missing_tool(cmd: &str) -> String {
     format!("{cmd} nicht gefunden (sudo apt install {pkg})")
 }
 
-/// The flags of a project's `.myde/build.toml` `add` that change what the program is (`-m32`,
-/// `-m64`, `-std=…`, `-D…`, `-U…`, `-I…`): the build "as in the exercise" keeps them and leaves
-/// out the rest (`-O3`, `-g`, sanitizers). `-D X` and `-I dir` as two words stay together.
+/// The compiler flags that change what the program is (`-m32`, `-m64`, `-std=…`, `-D…`, `-U…`,
+/// `-I…`, and for stack experiments `-fno-stack-protector`, `-no-pie`, `-fno-pie`, `-static`,
+/// `-z …`): the build "as in the exercise" keeps them and leaves out the rest (`-O3`, `-g`,
+/// sanitizers). `-D X`, `-I dir` and `-z execstack` as two words stay together.
 pub fn exercise_flags(add: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     let mut it = add.iter();
     while let Some(f) = it.next() {
-        if ["-D", "-U", "-I"].contains(&f.as_str()) {
+        if ["-D", "-U", "-I", "-z"].contains(&f.as_str()) {
             if let Some(v) = it.next() {
                 out.extend([f.clone(), v.clone()]);
             }
-        } else if ["-m32", "-m64"].contains(&f.as_str()) || ["-std=", "-D", "-U", "-I"].iter().any(|p| f.starts_with(p))
+        } else if ["-m32", "-m64", "-fno-stack-protector", "-no-pie", "-fno-pie", "-static"].contains(&f.as_str())
+            || ["-std=", "-D", "-U", "-I"].iter().any(|p| f.starts_with(p))
         {
             out.push(f.clone());
         }
@@ -1049,6 +1051,10 @@ pub fn detect_for(
 pub fn makefile_use(text: &str, stem: &str, own_main: bool) -> MakeUse {
     let mk = Makefile::parse(text);
     let Some(goal) = mk.default_goal() else {
+        // The rules may all come from an included file: unknown, so make as before.
+        if mk.includes {
+            return MakeUse::Default;
+        }
         return MakeUse::Skip("Makefile hat kein Ziel – automatischer Bau".into());
     };
     let mut seen = std::collections::HashSet::new();
@@ -1056,7 +1062,7 @@ pub fn makefile_use(text: &str, stem: &str, own_main: bool) -> MakeUse {
     let own = || {
         !stem.is_empty()
             && !seen.contains(stem)
-            && mk.index.contains_key(stem)
+            && mk.builds_file(stem)
             && mk.builds(stem, 0, &mut std::collections::HashSet::new()) == Builds::Native
     };
     if own() {
@@ -1084,13 +1090,14 @@ const MAKE_CHAIN_DEPTH: usize = 32;
 const MAKE_VISIT_MAX: usize = 500;
 const MAKE_PATTERNS_MAX: usize = 64;
 
-/// What building a target runs, at best.
+/// What building a target compiles with; a cross compiler anywhere in the chain wins (the
+/// project is for another processor, whatever else its recipes run).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Builds {
     Nothing,
+    Native,
     /// A compiler for another processor (its name).
     Cross(String),
-    Native,
 }
 
 struct MakeRule {
@@ -1106,6 +1113,9 @@ struct Makefile {
     vars: std::collections::HashMap<String, String>,
     /// `$(wildcard …)`/`$(shell …)`: any file may belong to it.
     open_list: bool,
+    /// `include`: rules may come from elsewhere.
+    includes: bool,
+    /// Steps left for all the work on the text (expanding, matching patterns).
     budget: std::cell::Cell<usize>,
     /// Rules by target, and the first pattern rules (`%.o: %.c`) with a recipe.
     index: std::collections::HashMap<String, Vec<usize>>,
@@ -1128,6 +1138,7 @@ impl Makefile {
             rules: Vec::new(),
             vars,
             open_list,
+            includes: false,
             budget: MAKE_EXPAND_BUDGET.into(),
             index: Default::default(),
             patterns: Vec::new(),
@@ -1168,6 +1179,7 @@ impl Makefile {
                     continue;
                 }
                 "include" | "-include" | "sinclude" | "vpath" | "unexport" | "undefine" | "endef" => {
+                    mk.includes |= word.ends_with("include");
                     current = None;
                     continue;
                 }
@@ -1196,10 +1208,32 @@ impl Makefile {
 
     /// The first pattern rule that makes `name`, and what its `%` stands for.
     fn pattern_for<'a>(&self, name: &'a str) -> Option<(&MakeRule, &'a str)> {
-        self.patterns
-            .iter()
-            .map(|&i| &self.rules[i])
-            .find_map(|r| r.targets.iter().find_map(|t| pattern_stem(t, name)).map(|s| (r, s)))
+        self.patterns.iter().map(|&i| &self.rules[i]).find_map(|r| {
+            if !self.spend(r.targets.len()) {
+                return None;
+            }
+            r.targets.iter().find_map(|t| pattern_stem(t, name)).map(|s| (r, s))
+        })
+    }
+
+    /// Takes `n` steps from the budget; false (and none left) when it does not reach.
+    fn spend(&self, n: usize) -> bool {
+        let left = self.budget.get();
+        self.budget.set(left.saturating_sub(n));
+        left >= n
+    }
+
+    /// True if a rule for `stem` names its source or object, or its recipe names `stem` (`gcc -o
+    /// prog`, CMake's `$(MAKE) … prog`): `test: prog` that runs another program does not count.
+    fn builds_file(&self, stem: &str) -> bool {
+        self.rules_of(stem).any(|r| {
+            r.prereqs.iter().any(|p| source_of(p, stem))
+                || r.recipe.iter().any(|l| {
+                    self.expand(l)
+                        .split(|c: char| c.is_whitespace() || "=;|&()<>'\"`".contains(c))
+                        .any(|w| source_of(w, stem) || w.rsplit('/').next() == Some(stem))
+                })
+        })
     }
 
     /// Adds an assignment or a rule; the index of a rule its recipe lines belong to.
@@ -1271,7 +1305,8 @@ impl Makefile {
         let b = s.as_bytes();
         let mut i = 0;
         while i < b.len() {
-            if out.len() >= MAKE_EXPAND_MAX || self.budget.get() == 0 {
+            // Each step costs: variables that expand to nothing must not multiply for free.
+            if out.len() >= MAKE_EXPAND_MAX || !self.spend(1) {
                 return;
             }
             let Some(d) = s[i..].find('$').map(|d| i + d) else {
@@ -1361,13 +1396,14 @@ impl Makefile {
         }
         let mut best = recipe.iter().map(|l| recipe_builds(&self.expand(l))).max().unwrap_or(Builds::Nothing);
         for p in prereqs {
-            if best == Builds::Native {
+            if matches!(best, Builds::Cross(_)) || !self.spend(1) {
                 break;
             }
             let ruled = self.index.contains_key(&p) || self.pattern_for(&p).is_some();
-            // No rule: make's built-in ones compile a source or object, or link a program.
+            // No rule: make's built-in ones compile a source or object, or link a program, with
+            // `$(CC) $(CFLAGS)` (`CC = avr-gcc` is no build for this computer).
             let b = if !ruled && recipe.is_empty() && implicit(&p) {
-                Builds::Native
+                recipe_builds(&self.expand("$(CC) $(CFLAGS)"))
             } else {
                 self.builds(&p, depth + 1, seen)
             };
@@ -1376,23 +1412,27 @@ impl Makefile {
         best
     }
 
-    /// True if a target, prerequisite, recipe word or variable names `stem` (`stem`, `stem.c`,
-    /// `dir/stem.o` …), or a file list is computed.
+    /// True if a prerequisite, recipe word or variable names `stem` (`stem`, `stem.c`, `dir/stem.o`
+    /// …), or a file list is computed. A target of that name alone does not (`test: prog`).
     fn names(&self, stem: &str) -> bool {
-        let named = |w: &str| {
-            let base = w.rsplit('/').next().unwrap_or(w);
-            !stem.is_empty() && (base == stem || SOURCE_OR_OBJECT.iter().any(|e| base.strip_suffix(e) == Some(stem)))
-        };
+        let named = |w: &str| !stem.is_empty() && (w.rsplit('/').next() == Some(stem) || source_of(w, stem));
         let split = |l: &str| l.split(|c: char| c.is_whitespace() || "=;|&()<>'\"`".contains(c)).any(named);
         self.open_list
-            || self.rules.iter().any(|r| {
-                r.targets.iter().chain(&r.prereqs).any(|t| named(t)) || r.recipe.iter().any(|l| split(&self.expand(l)))
-            })
+            || self
+                .rules
+                .iter()
+                .any(|r| r.prereqs.iter().any(|t| named(t)) || r.recipe.iter().any(|l| split(&self.expand(l))))
             || self.vars.values().any(|v| split(v))
     }
 }
 
 const SOURCE_OR_OBJECT: [&str; 6] = [".c", ".cc", ".cpp", ".cxx", ".C", ".o"];
+
+/// True if `word` is `stem`'s source or object (`stem.c`, `dir/stem.o`).
+fn source_of(word: &str, stem: &str) -> bool {
+    let base = word.rsplit('/').next().unwrap_or(word);
+    !stem.is_empty() && SOURCE_OR_OBJECT.iter().any(|e| base.strip_suffix(e) == Some(stem))
+}
 
 /// Index of the first of `chars` outside `$(…)`/`${…}`.
 fn top_level(s: &str, chars: &[u8]) -> Option<usize> {
@@ -1429,6 +1469,11 @@ fn implicit(name: &str) -> bool {
 
 /// What the (expanded) recipe line `line` compiles with.
 fn recipe_builds(line: &str) -> Builds {
+    // `@echo "mit make hochladen"` compiles nothing.
+    let first = line.split_whitespace().next().unwrap_or("").trim_start_matches(['@', '-', '+']);
+    if ["echo", "printf", "true", ":"].contains(&first) {
+        return Builds::Nothing;
+    }
     let words = line.split(|c: char| c.is_whitespace() || ";|&()<>'\"`".contains(c));
     let found = words.filter_map(compiler).max().unwrap_or(Builds::Nothing);
     let mcu = line.split_whitespace().find(|w| w.starts_with("-mmcu="));
@@ -2263,6 +2308,57 @@ mod make_tests {
             ["-m32", "-std=c99", "-DN=10", "-D", "M", "-Iinc", "-I", "lib", "-m64", "-UX"]
         );
         assert!(exercise_flags(&[]).is_empty());
+        // Flags old exam tasks name for stack and address experiments stay too.
+        let add: Vec<String> =
+            ["-fno-stack-protector", "-no-pie", "-fno-pie", "-z", "execstack", "-static", "-Wall", "-O3"]
+                .map(String::from)
+                .to_vec();
+        assert_eq!(exercise_flags(&add), ["-fno-stack-protector", "-no-pie", "-fno-pie", "-z", "execstack", "-static"]);
+    }
+
+    #[test]
+    fn review_cases() {
+        // A target named like the file that only uses another program is no build of it.
+        let m = "CC=gcc\nall: prog\nprog: prog.c\n\t$(CC) -o prog prog.c\ntest: prog\n\t./prog < eingabe.txt\n";
+        assert!(matches!(makefile_use(m, "test", true), MakeUse::Skip(_)));
+        assert_eq!(makefile_use(m, "prog", true), MakeUse::Default);
+        // make's built-in rules compile with $(CC): avr-gcc is no build for this computer.
+        let m = "CC = avr-gcc\nCFLAGS = -mmcu=atmega328p\ndownload: blink.hex\n\tavrdude -U flash:w:blink.hex\nblink.hex: blink\n\tavr-objcopy -O ihex blink blink.hex\nblink: blink.o\n";
+        assert!(matches!(makefile_use(m, "util", false), MakeUse::Skip(_)));
+        // A cross build stays one when a recipe also says "make" or "gcc".
+        let m = "SRC = $(wildcard *.c)\ndownload: main.hex\n\t./download.sh\nmain.hex: main.elf\n\tavr-objcopy -O ihex $< $@\n\t@echo \"Hochladen mit make download\"\nmain.elf: $(SRC)\n\tavr-gcc -mmcu=atmega328p -o $@ $^\n\t$(MAKE) size\n";
+        assert!(matches!(makefile_use(m, "aufgabe", true), MakeUse::Skip(_)));
+        // An echo line compiles nothing.
+        assert!(matches!(makefile_use("info:\n\t@echo \"gcc fehlt\"\n", "x", true), MakeUse::Skip(_)));
+        // Rules only in an included file: unknown, so make as before.
+        let m = "PROG = blatt3\nSRCS = blatt3.c liste.c\ninclude ../common.mk\n";
+        assert_eq!(makefile_use(m, "blatt3", true), MakeUse::Default);
+    }
+
+    #[test]
+    fn wide_empty_expansions_and_many_prerequisites_stay_bounded() {
+        let t = std::time::Instant::now();
+        let mut m = String::from("A =\nB =");
+        m.push_str(&" $(A)".repeat(64));
+        m.push_str("\nC =");
+        for _ in 0..64 {
+            m.push_str(" $(B)");
+        }
+        for v in ["D", "E", "F", "G", "H", "I"] {
+            m.push_str(&format!("\n{v} ={}", " $(C)".repeat(64)));
+        }
+        m.push_str("\nall: $(I) $(H)\n\tgcc -o all all.c\n");
+        let _ = makefile_use(&m, "p", true);
+        let mut m = String::new();
+        for i in 0..64 {
+            m.push_str(&format!("{}: ; true\n", (0..200).map(|j| format!("%.y{i}_{j}")).collect::<Vec<_>>().join(" ")));
+        }
+        m.push_str("all: ; true\n");
+        for _ in 0..200 {
+            m.push_str(&format!("all: {}\n", "a.x ".repeat(500)));
+        }
+        let _ = makefile_use(&m, "p", true);
+        assert!(t.elapsed() < std::time::Duration::from_secs(10), "{:?}", t.elapsed());
     }
 
     #[test]
