@@ -235,3 +235,115 @@ fn a_picture_the_program_wrote_points_to_the_picture_window() {
     let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
     assert!(text.contains("fertig") && !text.contains("geschrieben"), "{text}");
 }
+
+// ---- C: programs modelled on typical exercises (own code) ----
+
+fn m32_works() -> bool {
+    has("gcc")
+        && std::process::Command::new("gcc")
+            .args(["-m32", "-x", "c", "-", "-o", "/dev/null"])
+            .stdin(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .and_then(|mut c| {
+                use std::io::Write;
+                c.stdin.take().unwrap().write_all(b"int main(void){return 0;}")?;
+                c.wait()
+            })
+            .is_ok_and(|s| s.success())
+}
+
+/// A struct printed with `%s`: its `long` holds four letters. With `-m32` (long = 4 bytes) the
+/// text goes on into the array, with `-m64` the zero bytes of the long end it.
+const STRUCT_AS_TEXT: &str = "#include <stdio.h>\n\nstruct eintrag {\n  long code;\n  char rest[8];\n};\n\n\
+                              int main(void)\n{\n  struct eintrag e = { 0x6c6c6148, \"o Welt\" };\n  \
+                              printf(\"%s\\n\", (char *) &e);\n  printf(\"%d\\n\", (int) sizeof e);\n  return 0;\n}\n";
+
+#[test]
+fn struct_printed_as_text_depends_on_m32() {
+    if !m32_works() {
+        return eprintln!("gcc -m32 fehlt (gcc-multilib) – übersprungen");
+    }
+    for (flag, want) in [("-m32", "Hallo Welt\n12\n"), ("-m64", "Hall\n16\n")] {
+        let root = project("struct", "");
+        add_flags(&root, &[flag, "-O"]);
+        let mut a = app(&root, "eintrag.c", STRUCT_AS_TEXT);
+        let text = run_as_exercise(&mut a);
+        assert!(text.contains(&format!("$ gcc -Wall {flag} -O eintrag.c")), "{text}");
+        let out = text.split("$ build/.plain/eintrag\n").nth(1).unwrap_or_else(|| panic!("{text}"));
+        assert!(out.starts_with(want), "{flag}: {out:?}");
+    }
+}
+
+/// An `int` cast to a pointer and back: gcc warns under -m64 (8-byte pointers), not under -m32.
+const INT_POINTER: &str = "#include <stdio.h>\n\nint main(void)\n{\n  int a = 0x41424344;\n  char *p = (char *) a;\n  \
+                           int b = (int) p;\n  printf(\"%d\\n\", a == b);\n  return 0;\n}\n";
+
+#[test]
+fn int_to_pointer_warnings_only_under_m64() {
+    if !m32_works() {
+        return eprintln!("gcc -m32 fehlt (gcc-multilib) – übersprungen");
+    }
+    for (flag, warned) in [("-m64", true), ("-m32", false)] {
+        let root = project("intptr", "");
+        add_flags(&root, &[flag]);
+        let mut a = app(&root, "zeiger.c", INT_POINTER);
+        let text = run_as_exercise(&mut a);
+        assert!(text.contains("\n1\n"), "{flag}: {text}");
+        for w in ["-Wint-to-pointer-cast", "-Wpointer-to-int-cast"] {
+            assert_eq!(text.contains(w), warned, "{flag} {w}: {text}");
+        }
+    }
+}
+
+/// A program that clears the screen (`\e[H\e[J`) between two outputs, like a sorting animation:
+/// like a terminal, the Run window shows only what came after the last clear (the build lines
+/// above are cleared too) and still reports the end.
+const CLEARS: &str = "#include <stdio.h>\n\nint main(void)\n{\n  int a[] = { 3, 1, 2 };\n  \
+                      for (int runde = 0; runde < 3; runde++) {\n    printf(\"\\033[H\\033[J\");\n    \
+                      printf(\"Runde %d:\", runde);\n    for (int i = 0; i < 3; i++)\n      printf(\" %d\", a[i]);\n    \
+                      printf(\"\\n\");\n    int t = a[runde % 2];\n    a[runde % 2] = a[runde % 2 + 1];\n    \
+                      a[runde % 2 + 1] = t;\n  }\n  printf(\"fertig\\n\");\n  return 0;\n}\n";
+
+#[test]
+fn a_program_clearing_the_screen_shows_its_last_picture() {
+    if !has("gcc") {
+        return eprintln!("gcc fehlt – übersprungen");
+    }
+    let root = project("clear", "");
+    let mut a = app(&root, "sortieren.c", CLEARS);
+    let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+    assert!(text.contains("Runde 2: 1 2 3\nfertig\n"), "{text}");
+    assert!(!text.contains("Runde 0") && !text.contains("Runde 1"), "cleared: {text}");
+    assert!(text.contains("Prozess beendet mit Code 0"), "{text}");
+}
+
+/// A linked list freed completely: AddressSanitizer's leak check stays quiet (and so the hint).
+const LIST_FREED: &str = "#include <stdio.h>\n#include <stdlib.h>\n\ntypedef struct knoten {\n  int wert;\n  \
+                          struct knoten *next;\n} knoten;\n\nint main(void)\n{\n  knoten *kopf = NULL;\n  \
+                          for (int i = 1; i <= 5; i++) {\n    knoten *k = malloc(sizeof *k);\n    if (k == NULL)\n      \
+                          return 1;\n    k->wert = i * i;\n    k->next = kopf;\n    kopf = k;\n  }\n  \
+                          for (knoten *k = kopf; k != NULL; k = k->next)\n    printf(\"%d \", k->wert);\n  \
+                          printf(\"\\n\");\n  while (kopf != NULL) {\n    knoten *n = kopf->next;\n    free(kopf);\n    \
+                          kopf = n;\n  }\n  return 0;\n}\n";
+
+#[test]
+fn a_list_freed_completely_has_no_leak_report() {
+    if !asan_works() {
+        return eprintln!("gcc mit Sanitizern fehlt – übersprungen");
+    }
+    let root = project("list", "");
+    let mut a = app(&root, "liste.c", LIST_FREED);
+    let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+    assert!(text.contains("-fsanitize=address,undefined") && text.contains("25 16 9 4 1\n"), "{text}");
+    assert!(!text.contains("Sanitizer") && !text.contains(HINT), "{text}");
+    assert!(text.contains("Prozess beendet mit Code 0"), "{text}");
+    // The list dropped instead of freed: it leaks (how many nodes the report counts depends on the
+    // gcc version: some still sit in a register).
+    let freeing = "  while (kopf != NULL) {\n    knoten *n = kopf->next;\n    free(kopf);\n    kopf = n;\n  }\n";
+    assert!(LIST_FREED.contains(freeing));
+    let leaky = LIST_FREED.replace(freeing, "  kopf = NULL;\n");
+    let mut a = app(&root, "leck.c", &leaky);
+    let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+    assert!(text.contains("byte(s) leaked in") && text.contains(HINT), "{text}");
+}

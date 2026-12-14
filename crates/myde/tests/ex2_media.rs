@@ -139,3 +139,42 @@ fn the_include_typed_but_not_saved_counts() {
     preview_action(&mut a);
     assert!(screen(&mut a).0.contains("Bildvorschau bild.xbm (Esc)"), "{:?}", a.status());
 }
+
+/// A typical task: the program includes the picture and prints it as text; Shift+F10 gives the
+/// exact text, and the picture window from the same C file shows the included picture.
+#[cfg(feature = "run")]
+#[test]
+fn a_program_printing_its_included_xbm_and_the_preview_agree() {
+    let gcc = std::process::Command::new("gcc").arg("--version").output().is_ok_and(|o| o.status.success());
+    if !gcc {
+        return eprintln!("gcc fehlt – übersprungen");
+    }
+    let d = tmp("run");
+    fs::write(d.join("proj/compile_flags.txt"), "-Wall\n").unwrap();
+    // 10×3: a frame of X with a gap, LSB first, two bytes per row.
+    let xbm = "#define bild_width 10\n#define bild_height 3\n\
+               static unsigned char bild_bits[] = {\n   0xff, 0x03, 0x01, 0x02, 0xff, 0x03 };\n";
+    fs::write(d.join("proj/bild.xbm"), xbm).unwrap();
+    let src = "#include <stdio.h>\n#include \"bild.xbm\"\n\nint main(void)\n{\n  \
+               int bytes = (bild_width + 7) / 8;\n  for (int y = 0; y < bild_height; y++) {\n    \
+               for (int x = 0; x < bild_width; x++)\n      \
+               putchar(bild_bits[y * bytes + x / 8] & (1 << (x % 8)) ? 'X' : '.');\n    putchar('\\n');\n  }\n  \
+               return 0;\n}\n";
+    fs::write(d.join("proj/zeigen.c"), src).unwrap();
+    let mut a = app(&d, "zeigen.c");
+    key(&mut a, KeyCode::F(10), M::SHIFT);
+    let end = Instant::now() + Duration::from_secs(60);
+    while !a.run.console.text().contains("Prozess beendet") {
+        assert!(Instant::now() < end, "{}", a.run.console.text());
+        std::thread::sleep(Duration::from_millis(10));
+        a.tick(Instant::now());
+        a.after_event();
+    }
+    let text = a.run.console.text();
+    assert!(text.contains("XXXXXXXXXX\nX........X\nXXXXXXXXXX\n"), "{text}");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    preview_action(&mut a);
+    let (text, buf) = screen(&mut a);
+    assert!(text.contains("Bildvorschau bild.xbm (Esc)") && text.contains("XBM 10×3 Pixel"), "{text}");
+    assert_eq!(first_block(&buf), Some((BLACK, BLACK)), "{text}");
+}
