@@ -469,7 +469,7 @@ Paket des Programms.
 ## Glossar
 
 `Shift+F1` (oder `Ctrl+Shift+A` → „Glossar“) sucht in rund 225 Einträgen zu Bash, SQL (SQLite und
-PostgreSQL), C, Make und gdb – auch mit ungefährer Beschreibung: „zeilen zählen“ findet `wc -l`,
+PostgreSQL), C (auch Objekte mit Funktionszeigern, Stack, Ringpuffer, Listen, Bäume, Seiteneffekte), Make und gdb – auch mit ungefährer Beschreibung: „zeilen zählen“ findet `wc -l`,
 „speicher reservieren“ `malloc`, „linke tabelle alle“ `LEFT JOIN`. Für die Klausuren kommen dazu
 **Netz** (`ip`, Netzmasken, Ports, `ssh -L/-R`, `tcpdump`, `iptables`, HTTP/SMTP von Hand),
 **Krypto** (RSA, Diffie-Hellman, Hash/Signatur, Salt, `sha256sum`, `openssl`, `gpg`) und **Hardware**

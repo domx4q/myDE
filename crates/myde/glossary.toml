@@ -3461,6 +3461,301 @@ pkg-config --list-all | grep -i gtk    welche es gibt (gtk4, gtk+-3.0)
 #include <gtk/gtk.h>;  Mathe: gcc x.c -lm  (-lm ans Ende)
 '''
 
+[[entry]]
+name = "Objekte in C (Methoden, Konstruktor)"
+topic = "C"
+summary = "struct mit Funktionszeigern als Methoden, Konstruktor new_…() mit malloc, free"
+keywords = "objekte objekt objektorientiert oop klasse methode funktionszeiger struct konstruktor destruktor new malloc self this"
+text = '''
+typedef struct punkt punkt;               /* Vorab-Deklaration: punkt * im struct nutzbar */
+struct punkt {
+    int x, y;                              /* Daten */
+    void (*print) (punkt *self);           /* "Methode" = Funktionszeiger */
+};
+void punkt_print (punkt *self) { printf ("(%d, %d)\n", self->x, self->y); }
+
+punkt *new_punkt (int x, int y)            /* "Konstruktor" */
+{
+    punkt *p = malloc (sizeof (punkt));
+    if (p == NULL) return NULL;
+    p->x = x;  p->y = y;
+    p->print = punkt_print;                /* Methode eintragen */
+    return p;
+}
+
+punkt *p = new_punkt (1, 2);
+p->print (p);       /* Aufruf: das Objekt selbst mitgeben (in C++ macht das this) */
+free (p);           /* "Destruktor"; hat das Objekt eigene malloc-Felder: die zuerst */
+Vererbung, virtuelle Methoden, Objekt-Arrays: siehe Vererbung in C
+'''
+
+[[entry]]
+name = "Vererbung in C (erstes Element, Cast, union)"
+topic = "C"
+summary = "Basis-struct als erstes Element, Cast auf die Basis, virtuelle print, NULL-terminiertes Objekt-Array"
+keywords = "vererbung erben basisklasse abgeleitet cast virtuell virtuelle methode funktion virtual polymorphie objekte array null terminiert union typ"
+text = '''
+enum { T_ZAHL, T_TEXT };
+typedef struct obj obj;
+struct obj { int typ; void (*print) (obj *self); };           /* Basis */
+typedef struct { obj basis; int wert; } obj_zahl;              /* "erbt": Basis als ERSTES Feld */
+typedef struct { obj basis; const char *text; } obj_text;
+
+void zahl_print (obj *o) { printf ("Zahl %d\n", ((obj_zahl *) o)->wert); }
+void text_print (obj *o) { printf ("Text %s\n", ((obj_text *) o)->text); }
+
+obj *new_zahl (int w)
+{
+    obj_zahl *z = malloc (sizeof (obj_zahl));
+    z->basis.typ = T_ZAHL;  z->basis.print = zahl_print;  z->wert = w;
+    return (obj *) z;        /* erlaubt: Zeiger auf struct = Zeiger auf sein erstes Feld */
+}
+
+obj *liste[] = { new_zahl (42), new_text ("hallo"), NULL };   /* NULL am Ende */
+for (int i = 0; liste[i] != NULL; i++)
+    liste[i]->print (liste[i]);     /* "virtuell": jedes Objekt ruft SEINE Funktion */
+for (int i = 0; liste[i] != NULL; i++)
+    free (liste[i]);
+
+Variante mit union (alle Varianten beginnen mit typ, das darf man über jede lesen):
+  typedef union {
+      int typ;
+      struct { int typ; int wert; } zahl;
+      struct { int typ; const char *text; } text;
+  } objekt;
+  switch (o->typ) { case T_ZAHL: printf ("%d\n", o->zahl.wert); break;  … }
+  sizeof (objekt) = größte Variante; neuer Typ = jeder switch muss geändert werden
+  (Funktionszeiger: nur ein neuer Konstruktor)
+'''
+
+[[entry]]
+name = "Stack (push / pop)"
+topic = "C"
+summary = "Stapel (LIFO) im Array: push legt oben ab, pop nimmt oben weg, mit Grenzen-Prüfung"
+keywords = "stack stapel kellerspeicher lifo push pop oben ablegen array überlauf leer voll"
+text = '''
+#define GROESSE 100
+int stapel[GROESSE];
+int anzahl = 0;                 /* zugleich Index des nächsten freien Platzes */
+
+int push (int x)                /* 1 = ok, 0 = voll */
+{
+    if (anzahl >= GROESSE) return 0;
+    stapel[anzahl++] = x;
+    return 1;
+}
+int pop (int *x)                /* 1 = ok, 0 = leer */
+{
+    if (anzahl <= 0) return 0;
+    *x = stapel[--anzahl];      /* erst verringern, dann lesen */
+    return 1;
+}
+push 1, 2, 3 -> pop liefert 3, 2, 1 (Last In, First Out)
+Aufwand: push O(1), pop O(1)
+Ohne Prüfung: push auf vollen Stack schreibt hinter das Array (Speicherfehler).
+'''
+
+[[entry]]
+name = "FIFO / Ringpuffer (Queue)"
+topic = "C"
+summary = "Warteschlange (FIFO) im Array: Lese- und Schreibindex laufen mit % N im Kreis"
+keywords = "fifo queue warteschlange ringpuffer ring puffer kreis zyklisch first in first out modulo einreihen"
+text = '''
+#define N 8
+int puffer[N];
+int lesen = 0, schreiben = 0, belegt = 0;
+
+int rein (int x)                    /* 1 = ok, 0 = voll */
+{
+    if (belegt == N) return 0;
+    puffer[schreiben] = x;
+    schreiben = (schreiben + 1) % N;  /* am Ende wieder bei 0 */
+    belegt++;
+    return 1;
+}
+int raus (int *x)                   /* 1 = ok, 0 = leer */
+{
+    if (belegt == 0) return 0;
+    *x = puffer[lesen];
+    lesen = (lesen + 1) % N;
+    belegt--;
+    return 1;
+}
+rein 1, 2, 3 -> raus liefert 1, 2, 3 (First In, First Out)
+Ohne Zähler belegt: leer heißt lesen == schreiben, voll heißt (schreiben + 1) % N == lesen
+  (ein Platz bleibt dann immer frei)
+Aufwand: rein O(1), raus O(1) – nichts wird verschoben
+'''
+
+[[entry]]
+name = "Verkettete Liste (einfügen, löschen, node **)"
+topic = "C"
+summary = "Einfach verkettete Liste: vorne/sortiert einfügen, löschen, ausgeben, freigeben – mit Zeiger auf Zeiger"
+keywords = "verkettete liste linked list knoten node next einfügen löschen entfernen sortiert zeiger auf zeiger doppelzeiger freigeben"
+text = '''
+typedef struct knoten {
+    int wert;
+    struct knoten *next;
+} knoten;
+knoten *kopf = NULL;                         /* leere Liste */
+
+Vorne einfügen, O(1):
+  knoten *k = malloc (sizeof (knoten));
+  k->wert = 5;  k->next = kopf;  kopf = k;
+
+Sortiert einfügen, O(n) – pp zeigt auf den Zeiger, der geändert werden muss
+(auch auf kopf selbst: kein Sonderfall für den Anfang):
+  void einfuegen (knoten **pp, int w)
+  {
+      while (*pp != NULL && (*pp)->wert < w)
+          pp = &(*pp)->next;
+      knoten *k = malloc (sizeof (knoten));
+      k->wert = w;
+      k->next = *pp;
+      *pp = k;
+  }
+  Aufruf: einfuegen (&kopf, 7);
+
+Löschen, O(n) (Suchen):
+  void loeschen (knoten **pp, int w)
+  {
+      while (*pp != NULL && (*pp)->wert != w)
+          pp = &(*pp)->next;
+      if (*pp != NULL) { knoten *weg = *pp;  *pp = weg->next;  free (weg); }
+  }
+
+Ausgeben:   for (knoten *p = kopf; p != NULL; p = p->next) printf ("%d ", p->wert);
+Freigeben:  while (kopf != NULL) { knoten *rest = kopf->next;  free (kopf);  kopf = rest; }
+            (NICHT free (p); p = p->next; – p->next ist nach free ungültig)
+Umdrehen, doppelt verkettet: siehe Liste umdrehen
+'''
+
+[[entry]]
+name = "Liste umdrehen / doppelt verkettet"
+topic = "C"
+summary = "Einfach verkettete Liste umdrehen, rückwärts ausgeben; doppelt verkettete Liste einfügen/löschen"
+keywords = "liste umdrehen umkehren reverse rückwärts ausgeben doppelt verkettet prev vorgänger zwei richtungen"
+text = '''
+Umdrehen, O(n), ohne neuen Speicher:
+  knoten *umdrehen (knoten *kopf)
+  {
+      knoten *vorher = NULL;
+      while (kopf != NULL) {
+          knoten *rest = kopf->next;
+          kopf->next = vorher;       /* Zeiger umbiegen */
+          vorher = kopf;
+          kopf = rest;
+      }
+      return vorher;                  /* neuer Kopf */
+  }
+  kopf = umdrehen (kopf);
+
+Rückwärts ausgeben ohne Umdrehen (Rekursion, Stack O(n)):
+  void rueckwaerts (knoten *p) { if (p != NULL) { rueckwaerts (p->next); printf ("%d ", p->wert); } }
+
+Doppelt verkettet:  typedef struct dknoten { int wert; struct dknoten *prev, *next; } dknoten;
+  k nach p einfügen, O(1):
+    k->prev = p;  k->next = p->next;
+    if (p->next != NULL) p->next->prev = k;
+    p->next = k;
+  p löschen, O(1) (einfach verkettet: Vorgänger erst suchen, O(n)):
+    if (p->prev != NULL) p->prev->next = p->next; else kopf = p->next;
+    if (p->next != NULL) p->next->prev = p->prev;
+    free (p);
+'''
+
+[[entry]]
+name = "Binärbaum (einfügen, ausgeben, freigeben)"
+topic = "C"
+summary = "Sortierter Binärbaum: rekursiv einfügen, in Reihenfolge ausgeben, freigeben; Aufwand"
+keywords = "baum binärbaum suchbaum tree binary einfügen ausgeben inorder rekursiv links rechts wurzel blatt ternär freigeben"
+text = '''
+typedef struct baum {
+    int wert;
+    struct baum *links, *rechts;
+} baum;
+baum *wurzel = NULL;
+
+void einfuegen (baum **b, int w)       /* Aufruf: einfuegen (&wurzel, 5); */
+{
+    if (*b == NULL) {
+        *b = malloc (sizeof (baum));
+        (*b)->wert = w;
+        (*b)->links = (*b)->rechts = NULL;
+    }
+    else if (w < (*b)->wert) einfuegen (&(*b)->links, w);
+    else                     einfuegen (&(*b)->rechts, w);
+}
+void ausgeben (baum *b)                 /* links – Knoten – rechts: sortiert */
+{
+    if (b != NULL) { ausgeben (b->links);  printf ("%d ", b->wert);  ausgeben (b->rechts); }
+}
+void freigeben (baum *b)                /* erst die Kinder, dann den Knoten */
+{
+    if (b != NULL) { freigeben (b->links);  freigeben (b->rechts);  free (b); }
+}
+Als Baum zeigen (um 90° gedreht): rechts, Einrückung 4 * tiefe + Wert, links.
+
+5 3 8 1 4 9 eingefügt:       5        Ausgabe: 1 3 4 5 8 9
+                           3   8
+                          1 4    9
+Aufwand: Suchen/Einfügen O(log n), wenn ausgeglichen; sortiert eingefügt entartet er
+  zur Liste: O(n).  Ausgeben, Freigeben O(n).  Rekursionstiefe = Höhe des Baums.
+Ternärbaum: drei Kinder (kleiner / gleich / größer), z. B. für Wörter mit gleichem Anfang.
+'''
+
+[[entry]]
+name = "Datenstrukturen: Aufwand je Operation"
+topic = "C"
+summary = "Landau-Aufwand von Array, sortiertem Array, Liste, Baum, Stack und FIFO je Operation"
+keywords = "aufwand datenstruktur datenstrukturen landau o notation komplexität operation einfügen suchen löschen vergleich array liste baum"
+text = '''
+                    Array        sortiertes Array   verkettete Liste     Binärbaum (ausgeglichen)
+i-tes Element       O(1)         O(1)               O(n)                 –
+Suchen              O(n)         O(log n) binär     O(n)                 O(log n)
+Einfügen            O(1) am Ende O(n) Verschieben   O(1) vorne,          O(log n)
+                                                    O(n) sortiert
+Löschen             O(n)         O(n)               O(n) Suchen,         O(log n)
+                                                    O(1) doppelt verk.
+Alle ausgeben       O(n)         O(n)               O(n)                 O(n)
+Stack push/pop O(1)   FIFO rein/raus O(1)   Liste umdrehen O(n)   alles freigeben O(n)
+Baum entartet (sortiert eingefügt): wie eine Liste, O(n)
+Begründen: "O(n), weil im schlechtesten Fall jeder Knoten einmal angesehen wird"
+'''
+
+[[entry]]
+name = "Seiteneffekte / Sequenzpunkte (i++ + ++i)"
+topic = "C"
+summary = "i++ + ++i, Reihenfolge der Argumente, Kurzschluss && ||, Zuweisung als Ausdruck, Makro mit i++"
+keywords = "seiteneffekt seiteneffekte sequenzpunkt sequence point undefiniert i++ ++i reihenfolge argumente auswertung kurzschluss zuweisung ausdruck makro"
+text = '''
+Seiteneffekt: ein Ausdruck ändert etwas (i++, x = 5, Ausgabe, Aufruf einer Funktion, die das tut).
+Sequenzpunkt: alle Seiteneffekte davor sind erledigt – am ; , nach dem linken Teil von && || ?:
+  und vom Komma-Operator, vor dem Aufruf einer Funktion (nach allen Argumenten).
+
+Undefiniert: dieselbe Variable zwischen zwei Sequenzpunkten zweimal ändern, oder ändern
+und für etwas anderes lesen:
+  i++ + ++i      i = i++;      a[i] = i++;      printf ("%d %d\n", i, i++);
+  gcc -Wall: "operation on 'i' may be undefined [-Wsequence-point]"
+  Was gcc 14 (x86-64) daraus macht – nur zur Erklärung, NICHT verlassen:
+    i = 1; i++ + ++i -> 4;   i = 1; printf ("%d %d\n", i, i++) -> "2 1"
+
+Reihenfolge der Argumente ist nicht festgelegt:  f (g (), h ())  – g oder h zuerst?
+  gcc 14 x86-64 ruft hier h vor g auf. Abhilfe: a = g (); b = h (); f (a, b);
+
+Kurzschluss: a && b – b nur, wenn a wahr;  a || b – b nur, wenn a falsch
+  if (p != NULL && p->wert > 0)   sicher, p wird erst geprüft
+  if (x > 0 && y++)               y++ passiert nur, wenn x > 0!
+
+Zuweisung ist ein Ausdruck (Wert = der zugewiesene Wert):
+  a = b = 0;     while ((c = getchar ()) != EOF)
+  if (x = 0) …   nie wahr, x danach 0 (gcc -Wall: "suggest parentheses around assignment")
+
+Makro mit Seiteneffekt:  #define QUADRAT(x) ((x) * (x))
+  QUADRAT (i++) -> ((i++) * (i++)): i zweimal erhöht, undefiniert (gcc 14, i = 3: 12, i danach 5)
+  QUADRAT (f ()) ruft f zweimal auf.   Abhilfe: static inline int quadrat (int x) { return x * x; }
+'''
+
 # ===== Hardware (Bits, Speicher, Mikrocontroller) =====
 
 [[entry]]
@@ -3767,11 +4062,57 @@ too many arguments for format [-Wformat-extra-args]
 suggest parentheses around assignment used as truth value     if (x = n)
 'y' is used uninitialized [-Wuninitialized]
 comparison of integer expressions of different signedness   (nur mit -Wextra)
+operation on 'i' may be undefined [-Wsequence-point]   i++ + ++i – siehe Seiteneffekte
+cast from pointer to integer of different size [-Wpointer-to-int-cast]   nur -m64
+cast to pointer from integer of different size [-Wint-to-pointer-cast]   – siehe Zeiger und int casten
+format not a string literal and no format arguments [-Wformat-security]   printf (s);
+  (nur mit -Wformat-security) – siehe printf (s) ohne Format
 Seit gcc 14 FEHLER statt Warnung (Programm wird nicht gebaut):
   initialization of 'char *' from incompatible pointer type 'uint64_t *'
     -> mit Cast schreiben: char *s = (char *) &x;
   implicit declaration of function 'foo'  -> #include / Prototyp fehlt
   zur Not: gcc -fpermissive (wieder nur Warnungen)
+'''
+
+[[entry]]
+name = "Zeiger und int casten (-m32 / -m64)"
+topic = "Hardware"
+summary = "Adresse in int speichern: -m64 warnt (-Wpointer-to-int-cast, -Wint-to-pointer-cast) und stürzt ab, -m32 nicht"
+keywords = "zeiger int cast adresse speichern pointer to int integer pointer-to-int-cast int-to-pointer-cast m32 m64 absturz segmentation fault intptr_t uintptr_t"
+text = '''
+int *p = malloc (sizeof (int));
+*p = 42;
+int  a = (int) p;       /* Adresse in int */
+int *q = (int *) a;     /* und zurück */
+printf ("%d\n", *q);
+
+gcc -Wall -m64:
+  warning: cast from pointer to integer of different size [-Wpointer-to-int-cast]
+  warning: cast to pointer from integer of different size [-Wint-to-pointer-cast]
+  Lauf: Segmentation fault – Zeiger 8 Byte, int 4 Byte: die oberen 4 Bytes der Adresse
+  gehen verloren (Heap liegt bei 0x55…/0x7f…), q zeigt ins Leere
+gcc -Wall -m32: keine Warnung, Ausgabe 42 – Zeiger und int sind beide 4 Byte
+  (-m32 braucht apt: gcc-multilib)
+Ohne Cast (int a = p; int *q = a;): in gcc 14 ein FEHLER
+  "makes integer from pointer without a cast [-Wint-conversion]"
+Richtig: uintptr_t / intptr_t aus stdint.h – immer so groß wie ein Zeiger:
+  uintptr_t u = (uintptr_t) p;   int *q = (int *) u;     Adresse ausgeben: %p mit (void *) p
+Größen: siehe -m32 / -m64 Typgrößen
+'''
+
+[[entry]]
+name = "printf (s) ohne Format (-Wformat-security)"
+topic = "Hardware"
+summary = "Text als Format-String: %x/%n darin lesen oder schreiben den Stack; printf (\"%s\", s) statt printf (s)"
+keywords = "printf ohne format format string sicherheit format-security formatstring angriff benutzereingabe %n %x puts"
+text = '''
+printf (eingabe);         /* eingabe kommt vom Benutzer */
+  Eingabe "%x %x %x" -> printf holt drei Werte, die nie übergeben wurden: Stack-Inhalt
+  (z. B. "68a99ba8 68a99bc0 90e9ddd8"); %n schreibt sogar in den Speicher.
+gcc 14 warnt nur mit -Wformat-security (oder -Wformat=2), nicht mit -Wall -Wextra allein:
+  warning: format not a string literal and no format arguments [-Wformat-security]
+Richtig:  printf ("%s", eingabe);    puts (eingabe);  (mit \n)    fputs (eingabe, stdout);
+Gleiche Falle: fprintf (f, s), sprintf (buf, s), syslog (prio, s)
 '''
 
 # ===== Make =====

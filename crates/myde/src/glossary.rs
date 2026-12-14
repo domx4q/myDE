@@ -380,6 +380,41 @@ mod tests {
         has("gtk kompilieren", "pkg-config");
     }
 
+    /// Objects, data structures, side effects and pointer casts in C, found the same way.
+    #[test]
+    fn c_objects_data_structures_and_side_effects_are_found() {
+        let e = builtin();
+        let has = |q: &str, want: &str| {
+            let t = top(q, &e);
+            assert!(t.iter().any(|n| n.to_lowercase().contains(&want.to_lowercase())), "{q:?} → {t:?}");
+        };
+        has("objekte in c", "objekte in c");
+        has("methode funktionszeiger im struct", "objekte in c");
+        has("konstruktor malloc", "objekte in c");
+        has("vererbung in c", "vererbung");
+        has("virtuelle funktion", "vererbung");
+        has("stack push pop", "stack");
+        has("stapel", "stack");
+        has("warteschlange fifo", "ringpuffer");
+        has("ringpuffer", "ringpuffer");
+        has("verkettete liste einfügen", "verkettete liste");
+        has("element aus liste löschen", "verkettete liste");
+        has("zeiger auf zeiger liste", "verkettete liste");
+        has("liste umdrehen", "umdrehen");
+        has("doppelt verkettete liste", "doppelt");
+        has("binärbaum einfügen", "baum");
+        has("baum ausgeben rekursiv", "baum");
+        has("aufwand datenstruktur", "aufwand");
+        has("seiteneffekt", "seiteneffekte");
+        has("sequenzpunkt", "seiteneffekte");
+        has("i++ + ++i", "seiteneffekte");
+        has("reihenfolge der argumente", "seiteneffekte");
+        has("kurzschluss auswertung", "seiteneffekte");
+        has("pointer to int cast", "zeiger und int");
+        has("int-to-pointer-cast", "zeiger und int");
+        has("printf ohne format", "format-security");
+    }
+
     #[test]
     fn matching_and_typos() {
         assert!(one_typo("vergleichen", "verlgeichen"));
