@@ -1050,6 +1050,17 @@ pub fn detect_for(
 /// `main()`, give the automatic build.
 pub fn makefile_use(text: &str, stem: &str, own_main: bool) -> MakeUse {
     let mk = Makefile::parse(text);
+    // Reading and deciding have a budget each; a Makefile too big for either is unknown, so make
+    // as before (like an unreadable one).
+    if mk.budget.get() == 0 {
+        return MakeUse::Default;
+    }
+    mk.budget.set(MAKE_EXPAND_BUDGET);
+    let usage = decide(&mk, stem, own_main);
+    if mk.budget.get() == 0 { MakeUse::Default } else { usage }
+}
+
+fn decide(mk: &Makefile, stem: &str, own_main: bool) -> MakeUse {
     let Some(goal) = mk.default_goal() else {
         // The rules may all come from an included file: unknown, so make as before.
         if mk.includes {
@@ -1082,8 +1093,8 @@ pub fn makefile_use(text: &str, stem: &str, own_main: bool) -> MakeUse {
     }
 }
 
-/// Bounds for foreign Makefiles: one expansion, all expansions together, depth of a variable,
-/// depth of a chain of prerequisites, targets looked at.
+/// Bounds for foreign Makefiles: one expansion, all expansions of reading (and again of deciding),
+/// depth of a variable, depth of a chain of prerequisites, targets looked at.
 const MAKE_EXPAND_MAX: usize = 4096;
 const MAKE_EXPAND_BUDGET: usize = 4 << 20;
 const MAKE_VAR_DEPTH: usize = 8;
@@ -2437,5 +2448,16 @@ mod review_fix_tests {
     fn tab_indented_assignments_before_the_first_rule_count() {
         let m = "ifeq ($(OS),Windows_NT)\n\tTARGET = prog.exe\nelse\n\tTARGET = prog\nendif\n\n$(TARGET): prog.c\n\t$(CC) -o $@ $<\n\nclean:\n\trm -f $(TARGET)\n";
         assert_eq!(makefile_use(m, "prog", true), MakeUse::Default);
+    }
+
+    #[test]
+    fn an_exhausted_budget_means_make_as_before() {
+        let objs = "a.o ".repeat(1000);
+        let mut m = format!("build: prog\nprog: prog.c\n\tgcc -o prog prog.c\nO = {objs}\n");
+        for i in 0..2500 {
+            m.push_str(&format!("x{i}: $(O)\n"));
+        }
+        assert_eq!(makefile_use(&m, "prog", true), MakeUse::Default);
+        assert_eq!(makefile_use(&m, "aufgabe", true), MakeUse::Default);
     }
 }
