@@ -441,7 +441,7 @@ darunter. Beispiele:
 | `cafe1234` (Caret) | Hex-Text, der mit einem Buchstaben beginnt: ab 8 Zeichen und mit mindestens einer Ziffer; `deadbeef` ist ein Wort – dafür markieren und „Wert untersuchen“ |
 | `72 65 76 76` (markiert) | hex gelesen „revv“ und darunter dezimal gelesen „HALL“ (ASCII-Tabelle) |
 | `'\xff'`, `'\377'`, `'\u00e4'` | Wert in C mit gcc (x86, `char` signed): −1; `'\u00e4'` wie `'ä'`: U+00E4 und Mehrzeichen-Konstante 50084 |
-| anderer markierter Text | seine Bytes wie `xxd` |
+| anderer markierter Text | in Markdown- und Textdateien seine Bytes wie `xxd`; in Quelltext (C, Shell …) die Doku wie ohne Markierung – die Bytes dort mit „Wert untersuchen“ |
 
 Ein markiertes Wort (z. B. mit `Ctrl+W` auf `printf`) zeigt weiter seine Doku. `Ctrl+Shift+A` →
 „Wert untersuchen“ zeigt die Tabelle immer, auch wenn `Ctrl+Q` Zahlen nicht untersucht

@@ -472,3 +472,27 @@ fn real_man_finds_section_1_pages_when_installed() {
     ctrl_q(&mut a);
     assert_eq!(doc_lines(&a)[0], "── man 1 ls ──");
 }
+
+// ---- fix round (review doc K7, H2, hex K4) ----
+
+/// Review doc K7: a marked expression in C (Ctrl+W on `ptr->read`) is no value: hover and man as
+/// before, no byte dump. In Markdown the dump stays.
+#[test]
+fn ctrl_q_on_a_marked_expression_in_c_gives_the_page_not_a_dump() {
+    let d = tmp("k7");
+    let man = fake_man(&d);
+    let mut a = app_with(&d, Some(("a.c", "n = ptr->read(fd, buf, 3);\n")), &man);
+    select(&mut a, "ptr->read");
+    ctrl_q(&mut a);
+    let l = doc_lines(&a);
+    assert!(!has(&l, "Bytes (UTF-8)") && has(&l, "read - read from a file descriptor"), "{l:#?}");
+    key(&mut a, KeyCode::Esc, M::NONE);
+    // A value marked in C is still inspected.
+    select(&mut a, "3");
+    ctrl_q(&mut a);
+    assert!(has(&doc_lines(&a), "binär     0000 0011"));
+    let mut a = app_with(&d, Some(("n.md", "ptr->read\n")), &man);
+    select(&mut a, "ptr->read");
+    ctrl_q(&mut a);
+    assert!(has(&doc_lines(&a), "9 Zeichen, 9 Bytes"), "{:#?}", doc_lines(&a));
+}

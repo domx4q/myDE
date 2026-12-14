@@ -9,6 +9,8 @@ use ropey::Rope;
 pub struct Info {
     pub title: String,
     pub lines: Vec<String>,
+    /// Only the bytes of a marked text: no number, char, address, hex string or list in it.
+    pub dump: bool,
 }
 
 /// Chars looked at on each side of the caret: a longer literal is not inspected (its cut part
@@ -187,7 +189,7 @@ pub fn literal(tok: &str) -> Option<Info> {
         return None;
     }
     let lines = literal_lines(tok)?;
-    Some(Info { title: tok.to_string(), lines })
+    Some(Info { title: tok.to_string(), lines, dump: false })
 }
 
 fn literal_lines(tok: &str) -> Option<Vec<String>> {
@@ -831,6 +833,7 @@ pub fn selection(text: &str) -> Option<Info> {
     let joined = (short && t.ends_with(is_subscript)).then(|| t.replace(' ', ""));
     // Commas or braces make a C array's values; space-separated pairs are rather a hexdump.
     let list = |seps: &[char]| int_list(t, seps).and_then(|v| list_lines(&v));
+    let mut dump = false;
     let lines = if let Some(l) = short.then(|| literal_lines(joined.as_deref().unwrap_or(t))).flatten() {
         l
     } else if let Some(l) = t.contains([',', '{']).then(|| list(&[',', ';', '{', '}', '[', ']'])).flatten() {
@@ -842,14 +845,16 @@ pub fn selection(text: &str) -> Option<Info> {
     } else if let Some(l) = list(&[]) {
         l
     } else if too_many_values(t) {
+        dump = true;
         let mut l =
             vec![format!("Feld      mehr als {MAX_VALUES} Werte: zu viele für die Feld-Ansicht – hier die Bytes")];
         l.extend(text_lines(text));
         l
     } else {
+        dump = true;
         text_lines(text)
     };
-    Some(Info { title, lines })
+    Some(Info { title, lines, dump })
 }
 
 #[cfg(test)]

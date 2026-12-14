@@ -99,8 +99,9 @@ fn man_header(section: &str, word: &str) -> String {
 }
 
 /// What Ctrl+Q inspects: the literal at the caret or the marked value; a marked name (Ctrl+W on
-/// `printf`) still asks for its documentation.
-fn inspect_here(rope: &Rope, sel: Selection) -> Option<numinfo::Info> {
+/// `printf`) still asks for its documentation, and in source code (`code`) so does any marked text
+/// that is no value (`ptr->read`): its bytes only in Markdown and text files.
+fn inspect_here(rope: &Rope, sel: Selection, code: bool) -> Option<numinfo::Info> {
     let (from, to) = (sel.from(), sel.to());
     if from < to && to - from <= 128 {
         let marked = rope.slice(from..to).to_string();
@@ -108,7 +109,7 @@ fn inspect_here(rope: &Rope, sel: Selection) -> Option<numinfo::Info> {
             return None;
         }
     }
-    numinfo::inspect(rope, from, to)
+    numinfo::inspect(rope, from, to).filter(|i| !(code && i.dump))
 }
 
 impl App {
@@ -117,7 +118,8 @@ impl App {
         let rope = dv.doc.rope();
         let sel = dv.doc.sels().primary();
         let head = sel.head;
-        let inspected = if self.config.doc.inspect_numbers { inspect_here(rope, sel) } else { None };
+        let code = !matches!(dv.doc.lang.id, "plaintext" | "markdown");
+        let inspected = if self.config.doc.inspect_numbers { inspect_here(rope, sel, code) } else { None };
         // C names are identifiers (`ptr->read`); elsewhere commands like `iptables-save`.
         let word = if matches!(dv.doc.lang.id, "c" | "cpp") {
             let (a, b) = word_at(rope, head);
@@ -314,10 +316,13 @@ mod tests {
 
     #[test]
     fn a_marked_name_is_no_value_but_a_marked_number_is() {
-        let r = Rope::from_str("printf 42 0x41 cafe");
-        assert!(inspect_here(&r, Selection::new(0, 6)).is_none());
-        assert!(inspect_here(&r, Selection::new(10, 14)).is_some());
-        assert!(inspect_here(&r, Selection::new(15, 19)).is_none(), "a marked word asks for documentation");
-        assert!(inspect_here(&r, Selection::caret(8)).is_some());
+        let r = Rope::from_str("printf 42 0x41 cafe a->b");
+        assert!(inspect_here(&r, Selection::new(0, 6), false).is_none());
+        assert!(inspect_here(&r, Selection::new(10, 14), true).is_some());
+        assert!(inspect_here(&r, Selection::new(15, 19), false).is_none(), "a marked word asks for documentation");
+        assert!(inspect_here(&r, Selection::caret(8), true).is_some());
+        // Marked text that is no value: its bytes in a text file, the documentation in code.
+        assert!(inspect_here(&r, Selection::new(20, 24), false).is_some());
+        assert!(inspect_here(&r, Selection::new(20, 24), true).is_none());
     }
 }
