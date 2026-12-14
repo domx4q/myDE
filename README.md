@@ -16,7 +16,7 @@ It was built for programming exams on offline Debian PCs. The UI and docs are in
 - **Bauen, Starten, Debuggen**: `Shift+F10` baut mit gcc/make/CMake und startet, `Shift+F9` startet
   gdb mit Haltepunkten, Variablen und Aufrufstapel
 - **Klausurtauglich**: Notizen (Markdown, PDF, Bilder) direkt in der IDE, Glossar zu C, Bash, SQL,
-  Make, gdb, Netz, Krypto und hardwarenaher Programmierung, Live Templates, Absturz-Journal und Local History, `myde --check` prüft den Rechner
+  Make, gdb, Netz, Krypto und Hardware (Bits, Speicher, Mikrocontroller), Live Templates, Absturz-Journal und Local History, `myde --check` prüft den Rechner
 - **Alltags-Ausgabe**: Git (Änderungen am Rand, Commit, Push, Annotate), Vim-Modus,
   weitere Sprachen (C++, Rust, Python, Shell, Go, JS/TS, Java, SQL) über deren Sprachserver
 - **`myde-gui`**: dieselbe Oberfläche im eigenen Fenster (X11/Wayland), dort kommen alle Tasten an

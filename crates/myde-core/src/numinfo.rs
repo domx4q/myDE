@@ -181,7 +181,7 @@ fn scan_number(chars: &[char], start: usize) -> usize {
     j
 }
 
-/// One literal as written: `1819042120`, `-1`, `0x1p3`, `'\n'`, `42₁₆`, `192.168.0.1/24`, a
+/// One literal as written: `1852403533`, `-1`, `0x1p3`, `'\n'`, `42₁₆`, `192.168.0.1/24`, a
 /// hex string; None if it is none of these.
 pub fn literal(tok: &str) -> Option<Info> {
     let tok = tok.trim();
@@ -753,7 +753,7 @@ fn text_lines(text: &str) -> Vec<String> {
     l
 }
 
-/// `25928, 27756, 33` (a C array's values): their bytes at the smallest width that fits all.
+/// `28493, 28265, 33` (a C array's values): their bytes at the smallest width that fits all.
 fn list_lines(values: &[i128]) -> Option<Vec<String>> {
     let w = WIDTHS.into_iter().find(|&w| values.iter().all(|&x| fits(x, w)))?;
     let n = (w / 8) as usize;
@@ -882,13 +882,13 @@ mod tests {
     }
 
     #[test]
-    fn hall_in_little_endian() {
-        let t = lit("1819042120");
-        assert!(t.contains("hex       0x6C6C6148"), "{t}");
-        assert!(t.contains("48 61 6C 6C") && t.contains("„Hall“"), "{t}");
-        assert!(t.contains("6C 6C 61 48") && t.contains("„llaH“"), "{t}");
+    fn moin_in_little_endian() {
+        let t = lit("1852403533");
+        assert!(t.contains("hex       0x6E696F4D"), "{t}");
+        assert!(t.contains("4D 6F 69 6E") && t.contains("„Moin“"), "{t}");
+        assert!(t.contains("6E 69 6F 4D") && t.contains("„nioM“"), "{t}");
         assert!(t.contains("Bytes (32 Bit"), "{t}");
-        assert!(t.contains("binär     0110 1100 0110 1100 0110 0001 0100 1000"), "{t}");
+        assert!(t.contains("binär     0110 1110 0110 1001 0110 1111 0100 1101"), "{t}");
     }
 
     #[test]
@@ -1001,15 +1001,15 @@ mod tests {
 
     #[test]
     fn ipv4_and_subnets() {
-        let t = lit("192.168.20.254");
-        assert!(t.contains("hex       C0.A8.14.FE  (0xC0A814FE)"), "{t}");
-        assert!(t.contains("dezimal   3232240894"), "{t}");
-        assert!(t.contains("binär     11000000.10101000.00010100.11111110"), "{t}");
-        assert!(lit("192.168.20.254₂₅₆").contains("C0.A8.14.FE"));
-        let t = lit("192.168.192.0/25");
+        let t = lit("172.16.7.254");
+        assert!(t.contains("hex       AC.10.07.FE  (0xAC1007FE)"), "{t}");
+        assert!(t.contains("dezimal   2886731774"), "{t}");
+        assert!(t.contains("binär     10101100.00010000.00000111.11111110"), "{t}");
+        assert!(lit("172.16.7.254₂₅₆").contains("AC.10.07.FE"));
+        let t = lit("10.20.30.0/25");
         assert!(t.contains("Netzmaske 255.255.255.128"), "{t}");
-        assert!(t.contains("Broadcast 192.168.192.127"), "{t}");
-        assert!(t.contains("192.168.192.1 – 192.168.192.126 (126 Hosts von 128 Adressen)"), "{t}");
+        assert!(t.contains("Broadcast 10.20.30.127"), "{t}");
+        assert!(t.contains("10.20.30.1 – 10.20.30.126 (126 Hosts von 128 Adressen)"), "{t}");
         assert!(lit("255.255.240.0").contains("Netzmaske = /20"));
         assert!(lit("255.0.255.0").contains("keine gültige Netzmaske"));
         assert!(lit("10.0.0.1/32").contains("1 Adresse"));
@@ -1022,11 +1022,11 @@ mod tests {
 
     #[test]
     fn caret_finds_the_literal_around_it() {
-        let line = "uint32_t a = 1819042120; x = -1; y = a-1; f(0x1p-3, 1e-3f);";
+        let line = "uint32_t a = 1852403533; x = -1; y = a-1; f(0x1p-3, 1e-3f);";
         let title = |col: usize| at(line, col).map(|i| i.title);
         let p = |s: &str| line.find(s).unwrap();
-        assert_eq!(title(p("1819")), Some("1819042120".into()));
-        assert_eq!(title(p("1819") + 10), Some("1819042120".into()), "caret right after it");
+        assert_eq!(title(p("1852")), Some("1852403533".into()));
+        assert_eq!(title(p("1852") + 10), Some("1852403533".into()), "caret right after it");
         assert_eq!(title(p("-1;")), Some("-1".into()));
         assert_eq!(title(p("-1;") + 1), Some("-1".into()));
         assert_eq!(title(p("a-1") + 2), Some("1".into()), "binary minus stays out");
@@ -1043,12 +1043,12 @@ mod tests {
         assert_eq!(title("c = '\\n';", "'", 2), Some("'\\n'".into()));
         assert_eq!(title("c = 'A';", "'", 0), Some("'A'".into()));
         assert_eq!(title("x = 1'000;", "1'", 3), Some("1'000".into()));
-        assert_eq!(title("Netz 192.168.192.0/25.", "192", 4), Some("192.168.192.0/25".into()));
+        assert_eq!(title("Netz 10.20.30.0/25.", "10.", 1), Some("10.20.30.0/25".into()));
         assert_eq!(title("Die Antwort ist 42.", "42", 1), Some("42".into()));
         assert_eq!(title("Maske 255.255.240.0 ist /20", "255", 0), Some("255.255.240.0".into()));
         assert_eq!(title("17₈ = 15", "17", 0), Some("17₈".into()));
-        assert_eq!(title("xxd: 44696573206973742065696e", "4469", 2), Some("44696573206973742065696e".into()));
-        assert!(text(&at("xxd: 44696573206973742065696e", 8).unwrap()).contains("„Dies ist ein“"));
+        assert_eq!(title("xxd: 477574656e204d6f7267656e", "4775", 2), Some("477574656e204d6f7267656e".into()));
+        assert!(text(&at("xxd: 477574656e204d6f7267656e", 8).unwrap()).contains("„Guten Morgen“"));
         assert_eq!(title("gcc -m32 x.c", "32", 0), None);
         assert_eq!(title("echo 09:30", "09", 0), None);
     }
@@ -1071,20 +1071,20 @@ mod tests {
     #[test]
     fn selections() {
         let sel = |s: &str| text(&selection(s).unwrap());
-        let t = sel("44696573206973742065696e20546573742e0a");
-        assert!(t.contains("Bytes     19") && t.contains("„Dies ist ein Test.\\n“"), "{t}");
-        assert!(t.contains("big-endian     0x4469657320697374"), "{t}");
-        assert!(sel("44 69 65 73").contains("„Dies“"));
+        let t = sel("477574656e204d6f7267656e210a");
+        assert!(t.contains("Bytes     14") && t.contains("„Guten Morgen!\\n“"), "{t}");
+        assert!(t.contains("big-endian     0x477574656E204D6F"), "{t}");
+        assert!(sel("47 75 74 65").contains("„Gute“"));
         assert!(sel("\\x48\\x61\\x6c\\x6c").contains("„Hall“"));
         assert!(sel("0x48 0x61").contains("„Ha“"));
         // Groups of odd length are values, not a hexdump: no nibbles across a gap.
         assert!(sel("72 101 108 108 111").contains("„Hello“"), "{}", sel("72 101 108 108 111"));
         assert!(sel("0x1 0x2").contains("01 02"), "{}", sel("0x1 0x2"));
-        let t = sel("25928, 27756, 11375, 30496, 29295, 25708, 33");
-        assert!(t.contains("je 16 Bit") && t.contains("„Hello, world!\\0“"), "{t}");
+        let t = sel("28493, 28265, 8236, 25943, 29804, 33");
+        assert!(t.contains("je 16 Bit") && t.contains("„Moin, Welt!\\0“"), "{t}");
         assert!(sel("{ 72, 105 }").contains("„Hi“"));
         assert!(sel("0010 0000₂").starts_with("dezimal   32"));
-        assert!(sel(" 1819042120 ").contains("„Hall“"));
+        assert!(sel(" 1852403533 ").contains("„Moin“"));
         let t = sel("Hello, world!\n");
         assert!(t.contains("14 Zeichen, 14 Bytes"), "{t}");
         assert!(t.contains("00000000: 48 65 6c 6c 6f 2c 20 77 6f 72 6c 64 21 0a"), "{t}");

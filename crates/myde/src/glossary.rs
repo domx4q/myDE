@@ -251,7 +251,7 @@ mod tests {
         assert!(e.len() >= 100, "{}", e.len());
         for x in &e {
             assert!(
-                ["Bash", "Netz", "Krypto", "SQL", "C", "HP", "Make", "gdb"].contains(&x.topic.as_str()),
+                ["Bash", "Netz", "Krypto", "SQL", "C", "Hardware", "Make", "gdb"].contains(&x.topic.as_str()),
                 "{}",
                 x.topic
             );
@@ -360,7 +360,7 @@ mod tests {
         has("prüfsumme datei", "sha256sum");
         has("verschlüsseln openssl", "openssl");
         has("gpg", "gpg");
-        // HP
+        // Hardware
         has("byte reihenfolge", "endian");
         has("zahl als string ausgeben", "als string");
         has("struct größe padding", "padding");

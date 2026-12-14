@@ -1,4 +1,4 @@
-# Glossar von myDE: eingebaute Befehls- und Syntaxübersicht (Bash, Netz, Krypto, SQL, C, HP, Make, gdb).
+# Glossar von myDE: eingebaute Befehls- und Syntaxübersicht (Bash, Netz, Krypto, SQL, C, Hardware, Make, gdb).
 # Jeder Eintrag ist ein [[entry]] mit name, topic, summary, keywords (Suchwörter) und text.
 # Eigene Einträge: glossary.toml im Einstellungsordner im selben Format anlegen.
 
@@ -1073,7 +1073,7 @@ mmv 'von-muster' 'nach-muster'    Muster IMMER quoten (sonst ersetzt die Shell d
   -c           kopieren statt verschieben
 
 Beispiele:
-  mmv "dbs-20251006.*" "dbs-20261016.#1"   Datum im Namen ändern, Endung bleibt
+  mmv "img-20240301.*" "img-20250301.#1"   Datum im Namen ändern, Endung bleibt
   mmv -v '*.JPEG' '#l1.jpg'                FOTO.JPEG -> foto.jpg
   mmv -n '* - *.ogg' '#2 - #1.ogg'         Teile tauschen, erst nur ansehen
 Ohne mmv:  for f in *.jpeg; do mv -- "$f" "${f%.jpeg}.jpg"; done
@@ -1109,14 +1109,14 @@ $var ohne Quotes: an Leerzeichen zerlegt, * ? [ ] werden zu Dateinamen.
   FOO=ls; $FOO               führt ls aus
 Darum immer:  echo "$name"   cp -- "$a" "$b"
 
-Injection (DBS Übung 3):
-  echo "Sei gegrüßt, @@@!" | sed -e s/@@@/$name/
-  Eingabe: x/ -e 1wtest.txt -e s/foo/bar
-  -> sed bekommt 3 Skripte: s/@@@/x/   1wtest.txt   s/foo/bar/
-     1w schreibt Zeile 1 in die Datei test.txt – wer Dateien schreiben kann,
+Injection über eine Option:
+  echo "Willkommen, NAME." | sed -e s/NAME/$name/
+  Eingabe: x/ -e 1wnotiz.txt -e s/a/b
+  -> sed bekommt 3 Skripte: s/NAME/x/   1wnotiz.txt   s/a/b/
+     1w schreibt Zeile 1 in die Datei notiz.txt – wer Dateien schreiben kann,
      kann z. B. Konfigurationen ändern (Admin-Konto anlegen)
 Abhilfe:
-  sed -e "s/@@@/$name/"     ein Argument: sed meldet "Unbekannte Option für »s«"
+  sed -e "s/NAME/$name/"    ein Argument: sed meldet "Unbekannte Option für »s«"
                             (/ & \ in $name wirken aber noch)
   Eingabe prüfen (Whitelist):
     grep -q '^[A-Za-zÄÖÜäöüß]\+$' <<< "$name" || exit 1     (\+: leer geht nicht durch)
@@ -1441,7 +1441,7 @@ Präfix  Maske              Adressen   Hosts (ohne Netz- und Broadcastadresse)
 Netzadresse = IP & Maske (Hostbits 0);  Broadcast = Hostbits alle 1
 Beispiel 10.1.37.5/20: 37 = 0010 0101, Maske 240 = 1111 0000 -> 32
   Netz 10.1.32.0, Broadcast 10.1.47.255, Hosts 10.1.32.1 – 10.1.47.254
-Beispiel 192.168.192.130/25: Netz 192.168.192.128, Broadcast .255, Hosts .129 – .254
+Beispiel 10.20.30.130/25: Netz 10.20.30.128, Broadcast .255, Hosts .129 – .254
 Gleiches Netz?  (A & Maske) == (B & Maske)
 Nachrechnen: sipcalc 10.1.37.5/20 (apt: sipcalc)
 '''
@@ -1544,12 +1544,12 @@ ssh -R [bind:]rport:ziel:zport user@server
   ich verbinde mich mit ziel:zport (ziel aus MEINER Sicht)
 ssh -D 1080 user@server     SOCKS-Proxy: Programme gehen über den Server ins Netz
 -N  nur Tunnel, kein Befehl     -f  in den Hintergrund
-Beispiel: ssh -L 8631:192.168.65.47:631 user@gw
-  http://localhost:8631 hier = Drucker 192.168.65.47:631, vom gw aus erreicht
-Beispiel: ICH sehe den Drucker 192.168.65.47, Rechner B erreicht nur fw-b:
-  ssh -R 4242:192.168.65.47:631 user@fw-b      B druckt dann über fw-b:4242
+Beispiel: ssh -L 8631:10.8.0.25:631 user@gw
+  http://localhost:8631 hier = Drucker 10.8.0.25:631, vom gw aus erreicht
+Beispiel: ICH sehe den Drucker 10.8.0.25, Rechner B erreicht nur fw-b:
+  ssh -R 4242:10.8.0.25:631 user@fw-b      B druckt dann über fw-b:4242
   -R lauscht sonst nur auf 127.0.0.1 von fw-b; für B die Anbindeadresse nennen:
-  ssh -R 192.168.66.1:4242:192.168.65.47:631 user@fw-b
+  ssh -R 10.9.0.1:4242:10.8.0.25:631 user@fw-b
   (braucht GatewayPorts clientspecified oder yes in sshd_config von fw-b)
 Ports unter 1024 nur als root.
 '''
@@ -1683,7 +1683,7 @@ Beispiele:
   iptables -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
   iptables -A INPUT -p tcp --dport 22 -s 192.168.1.0/24 -j ACCEPT
   iptables -P INPUT DROP
-  iptables -I FORWARD -i eth0 -o ppp0 --source 192.168.0.197 -j ACCEPT
+  iptables -I FORWARD -i eth1 -o wlan0 --source 10.0.0.42 -j ACCEPT
 alt: -m state --state ESTABLISHED;  Debian 13 setzt es intern in nftables um
 Firewall-Arten: Paketfilter, Stateful (Verbindungszustand), Deep Packet Inspection
   (Inhalt), Proxy (stellvertretend)
@@ -3451,7 +3451,7 @@ summary = "Compiler-Flags einer Bibliothek holen; GTK-Programm übersetzen"
 keywords = "pkg-config gtk kompilieren bibliothek flags cflags libs linken grafik fenster"
 text = '''
 pkg-config --cflags --libs gtk4     -I-Pfade und -l-Bibliotheken ausgeben
-gcc -Wall -O $(pkg-config --cflags gtk4) hello-gtk.c $(pkg-config --libs gtk4) -o hello-gtk
+gcc -Wall -O $(pkg-config --cflags gtk4) fenster.c $(pkg-config --libs gtk4) -o fenster
   die --libs NACH der Quelldatei (der Linker liest von links nach rechts)
 Makefile:
   CFLAGS += $(shell pkg-config --cflags gtk4)
@@ -3461,11 +3461,11 @@ pkg-config --list-all | grep -i gtk    welche es gibt (gtk4, gtk+-3.0)
 #include <gtk/gtk.h>;  Mathe: gcc x.c -lm  (-lm ans Ende)
 '''
 
-# ===== HP (hardwarenahe Programmierung) =====
+# ===== Hardware (Bits, Speicher, Mikrocontroller) =====
 
 [[entry]]
 name = "Endianness (Byte-Reihenfolge)"
-topic = "HP"
+topic = "Hardware"
 summary = "Little- und Big-Endian: in welcher Reihenfolge die Bytes einer Zahl im Speicher liegen"
 keywords = "endianness endian byte reihenfolge little big speicher mehrbyte msb lsb x86 netzwerk"
 text = '''
@@ -3476,34 +3476,34 @@ Feststellen:
   uint8_t *p = (uint8_t *) &x;
   printf ("%02x\n", p[0]);     /* 04: Little-Endian, 01: Big-Endian */
 Hexdump zeigt die Speicherreihenfolge: 0x12345678 auf x86 -> 78 56 34 12
-"Für welche Zahl steht a3 90?"  Kommt darauf an:
-  uint16_t LE 0x90a3 = 37027,  BE 0xa390 = 41872;  einzeln als int8_t a3 = -93
+"Für welche Zahl steht c8 4f?"  Kommt darauf an:
+  uint16_t LE 0x4fc8 = 20424,  BE 0xc84f = 51279;  einzeln als int8_t c8 = -56
 Netz: htons / htonl (Host -> Netz = Big-Endian), ntohs / ntohl zurück (arpa/inet.h)
 Zahl als Text ausgeben (Klausurmuster): siehe Zahlen als String ausgeben
 '''
 
 [[entry]]
 name = "Zahlen als String ausgeben (%s)"
-topic = "HP"
+topic = "Hardware"
 summary = "Klausurmuster printf (\"%s\", zahlen): Bytes als Text lesen, Endianness bestimmen"
 keywords = "zahl als string ausgeben printf %s zahlen text hello world trick endianness ascii bytes"
 text = '''
-uint16_t numbers[] = { 25928, …, 0 };   printf ("%s\n", numbers);
+uint16_t numbers[] = { 28493, …, 0 };   printf ("%s\n", numbers);
 Warnung: %s erwartet char *, bekommt uint16_t * [-Wformat=] – läuft trotzdem.
 Lösung: jede Zahl in Hex, in Bytes zerlegen, Bytes als ASCII lesen:
-  25928 = 0x6548  -> Little-Endian im Speicher 48 65 = "He"  (Big-Endian: 65 48 = "eH")
+  28493 = 0x6f4d  -> Little-Endian im Speicher 4d 6f = "Mo"  (Big-Endian: 6f 4d = "oM")
   Ergibt der Text in LE-Reihenfolge Sinn, ist der Rechner Little-Endian.
-uint32_t statt uint16_t: 0x00006548 -> 48 65 00 00 -> "He", dann Schluss (0-Byte)
-uint8_t: 25928 passt nicht -> nur das untere Byte 0x48 bleibt [-Woverflow]
+uint32_t statt uint16_t: 0x00006f4d -> 4d 6f 00 00 -> "Mo", dann Schluss (0-Byte)
+uint8_t: 28493 passt nicht -> nur das untere Byte 0x4d bleibt [-Woverflow]
 struct mit Füll-Bytes dazwischen: siehe struct-Padding
-Umrechnen:  printf ("%x\n", 25928);   printf ("%c%c\n", 0x48, 0x65);
-  Shell: printf '%x\n' 25928    echo "obase=16; 25928" | bc    printf '\x48\x65\n'
+Umrechnen:  printf ("%x\n", 28493);   printf ("%c%c\n", 0x4d, 0x6f);
+  Shell: printf '%x\n' 28493    echo "obase=16; 28493" | bc    printf '\x4d\x6f\n'
 ASCII: 0x20 Leerz.  0x21 !  0x2c ,  0x30 '0'  0x41 'A'  0x61 'a'  0x0a '\n'  (man ascii)
 '''
 
 [[entry]]
 name = "struct-Padding / Alignment"
-topic = "HP"
+topic = "Hardware"
 summary = "Füll-Bytes in structs: sizeof, offsetof, Ausrichtung bei -m32 und -m64"
 keywords = "struct padding alignment ausrichtung füllbytes größe sizeof offsetof m32 m64 speicher layout"
 text = '''
@@ -3523,7 +3523,7 @@ gcc -m32 braucht gcc-multilib (apt).
 
 [[entry]]
 name = "-m32 / -m64 Typgrößen"
-topic = "HP"
+topic = "Hardware"
 summary = "sizeof von long, Zeigern und size_t in 32- und 64-Bit-Programmen"
 keywords = "m32 m64 32 bit 64 bit typgröße sizeof long zeiger pointer multilib i386 amd64 x86"
 text = '''
@@ -3544,7 +3544,7 @@ gcc -m32 -Wall x.c     braucht gcc-multilib (apt)
 
 [[entry]]
 name = "Zweierkomplement"
-topic = "HP"
+topic = "Hardware"
 summary = "Negative Ganzzahlen: -x = ~x + 1, Wertebereiche, Überlauf"
 keywords = "zweierkomplement negative zahl binär vorzeichen invertieren überlauf wertebereich signed unsigned"
 text = '''
@@ -3563,7 +3563,7 @@ printf ("%d %u %x\n", -1, (unsigned) -1, (unsigned) -1);   -1 4294967295 fffffff
 
 [[entry]]
 name = "IEEE 754 float / double"
-topic = "HP"
+topic = "Hardware"
 summary = "Gleitkomma-Bits: Vorzeichen, Exponent mit Bias, Mantisse"
 keywords = "ieee 754 gleitkomma float double bits exponent mantisse bias vorzeichen kommazahl rundung"
 text = '''
@@ -3581,7 +3581,7 @@ Bits ansehen:  float f = 5.0f;  uint32_t u;  memcpy (&u, &f, 4);  printf ("%08x\
 
 [[entry]]
 name = "volatile"
-topic = "HP"
+topic = "Hardware"
 summary = "Variable bei jedem Zugriff im Speicher lesen: für ISR-Variablen und I/O-Ports"
 keywords = "volatile optimierung register speicher interrupt isr hardware port wegoptimieren"
 text = '''
@@ -3589,16 +3589,16 @@ volatile: der Compiler muss die Variable immer im Speicher (RAM) lesen und schre
 darf sie nicht in einem Prozessorregister zwischenspeichern ("nicht wegoptimieren").
 Nötig für
   - Variablen, die eine Interrupt-Routine ändert:
-      volatile uint8_t key_pressed = 0;
-      ISR (INT0_vect) { key_pressed = 1; }
-      while (!key_pressed) ;     /* ohne volatile mit -O evtl. Endlosschleife */
+      volatile uint8_t taste = 0;
+      ISR (INT0_vect) { taste = 1; }
+      while (!taste) ;           /* ohne volatile mit -O evtl. Endlosschleife */
   - I/O-Register: PORTD ist beim ATmega328P (*(volatile uint8_t *) ((0x0B) + 0x20))
 volatile macht nichts atomar und ersetzt keine Thread-Synchronisation.
 '''
 
 [[entry]]
 name = "Interrupt / ISR"
-topic = "HP"
+topic = "Hardware"
 summary = "Unterprogramm, das ein Gerät per Signal auslöst; Interrupt-Vektor, sei/cli"
 keywords = "interrupt isr unterbrechung vektor handler sei cli avr timer externes signal busy waiting"
 text = '''
@@ -3618,7 +3618,7 @@ Mit dem Hauptprogramm geteilte Variablen: volatile. ISR kurz halten.
 
 [[entry]]
 name = "Portregister: Bits setzen (PORTB, DDRB, PINB)"
-topic = "HP"
+topic = "Hardware"
 summary = "Mikrocontroller-Ports: DDR = Richtung, PORT = Ausgabe bzw. Pull-up, PIN = Eingang"
 keywords = "port portregister bit setzen löschen ddr pin ausgang eingang led taster mikrocontroller avr"
 text = '''
@@ -3640,7 +3640,7 @@ Ohne Betriebssystem darf main nicht enden:  while (1) { … }
 
 [[entry]]
 name = "Pull-up / Pull-down"
-topic = "HP"
+topic = "Hardware"
 summary = "Widerstand gibt einem offenen Eingang (Taster) einen festen Pegel"
 keywords = "pull up pull down widerstand taster schalter eingang offen pegel undefiniert intern"
 text = '''
@@ -3654,7 +3654,7 @@ Interner Pull-Up (AVR): Pin als Eingang (DDR-Bit 0) und PORT-Bit 1:
 
 [[entry]]
 name = "Landau-Symbole O(n)"
-topic = "HP"
+topic = "Hardware"
 summary = "Ordnung eines Algorithmus: O(1), O(log n), O(n), O(n log n), O(n²), O(2^n)"
 keywords = "landau o notation komplexität laufzeit ordnung algorithmus schnell langsam aufwand"
 text = '''
@@ -3674,7 +3674,7 @@ Antwort mit Begründung: "O(n²), weil die innere Schleife für jedes i bis zu n
 
 [[entry]]
 name = "Rekursion (Fakultät, Hanoi)"
-topic = "HP"
+topic = "Hardware"
 summary = "Funktion ruft sich selbst auf: Abbruchbedingung, Fakultät, Türme von Hanoi"
 keywords = "rekursion rekursiv fakultät türme von hanoi selbst aufruf abbruch stack"
 text = '''
@@ -3699,7 +3699,7 @@ Jeder Aufruf belegt Stack: Tiefe n -> Speicher O(n); zu tief -> Segmentation fau
 
 [[entry]]
 name = "PBM (P4 / P1)"
-topic = "HP"
+topic = "Hardware"
 summary = "Schwarzweiß-Bild: Kopf P4, Breite Höhe, Bits MSB first, Zeilen auf Bytes aufgefüllt"
 keywords = "pbm bild format schwarz weiß bitmap p4 p1 netpbm pixel msb grafik datei"
 text = '''
@@ -3717,7 +3717,7 @@ Vorlage in C: Kürzel pbm (Tab) – pbm_open, pbm_line, pbm_close
 
 [[entry]]
 name = "XBM"
-topic = "HP"
+topic = "Hardware"
 summary = "Bild als C-Array: LSB first, Breite und Höhe als #define, per #include einbinden"
 keywords = "xbm bild c array lsb x bitmap include define bits grafik format"
 text = '''
@@ -3736,7 +3736,7 @@ convert bild.xbm bild.png (ImageMagick)
 
 [[entry]]
 name = "printf %02x / %c (Bytes)"
-topic = "HP"
+topic = "Hardware"
 summary = "Bytes als Hex mit führender Null, Zahl als Zeichen, Hex-Ziffern von Hand"
 keywords = "printf hex mit führender null %02x %c zeichen byte ascii hexziffer ausgeben ohne %x"
 text = '''
@@ -3754,14 +3754,14 @@ char kann vorzeichenbehaftet sein: (char) 0xe4 als %02x -> ffffffe4; unsigned ch
 
 [[entry]]
 name = "gcc-Warnungen verstehen"
-topic = "HP"
+topic = "Hardware"
 summary = "Häufige Meldungen von gcc -Wall erklären; was gcc 14 zum Fehler gemacht hat"
 keywords = "warnung warning gcc wall erklären compiler meldung format overflow pointer implicit unused fehler"
 text = '''
 format '%s' expects argument of type 'char *', but argument 2 has type 'uint16_t *' [-Wformat=]
   Format passt nicht zum Typ – printf liest die Bytes trotzdem
-unsigned conversion from 'int' to 'unsigned char' changes value from '25928' to '72' [-Woverflow]
-  Wert passt nicht in den Typ, nur das untere Byte bleibt (0x6548 -> 0x48)
+unsigned conversion from 'int' to 'unsigned char' changes value from '28493' to '77' [-Woverflow]
+  Wert passt nicht in den Typ, nur das untere Byte bleibt (0x6f4d -> 0x4d)
 statement with no effect [-Wunused-value]       z. B. x == 2; statt x = 2;
 too many arguments for format [-Wformat-extra-args]
 suggest parentheses around assignment used as truth value     if (x = n)

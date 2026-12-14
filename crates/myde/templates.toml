@@ -1121,7 +1121,7 @@ abbr = "kl"
 lang = "markdown"
 description = "Antwortdatei für eine Klausur"
 text = """
-# Klausur $FACH:Hardwarenahe Programmierung$
+# Klausur $FACH:Fach$
 
 - Name: $NAME:Vorname Nachname$
 - Matrikelnummer: $MATR:0000000$

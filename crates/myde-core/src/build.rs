@@ -2411,13 +2411,13 @@ mod make_tests {
 
     #[test]
     fn the_avr_makefile_does_not_build_an_ordinary_example() {
-        let why = skipped(makefile_use(AVR, "aufgabe-2", true));
-        assert_eq!(why, "Makefile baut aufgabe-2 nicht (Standardziel „download“) – automatischer Bau");
+        let why = skipped(makefile_use(AVR, "zaehler", true));
+        assert_eq!(why, "Makefile baut zaehler nicht (Standardziel „download“) – automatischer Bau");
         // A helper file without main() does not go to make either: download.sh would run.
         assert!(matches!(makefile_use(AVR, "answer", false), MakeUse::Skip(_)));
         // CRLF and spaces before the recipe change nothing.
         let crlf = AVR.replace('\n', "\r\n").replace('\t', "    ");
-        assert!(matches!(makefile_use(&crlf, "aufgabe-2", true), MakeUse::Skip(_)));
+        assert!(matches!(makefile_use(&crlf, "zaehler", true), MakeUse::Skip(_)));
     }
 
     #[test]
@@ -2466,12 +2466,12 @@ mod make_tests {
 
     #[test]
     fn a_makefile_for_other_programs_leaves_a_file_with_its_own_main_alone() {
-        let m = "philosophy: philosophy.o answer.o\n\tgcc philosophy.o answer.o -o philosophy\n\nanswer.o: answer.c answer.h\n\tgcc -Wall -O answer.c -c\n";
+        let m = "rechner: rechner.o hilfe.o\n\tgcc rechner.o hilfe.o -o rechner\n\nhilfe.o: hilfe.c hilfe.h\n\tgcc -Wall -O hilfe.c -c\n";
         let why = skipped(makefile_use(m, "aufgabe-1", true));
-        assert_eq!(why, "Makefile baut aufgabe-1 nicht (Standardziel „philosophy“) – automatischer Bau");
-        assert_eq!(makefile_use(m, "philosophy", true), MakeUse::Default);
-        // answer.c has no main(): part of the project.
-        assert_eq!(makefile_use(m, "answer", false), MakeUse::Default);
+        assert_eq!(why, "Makefile baut aufgabe-1 nicht (Standardziel „rechner“) – automatischer Bau");
+        assert_eq!(makefile_use(m, "rechner", true), MakeUse::Default);
+        // hilfe.c has no main(): part of the project.
+        assert_eq!(makefile_use(m, "hilfe", false), MakeUse::Default);
     }
 
     #[test]
@@ -2645,21 +2645,21 @@ mod make_tests {
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join("Makefile"), AVR).unwrap();
         let read = |p: &Path| std::fs::read_to_string(p).ok();
-        let (k, u) = detect_for(&d, &d.join("aufgabe-2.c"), true, MakeMode::Auto, &[], &read);
+        let (k, u) = detect_for(&d, &d.join("zaehler.c"), true, MakeMode::Auto, &[], &read);
         assert_eq!(k, Kind::Auto);
         assert!(matches!(u, Some(MakeUse::Skip(_))));
         assert_eq!(
-            detect_for(&d, &d.join("aufgabe-2.c"), true, MakeMode::Always, &[], &read),
+            detect_for(&d, &d.join("zaehler.c"), true, MakeMode::Always, &[], &read),
             (Kind::Make, Some(MakeUse::Default))
         );
-        assert_eq!(detect_for(&d, &d.join("aufgabe-2.c"), true, MakeMode::Never, &[], &read), (Kind::Auto, None));
+        assert_eq!(detect_for(&d, &d.join("zaehler.c"), true, MakeMode::Never, &[], &read), (Kind::Auto, None));
         // A skipped Makefile of an in-source CMake build leaves CMake (if it names the file).
-        std::fs::write(d.join("CMakeLists.txt"), "project(x)\nadd_executable(a aufgabe-2.c)\n").unwrap();
-        assert_eq!(detect_for(&d, &d.join("aufgabe-2.c"), true, MakeMode::Auto, &[], &read).0, Kind::CMake);
+        std::fs::write(d.join("CMakeLists.txt"), "project(x)\nadd_executable(a zaehler.c)\n").unwrap();
+        assert_eq!(detect_for(&d, &d.join("zaehler.c"), true, MakeMode::Auto, &[], &read).0, Kind::CMake);
         // Unreadable (too big, a FIFO): make as before.
         let none = |_: &Path| None;
         assert_eq!(
-            detect_for(&d, &d.join("aufgabe-2.c"), true, MakeMode::Auto, &[], &none),
+            detect_for(&d, &d.join("zaehler.c"), true, MakeMode::Auto, &[], &none),
             (Kind::Make, Some(MakeUse::Default))
         );
         std::fs::remove_dir_all(&d).unwrap();
@@ -2677,13 +2677,13 @@ mod review_fix_tests {
 
     #[test]
     fn a_shell_call_in_the_flags_does_not_claim_every_file() {
-        // hp 20261123/Makefile-02: pkg-config only in the recipe.
-        let m = "hello-gtk: hello-gtk.c\n\tgcc -Wall -O $(shell pkg-config --cflags gtk4) hello-gtk.c $(shell pkg-config --libs gtk4) -lm -o hello-gtk\n";
-        assert!(skips(m, "integers-01", true));
-        assert_eq!(makefile_use(m, "hello-gtk", true), MakeUse::Default);
-        let m = "CFLAGS = -Wall $(shell pkg-config --cflags gtk4)\nLDLIBS = $(shell pkg-config --libs gtk4)\nhello-gtk: hello-gtk.c\n";
-        assert!(skips(m, "integers-01", true));
-        assert_eq!(makefile_use(m, "hello-gtk", true), MakeUse::Default);
+        // A GTK Makefile: pkg-config only in the recipe.
+        let m = "fenster: fenster.c\n\tgcc -Wall -O $(shell pkg-config --cflags gtk4) fenster.c $(shell pkg-config --libs gtk4) -lm -o fenster\n";
+        assert!(skips(m, "zahlen", true));
+        assert_eq!(makefile_use(m, "fenster", true), MakeUse::Default);
+        let m = "CFLAGS = -Wall $(shell pkg-config --cflags gtk4)\nLDLIBS = $(shell pkg-config --libs gtk4)\nfenster: fenster.c\n";
+        assert!(skips(m, "zahlen", true));
+        assert_eq!(makefile_use(m, "fenster", true), MakeUse::Default);
         // In the prerequisites a computed list still takes in every file.
         let m = "SRCS = $(wildcard *.c)\nprog: $(SRCS)\n\tgcc -o prog $(SRCS)\n";
         assert_eq!(makefile_use(m, "aufgabe", true), MakeUse::Default);
@@ -2875,10 +2875,10 @@ mod round3_tests {
         let cmake = |text: &str| {
             std::fs::write(d.join("CMakeLists.txt"), text).unwrap();
             (
-                detect_for(&d, &d.join("aufgabe-2.c"), true, MakeMode::Auto, &[], &read),
+                detect_for(&d, &d.join("zaehler.c"), true, MakeMode::Auto, &[], &read),
                 detect_for(&d, &d.join("main.c"), true, MakeMode::Auto, &[], &read).0,
                 detect_for(&d, &d.join("util.c"), false, MakeMode::Auto, &[], &read).0,
-                detect_for(&d, &d.join("aufgabe-2.c"), true, MakeMode::Always, &[], &read).0,
+                detect_for(&d, &d.join("zaehler.c"), true, MakeMode::Always, &[], &read).0,
             )
         };
         let (other, main, helper, always) =
@@ -2888,10 +2888,10 @@ mod round3_tests {
         assert_eq!((main, helper, always), (Kind::CMake, Kind::CMake, Kind::CMake));
         // Its path relative to the CMakeLists.txt, in any list, or a GLOB: CMake as before.
         for text in [
-            "set(SRC aufgabe-2.c)\nadd_executable(a ${SRC})\n",
-            "add_executable(a \"./aufgabe-2.c\")\n",
-            "add_executable(a ${CMAKE_CURRENT_SOURCE_DIR}/aufgabe-2.c)\n",
-            "add_executable(a sub/../aufgabe-2.c)\n",
+            "set(SRC zaehler.c)\nadd_executable(a ${SRC})\n",
+            "add_executable(a \"./zaehler.c\")\n",
+            "add_executable(a ${CMAKE_CURRENT_SOURCE_DIR}/zaehler.c)\n",
+            "add_executable(a sub/../zaehler.c)\n",
             "file(GLOB SRC *.c)\nadd_executable(a ${SRC})\n",
             "file(GLOB_RECURSE S src/*.c)\n",
             "aux_source_directory(. SRC)\n",
@@ -2901,15 +2901,15 @@ mod round3_tests {
         // Another file of the same name (review round 4 C), another language, or a path with a
         // variable it cannot resolve: the automatic build (the safe side).
         for text in [
-            "add_executable(a src/aufgabe-2.c)\n",
-            "add_executable(a aufgabe-2.cpp)\n",
-            "add_executable(a ${SRC_DIR}/aufgabe-2.c)\n",
+            "add_executable(a src/zaehler.c)\n",
+            "add_executable(a zaehler.cpp)\n",
+            "add_executable(a ${SRC_DIR}/zaehler.c)\n",
         ] {
             assert_eq!(cmake(text).0.0, Kind::Auto, "{text}");
         }
         // A file in a subfolder, named with it.
-        std::fs::write(d.join("CMakeLists.txt"), "add_executable(a src/aufgabe-2.c)\n").unwrap();
-        assert_eq!(detect_for(&d, &d.join("src/aufgabe-2.c"), true, MakeMode::Auto, &[], &read).0, Kind::CMake);
+        std::fs::write(d.join("CMakeLists.txt"), "add_executable(a src/zaehler.c)\n").unwrap();
+        assert_eq!(detect_for(&d, &d.join("src/zaehler.c"), true, MakeMode::Auto, &[], &read).0, Kind::CMake);
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

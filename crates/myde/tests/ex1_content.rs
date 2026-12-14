@@ -52,7 +52,7 @@ fn glossary_finds_exam_topics_with_real_keys() {
         ("netzmaske", "Netz · CIDR / Netzmaske", "255.255.240.0"),
         ("datei minus löschen", "Bash · rm -- / rm ./-datei", "rm ./'-r *'"),
         ("port weiterleiten", "Netz · ssh -L / -R / -D (Port weiterleiten)", "ssh -R"),
-        ("struct größe padding", "HP · struct-Padding / Alignment", "sizeof 24"),
+        ("struct größe padding", "Hardware · struct-Padding / Alignment", "sizeof 24"),
         ("rsa schlüssel berechnen", "Krypto · RSA", "e·d ≡ 1 (mod φ)"),
     ] {
         let d = tmp("glossary");
