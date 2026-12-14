@@ -434,8 +434,7 @@ darunter. Beispiele:
 |---|---|
 | `1819042120` | `0x6C6C6148`, Bytes little-endian `48 61 6C 6C` „Hall“ |
 | `-1`, `255` | `0xFF`; als `int8_t` −1 |
-| `0x2A`, `0b101010`, `052`, `'*'`, `42u`, `1'000'000` | jede C-Schreibweise, auch Zeichen wie `'
-'` |
+| `0x2A`, `0b101010`, `052`, `'*'`, `42u`, `1'000'000` | jede C-Schreibweise, auch Zeichen wie `'\n'` |
 | `42₁₆`, `17₈`, `0010 0000₂` (markiert) | Zahlen mit tiefgestellter Basis wie in den Aufgaben |
 | `0.1f`, `1e-3`, `0x1p3` | float und double: Vorzeichen, Exponent (mit Bias), Mantisse, gespeicherter Wert `0.100000001490116119384765625` |
 | `192.168.192.0/25` | Netzmaske, Netz, Broadcast, erster/letzter Host, Anzahl |

@@ -246,3 +246,16 @@ fn manual_abgabe_tool_packs_the_project_and_prints_both_checksums() {
     let out = run_abgabe(&home, &home);
     assert!(!out.status.success() && String::from_utf8_lossy(&out.stdout).contains("Abbruch"), "{out:?}");
 }
+
+/// Every table row of the manual is one line (a `'\n'` written with a real line break split one).
+#[test]
+fn manual_table_rows_are_whole() {
+    let manual = include_str!("../../../docs/anleitung.md");
+    let mut code = false;
+    for (i, line) in manual.lines().enumerate() {
+        code ^= line.starts_with("```");
+        if !code && line.starts_with('|') {
+            assert!(line.trim_end().ends_with('|'), "line {}: table row broken: {line}", i + 1);
+        }
+    }
+}
