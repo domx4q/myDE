@@ -2548,7 +2548,7 @@ PostgreSQL: immer aktiv.
 name = "Autoincrement / SERIAL"
 topic = "SQL"
 summary = "Automatisch hochzählende ID in SQLite und PostgreSQL"
-keywords = "autoincrement automatisch id hochzählen serial identity fortlaufend sequence"
+keywords = "autoincrement automatisch id hochzählen serial identity fortlaufend sequence null falle nextval setval"
 text = '''
 SQLite:
   id INTEGER PRIMARY KEY            vergibt automatisch die nächste ID
@@ -2560,6 +2560,14 @@ PostgreSQL:
 
 Beim INSERT die id einfach weglassen:
   INSERT INTO kunden (name) VALUES ('Anna');
+
+Falle: SQLite nimmt "id SERIAL PRIMARY KEY" ohne Fehler an, zählt aber nicht:
+  jede id bleibt NULL (SERIAL ist dort nur ein Typname; nur INTEGER PRIMARY KEY
+  zählt). Also in SQLite INTEGER PRIMARY KEY, in PostgreSQL SERIAL.
+PostgreSQL: SERIAL = INTEGER NOT NULL DEFAULT nextval('kunden_id_seq').
+  Eigene ids eingefügt -> die Sequenz weiß nichts davon, das nächste INSERT ohne id
+  meldet "duplicate key"; nachziehen:
+  SELECT setval('kunden_id_seq', (SELECT max(id) FROM kunden));
 '''
 
 [[entry]]
@@ -2606,6 +2614,7 @@ SELECT id, name FROM kunden WHERE aktiv = 1;
 SELECT * FROM aktive_kunden;       wie eine Tabelle verwenden
 DROP VIEW IF EXISTS aktive_kunden;
 PostgreSQL: CREATE OR REPLACE VIEW …
+Gespeichertes Ergebnis statt Abfrage: Eintrag "VIEW / MATERIALIZED VIEW".
 '''
 
 [[entry]]
@@ -2626,7 +2635,7 @@ Plan ansehen: EXPLAIN QUERY PLAN SELECT …   (SQLite)
 name = "BEGIN / COMMIT / ROLLBACK"
 topic = "SQL"
 summary = "Transaktionen: mehrere Änderungen ganz oder gar nicht"
-keywords = "transaktion begin commit rollback rückgängig atomar transaction undo"
+keywords = "transaktion begin commit rollback rückgängig atomar transaction undo acid isolation autocommit abgebrochen savepoint"
 text = '''
 BEGIN;                                       (auch BEGIN TRANSACTION;)
 UPDATE konten SET saldo = saldo - 100 WHERE id = 1;
@@ -2636,6 +2645,18 @@ ROLLBACK;                                    statt COMMIT: alles rückgängig
 
 SAVEPOINT sp1; … ROLLBACK TO sp1;            Teil zurücknehmen
 In psql/sqlite3 ohne BEGIN wird jede Anweisung sofort gespeichert.
+
+PostgreSQL: ohne BEGIN ist jede Anweisung eine eigene Transaktion (Autocommit) –
+  auch ein Funktionsaufruf gilt ganz oder gar nicht.
+  Nach einem Fehler im BEGIN-Block ist die Transaktion abgebrochen ("current
+  transaction is aborted"): alles Weitere wird abgelehnt, COMMIT wirkt als ROLLBACK.
+SQLite: nach einem Fehler bleibt der Block offen, frühere Änderungen bleiben drin –
+  selbst ROLLBACK schreiben.
+ACID: atomar (ganz oder gar nicht), konsistent (Regeln gelten danach wieder),
+  isoliert, dauerhaft (nach COMMIT gespeichert, auch bei Absturz).
+Isolation: wie viel gleichzeitige Transaktionen voneinander sehen; PostgreSQL-Standard
+  READ COMMITTED (nur Bestätigtes), strenger:
+  BEGIN ISOLATION LEVEL SERIALIZABLE;
 '''
 
 [[entry]]
@@ -2717,6 +2738,8 @@ Hierarchie (alle Untergebenen von Chef 1):
       FROM mitarbeiter m JOIN unter u ON m.chef_id = u.id
   )
   SELECT * FROM unter;
+
+Kürzester Weg in einem Netz (mit Schutz vor Kreisen): Eintrag "Graph in Tabellen".
 '''
 
 [[entry]]
@@ -2758,6 +2781,443 @@ psql -d datenbank -f datei.sql  Skript ausführen
 \?  \h SELECT  Hilfe
 \q          beenden
 CREATE DATABASE uni;   (in psql, mit Semikolon)
+'''
+
+# Einträge mit runs = ["sqlite"] / ["postgres"] sind ein ganzes Skript (Erklärungen als --
+# Kommentare): ein Test lässt sie mit sqlite3 bzw. psql laufen.
+
+[[entry]]
+name = "Normalformen 1NF 2NF 3NF"
+topic = "SQL"
+summary = "Normalisierung: jede Tatsache nur einmal speichern (1NF, 2NF, 3NF, UNIQUE)"
+keywords = "normalform normalisierung 1nf 2nf 3nf erste zweite dritte redundanz anomalie atomar funktional abhängig transitiv schlüssel zerlegen unique doppelt"
+runs = ["sqlite", "postgres"]
+text = '''
+-- Ziel: jede Tatsache steht genau einmal in der Datenbank.
+-- Redundanz schadet: an einer Stelle geändert, an der anderen vergessen -> Widerspruch
+--   (Änderungsanomalie); letzte Bestellung gelöscht -> Kunde mit weg (Löschanomalie);
+--   Kunde ohne Bestellung nicht speicherbar (Einfügeanomalie).
+--
+-- 1NF: jede Zelle hat genau einen Wert (atomar), keine Liste wie 'Tee, Kaffee'.
+-- 2NF: 1NF, und jede Nicht-Schlüssel-Spalte hängt vom GANZEN Schlüssel ab
+--      (verletzbar nur bei zusammengesetztem Schlüssel).
+-- 3NF: 2NF, und keine Nicht-Schlüssel-Spalte hängt von einer anderen
+--      Nicht-Schlüssel-Spalte ab (keine transitive Abhängigkeit).
+-- Merksatz: "der Schlüssel, der ganze Schlüssel und nichts als der Schlüssel".
+--
+-- Nicht normalisiert: bestellung(nr, datum, kunde, ort, artikel)
+--   1 | 2026-03-02 | Lena | Kassel | Tee, Kaffee   <- Liste in einer Zelle: nicht 1NF
+--   2 | 2026-03-05 | Lena | Kassel | Zucker        <- ort hängt an kunde: nicht 3NF
+-- posten(nr, artikel_id, menge, bezeichnung): bezeichnung hängt nur an artikel_id,
+--   einem Teil des Schlüssels (nr, artikel_id): nicht 2NF.
+-- Normalisiert (zerlegt, über Schlüssel wieder verbunden):
+CREATE TABLE kunde (
+    id   INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    ort  TEXT NOT NULL
+);
+CREATE TABLE artikel (
+    id          INTEGER PRIMARY KEY,
+    bezeichnung TEXT NOT NULL UNIQUE    -- UNIQUE: kein Artikel zweimal
+);
+CREATE TABLE bestellung (
+    nr       INTEGER PRIMARY KEY,
+    datum    DATE NOT NULL,
+    kunde_id INTEGER NOT NULL REFERENCES kunde(id)
+);
+CREATE TABLE posten (                   -- eine Zeile je Artikel statt einer Liste
+    nr         INTEGER REFERENCES bestellung(nr),
+    artikel_id INTEGER REFERENCES artikel(id),
+    menge      INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (nr, artikel_id)
+);
+INSERT INTO kunde VALUES (1, 'Lena', 'Kassel');
+INSERT INTO artikel VALUES (1, 'Tee'), (2, 'Kaffee'), (3, 'Zucker');
+INSERT INTO bestellung VALUES (1, '2026-03-02', 1), (2, '2026-03-05', 1);
+INSERT INTO posten (nr, artikel_id) VALUES (1, 1), (1, 2), (2, 3);
+UPDATE kunde SET ort = 'Fulda' WHERE id = 1;    -- Umzug: genau eine Zeile ändern
+-- Die alte Gesamtsicht entsteht per JOIN (gern als VIEW):
+SELECT b.nr, b.datum, k.name, k.ort, a.bezeichnung
+FROM bestellung b
+JOIN kunde k   ON k.id = b.kunde_id
+JOIN posten p  ON p.nr = b.nr
+JOIN artikel a ON a.id = p.artikel_id
+ORDER BY b.nr, a.bezeichnung;
+'''
+
+[[entry]]
+name = "CREATE FUNCTION (PostgreSQL)"
+topic = "SQL"
+summary = "Eigene Funktion mit LANGUAGE sql oder plpgsql, Beispiel: sichere Überweisung"
+keywords = "function funktion create function plpgsql language sql returns declare begin end raise exception if found überweisung konto geld postgresql dollar quoting"
+runs = ["postgres"]
+text = '''
+-- postgres: bank   (Kopfzeile für Shift+F10; SQLite kennt kein CREATE FUNCTION)
+CREATE TABLE konto (
+    id      INTEGER PRIMARY KEY,
+    inhaber TEXT NOT NULL,
+    saldo   NUMERIC(10,2) NOT NULL
+);
+CREATE TABLE buchung (
+    id     SERIAL PRIMARY KEY,
+    von    INTEGER REFERENCES konto(id),
+    nach   INTEGER REFERENCES konto(id),
+    betrag NUMERIC(10,2) NOT NULL,
+    zeit   TIMESTAMP NOT NULL DEFAULT now()
+);
+INSERT INTO konto VALUES (1, 'Lena', 100), (2, 'Omar', 20);
+
+-- LANGUAGE sql: nur SQL, Ergebnis ist das der letzten Anweisung; $$ … $$ umschließt den Rumpf
+CREATE FUNCTION saldo_von(k INTEGER) RETURNS NUMERIC AS $$
+    SELECT saldo FROM konto WHERE id = k;
+$$ LANGUAGE sql;
+
+-- LANGUAGE plpgsql: Variablen (DECLARE), IF, Fehler mit RAISE EXCEPTION
+CREATE OR REPLACE FUNCTION ueberweisen(von_id INTEGER, nach_id INTEGER, summe NUMERIC)
+RETURNS VOID AS $$
+DECLARE
+    stand NUMERIC;
+BEGIN
+    IF summe <= 0 THEN
+        RAISE EXCEPTION 'Betrag muss positiv sein: %', summe;
+    END IF;
+    SELECT saldo INTO stand FROM konto WHERE id = von_id FOR UPDATE;  -- Zeile sperren
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Konto % gibt es nicht', von_id;
+    END IF;
+    IF stand < summe THEN
+        RAISE EXCEPTION 'Deckung fehlt: % < %', stand, summe;
+    END IF;
+    UPDATE konto SET saldo = saldo - summe WHERE id = von_id;
+    UPDATE konto SET saldo = saldo + summe WHERE id = nach_id;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Konto % gibt es nicht', nach_id;
+    END IF;
+    INSERT INTO buchung (von, nach, betrag) VALUES (von_id, nach_id, summe);
+END;
+$$ LANGUAGE plpgsql;
+
+SELECT saldo_von(1);
+SELECT ueberweisen(1, 2, 30);
+SELECT * FROM konto ORDER BY id;          -- 70.00 und 50.00, dazu eine Zeile in buchung
+-- SELECT ueberweisen(1, 2, 500);  -> ERROR: Deckung fehlt: 70.00 < 500
+--   Ein Fehler macht den ganzen Aufruf rückgängig: kein halbes Abbuchen.
+-- Parameternamen nicht wie Spalten nennen (sonst "column reference is ambiguous").
+-- Mehrere Zeilen zurück: RETURNS TABLE(name TEXT, saldo NUMERIC) bzw. RETURNS SETOF konto
+--   mit RETURN QUERY SELECT …;  Aufruf: SELECT * FROM f();
+-- Entfernen: DROP FUNCTION ueberweisen(INTEGER, INTEGER, NUMERIC);   psql: \df
+'''
+
+[[entry]]
+name = "CREATE PROCEDURE (PostgreSQL)"
+topic = "SQL"
+summary = "Prozedur ohne Rückgabewert, Aufruf mit CALL (LANGUAGE sql oder plpgsql)"
+keywords = "procedure prozedur create procedure call plpgsql language sql commit rollback überweisung konto postgresql"
+runs = ["postgres"]
+text = '''
+-- Prozedur statt Funktion: kein Rückgabewert, Aufruf mit CALL statt SELECT,
+-- darf selbst COMMIT/ROLLBACK ausführen (wenn CALL nicht in einem BEGIN-Block steht).
+CREATE TABLE konto (id INTEGER PRIMARY KEY, saldo NUMERIC(10,2) NOT NULL);
+CREATE TABLE buchung (von INTEGER, nach INTEGER, betrag NUMERIC(10,2));
+INSERT INTO konto VALUES (1, 100), (2, 20);
+
+CREATE PROCEDURE einzahlen(k INTEGER, summe NUMERIC)
+LANGUAGE sql
+AS $$
+    UPDATE konto SET saldo = saldo + summe WHERE id = k;
+    INSERT INTO buchung VALUES (NULL, k, summe);
+$$;
+
+CREATE PROCEDURE ueberweisung(von_id INTEGER, nach_id INTEGER, summe NUMERIC)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    UPDATE konto SET saldo = saldo - summe WHERE id = von_id;
+    UPDATE konto SET saldo = saldo + summe WHERE id = nach_id;
+    IF (SELECT saldo FROM konto WHERE id = von_id) < 0 THEN
+        RAISE EXCEPTION 'Deckung fehlt';   -- beide UPDATEs werden zurückgenommen
+    END IF;
+    INSERT INTO buchung VALUES (von_id, nach_id, summe);
+END;
+$$;
+
+CALL einzahlen(2, 5);
+CALL ueberweisung(1, 2, 30);
+SELECT * FROM konto ORDER BY id;          -- 70.00 und 55.00
+-- CALL ueberweisung(1, 2, 500);  -> ERROR: Deckung fehlt, nichts geändert
+-- Entfernen: DROP PROCEDURE ueberweisung(INTEGER, INTEGER, NUMERIC);
+'''
+
+[[entry]]
+name = "CREATE TRIGGER (PostgreSQL)"
+topic = "SQL"
+summary = "Trigger: Funktion RETURNS trigger plus CREATE TRIGGER … FOR EACH ROW, Protokolltabelle"
+keywords = "trigger auslöser create trigger returns trigger for each row execute function before after insert update delete new old tg_op protokoll log postgresql"
+runs = ["postgres"]
+text = '''
+-- Zwei Schritte: 1. Trigger-Funktion (ohne Parameter, RETURNS trigger),
+--                2. CREATE TRIGGER verbindet sie mit Tabelle und Ereignis.
+CREATE TABLE konto (id INTEGER PRIMARY KEY, saldo NUMERIC(10,2) NOT NULL);
+CREATE TABLE konto_log (
+    id       SERIAL PRIMARY KEY,
+    konto_id INTEGER,
+    alt      NUMERIC(10,2),
+    neu      NUMERIC(10,2),
+    aktion   TEXT,                           -- INSERT, UPDATE oder DELETE
+    zeit     TIMESTAMP NOT NULL DEFAULT now()
+);
+
+CREATE FUNCTION konto_protokoll() RETURNS trigger AS $$
+BEGIN
+    IF TG_OP = 'DELETE' THEN                 -- TG_OP: welches Ereignis
+        INSERT INTO konto_log (konto_id, alt, aktion) VALUES (OLD.id, OLD.saldo, TG_OP);
+        RETURN OLD;
+    END IF;
+    INSERT INTO konto_log (konto_id, alt, neu, aktion)
+    VALUES (NEW.id, CASE WHEN TG_OP = 'UPDATE' THEN OLD.saldo END, NEW.saldo, TG_OP);
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER konto_log_trg
+AFTER INSERT OR UPDATE OR DELETE ON konto
+FOR EACH ROW EXECUTE FUNCTION konto_protokoll();
+
+-- BEFORE-Trigger prüft/ändert die Zeile vor dem Speichern:
+CREATE FUNCTION nicht_negativ() RETURNS trigger AS $$
+BEGIN
+    IF NEW.saldo < 0 THEN
+        RAISE EXCEPTION 'Saldo von Konto % würde negativ', NEW.id;
+    END IF;
+    RETURN NEW;          -- BEFORE: NEW wird gespeichert; RETURN NULL verwirft die Zeile
+END;
+$$ LANGUAGE plpgsql;
+CREATE TRIGGER nicht_negativ_trg
+BEFORE UPDATE OF saldo ON konto
+FOR EACH ROW EXECUTE FUNCTION nicht_negativ();
+
+INSERT INTO konto VALUES (1, 100), (2, 20);
+UPDATE konto SET saldo = saldo - 30 WHERE id = 1;
+DELETE FROM konto WHERE id = 2;
+SELECT konto_id, alt, neu, aktion FROM konto_log ORDER BY id;
+-- UPDATE konto SET saldo = -5 WHERE id = 1;  -> ERROR: Saldo von Konto 1 würde negativ
+-- OLD: Zeile vorher (UPDATE, DELETE), NEW: nachher (INSERT, UPDATE).
+-- FOR EACH STATEMENT: einmal je Anweisung statt je Zeile (dort kein OLD/NEW).
+-- Vor PostgreSQL 11: EXECUTE PROCEDURE statt EXECUTE FUNCTION (geht weiterhin).
+-- Entfernen: DROP TRIGGER konto_log_trg ON konto;   SQLite-Form: Eintrag "CREATE TRIGGER (SQLite)"
+'''
+
+[[entry]]
+name = "CREATE TRIGGER (SQLite)"
+topic = "SQL"
+summary = "Trigger in SQLite: BEGIN … END direkt im CREATE TRIGGER, Protokolltabelle, RAISE"
+keywords = "trigger auslöser create trigger sqlite before after insert update delete new old raise abort protokoll log when"
+runs = ["sqlite"]
+text = '''
+-- SQLite: die Anweisungen stehen direkt zwischen BEGIN und END (keine Trigger-Funktion).
+CREATE TABLE konto (id INTEGER PRIMARY KEY, saldo REAL NOT NULL);
+CREATE TABLE konto_log (
+    id       INTEGER PRIMARY KEY,           -- zählt selbst hoch
+    konto_id INTEGER,
+    alt      REAL,
+    neu      REAL,
+    zeit     TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TRIGGER konto_log_upd
+AFTER UPDATE OF saldo ON konto
+FOR EACH ROW
+BEGIN
+    INSERT INTO konto_log (konto_id, alt, neu) VALUES (OLD.id, OLD.saldo, NEW.saldo);
+END;
+
+CREATE TRIGGER konto_nicht_negativ
+BEFORE UPDATE OF saldo ON konto
+FOR EACH ROW WHEN NEW.saldo < 0
+BEGIN
+    SELECT RAISE(ABORT, 'Saldo darf nicht negativ werden');
+END;
+
+INSERT INTO konto VALUES (1, 100), (2, 20);
+UPDATE konto SET saldo = saldo - 30 WHERE id = 1;
+SELECT konto_id, alt, neu FROM konto_log;
+-- UPDATE konto SET saldo = -5 WHERE id = 2;
+--   -> Runtime error near line …: Saldo darf nicht negativ werden (19)
+-- OLD/NEW wie in PostgreSQL; nur FOR EACH ROW; .schema konto zeigt auch die Trigger.
+-- Entfernen: DROP TRIGGER konto_log_upd;
+'''
+
+[[entry]]
+name = "SQL-Injection / Prepared Statement"
+topic = "SQL"
+summary = "Eingaben nie in den SQL-Text kleben: Platzhalter $1 bzw. ? (PREPARE/EXECUTE)"
+keywords = "injection sql injection einschleusen prepared statement vorbereitet platzhalter parameter bind prepare execute kommentar escape angriff sicherheit login"
+text = '''
+Gefährlich: die Eingabe wird Teil des SQL-Texts
+  sql = "SELECT * FROM nutzer WHERE name = '" + name + "' AND pw = '" + pw + "'"
+  name = admin' --
+    -> SELECT * FROM nutzer WHERE name = 'admin' --' AND pw = '…'
+       -- macht den Rest zum Kommentar: angemeldet ohne Passwort
+  name = x' OR '1'='1      -> … WHERE name = 'x' OR '1'='1' …   trifft jede Zeile
+  name = x'; DROP TABLE nutzer; --      wenn mehrere Anweisungen erlaubt sind
+
+Sicher: Prepared Statement – SQL-Text mit Platzhaltern, Werte getrennt
+(ein Wert wird nie als SQL gelesen, auch nicht mit ' oder --):
+  PostgreSQL:
+    PREPARE login(TEXT, TEXT) AS
+        SELECT * FROM nutzer WHERE name = $1 AND pw = $2;
+    EXECUTE login('admin'' --', 'egal');      findet niemanden
+    DEALLOCATE login;
+  C, libpq:   const char *werte[1] = { name };
+              PQexecParams(conn, "SELECT * FROM nutzer WHERE name = $1",
+                           1, NULL, werte, NULL, NULL, 0);
+  C, SQLite:  sqlite3_prepare_v2(db, "SELECT * FROM nutzer WHERE name = ?", -1, &st, NULL);
+              sqlite3_bind_text(st, 1, name, -1, SQLITE_TRANSIENT);
+  Python:     cur.execute("SELECT * FROM nutzer WHERE name = %s", (name,))   psycopg
+              cur.execute("SELECT * FROM nutzer WHERE name = ?", (name,))    sqlite3
+
+Notlösung Escaping: ' verdoppeln ('O''Neil'); PostgreSQL: quote_literal(x), format('%L', x).
+Tabellen-/Spaltennamen kann man nicht binden: gegen feste Liste prüfen (format('%I', x)).
+Dazu: Datenbank-Benutzer mit knappen Rechten (GRANT), Passwörter nur als Hash.
+'''
+
+[[entry]]
+name = "pg_dump / Sicherung einspielen"
+topic = "SQL"
+summary = "PostgreSQL sichern (pg_dump) und mit psql -f oder \\i einspielen; Inhalt einer Dump-Datei"
+keywords = "pg_dump dump sicherung backup export import wiederherstellen restore einspielen psql pg_restore pg_dumpall restrict unrestrict copy stdin set"
+text = '''
+pg_dump uni > uni.sql             Datenbank als SQL-Skript (Struktur, Daten, Rechte)
+pg_dump -t kunde uni > k.sql      nur eine Tabelle
+pg_dump -s uni > schema.sql       nur Struktur (-a: nur Daten)
+pg_dump --inserts uni > i.sql     INSERT statt COPY (langsamer, aber überall lesbar)
+pg_dump -Fc uni > uni.dump        eigenes Format: pg_restore -d uni2 uni.dump
+pg_dumpall > alles.sql            alle Datenbanken samt Rollen
+
+Einspielen in eine neue Datenbank:
+  createdb uni2
+  psql -d uni2 -f uni.sql          (auch: psql uni2 < uni.sql)
+  in psql:  \c uni2   dann  \i uni.sql
+  psql -v ON_ERROR_STOP=1 -d uni2 -f uni.sql   beim ersten Fehler aufhören
+
+Was in der Datei steht (Reihenfolge):
+  \restrict <zufall>        neu seit PostgreSQL 17.6 (auch 16.10, 15.14 …): sperrt
+                            Backslash-Befehle aus der Datei bis \unrestrict am Ende;
+                            älteres psql meldet: invalid command \restrict
+  SET statement_timeout = 0;  SET client_encoding = 'UTF8'; …   Sitzung einstellen
+  SELECT pg_catalog.set_config('search_path', '', false);  daher public.kunde
+  CREATE TABLE public.kunde (…);  ALTER TABLE public.kunde OWNER TO anna;
+  CREATE SEQUENCE …;  ALTER TABLE ONLY … SET DEFAULT nextval(…);
+  COPY public.kunde (id, name) FROM stdin;   Daten tabulatorgetrennt, Ende: \.
+  SELECT pg_catalog.setval('public.kunde_id_seq', 3, true);
+  ALTER TABLE ONLY public.kunde ADD CONSTRAINT kunde_pkey PRIMARY KEY (id);
+  CREATE INDEX …;  FOREIGN KEY …;  GRANT …;   (Schlüssel und Indizes erst nach den Daten)
+sqlite3 kann so eine Datei nicht lesen (\restrict, SET, COPY … FROM stdin).
+'''
+
+[[entry]]
+name = "GRANT / REVOKE"
+topic = "SQL"
+summary = "Rechte vergeben und entziehen, Rollen (Benutzer, Gruppen) in PostgreSQL"
+keywords = "grant revoke rechte berechtigung privileg rolle benutzer user gruppe create role public zugriff select insert update delete usage schema sequence with grant option"
+text = '''
+CREATE ROLE anna LOGIN PASSWORD 'geheim';   Benutzer = Rolle mit LOGIN (auch CREATE USER)
+CREATE ROLE team;                           Gruppe = Rolle ohne LOGIN
+GRANT team TO anna;                         anna bekommt alle Rechte von team
+
+GRANT SELECT ON kunde TO anna;
+GRANT SELECT, INSERT, UPDATE ON bestellung TO team;
+GRANT UPDATE (ort) ON kunde TO team;        nur diese Spalte
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO anna;   alle vorhandenen Tabellen
+GRANT USAGE ON SCHEMA lager TO anna;        Schema betreten (für Tabellen darin nötig)
+GRANT USAGE ON SEQUENCE bestellung_nr_seq TO team;    INSERT mit SERIAL-Spalte
+GRANT EXECUTE ON FUNCTION saldo_von(INTEGER) TO anna;
+GRANT SELECT ON kunde TO anna WITH GRANT OPTION;      darf das Recht weitergeben
+
+REVOKE INSERT ON bestellung FROM team;
+REVOKE ALL ON kunde FROM PUBLIC;            PUBLIC = jede Rolle
+REVOKE team FROM anna;
+
+Rechte: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER, ALL PRIVILEGES.
+Der Besitzer (wer die Tabelle angelegt hat) darf alles. Funktionen darf jeder ausführen,
+bis REVOKE EXECUTE … FROM PUBLIC.
+psql: \dp kunde zeigt die Rechte (anna=r/besitzer: r SELECT, a INSERT, w UPDATE, d DELETE,
+      * dahinter: WITH GRANT OPTION),
+      \du die Rollen.  SQLite kennt keine Benutzer: dort zählen die Dateirechte.
+'''
+
+[[entry]]
+name = "VIEW / MATERIALIZED VIEW"
+topic = "SQL"
+summary = "Sicht rechnet bei jedem Lesen neu, materialisierte speichert das Ergebnis (REFRESH)"
+keywords = "materialized view materialisiert sicht refresh aktualisieren zwischenspeichern view unterschied schnell veraltet postgresql"
+runs = ["postgres"]
+text = '''
+CREATE TABLE umsatz (kunde TEXT, betrag NUMERIC(10,2));
+INSERT INTO umsatz VALUES ('Lena', 10), ('Lena', 5), ('Omar', 7);
+
+-- VIEW: nur die gespeicherte Abfrage, jedes SELECT rechnet neu (immer aktuell)
+CREATE VIEW umsatz_v AS
+    SELECT kunde, SUM(betrag) AS summe FROM umsatz GROUP BY kunde;
+-- MATERIALIZED VIEW: das Ergebnis wird gespeichert (schnell, Index möglich),
+-- bleibt aber auf dem Stand bis REFRESH
+CREATE MATERIALIZED VIEW umsatz_mv AS
+    SELECT kunde, SUM(betrag) AS summe FROM umsatz GROUP BY kunde;
+
+INSERT INTO umsatz VALUES ('Omar', 100);
+SELECT * FROM umsatz_v ORDER BY kunde;     -- Omar 107.00
+SELECT * FROM umsatz_mv ORDER BY kunde;    -- Omar 7.00 (veraltet)
+REFRESH MATERIALIZED VIEW umsatz_mv;
+SELECT * FROM umsatz_mv ORDER BY kunde;    -- Omar 107.00
+
+CREATE UNIQUE INDEX ON umsatz_mv (kunde);
+REFRESH MATERIALIZED VIEW CONCURRENTLY umsatz_mv;   -- Lesen bleibt dabei möglich,
+                                                    -- braucht einen UNIQUE INDEX
+-- In eine VIEW schreiben geht nur bei einfachen Sichten (eine Tabelle, kein GROUP BY),
+-- in eine MATERIALIZED VIEW nie.
+-- DROP MATERIALIZED VIEW umsatz_mv;   psql: \dm
+-- SQLite hat keine: CREATE TABLE umsatz_mv AS SELECT …; (neu befüllen = neu anlegen)
+'''
+
+[[entry]]
+name = "Graph in Tabellen"
+topic = "SQL"
+summary = "Netz (wer kennt wen) als Kantentabelle: Kontakte zählen, kürzester Weg mit WITH RECURSIVE"
+keywords = "graph netz netzwerk kante knoten beziehung kennt freunde kontakte zählen grad kürzester weg pfad breitensuche rekursiv recursive kreis zyklus"
+runs = ["sqlite", "postgres"]
+text = '''
+-- Knoten in einer Tabelle, jede Kante (Verbindung) eine Zeile in einer zweiten.
+-- Ungerichtet (kennen sich gegenseitig): beide Richtungen eintragen.
+CREATE TABLE person (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+CREATE TABLE kennt (
+    von  INTEGER NOT NULL REFERENCES person(id),
+    nach INTEGER NOT NULL REFERENCES person(id),
+    PRIMARY KEY (von, nach)
+);
+INSERT INTO person VALUES (1, 'Ada'), (2, 'Ben'), (3, 'Cem'), (4, 'Dana'), (5, 'Eli');
+INSERT INTO kennt VALUES (1, 2), (2, 1), (2, 3), (3, 2), (3, 4), (4, 3), (1, 5), (5, 1);
+
+-- Kontakte je Person (Grad); LEFT JOIN: auch wer niemanden kennt (0)
+SELECT p.name, COUNT(k.nach) AS kontakte
+FROM person p LEFT JOIN kennt k ON k.von = p.id
+GROUP BY p.id, p.name
+ORDER BY kontakte DESC, p.name;
+
+-- Gemeinsame Bekannte von Ada (1) und Cem (3)
+SELECT p.name
+FROM kennt a JOIN kennt b ON b.nach = a.nach JOIN person p ON p.id = a.nach
+WHERE a.von = 1 AND b.von = 3;
+
+-- Kürzester Weg von Ada (1) zu Dana (4): Schritt für Schritt alle Wege verlängern
+WITH RECURSIVE weg(knoten, pfad, laenge) AS (
+    SELECT 1, CAST(',1,' AS TEXT), 0
+    UNION ALL
+    SELECT k.nach, w.pfad || k.nach || ',', w.laenge + 1
+    FROM weg w JOIN kennt k ON k.von = w.knoten
+    WHERE w.pfad NOT LIKE '%,' || k.nach || ',%'   -- keinen Knoten zweimal (Kreise)
+      AND w.laenge < 10                            -- Obergrenze für große Netze
+)
+SELECT pfad, laenge FROM weg WHERE knoten = 4 ORDER BY laenge LIMIT 1;   -- ,1,2,3,4, | 3
 '''
 
 # ===== C =====
