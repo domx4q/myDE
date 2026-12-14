@@ -1075,8 +1075,9 @@ pub fn makefile_use(text: &str, stem: &str, own_main: bool) -> MakeUse {
         Builds::Cross(cc) => {
             MakeUse::Skip(format!("Makefile baut nur mit {cc} (anderer Prozessor) – automatischer Bau"))
         }
-        // `all` and the program's name say "build" whatever the recipe runs.
-        Builds::Nothing if goal == "all" || goal == stem => MakeUse::Default,
+        // `all` and the program's name say "build" whatever the recipe runs; `all: skript.pdf`
+        // with a rule for the PDF builds a document.
+        Builds::Nothing if goal == "all" && !mk.makes_prereqs(&goal) || goal == stem => MakeUse::Default,
         Builds::Nothing => MakeUse::Skip(skip),
     }
 }
@@ -1218,6 +1219,11 @@ impl Makefile {
             }
             r.targets.iter().find_map(|t| pattern_stem(t, name)).map(|s| (r, s))
         })
+    }
+
+    /// True if a prerequisite of `name` has a rule of its own or a pattern rule.
+    fn makes_prereqs(&self, name: &str) -> bool {
+        self.rules_of(name).flat_map(|r| &r.prereqs).any(|p| self.index.contains_key(p) || self.pattern_for(p).is_some())
     }
 
     /// Takes `n` steps from the budget; false (and none left) when it does not reach.
@@ -2416,5 +2422,14 @@ mod review_fix_tests {
         // In the prerequisites a computed list still takes in every file.
         let m = "SRCS = $(wildcard *.c)\nprog: $(SRCS)\n\tgcc -o prog $(SRCS)\n";
         assert_eq!(makefile_use(m, "aufgabe", true), MakeUse::Default);
+    }
+
+    #[test]
+    fn all_for_a_document_is_no_build() {
+        let m = "all: skript.pdf\n\n%.pdf: %.tex\n\tpdflatex $<\n\nclean:\n\trm -f *.aux *.log\n";
+        assert!(skips(m, "aufgabe", true));
+        assert!(skips(m, "util", false));
+        // `all` without prerequisites that make knows still says "build".
+        assert_eq!(makefile_use("all:\n\t@echo vom-makefile\n", "main", true), MakeUse::Default);
     }
 }
