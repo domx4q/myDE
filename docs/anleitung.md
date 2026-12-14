@@ -257,7 +257,12 @@ PBM/PGM/PPM (`P1` bis `P6`) und XBM zeigt myDE selbst als Blockgrafik, in jedem 
   schreibt `test.pbm` neu, das Bild folgt. Gibt es die Datei noch nicht, wartet das Fenster auf sie.
   In einer `.c`-, `.h`- oder `.xbm`-Datei im Editor zeigt es das erste XBM-Array
   (`#define name_width`, `name_height`, `name_bits[] = { … }`) aus dem Text im Editor, auch
-  ungespeichert, und folgt beim Tippen. Ebenso eine im Editor offene Textform `P1` bis `P3`; die
+  ungespeichert, und folgt beim Tippen. Hat eine C-Datei kein eigenes XBM-Array, aber
+  `#include "bild.xbm"`, zeigt es diese Datei (nur das erste `#include "….xbm"`, nur ein Name ohne
+  Ordner im Ordner der C-Datei, nur wenn es sie gibt; die Statuszeile sagt „#include in …“).
+  Schreibt ein Programm (`Shift+F10`) in seinem Arbeitsordner eine `.pbm`/`.pgm`/`.ppm`, nennt das
+  Run-Fenster nach dem Ende „bild.pbm geschrieben – Bildvorschau: Ctrl+Shift+A „Bildvorschau““
+  (aus mit `[media] preview = false`). Ebenso eine im Editor offene Textform `P1` bis `P3`; die
   Binärformate `P4` bis `P6` und Tabs in der Hex-Ansicht zeigen die Datei auf der Platte. Ein
   Mausklick auf das Fenster bleibt dort (schließt es nicht); steht die Einfügemarke unter dem Fenster,
   zeigt das Terminal dort keinen Cursor – `Esc` schließt das Fenster.

@@ -198,3 +198,40 @@ fn sanitizer_hint_can_be_switched_off_and_skips_make() {
     let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
     assert!(text.contains("$ make") && text.contains("AddressSanitizer") && !text.contains(HINT), "{text}");
 }
+
+// ---- B5: a picture the program wrote ----
+
+/// Writes a 2×1 PBM next to itself (the working folder).
+const WRITES_PBM: &str = "#include <stdio.h>\nint main(void)\n{\n  FILE *f = fopen(\"bild.pbm\", \"w\");\n  \
+                          if (f == NULL)\n    return 1;\n  fprintf(f, \"P1\\n2 1\\n1 0\\n\");\n  fclose(f);\n  \
+                          printf(\"fertig\\n\");\n  return 0;\n}\n";
+
+/// After the run, each PBM/PGM/PPM the program wrote gets one line naming the picture window;
+/// an older picture in the folder gets none; `[media] preview = false` none at all.
+#[cfg(feature = "media")]
+#[test]
+fn a_picture_the_program_wrote_points_to_the_picture_window() {
+    if !has("gcc") {
+        return eprintln!("gcc fehlt – übersprungen");
+    }
+    let hint = "bild.pbm geschrieben – Bildvorschau: Ctrl+Shift+A „Bildvorschau“";
+    let root = project("pbm", "");
+    let old = root.join("alt.pgm");
+    fs::write(&old, "P2 1 1 255 0\n").unwrap();
+    let hour_ago = std::time::SystemTime::now() - Duration::from_secs(3600);
+    fs::File::options().write(true).open(&old).unwrap().set_modified(hour_ago).unwrap();
+    let mut a = app(&root, "t.c", WRITES_PBM);
+    let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+    assert!(text.contains("fertig") && text.contains(hint), "{text}");
+    assert!(text.find(hint).unwrap() > text.find("Prozess beendet").unwrap(), "{text}");
+    assert!(!text.contains("alt.pgm"), "{text}");
+    // A run that writes nothing new: no line.
+    let mut a = app(&root, "u.c", HELLO);
+    let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+    assert!(text.contains("hallo") && !text.contains("geschrieben"), "{text}");
+
+    let root = project("pbm-off", "[media]\npreview = false\n");
+    let mut a = app(&root, "t.c", WRITES_PBM);
+    let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+    assert!(text.contains("fertig") && !text.contains("geschrieben"), "{text}");
+}

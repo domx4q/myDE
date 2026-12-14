@@ -112,6 +112,8 @@ pub struct RunState {
     stopped: bool,
     /// Absolute row where the program's output starts.
     program_from: usize,
+    /// When the program was started: pictures it wrote are newer.
+    program_started: Option<std::time::SystemTime>,
     /// Program picked for make/CMake projects (this session).
     pub chosen: Option<PathBuf>,
     /// compile_flags.txt was offered (this session).
@@ -163,6 +165,7 @@ impl Default for RunState {
             run_after: false,
             stopped: false,
             program_from: 0,
+            program_started: None,
             chosen: None,
             flags_asked: false,
             debug_after: false,
@@ -194,6 +197,26 @@ pub(crate) fn sanitizer_summary(text: &str) -> Option<&str> {
 fn sanitizer_report(lines: &[String]) -> bool {
     sanitizer_summary(&lines.join("\n")).is_some()
         || lines.iter().any(|l| l.contains(": runtime error: ") && myde_core::locations::find(l).is_some())
+}
+
+/// Names of the PBM/PGM/PPM files in `dir` written since `since` (by the program that ran),
+/// sorted, at most three; a folder of more than 10000 entries is looked at only so far.
+#[cfg(feature = "media")]
+fn written_pictures(dir: &Path, since: std::time::SystemTime) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut names: Vec<String> = entries
+        .take(10_000)
+        .flatten()
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+            [".pbm", ".pgm", ".ppm"].iter().any(|x| name.ends_with(x))
+        })
+        .filter(|e| e.metadata().is_ok_and(|m| m.is_file() && m.modified().is_ok_and(|t| t >= since)))
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names.truncate(3);
+    names
 }
 
 /// What to do about a failed psql run (its output lines; English and German messages).
@@ -1071,6 +1094,7 @@ impl App {
         let env: Vec<(&str, &str)> = pairs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         let (rows, cols) = self.run.console.size();
         let spec = Spec { argv: &argv, cwd: &cwd, env: &env, env_remove: &[], stdin: input.as_deref() };
+        self.run.program_started = Some(std::time::SystemTime::now());
         match Proc::program(&spec, rows, cols, self.waker.clone()) {
             Ok(p) => {
                 self.run.console.attach(p, false);
@@ -1140,6 +1164,14 @@ impl App {
             if sanitizer_report(&own) {
                 let h = "Ohne Sanitizer wie in der Aufgabe: Ctrl+Shift+A „Ausführen wie in der Aufgabe“";
                 self.run.console.print(&format!("\x1b[33m{h}\x1b[0m\n"));
+            }
+        }
+        #[cfg(feature = "media")]
+        if self.config.media.preview {
+            let (dir, since) = (self.run.target.as_ref().map(|t| t.cwd.clone()), self.run.program_started);
+            for name in dir.zip(since).map(|(d, s)| written_pictures(&d, s)).unwrap_or_default() {
+                let h = format!("{name} geschrieben – Bildvorschau: Ctrl+Shift+A „Bildvorschau“");
+                self.run.console.print(&format!("\x1b[33m{}\x1b[0m\n", printable(&h)));
             }
         }
         // Sanitizer reports: the first place in the project's own files. `cargo run` repeats the
