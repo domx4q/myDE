@@ -435,6 +435,7 @@ darunter. Beispiele:
 | `0.1f`, `1e-3`, `0x1p3` | float und double: Vorzeichen, Exponent (mit Bias), Mantisse, gespeicherter Wert `0.100000001490116119384765625` |
 | `192.168.192.0/25` | Netzmaske, Netz, Broadcast, erster/letzter Host, Anzahl |
 | `255.255.240.0` | `/20` (oder „keine gültige Netzmaske“) |
+| `010.1.1.1`, `0.0.0.0` | Warnung: `ping` (inet_aton) liest `010` oktal = 8; `0.0.0.0` als Maske = `/0` |
 | `44696573206973742065696e` (auch `44 69 65 73`, `\x44\x69`) | die Bytes als Text „Dies ist ein“ |
 | `25928, 27756, 33` (markiert) | die Werte eines Felds als Bytes und Text („Hello, world!“) |
 | `cafe1234` (Caret) | Hex-Text, der mit einem Buchstaben beginnt: ab 8 Zeichen und mit mindestens einer Ziffer; `deadbeef` ist ein Wort – dafür markieren und „Wert untersuchen“ |

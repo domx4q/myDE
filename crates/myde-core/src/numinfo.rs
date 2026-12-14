@@ -613,8 +613,18 @@ fn ipv4_lines(s: &str) -> Option<Vec<String>> {
         format!("dezimal   {v}  (32 Bit)"),
         format!("binär     {:08b}.{:08b}.{:08b}.{:08b}", b[0], b[1], b[2], b[3]),
     ];
+    // `010.1.1.1`: inet_aton (ping, getaddrinfo) reads a leading 0 as octal.
+    let octal: Vec<String> = addr
+        .split('.')
+        .filter(|p| p.len() > 1 && p.starts_with('0'))
+        .map(|p| u32::from_str_radix(&p[1..], 8).map_or_else(|_| format!("{p} ungültig"), |o| format!("{p} = {o}")))
+        .collect();
+    if !octal.is_empty() {
+        l.push(format!("Achtung   führende 0: inet_aton (z. B. ping) liest oktal: {}", octal.join(", ")));
+    }
     let ones = v.leading_ones();
-    if prefix.is_none() && v != 0 && v.checked_shl(ones).unwrap_or(0) == 0 {
+    // 0.0.0.0 as a mask is /0.
+    if prefix.is_none() && v.checked_shl(ones).unwrap_or(0) == 0 {
         l.push(format!("Netzmaske = /{ones}  ({} Adressen im Netz)", 1u64 << (32 - ones)));
     } else if prefix.is_none() && b[0] == 255 {
         l.push("keine gültige Netzmaske (die Einsen stehen nicht zusammenhängend vorn)".into());
@@ -1214,5 +1224,15 @@ mod tests {
         let many = (0..600).map(|i| (i % 100).to_string()).collect::<Vec<_>>().join(", ");
         let t = text(&selection(&many).unwrap());
         assert!(t.contains("mehr als 512 Werte"), "{}", t.chars().take(200).collect::<String>());
+    }
+
+    /// Review doc K6: `010.1.1.1` is 8.1.1.1 for inet_aton; `0.0.0.0` as a mask is /0.
+    #[test]
+    fn ipv4_with_a_leading_zero_and_the_zero_mask() {
+        let t = lit("010.1.1.1");
+        assert!(t.contains("oktal") && t.contains("010 = 8"), "{t}");
+        assert!(lit("08.1.1.1").contains("08 ungültig"));
+        assert!(!lit("10.1.1.1").contains("oktal"));
+        assert!(lit("0.0.0.0").contains("Netzmaske = /0"), "{}", lit("0.0.0.0"));
     }
 }
