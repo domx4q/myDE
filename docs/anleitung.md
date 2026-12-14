@@ -503,8 +503,10 @@ erste Ziel, kein Muster wie `%.o`, nichts mit Punkt vorn wie `.PHONY`) muss für
 übersetzen – `gcc`, `cc`, `clang`, `$(CC)`, `make`, `cmake` im Befehl, auch über Vorbedingungen und
 eingebaute Regeln wie `prog: prog.c` – oder `all` bzw. wie die Datei heißen. Hat die Datei ein
 eigenes `main()`, muss das Makefile sie außerdem nennen (`aufgabe.c`, `aufgabe.o`, Ziel `aufgabe`,
-`$(wildcard …)`). Erreicht das Standardziel die Datei nicht, ein Ziel gleichen Namens baut sie aber,
-startet `make aufgabe`. Sonst – Standardziel wie `download`, `clean`, `flash`, nur ein Compiler für
+`$(wildcard …)`). Erreicht das Standardziel die Datei nicht, ein Ziel gleichen Namens baut sie aber
+(nennt `aufgabe.c`/`aufgabe.o` oder `-o aufgabe`), startet `make aufgabe`. Kommt irgendwo in der
+Kette ein Compiler für einen anderen Prozessor vor, gilt das ganze Makefile als fremd. Ein Makefile
+ohne eigene Ziele, nur mit `include`, nimmt weiter make. Sonst – Standardziel wie `download`, `clean`, `flash`, nur ein Compiler für
 einen anderen Prozessor (`avr-gcc`, `arm-none-eabi-gcc`, `-mmcu=`) oder ein Makefile nur für andere
 Programme – baut myDE automatisch wie ohne Makefile (mit `CMakeLists.txt` daneben: CMake), und die
 erste Zeile im Run-Fenster sagt warum, z. B. „Makefile baut aufgabe-2 nicht (Standardziel
@@ -533,8 +535,9 @@ globalen Optionen bleiben unter Ctrl+Alt+S › Bauen. `-m32` braucht `sudo apt i
 Klausurprogramme enthalten absichtlich undefiniertes Verhalten (Pufferüberlauf, `printf("%s", &s)`),
 und die Aufgabe fragt nach der Ausgabe mit `gcc -Wall datei.c`. Der normale Bau (`Shift+F10`) bricht
 dort mit AddressSanitizer ab. Diese Aktion baut dieselben Dateien nur mit `[build] plain_cflags`
-(Vorgabe `-Wall`) plus den Optionen des Projekts, die das Programm ändern (`-m32`, `-m64`, `-std=…`,
-`-D…`, `-U…`, `-I…` aus „Compiler-Optionen …“) und den Linker-Optionen (`-lm`), also ohne
+(Vorgabe `-Wall`) plus den Optionen aus `cflags` und „Compiler-Optionen …“, die das Programm ändern
+(`-m32`, `-m64`, `-std=…`, `-D…`, `-U…`, `-I…`, `-fno-stack-protector`, `-no-pie`, `-fno-pie`,
+`-static`, `-z …`), und den Linker-Optionen (`-lm`), also ohne
 `-fsanitize` und `-O3`, nach `build/<name>-plain` (getrennt vom normalen Bau) und startet es im
 Run-Fenster wie `Shift+F10`. Die erste Zeile sagt „Wie in der Aufgabe: ohne Sanitizer …“, darunter
 steht der ganze gcc-Befehl. `Ctrl+F5` wiederholt diese Variante, `Ctrl+F2` hält an, `Shift+F10`

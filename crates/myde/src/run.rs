@@ -279,6 +279,12 @@ impl App {
         if !self.save_all() {
             return self.set_error("Nicht alle Dateien gespeichert – nichts gebaut");
         }
+        // Only Ctrl+F5 repeats „wie in der Aufgabe“; from a helper file the last program builds as usual.
+        if !rerun {
+            if let Some(t) = self.run.target.as_mut() {
+                t.plain = false;
+            }
+        }
         // Rerun before anything ran starts the current file (Shift+F10 is taken by some terminals).
         let target = if rerun {
             self.replan_last().or_else(|| self.plan_target())
@@ -422,10 +428,10 @@ impl App {
             }
             return t;
         }
+        // `cflags` with the project's additions: of them only what changes the program.
         let b = self.build_config_for(&t.file);
-        let (opts, _) = crate::buildopts::load(&self.config_root(&t.file));
         let mut cflags = self.config.build.plain_cflags.clone();
-        cflags.extend(build::exercise_flags(&opts.add));
+        cflags.extend(build::exercise_flags(&b.cflags));
         let root = self.build_root(&t.file);
         let cc = if lang.id == "cpp" { &b.cxx } else { &b.cc };
         let (mut argv, out) = build::auto_command(cc, &cflags, &b.ldflags, &t.sources, &root);
@@ -875,7 +881,8 @@ impl App {
             }
             // Planned for the old subproject: build/ and the run configuration move along.
             if let Some(t) = self.run.pending_target.take() {
-                self.run.pending_target = self.plan_configured(&t.file).or(Some(t));
+                let again = self.plan_configured(&t.file).map(|n| if t.plain { self.as_exercise(n) } else { n });
+                self.run.pending_target = again.or(Some(t));
             }
         }
         match self.run.pending_target.take() {

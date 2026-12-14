@@ -481,6 +481,8 @@ impl App {
             let (argv, out) = build::auto_command(cc, &debug_cflags(&b.cflags), &b.ldflags, &target.sources, &root);
             target.steps = vec![crate::run::Step { argv: crate::run::with_byte_columns(argv), cwd: root }];
             target.program = Some(out);
+            // Debugged with myDE's flags even after „wie in der Aufgabe“.
+            target.plain = false;
         }
         self.run.debug_after = true;
         self.start_target(target, true);

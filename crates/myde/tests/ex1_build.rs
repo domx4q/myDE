@@ -262,3 +262,37 @@ fn run_as_in_the_exercise_in_a_makefile_project_runs_make() {
     assert!(a.status().unwrap_or_default().contains("nur für C und C++"), "{:?}", a.status());
     assert_eq!(a.run.phase, Phase::Idle);
 }
+
+/// The compile_flags.txt question on the first start keeps the plain build.
+#[test]
+fn run_as_in_the_exercise_stays_plain_after_the_compile_flags_question() {
+    if !has("gcc") {
+        return eprintln!("gcc fehlt – übersprungen");
+    }
+    let root = asan_project("plain-ask", "");
+    fs::remove_file(root.join("compile_flags.txt")).unwrap();
+    let mut a = app(&root, "main.c", HELLO);
+    key(&mut a, KeyCode::Char('a'), M::CONTROL | M::SHIFT);
+    for c in "wie in der aufgabe".chars() {
+        key(&mut a, KeyCode::Char(c), M::NONE);
+    }
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(matches!(a.overlay, myde::overlay::Overlay::Confirm(_)), "compile_flags.txt question");
+    let text = run_key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(text.contains("-o build/main-plain") && text.contains("hallo-aufgabe"), "{text}");
+}
+
+/// Shift+F10 in a helper file after the plain run builds the normal way again.
+#[test]
+fn shift_f10_from_a_helper_file_forgets_the_plain_build() {
+    if !has("gcc") {
+        return eprintln!("gcc fehlt – übersprungen");
+    }
+    let root = tmp("plain-helper", "");
+    fs::write(root.join("hilfe.c"), "int hilfe(void) { return 1; }\n").unwrap();
+    let mut a = app(&root, "main.c", HELLO);
+    assert!(run_as_exercise(&mut a).contains("-o build/main-plain"));
+    a.open(&root.join("hilfe.c"));
+    let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+    assert!(text.contains("-o build/main ") && !text.contains("Wie in der Aufgabe"), "{text}");
+}
