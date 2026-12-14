@@ -1090,6 +1090,8 @@ fn decide(mk: &Makefile, stem: &str, own_main: bool) -> MakeUse {
         // `all` and the program's name say "build" whatever the recipe runs; `all: skript.pdf`
         // with a rule for the PDF builds a document.
         Builds::Nothing if goal == "all" && !mk.makes_prereqs(&goal) || goal == stem => MakeUse::Default,
+        // A prerequisite left unexpanded (`$(SRCS:.c=)`): make's built-in rules may compile it.
+        Builds::Nothing if seen.iter().any(|t| t.contains('$')) => MakeUse::Default,
         Builds::Nothing => MakeUse::Skip(skip),
     }
 }
@@ -2548,5 +2550,12 @@ mod review_fix_tests {
         // After the first rule it does not.
         let m = "clean:\n\trm -f prog *.o\ninclude config.mk\n";
         assert!(skips(m, "prog", true));
+    }
+
+    #[test]
+    fn an_unresolved_prerequisite_list_means_make() {
+        let m = "SRCS := $(wildcard *.c)\nPROGS := $(SRCS:.c=)\nCFLAGS = -Wall -g\n\nprograms: $(PROGS)\n\nclean:\n\trm -f $(PROGS)\n";
+        assert_eq!(makefile_use(m, "aufgabe-1", true), MakeUse::Default);
+        assert_eq!(makefile_use(m, "util", false), MakeUse::Default);
     }
 }
