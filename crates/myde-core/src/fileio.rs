@@ -86,6 +86,8 @@ pub struct Loaded {
     pub mixed_endings: bool,
     pub read_only: Option<String>,
     pub stamp: Option<Stamp>,
+    /// A NUL byte in the first 8 KiB: shown lossy and read-only, or in the hex view.
+    pub binary: bool,
 }
 
 pub fn stamp(path: &Path) -> io::Result<Stamp> {
@@ -107,6 +109,7 @@ fn load_limited(path: &Path, max: u64) -> io::Result<Loaded> {
                 mixed_endings: false,
                 read_only: None,
                 stamp: None,
+                binary: false,
             });
         }
         Err(e) => return Err(e),
@@ -127,7 +130,8 @@ fn load_limited(path: &Path, max: u64) -> io::Result<Loaded> {
         bytes.truncate(max as usize);
         read_only = Some("Datei größer als 10 MB (gekürzt angezeigt)".to_string());
     }
-    if bytes[..bytes.len().min(8192)].contains(&0) {
+    let binary = bytes[..bytes.len().min(8192)].contains(&0);
+    if binary {
         read_only.get_or_insert_with(|| "Binärdatei".to_string());
     }
     let mut encoding = Encoding::Utf8;
@@ -154,7 +158,7 @@ fn load_limited(path: &Path, max: u64) -> io::Result<Loaded> {
     let line_ending = if crlf > lf { LineEnding::CrLf } else { LineEnding::Lf };
     let text = if crlf > 0 { text.replace("\r\n", "\n") } else { text };
     let mixed_endings = crlf > 0 && lf > 0;
-    Ok(Loaded { text, line_ending, encoding, mixed_endings, read_only, stamp: Some(Stamp::of(&meta)) })
+    Ok(Loaded { text, line_ending, encoding, mixed_endings, read_only, stamp: Some(Stamp::of(&meta)), binary })
 }
 
 /// The error of a path without a file, also when a file took the place of its folder.
@@ -185,6 +189,19 @@ pub fn read_bytes(path: &Path, max: u64) -> io::Result<Vec<u8>> {
         return Err(io::Error::new(io::ErrorKind::InvalidData, format!("Datei zu groß (über {} KB)", max / 1024)));
     }
     Ok(bytes)
+}
+
+/// The first `max` bytes of a regular file (the hex view), its size and stamp; never blocks on
+/// a FIFO put in its place.
+pub fn read_prefix(path: &Path, max: u64) -> io::Result<(Vec<u8>, u64, Stamp)> {
+    let f = fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path)?;
+    let meta = f.metadata()?;
+    if !meta.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "keine normale Datei (Pipe oder Gerät)"));
+    }
+    let mut bytes = Vec::new();
+    f.take(max).read_to_end(&mut bytes)?;
+    Ok((bytes, meta.len(), Stamp::of(&meta)))
 }
 
 /// `Loaded::read_only` of a file that may become writable again (`chmod +w`).
@@ -370,10 +387,29 @@ mod tests {
     }
 
     #[test]
+    fn prefix_of_a_file_stops_at_the_cap_and_knows_the_size() {
+        let d = tmp("prefix");
+        let f = d.join("b");
+        fs::write(&f, [7u8; 100]).unwrap();
+        let (bytes, size, stamp) = read_prefix(&f, 40).unwrap();
+        assert_eq!((bytes.len(), size), (40, 100));
+        assert_eq!(Some(stamp), self::stamp(&f).ok());
+        assert_eq!(read_prefix(&f, 1000).unwrap().0.len(), 100);
+        assert!(read_prefix(&d, 10).is_err(), "a folder");
+        assert!(read_prefix(&d.join("missing"), 10).is_err());
+    }
+
+    #[test]
     fn binary_is_read_only() {
         let d = tmp("bin");
         fs::write(d.join("b"), [0u8, 1, 2]).unwrap();
-        assert!(load(&d.join("b")).unwrap().read_only.is_some());
+        let l = load(&d.join("b")).unwrap();
+        assert!(l.read_only.is_some() && l.binary);
+        // Larger than the editable limit: still known as binary, not only as cut.
+        fs::write(d.join("big"), [0u8; 100]).unwrap();
+        assert!(load_limited(&d.join("big"), 50).unwrap().binary);
+        fs::write(d.join("t"), "text").unwrap();
+        assert!(!load(&d.join("t")).unwrap().binary);
     }
 
     #[test]

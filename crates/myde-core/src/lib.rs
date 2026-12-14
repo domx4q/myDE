@@ -16,6 +16,7 @@ pub mod fileops;
 pub mod folds;
 pub mod fuzzy;
 pub mod git;
+pub mod hexdump;
 pub mod hippie;
 pub mod history;
 pub mod journal;
