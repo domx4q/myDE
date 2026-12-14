@@ -661,6 +661,23 @@ fn a_program_make_rewrote_is_makes_again() {
     assert!(text.contains("$ make") && text.contains("MAKE-OUT"), "{text}");
 }
 
+/// Review round 5 R5-1: the automatic build wrote build/main, then a Makefile names exactly that
+/// target and is up to date: the program is make's target, it runs (no „Kein Programm gefunden“).
+#[test]
+fn an_own_build_that_is_a_target_of_the_makefile_runs_after_make() {
+    if !has("gcc") || !has("make") {
+        return eprintln!("gcc/make fehlt – übersprungen");
+    }
+    let root = tmp("owntarget", "");
+    let src = "#include <stdio.h>\nint main(void) { puts(\"MAIN-OUT\"); return 0; }\n";
+    let mut a = app(&root, "main.c", src);
+    let first = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+    assert!(first.contains("MAIN-OUT") && !first.contains("$ make"), "{first}");
+    fs::write(root.join("Makefile"), "build/main: main.c\n\tmkdir -p build\n\t$(CC) -Wall -o $@ $<\n").unwrap();
+    let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+    assert!(text.contains("$ make") && text.contains("MAIN-OUT"), "{text}");
+}
+
 /// The automatic build of `file` (`makefile = "never"`), in its own session.
 fn stale_auto_build_of(root: &Path, file: &str, text: &str) {
     let cfg = root.join("config/config.toml");

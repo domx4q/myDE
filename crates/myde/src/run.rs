@@ -907,8 +907,16 @@ impl App {
         // CMake, in its build/ only its targets.
         let list = self.run.auto_builds.clone();
         let cmake = t.kind == Kind::CMake;
+        // A program the Makefile names as a target is make's, even one myDE wrote first.
+        let owned = match t.kind {
+            Kind::Make => build::makefile_in(&root)
+                .and_then(|m| myde_core::fileio::read_bytes(&m, 1 << 20).ok())
+                .map(|b| build::makefile_targets(&String::from_utf8_lossy(&b), &root))
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
         let made = |found: Vec<PathBuf>| {
-            let found = build::without_auto_builds(found, &list);
+            let found = build::without_auto_builds(found, &list, &owned);
             if cmake { build::cmake_targets(found, &root) } else { found }
         };
         let mut found = if t.kind == Kind::CMake { made(build::programs(&root.join("build"), 3)) } else { Vec::new() };

@@ -892,11 +892,26 @@ pub fn record_auto_build(list: &Path, program: &Path) {
 /// Of the programs `found` after make or CMake, those not left behind by myDE's own build: a
 /// program in `list` whose stamp is unchanged is myDE's, not the tool's. One that make wrote anew
 /// (another stamp) is make's again.
-pub fn without_auto_builds(found: Vec<PathBuf>, list: &Path) -> Vec<PathBuf> {
+/// `owned`: programs that are explicit targets of the tool (`makefile_targets`); such a path is
+/// the tool's even when myDE wrote it first (make says „up to date“ and keeps it).
+pub fn without_auto_builds(found: Vec<PathBuf>, list: &Path, owned: &[PathBuf]) -> Vec<PathBuf> {
     let mine = auto_builds(list);
     let unchanged =
         |p: &PathBuf| mine.iter().any(|(m, s)| m == p && crate::fileio::stamp(p).is_ok_and(|now| now == *s));
-    found.into_iter().filter(|p| !unchanged(p)).collect()
+    found.into_iter().filter(|p| owned.contains(p) || !unchanged(p)).collect()
+}
+
+/// The explicit targets of the Makefile `text` in `root` (variables expanded; no pattern rules,
+/// no special targets like `.PHONY`), as paths below `root`.
+pub fn makefile_targets(text: &str, root: &Path) -> Vec<PathBuf> {
+    let mk = Makefile::parse(text);
+    let special = |t: &str| t.starts_with('.') && t[1..].chars().next().is_some_and(|c| c.is_ascii_uppercase());
+    mk.rules
+        .iter()
+        .flat_map(|r| &r.targets)
+        .filter(|t| !t.is_empty() && !t.contains('%') && !t.contains('$') && !special(t))
+        .map(|t| root.join(t.trim_start_matches("./")))
+        .collect()
 }
 
 /// Of the programs `found` after CMake in `root`, those in CMake's folder `build/` that are a
@@ -2831,12 +2846,21 @@ mod round3_tests {
         let names =
             |v: Vec<PathBuf>| v.iter().map(|p| p.strip_prefix(&d).unwrap().display().to_string()).collect::<Vec<_>>();
         // Nothing noted (no list yet): all count.
-        assert_eq!(names(without_auto_builds(found(), &list)), ["build/main", "build/app", "prog"]);
+        assert_eq!(names(without_auto_builds(found(), &list, &[])), ["build/main", "build/app", "prog"]);
         record_auto_build(&list, &d.join("build/main"));
-        assert_eq!(names(without_auto_builds(found(), &list)), ["build/app", "prog"]);
+        assert_eq!(names(without_auto_builds(found(), &list, &[])), ["build/app", "prog"]);
         // Written anew by make (another size): make's again.
         std::fs::write(d.join("build/main"), "make's").unwrap();
-        assert_eq!(names(without_auto_builds(found(), &list)), ["build/main", "build/app", "prog"]);
+        assert_eq!(names(without_auto_builds(found(), &list, &[])), ["build/main", "build/app", "prog"]);
+        // An explicit Makefile target is make's, even unchanged from myDE's build.
+        record_auto_build(&list, &d.join("build/main"));
+        assert_eq!(
+            names(without_auto_builds(found(), &list, &[d.join("build/main")])),
+            ["build/main", "build/app", "prog"]
+        );
+        let mk = "BUILD = build\n$(BUILD)/main: main.c\n\tcc -o $@ $<\n.PHONY: clean\nclean:\n\trm -f x\n%.o: %.c\n\tcc -c $<\n";
+        assert_eq!(makefile_targets(mk, &d), [d.join("build/main"), d.join("clean")]);
+        assert_eq!(makefile_targets("./prog: a.o\n", &d), [d.join("prog")]);
         // CMake: only its targets in build/.
         assert_eq!(names(cmake_targets(found(), &d)), ["build/app", "prog"]);
         std::fs::remove_dir_all(&d).unwrap();
