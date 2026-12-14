@@ -901,21 +901,23 @@ impl App {
     /// The program to start after a make/CMake build, or `None` (question asked or none found).
     fn find_program(&mut self, t: &Target) -> Option<PathBuf> {
         let root = self.build_root(&t.file);
-        // An old program of the automatic build (`build/<name>`) is none of make's or CMake's
-        // (CMake writes to build/ itself).
+        // An old program of the automatic build (`build/<name>`) is none of make's or CMake's.
         let read = |m: PathBuf| myde_core::fileio::read_bytes(&m, 1 << 20).ok();
-        let writes = match t.kind {
-            Kind::Make => Some(
-                build::makefile_in(&root)
-                    .and_then(read)
-                    .is_some_and(|b| build::makefile_writes_build(&String::from_utf8_lossy(&b))),
-            ),
-            Kind::CMake => Some(true),
+        let text = match t.kind {
+            Kind::Make => build::makefile_in(&root).and_then(read),
+            Kind::CMake => read(root.join("CMakeLists.txt")),
+            _ => None,
+        }
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .unwrap_or_default();
+        let by = match t.kind {
+            Kind::Make => Some(build::BuiltBy::Make(&text)),
+            Kind::CMake => Some(build::BuiltBy::CMake(&text)),
             _ => None,
         };
         let start = self.run.build_start;
-        let made = |found: Vec<PathBuf>| match writes {
-            Some(w) => build::without_auto_builds(found, &root, w, start),
+        let made = |found: Vec<PathBuf>| match by {
+            Some(by) => build::without_auto_builds(found, &root, by, start),
             None => found,
         };
         let mut found = if t.kind == Kind::CMake { made(build::programs(&root.join("build"), 3)) } else { Vec::new() };

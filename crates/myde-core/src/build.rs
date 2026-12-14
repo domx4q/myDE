@@ -856,20 +856,35 @@ pub enum Choice {
 }
 
 /// The program named like the current file, the only one, or a question.
-/// Of the programs `found` after `make` in `root`, those not left behind by myDE's automatic
-/// build: `build/<name>` beside a source `<name>.c` (`.cpp`, `.cc`, `.cxx`) is its output, an old
-/// one never wins over make's program. Only when the Makefile writes to `build/` itself
-/// (`makefile_writes_build`) does such a program count, and only if new since `since` (the start
-/// of this build).
-pub fn without_auto_builds(found: Vec<PathBuf>, root: &Path, writes_build: bool, since: SystemTime) -> Vec<PathBuf> {
+/// The build tool that ran, with the text of its Makefile / CMakeLists.txt.
+#[derive(Clone, Copy, Debug)]
+pub enum BuiltBy<'a> {
+    Make(&'a str),
+    CMake(&'a str),
+}
+
+/// Of the programs `found` after make or CMake in `root`, those not left behind by myDE's
+/// automatic build: `build/<name>` beside a source `<name>.c` (`.cpp`, `.cc`, `.cxx`) is its
+/// output, an old one never wins over the tool's program. It counts only if the tool may have
+/// made it: a Makefile that names a `build` folder made it since `since` (the start of this build)
+/// or names `build/<name>` itself; a CMakeLists.txt names `<name>` (a target).
+pub fn without_auto_builds(found: Vec<PathBuf>, root: &Path, by: BuiltBy, since: SystemTime) -> Vec<PathBuf> {
     let out = root.join("build");
     let auto = |p: &PathBuf| {
         let Some(name) = p.file_name().and_then(|n| n.to_str()).filter(|_| p.parent() == Some(out.as_path())) else {
             return false;
         };
-        let source = C_SOURCES.1.iter().chain(CPP_SOURCES.1).any(|e| root.join(format!("{name}.{e}")).is_file());
+        if !C_SOURCES.1.iter().chain(CPP_SOURCES.1).any(|e| root.join(format!("{name}.{e}")).is_file()) {
+            return false;
+        }
         let new = || std::fs::metadata(p).and_then(|m| m.modified()).is_ok_and(|t| t >= since);
-        source && !(writes_build && new())
+        let words =
+            |text: &'_ str, w: &str| text.split(|c: char| c.is_whitespace() || "()\"';:=|".contains(c)).any(|x| x == w);
+        let kept = match by {
+            BuiltBy::Make(text) => makefile_writes_build(text) && (new() || words(text, &format!("build/{name}"))),
+            BuiltBy::CMake(text) => words(text, name),
+        };
+        !kept
     };
     found.into_iter().filter(|p| !auto(p)).collect()
 }
@@ -2786,17 +2801,18 @@ mod round3_tests {
         let names =
             |v: Vec<PathBuf>| v.iter().map(|p| p.strip_prefix(&d).unwrap().display().to_string()).collect::<Vec<_>>();
         let now = SystemTime::now();
+        let make = |text: &str, since| names(without_auto_builds(found(), &d, BuiltBy::Make(text), since));
         // build/main beside main.c is the automatic build's; build/app and prog are not.
-        assert_eq!(names(without_auto_builds(found(), &d, false, now)), ["build/app", "prog"]);
-        // The Makefile writes to build/ too: only a new build/main counts.
-        assert_eq!(
-            names(without_auto_builds(found(), &d, true, now + Duration::from_secs(3600))),
-            ["build/app", "prog"]
-        );
-        assert_eq!(
-            names(without_auto_builds(found(), &d, true, SystemTime::UNIX_EPOCH)),
-            ["build/main", "build/app", "prog"]
-        );
+        assert_eq!(make("app: main.o\n", now), ["build/app", "prog"]);
+        // The Makefile writes to build/ too: a new build/main counts, or one it names.
+        let later = now + Duration::from_secs(3600);
+        assert_eq!(make("app: build/main.o\n", later), ["build/app", "prog"]);
+        assert_eq!(make("app: build/main.o\n", SystemTime::UNIX_EPOCH), ["build/main", "build/app", "prog"]);
+        assert_eq!(make("build/main: main.c\n", later), ["build/main", "build/app", "prog"]);
+        // CMake: a target of that name.
+        let cmake = |text: &str| names(without_auto_builds(found(), &d, BuiltBy::CMake(text), later));
+        assert_eq!(cmake("add_executable(main main.c)\n"), ["build/main", "build/app", "prog"]);
+        assert_eq!(cmake("add_executable(app app.c)\n"), ["build/app", "prog"]);
         assert!(makefile_writes_build("build/%.o: %.c | build\n") && makefile_writes_build("OUT = build\n"));
         assert!(!makefile_writes_build("prog: prog.c\n\tgcc -o prog prog.c # rebuild\n"));
         std::fs::remove_dir_all(&d).unwrap();
