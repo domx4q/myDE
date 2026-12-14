@@ -954,20 +954,22 @@ pub fn missing_tool(cmd: &str) -> String {
     format!("{cmd} nicht gefunden (sudo apt install {pkg})")
 }
 
-/// The compiler flags that change what the program is (`-m32`, `-m64`, `-std=…`, `-D…`, `-U…`,
-/// `-I…`, and for stack experiments `-fno-stack-protector`, `-no-pie`, `-fno-pie`, `-static`,
-/// `-z …`): the build "as in the exercise" keeps them and leaves out the rest (`-O3`, `-g`,
-/// sanitizers). `-D X`, `-I dir` and `-z execstack` as two words stay together.
+/// The compiler flags that change what the program is (`-m32`, `-m64`, `-std=…`/`--std=…`, `-ansi`,
+/// `-D…`, `-U…`, `-I…`, `-isystem …`, and for stack experiments `-fno-stack-protector`, `-no-pie`,
+/// `-fno-pie`, `-static`, `-z …`, `-Wl,-z,…`): the build "as in the exercise" keeps them and leaves
+/// out the rest (`-O3`, `-g`, sanitizers). `-D X`, `-I dir`, `-isystem dir` and `-z execstack` as
+/// two words stay together.
 pub fn exercise_flags(add: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     let mut it = add.iter();
     while let Some(f) = it.next() {
-        if ["-D", "-U", "-I", "-z"].contains(&f.as_str()) {
+        if ["-D", "-U", "-I", "-z", "-isystem"].contains(&f.as_str()) {
             if let Some(v) = it.next() {
                 out.extend([f.clone(), v.clone()]);
             }
-        } else if ["-m32", "-m64", "-fno-stack-protector", "-no-pie", "-fno-pie", "-static"].contains(&f.as_str())
-            || ["-std=", "-D", "-U", "-I"].iter().any(|p| f.starts_with(p))
+        } else if ["-m32", "-m64", "-ansi", "-fno-stack-protector", "-no-pie", "-fno-pie", "-static"]
+            .contains(&f.as_str())
+            || ["-std=", "--std=", "-D", "-U", "-I", "-isystem", "-z", "-Wl,-z,"].iter().any(|p| f.starts_with(p))
         {
             out.push(f.clone());
         }
@@ -1250,7 +1252,9 @@ impl Makefile {
 
     /// True if a prerequisite of `name` has a rule of its own or a pattern rule.
     fn makes_prereqs(&self, name: &str) -> bool {
-        self.rules_of(name).flat_map(|r| &r.prereqs).any(|p| self.index.contains_key(p) || self.pattern_for(p).is_some())
+        self.rules_of(name)
+            .flat_map(|r| &r.prereqs)
+            .any(|p| self.index.contains_key(p) || self.pattern_for(p).is_some())
     }
 
     /// Takes `n` steps from the budget; false (and none left) when it does not reach.
@@ -1414,13 +1418,7 @@ impl Makefile {
     /// does not start with `.` (`.PHONY`, `.SUFFIXES`).
     fn default_goal(&self) -> Option<String> {
         let set = self.vars.get(".DEFAULT_GOAL").and_then(|g| self.words(g).into_iter().next());
-        set.or_else(|| {
-            self.rules
-                .iter()
-                .flat_map(|r| &r.targets)
-                .find(|t| goal_candidate(t))
-                .cloned()
-        })
+        set.or_else(|| self.rules.iter().flat_map(|r| &r.targets).find(|t| goal_candidate(t)).cloned())
     }
 
     /// What building `name` compiles, its prerequisites included; `seen` collects the targets.
@@ -2521,7 +2519,8 @@ mod review_fix_tests {
 
     #[test]
     fn a_cross_compiler_only_in_a_conditional_is_no_cross_build() {
-        let m = "CC = gcc\nCFLAGS = -Wall\nifdef MCU\nCC = avr-gcc\nCFLAGS += -mmcu=$(MCU)\nendif\n\nprog: prog.o util.o\n";
+        let m =
+            "CC = gcc\nCFLAGS = -Wall\nifdef MCU\nCC = avr-gcc\nCFLAGS += -mmcu=$(MCU)\nendif\n\nprog: prog.o util.o\n";
         assert_eq!(makefile_use(m, "prog", true), MakeUse::Default);
         assert_eq!(makefile_use(m, "util", false), MakeUse::Default);
         // Unconditional, it is.
@@ -2557,5 +2556,14 @@ mod review_fix_tests {
         let m = "SRCS := $(wildcard *.c)\nPROGS := $(SRCS:.c=)\nCFLAGS = -Wall -g\n\nprograms: $(PROGS)\n\nclean:\n\trm -f $(PROGS)\n";
         assert_eq!(makefile_use(m, "aufgabe-1", true), MakeUse::Default);
         assert_eq!(makefile_use(m, "util", false), MakeUse::Default);
+    }
+
+    #[test]
+    fn exercise_flags_keep_the_dialect_and_the_stack_flags() {
+        let add: Vec<String> =
+            ["-ansi", "--std=c89", "-isystem", "inc", "-zexecstack", "-Wl,-z,execstack", "-O2", "-g", "-isystem"]
+                .map(String::from)
+                .to_vec();
+        assert_eq!(exercise_flags(&add), ["-ansi", "--std=c89", "-isystem", "inc", "-zexecstack", "-Wl,-z,execstack"]);
     }
 }

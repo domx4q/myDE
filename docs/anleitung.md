@@ -643,8 +643,9 @@ Klausurprogramme enthalten absichtlich undefiniertes Verhalten (Pufferüberlauf,
 und die Aufgabe fragt nach der Ausgabe mit `gcc -Wall datei.c`. Der normale Bau (`Shift+F10`) bricht
 dort mit AddressSanitizer ab. Diese Aktion baut dieselben Dateien nur mit `[build] plain_cflags`
 (Vorgabe `-Wall`) plus den Optionen aus `cflags` und „Compiler-Optionen …“, die das Programm ändern
-(`-m32`, `-m64`, `-std=…`, `-D…`, `-U…`, `-I…`, `-fno-stack-protector`, `-no-pie`, `-fno-pie`,
-`-static`, `-z …`), und den Linker-Optionen (`-lm`), also ohne
+(`-m32`, `-m64`, `-std=…`, `--std=…`, `-ansi`, `-D…`, `-U…`, `-I…`, `-isystem …`,
+`-fno-stack-protector`, `-no-pie`, `-fno-pie`, `-static`, `-z …`, `-Wl,-z,…`), und den
+Linker-Optionen (`-lm`), also ohne
 `-fsanitize` und `-O3`, nach `build/<name>-plain` (getrennt vom normalen Bau) und startet es im
 Run-Fenster wie `Shift+F10`. Die erste Zeile sagt „Wie in der Aufgabe: ohne Sanitizer …“, darunter
 steht der ganze gcc-Befehl. `Ctrl+F5` wiederholt diese Variante, `Ctrl+F2` hält an, `Shift+F10`
