@@ -559,12 +559,11 @@ impl App {
             return (build::detect(root), None);
         }
         let own_main = build::has_main(&self.read_text(path).unwrap_or_default());
-        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let mode = build::MakeMode::parse(&self.config.build.makefile).unwrap_or(build::MakeMode::Auto);
         // Lossy: only names and commands count; at most 1 MB (a FIFO or device: make as before).
         let read =
             |m: &Path| myde_core::fileio::read_bytes(m, 1 << 20).ok().map(|b| String::from_utf8_lossy(&b).into_owned());
-        build::detect_for(root, &stem, own_main, mode, &self.config.build.upload_tools, &read)
+        build::detect_for(root, path, own_main, mode, &self.config.build.upload_tools, &read)
     }
 
     /// Target for `path` with the project as it is now.

@@ -670,3 +670,21 @@ fn stale_auto_build_of(root: &Path, file: &str, text: &str) {
     assert!(run_key(&mut a, KeyCode::F(10), M::SHIFT).contains("Prozess beendet mit Code 0"));
     fs::write(&cfg, normal).unwrap();
 }
+/// Review round 4 C: the CMakeLists.txt names sub/main.c; the open file is the root's main.c.
+#[test]
+fn a_cmake_source_in_another_folder_is_another_file() {
+    if !has("gcc") {
+        return eprintln!("gcc fehlt – übersprungen");
+    }
+    let root = tmp("cmsub", "");
+    fs::create_dir_all(root.join("sub")).unwrap();
+    fs::write(root.join("sub/main.c"), prog_out("SUB-APP-OUT")).unwrap();
+    fs::write(
+        root.join("CMakeLists.txt"),
+        "cmake_minimum_required(VERSION 3.10)\nproject(p C)\nadd_executable(app sub/main.c)\n",
+    )
+    .unwrap();
+    let mut a = app(&root, "main.c", &prog_out("ROOT-MAIN-OUT"));
+    let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+    assert!(text.contains("CMakeLists.txt baut main nicht") && text.contains("ROOT-MAIN-OUT"), "{text}");
+}

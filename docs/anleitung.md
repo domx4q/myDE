@@ -640,7 +640,10 @@ Programme – baut myDE automatisch wie ohne Makefile (mit `CMakeLists.txt` dane
 erste Zeile im Run-Fenster sagt warum, z. B. „Makefile baut aufgabe-2 nicht (Standardziel
 „download“) – automatischer Bau“. Das gilt für `Shift+F10`, `Ctrl+F9` und `Shift+F9`; in der Datei
 `Makefile` selbst startet `Shift+F10` immer `make`. Ebenso bei CMake: Hat die Datei ein eigenes
-`main()` und nennt die `CMakeLists.txt` sie nirgends (`aufgabe-2.c`, auch mit Ordner) und holt keine
+`main()` und nennt die `CMakeLists.txt` sie nirgends mit ihrem Pfad relativ zu sich (`aufgabe-2.c`,
+`./aufgabe-2.c`, `${CMAKE_CURRENT_SOURCE_DIR}/aufgabe-2.c`; eine Datei in `src/` als
+`src/aufgabe-2.c` – ein `sub/aufgabe-2.c` ist eine andere Datei, ein Pfad mit einer anderen
+Variablen wie `${SRC_DIR}/aufgabe-2.c` zählt nicht) und holt keine
 Dateien per `file(GLOB …)`/`aux_source_directory`, baut myDE sie automatisch („CMakeLists.txt baut
 aufgabe-2 nicht – automatischer Bau“). Unterordner mit eigener `CMakeLists.txt`
 (`add_subdirectory`) liest myDE nicht. Einstellbar mit `[build] makefile` (siehe
