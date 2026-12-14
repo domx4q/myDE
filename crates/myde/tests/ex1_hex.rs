@@ -494,3 +494,32 @@ fn a_six_megabyte_binary_stays_fast() {
     assert!(slowest < Duration::from_secs(1), "a key took {slowest:?}");
     let _ = fs::remove_dir_all(&d);
 }
+
+/// Replace in Path over a file in the hex view: skipped, and the message names why.
+#[cfg(feature = "find-in-path")]
+#[test]
+fn replace_in_path_names_the_hex_view_as_the_reason_to_skip() {
+    let d = tmp("rip");
+    fs::write(d.join("a.c"), "int count;\n").unwrap();
+    fs::write(d.join("b.c"), "int count;\n").unwrap();
+    let mut a = app_cfg(&d, &["a.c", "b.c"], "");
+    toggle(&mut a);
+    assert!(a.docs[1].hex.is_some() && a.docs[0].hex.is_none());
+    key(&mut a, KeyCode::Char('r'), M::CONTROL | M::SHIFT);
+    typ(&mut a, "count");
+    let t0 = Instant::now();
+    while !matches!(&a.overlay, Overlay::FindPath(st) if st.done && st.due.is_none() && st.hits.len() == 2) {
+        assert!(t0.elapsed() < Duration::from_secs(10), "search finishes");
+        a.tick(Instant::now() + Duration::from_secs(1));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    key(&mut a, KeyCode::Tab, M::NONE);
+    typ(&mut a, "total");
+    key(&mut a, KeyCode::Enter, M::CONTROL | M::ALT);
+    key(&mut a, KeyCode::Enter, M::NONE);
+    let msg = a.status().unwrap_or_default().to_string();
+    assert!(msg.starts_with("1 Treffer in 1 Datei ersetzt"), "{msg}");
+    assert!(msg.contains("1 übersprungen – Hex-Ansicht (schreibgeschützt)") && !msg.contains("geändert"), "{msg}");
+    assert_eq!(fs::read_to_string(d.join("b.c")).unwrap(), "int count;\n", "the file in the hex view is untouched");
+    let _ = fs::remove_dir_all(&d);
+}
