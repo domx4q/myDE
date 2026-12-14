@@ -523,3 +523,21 @@ fn replace_in_path_names_the_hex_view_as_the_reason_to_skip() {
     assert_eq!(fs::read_to_string(d.join("b.c")).unwrap(), "int count;\n", "the file in the hex view is untouched");
     let _ = fs::remove_dir_all(&d);
 }
+
+/// A raw P4 without NUL bytes opened in the hex view: its text view stays read-only, or a CR/LF in
+/// the pixel bytes would be changed by a save.
+#[test]
+fn a_binary_without_nul_stays_read_only_out_of_the_hex_view() {
+    let d = tmp("p4-ro");
+    let raw = b"P4\n16 2\n\x0d\x0a\x81\x84";
+    fs::write(d.join("b.pbm"), raw).unwrap();
+    let mut a = app_cfg(&d, &["b.pbm"], "");
+    assert!(a.docs[0].hex.is_some());
+    toggle(&mut a);
+    assert!(a.docs[0].hex.is_none());
+    assert_eq!(a.docs[0].doc.read_only.as_deref(), Some("Binärdatei"));
+    typ(&mut a, "x");
+    ctrl(&mut a, 's');
+    assert_eq!(fs::read(d.join("b.pbm")).unwrap(), raw, "the file is untouched");
+    let _ = fs::remove_dir_all(&d);
+}
