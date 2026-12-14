@@ -1508,13 +1508,15 @@ fn recipe_builds(line: &str) -> Builds {
 }
 
 /// Native (make and CMake count: they build) or cross compiler `word` (`avr-gcc`,
-/// `arm-none-eabi-gcc`; `x86_64-linux-gnu-gcc` is native on x86_64).
+/// `arm-none-eabi-gcc`; `x86_64-linux-gnu-gcc` and the host's wrappers `musl-gcc`, `colorgcc` are
+/// native; `ccache`/`distcc` run the next word).
 fn compiler(word: &str) -> Option<Builds> {
     let w = word.trim_start_matches(['@', '-', '+']);
     let base = w.rsplit('/').next().unwrap_or(w);
     // gcc-14, clang-18
     let name = base.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.').trim_end_matches('-');
-    if ["cc", "gcc", "g++", "c++", "clang", "clang++", "tcc", "make", "gmake", "cmake"].contains(&name) {
+    let native = ["cc", "gcc", "g++", "c++", "clang", "clang++", "tcc", "make", "gmake", "cmake"];
+    if native.contains(&name) || ["musl-gcc", "musl-clang", "colorgcc"].contains(&name) {
         return Some(Builds::Native);
     }
     let cross =
@@ -2459,5 +2461,14 @@ mod review_fix_tests {
         }
         assert_eq!(makefile_use(&m, "prog", true), MakeUse::Default);
         assert_eq!(makefile_use(&m, "aufgabe", true), MakeUse::Default);
+    }
+
+    #[test]
+    fn host_compiler_wrappers_are_native() {
+        for cc in ["musl-gcc", "musl-clang", "colorgcc", "ccache gcc", "distcc gcc"] {
+            let m = format!("CC = {cc}\nprog: prog.c\n\t$(CC) -static -o $@ $<\n");
+            assert_eq!(makefile_use(&m, "prog", true), MakeUse::Default, "{cc}");
+        }
+        assert!(skips("CC = ccache avr-gcc\nprog: prog.c\n\t$(CC) -o $@ $<\n", "prog", true));
     }
 }
