@@ -1085,12 +1085,11 @@ pub fn makefile_use_with(text: &str, stem: &str, own_main: bool, upload: &[Strin
 }
 
 fn decide(mk: &Makefile, stem: &str, own_main: bool, upload: &[String]) -> MakeUse {
-    // An included file read before the first own goal may give the default goal: unknown, so make
-    // as before.
-    if mk.includes && !mk.vars.contains_key(".DEFAULT_GOAL") {
-        return MakeUse::Default;
-    }
     let Some(goal) = mk.default_goal() else {
+        // The rules may all come from an included file: unknown, so make as before.
+        if mk.includes {
+            return MakeUse::Default;
+        }
         return MakeUse::Skip("Makefile hat kein Ziel – automatischer Bau".into());
     };
     let mut seen = std::collections::HashSet::new();
@@ -1157,7 +1156,7 @@ struct Makefile {
     /// A target or prerequisite list is computed (`$(wildcard …)`, `$(shell …)`, `$(SRCS:.c=)`):
     /// any file may belong to it.
     open_list: bool,
-    /// `include` before the first rule that can be the default goal: it may come from elsewhere.
+    /// `include`: rules may come from elsewhere.
     includes: bool,
     /// Values assigned inside conditionals: they name files, but set nothing that is already set.
     cond_values: Vec<String>,
@@ -1191,7 +1190,6 @@ impl Makefile {
         };
         let mut lines = text.lines().map(|l| l.strip_suffix('\r').unwrap_or(l));
         let (mut current, mut define, mut cond): (Option<usize>, bool, usize) = (None, false, 0);
-        let mut own_goal = false;
         while let Some(first) = lines.next() {
             let mut line = first.to_string();
             // An odd number of backslashes at the end continues the line.
@@ -1234,7 +1232,7 @@ impl Makefile {
                     continue;
                 }
                 "include" | "-include" | "sinclude" | "vpath" | "unexport" | "undefine" | "endef" => {
-                    mk.includes |= word.ends_with("include") && !own_goal;
+                    mk.includes |= word.ends_with("include");
                     current = None;
                     continue;
                 }
@@ -1242,7 +1240,6 @@ impl Makefile {
                 _ => {}
             }
             current = mk.add_line(code, cond > 0);
-            own_goal |= current.is_some_and(|r| mk.rules[r].targets.iter().any(|t| goal_candidate(t)));
         }
         for (i, r) in mk.rules.iter().enumerate() {
             for t in r.targets.iter().filter(|t| !t.contains('%')) {
@@ -1505,7 +1502,13 @@ impl Makefile {
     /// does not start with `.` (`.PHONY`, `.SUFFIXES`).
     fn default_goal(&self) -> Option<String> {
         let set = self.vars.get(".DEFAULT_GOAL").and_then(|g| self.words(g).into_iter().next());
-        set.or_else(|| self.rules.iter().flat_map(|r| &r.targets).find(|t| goal_candidate(t)).cloned())
+        set.or_else(|| {
+            self.rules
+                .iter()
+                .flat_map(|r| &r.targets)
+                .find(|t| !t.contains('%') && (!t.starts_with('.') || t.contains('/')))
+                .cloned()
+        })
     }
 
     /// What building `name` compiles, its prerequisites included; `seen` collects the targets.
@@ -1612,11 +1615,6 @@ fn top_level(s: &str, chars: &[u8]) -> Option<usize> {
         i += 1;
     }
     None
-}
-
-/// A target that can be the default goal: no pattern, no special target (`.PHONY`).
-fn goal_candidate(t: &str) -> bool {
-    !t.contains('%') && (!t.starts_with('.') || t.contains('/'))
 }
 
 /// What `%` stands for when pattern target `pattern` matches `name`.
@@ -2641,15 +2639,6 @@ mod review_fix_tests {
         // `-o name`, `name.c` and `name.o` in a recipe do.
         let m = "all: x\nx:\n\tgcc -c util.c\n\tgcc -o aufgabe aufgabe.c util.o\n";
         assert_eq!(makefile_use(m, "aufgabe", true), MakeUse::Default);
-    }
-
-    #[test]
-    fn an_include_before_the_first_rule_may_set_the_goal() {
-        let m = "include config.mk\nclean:\n\trm -f prog *.o\n";
-        assert_eq!(makefile_use(m, "prog", true), MakeUse::Default);
-        // After the first rule it does not.
-        let m = "clean:\n\trm -f prog *.o\ninclude config.mk\n";
-        assert!(skips(m, "prog", true));
     }
 
     #[test]

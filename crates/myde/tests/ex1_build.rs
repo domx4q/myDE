@@ -396,3 +396,26 @@ fn an_exercise_named_plain_and_the_exercise_build_live_side_by_side() {
     let text = run_as_exercise(&mut a);
     assert!(text.contains("hallo-aufgabe"), "{text}");
 }
+
+// ---- Fix round 3: when unsure, the automatic build of this file; make's program otherwise ----
+
+/// Review round 2/3 (R12): shared flags included before the rules; a second exercise beside the
+/// Makefile's program is built on its own, also again after an edit.
+#[test]
+fn an_include_does_not_make_another_exercise_run_the_makefiles_program() {
+    if !has("gcc") {
+        return eprintln!("gcc fehlt – übersprungen");
+    }
+    let root = tmp("incl", "");
+    fs::write(root.join("common.mk"), "CFLAGS = -Wall\n").unwrap();
+    fs::write(root.join("Makefile"), "include common.mk\nall: prog\nprog: prog.c\n\t$(CC) $(CFLAGS) -o $@ $<\n")
+        .unwrap();
+    fs::write(root.join("prog.c"), HELLO).unwrap();
+    let mut a = app(&root, "aufgabe-2.c", &INTS.replace("INTEGERS-OUT", "AUFGABE-V1"));
+    let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+    assert!(!text.contains("$ make") && text.contains("AUFGABE-V1"), "{text}");
+    std::thread::sleep(Duration::from_millis(1100));
+    let mut b = app(&root, "aufgabe-2.c", &INTS.replace("INTEGERS-OUT", "AUFGABE-V2"));
+    let text = run_key(&mut b, KeyCode::F(10), M::SHIFT);
+    assert!(text.contains("AUFGABE-V2") && !text.contains("hallo-aufgabe"), "{text}");
+}
