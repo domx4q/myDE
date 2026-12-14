@@ -619,3 +619,76 @@ fn a_raw_p4_without_the_hex_view_is_read_only_too() {
     assert_eq!(fs::read(&f).unwrap(), raw, "the file is untouched");
     let _ = fs::remove_dir_all(&d);
 }
+
+/// Text that only starts like a raw netpbm header stays editable text, with and without the hex
+/// view (Latin-1 as Latin-1); plain P1–P3 too.
+#[test]
+fn text_starting_like_a_netpbm_header_stays_editable() {
+    let d = tmp("n2");
+    let cases: &[(&str, &[u8])] = &[
+        ("plan.txt", b"P4 2024 Projektplan\n- Aufgabe 1\n"),
+        ("punkte.txt", b"P5 3 Punkte fuer Aufgabe 2\nP6 4 Punkte\n"),
+        ("notiz.md", b"P6\n# Ueberschrift\nText\n"),
+        ("daten.txt", b"P4 12 13 14\nP5 1 2 3\n"),
+        ("liste.csv", b"P4\t17\tMueller\n"),
+        ("readme.txt", b"P4 Projektplan\n"),
+        ("latin1.txt", b"P5 2 \xc4pfel\n"),
+        ("main.c", b"P4\n#include <stdio.h>\nint main(void) { return 0; }\n"),
+        ("a.pbm", b"P1\n2 2\n0 1\n1 0\n"),
+        ("b.pgm", b"P2\n2 1\n255\n0 255\n"),
+        ("c.ppm", b"P3 1 1 255 1 2 3\n"),
+    ];
+    for extra in ["", "[editor]\nhex_view_binary = false\n"] {
+        for (n, t) in cases {
+            fs::write(d.join(n), t).unwrap();
+        }
+        let names: Vec<&str> = cases.iter().map(|c| c.0).collect();
+        let mut a = app_cfg(&d, &names, extra);
+        for (n, t) in cases {
+            let i = a.docs.iter().position(|dv| dv.doc.path.ends_with(n)).unwrap();
+            assert!(
+                a.docs[i].hex.is_none() && a.docs[i].doc.read_only.is_none(),
+                "{n} {extra:?}: {:?}",
+                a.docs[i].doc.read_only
+            );
+            if *n == "latin1.txt" {
+                assert!(a.docs[i].doc.contents().contains("Äpfel"), "{n}: read as Latin-1");
+            }
+            a.activate(i);
+            key(&mut a, KeyCode::Home, M::CONTROL);
+            typ(&mut a, "Z");
+            ctrl(&mut a, 's');
+            let mut want = b"Z".to_vec();
+            want.extend_from_slice(t);
+            assert_eq!(fs::read(d.join(n)).unwrap(), want, "{n} {extra:?}: saved as typed");
+        }
+        a.force_quit();
+    }
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// Real raw images (also P5/P6 and a P4 with a comment) stay read-only on every way in, also the
+/// background tab Replace in Path opens.
+#[test]
+fn real_raw_netpbm_images_stay_read_only_in_background_tabs() {
+    let d = tmp("n4");
+    let cases: &[(&str, &[u8])] = &[
+        ("a.pgm", b"P5\n2 1\n255\n\x0d\x0a"),
+        ("b.ppm", b"P6 1 1 255\n\x0d\x0a\x41"),
+        ("c.pbm", b"P4\n# c\n8 1\n\x0a"),
+    ];
+    for (n, t) in cases {
+        fs::write(d.join(n), t).unwrap();
+    }
+    let mut a = app_cfg(&d, &[], "[editor]\nhex_view_binary = false\n");
+    for (n, t) in cases {
+        let i = a.open_background(&d.join(n)).unwrap();
+        assert_eq!(a.docs[i].doc.read_only.as_deref(), Some("Binärdatei"), "{n}");
+        a.activate(i);
+        typ(&mut a, "Z");
+        a.save_all();
+        assert_eq!(fs::read(d.join(n)).unwrap(), *t, "{n}");
+    }
+    a.force_quit();
+    let _ = fs::remove_dir_all(&d);
+}

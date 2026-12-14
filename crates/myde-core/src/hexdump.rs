@@ -87,15 +87,57 @@ pub fn find(bytes: &[u8], needle: &[u8], max: usize) -> Vec<(usize, usize)> {
     out
 }
 
-/// A raw netpbm image (`P4`/`P5`/`P6`, then blanks and the width): its pixel bytes need not hold
-/// a NUL, so the editor's binary test alone would show a P4 file as ISO-8859-1 text.
-pub fn raw_netpbm(head: &[u8]) -> bool {
-    let rest = match head {
-        [b'P', b'4'..=b'6', rest @ ..] => rest,
+/// A raw netpbm image (`P4`/`P5`/`P6`): its pixel bytes need not hold a NUL, so the editor's
+/// binary test alone would show it as text. Only a whole header counts – magic, width, height (and
+/// maxval 1..=65535 for P5/P6), blanks or `#` comments before each number, exactly one blank after
+/// the last – followed by at least the bytes the pixels need (`len`: the file's length, `head` may
+/// be cut). Text that only starts like one (`P4 2024 Projektplan`) stays text.
+pub fn raw_netpbm(head: &[u8], len: u64) -> bool {
+    // Comments longer than this are no image header (keeps the scan bounded).
+    const HEADER_MAX: usize = 4096;
+    let kind = match head {
+        [b'P', k @ b'4'..=b'6', ..] => *k,
         _ => return false,
     };
-    let start = rest.iter().position(|b| !b.is_ascii_whitespace());
-    start.is_some_and(|i| i > 0 && (rest[i].is_ascii_digit() || rest[i] == b'#'))
+    let head = &head[..head.len().min(HEADER_MAX)];
+    let mut at = 2;
+    let mut nums = [0u64; 3];
+    for n in nums.iter_mut().take(if kind == b'4' { 2 } else { 3 }) {
+        let start = at;
+        loop {
+            match head.get(at) {
+                Some(c) if c.is_ascii_whitespace() => at += 1,
+                Some(b'#') => match head[at..].iter().position(|&c| c == b'\n') {
+                    Some(k) => at += k + 1,
+                    None => return false,
+                },
+                _ => break,
+            }
+        }
+        let digits = head[at..].iter().take_while(|c| c.is_ascii_digit()).count();
+        // Ten digits fit in u64 without overflow.
+        if at == start || digits == 0 || digits > 10 {
+            return false;
+        }
+        *n = head[at..at + digits].iter().fold(0, |v, &d| v * 10 + u64::from(d - b'0'));
+        at += digits;
+    }
+    // Exactly one blank ends the header; the pixel data follow it.
+    if !head.get(at).is_some_and(|c| c.is_ascii_whitespace()) {
+        return false;
+    }
+    let [w, h, maxval] = nums;
+    if w == 0 || h == 0 || (kind != b'4' && !(1..=65535).contains(&maxval)) {
+        return false;
+    }
+    let need = match kind {
+        b'4' => w.div_ceil(8).checked_mul(h),
+        _ => {
+            let per = if maxval < 256 { 1 } else { 2 } * if kind == b'6' { 3 } else { 1 };
+            w.checked_mul(h).and_then(|p| p.checked_mul(per))
+        }
+    };
+    need.is_some_and(|n| len.saturating_sub(at as u64 + 1) >= n)
 }
 
 /// `0x1f0` (also `0X1F0`): a byte offset for "Gehe zu".
@@ -200,14 +242,48 @@ mod tests {
 
     #[test]
     fn raw_netpbm_images_are_known_by_their_header() {
-        assert!(raw_netpbm(b"P4\n14 14\n\xff\x80"));
-        assert!(raw_netpbm(b"P6 2 2 255 abc"));
-        assert!(raw_netpbm(b"P5\n# GIMP\n3 3\n255\n"));
-        assert!(!raw_netpbm(b"P1\n2 2\n0 1\n1 0\n"), "plain (text) PBM");
-        assert!(!raw_netpbm(b"P4 Projekt\n"));
-        assert!(!raw_netpbm(b"P4"));
-        assert!(!raw_netpbm(b"P42 1"));
-        assert!(!raw_netpbm(b""));
+        let raw = |d: &[u8]| raw_netpbm(d, d.len() as u64);
+        // Header, one blank, then at least the pixel bytes the header asks for.
+        assert!(raw(b"P4\n14 2\n\xff\x80\x0d\x0a"));
+        assert!(raw(b"P4\n16 2\n\x0d\x0a\x81\x84"));
+        assert!(raw(b"P4\n# c\n8 1\n\x0a"));
+        assert!(raw(b"P6 2 1 255 abcdef"));
+        assert!(raw(b"P6 1 1 255\n\x0d\x0a\x41"));
+        assert!(raw(b"P5\n# GIMP\n3 1\n# max\n255\n\x00\x01\x02"));
+        assert!(raw(b"P5 1 1 65535\n\x01\x02"), "two bytes per sample above 255");
+        assert!(raw(b"P4 8 1 \xff\xff"), "more bytes than needed (another image after it)");
+        // A file cut when loading: the file's length counts, not what was read.
+        assert!(raw_netpbm(b"P4\n800 600\n\x00", 11 + 100 * 600));
+        assert!(!raw_netpbm(b"P4\n800 600\n\x00", 11 + 100 * 600 - 1));
+        assert!(!raw(b"P1\n2 2\n0 1\n1 0\n"), "plain (text) PBM");
+        // Text that only starts like a header.
+        for t in [
+            &b"P4 2024 Projektplan\n- Aufgabe 1\n"[..],
+            b"P5 3 Punkte fuer Aufgabe 2\nP6 4 Punkte\n",
+            b"P6\n# Ueberschrift\nText\n",
+            b"P4 12 13 14\nP5 1 2 3\n",
+            b"P4\t17\tMueller\n",
+            b"P4 Projektplan\n",
+            b"P5 2 \xc4pfel\n",
+            b"P4\n#include <stdio.h>\nint main(void) { return 0; }\n",
+            b"P4 8 1\n",
+            b"P4 8 1",
+            b"P4 0 1\n\xff",
+            b"P5 1 1 0\n\x00",
+            b"P5 1 1 65536\n\x00\x00",
+            b"P6 99999999999999999999 1 255\n",
+            b"P4",
+            b"P42 1",
+            b"",
+        ] {
+            assert!(!raw(t), "{:?}", String::from_utf8_lossy(t));
+        }
+        // Huge sizes never overflow; a long comment is no header.
+        assert!(!raw_netpbm(b"P6 4294967295 4294967295 65535\n", u64::MAX));
+        let mut long = b"P4\n#".to_vec();
+        long.extend(std::iter::repeat_n(b'x', 100_000));
+        long.extend_from_slice(b"\n8 1\n\xff");
+        assert!(!raw(&long));
     }
 
     #[test]

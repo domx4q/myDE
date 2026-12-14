@@ -133,7 +133,8 @@ fn load_limited(path: &Path, max: u64) -> io::Result<Loaded> {
     }
     // A raw PBM/PGM/PPM may hold no NUL, but CR/LF in its pixel data would change on a save: a
     // binary too. Set before the write protection, which a `chmod +w` lifts while running.
-    let binary = bytes[..bytes.len().min(8192)].contains(&0) || crate::hexdump::raw_netpbm(&bytes);
+    let binary = bytes[..bytes.len().min(8192)].contains(&0)
+        || crate::hexdump::raw_netpbm(&bytes, meta.len().max(bytes.len() as u64));
     if binary {
         read_only.get_or_insert_with(|| "Binärdatei".to_string());
     }
