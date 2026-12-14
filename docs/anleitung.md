@@ -901,8 +901,8 @@ jedes Worts im Befehl, auch in einem Shell-Kommentar, und führt nichts davon au
 **`[sql] postgres_words`** (Vorgabe `["CREATE FUNCTION", "CREATE PROCEDURE", "CREATE OR REPLACE",
 "LANGUAGE plpgsql", "RETURNS trigger", "EXECUTE FUNCTION", "EXECUTE PROCEDURE", "SET statement_timeout",
 "SET search_path", "\\"]`): Bricht sqlite3 eine `.sql`-Datei mit einem Syntaxfehler ab und steht
-eines dieser Wörter in der Anweisung, die sqlite3 unter dem Fehler zeigt (ganze Wörter, Groß/klein
-egal; `"\\"`: die Anweisung beginnt mit einem psql-Befehl wie `\restrict`), schreibt das Run-Fenster
+eines dieser Wörter in der Anweisung, die sqlite3 unter dem Fehler zeigt (ganze Wörter außerhalb
+von Strings und Kommentaren, Groß/klein egal; `"\\"`: die Anweisung beginnt mit einem psql-Befehl wie `\restrict`), schreibt das Run-Fenster
 „PostgreSQL-Syntax – für psql „-- postgres: <datenbank>“ in die ersten Zeilen schreiben“. Eigene
 Wörter dazuschreiben (z. B. `"ILIKE"`), `[]` schaltet den Hinweis ab; ein Eintrag ohne Buchstaben
 meldet `myde --check`.
