@@ -117,8 +117,19 @@ fn token_at(chars: &[char], col: usize) -> Option<(usize, usize)> {
                 }
             }
         } else if is_word(c) {
+            let s = i;
             while i < n && is_word(chars[i]) {
                 i += 1;
+            }
+            // `cafe1234` (xxd -p, a key): a hex string starting with a letter, if it is long and
+            // has a digit (`deadbeef` stays a word).
+            let w = &chars[s..i];
+            let hex = w.len() >= 8 && w.iter().all(char::is_ascii_hexdigit) && w.iter().any(char::is_ascii_digit);
+            if hex && s <= col && col <= i {
+                hit = Some((s, i));
+                if col < i {
+                    break;
+                }
             }
         } else {
             i += 1;
@@ -1166,5 +1177,17 @@ mod tests {
         assert!(t.contains("„..A“"), "{t}");
         let t = text(&selection("41 c3 a4 ff 42").unwrap());
         assert!(t.contains("„Aä.B“"), "{t}");
+    }
+
+    /// Review doc K4: a hex string starting with a letter, at least 8 digits, one of them a digit.
+    #[test]
+    fn a_hex_string_that_starts_with_a_letter() {
+        let line = "key cafe1234 x";
+        let i = at(line, 6).expect("cafe1234");
+        assert_eq!(i.title, "cafe1234");
+        assert!(text(&i).contains("big-endian     0xCAFE1234"), "{}", text(&i));
+        assert_eq!(at("deadbeef", 2), None, "no digit: a word");
+        assert_eq!(at("x abc123 y", 4), None, "too short");
+        assert_eq!(at("x cafe12345 y", 4), None, "odd count: no bytes");
     }
 }
