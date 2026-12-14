@@ -474,3 +474,61 @@ fn after_an_edit_make_runs_the_new_program() {
     let text = run_key(&mut b, KeyCode::F(10), M::SHIFT);
     assert!(text.contains("VERSION-2"), "stale program ran after an edit:\n{text}");
 }
+
+/// The automatic build (`makefile = "never"`) of main.c leaves build/main behind.
+fn stale_auto_build(root: &Path) {
+    let cfg = root.join("config/config.toml");
+    let normal = fs::read_to_string(&cfg).unwrap();
+    fs::write(&cfg, format!("{normal}makefile = \"never\"\n")).unwrap();
+    let stale = FROMMAKE.replace("#error nicht von make gebaut", "").replace("MAKE-APP-OUT", "STALE-AUTO-OUT");
+    let mut a = app(root, "main.c", &stale);
+    assert!(run_key(&mut a, KeyCode::F(10), M::SHIFT).contains("STALE-AUTO-OUT"));
+    assert!(root.join("build/main").is_file());
+    fs::write(&cfg, normal).unwrap();
+}
+
+/// Review round 3 R6 (N5): after make, myDE's own build/<file> from an earlier automatic build
+/// never wins over make's program, also when the Makefile writes to build/ itself.
+#[test]
+fn after_make_the_automatic_builds_old_program_does_not_run() {
+    if !has("gcc") || !has("make") {
+        return eprintln!("gcc/make fehlt – übersprungen");
+    }
+    let makefiles = [
+        "CFLAGS=-Wall -DFROM_MAKE\napp: main.o util.o\n\t$(CC) -o $@ $^\n",
+        "CFLAGS=-Wall -DFROM_MAKE\napp: build/main.o build/util.o\n\t$(CC) -o $@ $^\nbuild/%.o: %.c\n\tmkdir -p build\n\t\
+         $(CC) $(CFLAGS) -c -o $@ $<\n",
+    ];
+    for mk in makefiles {
+        let root = tmp("stale", "");
+        util(&root);
+        fs::write(root.join("Makefile"), mk).unwrap();
+        stale_auto_build(&root);
+        let mut a = app(&root, "main.c", FROMMAKE);
+        let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+        assert!(text.contains("$ make") && text.contains("MAKE-APP-OUT") && !text.contains("STALE"), "{mk}\n{text}");
+        // Up to date: make builds nothing, its program still runs.
+        let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+        assert!(text.contains("MAKE-APP-OUT") && !text.contains("STALE"), "{mk}\n{text}");
+    }
+}
+
+/// A Makefile whose program is build/app keeps it, also when make has nothing to do.
+#[test]
+fn a_program_the_makefile_writes_to_build_still_runs() {
+    if !has("gcc") || !has("make") {
+        return eprintln!("gcc/make fehlt – übersprungen");
+    }
+    let root = tmp("buildapp", "");
+    util(&root);
+    fs::write(
+        root.join("Makefile"),
+        "CFLAGS=-Wall -DFROM_MAKE\nbuild/app: main.c util.c\n\tmkdir -p build\n\t$(CC) $(CFLAGS) -o $@ $^\n",
+    )
+    .unwrap();
+    let mut a = app(&root, "main.c", FROMMAKE);
+    for _ in 0..2 {
+        let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+        assert!(text.contains("$ make") && text.contains("MAKE-APP-OUT"), "{text}");
+    }
+}

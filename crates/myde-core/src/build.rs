@@ -7,6 +7,7 @@ use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
+use std::time::SystemTime;
 
 /// gcc ≥ 11 counts columns in display cells (a tab up to the next multiple of 8); this makes it
 /// count bytes, which myDE can map to chars.
@@ -855,6 +856,29 @@ pub enum Choice {
 }
 
 /// The program named like the current file, the only one, or a question.
+/// Of the programs `found` after `make` in `root`, those not left behind by myDE's automatic
+/// build: `build/<name>` beside a source `<name>.c` (`.cpp`, `.cc`, `.cxx`) is its output, an old
+/// one never wins over make's program. Only when the Makefile writes to `build/` itself
+/// (`makefile_writes_build`) does such a program count, and only if new since `since` (the start
+/// of this build).
+pub fn without_auto_builds(found: Vec<PathBuf>, root: &Path, writes_build: bool, since: SystemTime) -> Vec<PathBuf> {
+    let out = root.join("build");
+    let auto = |p: &PathBuf| {
+        let Some(name) = p.file_name().and_then(|n| n.to_str()).filter(|_| p.parent() == Some(out.as_path())) else {
+            return false;
+        };
+        let source = C_SOURCES.1.iter().chain(CPP_SOURCES.1).any(|e| root.join(format!("{name}.{e}")).is_file());
+        let new = || std::fs::metadata(p).and_then(|m| m.modified()).is_ok_and(|t| t >= since);
+        source && !(writes_build && new())
+    };
+    found.into_iter().filter(|p| !auto(p)).collect()
+}
+
+/// True if the Makefile `text` names a `build` folder (`build/%.o`, `BUILD = build`).
+pub fn makefile_writes_build(text: &str) -> bool {
+    text.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-')).any(|w| w == "build")
+}
+
 pub fn choose(mut cands: Vec<PathBuf>, stem: Option<&str>) -> Choice {
     if let Some(stem) = stem {
         if let Some(p) = cands.iter().find(|p| p.file_name().and_then(|n| n.to_str()) == Some(stem)) {
@@ -2718,5 +2742,39 @@ mod round2_tests {
         let own = ["my-flasher".to_string()];
         assert!(matches!(makefile_use_with("all:\n\tmy-flasher x\n", "main", true, &own), MakeUse::Skip(_)));
         assert_eq!(makefile_use_with("all:\n\tavrdude x\n", "main", true, &own), MakeUse::Default);
+    }
+}
+
+#[cfg(test)]
+mod round3_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn an_old_program_of_the_automatic_build_is_none_of_makes() {
+        let d = std::env::temp_dir().join(format!("myde-round3-auto-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("build")).unwrap();
+        for f in ["main.c", "build/main", "build/app", "prog"] {
+            std::fs::write(d.join(f), "x").unwrap();
+        }
+        let found = || ["build/main", "build/app", "prog"].map(|f| d.join(f)).to_vec();
+        let names =
+            |v: Vec<PathBuf>| v.iter().map(|p| p.strip_prefix(&d).unwrap().display().to_string()).collect::<Vec<_>>();
+        let now = SystemTime::now();
+        // build/main beside main.c is the automatic build's; build/app and prog are not.
+        assert_eq!(names(without_auto_builds(found(), &d, false, now)), ["build/app", "prog"]);
+        // The Makefile writes to build/ too: only a new build/main counts.
+        assert_eq!(
+            names(without_auto_builds(found(), &d, true, now + Duration::from_secs(3600))),
+            ["build/app", "prog"]
+        );
+        assert_eq!(
+            names(without_auto_builds(found(), &d, true, SystemTime::UNIX_EPOCH)),
+            ["build/main", "build/app", "prog"]
+        );
+        assert!(makefile_writes_build("build/%.o: %.c | build\n") && makefile_writes_build("OUT = build\n"));
+        assert!(!makefile_writes_build("prog: prog.c\n\tgcc -o prog prog.c # rebuild\n"));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

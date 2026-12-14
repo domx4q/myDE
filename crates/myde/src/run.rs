@@ -136,6 +136,9 @@ pub struct RunState {
     /// Workspace folder of each cargo step of the target (`cargo_workspace`), found once per
     /// start: the places are looked up on every frame.
     workspaces: Vec<Option<PathBuf>>,
+    /// When the current build started: after `make`, an older `build/<name>` is the automatic
+    /// build's (`build::without_auto_builds`).
+    build_start: std::time::SystemTime,
 }
 
 impl RunState {
@@ -172,6 +175,7 @@ impl Default for RunState {
             tool: None,
             automatic: false,
             workspaces: Vec::new(),
+            build_start: std::time::SystemTime::UNIX_EPOCH,
         }
     }
 }
@@ -700,6 +704,7 @@ impl App {
         self.run.stopped = false;
         self.run.selected = None;
         self.run.make_dirs.clear();
+        self.run.build_start = std::time::SystemTime::now();
         self.run.tool = None;
         // The automatic build and rustc write to build/ (Spec 7.3: created when needed).
         let out = self.build_root(&target.file).join("build");
@@ -900,6 +905,14 @@ impl App {
         // CMake may be told to put programs elsewhere (`CMAKE_RUNTIME_OUTPUT_DIRECTORY`).
         if found.is_empty() {
             found = build::programs(&root, 3);
+        }
+        // An old program of the automatic build (`build/<name>`) is none of make's.
+        if t.kind == Kind::Make {
+            let read = |m: PathBuf| myde_core::fileio::read_bytes(&m, 1 << 20).ok();
+            let writes = build::makefile_in(&root)
+                .and_then(read)
+                .is_some_and(|b| build::makefile_writes_build(&String::from_utf8_lossy(&b)));
+            found = build::without_auto_builds(found, &root, writes, self.run.build_start);
         }
         match build::choose(found, t.stem.as_deref()) {
             Choice::One(p) => Some(p),

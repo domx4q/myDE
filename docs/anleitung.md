@@ -616,6 +616,8 @@ Makefile im Projektordner verwenden. Vorlage: [`docs/beispiele/gtk/`](beispiele/
 und `main.c`, apt: `make gcc pkg-config libgtk-4-dev`). Das Makefile schreibt auch
 `compile_flags.txt`, damit clangd und die Fehleranzeige `<gtk/gtk.h>` finden. Nach `make` startet
 myDE das Programm, das wie die geöffnete Datei heißt (`main.c` → `main`), sonst das neueste.
+Ein altes `build/<name>` neben `<name>.c` stammt von myDEs automatischem Bau und zählt dabei nicht
+(schreibt das Makefile selbst nach `build/`, zählt es nur, wenn make es gerade neu gebaut hat).
 
 **Makefile, das die Datei nicht baut:** `make` läuft für eine C-/C++-Datei nur, wenn das Makefile
 sie plausibel baut. myDE liest es dafür nur (es führt nichts daraus aus): Das Standardziel (das
