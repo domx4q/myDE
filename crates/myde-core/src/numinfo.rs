@@ -639,7 +639,7 @@ fn ipv4_lines(s: &str) -> Option<Vec<String>> {
 
 /// Hex digits with optional spaces, `0x` or `\x` before each byte; None if anything else is in
 /// it or a group between separators has an odd count (`72 101 108` are values, not a hexdump).
-/// At most `MAX_BYTES` bytes (`true`: there were more).
+/// At most `MAX_BYTES` bytes (`true`: there were more); the rest is checked all the same.
 fn hex_bytes(s: &str) -> Option<(Vec<u8>, bool)> {
     let mut digits = Vec::new();
     let chars: Vec<char> = s.chars().collect();
@@ -647,10 +647,6 @@ fn hex_bytes(s: &str) -> Option<(Vec<u8>, bool)> {
     let mut cut = false;
     let mut group = 0;
     while i < chars.len() {
-        if digits.len() == 2 * MAX_BYTES {
-            cut = true;
-            break;
-        }
         let c = chars[i];
         let at_group = i == 0 || chars[i - 1].is_whitespace() || chars[i - 1] == ',';
         let prefix = (c == '\\' || (c == '0' && at_group)) && matches!(chars.get(i + 1), Some('x' | 'X'));
@@ -661,7 +657,12 @@ fn hex_bytes(s: &str) -> Option<(Vec<u8>, bool)> {
             group = 0;
             i += if prefix { 2 } else { 1 };
         } else {
-            digits.push(u8::try_from(c.to_digit(16)?).ok()?);
+            let d = u8::try_from(c.to_digit(16)?).ok()?;
+            if digits.len() < 2 * MAX_BYTES {
+                digits.push(d);
+            } else {
+                cut = true;
+            }
             group += 1;
             i += 1;
         }
@@ -773,14 +774,20 @@ fn int_list(t: &str, seps: &[char]) -> Option<Vec<i128>> {
     if parts.len() < 2 || parts.len() > MAX_VALUES {
         return None;
     }
-    parts
-        .iter()
-        .map(|p| {
-            let (neg, r) = p.strip_prefix('-').map_or((false, *p), |r| (true, r));
-            let v = i128::try_from(parse_int(r)?.ok()?).ok()?;
-            Some(if neg { -v } else { v })
-        })
-        .collect()
+    parts.iter().map(|p| int_value(p)).collect()
+}
+
+/// One C integer of a list, with its sign.
+fn int_value(p: &str) -> Option<i128> {
+    let (neg, r) = p.strip_prefix('-').map_or((false, p), |r| (true, r));
+    let v = i128::try_from(parse_int(r)?.ok()?).ok()?;
+    Some(if neg { -v } else { v })
+}
+
+/// More integers than a list reads (`MAX_VALUES`): the text dump says why it is one.
+fn too_many_values(t: &str) -> bool {
+    let mut parts = t.split(|c: char| c.is_whitespace() || ",;{}[]".contains(c)).filter(|p| !p.is_empty());
+    parts.by_ref().take(MAX_VALUES + 1).filter(|p| int_value(p).is_some()).count() > MAX_VALUES
 }
 
 /// `72 65 76 76` reads as hex bytes, but may as well be decimal codes from an ASCII table: that
@@ -823,6 +830,11 @@ pub fn selection(text: &str) -> Option<Info> {
         l.extend(decimal_reading(t));
         l
     } else if let Some(l) = list(&[]) {
+        l
+    } else if too_many_values(t) {
+        let mut l =
+            vec![format!("Feld      mehr als {MAX_VALUES} Werte: zu viele für die Feld-Ansicht – hier die Bytes")];
+        l.extend(text_lines(text));
         l
     } else {
         text_lines(text)
@@ -1189,5 +1201,18 @@ mod tests {
         assert_eq!(at("deadbeef", 2), None, "no digit: a word");
         assert_eq!(at("x abc123 y", 4), None, "too short");
         assert_eq!(at("x cafe12345 y", 4), None, "odd count: no bytes");
+    }
+
+    /// Review doc K5: the digits beyond the shown 4096 bytes are checked too; a list too long to
+    /// read says so.
+    #[test]
+    fn a_long_hex_string_is_checked_to_the_end_and_a_long_list_says_why() {
+        let bad = format!("{}zz", "ab".repeat(5000));
+        let t = text(&selection(&bad).unwrap());
+        assert!(t.starts_with("Text "), "{}", t.chars().take(80).collect::<String>());
+        assert!(text(&selection(&"ab".repeat(5000)).unwrap()).contains("hex gelesen"));
+        let many = (0..600).map(|i| (i % 100).to_string()).collect::<Vec<_>>().join(", ");
+        let t = text(&selection(&many).unwrap());
+        assert!(t.contains("mehr als 512 Werte"), "{}", t.chars().take(200).collect::<String>());
     }
 }
