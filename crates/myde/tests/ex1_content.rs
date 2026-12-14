@@ -146,11 +146,11 @@ fn pbm_template_writes_a_correct_p4_image() {
     assert_eq!(fs::read(d.join("t.pbm")).unwrap(), want);
 }
 
-/// `xbm` + Tab: an XBM array (LSB first) printed as text.
+/// `pxbm` + Tab: an XBM array (LSB first) printed as text.
 #[cfg(feature = "templates")]
 #[test]
 fn xbm_template_prints_the_image_as_text() {
-    let (d, t) = expand_c("xbm", "xbm");
+    let (d, t) = expand_c("xbm", "pxbm");
     let main = "\nstatic unsigned char t_bits[] = { 0x01, 0x02, 0x86, 0x01, 0xff, 0x03 };\n\
                 int main(void) {\n    xbm_print(10, 3, t_bits);\n    return 0;\n}\n";
     let Some(out) = compile_and_run(&d, &(t + main)) else { return };

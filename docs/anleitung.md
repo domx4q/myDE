@@ -474,7 +474,7 @@ Vorschlagsliste offen, übernimmt das erste `Tab` den Vorschlag), gleiche Felder
 
 | Sprache | Kürzel |
 |---|---|
-| C | `main` `maina` `prog` `fn` · `fori` `forr` `while` `do` `if` `ife` `sw` · `pf` `sf` `fpf` `inc` `incl` `def` `guard` · `st` `en` `node` `forl` (Liste durchlaufen) · `mal` `fop` `fgl` (Zeile lesen) `gc` (Zeichen bis EOF) `args` · `pa` (Array ausgeben) `swap` `cmp` `qs` (qsort) · Bits: `bset` `bclr` `btog` `btst` `pbin` (binär ausgeben) · Bilder: `pbm` (PBM-Datei schreiben: `pbm_open`, `pbm_line`, `pbm_close`) `xbm` (XBM-Array als Text ausgeben) |
+| C | `main` `maina` `prog` `fn` · `fori` `forr` `while` `do` `if` `ife` `sw` · `pf` `sf` `fpf` `inc` `incl` `def` `guard` · `st` `en` `node` `forl` (Liste durchlaufen) · `mal` `fop` `fgl` (Zeile lesen) `gc` (Zeichen bis EOF) `args` · `pa` (Array ausgeben) `swap` `cmp` `qs` (qsort) · Bits: `bset` `bclr` `btog` `btst` `pbin` (binär ausgeben) · Bilder: `pbm` (PBM-Datei schreiben: `pbm_open`, `pbm_line`, `pbm_close`) `pxbm` (XBM-Array als Text ausgeben) |
 | C++ | `main` (iostream) `cout` `cin` `fore` `vec` `cls` `uns`, dazu alle von C |
 | Python | `main` `def` `cls` `fori` `for` `ife` `try` `with` `inp` `pf` (f-String) `lc` |
 | Java | `main` `psvm` `sout` `souf` `fori` `fore` `if` `try` `sc` (Scanner) `cls` |

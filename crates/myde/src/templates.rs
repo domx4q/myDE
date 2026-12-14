@@ -290,7 +290,7 @@ mod tests {
     const SPEC_LIST: [&str; 38] = [
         "args", "bclr", "bset", "btog", "btst", "cmp", "def", "do", "en", "fgl", "fn", "fop", "fori", "forl", "forr",
         "fpf", "gc", "guard", "if", "ife", "inc", "incl", "main", "maina", "mal", "node", "pa", "pbin", "pbm", "pf",
-        "prog", "qs", "sf", "st", "sw", "swap", "while", "xbm",
+        "prog", "pxbm", "qs", "sf", "st", "sw", "swap", "while",
     ];
 
     #[test]

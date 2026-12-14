@@ -356,7 +356,7 @@ void pbm_close(void) {
 $END$"""
 
 [[template]]
-abbr = "xbm"
+abbr = "pxbm"
 description = "XBM-Bild als Text ausgeben (X = schwarz)"
 text = """
 #include <stdio.h>
