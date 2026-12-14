@@ -25,6 +25,7 @@ pub mod libc;
 pub mod lines;
 pub mod local_history;
 pub mod locations;
+pub mod manpage;
 pub mod markdown;
 pub mod movement;
 pub mod notes;
