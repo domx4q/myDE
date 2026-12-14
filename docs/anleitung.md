@@ -437,6 +437,7 @@ darunter. Beispiele:
 | `255.255.240.0` | `/20` (oder „keine gültige Netzmaske“) |
 | `44696573206973742065696e` (auch `44 69 65 73`, `\x44\x69`) | die Bytes als Text „Dies ist ein“ |
 | `25928, 27756, 33` (markiert) | die Werte eines Felds als Bytes und Text („Hello, world!“) |
+| `72 65 76 76` (markiert) | hex gelesen „revv“ und darunter dezimal gelesen „HALL“ (ASCII-Tabelle) |
 | `'\xff'`, `'\377'`, `'\u00e4'` | Wert in C mit gcc (x86, `char` signed): −1; `'\u00e4'` wie `'ä'`: U+00E4 und Mehrzeichen-Konstante 50084 |
 | anderer markierter Text | seine Bytes wie `xxd` |
 

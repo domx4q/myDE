@@ -769,6 +769,21 @@ fn int_list(t: &str, seps: &[char]) -> Option<Vec<i128>> {
         .collect()
 }
 
+/// `72 65 76 76` reads as hex bytes, but may as well be decimal codes from an ASCII table: that
+/// reading too, labelled (nothing if a group is not all digits).
+fn decimal_reading(t: &str) -> Vec<String> {
+    let parts: Vec<&str> = t.split_whitespace().collect();
+    if parts.len() < 2 || parts.len() > MAX_VALUES || !parts.iter().all(|p| p.bytes().all(|b| b.is_ascii_digit())) {
+        return Vec::new();
+    }
+    // Decimal, also with a leading 0 (a table, not C).
+    let values: Option<Vec<i128>> = parts.iter().map(|p| p.parse().ok()).collect();
+    match values.as_deref().and_then(list_lines) {
+        Some(l) => [String::new(), "── dezimal gelesen ──".into()].into_iter().chain(l).collect(),
+        None => Vec::new(),
+    }
+}
+
 /// A marked text: one literal, a list of integers, a hex string, or else its bytes.
 pub fn selection(text: &str) -> Option<Info> {
     let t = text.trim();
@@ -790,7 +805,9 @@ pub fn selection(text: &str) -> Option<Info> {
     } else if let Some(l) = t.contains([',', '{']).then(|| list(&[',', ';', '{', '}', '[', ']'])).flatten() {
         l
     } else if let Some((b, cut)) = hex_bytes(t) {
-        bytes_lines(&b, cut)
+        let mut l = bytes_lines(&b, cut);
+        l.extend(decimal_reading(t));
+        l
     } else if let Some(l) = list(&[]) {
         l
     } else {
@@ -1128,5 +1145,14 @@ mod tests {
         ] {
             assert_eq!(title(line, "-1", 1), Some("-1".into()), "{line}");
         }
+    }
+
+    /// Review doc K2: `72 65 76 76` may be ASCII codes from a table: both readings, labelled.
+    #[test]
+    fn decimal_groups_are_read_both_ways() {
+        let t = text(&selection("72 65 76 76").unwrap());
+        assert!(t.contains("hex gelesen") && t.contains("„revv“"), "{t}");
+        assert!(t.contains("dezimal gelesen") && t.contains("„HALL“"), "{t}");
+        assert!(!text(&selection("4a 41").unwrap()).contains("dezimal gelesen"));
     }
 }
