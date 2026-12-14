@@ -579,3 +579,94 @@ fn shift_f9_beside_a_foreign_makefile_builds_for_the_debugger() {
     assert!(gcc.contains("-O0 -g") && !gcc.contains("-O3") && !text.contains("$ make"), "{text}");
     let _ = a.stop_run();
 }
+
+// ---- Fix round 4: exact facts instead of words ----
+
+fn prog_out(out: &str) -> String {
+    format!("#include <stdio.h>\nint main(void) {{ puts(\"{out}\"); return 0; }}\n")
+}
+
+/// An old program build/<name> that myDE did not build (made by hand with gcc).
+fn stale_by_hand(root: &Path, name: &str) {
+    fs::create_dir_all(root.join("build")).unwrap();
+    fs::write(root.join("stale.c"), prog_out("STALE-OUT")).unwrap();
+    let ok = std::process::Command::new("gcc")
+        .arg("-o")
+        .arg(root.join("build").join(name))
+        .arg(root.join("stale.c"))
+        .status();
+    assert!(ok.unwrap().success());
+    fs::remove_file(root.join("stale.c")).unwrap();
+}
+
+/// Review round 4 A, A2: CMake's program app runs, not an old build/main, whatever words the
+/// CMakeLists.txt holds (`project(main C)`, a comment); also again when up to date.
+#[test]
+fn after_cmake_only_a_target_of_cmake_runs() {
+    if !has("gcc") || !has("cmake") {
+        return eprintln!("gcc/cmake fehlt – übersprungen");
+    }
+    for lists in [
+        "cmake_minimum_required(VERSION 3.10)\nproject(main C)\nadd_executable(app main.c)\n",
+        "cmake_minimum_required(VERSION 3.10)\nproject(p C)\n# the main program\nadd_executable(app main.c)\n",
+    ] {
+        let root = tmp("cmstale", "");
+        fs::write(root.join("CMakeLists.txt"), lists).unwrap();
+        stale_by_hand(&root, "main");
+        let mut a = app(&root, "main.c", &prog_out("CMAKE-APP-OUT"));
+        for _ in 0..2 {
+            let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+            assert!(text.contains("CMAKE-APP-OUT") && !text.contains("STALE-OUT"), "{lists}\n{text}");
+        }
+    }
+}
+
+/// Review round 4 B, B': make writes build/main through a variable; up to date it still runs.
+#[test]
+fn an_up_to_date_make_program_in_build_runs() {
+    if !has("gcc") || !has("make") {
+        return eprintln!("gcc/make fehlt – übersprungen");
+    }
+    let src = "#include <stdio.h>\nint main(void) {\n#ifdef FROM_MAKE\nputs(\"MAKE-OUT\");\n#else\nputs(\"AUTO-OUT\");\n#endif\nreturn 0; }\n";
+    for mk in [
+        "BUILD = build\nCFLAGS = -Wall -DFROM_MAKE\n$(BUILD)/main: main.c\n\tmkdir -p $(BUILD)\n\t$(CC) $(CFLAGS) -o $@ $<\n",
+        "OUT = build/main\nCFLAGS = -Wall -DFROM_MAKE\nall: $(OUT)\n$(OUT): main.c\n\tmkdir -p build\n\t$(CC) $(CFLAGS) -o $@ $<\n",
+    ] {
+        let root = tmp("mkvar", "");
+        fs::write(root.join("Makefile"), mk).unwrap();
+        let mut a = app(&root, "main.c", src);
+        for _ in 0..2 {
+            let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+            assert!(text.contains("MAKE-OUT"), "{mk}\n{text}");
+            std::thread::sleep(Duration::from_millis(1100));
+        }
+    }
+}
+
+/// A program myDE built itself counts again once make wrote it anew.
+#[test]
+fn a_program_make_rewrote_is_makes_again() {
+    if !has("gcc") || !has("make") {
+        return eprintln!("gcc/make fehlt – übersprungen");
+    }
+    let root = tmp("rewrite", "");
+    let src = "#include <stdio.h>\nint main(void) {\n#ifdef FROM_MAKE\nputs(\"MAKE-OUT\");\n#else\nputs(\"AUTO-OUT\");\n#endif\nreturn 0; }\n";
+    fs::write(root.join("main.c"), src).unwrap();
+    stale_auto_build_of(&root, "main.c", src);
+    fs::write(root.join("Makefile"), "build/main: main.c\n\t$(CC) -Wall -DFROM_MAKE -o $@ $<\n").unwrap();
+    std::thread::sleep(Duration::from_millis(1100));
+    fs::write(root.join("main.c"), format!("{src}\n")).unwrap();
+    let mut a = app(&root, "main.c", &format!("{src}\n"));
+    let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+    assert!(text.contains("$ make") && text.contains("MAKE-OUT"), "{text}");
+}
+
+/// The automatic build of `file` (`makefile = "never"`), in its own session.
+fn stale_auto_build_of(root: &Path, file: &str, text: &str) {
+    let cfg = root.join("config/config.toml");
+    let normal = fs::read_to_string(&cfg).unwrap();
+    fs::write(&cfg, format!("{normal}makefile = \"never\"\n")).unwrap();
+    let mut a = app(root, file, text);
+    assert!(run_key(&mut a, KeyCode::F(10), M::SHIFT).contains("Prozess beendet mit Code 0"));
+    fs::write(&cfg, normal).unwrap();
+}

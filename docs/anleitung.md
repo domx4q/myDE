@@ -617,9 +617,13 @@ Makefile im Projektordner verwenden. Vorlage: [`docs/beispiele/gtk/`](beispiele/
 und `main.c`, apt: `make gcc pkg-config libgtk-4-dev`). Das Makefile schreibt auch
 `compile_flags.txt`, damit clangd und die Fehleranzeige `<gtk/gtk.h>` finden. Nach `make` startet
 myDE das Programm, das wie die geöffnete Datei heißt (`main.c` → `main`), sonst das neueste.
-Ein altes `build/<name>` neben `<name>.c` stammt von myDEs automatischem Bau und zählt dabei nicht
-(schreibt das Makefile selbst nach `build/`, zählt es, wenn make es gerade neu gebaut hat oder das
-Makefile `build/<name>` nennt; bei CMake, wenn die `CMakeLists.txt` ein Ziel `<name>` hat).
+Ein Programm, das myDEs automatischer Bau (oder „Ausführen wie in der Aufgabe“) geschrieben hat,
+zählt dabei nicht, solange es unverändert ist: myDE merkt sich Pfad, Zeitstempel und Größe jedes
+selbst gebauten Programms (pro Projekt im Zustandsordner, `~/.local/state/myde/autobuilds/`).
+Schreibt make dieselbe Datei neu, ist es wieder das Programm von make. Nach CMake zählen in `build/`
+nur Ziele von CMake (`build/CMakeFiles/<name>.dir`); Programme anderswo (z. B.
+`CMAKE_RUNTIME_OUTPUT_DIRECTORY`) zählen weiter. Ist der Zustandsordner nicht beschreibbar, merkt
+myDE sich nichts – dann kann ein altes `build/<name>` wie früher wieder zur Wahl stehen.
 
 **Makefile, das die Datei nicht baut:** `make` läuft für eine C-/C++-Datei nur, wenn das Makefile
 sie plausibel baut. myDE liest es dafür nur (es führt nichts daraus aus): Das Standardziel (das

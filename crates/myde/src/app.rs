@@ -284,6 +284,8 @@ impl App {
         let recent_file = opts.state_dir.join("recent").join(format!("{}.txt", hash_path(&root)));
         let bookmarks_file = opts.state_dir.join("bookmarks").join(format!("{}.txt", hash_path(&root)));
         let places_file = opts.state_dir.join("places").join(format!("{}.txt", hash_path(&root)));
+        #[cfg(feature = "run")]
+        let auto_builds = opts.state_dir.join("autobuilds").join(format!("{}.txt", hash_path(&root)));
         let clipboard = Clipboard::new(opts.system_clipboard).with_commands(&config.clipboard);
         let mut app = App {
             docs: Vec::new(),
@@ -394,6 +396,10 @@ impl App {
             .flatten()
             .and_then(|d| myde_core::paths::ignored_bundled_config(Some(&d)))
             .map(|bad| format!("{} wird ignoriert (für andere beschreibbar) – myde --check", bad.display()));
+        #[cfg(feature = "run")]
+        {
+            app.run.auto_builds = auto_builds;
+        }
         app.bind_tools();
         if let Some(e) = state_err.or(ignored_err).or(cfg_err).or(km_err).or(tpl_err) {
             app.set_error(e);
