@@ -235,6 +235,27 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
   Betrachter (`xdg-open`).
 - Verknüpfungen (Symlinks) im Notizordner werden übergangen – Dateien bitte hineinkopieren.
 
+### Bilder (PBM, PGM, PPM, XBM)
+
+PBM/PGM/PPM (`P1` bis `P6`) und XBM zeigt myDE selbst als Blockgrafik, in jedem Terminal und in
+`myde-gui` (ein Zeichen `▀` = zwei Pixel übereinander; schwarz auf weiß wie auf Papier):
+
+- Im Notizbereich erscheint eine solche Notiz als Bild unter der Infozeile (Größe, Maßstab).
+- Ctrl+Shift+A „Bildvorschau“ zeigt das Bild der aktiven Datei – im Projektbaum (`Alt+1`) der gewählten –
+  rechts neben dem Code; die Tasten bleiben im Editor. Eine `.pbm`/`.pgm`/`.ppm` wird von der Platte
+  gelesen und neu gezeigt, sobald sie sich ändert: Fenster offen lassen, `Shift+F10` – das Programm
+  schreibt `test.pbm` neu, das Bild folgt. Gibt es die Datei noch nicht, wartet das Fenster auf sie.
+  In einer `.c`-, `.h`- oder `.xbm`-Datei im Editor zeigt es das erste XBM-Array
+  (`#define name_width`, `name_height`, `name_bits[] = { … }`) aus dem Text im Editor, auch
+  ungespeichert, und folgt beim Tippen.
+- Kleine Bilder werden vergrößert („vergrößert 4:1“), große verkleinert („verkleinert 1:2“; dünne
+  schwarze Linien bleiben sichtbar). Fehlen Daten, zeigt es den vorhandenen Teil und „Datei
+  unvollständig (… von … Pixeln)“; ein überzähliges Byte, ein Wert, der keine Zahl ist, oder eine
+  Höhe wie `(printf ("…"), 12)` werden genannt.
+- `Esc` (wenn im Editor sonst nichts zu schließen ist) oder dieselbe Aktion noch einmal schließt das
+  Fenster. Abschalten und Grenzen: `[media]` in `config.toml` (siehe „Bilder (Blockgrafik)“ unter
+  „Nachträglich anpassen“).
+
 ## Wichtige Tasten
 
 | Taste | Funktion |
@@ -272,6 +293,7 @@ Unterordner sind erlaubt. Gibt es eine Notiz in mehreren Quellen, gilt die weite
 | Ctrl+Alt+S | Einstellungen (landen in `config.toml`, wirken sofort; Sprachserver und Funktionen nach Neustart) |
 | Ctrl+D im Projektbaum | Datei mit einer anderen vergleichen (im Editor: Ctrl+Shift+A „Compare Two Files“, „Compare Clipboard With Selection“); ab 120 Spalten nebeneinander |
 | Ctrl+Shift+A „TODO“ | alle `TODO`/`FIXME`-Kommentare des Projekts, Tippen filtert, Enter springt |
+| Ctrl+Shift+A „Bildvorschau“ | PBM/PGM/PPM-Bild (oder XBM-Array im Quelltext) rechts als Blockgrafik, folgt der Datei bzw. dem Text; `Esc` schließt (siehe „Bilder (PBM, PGM, PPM, XBM)“) |
 | Ctrl+Alt+S › Editor › Klausurende | Restzeit neben der Uhr unten rechts (`11:30` → „noch 1:25“, rot unter 15 min) |
 | Shift+F1 | Glossar: Befehle und Syntax von Bash, SQL, C, Make, gdb suchen (siehe „Glossar“) |
 | Ctrl+Alt+Shift+Einfg | neue Scratch-Datei zum Ausprobieren (`Shift+F10` startet sie); Liste: Ctrl+Shift+A „Show Scratch Files“ |
@@ -612,7 +634,7 @@ allen Tasten ohne kitty: `Ctrl+Shift+…`, Doppel-Shift, AltGr-Zeichen. Dateien 
 Schrift: `fc-match monospace`, sonst DejaVu/Noto/Liberation Mono; eigene mit
 `MYDE_GUI_FONT=/pfad/schrift.ttf`, Größe `MYDE_GUI_SIZE=18` (Pixel bei 100 % Bildschirm-Skalierung; HiDPI vergrößert passend)
 oder dauerhaft in `config.toml` unter `[gui]` (siehe „Farben und Schrift“). Fenster schließen = Beenden wie
-`Ctrl+Shift+Q`. Bilder in Notizen zeigt nur kitty.
+`Ctrl+Shift+Q`. PNG-Bilder in Notizen zeigt nur kitty (PBM/PGM/PPM/XBM als Blockgrafik auch hier).
 
 Im Fenster sehen Dialoge, Popups, Tabs und Eingabefelder wie Fensterelemente aus: Schatten, runde
 Ecken, Kopfleiste, durchgehende Linien, blaue Linie unter dem aktiven Tab. Der Text bleibt im
@@ -980,6 +1002,22 @@ In `[robust]` der `config.toml`; ohne Eintrag gilt der Standard (siehe „Starte
 | `window_secs` | `60` | in so vielen Sekunden (1 bis 86400) |
 
 Andere Werte meldet die Statusleiste; dann gilt der Standard.
+
+### Bilder (Blockgrafik)
+
+In `[media]` der `config.toml` (PBM/PGM/PPM/XBM, siehe „Bilder (PBM, PGM, PPM, XBM)“); ohne Eintrag gilt
+der Standard:
+
+| Schalter | Standard | Was |
+|---|---|---|
+| `preview` | `true` | `false`: keine Bildvorschau, PBM/XBM-Notizen wieder als Text wie früher |
+| `max_mb` | `32` | größere Dateien werden nicht gezeigt (1 bis 1024) |
+| `max_megapixels` | `16` | größere Bilder (Millionen Pixel) lehnt myDE ab, bevor es Speicher dafür nimmt (1 bis 64) |
+| `refresh_ms` | `500` | so oft (Millisekunden) schaut das Bildvorschau-Fenster nach einer geänderten Datei (50 bis 60000) |
+
+Andere Werte meldet die Statusleiste; dann gilt der Standard. Die Aktion `myDE.ImagePreview` hat keine
+Taste; eine eigene in `keymap.xml`, z. B. `<action id="myDE.ImagePreview"><keyboard-shortcut
+first-keystroke="control shift Y"/></action>`.
 
 ### Verhalten des Editors
 

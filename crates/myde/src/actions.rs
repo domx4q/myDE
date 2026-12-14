@@ -202,6 +202,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "myDE.RestartComponents",
     "myDE.InspectValue",
     "myDE.ManPage",
+    "myDE.ImagePreview",
     "SearchEverywhere",
     "RecentFiles",
     "FileStructurePopup",
@@ -331,6 +332,17 @@ fn wrapped_vertical(
         n.goal = Some(x);
         n
     })
+}
+
+/// Esc with nothing else to do closes the picture window (`myDE.ImagePreview`).
+fn close_preview(app: &mut App) -> bool {
+    #[cfg(feature = "media")]
+    return app.close_preview();
+    #[cfg(not(feature = "media"))]
+    {
+        let _ = app;
+        false
+    }
 }
 
 fn sels(app: &mut App, f: impl FnOnce(&Document, &Settings) -> Option<Selections>) -> bool {
@@ -740,6 +752,7 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
             (app.active_doc().and_then(|dv| carets::escape(&dv.doc)).is_some() && sels(app, |d, _| carets::escape(d)))
                 || app.docs.get_mut(app.active).is_some_and(|dv| dv.clear_pinned_usages())
                 || app.leave_locked_note()
+                || close_preview(app)
         }
         "EditorBackSpace" => edit_op(app, |d, st| Some(edit::backspace(d, st))),
         "$Delete" => edit_op(app, |d, _| Some(edit::delete(d))),
@@ -904,6 +917,11 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         }
         "myDE.ManPage" => {
             app.open_man_prompt();
+            true
+        }
+        #[cfg(feature = "media")]
+        "myDE.ImagePreview" => {
+            app.toggle_image_preview();
             true
         }
         "SearchEverywhere" => {

@@ -234,6 +234,7 @@ pub fn action_name(id: &str) -> String {
         "myDE.Glossary" => Some("Glossar (Befehle und Syntax: Bash, SQL, C, Make, gdb)"),
         "myDE.InspectValue" => Some("Wert untersuchen (Zahl, Bytes, IP)"),
         "myDE.ManPage" => Some("Handbuch öffnen… (man-Seite)"),
+        "myDE.ImagePreview" => Some("Bildvorschau (PBM/PGM/PPM, XBM im Quelltext)"),
         _ => None,
     };
     if let Some(n) = known {

@@ -283,6 +283,7 @@ impl App {
             #[cfg(feature = "media")]
             {
                 self.image_want = if side_pane.body.width > 0 { self.wanted_image(side_pane.body) } else { None };
+                self.draw_pictures(buf, side_pane.body, Rect::new(main.x, main.y, main.width, panes_h));
             }
             self.layout.code = code_pane;
             self.layout.side = side_pane;

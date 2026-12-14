@@ -36,6 +36,8 @@ pub struct Config {
     pub robust: RobustConfig,
     /// `[doc]`: Ctrl+Q's number inspector and man pages.
     pub doc: DocConfig,
+    /// `[media]`: PBM/PGM/PPM/XBM pictures as block graphics (picture window, picture notes).
+    pub media: MediaConfig,
 }
 
 /// `[doc]`: what Ctrl+Q (quickdoc.rs) shows besides the language server's hover.
@@ -88,6 +90,55 @@ fn man_sections_problem(id: &str, value: &toml::Value) -> Option<String> {
     (!ok).then(|| {
         format!("[doc.man_sections] {id}: Abschnitte sind kurze Namen wie \"1\", \"8\", \"3p\" – Standard gilt")
     })
+}
+
+/// `[media]`: pictures drawn with half blocks in the terminal (crate::media).
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct MediaConfig {
+    /// `false`: no picture window, picture notes as before (text or an info line).
+    pub preview: bool,
+    /// Larger files are not decoded (MB). Signed like `[robust]`: odd values give the default.
+    pub max_mb: i64,
+    /// Larger pictures are refused before anything is allocated (million pixels).
+    pub max_megapixels: i64,
+    /// How often the picture window looks for a changed file (ms).
+    pub refresh_ms: i64,
+}
+
+impl Default for MediaConfig {
+    fn default() -> Self {
+        Self { preview: true, max_mb: 32, max_megapixels: 16, refresh_ms: 500 }
+    }
+}
+
+const MEDIA_MB: std::ops::RangeInclusive<i64> = 1..=1024;
+const MEDIA_MEGAPIXELS: std::ops::RangeInclusive<i64> = 1..=64;
+const MEDIA_REFRESH_MS: std::ops::RangeInclusive<i64> = 50..=60_000;
+
+impl MediaConfig {
+    /// Bytes, pixels and refresh interval; odd values give the defaults.
+    pub fn limits(&self) -> (u64, usize, std::time::Duration) {
+        let d = Self::default();
+        let pick = |v: i64, r: &std::ops::RangeInclusive<i64>, d: i64| if r.contains(&v) { v } else { d };
+        (
+            pick(self.max_mb, &MEDIA_MB, d.max_mb) as u64 * 1024 * 1024,
+            pick(self.max_megapixels, &MEDIA_MEGAPIXELS, d.max_megapixels) as usize * 1_000_000,
+            std::time::Duration::from_millis(pick(self.refresh_ms, &MEDIA_REFRESH_MS, d.refresh_ms) as u64),
+        )
+    }
+}
+
+/// Why `[media] key = value` keeps the default.
+fn media_problem(key: &str, value: &toml::Value) -> Option<String> {
+    let n = value.as_integer()?;
+    let (ok, range) = match key {
+        "max_mb" => (MEDIA_MB.contains(&n), "1 bis 1024"),
+        "max_megapixels" => (MEDIA_MEGAPIXELS.contains(&n), "1 bis 64"),
+        "refresh_ms" => (MEDIA_REFRESH_MS.contains(&n), "50 bis 60000"),
+        _ => return None,
+    };
+    (!ok).then(|| format!("[media] {key} = {n} geht nicht ({range}) – Standard gilt"))
 }
 
 /// `[robust]`: a component that fails inside (a bug) is reset; failing again and again it is
@@ -403,6 +454,7 @@ pub(crate) fn problems(text: &str) -> Option<String> {
                         .filter(|p| p.trim().is_empty())
                         .map(|_| "[doc] man_command: das Programm (erstes Element) fehlt – man gilt".to_string()),
                 ),
+                None if name == "media" && keys.contains_key(k) => wrong.extend(media_problem(k, v)),
                 // Clamped in `settings`: say so instead of silently using another width.
                 None if name == "editor" && (k == "tab_width" || k == "indent_size") => wrong.extend(
                     v.as_integer()
@@ -1021,5 +1073,23 @@ mod ex1_doc_tests {
         assert!(p.contains("unbekannt: [doc] man_sektionen"), "{p}");
         // A wrong type makes the file unusable like everywhere else, with the line named.
         assert!(Config::parse("[doc.man_sections]\nc = 3\n").unwrap_err().contains("Zeile 2"));
+    }
+}
+
+#[cfg(test)]
+mod ex1_media_tests {
+    use super::*;
+
+    #[test]
+    fn media_limits_fall_back_and_are_reported() {
+        let cfg: Config = toml::from_str("[media]\nmax_mb = 0\nmax_megapixels = 65\nrefresh_ms = 10\n").unwrap();
+        assert_eq!(cfg.media.limits(), MediaConfig::default().limits());
+        assert_eq!(MediaConfig::default().limits().0, 32 * 1024 * 1024);
+        let msg = problems("[media]\nmax_mb = 0\nrefresh_ms = 10\n").unwrap();
+        assert!(msg.contains("[media] max_mb = 0 geht nicht (1 bis 1024)") && msg.contains("refresh_ms = 10"), "{msg}");
+        assert_eq!(problems("[media]\npreview = false\nmax_mb = 2\n"), None);
+        assert!(problems("[media]\nvorschau = 1\n").unwrap().contains("[media] vorschau"));
+        let cfg: Config = toml::from_str("[media]\nmax_mb = 2\nmax_megapixels = 1\nrefresh_ms = 100\n").unwrap();
+        assert_eq!(cfg.media.limits(), (2 * 1024 * 1024, 1_000_000, std::time::Duration::from_millis(100)));
     }
 }

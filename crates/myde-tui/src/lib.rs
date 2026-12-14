@@ -10,6 +10,7 @@ pub mod goto;
 pub mod graphics;
 pub mod input;
 pub mod overlays;
+pub mod picture;
 pub mod popups;
 pub mod reading;
 pub mod shapes;
