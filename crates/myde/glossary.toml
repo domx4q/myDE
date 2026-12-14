@@ -1860,7 +1860,7 @@ Symmetrisch: derselbe Schlüssel ver- und entschlüsselt. Schnell.
   Problem: der Schlüsselaustausch
 Asymmetrisch: der öffentliche Schlüssel verschlüsselt (darf jeder haben),
   nur der private entschlüsselt. Langsam. RSA, ElGamal; Diffie-Hellman zum Austausch
-  Idee: einfach durchzuführen, schwer rückgängig zu machen
+  Grundlage: eine Rechnung, die vorwärts billig ist und rückwärts ohne Geheimnis zu teuer
   (61 · 89 = 5429 ist leicht, 5429 zu zerlegen schwer)
 Hybrid: nur den Schlüssel asymmetrisch austauschen, die Daten symmetrisch
   verschlüsseln (TLS, ssh, gpg)
@@ -2066,21 +2066,27 @@ topic = "Krypto"
 summary = "Cäsar: alle 26 Verschiebungen mit tr ausprobieren; Substitution: Buchstabenhäufigkeit zählen"
 keywords = "cäsar caesar brechen knacken entschlüsseln verschiebung substitution monoalphabetisch häufigkeit buchstabenhäufigkeit häufigkeitsanalyse tr brute force"
 text = '''
-Cäsar (jeder Buchstabe um k verschoben): nur 26 Schlüssel -> alle ausprobieren:
-  t="KHXWH LVW HV VFKRHQ"
-  a=ABCDEFGHIJKLMNOPQRSTUVWXYZ
-  for i in $(seq 0 25); do echo "$i: $(echo "$t" | tr A-Z "${a:i}${a:0:i}")"; done
-  -> Zeile "23: HEUTE IST ES SCHOEN" (23 = 3 zurück: verschlüsselt war k = 3)
-  Kleinbuchstaben mitnehmen: echo "$t" | tr 'A-Za-z' 'D-ZA-Cd-za-c'   (k = 3 vorwärts)
-Monoalphabetische Substitution (beliebige Buchstaben-Tabelle): 26! Schlüssel, aber jeder
-  Klartextbuchstabe wird immer zum selben Geheimbuchstaben -> Häufigkeiten bleiben:
-  grep -o '[A-Za-z]' geheim.txt | tr a-z A-Z | sort | uniq -c | sort -rn
-  Deutsch: E (17 %) N I S R A T D H U …;  Englisch: E T A O I N …
-  Häufigste Paare: ER EN CH DE EI TE;  kurze Wörter: DER DIE UND IST
-  Schrittweise einsetzen, erkannte Buchstaben klein (bleiben unterscheidbar):
-    tr 'QXH' 'ena' < geheim.txt
-Ein Text muss lang genug sein (einige hundert Buchstaben).
-Vigenère (mehrere Verschiebungen im Wechsel): erst Schlüssellänge finden, dann je Spalte Cäsar.
+Ohne Schlüssel lesen – zwei Wege:
+  (1) jeden möglichen Schlüssel probieren (geht, wenn es wenige gibt)
+  (2) die Statistik der Sprache nutzen (geht, wenn der Text lang genug ist)
+Verschiebung (Cäsar, Schlüssel k = 1 … 25): Weg (1)
+  g="IJW XJJ QNJLY MJZYJ XYNQQ"
+  abc=ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZ
+  for k in {1..25}; do printf '%2d %s\n' "$k" "$(tr A-Z "${abc:26-k:26}" <<< "$g")"; done
+  ->  5 DER SEE LIEGT HEUTE STILL      (Zeile k: jeder Buchstabe k zurück)
+  Abkürzung über (2): der häufigste Geheimbuchstabe steht meist für E;
+    sein Abstand zu E ist k (hier J -> k = 5).  Zurück mit bekanntem k = 5:
+    tr 'A-Za-z' 'V-ZA-Uv-za-u'
+Beliebige Buchstaben-Tabelle (monoalphabetische Substitution): 26! Schlüssel, Weg (1)
+  scheidet aus – aber ein Klartextbuchstabe wird immer zum selben Geheimbuchstaben,
+  also überlebt die Häufigkeit, Weg (2):
+  grep -o '[[:alpha:]]' geheim.txt | tr a-z A-Z | sort | uniq -c | sort -rn | head
+  Deutsch etwa E N I S R A T D H U (E rund 17 %), Englisch E T A O I N.
+  Danach Hypothesen prüfen: doppelte Buchstaben (EE, SS, LL, NN), Wortenden (-EN, -ER),
+  Dreiergruppe SCH, Wörter aus einem oder zwei Buchstaben.
+  Zuordnung Stück für Stück wachsen lassen, Geratenes klein (vom Rest unterscheidbar):
+    von=JQY; nach=elt; tr "$von" "$nach" < geheim.txt     ->  IeW Xee lNeLt MeZte XtNll
+Periodisch wechselnde Verschiebung (Vigenère): Periode bestimmen, dann je Spalte Weg (2).
 '''
 
 [[entry]]
@@ -2526,7 +2532,7 @@ keywords = "vereinigung union all zusammenführen untereinander mengen kombinier
 text = '''
 SELECT name FROM studenten
 UNION                     Duplikate entfernt
-SELECT name FROM dozenten;
+SELECT name FROM gaeste;
 
 UNION ALL                 Duplikate bleiben (schneller)
 Beide Teile: gleiche Spaltenanzahl, passende Typen.
@@ -4456,16 +4462,17 @@ Hexdump zeigt die Speicherreihenfolge: 0x12345678 auf x86 -> 78 56 34 12
 "Für welche Zahl steht c8 4f?"  Kommt darauf an:
   uint16_t LE 0x4fc8 = 20424,  BE 0xc84f = 51279;  einzeln als int8_t c8 = -56
 Netz: htons / htonl (Host -> Netz = Big-Endian), ntohs / ntohl zurück (arpa/inet.h)
-Zahl als Text ausgeben (Klausurmuster): siehe Zahlen als String ausgeben
+Zahlen als Text gelesen (printf %s auf ein Zahlenfeld): siehe Zahlen als String ausgeben
 '''
 
 [[entry]]
 name = "Zahlen als String ausgeben (%s)"
 topic = "Hardware"
-summary = "Klausurmuster printf (\"%s\", zahlen): Bytes als Text lesen, Endianness bestimmen"
+summary = "Ein Zahlenfeld mit %s ausgeben: Bytes als Text lesen, daraus die Endianness bestimmen"
 keywords = "zahl als string ausgeben printf %s zahlen text hello world trick endianness ascii bytes"
 text = '''
-uint16_t numbers[] = { 28493, …, 0 };   printf ("%s\n", numbers);
+uint16_t feld[] = { 28493, 28265, 33 };   /* 33 = 0x0021: "!" und das 0-Byte */
+printf ("%s\n", feld);                   -> Moin!
 Warnung: %s erwartet char *, bekommt uint16_t * [-Wformat=] – läuft trotzdem.
 Lösung: jede Zahl in Hex, in Bytes zerlegen, Bytes als ASCII lesen:
   28493 = 0x6f4d  -> Little-Endian im Speicher 4d 6f = "Mo"  (Big-Endian: 6f 4d = "oM")
@@ -4515,7 +4522,7 @@ float / double   4 / 8         4 / 8
 long double      12            16
 uint64_t, double im struct ausgerichtet auf: 4 (-m32)   8 (-m64)
 printf: long %ld, long long %lld, size_t %zu,
-  uint64_t: printf ("%" PRIx64 "\n", x);  (#include <inttypes.h>; %lx nur bei -m64 richtig)
+  uint64_t: printf ("v = %" PRIu64 " = 0x%" PRIx64 "\n", v, v);   (inttypes.h; %lx nur bei -m64 richtig)
 gcc -m32 -Wall x.c     braucht gcc-multilib (apt)
 '''
 
@@ -4589,7 +4596,7 @@ AVR ATmega328P (avr-gcc -mmcu=atmega328p, #include <avr/interrupt.h>):
   EICRA = 1 << ISC00 | 1 << ISC01;   INT0 bei steigender Flanke
   EIMSK = 1 << INT0;                 INT0 einschalten
   sei ();                            Interrupts ein
-Gegenstück Busy Waiting (ständig abfragen):  while ((PINC & 0x02) == 0) ;
+Gegenstück Busy Waiting (ständig abfragen):  while (!(PINB & (1 << PB4))) ;   /* bis PB4 high */
 Mit dem Hauptprogramm geteilte Variablen: volatile. ISR kurz halten.
 '''
 
@@ -4655,11 +4662,11 @@ topic = "Hardware"
 summary = "Funktion ruft sich selbst auf: Abbruchbedingung, Fakultät, Türme von Hanoi"
 keywords = "rekursion rekursiv fakultät türme von hanoi selbst aufruf abbruch stack"
 text = '''
-int fak (int n)
+unsigned long fakultaet (unsigned int n)
 {
-  if (n <= 1)
-    return 1;               /* Abbruchbedingung */
-  return n * fak (n - 1);   /* int reicht bis 12! */
+  if (n < 2)                         /* Abbruch: 0! = 1! = 1 */
+    return 1;
+  return n * fakultaet (n - 1);      /* -m64: reicht bis 20!, -m32: bis 12! */
 }
 Türme von Hanoi: n Scheiben von start nach ziel
 void verschiebe (int n, int start, int ziel, int hilf)
@@ -4717,12 +4724,12 @@ topic = "Hardware"
 summary = "Bytes als Hex mit führender Null, Zahl als Zeichen, Hex-Ziffern von Hand"
 keywords = "printf hex mit führender null %02x %c zeichen byte ascii hexziffer ausgeben ohne %x"
 text = '''
-printf ("%02x ", *p);         ein Byte als 2 Hex-Ziffern: 0a statt a
+printf ("%02x", b);           ein Byte als 2 Hex-Ziffern: 0a statt a
 printf ("%08x", u);           32 Bit, 8 Stellen;  %X Großbuchstaben, %#x mit 0x
 printf ("%c", 72);            Zahl als Zeichen: H;   printf ("%d", 'H')  -> 72
 Bytes eines Objekts ausgeben:
   unsigned char *p = (unsigned char *) &x;
-  for (size_t i = 0; i < sizeof x; i++) printf ("%02x ", p[i]);
+  for (size_t i = 0; i < sizeof x; i++) printf (" %02x", p[i]);
 Hex-Ziffer von Hand:
   ziffer < 10 ? '0' + ziffer : 'a' + ziffer - 10      Ziffern über x % 16 und x / 16
 Zurück: c >= 'a' ? c - 'a' + 10 : c - '0'
