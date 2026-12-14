@@ -4,7 +4,7 @@ use crate::theme::Theme;
 use crate::view::{ViewState, inlay_width};
 use myde_core::diff::Mark;
 use myde_core::lexer::{Highlighter, Sem, Tok};
-use myde_core::text::{char_cols, last_line, line_end, line_start};
+use myde_core::text::{char_cols, control_picture, last_line, line_end, line_start};
 use myde_core::{Document, Rope, Settings};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -260,7 +260,12 @@ pub fn render_editor(
                         buf[at].set_symbol(&joined);
                     }
                 } else {
-                    let shown = if c.is_control() { '?' } else { c };
+                    // A control char as a dimmed `⎋` (ESC) or `⍰`: a real `?` stays text.
+                    let (shown, style) = match control_picture(c) {
+                        Some(p) if st.control_chars => (p, style.fg(theme.gutter_fg)),
+                        Some(_) => ('?', style),
+                        None => (c, style),
+                    };
                     buf.set_stringn(x, y, shown.to_string(), w, style);
                     last_cell = (w > 0).then_some((x, y));
                 }

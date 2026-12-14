@@ -186,12 +186,20 @@ fn robust_problem(key: &str, value: &toml::Value) -> Option<String> {
 
 /// `[run]`: environment of every run and debug session; `[run.<id>] command = […]` replaces the
 /// automatic run of one language (placeholders `{file}`, `{dir}`, `{root}`, `{stem}`).
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
 pub struct RunConfig {
     pub env: std::collections::BTreeMap<String, String>,
+    /// After a sanitizer report of a C/C++ automatic build, one line names `myDE.RunPlain`.
+    pub sanitizer_hint: bool,
     #[serde(flatten)]
     pub languages: std::collections::BTreeMap<String, CommandConfig>,
+}
+
+impl Default for RunConfig {
+    fn default() -> Self {
+        Self { env: Default::default(), sanitizer_hint: true, languages: Default::default() }
+    }
 }
 
 /// `[debugger]`.
@@ -694,6 +702,8 @@ pub struct EditorConfig {
     /// The hex view shows at most this many MiB of a file, 1 to 64; others give the default.
     /// Signed like `autosave_idle_ms`.
     pub hex_view_max_mib: i64,
+    /// Control chars in the text drawn as a dimmed `⎋`/`⍰` (`text::control_picture`); off: `?`.
+    pub control_chars: bool,
 }
 
 const AUTOSAVE_IDLE_MS: std::ops::RangeInclusive<i64> = 1..=60_000;
@@ -732,6 +742,7 @@ impl Default for EditorConfig {
             exam_end: String::new(),
             hex_view_binary: true,
             hex_view_max_mib: 16,
+            control_chars: true,
         }
     }
 }
@@ -786,6 +797,9 @@ pub struct BuildConfig {
     /// Programs that only upload (`avrdude`): `all:` running one of them builds nothing
     /// (`myde_core::build::UPLOAD_TOOLS`).
     pub upload_tools: Vec<String>,
+    /// `myDE.RunPlain` also takes the `-O…` flags of the project's compiler options
+    /// (`.myde/build.toml` `add`, `buildopts::OPTIMISATION`); never those of `cflags`.
+    pub plain_optimization: bool,
 }
 
 impl Default for BuildConfig {
@@ -799,6 +813,7 @@ impl Default for BuildConfig {
             makefile: "auto".into(),
             plain_cflags: vec!["-Wall".into()],
             upload_tools: myde_core::build::UPLOAD_TOOLS.map(String::from).to_vec(),
+            plain_optimization: true,
         }
     }
 }
@@ -882,6 +897,7 @@ impl Config {
             surround_selection: self.editor.surround_selection,
             auto_pair_brackets: self.editor.auto_pair_brackets,
             auto_pair_quotes: self.editor.auto_pair_quotes,
+            control_chars: self.editor.control_chars,
         }
     }
 }

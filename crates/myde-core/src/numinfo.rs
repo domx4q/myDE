@@ -36,6 +36,12 @@ pub fn inspect(rope: &Rope, from: usize, to: usize) -> Option<Info> {
         }
         return Some(info);
     }
+    // A control char (drawn as `⎋`, `⍰`) at the caret, else a literal, else one right before it.
+    let control_at = |p: usize| (p < len).then(|| rope.char(p)).filter(|c| crate::text::control_picture(*c).is_some());
+    if let Some(c) = control_at(from) {
+        return Some(control(c));
+    }
+    let before = || from.checked_sub(1).and_then(control_at).map(control);
     let line = rope.char_to_line(from);
     let start = rope.line_to_char(line);
     let full = rope.line(line).len_chars();
@@ -51,7 +57,85 @@ pub fn inspect(rope: &Rope, from: usize, to: usize) -> Option<Info> {
         }
         None => hi < start + full,
     };
-    literal_at(&chars, col, lo > start, cut_right)
+    literal_at(&chars, col, lo > start, cut_right).or_else(before)
+}
+
+/// Names of the C0 controls (0–31) and DEL: abbreviation and German meaning.
+const CONTROL_NAMES: [(&str, &str); 33] = [
+    ("NUL", "Nullzeichen"),
+    ("SOH", "Kopfanfang"),
+    ("STX", "Textanfang"),
+    ("ETX", "Textende"),
+    ("EOT", "Übertragungsende"),
+    ("ENQ", "Anfrage"),
+    ("ACK", "Bestätigung"),
+    ("BEL", "Klingel"),
+    ("BS", "Rückschritt"),
+    ("HT", "Tabulator"),
+    ("LF", "Zeilenvorschub"),
+    ("VT", "vertikaler Tabulator"),
+    ("FF", "Seitenvorschub"),
+    ("CR", "Wagenrücklauf"),
+    ("SO", "Umschalten aus"),
+    ("SI", "Umschalten ein"),
+    ("DLE", "Datenverbindungs-Umschaltung"),
+    ("DC1", "Gerätesteuerung 1, XON"),
+    ("DC2", "Gerätesteuerung 2"),
+    ("DC3", "Gerätesteuerung 3, XOFF"),
+    ("DC4", "Gerätesteuerung 4"),
+    ("NAK", "negative Bestätigung"),
+    ("SYN", "Synchronisation"),
+    ("ETB", "Blockende"),
+    ("CAN", "Abbruch"),
+    ("EM", "Medienende"),
+    ("SUB", "Ersatz"),
+    ("ESC", "Escape"),
+    ("FS", "Dateitrenner"),
+    ("GS", "Gruppentrenner"),
+    ("RS", "Satztrenner"),
+    ("US", "Einheitentrenner"),
+    ("DEL", "Löschen"),
+];
+
+/// Ctrl+Q on a control char in the text (`text::control_picture`): its name, code and how to
+/// write it in C.
+fn control(c: char) -> Info {
+    let v = u32::from(c);
+    let shown = crate::text::control_picture(c).unwrap_or(c);
+    let named = match v {
+        0..=31 => Some(CONTROL_NAMES[v as usize]),
+        127 => Some(CONTROL_NAMES[32]),
+        _ => None,
+    };
+    let Some((abbr, name)) = named else {
+        let mut b = [0u8; 4];
+        let utf8: Vec<String> = c.encode_utf8(&mut b).bytes().map(|x| format!("{x:02X}")).collect();
+        let lines = vec![
+            format!("Steuerzeichen (C1), dezimal {v}, in der Datei UTF-8 {}", utf8.join(" ")),
+            format!("Im Editor als {shown} gezeigt; meist ein falsch dekodiertes Zeichen (Latin-1/Windows-1252)"),
+        ];
+        return Info { title: format!("U+{v:04X} C1-Steuerzeichen"), lines, dump: false };
+    };
+    let escape = match c {
+        '\u{7}' => "'\\a', ".to_string(),
+        '\u{8}' => "'\\b', ".to_string(),
+        '\u{b}' => "'\\v', ".to_string(),
+        '\u{c}' => "'\\f', ".to_string(),
+        '\r' => "'\\r', ".to_string(),
+        '\u{1b}' => "'\\e' (gcc), ".to_string(),
+        _ => String::new(),
+    };
+    // `cat -v` and the terminal write them as `^[`; the key is Ctrl+ the same char.
+    let caret = if v == 127 { '?' } else { char::from_u32(v + 64).unwrap_or('?') };
+    let mut lines = vec![
+        format!("Steuerzeichen, dezimal {v}, hex 0x{v:02X}, oktal {v:03o}"),
+        format!("in C: {escape}'\\x{v:02x}' oder '\\{v:03o}'"),
+        format!("cat -v zeigt ^{caret}; im Editor als {shown} gezeigt, in der Datei steht das eine Byte 0x{v:02X}"),
+    ];
+    if c == '\u{1b}' {
+        lines.push("Beginnt ANSI-Escape-Sequenzen: \\e[H\\e[J Bildschirm löschen, \\e[31m rot, \\e[0m normal".into());
+    }
+    Info { title: format!("U+{v:04X} {abbr} ({name})"), lines, dump: false }
 }
 
 /// The literal around char `col` of `chars`; `cut_*`: the line goes on beyond that side.
@@ -954,6 +1038,27 @@ mod tests {
         assert!(lit(&huge).contains("zu groß"));
         assert!(lit(&format!("0x{}", "f".repeat(40))).contains("zu groß"));
         assert!(lit(&format!("-{huge}")).contains("zu groß"));
+    }
+
+    #[test]
+    fn control_chars_at_the_caret_are_named() {
+        let at = |t: &str, p: usize| inspect(&Rope::from_str(t), p, p).map(|i| (i.title, i.lines.join("\n")));
+        let (t, l) = at("x\u{1b}[H", 1).unwrap();
+        assert_eq!(t, "U+001B ESC (Escape)");
+        assert!(l.contains("dezimal 27, hex 0x1B, oktal 033"), "{l}");
+        assert!(l.contains("'\\e' (gcc), '\\x1b' oder '\\033'"), "{l}");
+        assert!(l.contains("cat -v zeigt ^[") && l.contains("als ⎋ gezeigt"), "{l}");
+        assert_eq!(at("\u{0}", 0).unwrap().0, "U+0000 NUL (Nullzeichen)");
+        assert!(at("\u{0}", 0).unwrap().1.contains("cat -v zeigt ^@"));
+        assert_eq!(at("a\u{7f}", 2).unwrap().0, "U+007F DEL (Löschen)", "right after it");
+        assert!(at("\u{7f}", 0).unwrap().1.contains("^?"));
+        assert_eq!(at("\u{1f}", 0).unwrap().0, "U+001F US (Einheitentrenner)");
+        assert_eq!(at("\r", 0).unwrap().0, "U+000D CR (Wagenrücklauf)");
+        assert!(at("\u{85}", 0).unwrap().1.contains("UTF-8 C2 85"));
+        // Tab and line break are no such chars; a literal right after one is the literal's.
+        assert!(at("\tx", 0).is_none() && at("\n", 0).is_none());
+        assert!(at("\u{1b}27", 1).unwrap().0.contains("27"));
+        assert!(!at("\u{1b}27", 1).unwrap().0.contains("ESC"));
     }
 
     #[test]

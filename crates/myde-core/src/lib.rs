@@ -72,6 +72,8 @@ pub struct Settings {
     pub auto_pair_brackets: bool,
     /// The same for `"` and `'` (JetBrains "Insert pair quote").
     pub auto_pair_quotes: bool,
+    /// Control chars drawn as `text::control_picture` (`⎋` for ESC); off: `?`.
+    pub control_chars: bool,
 }
 
 impl Default for Settings {
@@ -82,6 +84,7 @@ impl Default for Settings {
             surround_selection: true,
             auto_pair_brackets: true,
             auto_pair_quotes: true,
+            control_chars: true,
         }
     }
 }

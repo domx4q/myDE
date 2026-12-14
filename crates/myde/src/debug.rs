@@ -293,8 +293,7 @@ fn program_env(shell: Option<String>, asan_set: bool, config: Vec<(String, Strin
 /// The last AddressSanitizer summary in the console text, paths relative to `root`:
 /// `AddressSanitizer: heap-buffer-overflow main.c:4 in main`.
 fn asan_summary(text: &str, root: &Path) -> Option<String> {
-    let line = text.lines().rev().find_map(|l| l.trim().strip_prefix("SUMMARY: "))?;
-    let line = line.starts_with("AddressSanitizer:").then_some(line)?;
+    let line = crate::run::sanitizer_summary(text).filter(|l| l.starts_with("AddressSanitizer:"))?;
     Some(line.replace(&format!("{}/", root.display()), ""))
 }
 

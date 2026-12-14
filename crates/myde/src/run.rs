@@ -112,6 +112,8 @@ pub struct RunState {
     stopped: bool,
     /// Absolute row where the program's output starts.
     program_from: usize,
+    /// When the program was started: pictures it wrote are newer.
+    program_started: Option<std::time::SystemTime>,
     /// Program picked for make/CMake projects (this session).
     pub chosen: Option<PathBuf>,
     /// compile_flags.txt was offered (this session).
@@ -163,6 +165,7 @@ impl Default for RunState {
             run_after: false,
             stopped: false,
             program_from: 0,
+            program_started: None,
             chosen: None,
             flags_asked: false,
             debug_after: false,
@@ -178,6 +181,42 @@ impl Default for RunState {
             auto_builds: PathBuf::new(),
         }
     }
+}
+
+/// The text of the last sanitizer summary in `text` (`SUMMARY: AddressSanitizer: …`, also for
+/// leaks, `LeakSanitizer`, `UndefinedBehaviorSanitizer`), without `SUMMARY: `.
+pub(crate) fn sanitizer_summary(text: &str) -> Option<&str> {
+    text.lines()
+        .rev()
+        .filter_map(|l| l.trim().strip_prefix("SUMMARY: "))
+        .find(|l| l.split(' ').next().is_some_and(|w| w.ends_with("Sanitizer:")))
+}
+
+/// A program's output `lines` hold a sanitizer report: a summary, or a place UBSan reports
+/// (`main.c:7:9: runtime error: …`; gcc's UBSan prints no summary).
+fn sanitizer_report(lines: &[String]) -> bool {
+    sanitizer_summary(&lines.join("\n")).is_some()
+        || lines.iter().any(|l| l.contains(": runtime error: ") && myde_core::locations::find(l).is_some())
+}
+
+/// Names of the PBM/PGM/PPM files in `dir` written since `since` (by the program that ran),
+/// sorted, at most three; a folder of more than 10000 entries is looked at only so far.
+#[cfg(feature = "media")]
+fn written_pictures(dir: &Path, since: std::time::SystemTime) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut names: Vec<String> = entries
+        .take(10_000)
+        .flatten()
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+            [".pbm", ".pgm", ".ppm"].iter().any(|x| name.ends_with(x))
+        })
+        .filter(|e| e.metadata().is_ok_and(|m| m.is_file() && m.modified().is_ok_and(|t| t >= since)))
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names.truncate(3);
+    names
 }
 
 /// What to do about a failed psql run (its output lines; English and German messages).
@@ -436,8 +475,9 @@ impl App {
     }
 
     /// `myDE.RunPlain`: the C/C++ file built like the exercise does (`gcc -Wall datei.c`:
-    /// `[build] plain_cflags`, the project's `-m32`/`-std=`/`-D`/`-I`, the linker flags) without
-    /// myDE's sanitizers and `-O3`, then started like Shift+F10; Ctrl+F5 repeats it.
+    /// `[build] plain_cflags`, the project's `-m32`/`-std=`/`-D`/`-I`, its explicit `-O…`
+    /// (`plain_optimization`), the linker flags) without myDE's sanitizers and `-O3`, then started
+    /// like Shift+F10; Ctrl+F5 repeats it.
     pub fn run_plain(&mut self) {
         let lang = self.active_doc().map(|d| d.doc.lang);
         if lang.is_some_and(|l| l != Lang::C && l.id != "cpp") {
@@ -462,9 +502,14 @@ impl App {
             return t;
         }
         // `cflags` with the project's additions: of them only what changes the program.
-        let b = self.build_config_for(&t.file);
+        let o = self.build_options_for(&t.file);
+        let b = o.apply(&self.config.build);
         let mut cflags = self.config.build.plain_cflags.clone();
         cflags.extend(build::exercise_flags(&b.cflags));
+        // `-O` named for this project (`gcc -Wall -O -m32`), never the global `-O3`.
+        if self.config.build.plain_optimization {
+            cflags.extend(o.optimisation());
+        }
         let root = self.build_root(&t.file);
         let cc = if lang.id == "cpp" { &b.cxx } else { &b.cc };
         let (mut argv, out) = build::auto_command(cc, &cflags, &b.ldflags, &t.sources, &root);
@@ -753,7 +798,9 @@ impl App {
         self.run.target = Some(target);
         self.show_run(run);
         if self.run.target.as_ref().is_some_and(|t| t.plain) {
-            self.run.console.print("\x1b[90mWie in der Aufgabe: ohne Sanitizer und -O ([build] plain_cflags)\x1b[0m\n");
+            self.run.console.print(
+                "\x1b[90mWie in der Aufgabe: ohne Sanitizer und ohne -O aus cflags ([build] plain_cflags)\x1b[0m\n",
+            );
         }
         if let Some(MakeUse::Skip(why)) = skipped {
             self.run.console.print(&format!("\x1b[90m{}\x1b[0m\n", printable(&why)));
@@ -1076,6 +1123,7 @@ impl App {
         let env: Vec<(&str, &str)> = pairs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         let (rows, cols) = self.run.console.size();
         let spec = Spec { argv: &argv, cwd: &cwd, env: &env, env_remove: &[], stdin: input.as_deref() };
+        self.run.program_started = Some(std::time::SystemTime::now());
         match Proc::program(&spec, rows, cols, self.waker.clone()) {
             Ok(p) => {
                 self.run.console.attach(p, false);
@@ -1135,6 +1183,23 @@ impl App {
         } else {
             self.set_status(text);
         }
+        if self.sanitizer_hint_applies() {
+            let from = self.run.program_from;
+            let own: Vec<String> =
+                self.run.console.printed().into_iter().filter(|l| l.0 >= from).map(|l| l.1).collect();
+            if sanitizer_report(&own) {
+                let h = "Ohne Sanitizer wie in der Aufgabe: Ctrl+Shift+A „Ausführen wie in der Aufgabe“";
+                self.run.console.print(&format!("\x1b[33m{h}\x1b[0m\n"));
+            }
+        }
+        #[cfg(feature = "media")]
+        if self.config.media.preview {
+            let (dir, since) = (self.run.target.as_ref().map(|t| t.cwd.clone()), self.run.program_started);
+            for name in dir.zip(since).map(|(d, s)| written_pictures(&d, s)).unwrap_or_default() {
+                let h = format!("{name} geschrieben – Bildvorschau: Ctrl+Shift+A „Bildvorschau“");
+                self.run.console.print(&format!("\x1b[33m{}\x1b[0m\n", printable(&h)));
+            }
+        }
         // Sanitizer reports: the first place in the project's own files. `cargo run` repeats the
         // compiler's warnings (`--> src/main.rs:3:9`) before the program's output: no reason to
         // scroll the output away.
@@ -1150,6 +1215,18 @@ impl App {
             self.run.selected = Some(row);
             self.run.console.show_row(row);
         }
+    }
+
+    /// `[run] sanitizer_hint` for the program that ended: myDE's automatic build of a C/C++ file
+    /// (with the sanitizers of `cflags`), not the plain build, make or CMake.
+    fn sanitizer_hint_applies(&self) -> bool {
+        let Some(t) = self.run.target.as_ref() else { return false };
+        let lang = Lang::from_path(&t.file);
+        self.config.run.sanitizer_hint
+            && t.kind == Kind::Auto
+            && !t.plain
+            && t.command.is_none()
+            && (lang == Lang::C || lang.id == "cpp")
     }
 
     /// New size of the Run window: the output is laid out anew, remembered rows move with it.
@@ -1496,6 +1573,25 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sanitizer_reports_are_summaries_or_ubsan_places() {
+        let r = |t: &[&str]| sanitizer_report(&t.iter().map(|l| l.to_string()).collect::<Vec<_>>());
+        assert!(r(&[
+            "==1==ERROR: AddressSanitizer: x",
+            "SUMMARY: AddressSanitizer: heap-buffer-overflow /p/a.c:4 in main"
+        ]));
+        assert!(r(&["SUMMARY: AddressSanitizer: 7 byte(s) leaked in 1 allocation(s)."]));
+        assert!(r(&["SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior a.c:3:5 in"]));
+        assert!(r(&["a.c:3:45: runtime error: signed integer overflow: 2147483647 + 1"]));
+        assert!(r(&["Übung 1/main.c:7:9: runtime error: shift exponent 32"]));
+        assert!(!r(&["SUMMARY: 3 tests passed", "runtime error: nothing", "hallo"]));
+        assert!(!r(&[]));
+        assert_eq!(
+            sanitizer_summary("SUMMARY: LeakSanitizer: 9 byte(s) leaked\nSUMMARY: ok"),
+            Some("LeakSanitizer: 9 byte(s) leaked")
+        );
+    }
 
     #[test]
     fn psql_failures_get_a_hint_in_english_and_german() {

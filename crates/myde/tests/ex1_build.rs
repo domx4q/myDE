@@ -238,7 +238,10 @@ fn run_as_in_the_exercise_keeps_the_projects_target_flags_and_its_own_cflags() {
     let mut a =
         app(&root, "main.c", "#include <stdio.h>\nint main(void) { printf(\"zwei=%d\\n\", ZWEI); return 0; }\n");
     let text = run_as_exercise(&mut a);
-    assert!(text.contains("$ gcc -Wall -Wextra -std=c99 -DZWEI=2 main.c -o build/.plain/main -lm -lpthread"), "{text}");
+    assert!(
+        text.contains("$ gcc -Wall -Wextra -std=c99 -DZWEI=2 -O2 main.c -o build/.plain/main -lm -lpthread"),
+        "{text}"
+    );
     assert!(text.contains("zwei=2"), "{text}");
 }
 

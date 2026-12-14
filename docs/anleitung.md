@@ -281,7 +281,12 @@ PBM/PGM/PPM (`P1` bis `P6`) und XBM zeigt myDE selbst als Blockgrafik, in jedem 
   schreibt `test.pbm` neu, das Bild folgt. Gibt es die Datei noch nicht, wartet das Fenster auf sie.
   In einer `.c`-, `.h`- oder `.xbm`-Datei im Editor zeigt es das erste XBM-Array
   (`#define name_width`, `name_height`, `name_bits[] = { … }`) aus dem Text im Editor, auch
-  ungespeichert, und folgt beim Tippen. Ebenso eine im Editor offene Textform `P1` bis `P3`; die
+  ungespeichert, und folgt beim Tippen. Hat eine C-Datei kein eigenes XBM-Array, aber
+  `#include "bild.xbm"`, zeigt es diese Datei (nur das erste `#include "….xbm"`, nur ein Name ohne
+  Ordner im Ordner der C-Datei, nur wenn es sie gibt; die Statuszeile sagt „#include in …“).
+  Schreibt ein Programm (`Shift+F10`) in seinem Arbeitsordner eine `.pbm`/`.pgm`/`.ppm`, nennt das
+  Run-Fenster nach dem Ende „bild.pbm geschrieben – Bildvorschau: Ctrl+Shift+A „Bildvorschau““
+  (aus mit `[media] preview = false`). Ebenso eine im Editor offene Textform `P1` bis `P3`; die
   Binärformate `P4` bis `P6` und Tabs in der Hex-Ansicht zeigen die Datei auf der Platte. Ein
   Mausklick auf das Fenster bleibt dort (schließt es nicht); steht die Einfügemarke unter dem Fenster,
   zeigt das Terminal dort keinen Cursor – `Esc` schließt das Fenster.
@@ -471,6 +476,11 @@ darunter. Beispiele:
 | `72 65 76 76` (markiert) | hex gelesen „revv“ und darunter dezimal gelesen „HALL“ (ASCII-Tabelle) |
 | `'\xff'`, `'\377'`, `'\u00e4'` | Wert in C mit gcc (x86, `char` signed): −1; `'\u00e4'` wie `'ä'`: U+00E4 und Mehrzeichen-Konstante 50084 |
 | anderer markierter Text | in Markdown- und Textdateien seine Bytes wie `xxd`; in Quelltext (C, Shell …) die Doku wie ohne Markierung – die Bytes dort mit „Wert untersuchen“ |
+| `⎋`, `⍰` (Caret darauf oder dahinter) | ein Steuerzeichen in der Datei: „U+001B ESC (Escape)“, dezimal/hex/oktal, C-Schreibweise `'\e'`, `'\x1b'`, `'\033'`, `cat -v`-Form `^[` |
+
+Steuerzeichen in der Datei (ein echtes ESC-Byte, BEL, DEL …) zeigt der Editor abgeblendet als `⎋`
+(ESC) bzw. `⍰` (alle anderen), damit sie nicht wie ein `?` aussehen; Text, Cursor und Kopieren
+bleiben unverändert (ein Zeichen, eine Spalte).
 
 Ein markiertes Wort (z. B. mit `Ctrl+W` auf `printf`) zeigt weiter seine Doku. `Ctrl+Shift+A` →
 „Wert untersuchen“ zeigt die Tabelle immer, auch wenn `Ctrl+Q` Zahlen nicht untersucht
@@ -512,7 +522,7 @@ Vorschlagsliste offen, übernimmt das erste `Tab` den Vorschlag), gleiche Felder
 
 | Sprache | Kürzel |
 |---|---|
-| C | `main` `maina` `prog` `fn` · `fori` `forr` `while` `do` `if` `ife` `sw` · `pf` `sf` `fpf` `inc` `incl` `def` `guard` · `st` `en` `node` `forl` (Liste durchlaufen) · `mal` `fop` `fgl` (Zeile lesen) `gc` (Zeichen bis EOF) `args` · `pa` (Array ausgeben) `swap` `cmp` `qs` (qsort) · Bits: `bset` `bclr` `btog` `btst` `pbin` (binär ausgeben) · Bilder: `pbm` (PBM-Datei schreiben: `pbm_open`, `pbm_line`, `pbm_close`) `pxbm` (XBM-Array als Text ausgeben) |
+| C | `main` `maina` `prog` `fn` · `fori` `forr` `while` `do` `if` `ife` `sw` · `pf` `sf` `fpf` `inc` `incl` `def` `guard` · `st` `en` `node` `forl` (Liste durchlaufen) · `mal` `fop` `fgl` (Zeile lesen) `gc` (Zeichen bis EOF) `args` · `pa` (Array ausgeben) `swap` `cmp` `qs` (qsort) · Bits: `bset` `bclr` `btog` `btst` `pbin` (binär ausgeben) · Bilder: `pbm` (PBM-Datei schreiben: `pbm_open`, `pbm_line`, `pbm_close`) `pxbm` (XBM-Array als Text ausgeben) · Datenstrukturen: `push` `pop` (Stapel im Array) `ldel` (Listenknoten löschen über `Node **`) `lrev` (Liste umkehren) `tins` (Binärbaum einfügen, freigeben) `tpr` (Baum sortiert ausgeben) `obj` (Objekt: struct mit Methode, Konstruktor) `bsort` (Bubblesort) |
 | C++ | `main` (iostream) `cout` `cin` `fore` `vec` `cls` `uns`, dazu alle von C |
 | Python | `main` `def` `cls` `fori` `for` `ife` `try` `with` `inp` `pf` (f-String) `lc` |
 | Java | `main` `psvm` `sout` `souf` `fori` `fore` `if` `try` `sc` (Scanner) `cls` |
@@ -703,13 +713,18 @@ und die Aufgabe fragt nach der Ausgabe mit `gcc -Wall datei.c`. Der normale Bau 
 dort mit AddressSanitizer ab. Diese Aktion baut dieselben Dateien nur mit `[build] plain_cflags`
 (Vorgabe `-Wall`) plus den Optionen aus `cflags` und „Compiler-Optionen …“, die das Programm ändern
 (`-m32`, `-m64`, `-std=…`, `--std=…`, `-ansi`, `-D…`, `-U…`, `-I…`, `-isystem …`,
-`-fno-stack-protector`, `-no-pie`, `-fno-pie`, `-static`, `-z …`, `-Wl,-z,…`), und den
+`-fno-stack-protector`, `-no-pie`, `-fno-pie`, `-static`, `-z …`, `-Wl,-z,…`), den
+Optimierungsstufen, die „Compiler-Optionen …“ ausdrücklich nennen (`-O`, `-O0` bis `-O3`, `-Os`,
+`-Og`; für eine Aufgabe mit `gcc -Wall -O -m32` dort `-O` und `-m32` eintragen), und den
 Linker-Optionen (`-lm`), also ohne
-`-fsanitize` und `-O3`, nach `build/.plain/<name>` (getrennt vom normalen Bau; der Ordner ist versteckt, damit er nicht mit
+`-fsanitize` und das `-O3` aus `cflags`, nach `build/.plain/<name>` (getrennt vom normalen Bau; der Ordner ist versteckt, damit er nicht mit
 dem Programm einer Aufgabe `plain.c` zusammenstößt) und startet es im
 Run-Fenster wie `Shift+F10`. Die erste Zeile sagt „Wie in der Aufgabe: ohne Sanitizer …“, darunter
 steht der ganze gcc-Befehl. `Ctrl+F5` wiederholt diese Variante, `Ctrl+F2` hält an, `Shift+F10`
-baut wieder normal. Mit Makefile/CMake baut sie wie `Shift+F10` (die Flags stehen im Makefile);
+baut wieder normal. Meldet ein Sanitizer im normalen Bau etwas (AddressSanitizer, Speicherleck,
+UBSan „runtime error“), steht nach dem Programmende die Zeile „Ohne Sanitizer wie in der Aufgabe:
+Ctrl+Shift+A „Ausführen wie in der Aufgabe““ (nicht bei Makefile/CMake; abschalten mit
+`[run] sanitizer_hint = false`). Mit Makefile/CMake baut sie wie `Shift+F10` (die Flags stehen im Makefile);
 für andere Sprachen gibt es sie nicht.
 
 `Shift+F10` startet je nach Datei:
@@ -873,6 +888,11 @@ an, wenn der eigene Wert `abort_on_error=1` enthält. Die Bauschritte behalten e
 Namen wie in der Shell (`A_1`, nicht `1A`); Werte ohne Zeilenumbruch. Was nicht passt, meldet die
 Statuszeile bzw. `myde --check` und es bleibt weg.
 
+**`[run] sanitizer_hint`** (Vorgabe `true`): nach einer Sanitizer-Meldung (`SUMMARY: …Sanitizer`,
+UBSan `datei.c:Z:S: runtime error`) im automatischen Bau einer C-/C++-Datei die Zeile „Ohne
+Sanitizer wie in der Aufgabe: Ctrl+Shift+A „Ausführen wie in der Aufgabe““ im Run-Fenster; `false`
+lässt sie weg.
+
 **`[run.<sprache>] command`** ersetzt den automatischen Befehl von `Shift+F10` für eine Sprache
 (`python`, `javascript`, `typescript`, `shellscript`, `go`, `rust`, `java`, `sql`, `c`, `cpp`). Er läuft
 ohne Bauschritt im Ordner der Datei und ohne Shell: jedes Listenelement ist genau ein Argument,
@@ -914,6 +934,10 @@ Statuszeile bzw. `myde --check`, und `"auto"` gilt.
 
 **`[build] plain_cflags`** (Vorgabe `["-Wall"]`, auch Ctrl+Alt+S › Bauen): die Compiler-Optionen von
 „Ausführen wie in der Aufgabe“ statt `cflags`, z. B. `["-Wall", "-std=c99"]`; `[]` baut ganz ohne.
+
+**`[build] plain_optimization`** (Vorgabe `true`, auch Ctrl+Alt+S › Bauen): „Ausführen wie in der
+Aufgabe“ übernimmt `-O`, `-O0` bis `-O3`, `-Os` und `-Og` aus „Compiler-Optionen …“
+(`.myde/build.toml`); `false` lässt jedes `-O…` weg.
 
 **`[build] upload_tools`** (auch Ctrl+Alt+S › Bauen): Programme, die nur ein fertiges Programm auf
 eine Platine laden. Ein Standardziel `all:` (oder wie die Datei), dessen Befehl eines davon aufruft,
@@ -1213,6 +1237,7 @@ Spalte „Standard“ steht – genau wie bisher:
 | `vim` | `false` | Vim-Modus beim Start |
 | `hex_view_binary` | `true` | Binärdateien öffnen in der Hex-Ansicht (`false`: wie früher als unlesbarer Text, schreibgeschützt) |
 | `hex_view_max_mib` | `16` | die Hex-Ansicht zeigt höchstens so viele MiB vom Anfang einer Datei, 1 bis 64 (andere Werte: Standard und Hinweis) |
+| `control_chars` | `true` | Steuerzeichen im Text (ESC, BEL, DEL …) abgeblendet als `⎋` (ESC) bzw. `⍰` (`false`: als `?` wie früher, z. B. wenn die Schrift diese Zeichen nicht hat) |
 
 Tasten: jede Aktion lässt sich in `keymap.xml` neu belegen oder ohne Taste eintragen – z. B. nimmt
 `<action id="SearchEverywhere"/>` auch das doppelte Shift und `Alt+Shift+S` weg. Die Namen der Aktionen
