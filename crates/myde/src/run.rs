@@ -901,18 +901,27 @@ impl App {
     /// The program to start after a make/CMake build, or `None` (question asked or none found).
     fn find_program(&mut self, t: &Target) -> Option<PathBuf> {
         let root = self.build_root(&t.file);
-        let mut found = if t.kind == Kind::CMake { build::programs(&root.join("build"), 3) } else { Vec::new() };
+        // An old program of the automatic build (`build/<name>`) is none of make's or CMake's
+        // (CMake writes to build/ itself).
+        let read = |m: PathBuf| myde_core::fileio::read_bytes(&m, 1 << 20).ok();
+        let writes = match t.kind {
+            Kind::Make => Some(
+                build::makefile_in(&root)
+                    .and_then(read)
+                    .is_some_and(|b| build::makefile_writes_build(&String::from_utf8_lossy(&b))),
+            ),
+            Kind::CMake => Some(true),
+            _ => None,
+        };
+        let start = self.run.build_start;
+        let made = |found: Vec<PathBuf>| match writes {
+            Some(w) => build::without_auto_builds(found, &root, w, start),
+            None => found,
+        };
+        let mut found = if t.kind == Kind::CMake { made(build::programs(&root.join("build"), 3)) } else { Vec::new() };
         // CMake may be told to put programs elsewhere (`CMAKE_RUNTIME_OUTPUT_DIRECTORY`).
         if found.is_empty() {
-            found = build::programs(&root, 3);
-        }
-        // An old program of the automatic build (`build/<name>`) is none of make's.
-        if t.kind == Kind::Make {
-            let read = |m: PathBuf| myde_core::fileio::read_bytes(&m, 1 << 20).ok();
-            let writes = build::makefile_in(&root)
-                .and_then(read)
-                .is_some_and(|b| build::makefile_writes_build(&String::from_utf8_lossy(&b)));
-            found = build::without_auto_builds(found, &root, writes, self.run.build_start);
+            found = made(build::programs(&root, 3));
         }
         match build::choose(found, t.stem.as_deref()) {
             Choice::One(p) => Some(p),

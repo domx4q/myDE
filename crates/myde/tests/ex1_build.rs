@@ -532,3 +532,50 @@ fn a_program_the_makefile_writes_to_build_still_runs() {
         assert!(text.contains("$ make") && text.contains("MAKE-APP-OUT"), "{text}");
     }
 }
+
+/// Review round 3 R9 (N6): a CMake project with a second exercise it does not name: Shift+F10
+/// there builds the exercise itself; in main.c CMake builds and runs its program.
+#[test]
+fn an_exercise_beside_a_cmake_project_builds_itself() {
+    if !has("gcc") || !has("cmake") {
+        return eprintln!("gcc/cmake fehlt – übersprungen");
+    }
+    let root = tmp("cmake", "");
+    fs::write(
+        root.join("CMakeLists.txt"),
+        "cmake_minimum_required(VERSION 3.10)\nproject(p C)\nadd_executable(app main.c)\n",
+    )
+    .unwrap();
+    let main = HELLO.replace("hallo-aufgabe", "CMAKE-APP");
+    fs::write(root.join("main.c"), &main).unwrap();
+    let mut a = app(&root, "aufgabe-2.c", INTS);
+    let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+    assert!(text.contains("CMakeLists.txt baut aufgabe-2 nicht – automatischer Bau"), "{text}");
+    assert!(text.contains("INTEGERS-OUT") && !text.contains("CMAKE-APP") && !text.contains("$ cmake"), "{text}");
+    let mut b = app(&root, "main.c", &main);
+    let text = run_key(&mut b, KeyCode::F(10), M::SHIFT);
+    assert!(text.contains("$ cmake") && text.contains("CMAKE-APP"), "{text}");
+}
+
+/// Review round 3 R7 (N4): Shift+F9 beside a Makefile that does not build the file debugs an
+/// automatic build with `debug_cflags` (-O0 -g), never with `-O3`.
+#[test]
+fn shift_f9_beside_a_foreign_makefile_builds_for_the_debugger() {
+    if !has("gcc") {
+        return eprintln!("gcc fehlt – übersprungen");
+    }
+    let root = tmp("dbg", "");
+    fs::write(root.join("config/config.toml"), "[lsp]\ncommand = []\n[build]\ncflags = [\"-Wall\", \"-O3\"]\n")
+        .unwrap();
+    fs::write(root.join("common.mk"), "CFLAGS = -Wall\n").unwrap();
+    fs::write(root.join("Makefile"), "include common.mk\nall: prog\nprog: prog.c\n\t$(CC) $(CFLAGS) -o $@ $<\n")
+        .unwrap();
+    fs::write(root.join("prog.c"), HELLO).unwrap();
+    let mut a = app(&root, "aufgabe-2.c", INTS);
+    key(&mut a, KeyCode::F(9), M::SHIFT);
+    wait_for(&mut a, "gcc", |a| a.run.console.text().contains("$ gcc") && a.run.phase != Phase::Building);
+    let text = a.run.console.text();
+    let gcc = text.lines().find(|l| l.starts_with("$ gcc")).unwrap();
+    assert!(gcc.contains("-O0 -g") && !gcc.contains("-O3") && !text.contains("$ make"), "{text}");
+    let _ = a.stop_run();
+}

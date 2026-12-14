@@ -1052,21 +1052,45 @@ pub fn detect_for(
     upload: &[String],
     read: &dyn Fn(&Path) -> Option<String>,
 ) -> (Kind, Option<MakeUse>) {
-    let without_make = || if root.join("CMakeLists.txt").is_file() { Kind::CMake } else { Kind::Auto };
-    if detect(root) != Kind::Make {
-        return (detect(root), None);
+    // In `auto`, a CMake project builds the file only if its CMakeLists.txt names it (or a GLOB
+    // may); else the automatic build, like a Makefile for other programs.
+    let cmake = || {
+        let lists = root.join("CMakeLists.txt");
+        let skip = mode == MakeMode::Auto && own_main && read(&lists).is_some_and(|t| !cmake_names(&t, stem));
+        match skip {
+            true => (Kind::Auto, Some(MakeUse::Skip(format!("CMakeLists.txt baut {stem} nicht – automatischer Bau")))),
+            false => (Kind::CMake, None),
+        }
+    };
+    let without_make = || if root.join("CMakeLists.txt").is_file() { cmake() } else { (Kind::Auto, None) };
+    match detect(root) {
+        Kind::CMake => return cmake(),
+        Kind::Make => {}
+        k => return (k, None),
     }
     let usage = match mode {
         MakeMode::Always => MakeUse::Default,
-        MakeMode::Never => return (without_make(), None),
+        MakeMode::Never => return without_make(),
         MakeMode::Auto => makefile_in(root)
             .and_then(|m| read(&m))
             .map_or(MakeUse::Default, |t| makefile_use_with(&t, stem, own_main, upload)),
     };
     match usage {
-        MakeUse::Skip(_) => (without_make(), Some(usage)),
+        MakeUse::Skip(_) => match without_make() {
+            (Kind::Auto, Some(why)) => (Kind::Auto, Some(why)),
+            (k, _) => (k, Some(usage)),
+        },
         u => (Kind::Make, Some(u)),
     }
+}
+
+/// True if the CMake file `text` names the C/C++ file `stem` (`stem.c` in any list, also with a
+/// folder) or may take it from a folder (`file(GLOB …)`, `aux_source_directory`).
+fn cmake_names(text: &str, stem: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.contains("glob")
+        || lower.contains("aux_source_directory")
+        || text.split(|c: char| c.is_whitespace() || "()\"';".contains(c)).any(|w| source_of(w, stem))
 }
 
 /// Whether `make` in a folder with the Makefile `text` builds the C/C++ file `stem`; read
@@ -2572,8 +2596,8 @@ mod make_tests {
             (Kind::Make, Some(MakeUse::Default))
         );
         assert_eq!(detect_for(&d, "aufgabe-2", true, MakeMode::Never, &[], &read), (Kind::Auto, None));
-        // A skipped Makefile of an in-source CMake build leaves CMake.
-        std::fs::write(d.join("CMakeLists.txt"), "project(x)\n").unwrap();
+        // A skipped Makefile of an in-source CMake build leaves CMake (if it names the file).
+        std::fs::write(d.join("CMakeLists.txt"), "project(x)\nadd_executable(a aufgabe-2.c)\n").unwrap();
         assert_eq!(detect_for(&d, "aufgabe-2", true, MakeMode::Auto, &[], &read).0, Kind::CMake);
         // Unreadable (too big, a FIFO): make as before.
         let none = |_: &Path| None;
@@ -2775,6 +2799,39 @@ mod round3_tests {
         );
         assert!(makefile_writes_build("build/%.o: %.c | build\n") && makefile_writes_build("OUT = build\n"));
         assert!(!makefile_writes_build("prog: prog.c\n\tgcc -o prog prog.c # rebuild\n"));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_cmake_project_that_does_not_name_the_file_leaves_it_to_the_automatic_build() {
+        let d = std::env::temp_dir().join(format!("myde-round3-cmake-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let read = |p: &Path| std::fs::read_to_string(p).ok();
+        let cmake = |text: &str| {
+            std::fs::write(d.join("CMakeLists.txt"), text).unwrap();
+            (
+                detect_for(&d, "aufgabe-2", true, MakeMode::Auto, &[], &read),
+                detect_for(&d, "main", true, MakeMode::Auto, &[], &read).0,
+                detect_for(&d, "util", false, MakeMode::Auto, &[], &read).0,
+                detect_for(&d, "aufgabe-2", true, MakeMode::Always, &[], &read).0,
+            )
+        };
+        let (other, main, helper, always) =
+            cmake("cmake_minimum_required(VERSION 3.10)\nproject(p C)\nadd_executable(app main.c util.c)\n");
+        assert_eq!(other.0, Kind::Auto);
+        assert!(matches!(other.1, Some(MakeUse::Skip(_))));
+        assert_eq!((main, helper, always), (Kind::CMake, Kind::CMake, Kind::CMake));
+        // Named anywhere (a variable, a subfolder) or a GLOB: CMake as before.
+        for text in [
+            "set(SRC src/aufgabe-2.c)\nadd_executable(a ${SRC})\n",
+            "file(GLOB SRC *.c)\nadd_executable(a ${SRC})\n",
+            "file(GLOB_RECURSE S src/*.c)\n",
+            "aux_source_directory(. SRC)\n",
+            "add_executable(aufgabe-2 \"aufgabe-2.cpp\")\n",
+        ] {
+            assert_eq!(cmake(text).0.0, Kind::CMake, "{text}");
+        }
         std::fs::remove_dir_all(&d).unwrap();
     }
 }
