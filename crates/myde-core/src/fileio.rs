@@ -131,10 +131,9 @@ fn load_limited(path: &Path, max: u64) -> io::Result<Loaded> {
         bytes.truncate(max as usize);
         read_only = Some("Datei größer als 10 MB (gekürzt angezeigt)".to_string());
     }
-    // A raw PBM/PGM/PPM may hold no NUL, but CR/LF in its pixel data would change on a save: a
-    // binary too. Set before the write protection, which a `chmod +w` lifts while running.
-    let binary = bytes[..bytes.len().min(8192)].contains(&0)
-        || crate::hexdump::raw_netpbm(&bytes, meta.len().max(bytes.len() as u64));
+    // A raw PBM/PGM/PPM (by name and magic) may hold no NUL, but CR/LF in its pixel data would
+    // change on a save: a binary too. Set before the write protection, which a `chmod +w` lifts.
+    let binary = bytes[..bytes.len().min(8192)].contains(&0) || crate::hexdump::raw_netpbm(path, &bytes);
     if binary {
         read_only.get_or_insert_with(|| "Binärdatei".to_string());
     }
