@@ -112,3 +112,15 @@ fn control_chars_can_be_drawn_as_question_marks_again() {
     let (rows, _) = screen(&mut a);
     assert!(rows.iter().any(|r| r.contains("a?b?c?d?e?f?g")), "{rows:#?}");
 }
+
+/// A number that ends at the caret wins over a control char right at the caret (as before the
+/// control chars were named): `x = 27` + SOH, caret between them → 27.
+#[test]
+fn ctrl_q_right_after_a_number_names_the_number() {
+    let mut a = app("q-num-ctrl", "t.txt", "x = 27\u{1}\n");
+    key(&mut a, KeyCode::End, M::NONE);
+    key(&mut a, KeyCode::Left, M::NONE);
+    key(&mut a, KeyCode::Char('q'), M::CONTROL);
+    let Overlay::Doc(s) = &a.overlay else { panic!("no info {:?}", a.status()) };
+    assert_eq!(s.title, "27");
+}

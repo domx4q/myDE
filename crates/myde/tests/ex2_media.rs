@@ -178,3 +178,37 @@ fn a_program_printing_its_included_xbm_and_the_preview_agree() {
     assert!(text.contains("Bildvorschau bild.xbm (Esc)") && text.contains("XBM 10×3 Pixel"), "{text}");
     assert_eq!(first_block(&buf), Some((BLACK, BLACK)), "{text}");
 }
+
+/// The included picture must really lie in the C file's folder: a link out of it is not followed
+/// (a project from elsewhere could point at any file), a FIFO named `.xbm` never blocks, `../` is
+/// no plain name. A link to a picture inside the folder is fine.
+#[test]
+fn an_include_leading_out_of_the_folder_is_not_shown() {
+    let d = tmp("link");
+    let outside = d.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("geheim.xbm"), XBM).unwrap();
+    let p = d.join("proj");
+    fs::write(p.join("echt.xbm"), XBM).unwrap();
+    std::os::unix::fs::symlink(outside.join("geheim.xbm"), p.join("raus.xbm")).unwrap();
+    std::os::unix::fs::symlink(p.join("echt.xbm"), p.join("drin.xbm")).unwrap();
+    let _ = std::process::Command::new("mkfifo").arg(p.join("fifo.xbm")).status();
+    for (include, shown) in [
+        ("raus.xbm", None),
+        ("../outside/geheim.xbm", None),
+        ("fifo.xbm", None),
+        ("drin.xbm", Some("drin.xbm")),
+        ("echt.xbm", Some("echt.xbm")),
+    ] {
+        fs::write(p.join("t.c"), main_c(&format!("#include \"{include}\""))).unwrap();
+        let mut a = app(&d, "t.c");
+        let t = Instant::now();
+        preview_action(&mut a);
+        assert!(t.elapsed() < Duration::from_secs(2), "{include}");
+        let st = a.status().unwrap_or_default().to_string();
+        match shown {
+            Some(w) => assert!(st.contains(&format!("Bildvorschau: {w}")), "{include}: {st}"),
+            None => assert!(st.contains("Bildvorschau: t.c") && !st.contains(".xbm"), "{include}: {st}"),
+        }
+    }
+}

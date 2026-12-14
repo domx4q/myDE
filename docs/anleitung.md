@@ -283,7 +283,10 @@ PBM/PGM/PPM (`P1` bis `P6`) und XBM zeigt myDE selbst als Blockgrafik, in jedem 
   (`#define name_width`, `name_height`, `name_bits[] = { … }`) aus dem Text im Editor, auch
   ungespeichert, und folgt beim Tippen. Hat eine C-Datei kein eigenes XBM-Array, aber
   `#include "bild.xbm"`, zeigt es diese Datei (nur das erste `#include "….xbm"`, nur ein Name ohne
-  Ordner im Ordner der C-Datei, nur wenn es sie gibt; die Statuszeile sagt „#include in …“).
+  Ordner im Ordner der C-Datei, nur wenn es sie gibt und sie auch hinter einem symbolischen Link
+  in diesem Ordner liegt; die Statuszeile sagt „#include in …“). Gezählt wird die Zeile, wie sie
+  dasteht: auch eine `#include`-Zeile mitten in einem `/* … */`-Kommentar oder unter `#if 0`
+  (eine Zeile, die mit `//` beginnt, nicht).
   Schreibt ein Programm (`Shift+F10`) in seinem Arbeitsordner eine `.pbm`/`.pgm`/`.ppm`, nennt das
   Run-Fenster nach dem Ende „bild.pbm geschrieben – Bildvorschau: Ctrl+Shift+A „Bildvorschau““
   (aus mit `[media] preview = false`). Ebenso eine im Editor offene Textform `P1` bis `P3`; die
@@ -1237,7 +1240,7 @@ Spalte „Standard“ steht – genau wie bisher:
 | `vim` | `false` | Vim-Modus beim Start |
 | `hex_view_binary` | `true` | Binärdateien öffnen in der Hex-Ansicht (`false`: wie früher als unlesbarer Text, schreibgeschützt) |
 | `hex_view_max_mib` | `16` | die Hex-Ansicht zeigt höchstens so viele MiB vom Anfang einer Datei, 1 bis 64 (andere Werte: Standard und Hinweis) |
-| `control_chars` | `true` | Steuerzeichen im Text (ESC, BEL, DEL …) abgeblendet als `⎋` (ESC) bzw. `⍰` (`false`: als `?` wie früher, z. B. wenn die Schrift diese Zeichen nicht hat) |
+| `control_chars` | `true` | Steuerzeichen im Text (ESC, BEL, DEL …) abgeblendet als `⎋` (ESC) bzw. `⍰` (`false`: als `?` wie früher, z. B. wenn die Schrift diese Zeichen nicht hat; `myde-gui` zeigt `?` von selbst, wenn seiner Schrift `⎋`/`⍰` fehlen) |
 
 Tasten: jede Aktion lässt sich in `keymap.xml` neu belegen oder ohne Taste eintragen – z. B. nimmt
 `<action id="SearchEverywhere"/>` auch das doppelte Shift und `Alt+Shift+S` weg. Die Namen der Aktionen
