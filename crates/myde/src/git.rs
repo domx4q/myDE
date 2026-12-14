@@ -561,7 +561,8 @@ impl App {
             let wanted: Vec<(PathBuf, Option<String>)> = self
                 .docs
                 .iter()
-                .filter(|d| d.git.generation != generation)
+                // A hex view has no change marks: its dump is not the file's text.
+                .filter(|d| d.git.generation != generation && d.hex.is_none())
                 .map(|d| (d.doc.path.clone(), repo.rel(&d.doc.path)))
                 .collect();
             if !wanted.is_empty() {

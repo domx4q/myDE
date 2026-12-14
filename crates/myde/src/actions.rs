@@ -199,6 +199,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "myDE.BuildOptions",
     "myDE.RestartLanguageServer",
     "myDE.RestartComponents",
+    "myDE.HexView",
     "SearchEverywhere",
     "RecentFiles",
     "FileStructurePopup",
@@ -671,6 +672,10 @@ pub fn dispatch(app: &mut App, id: &str) -> bool {
         app.set_error(msg);
         return true;
     }
+    if let Some(msg) = crate::hexview::refuses(app, id) {
+        app.set_error(msg);
+        return true;
+    }
     if let Some(name) = id.strip_prefix(crate::tools::PREFIX) {
         return app.run_tool(name);
     }
@@ -887,6 +892,10 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         }
         "myDE.RestartComponents" => {
             app.restart_components();
+            true
+        }
+        "myDE.HexView" => {
+            app.toggle_hex();
             true
         }
         "SearchEverywhere" => {

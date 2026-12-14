@@ -417,6 +417,11 @@ impl App {
         }
         match fileio::load(path) {
             Ok(l) => {
+                if let Some(dv) = l.binary.then(|| self.binary_view(path)).flatten() {
+                    self.docs.push(dv);
+                    self.activate(self.docs.len() - 1);
+                    return;
+                }
                 let mixed = l.mixed_endings;
                 let doc = Document::from_loaded(path.to_path_buf(), l);
                 if let Some(r) = &doc.read_only {
@@ -955,6 +960,9 @@ impl App {
     /// Replaces the buffer with the disk version; unsaved edits go to Local History first. `false`
     /// when the buffer stays as it is.
     pub fn reload(&mut self, i: usize) -> bool {
+        if self.docs.get(i).is_some_and(|d| d.hex.is_some()) {
+            return self.reload_hex(i);
+        }
         let Some(dv) = self.docs.get_mut(i) else { return false };
         let l = match fileio::load(&dv.doc.path) {
             Ok(l) => l,

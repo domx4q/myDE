@@ -231,6 +231,7 @@ pub fn action_name(id: &str) -> String {
         "myDE.RestartLanguageServer" => Some("Sprachserver neu starten"),
         "myDE.RestartComponents" => Some("Komponenten neu starten (nach internen Fehlern abgeschaltete)"),
         "myDE.Glossary" => Some("Glossar (Befehle und Syntax: Bash, SQL, C, Make, gdb)"),
+        "myDE.HexView" => Some("Hex-Ansicht (Datei wie gespeichert, schreibgeschützt; umschalten)"),
         _ => None,
     };
     if let Some(n) = known {

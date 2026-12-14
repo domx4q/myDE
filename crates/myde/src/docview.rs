@@ -120,6 +120,8 @@ pub struct DocView {
     pub git: crate::git::DocGit,
     /// What the project's `.editorconfig` sets: read on open, reload, rename and when one is saved.
     pub editorconfig: crate::editorconfig::Indent,
+    /// The tab shows the read-only hex view of its file (crate::hexview).
+    pub hex: Option<Box<crate::hexview::Hex>>,
 }
 
 impl DocView {
@@ -169,6 +171,7 @@ impl DocView {
             reading: None,
             side: false,
             git: Default::default(),
+            hex: None,
         }
     }
 
@@ -184,7 +187,11 @@ impl DocView {
             .path
             .file_name()
             .map_or_else(|| self.doc.path.display().to_string(), |n| n.to_string_lossy().into_owned());
-        if self.note.is_some() { format!("Notiz: {name}") } else { name }
+        match (&self.note, &self.hex) {
+            (Some(_), _) => format!("Notiz: {name}"),
+            (None, Some(_)) => format!("{name} [hex]"),
+            (None, None) => name,
+        }
     }
 
     pub fn bracket_list(&mut self) -> &[(usize, char)] {

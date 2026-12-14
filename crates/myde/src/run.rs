@@ -435,16 +435,17 @@ impl App {
     /// The tab's text, else the file's as the editor reads it (ISO-8859-1 too: its includes and
     /// `main()` count).
     fn read_text(&self, p: &Path) -> Option<String> {
+        // A hex view holds a dump, not the file's text.
         self.docs
             .iter()
-            .find(|d| d.doc.path == p)
+            .find(|d| d.doc.path == p && d.hex.is_none())
             .map(|d| d.doc.rope().to_string())
             .or_else(|| crate::places::file_text(p, myde_core::fileio::MAX_EDITABLE))
     }
 
     /// Language of `path`: the open tab's, else from the name and the first line.
     fn lang_of(&self, path: &Path) -> Lang {
-        match self.docs.iter().find(|d| d.doc.path == path) {
+        match self.docs.iter().find(|d| d.doc.path == path && d.hex.is_none()) {
             Some(d) => d.doc.lang,
             None => Lang::detect(path, self.read_text(path).as_deref().and_then(|t| t.lines().next()).unwrap_or("")),
         }
