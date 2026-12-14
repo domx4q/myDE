@@ -1091,8 +1091,9 @@ Lösungen (gehen bei jedem Befehl):
   rm ./'-r *'        Pfad davor: das Argument beginnt mit .  (schlägt rm selbst vor)
   rm -- '-r *'       -- beendet die Optionen
   rm ./-r\ \*        so entsteht es mit ./- und Tab
-Gefahr: auch * kann eine Option werden. Liegt "-r" im Ordner, wird
-  rm *               zu  rm a -r '-r *' sub  -> löscht rekursiv!
+Gefahr: auch * kann eine Option werden. Liegt eine Datei "-r" im Ordner, wird
+  rm *               zu  rm -r a sub  -> löscht rekursiv!
+  (liegt "-r *" daneben, bricht rm mit "Ungültige Option" ab)
   rm ./*  oder  rm -- *    sicher
 Erst ansehen:  echo rm ./*    ls -l -- *
 '''
@@ -1180,7 +1181,7 @@ od -c datei            Zeichen, mit \n \0 …
 od -t x4 datei         4-Byte-Zahlen in der Byte-Reihenfolge des Rechners (Endianness!)
   Bytes 01 02 03 04 -> 04030201 auf x86
 echo -n "Ä" | hexdump -C    c3 84 (UTF-8: 2 Bytes)
-(apt: bsdextrautils für hexdump, xxd)
+(apt: bsdextrautils für hexdump; xxd für xxd)
 '''
 
 [[entry]]
@@ -1196,7 +1197,7 @@ file datei                   Typ nach dem Inhalt, nicht nach der Endung:
   ELF 64-bit LSB pie executable …   ASCII text   JPEG image data …   data
 file -i datei                MIME-Typ und Zeichensatz: text/plain; charset=utf-8
 Erkennung an den ersten Bytes (magic number): 7f 45 4c 46 = ELF, ff d8 = JPEG, P4 = PBM
-(apt: binutils für strings, file)
+(apt: binutils für strings; file für file)
 '''
 
 [[entry]]
@@ -1247,7 +1248,8 @@ df -h                       Belegung je Dateisystem
 mount /media/usb1           einhängen, wenn in /etc/fstab eingetragen (Option user)
 umount /media/usb1          aushängen, VOR dem Abziehen (umount, nicht unmount)
 mount -o ro /dev/sdb1 /mnt  nur lesend einhängen (root)
-"Das Ziel wird gerade benutzt": eine Shell steht noch im Ordner (cd hinaus)
+"target is busy" (deutsch: "Das Ziel wird gerade benutzt"): eine Shell steht noch
+  im Ordner (cd hinaus)
 grep usb1 /etc/fstab        wie der Stick eingetragen ist
 '''
 
@@ -1512,8 +1514,9 @@ ssh user@rechner              anmelden (Port 22)
 ssh -p 2222 user@rechner      anderer Port
 ssh user@rechner 'ls -l'      nur einen Befehl ausführen
 ssh -C …                      Daten komprimieren
-ssh -X user@rechner           Fenster (X11) des entfernten Programms hier zeigen; -Y ohne
-                              Schutz. Vorsicht: dort kann man die Tastatur mitlesen
+ssh -X user@rechner           Fenster (X11) des entfernten Programms hier zeigen;
+                              -Y ohne Schutz (Debian: -X ist dort schon wie -Y).
+                              Vorsicht: dort kann man die Tastatur mitlesen
 ssh -J sprung@a user@b        über Rechner a nach b (Jump Host)
 Schlüssel statt Passwort:
   ssh-keygen -t ed25519       ~/.ssh/id_ed25519 (geheim) und id_ed25519.pub (öffentlich)
@@ -1647,7 +1650,7 @@ summary = "Verbindung (TCP), einzelne Pakete (UDP), Steuermeldungen (ICMP); Schi
 keywords = "tcp udp icmp protokoll verbindung handshake drei wege schichten osi unterschied paket port"
 text = '''
 TCP: Verbindung (Drei-Wege-Handshake SYN, SYN+ACK, ACK); Reihenfolge und Ankunft
-     prüft das Netz (Bestätigung, Wiederholung). HTTP, SSH, SMTP
+     prüft TCP auf den beiden Endrechnern (Bestätigung, Wiederholung). HTTP, SSH, SMTP
      Ende: FIN in beide Richtungen; Abbruch: RST
 UDP: einzelne Pakete ohne Verbindung – die Anwendung muss selbst prüfen. DNS, DHCP, NTP
 ICMP: keine Ports, nur Rechner: ping (Echo), "Ziel nicht erreichbar", TTL abgelaufen
@@ -1665,7 +1668,8 @@ text = '''
 iptables -L -n -v --line-numbers       Regeln anzeigen (root);  -S: als Befehle
 Ketten: INPUT (an mich)  OUTPUT (von mir)  FORWARD (durch mich hindurch, Router)
   -A kette regel   anhängen       -I kette [nr] regel   oben / an Stelle nr einfügen
-  -D kette nr      löschen        -P kette DROP         Standard (Policy)   -F  alle weg
+  -D kette nr      löschen        -P kette DROP         Standard (Policy)
+  -F  alle Regeln weg – die Policy bleibt (nach -P INPUT DROP ist dann alles zu!)
 Bedingungen: -i eth0 (rein)  -o ppp0 (raus)  -s / --source 192.168.0.0/24  -d (Ziel)
   -p tcp --dport 22 (Zielport)  --sport …  -m conntrack --ctstate ESTABLISHED,RELATED
 Ziel: -j ACCEPT (durchlassen)  DROP (still verwerfen)  REJECT (ablehnen mit Antwort)
@@ -1702,7 +1706,7 @@ topic = "Netz"
 summary = "Namensauflösung: Name -> IP-Adresse und zurück"
 keywords = "dns namensauflösung name auflösen nameserver domain hostname adresse nachschlagen resolv"
 text = '''
-host www.example.com          IPv4 (A), IPv6 (AAAA) und Mailserver (MX)
+host www.example.com          IPv4 (A), IPv6 (AAAA), Mailserver (MX)
 host 8.8.8.8                  rückwärts: IP -> Name (PTR)
 dig www.example.com           ausführlich;  dig +short www.example.com  nur die Adresse
 dig MX example.com            bestimmter Typ;  dig @8.8.8.8 example.com  bestimmter Server
@@ -1723,7 +1727,7 @@ text = '''
 Kürzen: führende Nullen je Gruppe weg; EINMAL :: für eine Folge von Null-Gruppen
   -> 2001:db8::ff00:42:8329
 ::1/128      Loopback (wie 127.0.0.1)          ::/0   alle Adressen = Standardroute
-fe80::/64    link-local, nur im eigenen Netz; Schnittstelle mit %: fe80::1%eth0
+fe80::/10    link-local (genutzt: fe80::/64), nur im eigenen Netz; mit %: fe80::1%eth0
 fc00::/7     privat (meist fd00::/8, wie 10.x)
 ff02::1      alle Rechner im Netz,  ff02::2  alle Router
 2001:db8::/32   Beispieladressen für Texte
@@ -3460,7 +3464,7 @@ topic = "HP"
 summary = "Little- und Big-Endian: in welcher Reihenfolge die Bytes einer Zahl im Speicher liegen"
 keywords = "endianness endian byte reihenfolge little big speicher mehrbyte msb lsb x86 netzwerk"
 text = '''
-1027 = 0x0403:  Big-Endian     04 03   "großes Ende zuerst" (TCP/IP, PBM)
+1027 = 0x0403:  Big-Endian     04 03   "großes Ende zuerst" (TCP/IP; PBM: Bits MSB first)
                 Little-Endian  03 04   "kleines Ende zuerst" (x86, meist ARM, .wav)
 Feststellen:
   uint32_t x = 0x01020304;
@@ -3583,7 +3587,7 @@ Nötig für
       volatile uint8_t key_pressed = 0;
       ISR (INT0_vect) { key_pressed = 1; }
       while (!key_pressed) ;     /* ohne volatile mit -O evtl. Endlosschleife */
-  - I/O-Register: PORTD ist (*(volatile uint8_t *) ((0x0B) + 0x20))
+  - I/O-Register: PORTD ist beim ATmega328P (*(volatile uint8_t *) ((0x0B) + 0x20))
 volatile macht nichts atomar und ersetzt keine Thread-Synchronisation.
 '''
 
@@ -3594,10 +3598,11 @@ summary = "Unterprogramm, das ein Gerät per Signal auslöst; Interrupt-Vektor, 
 keywords = "interrupt isr unterbrechung vektor handler sei cli avr timer externes signal busy waiting"
 text = '''
 Interrupt: Unterprogramm, das nicht vom Programm, sondern von einem Gerät (Stromsignal,
-Timer) aufgerufen wird; seine Adresse steht im Interrupt-Vektor. Es sichert alle Register.
-AVR (avr-gcc, #include <avr/interrupt.h>):
+Timer) aufgerufen wird; seine Adresse steht im Interrupt-Vektor. Die ISR sichert die
+Register, die sie benutzt, und SREG (macht avr-gcc); die Hardware legt nur die Rücksprungadresse ab.
+AVR ATmega328P (avr-gcc -mmcu=atmega328p, #include <avr/interrupt.h>):
   ISR (INT0_vect) { … }              externer Interrupt 0 (Pin PD2)
-  ISR (TIMER0_COMP_vect) { … }       Timer
+  ISR (TIMER0_COMPA_vect) { … }      Timer 0 (ATmega16/32: TIMER0_COMP_vect, MCUCR/GICR)
   cli ();                            Interrupts aus, dann einrichten:
   EICRA = 1 << ISC00 | 1 << ISC01;   INT0 bei steigender Flanke
   EIMSK = 1 << INT0;                 INT0 einschalten
