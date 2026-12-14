@@ -186,6 +186,32 @@ fn sqlite_failing_on_postgres_syntax_names_the_postgres_line() {
     assert!(!out.contains("postgres:"), "switched off: {out}");
 }
 
+/// Thousands of rows, then a syntax error: looking for the hint adds no noticeable time when the
+/// run ends; a PostgreSQL word in a string literal of a broken statement gets no hint.
+#[cfg(all(feature = "run", feature = "lang-sql"))]
+#[test]
+fn sqlite_hint_after_long_output_is_fast_and_ignores_strings() {
+    if !has("sqlite3") {
+        return eprintln!("sqlite3 fehlt – übersprungen");
+    }
+    let rows = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 6000)\n\
+                SELECT printf('%070d', x) FROM c;\n";
+    let mut times = Vec::new();
+    for (name, tail) in [("ok", "SELECT 1;\n"), ("parse", "SELEC 1;\n")] {
+        let d = tmp(&format!("sql-long-{name}"));
+        let mut a = app(&d, "t.sql", &format!("{rows}{tail}"));
+        let start = std::time::Instant::now();
+        run_output(&mut a, "Prozess beendet");
+        times.push(start.elapsed());
+    }
+    let extra = times[1].saturating_sub(times[0]);
+    assert!(extra < std::time::Duration::from_millis(500), "hint search took {extra:?} more than a clean run");
+    let d = tmp("sql-hint-string");
+    let text = "CREATE TABLE log (t TEXT);\nINSERT INTO log VALUES ('create function failed') x;\n";
+    let out = run_output(&mut app(&d, "t.sql", text), "Code 1");
+    assert!(!out.contains("PostgreSQL-Syntax"), "false hint for a typo:\n{out}");
+}
+
 /// `-- postgres: <db>` in the first lines runs the file with psql (stops at the first error, no
 /// pager); a server that is not there gets a hint. With a PostgreSQL server for the user
 /// (`MYDE_TEST_PG=<db>`) the query really runs.
