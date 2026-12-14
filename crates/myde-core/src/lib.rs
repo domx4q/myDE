@@ -18,6 +18,7 @@ pub mod fuzzy;
 pub mod git;
 pub mod hippie;
 pub mod history;
+pub mod image;
 pub mod journal;
 pub mod lang;
 pub mod lexer;
