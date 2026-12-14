@@ -380,6 +380,37 @@ mod tests {
         has("gtk kompilieren", "pkg-config");
     }
 
+    /// Database exam topics (PostgreSQL dialect first), found by German phrases.
+    #[test]
+    fn sql_exam_topics_are_found_by_german_phrases() {
+        let e = builtin();
+        let has = |q: &str, want: &str| {
+            let t = top(q, &e);
+            assert!(t.iter().any(|n| n.to_lowercase().contains(&want.to_lowercase())), "{q:?} → {t:?}");
+        };
+        has("normalform", "normalformen");
+        has("dritte normalform", "normalformen");
+        has("redundanz vermeiden", "normalformen");
+        has("funktion plpgsql", "create function");
+        has("überweisung konto", "create function");
+        has("prozedur call", "create procedure");
+        has("trigger protokoll tabelle", "create trigger (postgresql)");
+        has("trigger sqlite", "create trigger (sqlite)");
+        has("sql injection", "sql-injection");
+        has("prepared statement", "prepared");
+        has("datenbank sichern", "pg_dump");
+        has("dump einspielen", "pg_dump");
+        has("restrict", "pg_dump");
+        has("rechte vergeben", "grant");
+        has("rechte entziehen", "revoke");
+        has("materialisierte sicht", "materialized");
+        has("refresh", "materialized");
+        has("kürzester weg", "graph");
+        has("kontakte zählen", "graph");
+        has("serial null", "serial");
+        has("transaktion isolation", "commit");
+    }
+
     /// Objects, data structures, side effects and pointer casts in C, found the same way.
     #[test]
     fn c_objects_data_structures_and_side_effects_are_found() {

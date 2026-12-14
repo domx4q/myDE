@@ -492,7 +492,7 @@ Paket des Programms.
 
 ## Glossar
 
-`Shift+F1` (oder `Ctrl+Shift+A` → „Glossar“) sucht in rund 245 Einträgen zu Bash, SQL (SQLite und
+`Shift+F1` (oder `Ctrl+Shift+A` → „Glossar“) sucht in rund 250 Einträgen zu Bash, SQL (SQLite und
 PostgreSQL), C (auch Objekte mit Funktionszeigern, Stack, Ringpuffer, Listen, Bäume, Seiteneffekte), Make und gdb – auch mit ungefährer Beschreibung: „zeilen zählen“ findet `wc -l`,
 „speicher reservieren“ `malloc`, „linke tabelle alle“ `LEFT JOIN`. Für die Klausuren kommen dazu
 **Netz** (`ip`, Netzmasken, Ports, `ssh -L/-R`, `tcpdump`, `iptables`, HTTP/SMTP von Hand, `lsof -i`, `ssh -X`/`DISPLAY`, XSS),
@@ -520,7 +520,7 @@ Vorschlagsliste offen, übernimmt das erste `Tab` den Vorschlag), gleiche Felder
 | Rust | `main` `fn` `fori` `for` `match` `st` `impl` `test` `pl` |
 | JavaScript, TypeScript | `fn` `af` (Pfeilfunktion) `cl` `fori` `forof` `if` `try` `cls` |
 | Shell | `sh` `if` `ife` `for` `fori` `while` `case` `fn` `args` |
-| SQL | `sel` `selj` `selg` `ins` `upd` `del` `ct` `fk` `view` · PostgreSQL: `pg` `ctpg` `insr` `ups` |
+| SQL | `sel` `selj` `selg` `ins` `upd` `del` `ct` `fk` `view` `tx` (BEGIN … COMMIT) `trig` (Trigger mit Protokolltabelle, SQLite) · PostgreSQL: `pg` `ctpg` `insr` `ups` `fnpg` (PL/pgSQL-Funktion) `proc` (Prozedur) |
 | Makefile | `make` (Gerüst für ein C-Programm) `rule` |
 | Markdown | `code` `tbl` · Klausur: `kl` (Antwortdatei mit Name, Matrikelnummer, Aufgabe 1) `aufg` (weitere Aufgabe) |
 
@@ -549,11 +549,18 @@ sonst in einer frischen Datenbank im Speicher – eine Übung mit `CREATE TABLE`
 in einer Datei läuft also einfach so. **PostgreSQL:** eine Zeile `-- postgres: <datenbank>` oben in
 der Datei (Template `pg`) oder `[sql] engine = "postgres"` (Ctrl+Alt+S › SQL) – dann läuft
 `psql -X -v ON_ERROR_STOP=1 -P pager=off -d <datenbank> -f datei.sql` (stoppt beim ersten Fehler, ohne Pager).
+Scheitert sqlite3 an PostgreSQL-Syntax (`CREATE FUNCTION`, `LANGUAGE plpgsql`, `\restrict` aus
+`pg_dump` …), sagt das Run-Fenster, dass die Zeile `-- postgres: <datenbank>` fehlt (Wörter:
+`[sql] postgres_words`). Die SERIAL-Falle erkennt es nicht: dort gibt es keinen Fehler, nur NULL-IDs.
 Kein Server, unbekannter Benutzer oder fehlende Datenbank: das Run-Fenster nennt den Befehl, der
 hilft (`createuser`, `createdb`, `systemctl start postgresql`). `-- sqlite: daten.db` wählt eine
 SQLite-Datei. Live Templates: `sel`, `selj` (JOIN), `selg` (GROUP BY), `ins`, `upd`, `del`, `ct`
-(CREATE TABLE), `fk`, `view`; PostgreSQL: `pg`, `ctpg` (SERIAL), `insr` (RETURNING), `ups`
-(ON CONFLICT).
+(CREATE TABLE), `fk`, `view`, `tx` (Transaktion), `trig` (Trigger mit Protokolltabelle, SQLite); PostgreSQL:
+`pg`, `ctpg` (SERIAL), `insr` (RETURNING), `ups` (ON CONFLICT), `fnpg` (PL/pgSQL-Funktion), `proc`
+(Prozedur, Aufruf mit `CALL`).
+Das Glossar (`Shift+F1`) erklärt dazu Normalformen, Funktionen, Prozeduren und Trigger (PostgreSQL
+und SQLite), Transaktionen, SQL-Injection, `pg_dump`, `GRANT`, materialisierte Sichten und Graphen
+in Tabellen; die SERIAL-Falle in SQLite steht bei „Autoincrement / SERIAL“.
 
 **Einrückung:** Enter rückt nach `{`, `[`, in Python und YAML nach `:`, in Shell-Skripten nach `then`,
 `do`, `else` und `case … in` eine Stufe ein, außer in C und C++ auch nach `(`; ein Kommentar dahinter
@@ -914,6 +921,15 @@ baut nichts – `Shift+F10` baut die Datei dann automatisch („Makefile-Ziel �
 (avrdude) – automatischer Bau“). Vorgabe `["avrdude", "dfu-util", "st-flash", "openocd", "esptool",
 "esptool.py", "picotool", "download.sh", "flash.sh", "upload.sh"]`; myDE vergleicht den Dateinamen
 jedes Worts im Befehl, auch in einem Shell-Kommentar, und führt nichts davon aus.
+
+**`[sql] postgres_words`** (Vorgabe `["CREATE FUNCTION", "CREATE PROCEDURE", "CREATE OR REPLACE",
+"LANGUAGE plpgsql", "RETURNS trigger", "EXECUTE FUNCTION", "EXECUTE PROCEDURE", "SET statement_timeout",
+"SET search_path", "\\"]`): Bricht sqlite3 eine `.sql`-Datei mit einem Syntaxfehler ab und steht
+eines dieser Wörter in der Anweisung, die sqlite3 unter dem Fehler zeigt (ganze Wörter, Groß/klein
+egal; `"\\"`: die Anweisung beginnt mit einem psql-Befehl wie `\restrict`), schreibt das Run-Fenster
+„PostgreSQL-Syntax – für psql „-- postgres: <datenbank>“ in die ersten Zeilen schreiben“. Eigene
+Wörter dazuschreiben (z. B. `"ILIKE"`), `[]` schaltet den Hinweis ab; ein Eintrag ohne Buchstaben
+meldet `myde --check`.
 
 **`[debugger] command`** ist das gdb für `Shift+F9` und `myde --check`, z. B. `["gdb-multiarch"]` oder
 `["/opt/gdb/bin/gdb", "-ex", "set print pretty on"]`. myDE hängt seine Optionen (`-q -nx … -i dap`)

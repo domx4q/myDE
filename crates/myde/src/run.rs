@@ -202,6 +202,35 @@ pub(crate) fn psql_hint(lines: &[String]) -> Option<&'static str> {
     }
 }
 
+/// sqlite3 stopped at PostgreSQL syntax: a parse error (`syntax error`, `unrecognized token`)
+/// whose statement, as sqlite3 prints it below the error (from 3.38 on), contains one of `words`
+/// as whole words (`[sql] postgres_words`); a word starting with `\` matches a statement that
+/// starts with it (psql meta commands like `\restrict` of pg_dump).
+pub(crate) fn sqlite_pg_hint(lines: &[String], words: &[String]) -> Option<&'static str> {
+    let tokens = |s: &str| -> Vec<String> {
+        s.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| !w.is_empty()).map(str::to_uppercase).collect()
+    };
+    let hit = |statement: &str| {
+        let have = tokens(statement);
+        words.iter().any(|w| {
+            if w.starts_with('\\') {
+                return statement.trim_start().starts_with(w.as_str());
+            }
+            let want = tokens(w);
+            !want.is_empty() && have.windows(want.len()).any(|x| x == want.as_slice())
+        })
+    };
+    let found = lines.iter().enumerate().any(|(i, l)| {
+        let parse =
+            locations::sqlite_line(l).is_some() && (l.contains("syntax error") || l.contains("unrecognized token"));
+        // The statement: the lines up to sqlite3's `^--- error here` marker.
+        let rest = &lines[(i + 1).min(lines.len())..];
+        let statement = rest.iter().position(|s| s.contains("error here")).map(|n| rest[..n].join(" "));
+        parse && statement.is_some_and(|s| hit(&s))
+    });
+    found.then_some("PostgreSQL-Syntax – für psql „-- postgres: <datenbank>“ in die ersten Zeilen schreiben")
+}
+
 fn warnings_text(n: usize) -> String {
     if n == 1 { "1 Warnung".into() } else { format!("{n} Warnungen") }
 }
@@ -1077,19 +1106,16 @@ impl App {
         self.run.console.settle();
         self.run.console.line_start();
         self.run.console.print(&format!("{}{text}\x1b[0m\n", if error { "\x1b[31m" } else { "\x1b[90m" }));
-        let psql = self
-            .run
-            .target
-            .as_ref()
-            .and_then(|t| t.command.as_ref())
-            .is_some_and(|c| c.first().is_some_and(|p| p == "psql"));
-        if error && psql {
+        let program = self.run.target.as_ref().and_then(|t| t.command.as_ref()).and_then(|c| c.first()).cloned();
+        let (psql, sqlite) = (program.as_deref() == Some("psql"), program.as_deref() == Some("sqlite3"));
+        if error && (psql || sqlite) {
             // Line by line: `COPY … FROM` a missing file says "No such file" in one and "server" in
             // the next.
             let from = self.run.program_from;
             let own: Vec<String> =
                 self.run.console.printed().into_iter().filter(|l| l.0 >= from).map(|l| l.1).collect();
-            if let Some(h) = psql_hint(&own) {
+            let hint = if psql { psql_hint(&own) } else { sqlite_pg_hint(&own, &self.config.sql.postgres_words) };
+            if let Some(h) = hint {
                 self.run.console.print(&format!("\x1b[33m{h}\x1b[0m\n"));
             }
         }
@@ -1485,6 +1511,37 @@ mod tests {
             "HINT:  COPY FROM instructs the PostgreSQL server process to read a file.",
         ];
         assert_eq!(psql_hint(&copy.map(String::from)), None, "the server runs");
+    }
+
+    /// Real sqlite3 output: 3.46 (Debian 13) and from 3.50 on (`near line N of <file>:`).
+    #[test]
+    fn sqlite_parse_errors_on_postgres_syntax_get_a_hint() {
+        let words = crate::config::SqlConfig::default().postgres_words;
+        let h = |out: &str| sqlite_pg_hint(&out.lines().map(String::from).collect::<Vec<_>>(), &words);
+        let function = "Parse error near line 2: near \"FUNCTION\": syntax error\n  CREATE FUNCTION f(a integer) RETURNS integer AS $$   SELECT a + 1;\n         ^--- error here";
+        assert!(h(function).is_some_and(|t| t.contains("-- postgres: <datenbank>")));
+        let new = "Parse error near line 5 of /p/a b.sql: near \"OR\": syntax error\n  CREATE OR REPLACE   FUNCTION f() RETURNS trigger AS $$ BEGIN   RETURN NEW;\n         ^--- error here";
+        assert!(h(new).is_some());
+        let trigger = "Parse error near line 2: near \"EXECUTE\": syntax error\n  CREATE TRIGGER tr AFTER INSERT ON t FOR EACH ROW EXECUTE FUNCTION f();\n                                     error here ---^";
+        assert!(h(trigger).is_some());
+        let procedure = "Parse error near line 1: near \"PROCEDURE\": syntax error\n  CREATE PROCEDURE p() LANGUAGE sql AS $$ SELECT 1 $$;\n         ^--- error here";
+        assert!(h(procedure).is_some());
+        let meta = "Parse error near line 1: unrecognized token: \"\\\"\n  \\restrict abc SELECT 1;\n  ^--- error here";
+        assert!(h(meta).is_some(), "a psql meta command");
+        // Errors in the SQL itself, and words that only look alike.
+        let typo = "Parse error near line 2: near \"id\": syntax error\n  SELECT 1 FROM t WHRE id = 1;\n                       ^--- error here";
+        assert_eq!(h(typo), None);
+        assert_eq!(h("Parse error near line 1: no such table: create_function"), None);
+        let column = "Parse error near line 1: near \"x\": syntax error\n  SELECT language_plpgsql x x FROM t;\n         ^--- error here";
+        assert_eq!(h(column), None, "words, not parts of names");
+        // Keywords outside the failing statement (the program's own output) do not count.
+        let printed = "CREATE FUNCTION\nParse error near line 3: near \"id\": syntax error\n  SELECT 1 FROM t WHRE id = 1;\n                       ^--- error here";
+        assert_eq!(h(printed), None);
+        assert_eq!(h("Parse error near line 2: near \"FUNCTION\": syntax error"), None, "old sqlite3: no statement");
+        assert_eq!(sqlite_pg_hint(&function.lines().map(String::from).collect::<Vec<_>>(), &[]), None, "switched off");
+        let own = ["ILIKE".to_string()];
+        let ilike = "Parse error near line 1: near \"ilike\": syntax error\n  select * from t where n ilike 'a%';\n                          ^--- error here";
+        assert!(sqlite_pg_hint(&ilike.lines().map(String::from).collect::<Vec<_>>(), &own).is_some(), "own words");
     }
 
     #[test]

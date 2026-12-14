@@ -159,6 +159,33 @@ fn sql_runs_with_sqlite3() {
     assert!(out.contains('3'), "{out}");
 }
 
+/// sqlite3 stopping at PostgreSQL-only syntax gets one line on how to run the file with psql; an
+/// ordinary typo does not, and `[sql] postgres_words = []` switches the line off.
+#[cfg(all(feature = "run", feature = "lang-sql"))]
+#[test]
+fn sqlite_failing_on_postgres_syntax_names_the_postgres_line() {
+    if !has("sqlite3") {
+        return eprintln!("sqlite3 fehlt – übersprungen");
+    }
+    const HINT: &str = "PostgreSQL-Syntax – für psql „-- postgres: <datenbank>“ in die ersten Zeilen schreiben";
+    let function = "create table konto (id integer primary key);\n\
+                    create function plus(x integer) returns integer as $$\n  select x + 1;\n$$ language sql;\n";
+    let d = tmp("sql-pg-hint");
+    let out = run_output(&mut app(&d, "funktion.sql", function), "Code 1");
+    assert!(out.contains(HINT), "{out}");
+    let out = run_output(&mut app(&d, "dump.sql", "\\restrict abc123\nSET statement_timeout = 0;\n"), "Code 1");
+    assert!(out.contains(HINT), "a pg_dump file: {out}");
+    let out = run_output(
+        &mut app(&d, "tippfehler.sql", "create table t (id integer);\nselect id\nfrom t whre id = 1;\n"),
+        "Code 1",
+    );
+    assert!(!out.contains("postgres:"), "a typo: {out}");
+    let off = tmp("sql-pg-hint-off");
+    fs::write(off.join("config/config.toml"), "[lsp]\ncommand = []\n[sql]\npostgres_words = []\n").unwrap();
+    let out = run_output(&mut app(&off, "funktion.sql", function), "Code 1");
+    assert!(!out.contains("postgres:"), "switched off: {out}");
+}
+
 /// `-- postgres: <db>` in the first lines runs the file with psql (stops at the first error, no
 /// pager); a server that is not there gets a hint. With a PostgreSQL server for the user
 /// (`MYDE_TEST_PG=<db>`) the query really runs.
@@ -353,7 +380,9 @@ fn every_builtin_template_expands_in_its_language() {
             assert!(!text.lines().any(|l| l.starts_with(' ')), "{}: spaces in a Makefile:\n{text}", t.abbr);
         }
         if !["shellscript", "makefile"].contains(&t.lang.as_str()) {
-            assert!(!text.contains('$'), "{}/{} left a marker:\n{text}", t.lang, t.abbr);
+            // PostgreSQL quotes function bodies with `$$`.
+            let rest = if t.lang == "sql" { text.replace("$$", "") } else { text.clone() };
+            assert!(!rest.contains('$'), "{}/{} left a marker:\n{text}", t.lang, t.abbr);
         }
         tried += 1;
     }

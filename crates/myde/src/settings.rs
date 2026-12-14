@@ -290,6 +290,9 @@ pub fn all() -> Vec<Setting> {
     if built(Feature::Run) && cfg!(feature = "lang-sql") {
         v.push(s("SQL", "sql", "engine", "Datenbank (sqlite oder postgres)", |c| Text(c.sql.engine.clone())));
         v.push(s("SQL", "sql", "database", "Datenbank-Datei / -Name", |c| Text(c.sql.database.clone())));
+        v.push(s("SQL", "sql", "postgres_words", "sqlite3-Fehler: Wörter für den psql-Hinweis", |c| {
+            List(c.sql.postgres_words.clone())
+        }));
     }
     if built(Feature::Format) {
         v.push(s("Formatieren", "format", "command", "Befehl (clang-format)", |c| List(c.format.command.clone())));

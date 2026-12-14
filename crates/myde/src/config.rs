@@ -373,11 +373,31 @@ pub struct SqlConfig {
     /// SQLite: database file beside the SQL file (empty: `<name>.db` or the only one there);
     /// PostgreSQL: database name (empty: psql's default).
     pub database: String,
+    /// A sqlite3 syntax error in a statement with one of these words (whole words, any case; `\`:
+    /// the statement starts with a psql meta command) gets the hint to run the file with psql.
+    pub postgres_words: Vec<String>,
 }
 
 impl Default for SqlConfig {
     fn default() -> Self {
-        Self { engine: "sqlite".into(), database: String::new() }
+        Self {
+            engine: "sqlite".into(),
+            database: String::new(),
+            postgres_words: [
+                "CREATE FUNCTION",
+                "CREATE PROCEDURE",
+                "CREATE OR REPLACE",
+                "LANGUAGE plpgsql",
+                "RETURNS trigger",
+                "EXECUTE FUNCTION",
+                "EXECUTE PROCEDURE",
+                "SET statement_timeout",
+                "SET search_path",
+                "\\",
+            ]
+            .map(String::from)
+            .to_vec(),
+        }
     }
 }
 
@@ -455,6 +475,15 @@ pub(crate) fn problems(text: &str) -> Option<String> {
                         .map(|_| "[doc] man_command: das Programm (erstes Element) fehlt – man gilt".to_string()),
                 ),
                 None if name == "media" && keys.contains_key(k) => wrong.extend(media_problem(k, v)),
+                // A word without letters or digits matches no statement.
+                None if name == "sql" && k == "postgres_words" => wrong.extend(
+                    v.as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(toml::Value::as_str)
+                        .filter(|w| !w.starts_with('\\') && !w.chars().any(char::is_alphanumeric))
+                        .map(|w| format!("[sql] postgres_words: „{w}“ ist kein Wort – zählt nicht")),
+                ),
                 // Clamped in `settings`: say so instead of silently using another width.
                 None if name == "editor" && (k == "tab_width" || k == "indent_size") => wrong.extend(
                     v.as_integer()
@@ -984,6 +1013,14 @@ mod tests {
 #[cfg(test)]
 mod qa7_tests {
     use super::*;
+
+    #[test]
+    fn postgres_words_without_a_word_are_reported() {
+        assert_eq!(problems("[sql]\npostgres_words = []\n"), None);
+        assert_eq!(problems("[sql]\npostgres_words = [\"ILIKE\", \"\\\\\"]\n"), None);
+        let p = problems("[sql]\npostgres_words = [\"CREATE FUNCTION\", \" \", \"$$\"]\n").unwrap();
+        assert!(p.contains("„ “") && p.contains("„$$“") && !p.contains("CREATE"), "{p}");
+    }
 
     #[test]
     fn an_empty_exam_end_is_no_problem_but_a_wrong_one_is() {
