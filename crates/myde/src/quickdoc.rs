@@ -196,7 +196,9 @@ impl App {
     #[cfg(feature = "lsp")]
     pub(crate) fn hover_below_inspector(&mut self, hover: Option<String>, title: &str) {
         if let (Overlay::Doc(d), Some(h)) = (&mut self.overlay, hover) {
-            if d.title == title && !h.trim().is_empty() {
+            // Ctrl+Q pressed twice before a slow server answered: one hover is enough.
+            let shown = d.lines.iter().any(|l| l == "── Sprachserver ──");
+            if d.title == title && !h.trim().is_empty() && !shown {
                 d.lines.push(String::new());
                 d.lines.push("── Sprachserver ──".into());
                 d.lines.extend(h.lines().map(str::to_string));
@@ -245,6 +247,8 @@ impl App {
             return self.set_error("Handbuchseiten sind abgeschaltet ([doc] man_command = [])");
         };
         let width = self.man_width();
+        // Page and `man -k` list share one budget: the prompt never freezes longer than Ctrl+Q.
+        let deadline = Instant::now() + MAN_TIMEOUT;
         let (sections, any) = match section {
             Some(s) => (vec![s], false),
             None => (self.config.doc.man_sections(self.active_doc().map_or("default", |d| d.doc.lang.id)), true),
@@ -255,7 +259,6 @@ impl App {
             self.overlay = Overlay::Doc(DocState::new(name, lines));
             return;
         }
-        let deadline = Instant::now() + MAN_TIMEOUT;
         let similar = run_man(&cmd, &["-k", &name], width, deadline).unwrap_or_default();
         let similar: Vec<&str> = similar.lines().filter(|l| !l.trim().is_empty()).collect();
         if similar.is_empty() {

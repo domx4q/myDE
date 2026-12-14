@@ -235,6 +235,22 @@ fn with_a_server_the_inspector_comes_first_and_the_hover_below() {
 }
 
 #[test]
+fn two_late_hovers_for_one_reopened_inspector_are_shown_once() {
+    let d = tmp("lsp-twice");
+    let hover = json!({"textDocument/hover": {"contents": {"kind": "plaintext", "value": "Hover: Value = 42"}}});
+    let mut a = fake_lsp_app(&d, "int x = 42;\n", &hover);
+    assert!(pump(&mut a, |a| a.lsp.is_ready()));
+    caret_at(&mut a, "42", 1);
+    // Ctrl+Q, Ctrl+Q (closes), Ctrl+Q again before the server answers.
+    a.handle_event(Event::Key(KeyEvent::new(KeyCode::Char('q'), M::CONTROL)));
+    a.handle_event(Event::Key(KeyEvent::new(KeyCode::Char('q'), M::CONTROL)));
+    a.handle_event(Event::Key(KeyEvent::new(KeyCode::Char('q'), M::CONTROL)));
+    pump(&mut a, |_| false);
+    let l = doc_lines(&a);
+    assert_eq!(l.iter().filter(|x| x.contains("Hover: Value = 42")).count(), 1, "{l:#?}");
+}
+
+#[test]
 fn a_hover_after_the_inspector_was_closed_opens_nothing() {
     let d = tmp("lsp-closed");
     let hover = json!({"textDocument/hover": {"contents": {"kind": "plaintext", "value": "Hover: Value = 42"}}});
