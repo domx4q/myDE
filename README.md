@@ -39,7 +39,7 @@ L채uft unter Linux (x86_64 und aarch64). Windows und macOS werden nicht unterst�
 Empfohlene Pakete (Debian/Ubuntu) f체r C, Shell und SQL; was f체r die 체brigen Sprachen fehlt, nennt
 `myde --check` in einer Zeile:
 
-    sudo apt install gcc gdb make cmake clangd clang-format man-db manpages-dev kitty poppler-utils xdg-utils xclip shellcheck shfmt sqlite3 sqlformat
+    sudo apt install gcc gcc-multilib gdb make cmake clangd clang-format man-db manpages-dev kitty poppler-utils xdg-utils xclip shellcheck shfmt sqlite3 sqlformat
 
 Weitere Wege (Klausur-PCs mit Debian-Rust, reproduzierbarer Bau, Pr체fsummen): [docs/bauen.md](docs/bauen.md).
 

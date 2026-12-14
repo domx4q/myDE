@@ -17,7 +17,7 @@ Inhalt: [Klausurrechner](#checkliste-für-den-klausurrechner) · [Probelauf](#pr
 Der Rechner in der Klausur ist offline – was fehlt, lässt sich dort nicht nachinstallieren.
 Diese Pakete vorher installieren lassen:
 
-    sudo apt install gcc gdb make cmake clangd clang-format man-db manpages-dev kitty poppler-utils xdg-utils xclip shellcheck shfmt sqlite3 sqlformat
+    sudo apt install gcc gcc-multilib gdb make cmake clangd clang-format man-db manpages-dev kitty poppler-utils xdg-utils xclip shellcheck shfmt sqlite3 sqlformat
 
 `myde --check` prüft alles, was die eingebauten Funktionen brauchen (auch Formatierer und
 Sprachserver anderer Sprachen), und nennt am Ende alle fehlenden Pakete in **einer**
@@ -26,6 +26,7 @@ Sprachserver anderer Sprachen), und nennt am Ende alle fehlenden Pakete in **ein
 | Paket | bringt | ohne es |
 |---|---|---|
 | gcc | Bauen und Ausführen (Shift+F10), Speicherprüfung | kein Bauen |
+| gcc-multilib | `-m32`: 32-Bit-Programme (Speicherformate, `sizeof` wie in alten Klausuren) | nur 64 Bit |
 | gdb | Debugger (Shift+F9, ab Version 14) | kein Debugger; Bauen und Starten gehen |
 | clangd | Completion, Fehleranzeige, Navigation, Umbenennen | einfacher Ersatz ([C ohne clangd](#c-ohne-clangd)) |
 | clang-format | Formatieren (Ctrl+Alt+L) | kein Formatieren |

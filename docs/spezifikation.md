@@ -362,6 +362,7 @@ myde/
 |---|---|---|
 | gcc | `[build] cc` (Standard `gcc`) baut ein Hallo-Welt-Programm ohne Zusatzflags, es läuft mit Code 0 | ✗ „kein Bauen und Ausführen (apt: gcc)“ |
 | Bau-Einstellungen | nur wenn gcc ✓: Hallo-Welt mit `[build] cflags`/`ldflags` bauen, läuft mit Code 0; enthält `cflags` `-fsanitize=address`, muss zusätzlich ein Programm mit absichtlichem Pufferüberlauf eine Ausgabe mit `AddressSanitizer` liefern | ✗ „Programme stürzen ab oder Fehler bleiben unbemerkt – `-fsanitize=…` aus `cflags` in config/config.toml entfernen“ |
+| gcc -m32 | nur wenn gcc ✓ und auf x86: Hallo-Welt mit `[build] cc -m32` bauen (eigener Unterordner, danach gelöscht) | ⚠ „-m32 (32-Bit-Programme) geht nicht, nur 64 Bit (apt: gcc-multilib)“ |
 | clangd | Mini-Projekt (`struct punkt { int x; int y; };` und `p.` in `main`) über `myde-lsp`: Completion an der Stelle nach `p.` muss `x` und `y` liefern, Zeitlimit 20 s; Ergebnis nennt die clangd-Version | ✗ „keine Completion, Fehleranzeige, Navigation, Umbenennen (apt: clangd)“ |
 | clang-format | `[format] command` formatiert `int  x;` zu `int x;` | ⚠ „kein Ctrl+Alt+L (apt: clang-format)“ |
 | man-Seiten | `man -w 3 printf` | ⚠ „Ctrl+Q ohne man-Seiten (apt: manpages-dev)“ |
