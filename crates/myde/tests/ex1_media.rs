@@ -1,5 +1,6 @@
 //! Round ex1, area media: PBM/PGM/PPM/XBM pictures as block graphics — the picture window
 //! (`myDE.ImagePreview`, Ctrl+Shift+A „Bildvorschau“) and picture notes in the notes panel.
+#![cfg(feature = "media")]
 
 use myde::app::{App, Options};
 use ratatui::Terminal;
@@ -154,7 +155,7 @@ fn esc_closes_the_window_and_the_action_toggles_it() {
     assert!(a.docs[a.active].doc.rope().to_string().starts_with("xP1"));
     preview_action(&mut a);
     assert!(blocks(&draw(&mut a, 80, 24)).is_empty(), "the same file again closes it");
-    assert_eq!(a.status().as_deref(), Some("Bildvorschau geschlossen"));
+    assert_eq!(a.status(), Some("Bildvorschau geschlossen"));
     let _ = fs::remove_dir_all(&d);
 }
 
@@ -225,7 +226,7 @@ fn picture_notes_are_drawn_in_the_notes_panel() {
     assert!(a.docs[a.active].doc.rope().to_string().contains("s_bits"));
     assert!(blocks(&draw(&mut a, 100, 30)).is_empty());
     preview_action(&mut a);
-    assert_eq!(a.status().as_deref(), Some("Bildvorschau ist aus ([media] preview = false in config.toml)"));
+    assert_eq!(a.status(), Some("Bildvorschau ist aus ([media] preview = false in config.toml)"));
     let _ = fs::remove_dir_all(&d);
     let _ = fs::remove_dir_all(&d2);
 }

@@ -193,7 +193,7 @@ fn netpbm(d: &[u8], kind: u8, max_pixels: usize) -> Result<Picture, String> {
                 'rows: for y in 0..h {
                     for x in 0..w {
                         let Some(b) = raw.get(y * row + x / 8) else { break 'rows };
-                        px[y * w + x] = if b >> (7 - x % 8) & 1 == 1 { 0 } else { 255 };
+                        px[y * w + x] = if (b >> (7 - x % 8)) & 1 == 1 { 0 } else { 255 };
                         got += 1;
                     }
                 }
@@ -384,7 +384,7 @@ fn xbm(d: &[u8], max_pixels: usize) -> Result<Picture, String> {
         let h = match (h, hv) {
             (Some(h), _) => h,
             (None, v) => {
-                let n = if row == 0 { 0 } else { a.bytes.len() / row };
+                let n = a.bytes.len().checked_div(row).unwrap_or(0);
                 notes.push(match v {
                     Some(v) => format!(
                         "{name}_height ist keine Zahl ({}): {n} Zeilen aus der Länge des Arrays",
@@ -401,7 +401,7 @@ fn xbm(d: &[u8], max_pixels: usize) -> Result<Picture, String> {
         'rows: for y in 0..h {
             for x in 0..w {
                 let Some(b) = a.bytes.get(y * row + x / 8) else { break 'rows };
-                px[y * w + x] = if b >> (x % 8) & 1 == 1 { 0 } else { 255 };
+                px[y * w + x] = if (b >> (x % 8)) & 1 == 1 { 0 } else { 255 };
                 given += 1;
             }
         }
@@ -757,6 +757,10 @@ mod tests {
         let _ = decode(&d, MAX);
         let _ = decode(&b"#define a_width 1\n".repeat(1 << 16), MAX);
         let _ = decode(&[b"P2 1000 1000 255 ".as_slice(), &b"9".repeat(1 << 20)].concat(), MAX);
+        // Many declarations without data, then nothing that ends them: one search, not one each.
+        let _ = decode(&[b"#define a_width 1\n".as_slice(), &b"a_bits[".repeat(1 << 18)].concat(), MAX);
+        // Many names followed by a long run of blanks: only the blanks after each name are read.
+        let _ = decode(&[b"x_bits".repeat(1 << 17), vec![b' '; 1 << 20]].concat(), MAX);
         assert!(t.elapsed() < std::time::Duration::from_secs(10), "{:?}", t.elapsed());
     }
 
