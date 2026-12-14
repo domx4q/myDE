@@ -210,7 +210,7 @@ impl App {
             .into_iter()
             .map(|(path, line, m)| {
                 let shown = path.strip_prefix(&self.root).unwrap_or(&path).display().to_string();
-                let text = match self.docs.iter().find(|dv| dv.doc.path == path) {
+                let text = match self.docs.iter().find(|dv| dv.doc.path == path && dv.hex.is_none()) {
                     Some(dv) => {
                         let r = dv.doc.rope();
                         if line < r.len_lines() { r.line(line).to_string() } else { String::new() }
@@ -239,7 +239,8 @@ impl App {
         let Overlay::Goto(st) = &self.overlay else { return };
         let Some(Target::Place(path, line, _)) = st.current().map(|i| i.target.clone()) else { return };
         let (text, selected) = (st.field.text.clone(), st.selected);
-        if let Some(dv) = self.docs.iter_mut().find(|dv| dv.doc.path == path) {
+        // The marks of a file shown as hex view wait with the closed files' (crate::hexview).
+        if let Some(dv) = self.docs.iter_mut().find(|dv| dv.doc.path == path && dv.hex.is_none()) {
             dv.doc.remove_bookmark(line);
         } else if let Some(marks) = self.bookmarks.closed.get_mut(&path) {
             marks.retain(|b| b.0 != line);

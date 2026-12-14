@@ -200,6 +200,7 @@ fn nothing_writes_the_dump_anywhere() {
             key(&mut a, KeyCode::Char('z'), M::CONTROL | M::SHIFT);
             key(&mut a, KeyCode::Char('/'), M::CONTROL);
             key(&mut a, KeyCode::Char('l'), M::CONTROL | M::ALT);
+            #[cfg(feature = "format")]
             assert!(a.status().is_some_and(|s| s.contains("Hex-Ansicht")), "{name}: format refused: {:?}", a.status());
             key(&mut a, KeyCode::Char(' '), M::CONTROL);
             assert_eq!(text(&a), before, "{name}: the dump is unchanged");
@@ -254,6 +255,10 @@ fn source_actions_are_refused_with_a_hint() {
     toggle(&mut a);
     for id in ["RenameElement", "GotoDeclaration", "ReformatCode", "ToggleBookmark", "ToggleLineBreakpoint", "Annotate"]
     {
+        // A feature left out of this build leaves the key to others (Spec 11.1).
+        if !a.action_on(id) {
+            continue;
+        }
         a.set_status("");
         assert!(myde::actions::dispatch(&mut a, id), "{id}: the key is used");
         assert!(a.status().is_some_and(|s| s.starts_with("Hex-Ansicht: nicht für den Dump")), "{id}: {:?}", a.status());
@@ -265,6 +270,7 @@ fn source_actions_are_refused_with_a_hint() {
 }
 
 /// The language server forgets the file while the dump is shown and gets the text back after.
+#[cfg(feature = "lsp")]
 #[test]
 fn the_language_server_never_sees_the_dump() {
     let d = tmp("lsp");
@@ -302,6 +308,7 @@ fn the_language_server_never_sees_the_dump() {
     let _ = fs::remove_dir_all(&d);
 }
 
+#[cfg(feature = "lsp")]
 fn pump(a: &mut App, cond: impl Fn(&App) -> bool) -> bool {
     for _ in 0..500 {
         a.poll_lsp();
@@ -406,6 +413,26 @@ fn find_goto_offset_and_copy() {
     key(&mut a, KeyCode::End, M::SHIFT);
     ctrl(&mut a, 'c');
     assert!(a.clipboard.get().0.starts_with("00000010  d9 41"), "{:?}", a.clipboard.get().0);
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// A bookmark of a file shown as hex view is listed with the file's text and can be removed.
+#[test]
+fn bookmarks_of_a_file_in_hex_stay_the_files() {
+    let d = tmp("bm-list");
+    fs::write(d.join("a.c"), "int a;\nint b;\n").unwrap();
+    let mut a = app_cfg(&d, &["a.c"], "");
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::F(11), M::NONE);
+    toggle(&mut a);
+    key(&mut a, KeyCode::F(11), M::SHIFT);
+    let Overlay::Goto(st) = &a.overlay else { panic!("bookmark list") };
+    let detail = st.current().map(|i| i.detail.clone()).unwrap_or_default();
+    assert_eq!(detail, "int b;");
+    key(&mut a, KeyCode::Delete, M::NONE);
+    key(&mut a, KeyCode::Esc, M::NONE);
+    toggle(&mut a);
+    assert!(a.docs[0].doc.bookmarks().is_empty(), "removed from the list");
     let _ = fs::remove_dir_all(&d);
 }
 

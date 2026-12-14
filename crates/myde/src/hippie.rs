@@ -54,7 +54,9 @@ impl App {
                 let others: Vec<String> = self
                     .mru
                     .iter()
-                    .filter_map(|p| self.docs.iter().find(|d| d.doc.path == *p && d.doc.path != path))
+                    .filter_map(|p| {
+                        self.docs.iter().find(|d| d.doc.path == *p && d.doc.path != path && d.hex.is_none())
+                    })
                     .map(|d| d.doc.rope().to_string())
                     .collect();
                 let refs: Vec<&str> = others.iter().map(String::as_str).collect();

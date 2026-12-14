@@ -857,7 +857,8 @@ impl App {
             .filter(|p| p.extension().is_some_and(|e| e == "c") && !t.sources.contains(p))
             .collect();
         let docs = &self.docs;
-        let open = |p: &Path| docs.iter().find(|d| d.doc.path == p).map(|d| d.doc.rope().to_string());
+        let open =
+            |p: &Path| docs.iter().find(|d| d.doc.path == p && d.hex.is_none()).map(|d| d.doc.rope().to_string());
         let syms = self.symbols.collect(&files, &open);
         names
             .iter()

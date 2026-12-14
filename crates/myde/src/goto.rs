@@ -562,7 +562,9 @@ impl App {
             }
         }
         let docs = &self.docs;
-        let open = |p: &Path| docs.iter().find(|d| d.doc.path == p).map(|d| d.doc.rope().to_string());
+        // A hex view holds a dump: its file is read from disk.
+        let open =
+            |p: &Path| docs.iter().find(|d| d.doc.path == p && d.hex.is_none()).map(|d| d.doc.rope().to_string());
         self.symbols.collect(&files, &open)
     }
 

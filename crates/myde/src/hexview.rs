@@ -108,7 +108,10 @@ impl App {
     }
 
     fn enter_hex(&mut self, i: usize) {
-        if self.docs[i].note.is_some() {
+        // A running in-place rename is committed first, as when the tab is closed: it renames in
+        // other files too, which the hidden editor tab could no longer finish.
+        self.finish_inplace_renames();
+        if self.docs.get(i).is_none_or(|d| d.note.is_some()) {
             return self.set_error("Hex-Ansicht gibt es für Dateien, nicht für Notizen");
         }
         // The view shows the file on disk, and the editor tab waiting inside must hold nothing
