@@ -957,7 +957,12 @@ impl App {
         if let (Overlay::FindPath(st), Some((_, first))) = (&mut self.overlay, find_rows) {
             st.first = first;
         }
-        if let Some((x, y)) = cursor {
+        // The editor's caret under the picture window: no cursor blinking inside the picture.
+        let under_picture = |x, y| {
+            matches!(self.overlay, Overlay::None | Overlay::Find(_))
+                && self.layout.preview.contains(ratatui::layout::Position::new(x, y))
+        };
+        if let Some((x, y)) = cursor.filter(|&(x, y)| !under_picture(x, y)) {
             f.set_cursor_position((x, y));
         }
     }

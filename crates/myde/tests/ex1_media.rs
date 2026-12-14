@@ -386,3 +386,27 @@ fn a_click_on_the_picture_window_does_not_reach_the_code_below() {
     assert_ne!(a.docs[a.active].doc.sels().primary().head, before);
     let _ = fs::remove_dir_all(&d);
 }
+
+#[test]
+fn the_terminal_cursor_is_not_drawn_into_the_picture() {
+    use ratatui::backend::Backend;
+    let (d, mut a) = long_xbm_app("cursor");
+    // Where the cursor was before the frame: unchanged means the frame hid it.
+    let cursor = |a: &mut App| {
+        let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        term.backend_mut().set_cursor_position((99, 29)).unwrap();
+        term.draw(|f| a.render(f)).unwrap();
+        let p = term.backend_mut().get_cursor_position().unwrap();
+        (p != (99, 29).into()).then_some(p)
+    };
+    assert!(cursor(&mut a).is_some(), "the caret at the start is beside the picture");
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::Down, M::NONE);
+    key(&mut a, KeyCode::End, M::NONE);
+    let buf = draw(&mut a, 100, 30);
+    assert_eq!(cursor(&mut a), None, "the caret under the picture: {}", screen(&buf));
+    key(&mut a, KeyCode::Esc, M::NONE);
+    assert!(cursor(&mut a).is_some(), "the window closed: the cursor is back");
+    let _ = fs::remove_dir_all(&d);
+}
