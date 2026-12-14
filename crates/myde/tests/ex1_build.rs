@@ -399,6 +399,40 @@ fn an_exercise_named_plain_and_the_exercise_build_live_side_by_side() {
 
 // ---- Fix round 3: when unsure, the automatic build of this file; make's program otherwise ----
 
+/// Built by make only (`-DFROM_MAKE`), with a helper file.
+const FROMMAKE: &str = "#include <stdio.h>\n#include \"util.h\"\n#ifndef FROM_MAKE\n#error nicht von make gebaut\n#endif\n\
+                        int main(void)\n{\n  util();\n  printf(\"MAKE-APP-OUT\\n\");\n  return 0;\n}\n";
+
+fn util(root: &Path) {
+    fs::write(root.join("util.h"), "void util(void);\n").unwrap();
+    fs::write(root.join("util.c"), "#include <stdio.h>\nvoid util(void){ puts(\"UTIL\"); }\n").unwrap();
+}
+
+/// Review round 3 R1, R1b, R2, R2b: a normal project runs make's program, whatever its name or folder.
+#[test]
+fn a_makefile_project_runs_makes_program_whatever_its_name() {
+    if !has("gcc") || !has("make") {
+        return eprintln!("gcc/make fehlt – übersprungen");
+    }
+    let makefiles = [
+        "PROG := app\nCFLAGS := -Wall -DFROM_MAKE\nSRCS := $(wildcard *.c)\nOBJS := $(SRCS:%.c=build/%.o)\n\nall: $(PROG)\n\n\
+         $(PROG): $(OBJS)\n\t$(CC) $(CFLAGS) -o $@ $^\n\nbuild/%.o: %.c | build\n\t$(CC) $(CFLAGS) -c -o $@ $<\n\nbuild:\n\t\
+         mkdir -p $@\n",
+        "prog: $(wildcard *.c) util.h\n\tgcc -Wall -DFROM_MAKE -o prog *.c\n",
+        "CFLAGS=-Wall -DFROM_MAKE\nall: bin/app\nbin/app: main.o util.o\n\tmkdir -p bin\n\t$(CC) -o $@ $^\n",
+        "BIN=out\nTARGET=app\nCFLAGS=-Wall -DFROM_MAKE\nOBJ=main.o util.o\nall: $(BIN)/$(TARGET)\n$(BIN)/$(TARGET): $(OBJ)\n\t\
+         mkdir -p $(BIN)\n\t$(CC) -o $@ $^\n",
+    ];
+    for (i, mk) in makefiles.iter().enumerate() {
+        let root = tmp(&format!("app{i}"), "");
+        fs::write(root.join("Makefile"), mk).unwrap();
+        util(&root);
+        let mut a = app(&root, "main.c", FROMMAKE);
+        let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+        assert!(text.contains("$ make") && text.contains("MAKE-APP-OUT"), "{mk}\n{text}");
+    }
+}
+
 /// Review round 2/3 (R12): shared flags included before the rules; a second exercise beside the
 /// Makefile's program is built on its own, also again after an edit.
 #[test]
@@ -418,4 +452,25 @@ fn an_include_does_not_make_another_exercise_run_the_makefiles_program() {
     let mut b = app(&root, "aufgabe-2.c", &INTS.replace("INTEGERS-OUT", "AUFGABE-V2"));
     let text = run_key(&mut b, KeyCode::F(10), M::SHIFT);
     assert!(text.contains("AUFGABE-V2") && !text.contains("hallo-aufgabe"), "{text}");
+}
+
+/// Review round 3 R11: make's program built from $(wildcard *.c) runs the edited code.
+#[test]
+fn after_an_edit_make_runs_the_new_program() {
+    if !has("gcc") || !has("make") {
+        return eprintln!("gcc/make fehlt – übersprungen");
+    }
+    let root = tmp("edit", "");
+    fs::write(root.join("Makefile"), "SRCS := $(wildcard *.c)\nall: app\napp: $(SRCS)\n\t$(CC) -Wall -o $@ $^\n")
+        .unwrap();
+    util(&root);
+    let v1 = FROMMAKE
+        .replace("#ifndef FROM_MAKE\n#error nicht von make gebaut\n#endif\n", "")
+        .replace("MAKE-APP-OUT", "VERSION-1");
+    let mut a = app(&root, "main.c", &v1);
+    assert!(run_key(&mut a, KeyCode::F(10), M::SHIFT).contains("VERSION-1"));
+    std::thread::sleep(Duration::from_millis(1100));
+    let mut b = app(&root, "main.c", &v1.replace("VERSION-1", "VERSION-2"));
+    let text = run_key(&mut b, KeyCode::F(10), M::SHIFT);
+    assert!(text.contains("VERSION-2"), "stale program ran after an edit:\n{text}");
 }
