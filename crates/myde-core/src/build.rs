@@ -1043,6 +1043,26 @@ pub fn detect_for(
     }
 }
 
+/// Of the programs `found` after `make`, those made for the C/C++ file `stem` with its own
+/// `main()`: named like it, or a rule of the Makefile `text` for the program names the file's
+/// source or object (`prog: main.o list.o`, `gcc main.c -o prog`). Another exercise's program
+/// is never started for it.
+pub fn programs_made_for(text: &str, stem: &str, found: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mk = Makefile::parse(text);
+    let names = |w: &str| source_of(w, stem);
+    let made = |p: &PathBuf| {
+        let Some(name) = p.file_name().and_then(|n| n.to_str()) else { return false };
+        name == stem
+            || mk.rules_of(name).any(|r| {
+                r.prereqs.iter().any(|w| names(w))
+                    || r.recipe.iter().any(|l| {
+                        mk.expand(l).split(|c: char| c.is_whitespace() || "=;|&()<>'\"`".contains(c)).any(names)
+                    })
+            })
+    };
+    found.into_iter().filter(made).collect()
+}
+
 /// Whether `make` in a folder with the Makefile `text` builds the C/C++ file `stem`; read
 /// statically (never `make -n`: it runs the `$(shell …)` of a foreign Makefile). Make is used when
 /// its default goal compiles for this computer and the file has no `main()` (a helper file) or the
@@ -2657,5 +2677,25 @@ mod round2_tests {
             "src/a.b/c d.tar obj/x.o obj/y.o src/z.c y.c"
         );
         assert_eq!(mk.expand("$(patsubst %.c,%.o,$(wildcard *.c))"), "$(wildcard *.c)");
+    }
+
+    #[test]
+    fn only_a_program_made_for_the_file_is_started() {
+        let found = |names: &[&str]| names.iter().map(|n| PathBuf::from("/p").join(n)).collect::<Vec<_>>();
+        let made = |m: &str, stem: &str, names: &[&str]| {
+            programs_made_for(m, stem, found(names))
+                .iter()
+                .map(|p| p.file_name().unwrap().to_str().unwrap().to_string())
+                .collect::<Vec<_>>()
+        };
+        let typical =
+            "TARGET=prog\nSRC=main.c list.c\nOBJ=$(SRC:%.c=%.o)\nall: $(TARGET)\n$(TARGET): $(OBJ)\n\t$(CC) -o $@ $^\n";
+        assert_eq!(made(typical, "main", &["prog"]), ["prog"]);
+        assert!(made(typical, "aufgabe-2", &["prog"]).is_empty());
+        // Named like the file, or its source in the recipe; another program of the folder is not.
+        assert_eq!(made("all: a b\n", "b", &["a", "b"]), ["b"]);
+        assert_eq!(made("p:\n\tgcc -o p sub/x.c\n", "x", &["p", "q"]), ["p"]);
+        assert_eq!(made(ADDPREFIX, "main", &["prog"]), ["prog"]);
+        assert!(made("include common.mk\nall: prog\nprog: prog.c\n", "aufgabe-2", &["prog"]).is_empty());
     }
 }
