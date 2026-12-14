@@ -220,13 +220,18 @@ pub(crate) fn sqlite_pg_hint(lines: &[String], words: &[String]) -> Option<&'sta
             !want.is_empty() && have.windows(want.len()).any(|x| x == want.as_slice())
         })
     };
+    // sqlite3 prints the statement right under the error, a few (joined) rows at most.
+    const STATEMENT_ROWS: usize = 50;
     let found = lines.iter().enumerate().any(|(i, l)| {
         let parse =
             locations::sqlite_line(l).is_some() && (l.contains("syntax error") || l.contains("unrecognized token"));
+        if !parse {
+            return false;
+        }
         // The statement: the lines up to sqlite3's `^--- error here` marker.
-        let rest = &lines[(i + 1).min(lines.len())..];
+        let rest = &lines[i + 1..lines.len().min(i + 1 + STATEMENT_ROWS)];
         let statement = rest.iter().position(|s| s.contains("error here")).map(|n| rest[..n].join(" "));
-        parse && statement.is_some_and(|s| hit(&s))
+        statement.is_some_and(|s| hit(&s))
     });
     found.then_some("PostgreSQL-Syntax – für psql „-- postgres: <datenbank>“ in die ersten Zeilen schreiben")
 }
@@ -1542,6 +1547,25 @@ mod tests {
         let own = ["ILIKE".to_string()];
         let ilike = "Parse error near line 1: near \"ilike\": syntax error\n  select * from t where n ilike 'a%';\n                          ^--- error here";
         assert!(sqlite_pg_hint(&ilike.lines().map(String::from).collect::<Vec<_>>(), &own).is_some(), "own words");
+    }
+
+    /// Thousands of output rows before the error: the search stays linear (it once joined the rest
+    /// of the output for every row and froze the UI for seconds).
+    #[test]
+    fn sqlite_hint_after_long_output_is_fast() {
+        let words = crate::config::SqlConfig::default().postgres_words;
+        let mut lines: Vec<String> = (0..6000).map(|i| format!("{i:070}")).collect();
+        lines.push("Parse error near line 2: near \"SELEC\": syntax error".into());
+        lines.push("  SELEC 1;".into());
+        lines.push("  ^--- error here".into());
+        let start = std::time::Instant::now();
+        assert_eq!(sqlite_pg_hint(&lines, &words), None);
+        assert!(start.elapsed() < std::time::Duration::from_millis(200), "{:?}", start.elapsed());
+        // A marker far away belongs to no statement of this error.
+        let mut far = vec!["Parse error near line 1: near \"FUNCTION\": syntax error".to_string()];
+        far.extend((0..100).map(|_| "  CREATE FUNCTION".to_string()));
+        far.push("  ^--- error here".into());
+        assert_eq!(sqlite_pg_hint(&far, &words), None);
     }
 
     #[test]
