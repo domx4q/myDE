@@ -680,7 +680,10 @@ Linker-Optionen (`-lm`), also ohne
 dem Programm einer Aufgabe `plain.c` zusammenstößt) und startet es im
 Run-Fenster wie `Shift+F10`. Die erste Zeile sagt „Wie in der Aufgabe: ohne Sanitizer …“, darunter
 steht der ganze gcc-Befehl. `Ctrl+F5` wiederholt diese Variante, `Ctrl+F2` hält an, `Shift+F10`
-baut wieder normal. Mit Makefile/CMake baut sie wie `Shift+F10` (die Flags stehen im Makefile);
+baut wieder normal. Meldet ein Sanitizer im normalen Bau etwas (AddressSanitizer, Speicherleck,
+UBSan „runtime error“), steht nach dem Programmende die Zeile „Ohne Sanitizer wie in der Aufgabe:
+Ctrl+Shift+A „Ausführen wie in der Aufgabe““ (nicht bei Makefile/CMake; abschalten mit
+`[run] sanitizer_hint = false`). Mit Makefile/CMake baut sie wie `Shift+F10` (die Flags stehen im Makefile);
 für andere Sprachen gibt es sie nicht.
 
 `Shift+F10` startet je nach Datei:
@@ -843,6 +846,11 @@ an, wenn der eigene Wert `abort_on_error=1` enthält. Die Bauschritte behalten e
 (`LC_ALL`/`LC_MESSAGES` aus `env` gelten dort nicht), sonst fände myDE die Fehlerstellen nicht.
 Namen wie in der Shell (`A_1`, nicht `1A`); Werte ohne Zeilenumbruch. Was nicht passt, meldet die
 Statuszeile bzw. `myde --check` und es bleibt weg.
+
+**`[run] sanitizer_hint`** (Vorgabe `true`): nach einer Sanitizer-Meldung (`SUMMARY: …Sanitizer`,
+UBSan `datei.c:Z:S: runtime error`) im automatischen Bau einer C-/C++-Datei die Zeile „Ohne
+Sanitizer wie in der Aufgabe: Ctrl+Shift+A „Ausführen wie in der Aufgabe““ im Run-Fenster; `false`
+lässt sie weg.
 
 **`[run.<sprache>] command`** ersetzt den automatischen Befehl von `Shift+F10` für eine Sprache
 (`python`, `javascript`, `typescript`, `shellscript`, `go`, `rust`, `java`, `sql`, `c`, `cpp`). Er läuft

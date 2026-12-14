@@ -124,3 +124,77 @@ fn plain_optimization_can_be_switched_off() {
     let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
     assert!(text.contains("-O3 -g -fsanitize=address,undefined -O1 -DN=1 t.c"), "{text}");
 }
+
+// ---- B2: hint after a sanitizer report ----
+
+const HINT: &str = "Ohne Sanitizer wie in der Aufgabe: Ctrl+Shift+A „Ausführen wie in der Aufgabe“";
+
+/// One byte behind a malloc'ed block: AddressSanitizer stops it.
+const OVERFLOW: &str = "#include <stdio.h>\n#include <stdlib.h>\nint main(void)\n{\n  char *p = malloc(4);\n  \
+                        volatile int i = 4;\n  p[i] = 1;\n  printf(\"weiter\\n\");\n  free(p);\n  return 0;\n}\n";
+/// UBSan reports and goes on (no summary line with AddressSanitizer).
+const SIGNED: &str = "#include <limits.h>\n#include <stdio.h>\nint main(void)\n{\n  volatile int x = INT_MAX;\n  \
+                      x++;\n  printf(\"x=%d\\n\", x);\n  return 0;\n}\n";
+/// LeakSanitizer reports at the end.
+const LEAK: &str = "#include <stdio.h>\n#include <stdlib.h>\nint main(void)\n{\n  char *p = malloc(7);\n  \
+                    p[0] = 1;\n  printf(\"%d\\n\", p[0]);\n  p = NULL;\n  return 0;\n}\n";
+
+fn asan_works() -> bool {
+    has("gcc")
+        && std::process::Command::new("gcc")
+            .args(["-fsanitize=address,undefined", "-x", "c", "-", "-o", "/dev/null"])
+            .stdin(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .and_then(|mut c| {
+                use std::io::Write;
+                c.stdin.take().unwrap().write_all(b"int main(void){return 0;}")?;
+                c.wait()
+            })
+            .is_ok_and(|s| s.success())
+}
+
+/// After an AddressSanitizer, UBSan or leak report of the automatic build one line names the
+/// build as in the exercise – once, after the program's end; a clean run has none.
+#[test]
+fn sanitizer_report_points_to_run_as_in_the_exercise() {
+    if !asan_works() {
+        return eprintln!("gcc mit Sanitizern fehlt – übersprungen");
+    }
+    for (src, report) in [(OVERFLOW, "AddressSanitizer"), (SIGNED, "runtime error"), (LEAK, "leaked")] {
+        let root = project("hint", "");
+        let mut a = app(&root, "t.c", src);
+        let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+        assert!(text.contains(report), "{text}");
+        assert_eq!(text.matches(HINT).count(), 1, "{text}");
+        let end = text.find("Prozess beendet").unwrap();
+        assert!(text.find(HINT).unwrap() > end, "after the end line: {text}");
+        // The plain build itself never shows it.
+        let text = run_as_exercise(&mut a);
+        assert!(text.contains("-o build/.plain/t") && !text.contains(HINT), "{text}");
+    }
+    let root = project("hint-clean", "");
+    let mut a = app(&root, "t.c", HELLO);
+    let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+    assert!(text.contains("hallo") && !text.contains(HINT), "{text}");
+}
+
+/// `[run] sanitizer_hint = false` switches it off; a Makefile's program gets none (its flags are
+/// the Makefile's).
+#[test]
+fn sanitizer_hint_can_be_switched_off_and_skips_make() {
+    if !asan_works() || !has("make") {
+        return eprintln!("gcc mit Sanitizern / make fehlt – übersprungen");
+    }
+    let root = project("hint-off", "[run]\nsanitizer_hint = false\n");
+    let mut a = app(&root, "t.c", OVERFLOW);
+    assert!(a.status().is_none(), "a known setting: {:?}", a.status());
+    let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+    assert!(text.contains("AddressSanitizer") && !text.contains(HINT), "{text}");
+
+    let root = project("hint-make", "");
+    fs::write(root.join("Makefile"), "t: t.c\n\tgcc -g -fsanitize=address -o t t.c\n").unwrap();
+    let mut a = app(&root, "t.c", OVERFLOW);
+    let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+    assert!(text.contains("$ make") && text.contains("AddressSanitizer") && !text.contains(HINT), "{text}");
+}

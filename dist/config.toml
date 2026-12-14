@@ -89,6 +89,8 @@
 ## Umgebungsvariablen für jedes Ausführen, Debuggen und Bauen, z. B. env = { ASAN_OPTIONS = "detect_leaks=0" }
 ## (ASAN_OPTIONS ersetzt dann auch beim Debuggen die Vorgabe; eine Run-Konfiguration gewinnt).
 # env = {}
+## Nach einer Sanitizer-Meldung (automatischer C-/C++-Bau) eine Zeile zu „Ausführen wie in der Aufgabe“.
+# sanitizer_hint = true
 ## Eigener Befehl statt des automatischen für eine Sprache (je zwei Zeilen, am Dateiende):
 ## [run.python]  /  command = ["python3", "-X", "dev", "{file}"]
 ## Ohne Shell, im Ordner der Datei; Platzhalter: {file} {dir} {root} {stem}. Vor ihm gehen

@@ -186,12 +186,20 @@ fn robust_problem(key: &str, value: &toml::Value) -> Option<String> {
 
 /// `[run]`: environment of every run and debug session; `[run.<id>] command = […]` replaces the
 /// automatic run of one language (placeholders `{file}`, `{dir}`, `{root}`, `{stem}`).
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
 pub struct RunConfig {
     pub env: std::collections::BTreeMap<String, String>,
+    /// After a sanitizer report of a C/C++ automatic build, one line names `myDE.RunPlain`.
+    pub sanitizer_hint: bool,
     #[serde(flatten)]
     pub languages: std::collections::BTreeMap<String, CommandConfig>,
+}
+
+impl Default for RunConfig {
+    fn default() -> Self {
+        Self { env: Default::default(), sanitizer_hint: true, languages: Default::default() }
+    }
 }
 
 /// `[debugger]`.

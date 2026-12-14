@@ -180,6 +180,22 @@ impl Default for RunState {
     }
 }
 
+/// The text of the last sanitizer summary in `text` (`SUMMARY: AddressSanitizer: …`, also for
+/// leaks, `LeakSanitizer`, `UndefinedBehaviorSanitizer`), without `SUMMARY: `.
+pub(crate) fn sanitizer_summary(text: &str) -> Option<&str> {
+    text.lines()
+        .rev()
+        .filter_map(|l| l.trim().strip_prefix("SUMMARY: "))
+        .find(|l| l.split(' ').next().is_some_and(|w| w.ends_with("Sanitizer:")))
+}
+
+/// A program's output `lines` hold a sanitizer report: a summary, or a place UBSan reports
+/// (`main.c:7:9: runtime error: …`; gcc's UBSan prints no summary).
+fn sanitizer_report(lines: &[String]) -> bool {
+    sanitizer_summary(&lines.join("\n")).is_some()
+        || lines.iter().any(|l| l.contains(": runtime error: ") && myde_core::locations::find(l).is_some())
+}
+
 /// What to do about a failed psql run (its output lines; English and German messages).
 pub(crate) fn psql_hint(lines: &[String]) -> Option<&'static str> {
     let has = |a: &[&str], b: &[&str]| {
@@ -1117,6 +1133,15 @@ impl App {
         } else {
             self.set_status(text);
         }
+        if self.sanitizer_hint_applies() {
+            let from = self.run.program_from;
+            let own: Vec<String> =
+                self.run.console.printed().into_iter().filter(|l| l.0 >= from).map(|l| l.1).collect();
+            if sanitizer_report(&own) {
+                let h = "Ohne Sanitizer wie in der Aufgabe: Ctrl+Shift+A „Ausführen wie in der Aufgabe“";
+                self.run.console.print(&format!("\x1b[33m{h}\x1b[0m\n"));
+            }
+        }
         // Sanitizer reports: the first place in the project's own files. `cargo run` repeats the
         // compiler's warnings (`--> src/main.rs:3:9`) before the program's output: no reason to
         // scroll the output away.
@@ -1132,6 +1157,18 @@ impl App {
             self.run.selected = Some(row);
             self.run.console.show_row(row);
         }
+    }
+
+    /// `[run] sanitizer_hint` for the program that ended: myDE's automatic build of a C/C++ file
+    /// (with the sanitizers of `cflags`), not the plain build, make or CMake.
+    fn sanitizer_hint_applies(&self) -> bool {
+        let Some(t) = self.run.target.as_ref() else { return false };
+        let lang = Lang::from_path(&t.file);
+        self.config.run.sanitizer_hint
+            && t.kind == Kind::Auto
+            && !t.plain
+            && t.command.is_none()
+            && (lang == Lang::C || lang.id == "cpp")
     }
 
     /// New size of the Run window: the output is laid out anew, remembered rows move with it.
@@ -1478,6 +1515,25 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sanitizer_reports_are_summaries_or_ubsan_places() {
+        let r = |t: &[&str]| sanitizer_report(&t.iter().map(|l| l.to_string()).collect::<Vec<_>>());
+        assert!(r(&[
+            "==1==ERROR: AddressSanitizer: x",
+            "SUMMARY: AddressSanitizer: heap-buffer-overflow /p/a.c:4 in main"
+        ]));
+        assert!(r(&["SUMMARY: AddressSanitizer: 7 byte(s) leaked in 1 allocation(s)."]));
+        assert!(r(&["SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior a.c:3:5 in"]));
+        assert!(r(&["a.c:3:45: runtime error: signed integer overflow: 2147483647 + 1"]));
+        assert!(r(&["Übung 1/main.c:7:9: runtime error: shift exponent 32"]));
+        assert!(!r(&["SUMMARY: 3 tests passed", "runtime error: nothing", "hallo"]));
+        assert!(!r(&[]));
+        assert_eq!(
+            sanitizer_summary("SUMMARY: LeakSanitizer: 9 byte(s) leaked\nSUMMARY: ok"),
+            Some("LeakSanitizer: 9 byte(s) leaked")
+        );
+    }
 
     #[test]
     fn psql_failures_get_a_hint_in_english_and_german() {
