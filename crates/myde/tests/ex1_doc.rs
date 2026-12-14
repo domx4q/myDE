@@ -78,12 +78,12 @@ fn has(lines: &[String], s: &str) -> bool {
 #[test]
 fn ctrl_q_on_an_integer_in_c_shows_its_bytes_without_a_server() {
     let d = tmp("int-c");
-    let mut a = app_with(&d, Some(("a.c", "uint32_t a = 1819042120;\nprintf(\"%s\", (char *)&a);\n")), "");
-    caret_at(&mut a, "1819042120", 3);
+    let mut a = app_with(&d, Some(("a.c", "uint32_t a = 1852403533;\nprintf(\"%s\", (char *)&a);\n")), "");
+    caret_at(&mut a, "1852403533", 3);
     ctrl_q(&mut a);
     let l = doc_lines(&a);
-    assert!(has(&l, "0x6C6C6148"), "{l:#?}");
-    assert!(has(&l, "48 61 6C 6C") && has(&l, "„Hall“"), "{l:#?}");
+    assert!(has(&l, "0x6E696F4D"), "{l:#?}");
+    assert!(has(&l, "4D 6F 69 6E") && has(&l, "„Moin“"), "{l:#?}");
     // Esc closes like every Doc popup.
     key(&mut a, KeyCode::Esc, M::NONE);
     assert!(matches!(a.overlay, Overlay::None));
@@ -106,35 +106,35 @@ fn ctrl_q_at_the_end_of_a_number_and_on_a_minus_inspects_it() {
 #[test]
 fn ctrl_q_in_markdown_on_a_subnet_shows_network_and_broadcast() {
     let d = tmp("ip-md");
-    let mut a = app_with(&d, Some(("antwort.md", "Das Netz 192.168.192.0/25 hat …\n")), "");
-    caret_at(&mut a, "192.168", 5);
+    let mut a = app_with(&d, Some(("antwort.md", "Das Netz 10.20.30.0/25 hat …\n")), "");
+    caret_at(&mut a, "10.20", 4);
     ctrl_q(&mut a);
     let l = doc_lines(&a);
     assert!(has(&l, "255.255.255.128"), "{l:#?}");
-    assert!(has(&l, "192.168.192.127"), "{l:#?}");
+    assert!(has(&l, "10.20.30.127"), "{l:#?}");
     assert!(has(&l, "126"), "{l:#?}");
 }
 
 #[test]
 fn ctrl_q_on_a_marked_hex_string_shows_the_text() {
     let d = tmp("hex-sel");
-    let hex = "44696573206973742065696e20546573742e0a";
+    let hex = "477574656e204d6f7267656e210a";
     let mut a = app_with(&d, Some(("aufgabe.txt", &format!("Ausgabe: {hex}\n"))), "");
     select(&mut a, hex);
     ctrl_q(&mut a);
     let l = doc_lines(&a);
-    assert!(has(&l, "Dies ist ein Test.\\n"), "{l:#?}");
+    assert!(has(&l, "Guten Morgen!\\n"), "{l:#?}");
 }
 
 #[test]
 fn ctrl_q_on_a_marked_array_reads_it_as_little_endian_text() {
     let d = tmp("array");
-    let src = "uint16_t numbers[] = { 25928, 27756, 11375, 30496, 29295, 25708, 33 };\n";
+    let src = "uint16_t gruss[] = { 28493, 28265, 8236, 25943, 29804, 33 };\n";
     let mut a = app_with(&d, Some(("a.c", src)), "");
-    select(&mut a, "25928, 27756, 11375, 30496, 29295, 25708, 33");
+    select(&mut a, "28493, 28265, 8236, 25943, 29804, 33");
     ctrl_q(&mut a);
     let l = doc_lines(&a);
-    assert!(has(&l, "Hello, world!"), "{l:#?}");
+    assert!(has(&l, "Moin, Welt!"), "{l:#?}");
 }
 
 #[test]

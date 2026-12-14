@@ -231,7 +231,7 @@ pub fn action_name(id: &str) -> String {
         "myDE.RunPlain" => Some("Ausführen wie in der Aufgabe (gcc -Wall, ohne Sanitizer)"),
         "myDE.RestartLanguageServer" => Some("Sprachserver neu starten"),
         "myDE.RestartComponents" => Some("Komponenten neu starten (nach internen Fehlern abgeschaltete)"),
-        "myDE.Glossary" => Some("Glossar (Befehle und Syntax: Bash, Netz, Krypto, SQL, C, HP, Make, gdb)"),
+        "myDE.Glossary" => Some("Glossar (Befehle und Syntax: Bash, Netz, Krypto, SQL, C, Hardware, Make, gdb)"),
         "myDE.InspectValue" => Some("Wert untersuchen (Zahl, Bytes, IP)"),
         "myDE.ManPage" => Some("Handbuch öffnen… (man-Seite)"),
         "myDE.ImagePreview" => Some("Bildvorschau (PBM/PGM/PPM, XBM im Quelltext)"),

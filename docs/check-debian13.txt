@@ -1,4 +1,4 @@
-myde --check auf einem CVH-PC (Debian 13), 2026-12-08, Alltags-Ausgabe
+myde --check auf einem Pool-PC mit Debian 13, Alltags-Ausgabe
 ✓ gcc               gcc (Debian 14.2.0-19) 14.2.0
 ✓ Bau-Einstellungen Speicherprüfung aktiv
 ✗ clangd            nicht gefunden

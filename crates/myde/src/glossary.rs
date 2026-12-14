@@ -251,7 +251,7 @@ mod tests {
         assert!(e.len() >= 100, "{}", e.len());
         for x in &e {
             assert!(
-                ["Bash", "Netz", "Krypto", "SQL", "C", "HP", "Make", "gdb"].contains(&x.topic.as_str()),
+                ["Bash", "Netz", "Krypto", "SQL", "C", "Hardware", "Make", "gdb"].contains(&x.topic.as_str()),
                 "{}",
                 x.topic
             );
@@ -360,7 +360,7 @@ mod tests {
         has("prüfsumme datei", "sha256sum");
         has("verschlüsseln openssl", "openssl");
         has("gpg", "gpg");
-        // HP
+        // Hardware
         has("byte reihenfolge", "endian");
         has("zahl als string ausgeben", "als string");
         has("struct größe padding", "padding");
@@ -378,6 +378,106 @@ mod tests {
         has("hex mit führender null", "%02x");
         has("zeile einlesen fgets", "fgets");
         has("gtk kompilieren", "pkg-config");
+    }
+
+    /// Database exam topics (PostgreSQL dialect first), found by German phrases.
+    #[test]
+    fn sql_exam_topics_are_found_by_german_phrases() {
+        let e = builtin();
+        let has = |q: &str, want: &str| {
+            let t = top(q, &e);
+            assert!(t.iter().any(|n| n.to_lowercase().contains(&want.to_lowercase())), "{q:?} → {t:?}");
+        };
+        has("normalform", "normalformen");
+        has("dritte normalform", "normalformen");
+        has("redundanz vermeiden", "normalformen");
+        has("funktion plpgsql", "create function");
+        has("überweisung konto", "create function");
+        has("prozedur call", "create procedure");
+        has("trigger protokoll tabelle", "create trigger (postgresql)");
+        has("trigger sqlite", "create trigger (sqlite)");
+        has("sql injection", "sql-injection");
+        has("prepared statement", "prepared");
+        has("datenbank sichern", "pg_dump");
+        has("dump einspielen", "pg_dump");
+        has("restrict", "pg_dump");
+        has("rechte vergeben", "grant");
+        has("rechte entziehen", "revoke");
+        has("materialisierte sicht", "materialized");
+        has("refresh", "materialized");
+        has("kürzester weg", "graph");
+        has("kontakte zählen", "graph");
+        has("serial null", "serial");
+        has("transaktion isolation", "commit");
+    }
+
+    /// Objects, data structures, side effects and pointer casts in C, found the same way.
+    #[test]
+    fn c_objects_data_structures_and_side_effects_are_found() {
+        let e = builtin();
+        let has = |q: &str, want: &str| {
+            let t = top(q, &e);
+            assert!(t.iter().any(|n| n.to_lowercase().contains(&want.to_lowercase())), "{q:?} → {t:?}");
+        };
+        has("objekte in c", "objekte in c");
+        has("methode funktionszeiger im struct", "objekte in c");
+        has("konstruktor malloc", "objekte in c");
+        has("vererbung in c", "vererbung");
+        has("virtuelle funktion", "vererbung");
+        has("stack push pop", "stack");
+        has("stapel", "stack");
+        has("warteschlange fifo", "ringpuffer");
+        has("ringpuffer", "ringpuffer");
+        has("verkettete liste einfügen", "verkettete liste");
+        has("element aus liste löschen", "verkettete liste");
+        has("zeiger auf zeiger liste", "verkettete liste");
+        has("liste umdrehen", "umdrehen");
+        has("doppelt verkettete liste", "doppelt");
+        has("binärbaum einfügen", "baum");
+        has("baum ausgeben rekursiv", "baum");
+        has("aufwand datenstruktur", "aufwand");
+        has("seiteneffekt", "seiteneffekte");
+        has("sequenzpunkt", "seiteneffekte");
+        has("i++ + ++i", "seiteneffekte");
+        has("reihenfolge der argumente", "seiteneffekte");
+        has("kurzschluss auswertung", "seiteneffekte");
+        has("pointer to int cast", "zeiger und int");
+        has("int-to-pointer-cast", "zeiger und int");
+        has("printf ohne format", "format-security");
+    }
+
+    /// Terminal tricks, ports, X forwarding, web quoting, trust and classic attacks on ciphers.
+    #[test]
+    fn shell_network_and_crypto_attacks_are_found() {
+        let e = builtin();
+        let has = |q: &str, want: &str| {
+            let t = top(q, &e);
+            assert!(t.iter().any(|n| n.to_lowercase().contains(&want.to_lowercase())), "{q:?} → {t:?}");
+        };
+        has("escape sequenz", "ansi");
+        has("bildschirm löschen printf", "ansi");
+        has("versteckte zeile signierter text", "ansi");
+        has("steuerzeichen sichtbar cat -v", "ansi");
+        has("port belegt", "lsof");
+        has("address already in use", "lsof");
+        has("welcher prozess benutzt port", "lsof");
+        has("konfiguration neu laden kill -hup", "lsof");
+        has("display variable", "display");
+        has("x11 weiterleiten", "display");
+        has("xss", "xss");
+        has("html quoting", "xss");
+        has("htmlspecialchars", "xss");
+        has("paketquelle vertrauen", "paket");
+        has("curl pipe sh", "paket");
+        has("cäsar knacken", "brechen");
+        has("buchstabenhäufigkeit", "brechen");
+        has("substitution brechen", "brechen");
+        has("iv wiederverwendet", "stromchiffre");
+        has("xor zweier geheimtexte", "stromchiffre");
+        has("verschlüsseln für mehrere empfänger", "gruppe");
+        has("sitzungsschlüssel gruppe", "gruppe");
+        has("web of trust", "web of trust");
+        has("fingerabdruck vergleichen", "web of trust");
     }
 
     #[test]

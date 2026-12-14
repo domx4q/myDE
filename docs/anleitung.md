@@ -47,13 +47,37 @@ die bessere Wahl – `myde --check` sagt es dann dazu.
 Sind clangd oder clang-format nur mit Versionsnummer installiert (`clangd-19`,
 `/usr/lib/llvm-19/bin/clangd`), nimmt myDE die neueste davon.
 
-Nicht für myDE, aber für die Aufgaben der Kurse (Glossar-Einträge zu diesen Befehlen; ihre
+Nicht für myDE, aber für typische Aufgaben (Glossar-Einträge zu diesen Befehlen; ihre
 Handbuchseiten kommen mit den Paketen):
 
-    sudo apt install mmv libjpeg-turbo-progs imagemagick netpbm xxd bsdextrautils netcat-traditional sipcalc recode
+    sudo apt install mmv libjpeg-turbo-progs imagemagick netpbm xxd bsdextrautils netcat-traditional sipcalc recode postgresql-client gnupg lsof
 
 Abgabe als Archiv mit Prüfsumme: den Block `[tools.abgabe]` aus [Eigene Aktionen](#eigene-aktionen)
 vorher in die `config.toml` kopieren und einmal ausprobieren.
+
+### Klausur-Checkliste
+
+Vorher (im Praktikum oder Probelauf am selben Rechnertyp):
+
+- `myde --check` ohne ✗; fehlende Pakete mit der Zeile, die es am Ende nennt, nachinstallieren lassen.
+- Eigenes Material als Notizen ablegen: `~/.config/myde/notes/` (oder `notes/` neben dem Programm),
+  Unterordner je Thema; eigene Glossar-Einträge in `glossary.toml`, eigene Vorlagen in
+  `templates.toml` im Einstellungsordner (siehe [Glossar](#glossar), [Live Templates](#live-templates)).
+  `Shift+F1` mit einem Stichwort ausprobieren.
+- `-m32` prüfen: eine C-Datei mit `-m32` in den Compiler-Optionen (Ctrl+Shift+A „Compiler-Optionen“)
+  bauen – geht es nicht, fehlt `gcc-multilib` (`myde --check` sagt es auch).
+- Abgabe: `[tools.abgabe]` einrichten und einmal ein Probe-Archiv erzeugen.
+- Klausurende in die `config.toml`: `[editor] exam_end = "11:30"` zeigt die Restzeit in der Statusleiste.
+
+In der Klausur:
+
+- Die Ausgabe soll genau wie in der Aufgabe sein (ohne Speicherprüfung, mit den Optionen der
+  Aufgabe): Ctrl+Shift+A „Ausführen wie in der Aufgabe“.
+- Stören Leck-Meldungen der Speicherprüfung (die Aufgabe gibt Speicher absichtlich nicht frei):
+  in der `config.toml` `[run] env = { ASAN_OPTIONS = "detect_leaks=0" }` (siehe
+  [Ausführen und Debuggen](#ausführen-und-debuggen)); andere Speicherfehler meldet sie weiter.
+- Zwischendurch speichert myDE von selbst; nach einem Absturz bietet der nächste Start die
+  Wiederherstellung an.
 
 ## Probelauf (z. B. im Praktikum am Klausurrechner)
 
@@ -257,7 +281,15 @@ PBM/PGM/PPM (`P1` bis `P6`) und XBM zeigt myDE selbst als Blockgrafik, in jedem 
   schreibt `test.pbm` neu, das Bild folgt. Gibt es die Datei noch nicht, wartet das Fenster auf sie.
   In einer `.c`-, `.h`- oder `.xbm`-Datei im Editor zeigt es das erste XBM-Array
   (`#define name_width`, `name_height`, `name_bits[] = { … }`) aus dem Text im Editor, auch
-  ungespeichert, und folgt beim Tippen. Ebenso eine im Editor offene Textform `P1` bis `P3`; die
+  ungespeichert, und folgt beim Tippen. Hat eine C-Datei kein eigenes XBM-Array, aber
+  `#include "bild.xbm"`, zeigt es diese Datei (nur das erste `#include "….xbm"`, nur ein Name ohne
+  Ordner im Ordner der C-Datei, nur wenn es sie gibt und sie auch hinter einem symbolischen Link
+  in diesem Ordner liegt; die Statuszeile sagt „#include in …“). Gezählt wird die Zeile, wie sie
+  dasteht: auch eine `#include`-Zeile mitten in einem `/* … */`-Kommentar oder unter `#if 0`
+  (eine Zeile, die mit `//` beginnt, nicht).
+  Schreibt ein Programm (`Shift+F10`) in seinem Arbeitsordner eine `.pbm`/`.pgm`/`.ppm`, nennt das
+  Run-Fenster nach dem Ende „bild.pbm geschrieben – Bildvorschau: Ctrl+Shift+A „Bildvorschau““
+  (aus mit `[media] preview = false`). Ebenso eine im Editor offene Textform `P1` bis `P3`; die
   Binärformate `P4` bis `P6` und Tabs in der Hex-Ansicht zeigen die Datei auf der Platte. Ein
   Mausklick auf das Fenster bleibt dort (schließt es nicht); steht die Einfügemarke unter dem Fenster,
   zeigt das Terminal dort keinen Cursor – `Esc` schließt das Fenster.
@@ -308,7 +340,7 @@ PBM/PGM/PPM (`P1` bis `P6`) und XBM zeigt myDE selbst als Blockgrafik, in jedem 
 | Ctrl+Shift+A „TODO“ | alle `TODO`/`FIXME`-Kommentare des Projekts, Tippen filtert, Enter springt |
 | Ctrl+Shift+A „Bildvorschau“ | PBM/PGM/PPM-Bild (oder XBM-Array im Quelltext) rechts als Blockgrafik, folgt der Datei bzw. dem Text; `Esc` schließt (siehe „Bilder (PBM, PGM, PPM, XBM)“) |
 | Ctrl+Alt+S › Editor › Klausurende | Restzeit neben der Uhr unten rechts (`11:30` → „noch 1:25“, rot unter 15 min) |
-| Shift+F1 | Glossar: Befehle und Syntax von Bash, Netz, Krypto, SQL, C, HP, Make, gdb suchen (siehe „Glossar“) |
+| Shift+F1 | Glossar: Befehle und Syntax von Bash, Netz, Krypto, SQL, C, Hardware, Make, gdb suchen (siehe „Glossar“) |
 | Ctrl+Alt+Shift+Einfg | neue Scratch-Datei zum Ausprobieren (`Shift+F10` startet sie); Liste: Ctrl+Shift+A „Show Scratch Files“ |
 | Ctrl+F / Ctrl+R | Suchen / Ersetzen; `Alt+C` Groß/Klein, `Alt+W` ganze Wörter, `Alt+X` Regex (im Ersatz dann `$1` Gruppe, `\n` Zeilenumbruch, `\t` Tab, `\\` und `\$` die Zeichen selbst) |
 | Ctrl+Shift+F / Ctrl+Shift+R | in Dateien suchen / ersetzen (geschlossene Dateien über 1 MB bleiben außen vor, die Fußzeile nennt ihre Zahl) |
@@ -433,20 +465,25 @@ darunter. Beispiele:
 
 | Caret auf / markiert | zeigt u. a. |
 |---|---|
-| `1819042120` | `0x6C6C6148`, Bytes little-endian `48 61 6C 6C` „Hall“ |
+| `1852403533` | `0x6E696F4D`, Bytes little-endian `4D 6F 69 6E` „Moin“ |
 | `-1`, `255` | `0xFF`; als `int8_t` −1 |
 | `0x2A`, `0b101010`, `052`, `'*'`, `42u`, `1'000'000` | jede C-Schreibweise, auch Zeichen wie `'\n'` |
 | `42₁₆`, `17₈`, `0010 0000₂` (markiert) | Zahlen mit tiefgestellter Basis wie in den Aufgaben |
 | `0.1f`, `1e-3`, `0x1p3` | float und double: Vorzeichen, Exponent (mit Bias), Mantisse, gespeicherter Wert `0.100000001490116119384765625` |
-| `192.168.192.0/25` | Netzmaske, Netz, Broadcast, erster/letzter Host, Anzahl |
+| `10.20.30.0/25` | Netzmaske, Netz, Broadcast, erster/letzter Host, Anzahl |
 | `255.255.240.0` | `/20` (oder „keine gültige Netzmaske“) |
 | `010.1.1.1`, `0.0.0.0` | Warnung: `ping` (inet_aton) liest `010` oktal = 8; `0.0.0.0` als Maske = `/0` |
-| `44696573206973742065696e` (auch `44 69 65 73`, `\x44\x69`) | die Bytes als Text „Dies ist ein“ |
-| `25928, 27756, 33` (markiert) | die Werte eines Felds als Bytes und Text („Hello, world!“) |
+| `477574656e204d6f7267656e` (auch `47 75 74 65`, `\x47\x75`) | die Bytes als Text „Guten Morgen“ |
+| `28493, 28265, 33` (markiert) | die Werte eines Felds als Bytes und Text („Moin!“) |
 | `cafe1234` (Caret) | Hex-Text, der mit einem Buchstaben beginnt: ab 8 Zeichen und mit mindestens einer Ziffer; `deadbeef` ist ein Wort – dafür markieren und „Wert untersuchen“ |
 | `72 65 76 76` (markiert) | hex gelesen „revv“ und darunter dezimal gelesen „HALL“ (ASCII-Tabelle) |
 | `'\xff'`, `'\377'`, `'\u00e4'` | Wert in C mit gcc (x86, `char` signed): −1; `'\u00e4'` wie `'ä'`: U+00E4 und Mehrzeichen-Konstante 50084 |
 | anderer markierter Text | in Markdown- und Textdateien seine Bytes wie `xxd`; in Quelltext (C, Shell …) die Doku wie ohne Markierung – die Bytes dort mit „Wert untersuchen“ |
+| `⎋`, `⍰` (Caret darauf oder dahinter) | ein Steuerzeichen in der Datei: „U+001B ESC (Escape)“, dezimal/hex/oktal, C-Schreibweise `'\e'`, `'\x1b'`, `'\033'`, `cat -v`-Form `^[` |
+
+Steuerzeichen in der Datei (ein echtes ESC-Byte, BEL, DEL …) zeigt der Editor abgeblendet als `⎋`
+(ESC) bzw. `⍰` (alle anderen), damit sie nicht wie ein `?` aussehen; Text, Cursor und Kopieren
+bleiben unverändert (ein Zeichen, eine Spalte).
 
 Ein markiertes Wort (z. B. mit `Ctrl+W` auf `printf`) zeigt weiter seine Doku. `Ctrl+Shift+A` →
 „Wert untersuchen“ zeigt die Tabelle immer, auch wenn `Ctrl+Q` Zahlen nicht untersucht
@@ -468,13 +505,13 @@ Paket des Programms.
 
 ## Glossar
 
-`Shift+F1` (oder `Ctrl+Shift+A` → „Glossar“) sucht in rund 225 Einträgen zu Bash, SQL (SQLite und
-PostgreSQL), C, Make und gdb – auch mit ungefährer Beschreibung: „zeilen zählen“ findet `wc -l`,
+`Shift+F1` (oder `Ctrl+Shift+A` → „Glossar“) sucht in rund 250 Einträgen zu Bash, SQL (SQLite und
+PostgreSQL), C (auch Objekte mit Funktionszeigern, Stack, Ringpuffer, Listen, Bäume, Seiteneffekte), Make und gdb – auch mit ungefährer Beschreibung: „zeilen zählen“ findet `wc -l`,
 „speicher reservieren“ `malloc`, „linke tabelle alle“ `LEFT JOIN`. Für die Klausuren kommen dazu
-**Netz** (`ip`, Netzmasken, Ports, `ssh -L/-R`, `tcpdump`, `iptables`, HTTP/SMTP von Hand),
-**Krypto** (RSA, Diffie-Hellman, Hash/Signatur, Salt, `sha256sum`, `openssl`, `gpg`) und **HP**
+**Netz** (`ip`, Netzmasken, Ports, `ssh -L/-R`, `tcpdump`, `iptables`, HTTP/SMTP von Hand, `lsof -i`, `ssh -X`/`DISPLAY`, XSS),
+**Krypto** (RSA, Diffie-Hellman, Hash/Signatur, Salt, `sha256sum`, `openssl`, `gpg`, Cäsar/Substitution brechen, Stromchiffre mit wiederverwendetem IV, Gruppen, Web of Trust, Paketquellen) und **Hardware**
 (Endianness, struct-Padding mit `-m32`/`-m64`, Zweierkomplement, IEEE 754, Portregister, Landau,
-PBM/XBM, gcc-Warnungen): „netzmaske“ findet die CIDR-Tabelle, „datei minus löschen“ `rm --`,
+PBM/XBM, gcc-Warnungen, Zeiger in `int` unter `-m32`/`-m64`), in Bash auch ANSI-Escape-Sequenzen: „netzmaske“ findet die CIDR-Tabelle, „datei minus löschen“ `rm --`,
 „port weiterleiten“ `ssh -L / -R`. Unten steht eine Vorschau, `Enter`
 zeigt den ganzen Eintrag, `Ctrl+C` kopiert ihn (oder einen markierten Teil). Eigene Einträge:
 `glossary.toml` im Einstellungsordner, Format wie in `crates/myde/glossary.toml`; gleiches `topic`
@@ -488,7 +525,7 @@ Vorschlagsliste offen, übernimmt das erste `Tab` den Vorschlag), gleiche Felder
 
 | Sprache | Kürzel |
 |---|---|
-| C | `main` `maina` `prog` `fn` · `fori` `forr` `while` `do` `if` `ife` `sw` · `pf` `sf` `fpf` `inc` `incl` `def` `guard` · `st` `en` `node` `forl` (Liste durchlaufen) · `mal` `fop` `fgl` (Zeile lesen) `gc` (Zeichen bis EOF) `args` · `pa` (Array ausgeben) `swap` `cmp` `qs` (qsort) · Bits: `bset` `bclr` `btog` `btst` `pbin` (binär ausgeben) · Bilder: `pbm` (PBM-Datei schreiben: `pbm_open`, `pbm_line`, `pbm_close`) `pxbm` (XBM-Array als Text ausgeben) |
+| C | `main` `maina` `prog` `fn` · `fori` `forr` `while` `do` `if` `ife` `sw` · `pf` `sf` `fpf` `inc` `incl` `def` `guard` · `st` `en` `node` `forl` (Liste durchlaufen) · `mal` `fop` `fgl` (Zeile lesen) `gc` (Zeichen bis EOF) `args` · `pa` (Array ausgeben) `swap` `cmp` `qs` (qsort) · Bits: `bset` `bclr` `btog` `btst` `pbin` (binär ausgeben) · Bilder: `pbm` (PBM-Datei aus Textzeilen schreiben: `bild_schreiben`) `pxbm` (XBM-Array als Text ausgeben) · Datenstrukturen: `push` `pop` (Stapel im Array) `ldel` (Listenknoten löschen über `Node **`) `lrev` (Liste umkehren) `tins` (Binärbaum einfügen, freigeben) `tpr` (Baum sortiert ausgeben) `obj` (Objekt: struct mit Methode, Konstruktor) `bsort` (Bubblesort) |
 | C++ | `main` (iostream) `cout` `cin` `fore` `vec` `cls` `uns`, dazu alle von C |
 | Python | `main` `def` `cls` `fori` `for` `ife` `try` `with` `inp` `pf` (f-String) `lc` |
 | Java | `main` `psvm` `sout` `souf` `fori` `fore` `if` `try` `sc` (Scanner) `cls` |
@@ -496,7 +533,7 @@ Vorschlagsliste offen, übernimmt das erste `Tab` den Vorschlag), gleiche Felder
 | Rust | `main` `fn` `fori` `for` `match` `st` `impl` `test` `pl` |
 | JavaScript, TypeScript | `fn` `af` (Pfeilfunktion) `cl` `fori` `forof` `if` `try` `cls` |
 | Shell | `sh` `if` `ife` `for` `fori` `while` `case` `fn` `args` |
-| SQL | `sel` `selj` `selg` `ins` `upd` `del` `ct` `fk` `view` · PostgreSQL: `pg` `ctpg` `insr` `ups` |
+| SQL | `sel` `selj` `selg` `ins` `upd` `del` `ct` `fk` `view` `tx` (BEGIN … COMMIT) `trig` (Trigger mit Protokolltabelle, SQLite) · PostgreSQL: `pg` `ctpg` `insr` `ups` `fnpg` (PL/pgSQL-Funktion) `proc` (Prozedur) |
 | Makefile | `make` (Gerüst für ein C-Programm) `rule` |
 | Markdown | `code` `tbl` · Klausur: `kl` (Antwortdatei mit Name, Matrikelnummer, Aufgabe 1) `aufg` (weitere Aufgabe) |
 
@@ -525,11 +562,18 @@ sonst in einer frischen Datenbank im Speicher – eine Übung mit `CREATE TABLE`
 in einer Datei läuft also einfach so. **PostgreSQL:** eine Zeile `-- postgres: <datenbank>` oben in
 der Datei (Template `pg`) oder `[sql] engine = "postgres"` (Ctrl+Alt+S › SQL) – dann läuft
 `psql -X -v ON_ERROR_STOP=1 -P pager=off -d <datenbank> -f datei.sql` (stoppt beim ersten Fehler, ohne Pager).
+Scheitert sqlite3 an PostgreSQL-Syntax (`CREATE FUNCTION`, `LANGUAGE plpgsql`, `\restrict` aus
+`pg_dump` …), sagt das Run-Fenster, dass die Zeile `-- postgres: <datenbank>` fehlt (Wörter:
+`[sql] postgres_words`). Die SERIAL-Falle erkennt es nicht: dort gibt es keinen Fehler, nur NULL-IDs.
 Kein Server, unbekannter Benutzer oder fehlende Datenbank: das Run-Fenster nennt den Befehl, der
 hilft (`createuser`, `createdb`, `systemctl start postgresql`). `-- sqlite: daten.db` wählt eine
 SQLite-Datei. Live Templates: `sel`, `selj` (JOIN), `selg` (GROUP BY), `ins`, `upd`, `del`, `ct`
-(CREATE TABLE), `fk`, `view`; PostgreSQL: `pg`, `ctpg` (SERIAL), `insr` (RETURNING), `ups`
-(ON CONFLICT).
+(CREATE TABLE), `fk`, `view`, `tx` (Transaktion), `trig` (Trigger mit Protokolltabelle, SQLite); PostgreSQL:
+`pg`, `ctpg` (SERIAL), `insr` (RETURNING), `ups` (ON CONFLICT), `fnpg` (PL/pgSQL-Funktion), `proc`
+(Prozedur, Aufruf mit `CALL`).
+Das Glossar (`Shift+F1`) erklärt dazu Normalformen, Funktionen, Prozeduren und Trigger (PostgreSQL
+und SQLite), Transaktionen, SQL-Injection, `pg_dump`, `GRANT`, materialisierte Sichten und Graphen
+in Tabellen; die SERIAL-Falle in SQLite steht bei „Autoincrement / SERIAL“.
 
 **Einrückung:** Enter rückt nach `{`, `[`, in Python und YAML nach `:`, in Shell-Skripten nach `then`,
 `do`, `else` und `case … in` eine Stufe ein, außer in C und C++ auch nach `(`; ein Kommentar dahinter
@@ -634,18 +678,18 @@ eigenes `main()`, muss das Makefile sie außerdem nennen (`aufgabe.c`, `aufgabe.
 `$(wildcard …)`; Listen wie `$(SRC:%.c=%.o)`, `$(patsubst …)`, `$(addprefix …)` rechnet myDE aus). Erreicht das Standardziel die Datei nicht, ein Ziel gleichen Namens baut sie aber
 (nennt `aufgabe.c`/`aufgabe.o` oder `-o aufgabe`), startet `make aufgabe`. Kommt irgendwo in der
 Kette ein Compiler für einen anderen Prozessor vor, gilt das ganze Makefile als fremd. Ein Makefile
-ohne eigene Ziele, nur mit `include`, nimmt weiter make. Sonst – Standardziel wie `download`, `clean`, `flash`, nur ein Compiler für
+ohne eigene Ziele, nur mit `include`, nimmt weiter make. Sonst – Standardziel wie `flash`, `upload`, `clean`, nur ein Compiler für
 einen anderen Prozessor (`avr-gcc`, `arm-none-eabi-gcc`, `-mmcu=`) oder ein Makefile nur für andere
 Programme – baut myDE automatisch wie ohne Makefile (mit `CMakeLists.txt` daneben: CMake), und die
-erste Zeile im Run-Fenster sagt warum, z. B. „Makefile baut aufgabe-2 nicht (Standardziel
-„download“) – automatischer Bau“. Das gilt für `Shift+F10`, `Ctrl+F9` und `Shift+F9`; in der Datei
+erste Zeile im Run-Fenster sagt warum, z. B. „Makefile baut zaehler nicht (Standardziel
+„flash“) – automatischer Bau“. Das gilt für `Shift+F10`, `Ctrl+F9` und `Shift+F9`; in der Datei
 `Makefile` selbst startet `Shift+F10` immer `make`. Ebenso bei CMake: Hat die Datei ein eigenes
-`main()` und nennt die `CMakeLists.txt` sie nirgends mit ihrem Pfad relativ zu sich (`aufgabe-2.c`,
-`./aufgabe-2.c`, `${CMAKE_CURRENT_SOURCE_DIR}/aufgabe-2.c`; eine Datei in `src/` als
-`src/aufgabe-2.c` – ein `sub/aufgabe-2.c` ist eine andere Datei, ein Pfad mit einer anderen
-Variablen wie `${SRC_DIR}/aufgabe-2.c` zählt nicht) und holt keine
+`main()` und nennt die `CMakeLists.txt` sie nirgends mit ihrem Pfad relativ zu sich (`zaehler.c`,
+`./zaehler.c`, `${CMAKE_CURRENT_SOURCE_DIR}/zaehler.c`; eine Datei in `src/` als
+`src/zaehler.c` – ein `sub/zaehler.c` ist eine andere Datei, ein Pfad mit einer anderen
+Variablen wie `${SRC_DIR}/zaehler.c` zählt nicht) und holt keine
 Dateien per `file(GLOB …)`/`aux_source_directory`, baut myDE sie automatisch („CMakeLists.txt baut
-aufgabe-2 nicht – automatischer Bau“). Unterordner mit eigener `CMakeLists.txt`
+zaehler nicht – automatischer Bau“). Unterordner mit eigener `CMakeLists.txt`
 (`add_subdirectory`) liest myDE nicht. Einstellbar mit `[build] makefile` (siehe
 [Ausführen und Debuggen](#ausführen-und-debuggen)).
 
@@ -672,13 +716,18 @@ und die Aufgabe fragt nach der Ausgabe mit `gcc -Wall datei.c`. Der normale Bau 
 dort mit AddressSanitizer ab. Diese Aktion baut dieselben Dateien nur mit `[build] plain_cflags`
 (Vorgabe `-Wall`) plus den Optionen aus `cflags` und „Compiler-Optionen …“, die das Programm ändern
 (`-m32`, `-m64`, `-std=…`, `--std=…`, `-ansi`, `-D…`, `-U…`, `-I…`, `-isystem …`,
-`-fno-stack-protector`, `-no-pie`, `-fno-pie`, `-static`, `-z …`, `-Wl,-z,…`), und den
+`-fno-stack-protector`, `-no-pie`, `-fno-pie`, `-static`, `-z …`, `-Wl,-z,…`), den
+Optimierungsstufen, die „Compiler-Optionen …“ ausdrücklich nennen (`-O`, `-O0` bis `-O3`, `-Os`,
+`-Og`; für eine Aufgabe mit `gcc -Wall -O2 -m32` dort `-O2` und `-m32` eintragen), und den
 Linker-Optionen (`-lm`), also ohne
-`-fsanitize` und `-O3`, nach `build/.plain/<name>` (getrennt vom normalen Bau; der Ordner ist versteckt, damit er nicht mit
+`-fsanitize` und das `-O3` aus `cflags`, nach `build/.plain/<name>` (getrennt vom normalen Bau; der Ordner ist versteckt, damit er nicht mit
 dem Programm einer Aufgabe `plain.c` zusammenstößt) und startet es im
 Run-Fenster wie `Shift+F10`. Die erste Zeile sagt „Wie in der Aufgabe: ohne Sanitizer …“, darunter
 steht der ganze gcc-Befehl. `Ctrl+F5` wiederholt diese Variante, `Ctrl+F2` hält an, `Shift+F10`
-baut wieder normal. Mit Makefile/CMake baut sie wie `Shift+F10` (die Flags stehen im Makefile);
+baut wieder normal. Meldet ein Sanitizer im normalen Bau etwas (AddressSanitizer, Speicherleck,
+UBSan „runtime error“), steht nach dem Programmende die Zeile „Ohne Sanitizer wie in der Aufgabe:
+Ctrl+Shift+A „Ausführen wie in der Aufgabe““ (nicht bei Makefile/CMake; abschalten mit
+`[run] sanitizer_hint = false`). Mit Makefile/CMake baut sie wie `Shift+F10` (die Flags stehen im Makefile);
 für andere Sprachen gibt es sie nicht.
 
 `Shift+F10` startet je nach Datei:
@@ -842,6 +891,11 @@ an, wenn der eigene Wert `abort_on_error=1` enthält. Die Bauschritte behalten e
 Namen wie in der Shell (`A_1`, nicht `1A`); Werte ohne Zeilenumbruch. Was nicht passt, meldet die
 Statuszeile bzw. `myde --check` und es bleibt weg.
 
+**`[run] sanitizer_hint`** (Vorgabe `true`): nach einer Sanitizer-Meldung (`SUMMARY: …Sanitizer`,
+UBSan `datei.c:Z:S: runtime error`) im automatischen Bau einer C-/C++-Datei die Zeile „Ohne
+Sanitizer wie in der Aufgabe: Ctrl+Shift+A „Ausführen wie in der Aufgabe““ im Run-Fenster; `false`
+lässt sie weg.
+
 **`[run.<sprache>] command`** ersetzt den automatischen Befehl von `Shift+F10` für eine Sprache
 (`python`, `javascript`, `typescript`, `shellscript`, `go`, `rust`, `java`, `sql`, `c`, `cpp`). Er läuft
 ohne Bauschritt im Ordner der Datei und ohne Shell: jedes Listenelement ist genau ein Argument,
@@ -884,12 +938,25 @@ Statuszeile bzw. `myde --check`, und `"auto"` gilt.
 **`[build] plain_cflags`** (Vorgabe `["-Wall"]`, auch Ctrl+Alt+S › Bauen): die Compiler-Optionen von
 „Ausführen wie in der Aufgabe“ statt `cflags`, z. B. `["-Wall", "-std=c99"]`; `[]` baut ganz ohne.
 
+**`[build] plain_optimization`** (Vorgabe `true`, auch Ctrl+Alt+S › Bauen): „Ausführen wie in der
+Aufgabe“ übernimmt `-O`, `-O0` bis `-O3`, `-Os` und `-Og` aus „Compiler-Optionen …“
+(`.myde/build.toml`); `false` lässt jedes `-O…` weg.
+
 **`[build] upload_tools`** (auch Ctrl+Alt+S › Bauen): Programme, die nur ein fertiges Programm auf
 eine Platine laden. Ein Standardziel `all:` (oder wie die Datei), dessen Befehl eines davon aufruft,
 baut nichts – `Shift+F10` baut die Datei dann automatisch („Makefile-Ziel „all“ lädt nur hoch
 (avrdude) – automatischer Bau“). Vorgabe `["avrdude", "dfu-util", "st-flash", "openocd", "esptool",
 "esptool.py", "picotool", "download.sh", "flash.sh", "upload.sh"]`; myDE vergleicht den Dateinamen
 jedes Worts im Befehl, auch in einem Shell-Kommentar, und führt nichts davon aus.
+
+**`[sql] postgres_words`** (Vorgabe `["CREATE FUNCTION", "CREATE PROCEDURE", "CREATE OR REPLACE",
+"LANGUAGE plpgsql", "RETURNS trigger", "EXECUTE FUNCTION", "EXECUTE PROCEDURE", "SET statement_timeout",
+"SET search_path", "\\"]`): Bricht sqlite3 eine `.sql`-Datei mit einem Syntaxfehler ab und steht
+eines dieser Wörter in der Anweisung, die sqlite3 unter dem Fehler zeigt (ganze Wörter außerhalb
+von Strings und Kommentaren, Groß/klein egal; `"\\"`: die Anweisung beginnt mit einem psql-Befehl wie `\restrict`), schreibt das Run-Fenster
+„PostgreSQL-Syntax – für psql „-- postgres: <datenbank>“ in die ersten Zeilen schreiben“. Eigene
+Wörter dazuschreiben (z. B. `"ILIKE"`), `[]` schaltet den Hinweis ab; ein Eintrag ohne Buchstaben
+meldet `myde --check`.
 
 **`[debugger] command`** ist das gdb für `Shift+F9` und `myde --check`, z. B. `["gdb-multiarch"]` oder
 `["/opt/gdb/bin/gdb", "-ex", "set print pretty on"]`. myDE hängt seine Optionen (`-q -nx … -i dap`)
@@ -1173,6 +1240,7 @@ Spalte „Standard“ steht – genau wie bisher:
 | `vim` | `false` | Vim-Modus beim Start |
 | `hex_view_binary` | `true` | Binärdateien öffnen in der Hex-Ansicht (`false`: wie früher als unlesbarer Text, schreibgeschützt) |
 | `hex_view_max_mib` | `16` | die Hex-Ansicht zeigt höchstens so viele MiB vom Anfang einer Datei, 1 bis 64 (andere Werte: Standard und Hinweis) |
+| `control_chars` | `true` | Steuerzeichen im Text (ESC, BEL, DEL …) abgeblendet als `⎋` (ESC) bzw. `⍰` (`false`: als `?` wie früher, z. B. wenn die Schrift diese Zeichen nicht hat; `myde-gui` zeigt `?` von selbst, wenn seiner Schrift `⎋`/`⍰` fehlen) |
 
 Tasten: jede Aktion lässt sich in `keymap.xml` neu belegen oder ohne Taste eintragen – z. B. nimmt
 `<action id="SearchEverywhere"/>` auch das doppelte Shift und `Alt+Shift+S` weg. Die Namen der Aktionen

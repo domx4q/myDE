@@ -159,6 +159,59 @@ fn sql_runs_with_sqlite3() {
     assert!(out.contains('3'), "{out}");
 }
 
+/// sqlite3 stopping at PostgreSQL-only syntax gets one line on how to run the file with psql; an
+/// ordinary typo does not, and `[sql] postgres_words = []` switches the line off.
+#[cfg(all(feature = "run", feature = "lang-sql"))]
+#[test]
+fn sqlite_failing_on_postgres_syntax_names_the_postgres_line() {
+    if !has("sqlite3") {
+        return eprintln!("sqlite3 fehlt – übersprungen");
+    }
+    const HINT: &str = "PostgreSQL-Syntax – für psql „-- postgres: <datenbank>“ in die ersten Zeilen schreiben";
+    let function = "create table konto (id integer primary key);\n\
+                    create function plus(x integer) returns integer as $$\n  select x + 1;\n$$ language sql;\n";
+    let d = tmp("sql-pg-hint");
+    let out = run_output(&mut app(&d, "funktion.sql", function), "Code 1");
+    assert!(out.contains(HINT), "{out}");
+    let out = run_output(&mut app(&d, "dump.sql", "\\restrict abc123\nSET statement_timeout = 0;\n"), "Code 1");
+    assert!(out.contains(HINT), "a pg_dump file: {out}");
+    let out = run_output(
+        &mut app(&d, "tippfehler.sql", "create table t (id integer);\nselect id\nfrom t whre id = 1;\n"),
+        "Code 1",
+    );
+    assert!(!out.contains("postgres:"), "a typo: {out}");
+    let off = tmp("sql-pg-hint-off");
+    fs::write(off.join("config/config.toml"), "[lsp]\ncommand = []\n[sql]\npostgres_words = []\n").unwrap();
+    let out = run_output(&mut app(&off, "funktion.sql", function), "Code 1");
+    assert!(!out.contains("postgres:"), "switched off: {out}");
+}
+
+/// Thousands of rows, then a syntax error: looking for the hint adds no noticeable time when the
+/// run ends; a PostgreSQL word in a string literal of a broken statement gets no hint.
+#[cfg(all(feature = "run", feature = "lang-sql"))]
+#[test]
+fn sqlite_hint_after_long_output_is_fast_and_ignores_strings() {
+    if !has("sqlite3") {
+        return eprintln!("sqlite3 fehlt – übersprungen");
+    }
+    let rows = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 6000)\n\
+                SELECT printf('%070d', x) FROM c;\n";
+    let mut times = Vec::new();
+    for (name, tail) in [("ok", "SELECT 1;\n"), ("parse", "SELEC 1;\n")] {
+        let d = tmp(&format!("sql-long-{name}"));
+        let mut a = app(&d, "t.sql", &format!("{rows}{tail}"));
+        let start = std::time::Instant::now();
+        run_output(&mut a, "Prozess beendet");
+        times.push(start.elapsed());
+    }
+    let extra = times[1].saturating_sub(times[0]);
+    assert!(extra < std::time::Duration::from_millis(500), "hint search took {extra:?} more than a clean run");
+    let d = tmp("sql-hint-string");
+    let text = "CREATE TABLE log (t TEXT);\nINSERT INTO log VALUES ('create function failed') x;\n";
+    let out = run_output(&mut app(&d, "t.sql", text), "Code 1");
+    assert!(!out.contains("PostgreSQL-Syntax"), "false hint for a typo:\n{out}");
+}
+
 /// `-- postgres: <db>` in the first lines runs the file with psql (stops at the first error, no
 /// pager); a server that is not there gets a hint. With a PostgreSQL server for the user
 /// (`MYDE_TEST_PG=<db>`) the query really runs.
@@ -353,7 +406,9 @@ fn every_builtin_template_expands_in_its_language() {
             assert!(!text.lines().any(|l| l.starts_with(' ')), "{}: spaces in a Makefile:\n{text}", t.abbr);
         }
         if !["shellscript", "makefile"].contains(&t.lang.as_str()) {
-            assert!(!text.contains('$'), "{}/{} left a marker:\n{text}", t.lang, t.abbr);
+            // PostgreSQL quotes function bodies with `$$`.
+            let rest = if t.lang == "sql" { text.replace("$$", "") } else { text.clone() };
+            assert!(!rest.contains('$'), "{}/{} left a marker:\n{text}", t.lang, t.abbr);
         }
         tried += 1;
     }

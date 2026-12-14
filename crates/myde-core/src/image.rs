@@ -1,4 +1,4 @@
-//! Pictures of the HP course: netpbm (PBM, PGM, PPM; plain `P1`–`P3` and raw `P4`–`P6`) and XBM
+//! Pictures of C exercises: netpbm (PBM, PGM, PPM; plain `P1`–`P3` and raw `P4`–`P6`) and XBM
 //! (C source, also inside a larger .c file), decoded without a crate, and their reduction to
 //! terminal cells of two pixels each (upper and lower half block).
 //!
@@ -749,7 +749,7 @@ mod tests {
 
     #[test]
     fn same_picture_as_pbm_and_xbm() {
-        // The exam's pair: aufgabe-4.pbm and aufgabe-4.xbm show the same 14×14 face.
+        // The same small picture saved once as raw PBM and once as XBM.
         let xbm = b"#define a_width 14\n#define a_height 2\nstatic unsigned char a_bits[] = {0xf0, 0x03, 0x08, 0x04};";
         let mut pbm = b"P4\n14 2\n".to_vec();
         pbm.extend([0x0f, 0xc0, 0x10, 0x20]);

@@ -28,6 +28,16 @@ fn text_picture(rel: &str, bytes: &[u8]) -> bool {
         || (image::is_picture(&lower) && [b"P1", b"P2", b"P3"].iter().any(|m| bytes.starts_with(*m)))
 }
 
+/// The name in the first `#include "name.xbm"` line of C source `text`, if it is a plain file
+/// name (no folder).
+fn xbm_include(text: &str) -> Option<&str> {
+    let name = text.lines().find_map(|l| {
+        let rest = l.trim_start().strip_prefix('#')?.trim_start().strip_prefix("include")?.trim_start();
+        rest.strip_prefix('"')?.split('"').next().filter(|n| n.to_ascii_lowercase().ends_with(".xbm"))
+    })?;
+    (!name.contains('/')).then_some(name)
+}
+
 fn ext(rel: &str) -> String {
     rel.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default()
 }
@@ -305,6 +315,8 @@ impl App {
         let Some(path) = path.filter(|p| !p.is_dir()) else {
             return self.set_error("Bildvorschau: erst eine Datei öffnen oder im Projektbaum wählen");
         };
+        let source = path.clone();
+        let path = self.xbm_include_of(path);
         if self.pictures.preview.as_ref().is_some_and(|p| p.shown.path == path) {
             self.pictures.preview = None;
             return self.set_status("Bildvorschau geschlossen");
@@ -323,9 +335,38 @@ impl App {
         let picture = self.picture_load(&path, seen);
         let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         let follows = if tab { "folgt dem Text" } else { "folgt der Datei" };
-        self.set_status(format!("Bildvorschau: {name} ({follows}) – Esc schließt"));
+        let from = match source.file_name().filter(|_| source != path) {
+            Some(c) => format!("#include in {}, ", c.to_string_lossy()),
+            None => String::new(),
+        };
+        self.set_status(format!("Bildvorschau: {name} ({from}{follows}) – Esc schließt"));
         let shown = Shown { path, seen, picture, fit: None };
         self.pictures.preview = Some(Preview { shown, tab, polled: Instant::now() });
+    }
+
+    /// The picture `path` stands for: a C/C++ file whose own text (the tab's, unsaved edits
+    /// included) holds no XBM picture shows the file of its first `#include "name.xbm"`, if that
+    /// names a file in the same folder that exists – also after links (a project from elsewhere
+    /// could link to any file of the user); else `path` itself.
+    fn xbm_include_of(&self, path: PathBuf) -> PathBuf {
+        let lang = myde_core::lang::Lang::from_path(&path);
+        if lang != myde_core::lang::Lang::C && lang.id != "cpp" {
+            return path;
+        }
+        let tab = self.docs.iter().find(|d| d.doc.path == path && d.hex.is_none());
+        if self.picture_load(&path, self.picture_seen(&path, tab.is_some())).is_ok() {
+            return path;
+        }
+        let text = match tab {
+            Some(dv) => dv.doc.contents(),
+            None => myde_core::fileio::read_text(&path, self.config.media.limits().0).unwrap_or_default(),
+        };
+        let dir = path.parent().unwrap_or(Path::new(""));
+        let inside = |p: &Path| match (p.canonicalize(), dir.canonicalize()) {
+            (Ok(p), Ok(dir)) => p.parent() == Some(dir.as_path()),
+            _ => false,
+        };
+        xbm_include(&text).map(|name| dir.join(name)).filter(|p| p.is_file() && inside(p)).unwrap_or(path)
     }
 
     /// The picture window is open (health: it belongs to the notes part).

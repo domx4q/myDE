@@ -186,12 +186,20 @@ fn robust_problem(key: &str, value: &toml::Value) -> Option<String> {
 
 /// `[run]`: environment of every run and debug session; `[run.<id>] command = […]` replaces the
 /// automatic run of one language (placeholders `{file}`, `{dir}`, `{root}`, `{stem}`).
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
 pub struct RunConfig {
     pub env: std::collections::BTreeMap<String, String>,
+    /// After a sanitizer report of a C/C++ automatic build, one line names `myDE.RunPlain`.
+    pub sanitizer_hint: bool,
     #[serde(flatten)]
     pub languages: std::collections::BTreeMap<String, CommandConfig>,
+}
+
+impl Default for RunConfig {
+    fn default() -> Self {
+        Self { env: Default::default(), sanitizer_hint: true, languages: Default::default() }
+    }
 }
 
 /// `[debugger]`.
@@ -373,11 +381,31 @@ pub struct SqlConfig {
     /// SQLite: database file beside the SQL file (empty: `<name>.db` or the only one there);
     /// PostgreSQL: database name (empty: psql's default).
     pub database: String,
+    /// A sqlite3 syntax error in a statement with one of these words (whole words, any case; `\`:
+    /// the statement starts with a psql meta command) gets the hint to run the file with psql.
+    pub postgres_words: Vec<String>,
 }
 
 impl Default for SqlConfig {
     fn default() -> Self {
-        Self { engine: "sqlite".into(), database: String::new() }
+        Self {
+            engine: "sqlite".into(),
+            database: String::new(),
+            postgres_words: [
+                "CREATE FUNCTION",
+                "CREATE PROCEDURE",
+                "CREATE OR REPLACE",
+                "LANGUAGE plpgsql",
+                "RETURNS trigger",
+                "EXECUTE FUNCTION",
+                "EXECUTE PROCEDURE",
+                "SET statement_timeout",
+                "SET search_path",
+                "\\",
+            ]
+            .map(String::from)
+            .to_vec(),
+        }
     }
 }
 
@@ -455,6 +483,15 @@ pub(crate) fn problems(text: &str) -> Option<String> {
                         .map(|_| "[doc] man_command: das Programm (erstes Element) fehlt – man gilt".to_string()),
                 ),
                 None if name == "media" && keys.contains_key(k) => wrong.extend(media_problem(k, v)),
+                // A word without letters or digits matches no statement.
+                None if name == "sql" && k == "postgres_words" => wrong.extend(
+                    v.as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(toml::Value::as_str)
+                        .filter(|w| !w.starts_with('\\') && !w.chars().any(char::is_alphanumeric))
+                        .map(|w| format!("[sql] postgres_words: „{w}“ ist kein Wort – zählt nicht")),
+                ),
                 // Clamped in `settings`: say so instead of silently using another width.
                 None if name == "editor" && (k == "tab_width" || k == "indent_size") => wrong.extend(
                     v.as_integer()
@@ -665,6 +702,8 @@ pub struct EditorConfig {
     /// The hex view shows at most this many MiB of a file, 1 to 64; others give the default.
     /// Signed like `autosave_idle_ms`.
     pub hex_view_max_mib: i64,
+    /// Control chars in the text drawn as a dimmed `⎋`/`⍰` (`text::control_picture`); off: `?`.
+    pub control_chars: bool,
 }
 
 const AUTOSAVE_IDLE_MS: std::ops::RangeInclusive<i64> = 1..=60_000;
@@ -703,6 +742,7 @@ impl Default for EditorConfig {
             exam_end: String::new(),
             hex_view_binary: true,
             hex_view_max_mib: 16,
+            control_chars: true,
         }
     }
 }
@@ -757,6 +797,9 @@ pub struct BuildConfig {
     /// Programs that only upload (`avrdude`): `all:` running one of them builds nothing
     /// (`myde_core::build::UPLOAD_TOOLS`).
     pub upload_tools: Vec<String>,
+    /// `myDE.RunPlain` also takes the `-O…` flags of the project's compiler options
+    /// (`.myde/build.toml` `add`, `buildopts::OPTIMISATION`); never those of `cflags`.
+    pub plain_optimization: bool,
 }
 
 impl Default for BuildConfig {
@@ -770,6 +813,7 @@ impl Default for BuildConfig {
             makefile: "auto".into(),
             plain_cflags: vec!["-Wall".into()],
             upload_tools: myde_core::build::UPLOAD_TOOLS.map(String::from).to_vec(),
+            plain_optimization: true,
         }
     }
 }
@@ -853,6 +897,7 @@ impl Config {
             surround_selection: self.editor.surround_selection,
             auto_pair_brackets: self.editor.auto_pair_brackets,
             auto_pair_quotes: self.editor.auto_pair_quotes,
+            control_chars: self.editor.control_chars,
         }
     }
 }
@@ -984,6 +1029,14 @@ mod tests {
 #[cfg(test)]
 mod qa7_tests {
     use super::*;
+
+    #[test]
+    fn postgres_words_without_a_word_are_reported() {
+        assert_eq!(problems("[sql]\npostgres_words = []\n"), None);
+        assert_eq!(problems("[sql]\npostgres_words = [\"ILIKE\", \"\\\\\"]\n"), None);
+        let p = problems("[sql]\npostgres_words = [\"CREATE FUNCTION\", \" \", \"$$\"]\n").unwrap();
+        assert!(p.contains("„ “") && p.contains("„$$“") && !p.contains("CREATE"), "{p}");
+    }
 
     #[test]
     fn an_empty_exam_end_is_no_problem_but_a_wrong_one_is() {

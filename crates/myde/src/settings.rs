@@ -261,6 +261,9 @@ pub fn all() -> Vec<Setting> {
             })
         },
     ];
+    v.push(s("Editor", "editor", "control_chars", "Steuerzeichen als ⎋/⍰ (sonst ?)", |c| {
+        Bool(c.editor.control_chars)
+    }));
     if built(Feature::Vim) {
         v.push(s("Editor", "editor", "vim", "Vim-Modus beim Start", |c| Bool(c.editor.vim)));
     }
@@ -286,10 +289,16 @@ pub fn all() -> Vec<Setting> {
         v.push(s("Bauen", "build", "upload_tools", "Makefile: Programme, die nur hochladen", |c| {
             List(c.build.upload_tools.clone())
         }));
+        v.push(s("Bauen", "build", "plain_optimization", "Wie in der Aufgabe: -O… des Projekts", |c| {
+            Bool(c.build.plain_optimization)
+        }));
     }
     if built(Feature::Run) && cfg!(feature = "lang-sql") {
         v.push(s("SQL", "sql", "engine", "Datenbank (sqlite oder postgres)", |c| Text(c.sql.engine.clone())));
         v.push(s("SQL", "sql", "database", "Datenbank-Datei / -Name", |c| Text(c.sql.database.clone())));
+        v.push(s("SQL", "sql", "postgres_words", "sqlite3-Fehler: Wörter für den psql-Hinweis", |c| {
+            List(c.sql.postgres_words.clone())
+        }));
     }
     if built(Feature::Format) {
         v.push(s("Formatieren", "format", "command", "Befehl (clang-format)", |c| List(c.format.command.clone())));

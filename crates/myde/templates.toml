@@ -296,62 +296,40 @@ text = """fprintf(stderr, "$format:Fehler: %s\\n$", $value$);$END$"""
 
 [[template]]
 abbr = "pbm"
-description = "PBM-Bild (P4) schreiben: pbm_open, pbm_line, pbm_close"
+description = "PBM-Bild (P4) schreiben: bild_schreiben (ganzes Bild aus Textzeilen)"
 text = """
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
-/* PBM P4: "P4\\nbreite hoehe\\n", dann je Zeile (breite + 7) / 8 Bytes;
-   1 = schwarz, MSB first (linkes Pixel = 0x80), Zeilenrest mit 0 aufgefüllt. */
-static FILE *pbm_file;
-static int pbm_width, pbm_height, pbm_rows;
-
-static void pbm_error(const char *msg) {
-\tfprintf(stderr, "pbm: %s\\n", msg);
-\texit(1);
-}
-
-void pbm_open(int width, int height, const char *filename) {
-\tpbm_file = fopen(filename, "wb");
-\tif (pbm_file == NULL) {
-\t\tperror(filename);
-\t\texit(1);
+/* Schreibt ein Schwarzweißbild als PBM P4 auf einmal.
+   zeilen[y] hat genau breite Zeichen: ' ' oder '.' = weiß, jedes andere Zeichen = schwarz.
+   Datei: "P4\\nbreite hoehe\\n", dann je Zeile (breite + 7) / 8 Bytes, das linke Pixel
+   im höchsten Bit (0x80), Bit 1 = schwarz, am Zeilenende mit 0 aufgefüllt.
+   Rückgabe 0 = geschrieben, -1 = Fehler (Meldung auf stderr, keine halbe Datei). */
+int bild_schreiben(const char *datei, int breite, int hoehe, const char *zeilen[]) {
+\tFILE *f = fopen(datei, "wb");
+\tif (f == NULL) {
+\t\tperror(datei);
+\t\treturn -1;
 \t}
-\tpbm_width = width;
-\tpbm_height = height;
-\tpbm_rows = 0;
-\tfprintf(pbm_file, "P4\\n%d %d\\n", width, height);
-}
-
-/* Eine Bildzeile mit genau width Zeichen: ' ' = weiß, sonst (z. B. 'X') schwarz. */
-void pbm_line(const char *line) {
-\tif (pbm_file == NULL || line == NULL)
-\t\tpbm_error("pbm_open fehlt oder line ist NULL");
-\tif (strlen(line) != (size_t) pbm_width)
-\t\tpbm_error("Zeile hat nicht width Zeichen");
-\tif (pbm_rows >= pbm_height)
-\t\tpbm_error("zu viele Zeilen");
-\tunsigned char byte = 0;
-\tfor (int x = 0; x < pbm_width; x++) {
-\t\tif (line[x] != ' ')
-\t\t\tbyte |= 0x80 >> (x % 8);
-\t\tif (x % 8 == 7 || x == pbm_width - 1) {
-\t\t\tfputc(byte, pbm_file);
-\t\t\tbyte = 0;
+\tfprintf(f, "P4\\n%d %d\\n", breite, hoehe);
+\tfor (int y = 0; y < hoehe; y++) {
+\t\tconst char *z = zeilen[y];
+\t\tif (strlen(z) != (size_t) breite) {
+\t\t\tfprintf(stderr, "%s: Zeile %d hat %zu statt %d Zeichen\\n", datei, y + 1, strlen(z), breite);
+\t\t\tfclose(f);
+\t\t\tremove(datei);
+\t\t\treturn -1;
+\t\t}
+\t\tfor (int x = 0; x < breite; x += 8) {
+\t\t\tunsigned char acht = 0;
+\t\t\tfor (int i = 0; i < 8 && x + i < breite; i++)
+\t\t\t\tif (z[x + i] != ' ' && z[x + i] != '.')
+\t\t\t\t\tacht |= (unsigned char) (0x80 >> i);
+\t\t\tputc(acht, f);
 \t\t}
 \t}
-\tpbm_rows++;
-}
-
-void pbm_close(void) {
-\tif (pbm_file == NULL)
-\t\treturn;
-\tif (pbm_rows != pbm_height)
-\t\tpbm_error("zu wenige Zeilen");
-\tif (fclose(pbm_file) != 0)
-\t\tperror("pbm_close");
-\tpbm_file = NULL;
+\treturn fclose(f) == 0 ? 0 : -1;
 }
 $END$"""
 
@@ -370,6 +348,169 @@ void xbm_print(int width, int height, const unsigned char *bits) {
 \t\tfor (int x = 0; x < width; x++)
 \t\t\tputchar(bits[y * bytes + x / 8] & (1 << (x % 8)) ? 'X' : ' ');
 \t\tputchar('\\n');
+\t}
+}
+$END$"""
+
+[[template]]
+abbr = "push"
+description = "Stapel (Array): Variablen und push mit Prüfung auf voll"
+text = """
+#define $MAX:MAX$ $size:100$
+$type:int$ $stack:stack$[$MAX$];
+int $top:top$ = 0; /* Anzahl der Elemente, nächster freier Platz */
+
+/* legt x oben auf den Stapel: 0 = ok, -1 = Stapel voll */
+int push($type$ x) {
+\tif ($top$ >= $MAX$)
+\t\treturn -1;
+\t$stack$[$top$++] = x;
+\treturn 0;
+}
+$END$"""
+
+[[template]]
+abbr = "pop"
+description = "Stapel (Array): pop mit Prüfung auf leer (Variablen aus push)"
+text = """
+/* nimmt das oberste Element nach *x: 0 = ok, -1 = Stapel leer */
+int pop($type:int$ *x) {
+\tif ($top:top$ <= 0)
+\t\treturn -1;
+\t*x = $stack:stack$[--$top$];
+\treturn 0;
+}
+$END$"""
+
+[[template]]
+abbr = "ldel"
+description = "Liste: Knoten mit Wert löschen über Node ** (auch den ersten)"
+text = """
+/* löscht den ersten Knoten mit value == v: 1 = gelöscht, 0 = nicht gefunden.
+   Aufruf mit der Adresse des Kopfzeigers: list_delete(&head, v) */
+int $name:list_delete$($Node:Node$ **head, $type:int$ v) {
+\tfor ($Node$ **pp = head; *pp != NULL; pp = &(*pp)->next) {
+\t\tif ((*pp)->value == v) {
+\t\t\t$Node$ *del = *pp;
+\t\t\t*pp = del->next; /* Vorgänger (oder head) zeigt am Knoten vorbei */
+\t\t\tfree(del);
+\t\t\treturn 1;
+\t\t}
+\t}
+\treturn 0;
+}
+$END$"""
+
+[[template]]
+abbr = "lrev"
+description = "Liste umkehren (gibt den neuen Kopf zurück)"
+text = """
+/* kehrt die Liste um: head = list_reverse(head); */
+$Node:Node$ *$name:list_reverse$($Node$ *head) {
+\t$Node$ *prev = NULL;
+\twhile (head != NULL) {
+\t\t$Node$ *next = head->next;
+\t\thead->next = prev;
+\t\tprev = head;
+\t\thead = next;
+\t}
+\treturn prev;
+}
+$END$"""
+
+[[template]]
+abbr = "tins"
+description = "Binärbaum: Knoten, rekursiv einfügen, freigeben"
+text = """
+typedef struct $Tree:Tree$ {
+\t$type:int$ value;
+\tstruct $Tree$ *left, *right;
+} $Tree$;
+
+/* fügt v ein (kleiner links, sonst rechts): root = tree_insert(root, v); */
+$Tree$ *tree_insert($Tree$ *t, $type$ v) {
+\tif (t == NULL) {
+\t\tt = malloc(sizeof *t);
+\t\tif (t == NULL) {
+\t\t\tperror("malloc");
+\t\t\texit(1);
+\t\t}
+\t\tt->value = v;
+\t\tt->left = t->right = NULL;
+\t} else if (v < t->value) {
+\t\tt->left = tree_insert(t->left, v);
+\t} else {
+\t\tt->right = tree_insert(t->right, v);
+\t}
+\treturn t;
+}
+
+/* gibt alle Knoten frei (erst die Kinder, dann den Knoten) */
+void tree_free($Tree$ *t) {
+\tif (t == NULL)
+\t\treturn;
+\ttree_free(t->left);
+\ttree_free(t->right);
+\tfree(t);
+}
+$END$"""
+
+[[template]]
+abbr = "tpr"
+description = "Binärbaum sortiert ausgeben (in-order, rekursiv)"
+text = """
+/* in-order: linker Teilbaum, Knoten, rechter Teilbaum = aufsteigend sortiert */
+void tree_print(const $Tree:Tree$ *t) {
+\tif (t == NULL)
+\t\treturn;
+\ttree_print(t->left);
+\tprintf("$format:%d $", t->value);
+\ttree_print(t->right);
+}
+$END$"""
+
+[[template]]
+abbr = "obj"
+description = "Objekt in C: struct mit Methode (Funktionszeiger), Konstruktor mit malloc"
+text = """
+typedef struct $Name:Obj$ $Name$;
+struct $Name$ {
+\tint $field:value$;
+\tvoid (*print)(const $Name$ *self); /* Methode: o->print(o) */
+};
+
+static void $name:obj$_print(const $Name$ *self) {
+\tprintf("$Name$(%d)\\n", self->$field$);
+}
+
+/* Konstruktor: $Name$ *o = $name$_new(42); o->print(o); free(o); */
+$Name$ *$name$_new(int $field$) {
+\t$Name$ *o = malloc(sizeof *o);
+\tif (o == NULL)
+\t\treturn NULL;
+\to->$field$ = $field$;
+\to->print = $name$_print;
+\treturn o;
+}
+$END$"""
+
+[[template]]
+abbr = "bsort"
+description = "Bubblesort aufsteigend, Abbruch ohne Tausch (bestenfalls O(n))"
+text = """
+void $name:bubble_sort$($type:int$ *a, int n) {
+\tfor (int i = 0; i < n - 1; i++) {
+\t\tint swapped = 0;
+\t\tfor (int j = 0; j < n - 1 - i; j++) {
+\t\t\tif (a[j] > a[j + 1]) {
+\t\t\t\t$type$ tmp = a[j];
+\t\t\t\ta[j] = a[j + 1];
+\t\t\t\ta[j + 1] = tmp;
+\t\t\t\tswapped = 1;
+\t\t\t}
+\t\t}
+\t\tif (!swapped)
+\t\t\tbreak; /* kein Tausch: schon sortiert */
 \t}
 }
 $END$"""
@@ -647,6 +788,66 @@ text = """
 INSERT INTO $TABLE$ ($KEY$, $COL$)
 VALUES ($K$, $V$)
 ON CONFLICT ($KEY$) DO UPDATE SET $COL$ = excluded.$COL$;$END$"""
+
+# runs = ["sqlite"] / ["postgres"]: mit den Startwerten der Felder ein lauffähiges Skript
+# (ein Test führt es mit sqlite3 bzw. psql aus; eine Tabelle konto(id, saldo) gibt es dort schon).
+
+[[template]]
+abbr = "trig"
+lang = "sql"
+description = "Trigger mit Protokolltabelle (SQLite)"
+runs = ["sqlite"]
+text = """
+CREATE TABLE $LOG:protokoll$ (
+\tid INTEGER PRIMARY KEY,
+\tzeile INTEGER,
+\taktion TEXT,
+\tzeit TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TRIGGER $NAME:protokoll_trg$
+AFTER $EVENT:UPDATE$ ON $TABLE:konto$
+FOR EACH ROW
+BEGIN
+\tINSERT INTO $LOG$ (zeile, aktion) VALUES (NEW.id, '$EVENT$');$END$
+END;"""
+
+[[template]]
+abbr = "fnpg"
+lang = "sql"
+description = "Funktion in PL/pgSQL (PostgreSQL)"
+runs = ["postgres"]
+text = """
+CREATE OR REPLACE FUNCTION $NAME:f$($PARAMS:x INTEGER$)
+RETURNS $TYPE:INTEGER$ AS $$$$
+DECLARE
+\t$VAR:ergebnis$ $TYPE$;
+BEGIN
+\t$END$
+\tRETURN $VAR$;
+END;
+$$$$ LANGUAGE plpgsql;"""
+
+[[template]]
+abbr = "proc"
+lang = "sql"
+description = "Prozedur mit LANGUAGE sql (PostgreSQL, Aufruf mit CALL)"
+runs = ["postgres"]
+text = """
+CREATE OR REPLACE PROCEDURE $NAME:p$($PARAMS:x INTEGER$)
+LANGUAGE sql
+AS $$$$
+\t$END$
+$$$$;"""
+
+[[template]]
+abbr = "tx"
+lang = "sql"
+description = "Transaktion BEGIN … COMMIT"
+runs = ["sqlite", "postgres"]
+text = """
+BEGIN;
+$END$
+COMMIT;"""
 
 # ---- Python (lang = "python") ----
 
@@ -1121,7 +1322,7 @@ abbr = "kl"
 lang = "markdown"
 description = "Antwortdatei für eine Klausur"
 text = """
-# Klausur $FACH:Hardwarenahe Programmierung$
+# Klausur $FACH:Fach$
 
 - Name: $NAME:Vorname Nachname$
 - Matrikelnummer: $MATR:0000000$

@@ -1,5 +1,5 @@
-//! Exam round ex1, area build: a Makefile that does not build the file (the AVR Makefile of the
-//! HP lectures) leaves Shift+F10/Ctrl+F9/Shift+F9 to the automatic build; `[build] makefile`.
+//! Exam round ex1, area build: a Makefile that does not build the file (a typical microcontroller
+//! Makefile) leaves Shift+F10/Ctrl+F9/Shift+F9 to the automatic build; `[build] makefile`.
 
 #![cfg(feature = "run")]
 
@@ -10,9 +10,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// The AVR Makefile of the lectures, its upload replaced by a marker file.
-const AVR: &str = "%.elf: %.c\n\tavr-gcc -Wall -Os -mmcu=atmega328p $< -o $@\n\n%.hex: %.elf\n\t\
-                   avr-objcopy -O ihex $< $@\n\ndownload:\n\ttouch MARKER\n";
+/// A typical AVR Makefile, its upload replaced by a marker file.
+const AVR: &str = "%.elf: %.c\n\tavr-gcc -mmcu=attiny85 -O2 -DF_CPU=8000000UL -o $@ $<\n\n%.hex: %.elf\n\t\
+                   avr-objcopy -j .text -j .data -O ihex $< $@\n\nflash:\n\ttouch MARKER\n";
 
 const HELLO: &str = "#include <stdio.h>\nint main(void)\n{\n  printf(\"hallo-aufgabe\\n\");\n  return 0;\n}\n";
 
@@ -79,10 +79,10 @@ fn shift_f10_beside_the_avr_makefile_builds_and_runs_the_file() {
     }
     let root = tmp("avr", "");
     fs::write(root.join("Makefile"), AVR).unwrap();
-    let mut a = app(&root, "aufgabe-2.c", HELLO);
+    let mut a = app(&root, "zaehler.c", HELLO);
     let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
-    assert!(text.contains("Makefile baut aufgabe-2 nicht (Standardziel „download“) – automatischer Bau"), "{text}");
-    assert!(text.contains("$ gcc -Wall aufgabe-2.c -o build/aufgabe-2"), "{text}");
+    assert!(text.contains("Makefile baut zaehler nicht (Standardziel „flash“) – automatischer Bau"), "{text}");
+    assert!(text.contains("$ gcc -Wall zaehler.c -o build/zaehler"), "{text}");
     assert!(text.contains("hallo-aufgabe"), "{text}");
     assert!(!root.join("MARKER").exists(), "make ran the default goal");
     // Ctrl+F9 decides the same.
@@ -100,7 +100,7 @@ fn makefile_always_keeps_the_old_way_and_never_ignores_any_makefile() {
     }
     let root = tmp("always", "makefile = \"always\"\n");
     fs::write(root.join("Makefile"), AVR).unwrap();
-    let mut a = app(&root, "aufgabe-2.c", HELLO);
+    let mut a = app(&root, "zaehler.c", HELLO);
     let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
     assert!(text.contains("$ make"), "{text}");
     assert!(root.join("MARKER").exists(), "{text}");
@@ -127,7 +127,7 @@ fn a_target_named_like_the_file_is_made_by_name() {
         return eprintln!("gcc/make fehlt – übersprungen");
     }
     let root = tmp("byname", "");
-    fs::write(root.join("Makefile"), "download:\n\ttouch MARKER\n\nprog: prog.c\n\tgcc -o prog prog.c\n").unwrap();
+    fs::write(root.join("Makefile"), "flash:\n\ttouch MARKER\n\nprog: prog.c\n\tgcc -o prog prog.c\n").unwrap();
     let mut a = app(&root, "prog.c", HELLO);
     let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
     assert!(text.contains("$ make prog") && text.contains("hallo-aufgabe"), "{text}");
@@ -141,7 +141,7 @@ fn an_unknown_makefile_mode_is_reported_and_auto_applies() {
     }
     let root = tmp("badmode", "makefile = \"ja\"\n");
     fs::write(root.join("Makefile"), AVR).unwrap();
-    let mut a = app(&root, "aufgabe-2.c", HELLO);
+    let mut a = app(&root, "zaehler.c", HELLO);
     let s = a.status().unwrap_or_default();
     assert!(s.contains("[build] makefile „ja“ gibt es nicht"), "{s}");
     let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
@@ -156,11 +156,11 @@ fn shift_f9_beside_the_avr_makefile_debugs_the_file() {
     }
     let root = tmp("avr-debug", "");
     fs::write(root.join("Makefile"), AVR).unwrap();
-    let mut a = app(&root, "aufgabe-2.c", HELLO);
+    let mut a = app(&root, "zaehler.c", HELLO);
     key(&mut a, KeyCode::F(9), M::SHIFT);
     wait_for(&mut a, "debug end", |a| a.debug.console.text().contains("Programm beendet"));
     assert!(a.debug.console.text().contains("hallo-aufgabe"), "{}", a.debug.console.text());
-    assert!(a.run.console.text().contains("Makefile baut aufgabe-2 nicht"), "{}", a.run.console.text());
+    assert!(a.run.console.text().contains("Makefile baut zaehler nicht"), "{}", a.run.console.text());
     assert!(!root.join("MARKER").exists());
 }
 
@@ -238,7 +238,10 @@ fn run_as_in_the_exercise_keeps_the_projects_target_flags_and_its_own_cflags() {
     let mut a =
         app(&root, "main.c", "#include <stdio.h>\nint main(void) { printf(\"zwei=%d\\n\", ZWEI); return 0; }\n");
     let text = run_as_exercise(&mut a);
-    assert!(text.contains("$ gcc -Wall -Wextra -std=c99 -DZWEI=2 main.c -o build/.plain/main -lm -lpthread"), "{text}");
+    assert!(
+        text.contains("$ gcc -Wall -Wextra -std=c99 -DZWEI=2 -O2 main.c -o build/.plain/main -lm -lpthread"),
+        "{text}"
+    );
     assert!(text.contains("zwei=2"), "{text}");
 }
 
@@ -322,7 +325,7 @@ fn the_plain_build_never_overwrites_the_program_of_a_file_named_plain() {
 #[test]
 fn the_compiler_options_form_names_make_only_where_it_builds_the_file() {
     for (n, (mk, file, warned)) in
-        [("prog: prog.c\n\tgcc -o prog prog.c\n", "prog.c", true), (AVR, "aufgabe-2.c", false)].into_iter().enumerate()
+        [("prog: prog.c\n\tgcc -o prog prog.c\n", "prog.c", true), (AVR, "zaehler.c", false)].into_iter().enumerate()
     {
         let root = tmp(&format!("form-{n}"), "");
         fs::write(root.join("Makefile"), mk).unwrap();
@@ -445,11 +448,11 @@ fn an_include_does_not_make_another_exercise_run_the_makefiles_program() {
     fs::write(root.join("Makefile"), "include common.mk\nall: prog\nprog: prog.c\n\t$(CC) $(CFLAGS) -o $@ $<\n")
         .unwrap();
     fs::write(root.join("prog.c"), HELLO).unwrap();
-    let mut a = app(&root, "aufgabe-2.c", &INTS.replace("INTEGERS-OUT", "AUFGABE-V1"));
+    let mut a = app(&root, "zaehler.c", &INTS.replace("INTEGERS-OUT", "AUFGABE-V1"));
     let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
     assert!(!text.contains("$ make") && text.contains("AUFGABE-V1"), "{text}");
     std::thread::sleep(Duration::from_millis(1100));
-    let mut b = app(&root, "aufgabe-2.c", &INTS.replace("INTEGERS-OUT", "AUFGABE-V2"));
+    let mut b = app(&root, "zaehler.c", &INTS.replace("INTEGERS-OUT", "AUFGABE-V2"));
     let text = run_key(&mut b, KeyCode::F(10), M::SHIFT);
     assert!(text.contains("AUFGABE-V2") && !text.contains("hallo-aufgabe"), "{text}");
 }
@@ -548,9 +551,9 @@ fn an_exercise_beside_a_cmake_project_builds_itself() {
     .unwrap();
     let main = HELLO.replace("hallo-aufgabe", "CMAKE-APP");
     fs::write(root.join("main.c"), &main).unwrap();
-    let mut a = app(&root, "aufgabe-2.c", INTS);
+    let mut a = app(&root, "zaehler.c", INTS);
     let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
-    assert!(text.contains("CMakeLists.txt baut aufgabe-2 nicht – automatischer Bau"), "{text}");
+    assert!(text.contains("CMakeLists.txt baut zaehler nicht – automatischer Bau"), "{text}");
     assert!(text.contains("INTEGERS-OUT") && !text.contains("CMAKE-APP") && !text.contains("$ cmake"), "{text}");
     let mut b = app(&root, "main.c", &main);
     let text = run_key(&mut b, KeyCode::F(10), M::SHIFT);
@@ -571,7 +574,7 @@ fn shift_f9_beside_a_foreign_makefile_builds_for_the_debugger() {
     fs::write(root.join("Makefile"), "include common.mk\nall: prog\nprog: prog.c\n\t$(CC) $(CFLAGS) -o $@ $<\n")
         .unwrap();
     fs::write(root.join("prog.c"), HELLO).unwrap();
-    let mut a = app(&root, "aufgabe-2.c", INTS);
+    let mut a = app(&root, "zaehler.c", INTS);
     key(&mut a, KeyCode::F(9), M::SHIFT);
     wait_for(&mut a, "gcc", |a| a.run.console.text().contains("$ gcc") && a.run.phase != Phase::Building);
     let text = a.run.console.text();

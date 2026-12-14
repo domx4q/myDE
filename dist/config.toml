@@ -33,6 +33,8 @@
 ## umschalten je Tab: Ctrl+Shift+A „Hex-Ansicht“. Größere Dateien zeigt sie nur bis hier (1 bis 64 MiB):
 # hex_view_binary = true
 # hex_view_max_mib = 16
+## Steuerzeichen im Text (ESC, BEL …) abgeblendet als ⎋ bzw. ⍰ zeigen (false: als ? wie früher):
+# control_chars = true
 
 [history]
 ## Local History: Versionen je Datei und Größe insgesamt.
@@ -73,6 +75,8 @@
 # plain_cflags = ["-Wall"]
 ## Makefile: ein Ziel "all:", das nur eines dieser Programme aufruft, lädt nur hoch (baut nichts).
 # upload_tools = ["avrdude", "dfu-util", "st-flash", "openocd", "esptool", "esptool.py", "picotool", "download.sh", "flash.sh", "upload.sh"]
+## "Ausführen wie in der Aufgabe": auch -O, -O0..-O3, -Os, -Og aus "Compiler-Optionen …" (.myde/build.toml).
+# plain_optimization = true
 ## Nur für ein Projekt (z. B. -m32): Alt+Shift+F10 → "Compiler-Optionen …" (.myde/build.toml).
 
 [sql]
@@ -82,11 +86,17 @@
 ## PostgreSQL-Datenbank (leer: die des Benutzers).
 # engine = "sqlite"
 # database = ""
+## Schlägt sqlite3 mit einem Syntaxfehler fehl und steht in der Anweisung eines dieser Wörter
+## (ganze Wörter, Groß/klein egal; "\\": Anweisung beginnt mit einem psql-Befehl wie \restrict),
+## zeigt das Run-Fenster, wie die Datei mit psql läuft. [] schaltet den Hinweis ab.
+# postgres_words = ["CREATE FUNCTION", "CREATE PROCEDURE", "CREATE OR REPLACE", "LANGUAGE plpgsql", "RETURNS trigger", "EXECUTE FUNCTION", "EXECUTE PROCEDURE", "SET statement_timeout", "SET search_path", "\\"]
 
 [run]
 ## Umgebungsvariablen für jedes Ausführen, Debuggen und Bauen, z. B. env = { ASAN_OPTIONS = "detect_leaks=0" }
 ## (ASAN_OPTIONS ersetzt dann auch beim Debuggen die Vorgabe; eine Run-Konfiguration gewinnt).
 # env = {}
+## Nach einer Sanitizer-Meldung (automatischer C-/C++-Bau) eine Zeile zu „Ausführen wie in der Aufgabe“.
+# sanitizer_hint = true
 ## Eigener Befehl statt des automatischen für eine Sprache (je zwei Zeilen, am Dateiende):
 ## [run.python]  /  command = ["python3", "-X", "dev", "{file}"]
 ## Ohne Shell, im Ordner der Datei; Platzhalter: {file} {dir} {root} {stem}. Vor ihm gehen

@@ -112,6 +112,8 @@ pub struct RunState {
     stopped: bool,
     /// Absolute row where the program's output starts.
     program_from: usize,
+    /// When the program was started: pictures it wrote are newer.
+    program_started: Option<std::time::SystemTime>,
     /// Program picked for make/CMake projects (this session).
     pub chosen: Option<PathBuf>,
     /// compile_flags.txt was offered (this session).
@@ -163,6 +165,7 @@ impl Default for RunState {
             run_after: false,
             stopped: false,
             program_from: 0,
+            program_started: None,
             chosen: None,
             flags_asked: false,
             debug_after: false,
@@ -178,6 +181,44 @@ impl Default for RunState {
             auto_builds: PathBuf::new(),
         }
     }
+}
+
+/// The text of the last sanitizer summary in `text` (`SUMMARY: AddressSanitizer: …`, also for
+/// leaks, `LeakSanitizer`, `UndefinedBehaviorSanitizer`), without `SUMMARY: `.
+pub(crate) fn sanitizer_summary(text: &str) -> Option<&str> {
+    text.lines()
+        .rev()
+        .filter_map(|l| l.trim().strip_prefix("SUMMARY: "))
+        .find(|l| l.split(' ').next().is_some_and(|w| w.ends_with("Sanitizer:")))
+}
+
+/// A program's output `lines` hold a sanitizer report: a summary, or a place UBSan reports
+/// (`main.c:7:9: runtime error: …`; gcc's UBSan prints no summary).
+fn sanitizer_report(lines: &[String]) -> bool {
+    sanitizer_summary(&lines.join("\n")).is_some()
+        || lines.iter().any(|l| l.contains(": runtime error: ") && myde_core::locations::find(l).is_some())
+}
+
+/// Names of the PBM/PGM/PPM files in `dir` written since `since` (by the program that ran),
+/// sorted, at most three; a folder of more than 10000 entries is looked at only so far. 10 ms
+/// earlier count too: coarse file-system timestamps date a file up to a tick before the start.
+#[cfg(feature = "media")]
+fn written_pictures(dir: &Path, since: std::time::SystemTime) -> Vec<String> {
+    let since = since.checked_sub(std::time::Duration::from_millis(10)).unwrap_or(since);
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut names: Vec<String> = entries
+        .take(10_000)
+        .flatten()
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+            [".pbm", ".pgm", ".ppm"].iter().any(|x| name.ends_with(x))
+        })
+        .filter(|e| e.metadata().is_ok_and(|m| m.is_file() && m.modified().is_ok_and(|t| t >= since)))
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names.truncate(3);
+    names
 }
 
 /// What to do about a failed psql run (its output lines; English and German messages).
@@ -200,6 +241,72 @@ pub(crate) fn psql_hint(lines: &[String]) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// sqlite3 stopped at PostgreSQL syntax: a parse error (`syntax error`, `unrecognized token`)
+/// whose statement, as sqlite3 prints it below the error (from 3.38 on), contains one of `words`
+/// as whole words (`[sql] postgres_words`); a word starting with `\` matches a statement that
+/// starts with it (psql meta commands like `\restrict` of pg_dump).
+pub(crate) fn sqlite_pg_hint(lines: &[String], words: &[String]) -> Option<&'static str> {
+    let tokens = |s: &str| -> Vec<String> {
+        s.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| !w.is_empty()).map(str::to_uppercase).collect()
+    };
+    let hit = |statement: &str| {
+        let have = tokens(&sql_code_only(statement));
+        words.iter().any(|w| {
+            if w.starts_with('\\') {
+                return statement.trim_start().starts_with(w.as_str());
+            }
+            let want = tokens(w);
+            !want.is_empty() && have.windows(want.len()).any(|x| x == want.as_slice())
+        })
+    };
+    // sqlite3 prints the statement right under the error, a few (joined) rows at most.
+    const STATEMENT_ROWS: usize = 50;
+    let found = lines.iter().enumerate().any(|(i, l)| {
+        let parse =
+            locations::sqlite_line(l).is_some() && (l.contains("syntax error") || l.contains("unrecognized token"));
+        if !parse {
+            return false;
+        }
+        // The statement: the lines up to sqlite3's `^--- error here` marker.
+        let rest = &lines[i + 1..lines.len().min(i + 1 + STATEMENT_ROWS)];
+        let statement = rest.iter().position(|s| s.contains("error here")).map(|n| rest[..n].join(" "));
+        statement.is_some_and(|s| hit(&s))
+    });
+    found.then_some("PostgreSQL-Syntax – für psql „-- postgres: <datenbank>“ in die ersten Zeilen schreiben")
+}
+
+/// `statement` without its data: '…' strings (`''` inside), "…" names, `-- …` and `/* … */`
+/// comments become a space each; an unclosed one runs to the end.
+fn sql_code_only(statement: &str) -> String {
+    let mut out = String::new();
+    let mut it = statement.chars().peekable();
+    while let Some(c) = it.next() {
+        let end: &[char] = match (c, it.peek()) {
+            ('\'', _) => &['\''],
+            ('"', _) => &['"'],
+            ('-', Some('-')) => &['\n'],
+            ('/', Some('*')) => {
+                it.next();
+                &['*', '/']
+            }
+            _ => {
+                out.push(c);
+                continue;
+            }
+        };
+        // Skip to `end`; a doubled quote ('it''s') is just the next string.
+        let mut last = None;
+        for x in it.by_ref() {
+            if end.len() == 1 && x == end[0] || end.len() == 2 && last == Some(end[0]) && x == end[1] {
+                break;
+            }
+            last = Some(x);
+        }
+        out.push(' ');
+    }
+    out
 }
 
 fn warnings_text(n: usize) -> String {
@@ -407,8 +514,9 @@ impl App {
     }
 
     /// `myDE.RunPlain`: the C/C++ file built like the exercise does (`gcc -Wall datei.c`:
-    /// `[build] plain_cflags`, the project's `-m32`/`-std=`/`-D`/`-I`, the linker flags) without
-    /// myDE's sanitizers and `-O3`, then started like Shift+F10; Ctrl+F5 repeats it.
+    /// `[build] plain_cflags`, the project's `-m32`/`-std=`/`-D`/`-I`, its explicit `-O…`
+    /// (`plain_optimization`), the linker flags) without myDE's sanitizers and `-O3`, then started
+    /// like Shift+F10; Ctrl+F5 repeats it.
     pub fn run_plain(&mut self) {
         let lang = self.active_doc().map(|d| d.doc.lang);
         if lang.is_some_and(|l| l != Lang::C && l.id != "cpp") {
@@ -433,9 +541,14 @@ impl App {
             return t;
         }
         // `cflags` with the project's additions: of them only what changes the program.
-        let b = self.build_config_for(&t.file);
+        let o = self.build_options_for(&t.file);
+        let b = o.apply(&self.config.build);
         let mut cflags = self.config.build.plain_cflags.clone();
         cflags.extend(build::exercise_flags(&b.cflags));
+        // `-O` named for this project (`gcc -Wall -O2 -m32`), never the global `-O3`.
+        if self.config.build.plain_optimization {
+            cflags.extend(o.optimisation());
+        }
         let root = self.build_root(&t.file);
         let cc = if lang.id == "cpp" { &b.cxx } else { &b.cc };
         let (mut argv, out) = build::auto_command(cc, &cflags, &b.ldflags, &t.sources, &root);
@@ -724,7 +837,9 @@ impl App {
         self.run.target = Some(target);
         self.show_run(run);
         if self.run.target.as_ref().is_some_and(|t| t.plain) {
-            self.run.console.print("\x1b[90mWie in der Aufgabe: ohne Sanitizer und -O ([build] plain_cflags)\x1b[0m\n");
+            self.run.console.print(
+                "\x1b[90mWie in der Aufgabe: ohne Sanitizer und ohne -O aus cflags ([build] plain_cflags)\x1b[0m\n",
+            );
         }
         if let Some(MakeUse::Skip(why)) = skipped {
             self.run.console.print(&format!("\x1b[90m{}\x1b[0m\n", printable(&why)));
@@ -1047,6 +1162,7 @@ impl App {
         let env: Vec<(&str, &str)> = pairs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         let (rows, cols) = self.run.console.size();
         let spec = Spec { argv: &argv, cwd: &cwd, env: &env, env_remove: &[], stdin: input.as_deref() };
+        self.run.program_started = Some(std::time::SystemTime::now());
         match Proc::program(&spec, rows, cols, self.waker.clone()) {
             Ok(p) => {
                 self.run.console.attach(p, false);
@@ -1077,19 +1193,16 @@ impl App {
         self.run.console.settle();
         self.run.console.line_start();
         self.run.console.print(&format!("{}{text}\x1b[0m\n", if error { "\x1b[31m" } else { "\x1b[90m" }));
-        let psql = self
-            .run
-            .target
-            .as_ref()
-            .and_then(|t| t.command.as_ref())
-            .is_some_and(|c| c.first().is_some_and(|p| p == "psql"));
-        if error && psql {
+        let program = self.run.target.as_ref().and_then(|t| t.command.as_ref()).and_then(|c| c.first()).cloned();
+        let (psql, sqlite) = (program.as_deref() == Some("psql"), program.as_deref() == Some("sqlite3"));
+        if error && (psql || sqlite) {
             // Line by line: `COPY … FROM` a missing file says "No such file" in one and "server" in
             // the next.
             let from = self.run.program_from;
             let own: Vec<String> =
                 self.run.console.printed().into_iter().filter(|l| l.0 >= from).map(|l| l.1).collect();
-            if let Some(h) = psql_hint(&own) {
+            let hint = if psql { psql_hint(&own) } else { sqlite_pg_hint(&own, &self.config.sql.postgres_words) };
+            if let Some(h) = hint {
                 self.run.console.print(&format!("\x1b[33m{h}\x1b[0m\n"));
             }
         }
@@ -1109,6 +1222,23 @@ impl App {
         } else {
             self.set_status(text);
         }
+        if self.sanitizer_hint_applies() {
+            let from = self.run.program_from;
+            let own: Vec<String> =
+                self.run.console.printed().into_iter().filter(|l| l.0 >= from).map(|l| l.1).collect();
+            if sanitizer_report(&own) {
+                let h = "Ohne Sanitizer wie in der Aufgabe: Ctrl+Shift+A „Ausführen wie in der Aufgabe“";
+                self.run.console.print(&format!("\x1b[33m{h}\x1b[0m\n"));
+            }
+        }
+        #[cfg(feature = "media")]
+        if self.config.media.preview {
+            let (dir, since) = (self.run.target.as_ref().map(|t| t.cwd.clone()), self.run.program_started);
+            for name in dir.zip(since).map(|(d, s)| written_pictures(&d, s)).unwrap_or_default() {
+                let h = format!("{name} geschrieben – Bildvorschau: Ctrl+Shift+A „Bildvorschau“");
+                self.run.console.print(&format!("\x1b[33m{}\x1b[0m\n", printable(&h)));
+            }
+        }
         // Sanitizer reports: the first place in the project's own files. `cargo run` repeats the
         // compiler's warnings (`--> src/main.rs:3:9`) before the program's output: no reason to
         // scroll the output away.
@@ -1124,6 +1254,18 @@ impl App {
             self.run.selected = Some(row);
             self.run.console.show_row(row);
         }
+    }
+
+    /// `[run] sanitizer_hint` for the program that ended: myDE's automatic build of a C/C++ file
+    /// (with the sanitizers of `cflags`), not the plain build, make or CMake.
+    fn sanitizer_hint_applies(&self) -> bool {
+        let Some(t) = self.run.target.as_ref() else { return false };
+        let lang = Lang::from_path(&t.file);
+        self.config.run.sanitizer_hint
+            && t.kind == Kind::Auto
+            && !t.plain
+            && t.command.is_none()
+            && (lang == Lang::C || lang.id == "cpp")
     }
 
     /// New size of the Run window: the output is laid out anew, remembered rows move with it.
@@ -1471,6 +1613,42 @@ impl App {
 mod tests {
     use super::*;
 
+    /// File systems with coarse timestamps can date a file written right after the start a tick
+    /// earlier: a few milliseconds before the start still count, a second before does not.
+    #[cfg(feature = "media")]
+    #[test]
+    fn written_pictures_allow_a_coarse_timestamp() {
+        let d = std::env::temp_dir().join(format!("myde-run-written-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let start = std::time::SystemTime::now();
+        for (name, before) in [("neu.pbm", 5), ("alt.ppm", 1000)] {
+            let f = std::fs::File::create(d.join(name)).unwrap();
+            f.set_modified(start - std::time::Duration::from_millis(before)).unwrap();
+        }
+        assert_eq!(written_pictures(&d, start), ["neu.pbm"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn sanitizer_reports_are_summaries_or_ubsan_places() {
+        let r = |t: &[&str]| sanitizer_report(&t.iter().map(|l| l.to_string()).collect::<Vec<_>>());
+        assert!(r(&[
+            "==1==ERROR: AddressSanitizer: x",
+            "SUMMARY: AddressSanitizer: heap-buffer-overflow /p/a.c:4 in main"
+        ]));
+        assert!(r(&["SUMMARY: AddressSanitizer: 7 byte(s) leaked in 1 allocation(s)."]));
+        assert!(r(&["SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior a.c:3:5 in"]));
+        assert!(r(&["a.c:3:45: runtime error: signed integer overflow: 2147483647 + 1"]));
+        assert!(r(&["Übung 1/main.c:7:9: runtime error: shift exponent 32"]));
+        assert!(!r(&["SUMMARY: 3 tests passed", "runtime error: nothing", "hallo"]));
+        assert!(!r(&[]));
+        assert_eq!(
+            sanitizer_summary("SUMMARY: LeakSanitizer: 9 byte(s) leaked\nSUMMARY: ok"),
+            Some("LeakSanitizer: 9 byte(s) leaked")
+        );
+    }
+
     #[test]
     fn psql_failures_get_a_hint_in_english_and_german() {
         let h = |l: &str| psql_hint(&[l.to_string()]);
@@ -1485,6 +1663,77 @@ mod tests {
             "HINT:  COPY FROM instructs the PostgreSQL server process to read a file.",
         ];
         assert_eq!(psql_hint(&copy.map(String::from)), None, "the server runs");
+    }
+
+    /// Real sqlite3 output: 3.46 (Debian 13) and from 3.50 on (`near line N of <file>:`).
+    #[test]
+    fn sqlite_parse_errors_on_postgres_syntax_get_a_hint() {
+        let words = crate::config::SqlConfig::default().postgres_words;
+        let h = |out: &str| sqlite_pg_hint(&out.lines().map(String::from).collect::<Vec<_>>(), &words);
+        let function = "Parse error near line 2: near \"FUNCTION\": syntax error\n  CREATE FUNCTION f(a integer) RETURNS integer AS $$   SELECT a + 1;\n         ^--- error here";
+        assert!(h(function).is_some_and(|t| t.contains("-- postgres: <datenbank>")));
+        let new = "Parse error near line 5 of /p/a b.sql: near \"OR\": syntax error\n  CREATE OR REPLACE   FUNCTION f() RETURNS trigger AS $$ BEGIN   RETURN NEW;\n         ^--- error here";
+        assert!(h(new).is_some());
+        let trigger = "Parse error near line 2: near \"EXECUTE\": syntax error\n  CREATE TRIGGER tr AFTER INSERT ON t FOR EACH ROW EXECUTE FUNCTION f();\n                                     error here ---^";
+        assert!(h(trigger).is_some());
+        let procedure = "Parse error near line 1: near \"PROCEDURE\": syntax error\n  CREATE PROCEDURE p() LANGUAGE sql AS $$ SELECT 1 $$;\n         ^--- error here";
+        assert!(h(procedure).is_some());
+        let meta = "Parse error near line 1: unrecognized token: \"\\\"\n  \\restrict abc SELECT 1;\n  ^--- error here";
+        assert!(h(meta).is_some(), "a psql meta command");
+        // Errors in the SQL itself, and words that only look alike.
+        let typo = "Parse error near line 2: near \"id\": syntax error\n  SELECT 1 FROM t WHRE id = 1;\n                       ^--- error here";
+        assert_eq!(h(typo), None);
+        assert_eq!(h("Parse error near line 1: no such table: create_function"), None);
+        let column = "Parse error near line 1: near \"x\": syntax error\n  SELECT language_plpgsql x x FROM t;\n         ^--- error here";
+        assert_eq!(h(column), None, "words, not parts of names");
+        // Keywords outside the failing statement (the program's own output) do not count.
+        let printed = "CREATE FUNCTION\nParse error near line 3: near \"id\": syntax error\n  SELECT 1 FROM t WHRE id = 1;\n                       ^--- error here";
+        assert_eq!(h(printed), None);
+        assert_eq!(h("Parse error near line 2: near \"FUNCTION\": syntax error"), None, "old sqlite3: no statement");
+        assert_eq!(sqlite_pg_hint(&function.lines().map(String::from).collect::<Vec<_>>(), &[]), None, "switched off");
+        let own = ["ILIKE".to_string()];
+        let ilike = "Parse error near line 1: near \"ilike\": syntax error\n  select * from t where n ilike 'a%';\n                          ^--- error here";
+        assert!(sqlite_pg_hint(&ilike.lines().map(String::from).collect::<Vec<_>>(), &own).is_some(), "own words");
+    }
+
+    /// Words inside string literals, quoted names and comments are data, not syntax.
+    #[test]
+    fn sqlite_hint_ignores_words_in_strings_and_comments() {
+        let words = crate::config::SqlConfig::default().postgres_words;
+        let h = |statement: &str| {
+            let out =
+                format!("Parse error near line 2: near \"x\": syntax error\n  {statement}\n         ^--- error here");
+            sqlite_pg_hint(&out.lines().map(String::from).collect::<Vec<_>>(), &words)
+        };
+        assert_eq!(h("INSERT INTO log VALUES ('create function failed') x;"), None);
+        assert_eq!(h("INSERT INTO log VALUES ('it''s create function') x;"), None, "'' inside a string");
+        assert_eq!(h("SELECT \"create function\" x FROM t;"), None, "a quoted name");
+        assert_eq!(h("SELECT 1 /* create function */ x;"), None);
+        assert_eq!(h("SELECT 1 x; -- create function"), None);
+        assert_eq!(h("INSERT INTO log VALUES ('create function"), None, "an unclosed string");
+        // The words outside still count.
+        assert!(h("CREATE FUNCTION f() RETURNS text AS $$ SELECT 'x' $$ LANGUAGE sql;").is_some());
+        assert!(h("INSERT INTO t VALUES ('a'); CREATE PROCEDURE p() LANGUAGE sql AS $$ $$;").is_some());
+        assert!(h("/* Kopf */ CREATE OR REPLACE VIEW v AS SELECT 1;").is_some());
+    }
+
+    /// Thousands of output rows before the error: the search stays linear (it once joined the rest
+    /// of the output for every row and froze the UI for seconds).
+    #[test]
+    fn sqlite_hint_after_long_output_is_fast() {
+        let words = crate::config::SqlConfig::default().postgres_words;
+        let mut lines: Vec<String> = (0..6000).map(|i| format!("{i:070}")).collect();
+        lines.push("Parse error near line 2: near \"SELEC\": syntax error".into());
+        lines.push("  SELEC 1;".into());
+        lines.push("  ^--- error here".into());
+        let start = std::time::Instant::now();
+        assert_eq!(sqlite_pg_hint(&lines, &words), None);
+        assert!(start.elapsed() < std::time::Duration::from_millis(200), "{:?}", start.elapsed());
+        // A marker far away belongs to no statement of this error.
+        let mut far = vec!["Parse error near line 1: near \"FUNCTION\": syntax error".to_string()];
+        far.extend((0..100).map(|_| "  CREATE FUNCTION".to_string()));
+        far.push("  ^--- error here".into());
+        assert_eq!(sqlite_pg_hint(&far, &words), None);
     }
 
     #[test]

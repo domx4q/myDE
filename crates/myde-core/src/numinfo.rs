@@ -36,6 +36,10 @@ pub fn inspect(rope: &Rope, from: usize, to: usize) -> Option<Info> {
         }
         return Some(info);
     }
+    // A literal (also one ending at the caret) first, else a control char (drawn as `⎋`, `⍰`) at
+    // the caret, else one right before it.
+    let control_at = |p: usize| (p < len).then(|| rope.char(p)).filter(|c| crate::text::control_picture(*c).is_some());
+    let control_here = || control_at(from).or_else(|| from.checked_sub(1).and_then(control_at)).map(control);
     let line = rope.char_to_line(from);
     let start = rope.line_to_char(line);
     let full = rope.line(line).len_chars();
@@ -51,7 +55,85 @@ pub fn inspect(rope: &Rope, from: usize, to: usize) -> Option<Info> {
         }
         None => hi < start + full,
     };
-    literal_at(&chars, col, lo > start, cut_right)
+    literal_at(&chars, col, lo > start, cut_right).or_else(control_here)
+}
+
+/// Names of the C0 controls (0–31) and DEL: abbreviation and German meaning.
+const CONTROL_NAMES: [(&str, &str); 33] = [
+    ("NUL", "Nullzeichen"),
+    ("SOH", "Kopfanfang"),
+    ("STX", "Textanfang"),
+    ("ETX", "Textende"),
+    ("EOT", "Übertragungsende"),
+    ("ENQ", "Anfrage"),
+    ("ACK", "Bestätigung"),
+    ("BEL", "Klingel"),
+    ("BS", "Rückschritt"),
+    ("HT", "Tabulator"),
+    ("LF", "Zeilenvorschub"),
+    ("VT", "vertikaler Tabulator"),
+    ("FF", "Seitenvorschub"),
+    ("CR", "Wagenrücklauf"),
+    ("SO", "Umschalten aus"),
+    ("SI", "Umschalten ein"),
+    ("DLE", "Datenverbindungs-Umschaltung"),
+    ("DC1", "Gerätesteuerung 1, XON"),
+    ("DC2", "Gerätesteuerung 2"),
+    ("DC3", "Gerätesteuerung 3, XOFF"),
+    ("DC4", "Gerätesteuerung 4"),
+    ("NAK", "negative Bestätigung"),
+    ("SYN", "Synchronisation"),
+    ("ETB", "Blockende"),
+    ("CAN", "Abbruch"),
+    ("EM", "Medienende"),
+    ("SUB", "Ersatz"),
+    ("ESC", "Escape"),
+    ("FS", "Dateitrenner"),
+    ("GS", "Gruppentrenner"),
+    ("RS", "Satztrenner"),
+    ("US", "Einheitentrenner"),
+    ("DEL", "Löschen"),
+];
+
+/// Ctrl+Q on a control char in the text (`text::control_picture`): its name, code and how to
+/// write it in C.
+fn control(c: char) -> Info {
+    let v = u32::from(c);
+    let shown = crate::text::control_picture(c).unwrap_or(c);
+    let named = match v {
+        0..=31 => Some(CONTROL_NAMES[v as usize]),
+        127 => Some(CONTROL_NAMES[32]),
+        _ => None,
+    };
+    let Some((abbr, name)) = named else {
+        let mut b = [0u8; 4];
+        let utf8: Vec<String> = c.encode_utf8(&mut b).bytes().map(|x| format!("{x:02X}")).collect();
+        let lines = vec![
+            format!("Steuerzeichen (C1), dezimal {v}, in der Datei UTF-8 {}", utf8.join(" ")),
+            format!("Im Editor als {shown} gezeigt; meist ein falsch dekodiertes Zeichen (Latin-1/Windows-1252)"),
+        ];
+        return Info { title: format!("U+{v:04X} C1-Steuerzeichen"), lines, dump: false };
+    };
+    let escape = match c {
+        '\u{7}' => "'\\a', ".to_string(),
+        '\u{8}' => "'\\b', ".to_string(),
+        '\u{b}' => "'\\v', ".to_string(),
+        '\u{c}' => "'\\f', ".to_string(),
+        '\r' => "'\\r', ".to_string(),
+        '\u{1b}' => "'\\e' (gcc), ".to_string(),
+        _ => String::new(),
+    };
+    // `cat -v` and the terminal write them as `^[`; the key is Ctrl+ the same char.
+    let caret = if v == 127 { '?' } else { char::from_u32(v + 64).unwrap_or('?') };
+    let mut lines = vec![
+        format!("Steuerzeichen, dezimal {v}, hex 0x{v:02X}, oktal {v:03o}"),
+        format!("in C: {escape}'\\x{v:02x}' oder '\\{v:03o}'"),
+        format!("cat -v zeigt ^{caret}; im Editor als {shown} gezeigt, in der Datei steht das eine Byte 0x{v:02X}"),
+    ];
+    if c == '\u{1b}' {
+        lines.push("Beginnt ANSI-Escape-Sequenzen: \\e[H\\e[J Bildschirm löschen, \\e[31m rot, \\e[0m normal".into());
+    }
+    Info { title: format!("U+{v:04X} {abbr} ({name})"), lines, dump: false }
 }
 
 /// The literal around char `col` of `chars`; `cut_*`: the line goes on beyond that side.
@@ -181,7 +263,7 @@ fn scan_number(chars: &[char], start: usize) -> usize {
     j
 }
 
-/// One literal as written: `1819042120`, `-1`, `0x1p3`, `'\n'`, `42₁₆`, `192.168.0.1/24`, a
+/// One literal as written: `1852403533`, `-1`, `0x1p3`, `'\n'`, `42₁₆`, `192.168.0.1/24`, a
 /// hex string; None if it is none of these.
 pub fn literal(tok: &str) -> Option<Info> {
     let tok = tok.trim();
@@ -753,7 +835,7 @@ fn text_lines(text: &str) -> Vec<String> {
     l
 }
 
-/// `25928, 27756, 33` (a C array's values): their bytes at the smallest width that fits all.
+/// `28493, 28265, 33` (a C array's values): their bytes at the smallest width that fits all.
 fn list_lines(values: &[i128]) -> Option<Vec<String>> {
     let w = WIDTHS.into_iter().find(|&w| values.iter().all(|&x| fits(x, w)))?;
     let n = (w / 8) as usize;
@@ -882,13 +964,13 @@ mod tests {
     }
 
     #[test]
-    fn hall_in_little_endian() {
-        let t = lit("1819042120");
-        assert!(t.contains("hex       0x6C6C6148"), "{t}");
-        assert!(t.contains("48 61 6C 6C") && t.contains("„Hall“"), "{t}");
-        assert!(t.contains("6C 6C 61 48") && t.contains("„llaH“"), "{t}");
+    fn moin_in_little_endian() {
+        let t = lit("1852403533");
+        assert!(t.contains("hex       0x6E696F4D"), "{t}");
+        assert!(t.contains("4D 6F 69 6E") && t.contains("„Moin“"), "{t}");
+        assert!(t.contains("6E 69 6F 4D") && t.contains("„nioM“"), "{t}");
         assert!(t.contains("Bytes (32 Bit"), "{t}");
-        assert!(t.contains("binär     0110 1100 0110 1100 0110 0001 0100 1000"), "{t}");
+        assert!(t.contains("binär     0110 1110 0110 1001 0110 1111 0100 1101"), "{t}");
     }
 
     #[test]
@@ -957,6 +1039,30 @@ mod tests {
     }
 
     #[test]
+    fn control_chars_at_the_caret_are_named() {
+        let at = |t: &str, p: usize| inspect(&Rope::from_str(t), p, p).map(|i| (i.title, i.lines.join("\n")));
+        let (t, l) = at("x\u{1b}[H", 1).unwrap();
+        assert_eq!(t, "U+001B ESC (Escape)");
+        assert!(l.contains("dezimal 27, hex 0x1B, oktal 033"), "{l}");
+        assert!(l.contains("'\\e' (gcc), '\\x1b' oder '\\033'"), "{l}");
+        assert!(l.contains("cat -v zeigt ^[") && l.contains("als ⎋ gezeigt"), "{l}");
+        assert_eq!(at("\u{0}", 0).unwrap().0, "U+0000 NUL (Nullzeichen)");
+        assert!(at("\u{0}", 0).unwrap().1.contains("cat -v zeigt ^@"));
+        assert_eq!(at("a\u{7f}", 2).unwrap().0, "U+007F DEL (Löschen)", "right after it");
+        assert!(at("\u{7f}", 0).unwrap().1.contains("^?"));
+        assert_eq!(at("\u{1f}", 0).unwrap().0, "U+001F US (Einheitentrenner)");
+        assert_eq!(at("\r", 0).unwrap().0, "U+000D CR (Wagenrücklauf)");
+        assert!(at("\u{85}", 0).unwrap().1.contains("UTF-8 C2 85"));
+        // Tab and line break are no such chars; a literal right after one is the literal's.
+        assert!(at("\tx", 0).is_none() && at("\n", 0).is_none());
+        assert!(at("\u{1b}27", 1).unwrap().0.contains("27"));
+        assert!(!at("\u{1b}27", 1).unwrap().0.contains("ESC"));
+        // A number ending at the caret wins over the control char at the caret.
+        assert_eq!(at("x = 27\u{1}", 6).unwrap().0, "27");
+        assert_eq!(at("x = \u{1}", 4).unwrap().0, "U+0001 SOH (Kopfanfang)");
+    }
+
+    #[test]
     fn char_literals() {
         let t = lit("'A'");
         assert!(t.starts_with("Zeichen   'A'  ASCII 65\ndezimal   65"), "{t}");
@@ -1001,15 +1107,15 @@ mod tests {
 
     #[test]
     fn ipv4_and_subnets() {
-        let t = lit("192.168.20.254");
-        assert!(t.contains("hex       C0.A8.14.FE  (0xC0A814FE)"), "{t}");
-        assert!(t.contains("dezimal   3232240894"), "{t}");
-        assert!(t.contains("binär     11000000.10101000.00010100.11111110"), "{t}");
-        assert!(lit("192.168.20.254₂₅₆").contains("C0.A8.14.FE"));
-        let t = lit("192.168.192.0/25");
+        let t = lit("172.16.7.254");
+        assert!(t.contains("hex       AC.10.07.FE  (0xAC1007FE)"), "{t}");
+        assert!(t.contains("dezimal   2886731774"), "{t}");
+        assert!(t.contains("binär     10101100.00010000.00000111.11111110"), "{t}");
+        assert!(lit("172.16.7.254₂₅₆").contains("AC.10.07.FE"));
+        let t = lit("10.20.30.0/25");
         assert!(t.contains("Netzmaske 255.255.255.128"), "{t}");
-        assert!(t.contains("Broadcast 192.168.192.127"), "{t}");
-        assert!(t.contains("192.168.192.1 – 192.168.192.126 (126 Hosts von 128 Adressen)"), "{t}");
+        assert!(t.contains("Broadcast 10.20.30.127"), "{t}");
+        assert!(t.contains("10.20.30.1 – 10.20.30.126 (126 Hosts von 128 Adressen)"), "{t}");
         assert!(lit("255.255.240.0").contains("Netzmaske = /20"));
         assert!(lit("255.0.255.0").contains("keine gültige Netzmaske"));
         assert!(lit("10.0.0.1/32").contains("1 Adresse"));
@@ -1022,11 +1128,11 @@ mod tests {
 
     #[test]
     fn caret_finds_the_literal_around_it() {
-        let line = "uint32_t a = 1819042120; x = -1; y = a-1; f(0x1p-3, 1e-3f);";
+        let line = "uint32_t a = 1852403533; x = -1; y = a-1; f(0x1p-3, 1e-3f);";
         let title = |col: usize| at(line, col).map(|i| i.title);
         let p = |s: &str| line.find(s).unwrap();
-        assert_eq!(title(p("1819")), Some("1819042120".into()));
-        assert_eq!(title(p("1819") + 10), Some("1819042120".into()), "caret right after it");
+        assert_eq!(title(p("1852")), Some("1852403533".into()));
+        assert_eq!(title(p("1852") + 10), Some("1852403533".into()), "caret right after it");
         assert_eq!(title(p("-1;")), Some("-1".into()));
         assert_eq!(title(p("-1;") + 1), Some("-1".into()));
         assert_eq!(title(p("a-1") + 2), Some("1".into()), "binary minus stays out");
@@ -1043,12 +1149,12 @@ mod tests {
         assert_eq!(title("c = '\\n';", "'", 2), Some("'\\n'".into()));
         assert_eq!(title("c = 'A';", "'", 0), Some("'A'".into()));
         assert_eq!(title("x = 1'000;", "1'", 3), Some("1'000".into()));
-        assert_eq!(title("Netz 192.168.192.0/25.", "192", 4), Some("192.168.192.0/25".into()));
+        assert_eq!(title("Netz 10.20.30.0/25.", "10.", 1), Some("10.20.30.0/25".into()));
         assert_eq!(title("Die Antwort ist 42.", "42", 1), Some("42".into()));
         assert_eq!(title("Maske 255.255.240.0 ist /20", "255", 0), Some("255.255.240.0".into()));
         assert_eq!(title("17₈ = 15", "17", 0), Some("17₈".into()));
-        assert_eq!(title("xxd: 44696573206973742065696e", "4469", 2), Some("44696573206973742065696e".into()));
-        assert!(text(&at("xxd: 44696573206973742065696e", 8).unwrap()).contains("„Dies ist ein“"));
+        assert_eq!(title("xxd: 477574656e204d6f7267656e", "4775", 2), Some("477574656e204d6f7267656e".into()));
+        assert!(text(&at("xxd: 477574656e204d6f7267656e", 8).unwrap()).contains("„Guten Morgen“"));
         assert_eq!(title("gcc -m32 x.c", "32", 0), None);
         assert_eq!(title("echo 09:30", "09", 0), None);
     }
@@ -1071,20 +1177,20 @@ mod tests {
     #[test]
     fn selections() {
         let sel = |s: &str| text(&selection(s).unwrap());
-        let t = sel("44696573206973742065696e20546573742e0a");
-        assert!(t.contains("Bytes     19") && t.contains("„Dies ist ein Test.\\n“"), "{t}");
-        assert!(t.contains("big-endian     0x4469657320697374"), "{t}");
-        assert!(sel("44 69 65 73").contains("„Dies“"));
+        let t = sel("477574656e204d6f7267656e210a");
+        assert!(t.contains("Bytes     14") && t.contains("„Guten Morgen!\\n“"), "{t}");
+        assert!(t.contains("big-endian     0x477574656E204D6F"), "{t}");
+        assert!(sel("47 75 74 65").contains("„Gute“"));
         assert!(sel("\\x48\\x61\\x6c\\x6c").contains("„Hall“"));
         assert!(sel("0x48 0x61").contains("„Ha“"));
         // Groups of odd length are values, not a hexdump: no nibbles across a gap.
         assert!(sel("72 101 108 108 111").contains("„Hello“"), "{}", sel("72 101 108 108 111"));
         assert!(sel("0x1 0x2").contains("01 02"), "{}", sel("0x1 0x2"));
-        let t = sel("25928, 27756, 11375, 30496, 29295, 25708, 33");
-        assert!(t.contains("je 16 Bit") && t.contains("„Hello, world!\\0“"), "{t}");
+        let t = sel("28493, 28265, 8236, 25943, 29804, 33");
+        assert!(t.contains("je 16 Bit") && t.contains("„Moin, Welt!\\0“"), "{t}");
         assert!(sel("{ 72, 105 }").contains("„Hi“"));
         assert!(sel("0010 0000₂").starts_with("dezimal   32"));
-        assert!(sel(" 1819042120 ").contains("„Hall“"));
+        assert!(sel(" 1852403533 ").contains("„Moin“"));
         let t = sel("Hello, world!\n");
         assert!(t.contains("14 Zeichen, 14 Bytes"), "{t}");
         assert!(t.contains("00000000: 48 65 6c 6c 6f 2c 20 77 6f 72 6c 64 21 0a"), "{t}");
