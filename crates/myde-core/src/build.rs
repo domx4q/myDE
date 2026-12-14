@@ -1023,8 +1023,8 @@ pub fn detect_for(
 /// Whether `make` in a folder with the Makefile `text` builds the C/C++ file `stem`; read
 /// statically (never `make -n`: it runs the `$(shell …)` of a foreign Makefile). Make is used when
 /// its default goal compiles for this computer and the file has no `main()` (a helper file) or the
-/// Makefile names it; a target named like the file is made by name when the default goal does not
-/// reach it. A default goal that compiles nothing (`download`, `clean`) or only with a cross
+/// Makefile names it, or when the default goal is `all` or the file's name; a target named like
+/// the file is made by name when the default goal does not reach it. A default goal that compiles nothing (`download`, `clean`) or only with a cross
 /// compiler (`avr-gcc`, `-mmcu=`), and a Makefile for other programs while the file has its own
 /// `main()`, give the automatic build.
 pub fn makefile_use(text: &str, stem: &str, own_main: bool) -> MakeUse {
@@ -1050,6 +1050,8 @@ pub fn makefile_use(text: &str, stem: &str, own_main: bool) -> MakeUse {
         Builds::Cross(cc) => {
             MakeUse::Skip(format!("Makefile baut nur mit {cc} (anderer Prozessor) – automatischer Bau"))
         }
+        // `all` and the program's name say "build" whatever the recipe runs.
+        Builds::Nothing if goal == "all" || goal == stem => MakeUse::Default,
         Builds::Nothing => MakeUse::Skip(skip),
     }
 }
@@ -2164,6 +2166,9 @@ mod make_tests {
         // Target-specific variables, define blocks and conditionals are skipped.
         let m = "define HELP\nhelp:\n\techo hi\nendef\nifeq ($(X),1)\nprog: CFLAGS += -g\nendif\nprog: prog.c\n\tgcc -o prog prog.c\n";
         assert_eq!(makefile_use(m, "prog", true), MakeUse::Default);
+        // `all` and the program's name are builds by name, whatever their recipe does.
+        assert_eq!(makefile_use("all:\n\t@echo vom-makefile\n", "main", true), MakeUse::Default);
+        assert_eq!(makefile_use("prog:\n\t./mach-es prog\n", "prog", true), MakeUse::Default);
         assert_eq!(skipped(makefile_use("", "p", true)), "Makefile hat kein Ziel – automatischer Bau");
         assert_eq!(
             skipped(makefile_use("X = 1\n# nur Kommentar\n", "p", true)),

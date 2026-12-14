@@ -496,6 +496,21 @@ und `main.c`, apt: `make gcc pkg-config libgtk-4-dev`). Das Makefile schreibt au
 `compile_flags.txt`, damit clangd und die Fehleranzeige `<gtk/gtk.h>` finden. Nach `make` startet
 myDE das Programm, das wie die geöffnete Datei heißt (`main.c` → `main`), sonst das neueste.
 
+**Makefile, das die Datei nicht baut:** `make` läuft für eine C-/C++-Datei nur, wenn das Makefile
+sie plausibel baut. myDE liest es dafür nur (es führt nichts daraus aus): Das Standardziel (das
+erste Ziel, kein Muster wie `%.o`, nichts mit Punkt vorn wie `.PHONY`) muss für diesen Rechner
+übersetzen – `gcc`, `cc`, `clang`, `$(CC)`, `make`, `cmake` im Befehl, auch über Vorbedingungen und
+eingebaute Regeln wie `prog: prog.c` – oder `all` bzw. wie die Datei heißen. Hat die Datei ein
+eigenes `main()`, muss das Makefile sie außerdem nennen (`aufgabe.c`, `aufgabe.o`, Ziel `aufgabe`,
+`$(wildcard …)`). Erreicht das Standardziel die Datei nicht, ein Ziel gleichen Namens baut sie aber,
+startet `make aufgabe`. Sonst – Standardziel wie `download`, `clean`, `flash`, nur ein Compiler für
+einen anderen Prozessor (`avr-gcc`, `arm-none-eabi-gcc`, `-mmcu=`) oder ein Makefile nur für andere
+Programme – baut myDE automatisch wie ohne Makefile (mit `CMakeLists.txt` daneben: CMake), und die
+erste Zeile im Run-Fenster sagt warum, z. B. „Makefile baut aufgabe-2 nicht (Standardziel
+„download“) – automatischer Bau“. Das gilt für `Shift+F10`, `Ctrl+F9` und `Shift+F9`; in der Datei
+`Makefile` selbst startet `Shift+F10` immer `make`. Einstellbar mit `[build] makefile` (siehe
+[Ausführen und Debuggen](#ausführen-und-debuggen)).
+
 **Run-Konfigurationen** (`Alt+Shift+F10`): Argumente, Eingabedatei für stdin (`< eingabe.txt`),
 Umgebung (`NAME=wert`) und Arbeitsordner je Hauptdatei, gespeichert in `.myde/run.toml` im
 (Unter-)Projekt der aktiven Datei.
@@ -694,7 +709,8 @@ Was gewinnt, von oben nach unten:
 
 1. eine Run-Konfiguration der Datei (`Alt+Shift+F10`) – mit ihr startet der automatische Befehl samt
    ihren Argumenten;
-2. die Bauweise des Projekts: `Makefile`/`CMakeLists.txt` bei C und C++, `Cargo.toml` bei Rust
+2. die Bauweise des Projekts: `Makefile` (wenn es die Datei baut, `[build] makefile`)/`CMakeLists.txt`
+   bei C und C++, `Cargo.toml` bei Rust
    (`cargo run`), ein Kommentar `-- postgres: …`/`-- sqlite: …` in einer SQL-Datei;
 3. `[run.<sprache>] command`;
 4. der automatische Befehl (Tabelle oben).
@@ -704,6 +720,12 @@ eine Quelldatei mit `main()`; aus einer Hilfsdatei startet `Shift+F10` wie immer
 `Ctrl+F9` (nur bauen) und `Shift+F9` (Debugger) bauen immer wie gewohnt – ein eigener Befehl liefe
 nicht unter gdb. Run-Fenster, Fehlerstellen, `Ctrl+F5` und `Ctrl+F2` funktionieren wie sonst; fehlt das
 Programm, sagt das Run-Fenster „… nicht gefunden“.
+
+**`[build] makefile`** (auch Ctrl+Alt+S › Bauen): `"auto"` (Vorgabe) nimmt ein Makefile nur, wenn es
+die Datei baut (siehe „Makefile, das die Datei nicht baut“ unter [Andere Sprachen](#andere-sprachen-alltags-ausgabe)),
+`"always"` immer (wie bis myDE 0.3), `"never"` nie – dann bauen `Shift+F10`, `Ctrl+F9` und `Shift+F9`
+jede C-/C++-Datei automatisch (eine `CMakeLists.txt` gilt weiter). Einen anderen Wert meldet die
+Statuszeile bzw. `myde --check`, und `"auto"` gilt.
 
 **`[debugger] command`** ist das gdb für `Shift+F9` und `myde --check`, z. B. `["gdb-multiarch"]` oder
 `["/opt/gdb/bin/gdb", "-ex", "set print pretty on"]`. myDE hängt seine Optionen (`-q -nx … -i dap`)

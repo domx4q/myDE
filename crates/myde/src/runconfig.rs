@@ -494,7 +494,9 @@ impl App {
             "Gilt für {} (.myde/build.toml); global: Ctrl+Alt+S › Bauen",
             at.map_or_else(|| "das Projekt".to_string(), |r| format!("{}/", r.display()))
         ));
-        if myde_core::build::detect(&root) != myde_core::build::Kind::Auto {
+        let kind =
+            self.active_path().map_or_else(|| myde_core::build::detect(&root), |p| self.project_kind(&p, &root).0);
+        if kind != myde_core::build::Kind::Auto {
             out.push("Achtung: hier baut make/CMake – Flags dort setzen (z. B. CFLAGS im Makefile)".into());
         }
         out.push("Beispiele: -m32 (braucht gcc-multilib) · -std=c99 · -O0 · Weglassen: -fsanitize -O3".into());

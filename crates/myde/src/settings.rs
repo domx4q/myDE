@@ -277,6 +277,9 @@ pub fn all() -> Vec<Setting> {
         }
         v.push(s("Bauen", "build", "cflags", "Compiler-Optionen", |c| List(c.build.cflags.clone())));
         v.push(s("Bauen", "build", "ldflags", "Linker-Optionen", |c| List(c.build.ldflags.clone())));
+        v.push(s("Bauen", "build", "makefile", "Makefile nutzen (auto, always, never)", |c| {
+            Text(c.build.makefile.clone())
+        }));
     }
     if built(Feature::Run) && cfg!(feature = "lang-sql") {
         v.push(s("SQL", "sql", "engine", "Datenbank (sqlite oder postgres)", |c| Text(c.sql.engine.clone())));

@@ -62,6 +62,9 @@
 # cxx = "g++"
 # cflags = ["-Wall", "-Wextra", "-O3", "-g", "-fsanitize=address,undefined"]
 # ldflags = ["-lm"]
+## Ordner mit Makefile: "auto" baut mit make nur, wenn das Makefile die Datei plausibel baut
+## (sonst automatischer Bau, der Grund steht im Run-Fenster), "always" immer make, "never" nie.
+# makefile = "auto"
 ## Nur für ein Projekt (z. B. -m32): Alt+Shift+F10 → "Compiler-Optionen …" (.myde/build.toml).
 
 [sql]

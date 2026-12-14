@@ -7,7 +7,7 @@ use crate::bottom::{DEFAULT_SIZE, marked_text};
 use crate::overlay::{ConfirmKind, ConfirmState, Overlay, PickKind, PickState};
 use crate::runconfig::{self, RunConfig};
 use myde_core::Lang;
-use myde_core::build::{self, CMakeState, Choice, Kind, Launch};
+use myde_core::build::{self, CMakeState, Choice, Kind, Launch, MakeUse};
 use myde_core::locations::{self, Loc, Severity};
 use myde_core::shellwords;
 use myde_core::symbols::SymKind;
@@ -470,7 +470,7 @@ impl App {
         if lang == Lang::C || cpp {
             // As the automatic build counts sources.
             let source = path.extension().is_some_and(|e| if cpp { e != "h" && e != "hpp" } else { e == "c" });
-            let project = !self.is_scratch(path) && build::detect(&root) != Kind::Auto;
+            let project = !self.is_scratch(path) && self.project_kind(path, &root).0 != Kind::Auto;
             if project || !source || !build::has_main(&text) {
                 return None;
             }
@@ -488,6 +488,22 @@ impl App {
             sources: Vec::new(),
             config: None,
         })
+    }
+
+    /// How C/C++ file `path` in subproject `root` builds (`[build] makefile`), and what a Makefile
+    /// there means for it; other files (the Makefile itself, a text) build the project as before.
+    pub(crate) fn project_kind(&self, path: &Path, root: &Path) -> (Kind, Option<MakeUse>) {
+        let lang = self.lang_of(path);
+        if lang != Lang::C && lang.id != "cpp" {
+            return (build::detect(root), None);
+        }
+        let own_main = build::has_main(&self.read_text(path).unwrap_or_default());
+        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let mode = build::MakeMode::parse(&self.config.build.makefile).unwrap_or(build::MakeMode::Auto);
+        // Lossy: only names and commands count; at most 1 MB (a FIFO or device: make as before).
+        let read =
+            |m: &Path| myde_core::fileio::read_bytes(m, 1 << 20).ok().map(|b| String::from_utf8_lossy(&b).into_owned());
+        build::detect_for(root, &stem, own_main, mode, &read)
     }
 
     /// Target for `path` with the project as it is now.
@@ -529,11 +545,18 @@ impl App {
                 config: None,
             });
         }
-        match if scratch { Kind::Auto } else { build::detect(&root) } {
+        let (kind, make) = if scratch { (Kind::Auto, None) } else { self.project_kind(&path, &root) };
+        match kind {
             Kind::Make => Some(Target {
                 file: path,
                 kind: Kind::Make,
-                steps: vec![Step { argv: vec!["make".into()], cwd: root.clone() }],
+                steps: vec![Step {
+                    argv: match make {
+                        Some(MakeUse::Target(t)) => vec!["make".into(), t],
+                        _ => vec!["make".into()],
+                    },
+                    cwd: root.clone(),
+                }],
                 program: None,
                 command: None,
                 stem,
@@ -626,8 +649,19 @@ impl App {
             .iter()
             .map(|s| Some(s).filter(cargo).and_then(|s| cargo_workspace(&s.cwd, &self.root)))
             .collect();
+        // A Makefile that does not build the file: say why the automatic build runs.
+        let skipped = match self.is_scratch(&target.file) {
+            false if matches!(target.kind, Kind::Auto | Kind::CMake) => {
+                self.project_kind(&target.file, &self.build_root(&target.file)).1
+            }
+            _ => None,
+        };
         self.run.target = Some(target);
         self.show_run(run);
+        if let Some(MakeUse::Skip(why)) = skipped {
+            self.run.console.print(&format!("\x1b[90m{}\x1b[0m\n", printable(&why)));
+            self.set_status(why);
+        }
         if auto {
             if let Err(e) = std::fs::create_dir_all(&out) {
                 self.run.console.print(&format!("\x1b[31mbuild/: {e}\x1b[0m\n"));
