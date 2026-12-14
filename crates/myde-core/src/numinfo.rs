@@ -173,9 +173,15 @@ fn literal_lines(tok: &str) -> Option<Vec<String>> {
     if let Some(inner) = tok.strip_prefix('\'').and_then(|t| t.strip_suffix('\'')) {
         let (v, what) = parse_char(inner)?;
         let mut lines = vec![format!("Zeichen   '{inner}'  {what}")];
-        // Not ASCII in a UTF-8 file: in C its bytes make a multi-char constant (gcc: big-endian).
-        if !inner.starts_with('\\') && v > 0x7f {
-            let c = gcc_multichar(inner);
+        let byte = inner.starts_with('\\') && !inner[1..].starts_with(['u', 'U']);
+        if v > 0x7f && byte {
+            // `'\xff'`, `'\377'`: char is signed with gcc on x86, so the constant is negative.
+            let c = v as i32 - 256;
+            lines.push(format!("in C      char ist bei gcc (x86) signed: '{inner}' = {c} (als unsigned char {v})"));
+        } else if v > 0x7f {
+            // Not ASCII (also `'\u00e4'`): in C its UTF-8 bytes make a multi-char constant (gcc:
+            // big-endian).
+            let c = gcc_multichar(&char::from_u32(v)?.to_string());
             lines.push(format!("in C      Mehrzeichen-Konstante: gcc rechnet 0x{c:X} = {c} (Warnung -Wmultichar)"));
         }
         lines.extend(int_lines(false, u128::from(v)));
@@ -364,13 +370,7 @@ fn parse_char(inner: &str) -> Option<(u32, String)> {
         if it.next().is_some() || first == '\'' {
             return None;
         }
-        let v = u32::from(first);
-        if first.is_ascii() {
-            return Some((v, format!("ASCII {v}")));
-        }
-        let mut b = [0u8; 4];
-        let utf8: Vec<String> = first.encode_utf8(&mut b).bytes().map(|x| format!("{x:02X}")).collect();
-        return Some((v, format!("U+{v:04X}, UTF-8 {}", utf8.join(" "))));
+        return Some((u32::from(first), code_point(first)));
     }
     let rest: String = it.collect();
     let simple = match rest.as_str() {
@@ -392,12 +392,32 @@ fn parse_char(inner: &str) -> Option<(u32, String)> {
         Some(v) => v,
         None => match rest.chars().next()? {
             'x' if rest.len() >= 2 && rest.len() <= 3 => u32::from_str_radix(&rest[1..], 16).ok()?,
-            'u' if rest.len() == 5 => u32::from_str_radix(&rest[1..], 16).ok()?,
+            // A universal character name is that char (a surrogate is none).
+            'u' | 'U' if rest.len() == if rest.starts_with('u') { 5 } else { 9 } => {
+                let c = char::from_u32(u32::from_str_radix(&rest[1..], 16).ok()?)?;
+                return Some((u32::from(c), code_point(c)));
+            }
             '0'..='7' if rest.len() <= 3 => u32::from_str_radix(&rest, 8).ok().filter(|v| *v <= 0o377)?,
             _ => return None,
         },
     };
-    Some((v, format!("Escape-Sequenz, ASCII {v}")))
+    let what = if v > 0x7f {
+        format!("Escape-Sequenz, Byte 0x{v:02X} (kein ASCII)")
+    } else {
+        format!("Escape-Sequenz, ASCII {v}")
+    };
+    Some((v, what))
+}
+
+/// `ASCII 65`, or the code point and UTF-8 bytes of a char beyond ASCII.
+fn code_point(c: char) -> String {
+    let v = u32::from(c);
+    if c.is_ascii() {
+        return format!("ASCII {v}");
+    }
+    let mut b = [0u8; 4];
+    let utf8: Vec<String> = c.encode_utf8(&mut b).bytes().map(|x| format!("{x:02X}")).collect();
+    format!("U+{v:04X}, UTF-8 {}", utf8.join(" "))
 }
 
 /// Printable ASCII as is, everything else `.` (like hexdump -C).
@@ -1055,5 +1075,24 @@ mod tests {
             let t = lit(s);
             assert!(t.contains(&format!("double (64 Bit)  {bits}")), "{s}: {t}");
         }
+    }
+
+    /// Review doc B2: `'\xff'` is no ASCII; in C on gcc/x86 (char signed) it is -1.
+    #[test]
+    fn char_escapes_above_127_show_the_c_value() {
+        let in_c = |t: &str| t.lines().find(|l| l.starts_with("in C")).unwrap_or_default().to_string();
+        for s in ["'\\xff'", "'\\377'"] {
+            let t = lit(s);
+            assert!(!t.contains("ASCII 255") && t.contains("kein ASCII"), "{t}");
+            assert!(in_c(&t).contains("= -1"), "{t}");
+        }
+        assert!(in_c(&lit("'\\x80'")).contains("= -128"));
+        // `'ä'` is `'ä'`: the code point and gcc's multi-char value.
+        let t = lit("'\\u00e4'");
+        assert!(t.contains("U+00E4, UTF-8 C3 A4") && in_c(&t).contains("= 50084"), "{t}");
+        assert!(lit("'\\U0001F600'").contains("U+1F600"));
+        assert!(literal("'\\ud800'").is_none(), "a surrogate is no char");
+        // ASCII escapes stay as they were.
+        assert!(lit("'\\n'").contains("ASCII 10") && in_c(&lit("'\\n'")).is_empty());
     }
 }
