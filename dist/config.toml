@@ -82,6 +82,10 @@
 ## PostgreSQL-Datenbank (leer: die des Benutzers).
 # engine = "sqlite"
 # database = ""
+## Schlägt sqlite3 mit einem Syntaxfehler fehl und steht in der Anweisung eines dieser Wörter
+## (ganze Wörter, Groß/klein egal; "\\": Anweisung beginnt mit einem psql-Befehl wie \restrict),
+## zeigt das Run-Fenster, wie die Datei mit psql läuft. [] schaltet den Hinweis ab.
+# postgres_words = ["CREATE FUNCTION", "CREATE PROCEDURE", "CREATE OR REPLACE", "LANGUAGE plpgsql", "RETURNS trigger", "EXECUTE FUNCTION", "EXECUTE PROCEDURE", "SET statement_timeout", "SET search_path", "\\"]
 
 [run]
 ## Umgebungsvariablen für jedes Ausführen, Debuggen und Bauen, z. B. env = { ASAN_OPTIONS = "detect_leaks=0" }
