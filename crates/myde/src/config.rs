@@ -610,6 +610,8 @@ pub struct BuildConfig {
     /// Shift+F10 of a C/C++ file in a folder with a Makefile: `auto` uses make only when it
     /// plausibly builds the file (`myde_core::build::makefile_use`), `always`, `never`.
     pub makefile: String,
+    /// `myDE.RunPlain` („Ausführen wie in der Aufgabe“): compiler flags instead of `cflags`.
+    pub plain_cflags: Vec<String>,
 }
 
 impl Default for BuildConfig {
@@ -621,6 +623,7 @@ impl Default for BuildConfig {
             cflags: cflags.map(String::from).to_vec(),
             ldflags: vec!["-lm".into()],
             makefile: "auto".into(),
+            plain_cflags: vec!["-Wall".into()],
         }
     }
 }

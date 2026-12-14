@@ -163,3 +163,102 @@ fn shift_f9_beside_the_avr_makefile_debugs_the_file() {
     assert!(a.run.console.text().contains("Makefile baut aufgabe-2 nicht"), "{}", a.run.console.text());
     assert!(!root.join("MARKER").exists());
 }
+
+// ---- „Ausführen wie in der Aufgabe“ (myDE.RunPlain) ----
+
+/// One byte behind a malloc'ed block: AddressSanitizer stops it, plain gcc prints on.
+const OVERFLOW: &str = "#include <stdio.h>\n#include <stdlib.h>\nint main(void)\n{\n  char *p = malloc(4);\n  \
+                        volatile int i = 4;\n  p[i] = 1;\n  printf(\"weiter-nach-ueberlauf\\n\");\n  free(p);\n  return 0;\n}\n";
+
+/// A project whose automatic build uses AddressSanitizer (the default `cflags`).
+fn asan_project(name: &str, extra: &str) -> PathBuf {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let d = std::env::temp_dir().join(format!("myde-ex1-build-{name}-{}-{nanos}", std::process::id()));
+    fs::create_dir_all(d.join("config")).unwrap();
+    fs::write(d.join("config/config.toml"), format!("[lsp]\ncommand = []\n{extra}")).unwrap();
+    fs::write(d.join("compile_flags.txt"), "-Wall\n").unwrap();
+    d
+}
+
+/// Ctrl+Shift+A, the action's name, Enter – as the user does it.
+fn run_as_exercise(a: &mut App) -> String {
+    key(a, KeyCode::Char('a'), M::CONTROL | M::SHIFT);
+    for c in "wie in der aufgabe".chars() {
+        key(a, KeyCode::Char(c), M::NONE);
+    }
+    run_key(a, KeyCode::Enter, M::NONE)
+}
+
+fn asan_works() -> bool {
+    has("gcc")
+        && std::process::Command::new("gcc")
+            .args(["-fsanitize=address", "-x", "c", "-", "-o", "/dev/null"])
+            .stdin(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .and_then(|mut c| {
+                use std::io::Write;
+                c.stdin.take().unwrap().write_all(b"int main(void){return 0;}")?;
+                c.wait()
+            })
+            .is_ok_and(|s| s.success())
+}
+
+#[test]
+fn run_as_in_the_exercise_builds_without_sanitizers_and_ctrl_f5_repeats_it() {
+    if !asan_works() {
+        return eprintln!("gcc mit AddressSanitizer fehlt – übersprungen");
+    }
+    let root = asan_project("plain", "");
+    let mut a = app(&root, "ueberlauf.c", OVERFLOW);
+    // Shift+F10: AddressSanitizer stops the program.
+    let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+    assert!(text.contains("AddressSanitizer") && !text.contains("weiter-nach-ueberlauf"), "{text}");
+    let text = run_as_exercise(&mut a);
+    assert!(text.contains("Wie in der Aufgabe: ohne Sanitizer"), "{text}");
+    assert!(text.contains("$ gcc -Wall ueberlauf.c -o build/ueberlauf-plain -lm"), "{text}");
+    assert!(text.contains("weiter-nach-ueberlauf") && !text.contains("AddressSanitizer"), "{text}");
+    assert!(root.join("build/ueberlauf").is_file() && root.join("build/ueberlauf-plain").is_file());
+    // Ctrl+F5 repeats the plain build, Shift+F10 goes back to the normal one.
+    let text = run_key(&mut a, KeyCode::F(5), M::CONTROL);
+    assert!(text.contains("-o build/ueberlauf-plain") && text.contains("weiter-nach-ueberlauf"), "{text}");
+    let text = run_key(&mut a, KeyCode::F(10), M::SHIFT);
+    assert!(text.contains("-o build/ueberlauf ") && text.contains("AddressSanitizer"), "{text}");
+}
+
+#[test]
+fn run_as_in_the_exercise_keeps_the_projects_target_flags_and_its_own_cflags() {
+    if !has("gcc") {
+        return eprintln!("gcc fehlt – übersprungen");
+    }
+    let root = asan_project("plain-flags", "[build]\nplain_cflags = [\"-Wall\", \"-Wextra\"]\n");
+    fs::create_dir_all(root.join(".myde")).unwrap();
+    fs::write(root.join(".myde/build.toml"), "add = [\"-std=c99\", \"-O2\", \"-DZWEI=2\"]\nldadd = [\"-lpthread\"]\n")
+        .unwrap();
+    let mut a =
+        app(&root, "main.c", "#include <stdio.h>\nint main(void) { printf(\"zwei=%d\\n\", ZWEI); return 0; }\n");
+    let text = run_as_exercise(&mut a);
+    assert!(text.contains("$ gcc -Wall -Wextra -std=c99 -DZWEI=2 main.c -o build/main-plain -lm -lpthread"), "{text}");
+    assert!(text.contains("zwei=2"), "{text}");
+}
+
+#[test]
+fn run_as_in_the_exercise_in_a_makefile_project_runs_make() {
+    if !has("gcc") || !has("make") {
+        return eprintln!("gcc/make fehlt – übersprungen");
+    }
+    let root = tmp("plain-make", "");
+    fs::write(root.join("Makefile"), "prog: prog.c\n\tgcc -Wall -o prog prog.c\n").unwrap();
+    let mut a = app(&root, "prog.c", HELLO);
+    let text = run_as_exercise(&mut a);
+    assert!(text.contains("$ make") && text.contains("hallo-aufgabe"), "{text}");
+    // Not a C file: nothing starts.
+    let mut a = app(&root, "s.py", "print('x')\n");
+    key(&mut a, KeyCode::Char('a'), M::CONTROL | M::SHIFT);
+    for c in "wie in der aufgabe".chars() {
+        key(&mut a, KeyCode::Char(c), M::NONE);
+    }
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(a.status().unwrap_or_default().contains("nur für C und C++"), "{:?}", a.status());
+    assert_eq!(a.run.phase, Phase::Idle);
+}

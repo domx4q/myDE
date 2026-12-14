@@ -500,6 +500,7 @@ impl App {
             out.push("Achtung: hier baut make/CMake – Flags dort setzen (z. B. CFLAGS im Makefile)".into());
         }
         out.push("Beispiele: -m32 (braucht gcc-multilib) · -std=c99 · -O0 · Weglassen: -fsanitize -O3".into());
+        out.push("Ohne Sanitizer wie in der Aufgabe: Ctrl+Shift+A „Ausführen wie in der Aufgabe“".into());
         out
     }
 

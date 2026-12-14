@@ -954,6 +954,25 @@ pub fn missing_tool(cmd: &str) -> String {
     format!("{cmd} nicht gefunden (sudo apt install {pkg})")
 }
 
+/// The flags of a project's `.myde/build.toml` `add` that change what the program is (`-m32`,
+/// `-m64`, `-std=…`, `-D…`, `-U…`, `-I…`): the build "as in the exercise" keeps them and leaves
+/// out the rest (`-O3`, `-g`, sanitizers). `-D X` and `-I dir` as two words stay together.
+pub fn exercise_flags(add: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut it = add.iter();
+    while let Some(f) = it.next() {
+        if ["-D", "-U", "-I"].contains(&f.as_str()) {
+            if let Some(v) = it.next() {
+                out.extend([f.clone(), v.clone()]);
+            }
+        } else if ["-m32", "-m64"].contains(&f.as_str()) || ["-std=", "-D", "-U", "-I"].iter().any(|p| f.starts_with(p))
+        {
+            out.push(f.clone());
+        }
+    }
+    out
+}
+
 /// `[build] makefile`: whether Shift+F10 (Ctrl+F9, Shift+F9) of a C/C++ file uses the
 /// Makefile of its folder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2217,6 +2236,33 @@ mod make_tests {
         chain.push_str(&"x".repeat(1 << 20));
         assert!(matches!(makefile_use(&chain, "p", true), MakeUse::Skip(_)));
         assert!(t.elapsed() < std::time::Duration::from_secs(10));
+    }
+
+    #[test]
+    fn exercise_flags_keep_what_changes_the_target() {
+        let add: Vec<String> = [
+            "-m32",
+            "-O3",
+            "-std=c99",
+            "-DN=10",
+            "-D",
+            "M",
+            "-Iinc",
+            "-I",
+            "lib",
+            "-fsanitize=address",
+            "-g",
+            "-m64",
+            "-UX",
+            "-D",
+        ]
+        .map(String::from)
+        .to_vec();
+        assert_eq!(
+            exercise_flags(&add),
+            ["-m32", "-std=c99", "-DN=10", "-D", "M", "-Iinc", "-I", "lib", "-m64", "-UX"]
+        );
+        assert!(exercise_flags(&[]).is_empty());
     }
 
     #[test]

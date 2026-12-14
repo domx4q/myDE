@@ -395,6 +395,7 @@ impl App {
             cwd,
             sources: Vec::new(),
             config,
+            plain: false,
         };
         self.start_target(target, true);
         if let Some(p) = stdin {

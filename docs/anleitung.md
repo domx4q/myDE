@@ -529,6 +529,18 @@ gespeichert wird in `.myde/build.toml` des (Unter-)Projekts; alle Felder leer l�
 globalen Optionen bleiben unter Ctrl+Alt+S › Bauen. `-m32` braucht `sudo apt install gcc-multilib`
 (fehlt es, sagt das Run-Fenster das). Mit Makefile/CMake gelten deren eigene Flags.
 
+**Ausführen wie in der Aufgabe** (Ctrl+Shift+A „Ausführen wie in der Aufgabe“, ohne eigene Taste):
+Klausurprogramme enthalten absichtlich undefiniertes Verhalten (Pufferüberlauf, `printf("%s", &s)`),
+und die Aufgabe fragt nach der Ausgabe mit `gcc -Wall datei.c`. Der normale Bau (`Shift+F10`) bricht
+dort mit AddressSanitizer ab. Diese Aktion baut dieselben Dateien nur mit `[build] plain_cflags`
+(Vorgabe `-Wall`) plus den Optionen des Projekts, die das Programm ändern (`-m32`, `-m64`, `-std=…`,
+`-D…`, `-U…`, `-I…` aus „Compiler-Optionen …“) und den Linker-Optionen (`-lm`), also ohne
+`-fsanitize` und `-O3`, nach `build/<name>-plain` (getrennt vom normalen Bau) und startet es im
+Run-Fenster wie `Shift+F10`. Die erste Zeile sagt „Wie in der Aufgabe: ohne Sanitizer …“, darunter
+steht der ganze gcc-Befehl. `Ctrl+F5` wiederholt diese Variante, `Ctrl+F2` hält an, `Shift+F10`
+baut wieder normal. Mit Makefile/CMake baut sie wie `Shift+F10` (die Flags stehen im Makefile);
+für andere Sprachen gibt es sie nicht.
+
 `Shift+F10` startet je nach Datei:
 
 | Datei | Befehl | apt |
@@ -727,6 +739,9 @@ die Datei baut (siehe „Makefile, das die Datei nicht baut“ unter [Andere Spr
 `"always"` immer (wie bis myDE 0.3), `"never"` nie – dann bauen `Shift+F10`, `Ctrl+F9` und `Shift+F9`
 jede C-/C++-Datei automatisch (eine `CMakeLists.txt` gilt weiter). Einen anderen Wert meldet die
 Statuszeile bzw. `myde --check`, und `"auto"` gilt.
+
+**`[build] plain_cflags`** (Vorgabe `["-Wall"]`, auch Ctrl+Alt+S › Bauen): die Compiler-Optionen von
+„Ausführen wie in der Aufgabe“ statt `cflags`, z. B. `["-Wall", "-std=c99"]`; `[]` baut ganz ohne.
 
 **`[debugger] command`** ist das gdb für `Shift+F9` und `myde --check`, z. B. `["gdb-multiarch"]` oder
 `["/opt/gdb/bin/gdb", "-ex", "set print pretty on"]`. myDE hängt seine Optionen (`-q -nx … -i dap`)

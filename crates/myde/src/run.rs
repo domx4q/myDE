@@ -87,6 +87,8 @@ pub struct Target {
     pub sources: Vec<PathBuf>,
     /// Run configuration (Spec 14.1): arguments, input, environment; `cwd` already applied.
     pub config: Option<RunConfig>,
+    /// Built "as in the exercise" (`myDE.RunPlain`): Ctrl+F5 builds it that way again.
+    pub plain: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -382,14 +384,61 @@ impl App {
     /// includes, flags, the build kind and its run configuration may have changed since.
     pub(crate) fn replan_last(&mut self) -> Option<Target> {
         let last = self.run.target.as_ref()?;
-        let (file, name) = (last.file.clone(), last.config.as_ref().map(|c| c.name.clone()));
+        let (file, name, plain) = (last.file.clone(), last.config.as_ref().map(|c| c.name.clone()), last.plain);
         // Renamed since: the file's chosen configuration.
         let config = match name.and_then(|n| self.run_configs(&file).into_iter().find(|c| c.name == n)) {
             Some(c) => Some(c),
             None => self.config_of(&file),
         };
-        let t = self.own_or_plan(&file, config.is_some())?;
-        Some(self.with_config(t, config))
+        // "As in the exercise" never takes `[run.<id>] command`.
+        let t = if plain { self.plan_for(&file)? } else { self.own_or_plan(&file, config.is_some())? };
+        let t = self.with_config(t, config);
+        Some(if plain { self.as_exercise(t) } else { t })
+    }
+
+    /// `myDE.RunPlain`: the C/C++ file built like the exercise does (`gcc -Wall datei.c`:
+    /// `[build] plain_cflags`, the project's `-m32`/`-std=`/`-D`/`-I`, the linker flags) without
+    /// myDE's sanitizers and `-O3`, then started like Shift+F10; Ctrl+F5 repeats it.
+    pub fn run_plain(&mut self) {
+        let lang = self.active_doc().map(|d| d.doc.lang);
+        if lang.is_some_and(|l| l != Lang::C && l.id != "cpp") {
+            return self.set_status("Ausführen wie in der Aufgabe: nur für C und C++ – sonst Shift+F10");
+        }
+        self.run_planned("Keine main()-Funktion in dieser Datei".into(), |app| {
+            // Like the debugger: never `[run.<id>] command`.
+            app.run.automatic = true;
+            let path = app.active_doc()?.doc.path.clone();
+            let t = app.plan_configured(&path).or_else(|| app.replan_last())?;
+            Some(app.as_exercise(t))
+        });
+    }
+
+    /// `t` built as in the exercise; make, CMake and other languages keep their own build.
+    fn as_exercise(&mut self, mut t: Target) -> Target {
+        let lang = Lang::from_path(&t.file);
+        if t.kind != Kind::Auto || (lang != Lang::C && lang.id != "cpp") {
+            if matches!(t.kind, Kind::Make | Kind::CMake) {
+                self.set_status("Makefile/CMake: baut wie Shift+F10 mit den Flags des Projekts");
+            }
+            return t;
+        }
+        let b = self.build_config_for(&t.file);
+        let (opts, _) = crate::buildopts::load(&self.config_root(&t.file));
+        let mut cflags = self.config.build.plain_cflags.clone();
+        cflags.extend(build::exercise_flags(&opts.add));
+        let root = self.build_root(&t.file);
+        let cc = if lang.id == "cpp" { &b.cxx } else { &b.cc };
+        let (mut argv, out) = build::auto_command(cc, &cflags, &b.ldflags, &t.sources, &root);
+        // Its own name: never mixed up with the sanitizer build.
+        if let Some(o) = argv.iter().position(|a| a == "-o").and_then(|i| argv.get_mut(i + 1)) {
+            o.push_str("-plain");
+        }
+        let mut name = out.file_name().unwrap_or_default().to_os_string();
+        name.push("-plain");
+        t.steps = vec![Step { argv: with_byte_columns(argv), cwd: root }];
+        t.program = Some(out.with_file_name(name));
+        t.plain = true;
+        t
     }
 
     /// Folder whose `.myde/run.toml` holds the run configurations of `path`: its subproject.
@@ -487,6 +536,7 @@ impl App {
             cwd: plan.cwd,
             sources: Vec::new(),
             config: None,
+            plain: false,
         })
     }
 
@@ -543,6 +593,7 @@ impl App {
                 file: path,
                 sources: Vec::new(),
                 config: None,
+                plain: false,
             });
         }
         let (kind, make) = if scratch { (Kind::Auto, None) } else { self.project_kind(&path, &root) };
@@ -563,6 +614,7 @@ impl App {
                 cwd: root.clone(),
                 sources: Vec::new(),
                 config: None,
+                plain: false,
             }),
             Kind::CMake => {
                 let mut steps = Vec::new();
@@ -594,6 +646,7 @@ impl App {
                     cwd: root.clone(),
                     sources: Vec::new(),
                     config: None,
+                    plain: false,
                 })
             }
             Kind::Auto | Kind::Script => {
@@ -618,6 +671,7 @@ impl App {
                     file: path,
                     sources: src.files,
                     config: None,
+                    plain: false,
                 })
             }
         }
@@ -658,6 +712,9 @@ impl App {
         };
         self.run.target = Some(target);
         self.show_run(run);
+        if self.run.target.as_ref().is_some_and(|t| t.plain) {
+            self.run.console.print("\x1b[90mWie in der Aufgabe: ohne Sanitizer und -O ([build] plain_cflags)\x1b[0m\n");
+        }
         if let Some(MakeUse::Skip(why)) = skipped {
             self.run.console.print(&format!("\x1b[90m{}\x1b[0m\n", printable(&why)));
             self.set_status(why);

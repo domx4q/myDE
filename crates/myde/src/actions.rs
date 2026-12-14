@@ -197,6 +197,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "GotoAction",
     "myDE.Glossary",
     "myDE.BuildOptions",
+    "myDE.RunPlain",
     "myDE.RestartLanguageServer",
     "myDE.RestartComponents",
     "SearchEverywhere",
@@ -878,6 +879,11 @@ fn dispatch_other(app: &mut App, id: &str) -> bool {
         #[cfg(feature = "run")]
         "myDE.BuildOptions" => {
             app.open_build_options();
+            true
+        }
+        #[cfg(feature = "run")]
+        "myDE.RunPlain" => {
+            app.run_plain();
             true
         }
         #[cfg(feature = "lsp")]
