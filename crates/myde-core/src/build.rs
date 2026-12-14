@@ -1454,16 +1454,32 @@ impl Makefile {
         best
     }
 
-    /// True if a prerequisite, recipe word or variable names `stem` (`stem`, `stem.c`, `dir/stem.o`
-    /// …), or a file list is computed. A target of that name alone does not (`test: prog`).
+    /// True if a prerequisite or variable names `stem` (`stem`, `stem.c`, `dir/stem.o` …), a recipe
+    /// compiles, links or makes it (`stem.c`, `stem.o`, `-o stem`, `$(MAKE) stem`), or a file list
+    /// is computed. A target of that name alone does not (`test: prog`), nor a word of a recipe
+    /// (`./prog --run test`).
     fn names(&self, stem: &str) -> bool {
         let named = |w: &str| !stem.is_empty() && (w.rsplit('/').next() == Some(stem) || source_of(w, stem));
-        let split = |l: &str| l.split(|c: char| c.is_whitespace() || "=;|&()<>'\"`".contains(c)).any(named);
+        fn words(l: &str) -> Vec<&str> {
+            l.split(|c: char| c.is_whitespace() || "=;|&()<>'\"`".contains(c)).collect()
+        }
+        let split = |l: &str| words(l).into_iter().any(named);
+        let in_recipe = |l: &str| {
+            let w = words(l);
+            // `$(MAKE) -C src prog` names its targets.
+            if w.iter().any(|x| ["make", "gmake"].contains(&x.rsplit('/').next().unwrap_or(x))) {
+                return w.into_iter().any(named);
+            }
+            w.iter().enumerate().any(|(i, x)| {
+                let out = if *x == "-o" { w.get(i + 1).copied() } else { x.strip_prefix("-o") };
+                source_of(x, stem) || out.is_some_and(named)
+            })
+        };
         self.open_list
             || self
                 .rules
                 .iter()
-                .any(|r| r.prereqs.iter().any(|t| named(t)) || r.recipe.iter().any(|l| split(&self.expand(l))))
+                .any(|r| r.prereqs.iter().any(|t| named(t)) || r.recipe.iter().any(|l| in_recipe(&self.expand(l))))
             || self.vars.values().chain(&self.cond_values).any(|v| split(v))
     }
 }
@@ -2505,5 +2521,15 @@ mod review_fix_tests {
         let m = "SRCS = main.c\nifdef EXTRA\nSRCS += extra.c\nendif\nprog: $(SRCS)\n\t$(CC) -o $@ $^\n";
         assert_eq!(makefile_use(m, "extra", true), MakeUse::Default);
         assert!(skips(m, "fremd", true));
+    }
+
+    #[test]
+    fn a_word_in_a_recipe_does_not_name_a_file() {
+        let m = "prog: prog.c\n\tgcc -o prog prog.c\ncheck: prog\n\t./prog --run test\n";
+        assert!(skips(m, "test", true));
+        assert_eq!(makefile_use(m, "prog", true), MakeUse::Default);
+        // `-o name`, `name.c` and `name.o` in a recipe do.
+        let m = "all: x\nx:\n\tgcc -c util.c\n\tgcc -o aufgabe aufgabe.c util.o\n";
+        assert_eq!(makefile_use(m, "aufgabe", true), MakeUse::Default);
     }
 }
