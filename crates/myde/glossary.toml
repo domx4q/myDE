@@ -1073,7 +1073,7 @@ mmv 'von-muster' 'nach-muster'    Muster IMMER quoten (sonst ersetzt die Shell d
   -c           kopieren statt verschieben
 
 Beispiele:
-  mmv "img-20251006.*" "img-20261016.#1"   Datum im Namen ändern, Endung bleibt
+  mmv "img-20240301.*" "img-20250301.#1"   Datum im Namen ändern, Endung bleibt
   mmv -v '*.JPEG' '#l1.jpg'                FOTO.JPEG -> foto.jpg
   mmv -n '* - *.ogg' '#2 - #1.ogg'         Teile tauschen, erst nur ansehen
 Ohne mmv:  for f in *.jpeg; do mv -- "$f" "${f%.jpeg}.jpg"; done
