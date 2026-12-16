@@ -409,6 +409,9 @@ mod tests {
         has("kontakte zählen", "graph");
         has("serial null", "serial");
         has("transaktion isolation", "commit");
+        has("log_change", "create trigger (postgresql)");
+        has("account_log balance", "create trigger (postgresql)");
+        has("transfer sender receiver", "create procedure");
     }
 
     /// Objects, data structures, side effects and pointer casts in C, found the same way.
@@ -444,6 +447,24 @@ mod tests {
         has("pointer to int cast", "zeiger und int");
         has("int-to-pointer-cast", "zeiger und int");
         has("printf ohne format", "format-security");
+        // Names and messages as exercises print them.
+        has("stack_pointer", "stack");
+        has("stack overflow", "stack");
+        has("fifo_write_pointer", "ringpuffer");
+        has("delete_from_list", "verkettete liste");
+        has("insert_into_list", "verkettete liste");
+        has("reverse_list", "umdrehen");
+        has("content_left middle", "baum");
+        has("t_object", "objekte in c");
+        has("has no member named", "vererbung");
+        has("with_wings", "vererbung");
+        has("compare_strings void **", "funktionszeiger");
+        has("foreach", "funktionszeiger");
+        has("bit_array_flip", "bit-array");
+        has("gtk zeichnen timer", "gtk 4");
+        has("gtk_main", "gtk 3");
+        has("_delay_ms", "avr");
+        has("uint64_t union", "union");
     }
 
     /// Terminal tricks, ports, X forwarding, web quoting, trust and classic attacks on ciphers.
