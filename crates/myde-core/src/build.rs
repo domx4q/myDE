@@ -3051,6 +3051,8 @@ mod pattern_tests {
         ] {
             not_by_name(m, "main");
         }
+        // Part of a program the default goal does not reach, named only as its prerequisite.
+        not_by_name("all: $(PROGS)\nextra: main.o liste.o\n\t$(CC) -o $@ $^\n%: %.c\n\tgcc -o $@ $<\n", "main");
         // Review: rules from an include are unknown.
         not_by_name("include common.mk\nall: $(PROGS)\n%: %.c\n\tgcc -o $@ $<\n", "main");
         not_by_name("-include deps.mk\nPROGS = a b\nall: $(PROGS)\n%: %.c\n\tgcc -o $@ $<\n", "main");
@@ -3078,6 +3080,21 @@ mod pattern_tests {
         not_by_name("all: $(PROGS)\n%: %.o\n\tgcc -o $@ $^\n", "zaehler");
         // Names with a hyphen or a dot are fine.
         assert_eq!(beside(PER_FILE, "teil-2b", true), MakeUse::Target("teil-2b".into()));
+    }
+
+    /// `detect_for` names the program only for a file in the Makefile's own folder: the pattern
+    /// rule takes `%.c` relative to it, so `sub/aufgabe.c` is not what `make aufgabe` builds.
+    #[test]
+    fn only_a_file_beside_the_makefile_is_made_by_name() {
+        let d = std::env::temp_dir().join(format!("myde-pattern-beside-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("sub")).unwrap();
+        std::fs::write(d.join("Makefile"), PER_FILE).unwrap();
+        let read = |p: &Path| std::fs::read_to_string(p).ok();
+        let here = detect_for(&d, &d.join("aufgabe.c"), true, MakeMode::Auto, &[], &read);
+        assert_eq!(here, (Kind::Make, Some(MakeUse::Target("aufgabe".into()))));
+        let below = detect_for(&d, &d.join("sub/aufgabe.c"), true, MakeMode::Auto, &[], &read);
+        assert!(!matches!(below.1, Some(MakeUse::Target(_))), "{below:?}");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
