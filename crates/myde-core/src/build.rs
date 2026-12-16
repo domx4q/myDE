@@ -1116,12 +1116,16 @@ pub fn detect_for(
         Kind::Make => {}
         k => return (k, None),
     }
+    // A pattern rule (`%: %.c`) names files relative to make's folder: only a file there is
+    // made by name through it.
+    let beside = file.parent().is_some_and(|d| crate::paths::clean(d) == crate::paths::clean(root));
+    let name = file.file_name().and_then(|n| n.to_str()).filter(|_| beside);
     let usage = match mode {
         MakeMode::Always => MakeUse::Default,
         MakeMode::Never => return without_make(),
         MakeMode::Auto => makefile_in(root)
             .and_then(|m| read(&m))
-            .map_or(MakeUse::Default, |t| makefile_use_with(&t, stem, own_main, upload)),
+            .map_or(MakeUse::Default, |t| makefile_use_in(&t, stem, own_main, upload, name)),
     };
     match usage {
         MakeUse::Skip(_) => match without_make() {
@@ -1178,6 +1182,14 @@ pub const UPLOAD_TOOLS: [&str; 10] = [
 
 /// `makefile_use` with the upload tools `upload` (the words of a recipe, by file name).
 pub fn makefile_use_with(text: &str, stem: &str, own_main: bool, upload: &[String]) -> MakeUse {
+    makefile_use_in(text, stem, own_main, upload, None)
+}
+
+/// `makefile_use_with` for the file `name` (`aufgabe1.c`) when it lies in the Makefile's own
+/// folder: there a pattern rule that makes a program from exactly this source (`%: %.c`, one
+/// program per file) also makes the file's program by name - only when the Makefile shows for
+/// sure that the file is no part of another program (`pattern_builds_file`).
+pub fn makefile_use_in(text: &str, stem: &str, own_main: bool, upload: &[String], name: Option<&str>) -> MakeUse {
     let mk = Makefile::parse(text);
     // Reading and deciding have a budget each; a Makefile too big for either is unknown, so make
     // as before (like an unreadable one).
@@ -1185,11 +1197,11 @@ pub fn makefile_use_with(text: &str, stem: &str, own_main: bool, upload: &[Strin
         return MakeUse::Default;
     }
     mk.budget.set(MAKE_EXPAND_BUDGET);
-    let usage = decide(&mk, stem, own_main, upload);
+    let usage = decide(&mk, stem, name.filter(|_| own_main), upload, own_main);
     if mk.budget.get() == 0 { MakeUse::Default } else { usage }
 }
 
-fn decide(mk: &Makefile, stem: &str, own_main: bool, upload: &[String]) -> MakeUse {
+fn decide(mk: &Makefile, stem: &str, by_pattern: Option<&str>, upload: &[String], own_main: bool) -> MakeUse {
     let Some(goal) = mk.default_goal() else {
         // The rules may all come from an included file: unknown, so make as before.
         if mk.includes {
@@ -1202,7 +1214,7 @@ fn decide(mk: &Makefile, stem: &str, own_main: bool, upload: &[String]) -> MakeU
     let own = || {
         !stem.is_empty()
             && !seen.contains(stem)
-            && mk.builds_file(stem)
+            && (mk.builds_file(stem) || by_pattern.is_some_and(|f| mk.pattern_builds_file(stem, f, &goal, &seen)))
             && mk.builds(stem, 0, &mut std::collections::HashSet::new()) == Builds::Native
     };
     if own() {
@@ -1417,6 +1429,68 @@ impl Makefile {
                         .any(|w| source_of(w, stem) || w.rsplit('/').next() == Some(stem))
                 })
         })
+    }
+
+    /// True if make builds the program `stem` from exactly the file `file` through a pattern rule
+    /// (`%: %.c`) and the Makefile shows for sure that the file is no part of another program.
+    /// Any doubt answers false (plain `make` or the automatic build, as before):
+    /// - the stem is no plain make word (space, `=`, `$`, `%`, `:`, leading `-`), is the Makefile,
+    ///   a target with a recipe of its own or `.PHONY`; or the Makefile has an `include`;
+    /// - the source or object is named by the default goal's targets (`seen`), any explicit
+    ///   prerequisite, a recipe or a variable (`prog: main.o`, `gcc -o prog main.c liste.c`);
+    /// - an explicit rule other than the recipe-less default goal (`all: $(PROGS)`) has a list
+    ///   myDE cannot compute (`prog: $(OBJS)` from `$(wildcard …)`, `$(foreach …)`);
+    /// - make would take another pattern: it uses the one with the SHORTEST stem (`run-%: %` beats
+    ///   `%: %.c` for `run-x`), so every rule matching with that stem must make it from `file`
+    ///   (`x.cpp` beside `%: %.c` is not made by it).
+    fn pattern_builds_file(
+        &self,
+        stem: &str,
+        file: &str,
+        goal: &str,
+        seen: &std::collections::HashSet<String>,
+    ) -> bool {
+        let odd = stem.starts_with('-') || stem.contains(|c: char| c.is_whitespace() || "=$%:#;|&<>'\"`\\".contains(c));
+        let makefile = ["Makefile", "makefile", "GNUmakefile"].contains(&stem);
+        let phony = self.rules_of(".PHONY").flat_map(|r| &r.prereqs).any(|p| p == stem);
+        let own_recipe = self.rules_of(stem).any(|r| !r.recipe.is_empty());
+        if odd || makefile || phony || own_recipe || self.includes || self.patterns.len() >= MAKE_PATTERNS_MAX {
+            return false;
+        }
+        fn words(l: &str) -> impl Iterator<Item = &str> {
+            l.split(|c: char| c.is_whitespace() || "=;|&()<>'\"`,".contains(c))
+        }
+        let part = |w: &str| source_of(w, stem) || w.rsplit('/').next() == Some(file);
+        let explicit: Vec<&MakeRule> =
+            self.rules.iter().filter(|r| !r.targets.iter().chain(&r.prereqs).any(|t| t.contains('%'))).collect();
+        let named = seen.iter().any(|t| part(t))
+            || explicit.iter().flat_map(|r| &r.prereqs).any(|p| part(p))
+            || explicit.iter().flat_map(|r| &r.recipe).any(|l| words(&self.expand(l)).any(part))
+            || self.vars.values().chain(&self.cond_values).any(|v| words(v).any(part));
+        // `$` left after expanding: a list make computes and myDE cannot.
+        let open = explicit.iter().any(|r| {
+            let default = r.recipe.is_empty() && r.targets.len() == 1 && r.targets[0] == goal;
+            r.targets.iter().any(|t| t.contains('$')) || !default && r.prereqs.iter().any(|p| p.contains('$'))
+        });
+        if named || open {
+            return false;
+        }
+        // Static pattern rules (`a b: %: %.c`) have `%` in their prerequisites and were left out
+        // above; one naming the stem as a target decides instead of the general pattern.
+        if self.rules.iter().any(|r| r.prereqs.iter().any(|p| p.contains('%')) && r.targets.iter().any(|t| t == stem)) {
+            return false;
+        }
+        let matches: Vec<(&MakeRule, &str)> = self
+            .patterns
+            .iter()
+            .map(|&i| &self.rules[i])
+            .filter_map(|r| r.targets.iter().find_map(|t| pattern_stem(t, stem)).map(|s| (r, s)))
+            .collect();
+        let Some(shortest) = matches.iter().map(|(_, s)| s.len()).min() else { return false };
+        matches
+            .iter()
+            .filter(|(_, s)| s.len() == shortest)
+            .all(|(r, s)| r.prereqs.iter().any(|p| p.replacen('%', s, 1) == file))
     }
 
     /// Adds an assignment or a rule; the index of a rule its recipe lines belong to. Inside a
@@ -2912,5 +2986,134 @@ mod round3_tests {
         std::fs::write(d.join("CMakeLists.txt"), "add_executable(a src/zaehler.c)\n").unwrap();
         assert_eq!(detect_for(&d, &d.join("src/zaehler.c"), true, MakeMode::Auto, &[], &read).0, Kind::CMake);
         std::fs::remove_dir_all(&d).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod pattern_tests {
+    use super::*;
+
+    /// The shape of the general Makefile templates: one program per `.c` file through `%: %.c`,
+    /// the program list computed, helper objects in a variable.
+    const PER_FILE: &str = "CC = gcc\nCFLAGS = -Wall -O $(shell pkg-config --cflags gtk4)\nCOMMON =\n\
+        SRCS := $(filter-out $(COMMON),$(wildcard *.c))\nPROGS := $(basename $(shell grep -l main $(SRCS)))\n\
+        OBJS := $(COMMON:.c=.o)\nHDRS := $(wildcard *.h)\n\nall: $(PROGS)\n\n\
+        %: %.c $(OBJS) $(HDRS)\n\t$(CC) $(CFLAGS) -o $@ $(filter %.c %.o,$^) $(LDLIBS)\n\n\
+        %.o: %.c $(HDRS)\n\t$(CC) $(CFLAGS) -c -o $@ $<\n\n$(OBJS):\n\nMakefile makefile GNUmakefile: ;\n\n\
+        run-%: %\n\t./$<\n\nclean:\n\trm -f $(PROGS)\n\n.PHONY: all clean\n";
+
+    fn beside(m: &str, stem: &str, own_main: bool) -> MakeUse {
+        let file = format!("{stem}.c");
+        makefile_use_in(m, stem, own_main, &UPLOAD_TOOLS.map(String::from), Some(&file))
+    }
+
+    fn not_by_name(m: &str, stem: &str) {
+        let got = beside(m, stem, true);
+        assert!(!matches!(got, MakeUse::Target(_)), "{stem}: {got:?}\n{m}");
+    }
+
+    #[test]
+    fn a_program_per_file_is_made_by_name() {
+        assert_eq!(beside(PER_FILE, "aufgabe3", true), MakeUse::Target("aufgabe3".into()));
+        // Not in the Makefile's folder, or through the old entry point: make as before.
+        assert_eq!(makefile_use_in(PER_FILE, "aufgabe3", true, &[], None), MakeUse::Default);
+        assert_eq!(makefile_use(PER_FILE, "aufgabe3", true), MakeUse::Default);
+        // A helper file without main() has no program of its own.
+        assert_eq!(beside(PER_FILE, "liste", false), MakeUse::Default);
+        // A prerequisite line without a recipe (`aufgabe3: liste.o`) leaves the recipe to the pattern.
+        let m = format!("{PER_FILE}aufgabe3: liste.o\n");
+        assert_eq!(beside(&m, "aufgabe3", true), MakeUse::Target("aufgabe3".into()));
+        // The template with helpers set (`liste.o:` names the object only).
+        let m = PER_FILE.replace("COMMON =\n", "COMMON = liste.c\n").replace("$(OBJS):\n", "liste.o:\n");
+        assert_eq!(beside(&m, "aufgabe3", true), MakeUse::Target("aufgabe3".into()));
+    }
+
+    #[test]
+    fn a_file_that_belongs_to_another_program_keeps_plain_make() {
+        // main.c is part of prog: `make main` would link it alone.
+        not_by_name("prog: main.o liste.o\n\tgcc -o prog main.o liste.o\n%: %.c\n\tgcc -o $@ $<\n", "main");
+        // Only through a variable, and without a recipe of its own (make's built-in link rule).
+        not_by_name("OBJS = main.o liste.o\nprog: $(OBJS)\n%: %.c\n\tgcc -o $@ $<\n", "main");
+        // Review: named only in the link recipe, or in a variable the recipe uses.
+        not_by_name("all: prog\nprog: liste.h\n\tgcc -Wall -o prog main.c liste.c\n%: %.c\n\tgcc -o $@ $<\n", "main");
+        not_by_name(
+            "SRC = main.c liste.c\nall: prog\nprog: $(HDRS)\n\t$(CC) -o prog $(SRC)\n%: %.c\n\t$(CC) -o $@ $<\n",
+            "main",
+        );
+        // Review: lists myDE cannot compute.
+        for m in [
+            "SRCS = $(wildcard *.c)\nOBJS = $(SRCS:.c=.o)\nprog: $(OBJS)\n\tgcc -o $@ $^\n%: %.c\n\tgcc -o $@ $<\n",
+            "OBJS := $(patsubst %.c,%.o,$(wildcard *.c))\nprog: $(OBJS)\n\t$(CC) -o $@ $^\n%: %.c\n\t$(CC) -o $@ $<\n",
+            ".DEFAULT_GOAL := prog\nprog: $(wildcard *.c)\n\tgcc -o $@ $^\n%: %.c\n\tgcc -o $@ $<\n",
+            "SRCS = a.c b.c\nOBJS = $(foreach f,$(SRCS),$(f:.c=.o))\nprog: $(OBJS)\n\tgcc -o $@ $^\n%: %.c\n\tgcc -o $@ $<\n",
+            "SRCS = a.c b.c\nOBJS = $(sort $(SRCS:.c=.o))\nprog: $(OBJS)\n\tgcc -o $@ $^\n%: %.c\n\tgcc -o $@ $<\n",
+            "ifeq ($(MODE),multi)\nprog: main.o liste.o\n\tgcc -o $@ $^\nendif\nall: $(PROGS)\n%: %.c\n\tgcc -o $@ $<\n",
+        ] {
+            not_by_name(m, "main");
+        }
+        // Part of a program the default goal does not reach, named only as its prerequisite.
+        not_by_name("all: $(PROGS)\nextra: main.o liste.o\n\t$(CC) -o $@ $^\n%: %.c\n\tgcc -o $@ $<\n", "main");
+        // Review: rules from an include are unknown.
+        not_by_name("include common.mk\nall: $(PROGS)\n%: %.c\n\tgcc -o $@ $<\n", "main");
+        not_by_name("-include deps.mk\nPROGS = a b\nall: $(PROGS)\n%: %.c\n\tgcc -o $@ $<\n", "main");
+        // A rule of its own with a recipe decides as before (here: by name, it builds the file).
+        let m = "all: $(PROGS)\nzaehler: zaehler.c\n\tgcc -o zaehler zaehler.c\n%: %.c\n\tgcc -o $@ $<\n";
+        assert_eq!(beside(m, "zaehler", true), MakeUse::Target("zaehler".into()));
+    }
+
+    #[test]
+    fn make_s_own_choice_of_pattern_and_odd_names_count() {
+        // make takes the pattern with the shortest stem: `run-%: %` makes run-x from x.
+        not_by_name(PER_FILE, "run-x");
+        not_by_name("all: $(PROGS)\n%: %.c\n\tgcc -o $@ $<\nbench-%: %\n\t./$< --bench\n", "bench-sort");
+        // Targets of the Makefile itself and names make reads otherwise.
+        for stem in ["clean", "all", "Makefile", "makefile", "-v", "a b", "x=1", "a$b"] {
+            not_by_name(PER_FILE, stem);
+        }
+        // A phony name without a recipe.
+        not_by_name("all: $(PROGS)\n%: %.c\n\tgcc -o $@ $<\n.PHONY: test\n", "test");
+        // A C++ file beside `%: %.c` is not made by it (`make x` would build x.c).
+        let m = "all: $(PROGS)\n%: %.c\n\tgcc -o $@ $<\n";
+        let got = makefile_use_in(m, "x", true, &[], Some("x.cpp"));
+        assert!(!matches!(got, MakeUse::Target(_)), "{got:?}");
+        // `%: %.o` makes it from an object, not from this file: no guess.
+        not_by_name("all: $(PROGS)\n%: %.o\n\tgcc -o $@ $^\n", "zaehler");
+        // Names with a hyphen or a dot are fine.
+        assert_eq!(beside(PER_FILE, "teil-2b", true), MakeUse::Target("teil-2b".into()));
+    }
+
+    /// `detect_for` names the program only for a file in the Makefile's own folder: the pattern
+    /// rule takes `%.c` relative to it, so `sub/aufgabe.c` is not what `make aufgabe` builds.
+    #[test]
+    fn only_a_file_beside_the_makefile_is_made_by_name() {
+        let d = std::env::temp_dir().join(format!("myde-pattern-beside-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("sub")).unwrap();
+        std::fs::write(d.join("Makefile"), PER_FILE).unwrap();
+        let read = |p: &Path| std::fs::read_to_string(p).ok();
+        let here = detect_for(&d, &d.join("aufgabe.c"), true, MakeMode::Auto, &[], &read);
+        assert_eq!(here, (Kind::Make, Some(MakeUse::Target("aufgabe".into()))));
+        let below = detect_for(&d, &d.join("sub/aufgabe.c"), true, MakeMode::Auto, &[], &read);
+        assert!(!matches!(below.1, Some(MakeUse::Target(_))), "{below:?}");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn patterns_that_do_not_make_the_program_change_nothing() {
+        // `%.o: %.c` and `%.elf: %.c` do not make `stem`; AVR stays the automatic build.
+        let avr = "%.elf: %.c\n\tavr-gcc -mmcu=atmega328p $< -o $@\n\n%.hex: %.elf\n\t\
+            avr-objcopy -O ihex $< $@\n\ndownload:\n\t./download.sh\n";
+        assert!(matches!(beside(avr, "blink", true), MakeUse::Skip(_)));
+        let m = "SRCS = $(wildcard *.c)\nprog: $(SRCS:.c=.o)\n\tgcc -o $@ $^\n%.o: %.c\n\tgcc -c $<\n";
+        assert_eq!(beside(m, "aufgabe", true), MakeUse::Default);
+        // A pattern rule with a cross compiler builds no program for this computer.
+        not_by_name("all: $(PROGS)\n%: %.c\n\tavr-gcc -mmcu=attiny85 -o $@ $<\n", "blink");
+        not_by_name(
+            "CC = avr-gcc\nCFLAGS = -mmcu=atmega328p\nall: $(PROGS)\n%: %.c\n\t$(CC) $(CFLAGS) -o $@ $<\n",
+            "blink",
+        );
+        // A pattern from another source (`%: %.S`) does not name the C file.
+        not_by_name("all: $(PROGS)\n%: %.S\n\tgcc -o $@ $<\n", "aufgabe");
+        // Static pattern rules decide as before.
+        not_by_name("PROGS = $(basename $(wildcard *.c))\nall: $(PROGS)\n$(PROGS): %: %.c\n\tgcc -o $@ $<\n", "a");
     }
 }

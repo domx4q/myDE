@@ -7,8 +7,10 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The table the start values of runnable templates name (`trig` watches it).
-const TEMPLATE_TABLE: &str = "CREATE TABLE konto (id INTEGER PRIMARY KEY, saldo NUMERIC);\n";
+/// The tables the start values of runnable templates name (`trig` watches konto, `proc` and
+/// `trigpg` use account).
+const TEMPLATE_TABLE: &str = "CREATE TABLE konto (id INTEGER PRIMARY KEY, saldo NUMERIC);\n\
+                              CREATE TABLE account (id INTEGER PRIMARY KEY, number TEXT, balance INTEGER);\n";
 
 struct Snippet {
     label: String,

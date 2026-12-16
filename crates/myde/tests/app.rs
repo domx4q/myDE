@@ -1602,7 +1602,7 @@ fn templates_join_clangd_items_but_not_member_access() {
 fn ctrl_j_lists_templates_and_filters() {
     let (_, mut a) = file("tpl-ctrlj", "");
     ctrl(&mut a, 'j');
-    assert_eq!(shown(&a).len(), 46, "all C templates");
+    assert_eq!(shown(&a).len(), 68, "all C templates");
     typ(&mut a, "wh");
     assert_eq!(shown(&a), vec!["while"]);
     key(&mut a, KeyCode::Enter, M::NONE);

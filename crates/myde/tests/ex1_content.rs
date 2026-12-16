@@ -131,20 +131,18 @@ fn compile_and_run(d: &Path, src: &str) -> Option<Vec<u8>> {
     Some(run.stdout)
 }
 
-/// `pbm` + Tab: one call writes a whole P4 file from text rows, MSB first, each row padded to
-/// whole bytes; a row of the wrong length is refused.
+/// `pbm` + Tab: the functions write a P4 file, MSB first, each row padded to whole bytes.
 #[cfg(feature = "templates")]
 #[test]
 fn pbm_template_writes_a_correct_p4_image() {
     let (d, t) = expand_c("pbm", "pbm");
-    let main = "\nint main(void) {\n    const char *rahmen[] = { \"#.........#\", \".#.......#.\", \
-                \"###########\" };\n    if (bild_schreiben(\"t.pbm\", 11, 3, rahmen) != 0)\n        return 1;\n    \
-                const char *kurz[] = { \"##\" };\n    return bild_schreiben(\"u.pbm\", 3, 1, kurz) == -1 ? 0 : 2;\n}\n";
+    let main = "\nint main(void) {\n    pbm_open(10, 3, \"t.pbm\");\n    pbm_line(\"X        X\");\n    \
+                pbm_line(\" XX    XX \");\n    pbm_line(\"XXXXXXXXXX\");\n    pbm_close();\n    return 0;\n}\n";
     if compile_and_run(&d, &(t + main)).is_none() {
         return;
     }
-    let mut want = b"P4\n11 3\n".to_vec();
-    want.extend([0x80, 0x20, 0x40, 0x40, 0xff, 0xe0]);
+    let mut want = b"P4\n10 3\n".to_vec();
+    want.extend([0x80, 0x40, 0x61, 0x80, 0xff, 0xc0]);
     assert_eq!(fs::read(d.join("t.pbm")).unwrap(), want);
 }
 
