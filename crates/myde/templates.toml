@@ -183,19 +183,19 @@ typedef enum {
 
 [[template]]
 abbr = "node"
-description = "Listenknoten (verkettete Liste)"
+description = "Listenknoten: typedef struct node { content; next } node (verkettete Liste)"
 text = """
-typedef struct $Node:Node$ {
-\t$type:int$ $value:value$;
-\tstruct $Node$ *next;
-} $Node$;
+typedef struct node {
+\t$type:int$ content;
+\tstruct node *next;
+} node;
 $END$"""
 
 [[template]]
 abbr = "forl"
-description = "durch verkettete Liste laufen"
+description = "durch verkettete Liste laufen (node *p = first)"
 text = """
-for ($Node:Node$ *$p:p$ = $head:head$; $p$ != NULL; $p$ = $p$->next) {
+for (node *$p:p$ = $first:first$; $p$ != NULL; $p$ = $p$->next) {
 \t$END$
 }"""
 
@@ -382,144 +382,191 @@ $END$"""
 
 [[template]]
 abbr = "push"
-description = "Stapel (Array): Variablen und push mit Prüfung auf voll"
+description = "Stapel (Stack) im Array: STACK_SIZE, stack, stack_pointer und push(); voll: \"stack overflow\""
 text = """
-#define $MAX:MAX$ $size:100$
-$type:int$ $stack:stack$[$MAX$];
-int $top:top$ = 0; /* Anzahl der Elemente, nächster freier Platz */
+#define STACK_SIZE $size:10$
 
-/* legt x oben auf den Stapel: 0 = ok, -1 = Stapel voll */
-int push($type$ x) {
-\tif ($top$ >= $MAX$)
-\t\treturn -1;
-\t$stack$[$top$++] = x;
-\treturn 0;
+$type:int$ stack[STACK_SIZE];
+int stack_pointer = 0; /* Anzahl der Elemente = Index des nächsten freien Platzes */
+
+/* legt x oben auf den Stapel; ist er voll: Meldung und Programmende */
+void push($type$ x) {
+\tif (stack_pointer >= STACK_SIZE) {
+\t\tfprintf(stderr, "stack overflow\\n");
+\t\texit(1);
+\t}
+\tstack[stack_pointer++] = x;
 }
 $END$"""
 
 [[template]]
 abbr = "pop"
-description = "Stapel (Array): pop mit Prüfung auf leer (Variablen aus push)"
+description = "Stapel (Stack): pop() holt das oberste Element; leer: \"stack underflow\" (Variablen aus push)"
 text = """
-/* nimmt das oberste Element nach *x: 0 = ok, -1 = Stapel leer */
-int pop($type:int$ *x) {
-\tif ($top:top$ <= 0)
-\t\treturn -1;
-\t*x = $stack:stack$[--$top$];
-\treturn 0;
+/* nimmt das oberste Element vom Stapel (zuletzt gepusht = zuerst geholt, LIFO) */
+$type:int$ pop(void) {
+\tif (stack_pointer <= 0) {
+\t\tfprintf(stderr, "stack underflow\\n");
+\t\texit(1);
+\t}
+\treturn stack[--stack_pointer]; /* erst verringern, dann lesen */
 }
 $END$"""
 
 [[template]]
 abbr = "ldel"
-description = "Liste: Knoten mit Wert löschen über Node ** (auch den ersten)"
+description = "Liste: delete_from_list(what, &first) hängt den Knoten aus und gibt ihn frei"
 text = """
-/* löscht den ersten Knoten mit value == v: 1 = gelöscht, 0 = nicht gefunden.
-   Aufruf mit der Adresse des Kopfzeigers: list_delete(&head, v) */
-int $name:list_delete$($Node:Node$ **head, $type:int$ v) {
-\tfor ($Node$ **pp = head; *pp != NULL; pp = &(*pp)->next) {
-\t\tif ((*pp)->value == v) {
-\t\t\t$Node$ *del = *pp;
-\t\t\t*pp = del->next; /* Vorgänger (oder head) zeigt am Knoten vorbei */
-\t\t\tfree(del);
-\t\t\treturn 1;
-\t\t}
-\t}
-\treturn 0;
+/* hängt what aus der Liste aus und gibt seinen Speicher frei.
+   first kommt als node **, weil sich beim Löschen des ersten Elements der Anfang ändert:
+   Aufruf delete_from_list(element, &first);
+   pp zeigt auf den Zeiger, der auf what zeigt (first selbst oder ein next) */
+void delete_from_list(node *what, node **first) {
+\tnode **pp = first;
+\twhile (*pp != NULL && *pp != what)
+\t\tpp = &(*pp)->next;
+\tif (*pp == NULL)
+\t\treturn;          /* what steht nicht in der Liste: nichts freigeben */
+\t*pp = what->next;    /* Vorgänger (oder first) zeigt jetzt am Element vorbei */
+\tfree(what);          /* erst aushängen, dann freigeben */
 }
 $END$"""
 
 [[template]]
 abbr = "lrev"
-description = "Liste umkehren (gibt den neuen Kopf zurück)"
+description = "Liste umkehren: reverse_list(&first), O(n), ohne neuen Speicher"
 text = """
-/* kehrt die Liste um: head = list_reverse(head); */
-$Node:Node$ *$name:list_reverse$($Node$ *head) {
-\t$Node$ *prev = NULL;
-\twhile (head != NULL) {
-\t\t$Node$ *next = head->next;
-\t\thead->next = prev;
-\t\tprev = head;
-\t\thead = next;
+/* dreht die Reihenfolge um: Aufruf reverse_list(&first); */
+void reverse_list(node **first) {
+\tnode *done = NULL;           /* schon umgedrehter Teil */
+\tnode *p = *first;
+\twhile (p != NULL) {
+\t\tnode *rest = p->next;    /* Rest merken, bevor next umgebogen wird */
+\t\tp->next = done;
+\t\tdone = p;
+\t\tp = rest;
 \t}
-\treturn prev;
+\t*first = done;               /* das bisher letzte Element ist der neue Anfang */
 }
 $END$"""
 
 [[template]]
 abbr = "tins"
-description = "Binärbaum: Knoten, rekursiv einfügen, freigeben"
+description = "Binärbaum: node (content, left, right), insert(&root, content) rekursiv, free_tree()"
 text = """
-typedef struct $Tree:Tree$ {
-\t$type:int$ value;
-\tstruct $Tree$ *left, *right;
-} $Tree$;
+typedef struct node {
+\t$type:int$ content;
+\tstruct node *left, *right;
+} node;
 
-/* fügt v ein (kleiner links, sonst rechts): root = tree_insert(root, v); */
-$Tree$ *tree_insert($Tree$ *t, $type$ v) {
-\tif (t == NULL) {
-\t\tt = malloc(sizeof *t);
-\t\tif (t == NULL) {
+/* sortiert einfügen: größere Werte nach rechts, sonst nach links.
+   p zeigt auf den Zeiger, an dem der neue Knoten hängen soll: Aufruf insert(&root, 7); */
+void insert(node **p, $type$ content) {
+\tif (*p == NULL) {
+\t\tnode *n = malloc(sizeof(node));
+\t\tif (n == NULL) {
 \t\t\tperror("malloc");
 \t\t\texit(1);
 \t\t}
-\t\tt->value = v;
-\t\tt->left = t->right = NULL;
-\t} else if (v < t->value) {
-\t\tt->left = tree_insert(t->left, v);
+\t\tn->content = content;
+\t\tn->left = n->right = NULL;
+\t\t*p = n; /* hier wird der Knoten eingehängt (root oder left/right des Elternknotens) */
+\t} else if ((*p)->content < content) {
+\t\tinsert(&(*p)->right, content);
 \t} else {
-\t\tt->right = tree_insert(t->right, v);
+\t\tinsert(&(*p)->left, content);
 \t}
-\treturn t;
 }
 
-/* gibt alle Knoten frei (erst die Kinder, dann den Knoten) */
-void tree_free($Tree$ *t) {
-\tif (t == NULL)
+/* gibt alle Knoten frei: erst die Teilbäume, dann den Knoten selbst */
+void free_tree(node *p) {
+\tif (p == NULL)
 \t\treturn;
-\ttree_free(t->left);
-\ttree_free(t->right);
-\tfree(t);
+\tfree_tree(p->left);
+\tfree_tree(p->right);
+\tfree(p);
 }
 $END$"""
 
 [[template]]
 abbr = "tpr"
-description = "Binärbaum sortiert ausgeben (in-order, rekursiv)"
+description = "Binärbaum sortiert ausgeben: output(root), rekursiv links – Knoten – rechts"
 text = """
-/* in-order: linker Teilbaum, Knoten, rechter Teilbaum = aufsteigend sortiert */
-void tree_print(const $Tree:Tree$ *t) {
-\tif (t == NULL)
+/* in-order: linker Teilbaum, dann der Knoten, dann rechter Teilbaum = aufsteigend sortiert */
+void output(node *p) {
+\tif (p == NULL)
 \t\treturn;
-\ttree_print(t->left);
-\tprintf("$format:%d $", t->value);
-\ttree_print(t->right);
+\toutput(p->left);
+\tprintf("$format:%d\\n$", p->content);
+\toutput(p->right);
 }
 $END$"""
 
 [[template]]
 abbr = "obj"
-description = "Objekt in C: struct mit Methode (Funktionszeiger), Konstruktor mit malloc"
+description = "Objekte in C: union t_object aus t_base/t_integer/t_string, Methode print als Funktionszeiger, new_integer/new_string"
 text = """
-typedef struct $Name:Obj$ $Name$;
-struct $Name$ {
-\tint $field:value$;
-\tvoid (*print)(const $Name$ *self); /* Methode: o->print(o) */
-};
+union t_object; /* Vorab-Deklaration: die Methoden bekommen einen Zeiger darauf */
 
-static void $name:obj$_print(const $Name$ *self) {
-\tprintf("$Name$(%d)\\n", self->$field$);
+/* Jeder Typ beginnt mit denselben Feldern wie t_base (hier: print),
+   daher darf man sie über jedes Mitglied der union lesen: object->base.print */
+typedef struct {
+\tvoid (*print)(union t_object *this);
+} t_base;
+
+typedef struct {
+\tvoid (*print)(union t_object *this);
+\tint content;
+} t_integer;
+
+typedef struct {
+\tvoid (*print)(union t_object *this);
+\tchar *content;
+} t_string;
+
+typedef union t_object {
+\tt_base base;
+\tt_integer integer;
+\tt_string string;
+} t_object;
+
+void print_integer(t_object *this) {
+\tprintf("Integer: %d\\n", this->integer.content);
 }
 
-/* Konstruktor: $Name$ *o = $name$_new(42); o->print(o); free(o); */
-$Name$ *$name$_new(int $field$) {
-\t$Name$ *o = malloc(sizeof *o);
-\tif (o == NULL)
-\t\treturn NULL;
-\to->$field$ = $field$;
-\to->print = $name$_print;
-\treturn o;
+void print_string(t_object *this) {
+\tprintf("String: \\"%s\\"\\n", this->string.content);
 }
+
+/* Konstruktoren: Speicher holen, Methode eintragen, Inhalt setzen */
+t_object *new_integer(int i) {
+\tt_object *p = malloc(sizeof(t_object));
+\tif (p == NULL) {
+\t\tperror("malloc");
+\t\texit(1);
+\t}
+\tp->integer.print = print_integer;
+\tp->integer.content = i;
+\treturn p;
+}
+
+t_object *new_string(char *s) {
+\tt_object *p = malloc(sizeof(t_object));
+\tif (p == NULL) {
+\t\tperror("malloc");
+\t\texit(1);
+\t}
+\tp->string.print = print_string;
+\tp->string.content = s;
+\treturn p;
+}
+
+/* Benutzung ("virtuelle" Methode: jedes Objekt ruft seine eigene print):
+     t_object *object[] = { new_integer(42), new_string("Hello, world!"), NULL };
+     for (int i = 0; object[i]; i++)
+         object[i]->base.print(object[i]);
+     for (int i = 0; object[i]; i++)
+         free(object[i]); */
 $END$"""
 
 [[template]]
@@ -542,6 +589,918 @@ void $name:bubble_sort$($type:int$ *a, int n) {
 \t}
 }
 $END$"""
+
+[[template]]
+abbr = "sins"
+description = "Stapel (Stack): show(), insert(x, pos) und insert_sorted(x) (Variablen aus push)"
+text = """
+/* gibt den Stapel von unten nach oben aus: "stack content: 3 7 137" bzw. " (empty)" */
+void show(void) {
+\tprintf("stack content:");
+\tif (stack_pointer == 0)
+\t\tprintf(" (empty)");
+\tfor (int i = 0; i < stack_pointer; i++)
+\t\tprintf(" %d", stack[i]);
+\tprintf("\\n");
+}
+
+/* fügt x an Stelle pos ein; alles ab pos rückt eins nach oben – von oben her
+   verschieben, sonst überschreibt jedes Element seinen Nachfolger. O(n) */
+void insert(int x, int pos) {
+\tif (stack_pointer >= STACK_SIZE) {
+\t\tfprintf(stderr, "stack overflow\\n");
+\t\texit(1);
+\t}
+\tif (pos < 0 || pos > stack_pointer) {
+\t\tfprintf(stderr, "insert: position %d out of range\\n", pos);
+\t\texit(1);
+\t}
+\tfor (int i = stack_pointer; i > pos; i--)
+\t\tstack[i] = stack[i - 1];
+\tstack[pos] = x;
+\tstack_pointer++;
+}
+
+/* fügt x in den aufsteigend sortierten Stapel an der passenden Stelle ein. O(n) */
+void insert_sorted(int x) {
+\tint pos = stack_pointer;
+\twhile (pos > 0 && stack[pos - 1] > x) /* von oben her die erste Stelle suchen, */
+\t\tpos--;                            /* unter der nichts Größeres liegt */
+\tinsert(x, pos);
+}
+$END$"""
+
+[[template]]
+abbr = "fifo"
+description = "FIFO (Warteschlange, Ringpuffer): fifo[FIFO_SIZE], fifo_write_pointer, fifo_read_pointer, push(), pop()"
+text = """
+#define FIFO_SIZE $size:10$
+
+$type:int$ fifo[FIFO_SIZE];
+int fifo_write_pointer = 0; /* hier kommt das nächste Element hin */
+int fifo_read_pointer = 0;  /* hier steht das älteste Element; == write_pointer: leer */
+
+/* stellt x hinten an. Ein Platz bleibt immer frei (höchstens FIFO_SIZE - 1 Elemente),
+   sonst wäre "voll" (beide Zeiger gleich) nicht von "leer" zu unterscheiden. */
+void push($type$ x) {
+\tint next = fifo_write_pointer + 1;
+\tif (next >= FIFO_SIZE)
+\t\tnext = 0; /* am Ende des Arrays wieder vorn weiter: Ring */
+\tif (next == fifo_read_pointer) {
+\t\tfprintf(stderr, "fifo overflow\\n");
+\t\texit(1);
+\t}
+\tfifo[fifo_write_pointer] = x;
+\tfifo_write_pointer = next;
+}
+
+/* holt das älteste Element (zuerst gepusht = zuerst geholt, FIFO) */
+$type$ pop(void) {
+\tif (fifo_read_pointer == fifo_write_pointer) {
+\t\tfprintf(stderr, "fifo underflow\\n");
+\t\texit(1);
+\t}
+\t$type$ x = fifo[fifo_read_pointer];
+\tfifo_read_pointer++;
+\tif (fifo_read_pointer >= FIFO_SIZE)
+\t\tfifo_read_pointer = 0;
+\treturn x;
+}
+$END$"""
+
+[[template]]
+abbr = "list"
+description = "Verkettete Liste: node, output_list(), insert_into_list(what, where)"
+text = """
+typedef struct node {
+\tint content;
+\tstruct node *next;
+} node;
+
+/* gibt alle Inhalte in einer Zeile aus: "3 7 137 " */
+void output_list(node *first) {
+\tfor (node *p = first; p != NULL; p = p->next)
+\t\tprintf("%d ", p->content);
+\tprintf("\\n");
+}
+
+/* hängt what HINTER where ein. O(1): nur zwei Zeiger umsetzen, nichts verschieben */
+void insert_into_list(node *what, node *where) {
+\twhat->next = where->next; /* erst den Rest an what hängen, */
+\twhere->next = what;       /* dann what an where */
+}
+
+/* neuer Knoten mit Inhalt content (next = NULL) */
+node *new_node(int content) {
+\tnode *n = malloc(sizeof(node));
+\tif (n == NULL) {
+\t\tperror("malloc");
+\t\texit(1);
+\t}
+\tn->content = content;
+\tn->next = NULL;
+\treturn n;
+}
+$END$"""
+
+[[template]]
+abbr = "dlist"
+description = "Doppelt verkettete Liste: node mit next/prev, output_list, insert_into_list, delete_from_list, check_list"
+text = """
+typedef struct node {
+\tint content;
+\tstruct node *next, *prev;
+} node;
+
+void output_list(node *first) {
+\tfor (node *p = first; p != NULL; p = p->next)
+\t\tprintf("%d ", p->content);
+\tprintf("\\n");
+}
+
+/* prüft, ob next und prev zueinander passen (zum Debuggen nach jeder Änderung) */
+void check_list(node *first) {
+\tfor (node *p = first; p != NULL; p = p->next) {
+\t\tif (p->next != NULL && p->next->prev != p)
+\t\t\tfprintf(stderr, "list inconsistency after %d\\n", p->content);
+\t\tif (p->prev != NULL && p->prev->next != p)
+\t\t\tfprintf(stderr, "list inconsistency before %d\\n", p->content);
+\t}
+\tif (first != NULL && first->prev != NULL)
+\t\tfprintf(stderr, "list inconsistency: first->prev != NULL\\n");
+}
+
+/* hängt what hinter where ein: je zwei next- und prev-Zeiger setzen. O(1) */
+void insert_into_list(node *what, node *where) {
+\twhat->prev = where;
+\twhat->next = where->next;
+\tif (where->next != NULL)
+\t\twhere->next->prev = what;
+\twhere->next = what;
+}
+
+/* hängt what aus (Vorgänger direkt über prev, kein Suchen) und gibt es frei. O(1) */
+void delete_from_list(node *what, node **first) {
+\tif (what->prev != NULL)
+\t\twhat->prev->next = what->next;
+\telse
+\t\t*first = what->next; /* what war das erste Element */
+\tif (what->next != NULL)
+\t\twhat->next->prev = what->prev;
+\tfree(what);
+}
+$END$"""
+
+[[template]]
+abbr = "tern"
+description = "Ternärer Baum: content_left/content_right, left/middle/right, insert() füllt erst auf, output() sortiert"
+text = """
+/* Knoten mit bis zu zwei Werten (content_left < content_right) und drei Zweigen:
+   left < content_left < middle < content_right < right.
+   Nur ein Wert: content_right = -1 (nur positive Werte erlaubt), middle bleibt NULL. */
+typedef struct node {
+\tint content_left, content_right;
+\tstruct node *left, *middle, *right;
+} node;
+
+/* Aufruf insert(&root, 7); erst halbvolle Knoten auffüllen, dann neue Knoten anlegen */
+void insert(node **p, int content) {
+\tnode *n = *p;
+\tif (n == NULL) {
+\t\tn = malloc(sizeof(node));
+\t\tif (n == NULL) {
+\t\t\tperror("malloc");
+\t\t\texit(1);
+\t\t}
+\t\tn->content_left = content;
+\t\tn->content_right = -1;
+\t\tn->left = n->middle = n->right = NULL;
+\t\t*p = n;
+\t} else if (n->content_right < 0) {        /* Knoten hat noch Platz */
+\t\tif (content < n->content_left) {
+\t\t\tn->content_right = n->content_left; /* alten Wert nach rechts schieben */
+\t\t\tn->content_left = content;
+\t\t} else {
+\t\t\tn->content_right = content;
+\t\t}
+\t} else if (content < n->content_left) {
+\t\tinsert(&n->left, content);
+\t} else if (content < n->content_right) {
+\t\tinsert(&n->middle, content);
+\t} else {
+\t\tinsert(&n->right, content);
+\t}
+}
+
+/* sortiert ausgeben: left, content_left, middle, content_right, right (rekursiv) */
+void output(node *p) {
+\tif (p == NULL)
+\t\treturn;
+\toutput(p->left);
+\tprintf("%d\\n", p->content_left);
+\toutput(p->middle);
+\tif (p->content_right >= 0)
+\t\tprintf("%d\\n", p->content_right);
+\toutput(p->right);
+}
+$END$"""
+
+[[template]]
+abbr = "objt"
+description = "Objekte in C mit Typfeld: union t_object, type = T_INTEGER/T_STRING, print_object() fragt den Typ ab"
+text = """
+#define T_BASE    0
+#define T_INTEGER 1
+#define T_STRING  2
+
+/* alle Typen beginnen mit int type: über object->base.type lesbar, egal welcher Typ */
+typedef struct {
+\tint type;
+} t_base;
+
+typedef struct {
+\tint type;
+\tint content;
+} t_integer;
+
+typedef struct {
+\tint type;
+\tchar *content;
+} t_string;
+
+typedef union {
+\tt_base base;
+\tt_integer integer;
+\tt_string string;
+} t_object;
+
+/* Nachteil gegenüber Funktionszeigern: jeder neue Typ braucht hier einen neuen Zweig */
+void print_object(t_object *this) {
+\tswitch (this->base.type) {
+\tcase T_INTEGER:
+\t\tprintf("Integer: %d\\n", this->integer.content);
+\t\tbreak;
+\tcase T_STRING:
+\t\tprintf("String: \\"%s\\"\\n", this->string.content);
+\t\tbreak;
+\tdefault:
+\t\tprintf("Error in object type %d\\n", this->base.type);
+\t}
+}
+
+t_object *new_integer(int i) {
+\tt_object *p = malloc(sizeof(t_object));
+\tif (p == NULL) {
+\t\tperror("malloc");
+\t\texit(1);
+\t}
+\tp->integer.type = T_INTEGER;
+\tp->integer.content = i;
+\treturn p;
+}
+
+t_object *new_string(char *s) {
+\tt_object *p = malloc(sizeof(t_object));
+\tif (p == NULL) {
+\t\tperror("malloc");
+\t\texit(1);
+\t}
+\tp->string.type = T_STRING;
+\tp->string.content = s;
+\treturn p;
+}
+
+/* t_object *object[] = { new_integer(42), new_string("Hello, world!"), NULL };
+   for (int i = 0; object[i]; i++)
+       print_object(object[i]); */
+$END$"""
+
+[[template]]
+abbr = "vmt"
+description = "Objekte in C mit Tabelle virtueller Methoden: t_vmt, vmt_integer/vmt_string, object->base.vmt->print(object)"
+text = """
+union t_object;
+struct t_vmt;
+
+/* jedes Objekt trägt nur einen Zeiger auf die Methodentabelle seines Typs */
+typedef struct {
+\tstruct t_vmt *vmt;
+} t_base;
+
+typedef struct {
+\tstruct t_vmt *vmt;
+\tint content;
+} t_integer;
+
+typedef struct {
+\tstruct t_vmt *vmt;
+\tchar *content;
+} t_string;
+
+typedef union t_object {
+\tt_base base;
+\tt_integer integer;
+\tt_string string;
+} t_object;
+
+/* Tabelle der virtuellen Methoden: eine pro Typ, von allen Objekten geteilt */
+typedef struct t_vmt {
+\tvoid (*print)(union t_object *this);
+} t_vmt;
+
+void print_integer(t_object *this) {
+\tprintf("Integer: %d\\n", this->integer.content);
+}
+
+void print_string(t_object *this) {
+\tprintf("String: \\"%s\\"\\n", this->string.content);
+}
+
+t_vmt vmt_integer = { print_integer };
+t_vmt vmt_string = { print_string };
+
+t_object *new_integer(int i) {
+\tt_object *p = malloc(sizeof(t_object));
+\tif (p == NULL) {
+\t\tperror("malloc");
+\t\texit(1);
+\t}
+\tp->integer.vmt = &vmt_integer;
+\tp->integer.content = i;
+\treturn p;
+}
+
+t_object *new_string(char *s) {
+\tt_object *p = malloc(sizeof(t_object));
+\tif (p == NULL) {
+\t\tperror("malloc");
+\t\texit(1);
+\t}
+\tp->string.vmt = &vmt_string;
+\tp->string.content = s;
+\treturn p;
+}
+
+/* t_object *object[] = { new_integer(42), new_string("Hello, world!"), NULL };
+   for (int i = 0; object[i]; i++)
+       object[i]->base.vmt->print(object[i]); */
+$END$"""
+
+[[template]]
+abbr = "bitarr"
+description = "Dynamisches Bit-Array: bit_array_init/set/flip/get/resize/done, 8 Bits je uint8_t"
+text = """
+#include <stdint.h>
+#include <string.h>
+
+/* n Bits in (n + 7) / 8 Bytes; Bit i steht in Byte i / 8 an Stelle i % 8 */
+int length = 0;         /* Anzahl der Bits */
+int bytes = 0;          /* Anzahl der Bytes (aufgerundet) */
+uint8_t *buffer = NULL;
+
+/* Fehler bei unsinnigen Werten: Meldung statt Absturz */
+void check_index(int i) {
+\tif (buffer == NULL) {
+\t\tfprintf(stderr, "bit array not initialised\\n");
+\t\texit(1);
+\t}
+\tif (i < 0 || i >= length) {
+\t\tfprintf(stderr, "index %d out of range (0, ..., %d)\\n", i, length - 1);
+\t\texit(1);
+\t}
+}
+
+void bit_array_done(void) {
+\tfree(buffer);
+\tbuffer = NULL;
+\tlength = bytes = 0;
+}
+
+/* Platz für n Bits, alle 0 */
+void bit_array_init(int n) {
+\tif (n < 0) {
+\t\tfprintf(stderr, "bit_array_init: negative size %d\\n", n);
+\t\texit(1);
+\t}
+\tbit_array_done();
+\tlength = n;
+\tbytes = (n + 7) / 8;
+\tbuffer = calloc(bytes > 0 ? bytes : 1, 1); /* calloc: schon mit 0 gefüllt */
+\tif (buffer == NULL) {
+\t\tperror("calloc");
+\t\texit(1);
+\t}
+}
+
+void bit_array_set(int i, int value) {
+\tcheck_index(i);
+\tuint8_t mask = 1 << (i % 8);
+\tif (value)
+\t\tbuffer[i / 8] |= mask;
+\telse
+\t\tbuffer[i / 8] &= ~mask;
+}
+
+void bit_array_flip(int i) {
+\tcheck_index(i);
+\tbuffer[i / 8] ^= 1 << (i % 8);
+}
+
+int bit_array_get(int i) {
+\tcheck_index(i);
+\treturn (buffer[i / 8] >> (i % 8)) & 1;
+}
+
+/* neue Größe; alter Inhalt bleibt, soweit er passt, neue Bits sind 0 */
+void bit_array_resize(int new_n) {
+\tif (new_n < 0) {
+\t\tfprintf(stderr, "bit_array_resize: negative size %d\\n", new_n);
+\t\texit(1);
+\t}
+\tint new_bytes = (new_n + 7) / 8;
+\tuint8_t *p = realloc(buffer, new_bytes > 0 ? new_bytes : 1);
+\tif (p == NULL) {
+\t\tperror("realloc");
+\t\texit(1);
+\t}
+\tbuffer = p;
+\tif (new_bytes > bytes)
+\t\tmemset(buffer + bytes, 0, new_bytes - bytes);
+\t/* Bits ab length sind immer 0; beim Verkleinern die abgeschnittenen im letzten Byte löschen */
+\tfor (int i = new_n; i < length && i < new_bytes * 8; i++)
+\t\tbuffer[i / 8] &= ~(1 << (i % 8));
+\tlength = new_n;
+\tbytes = new_bytes;
+}
+
+/* alle Bits ausgeben, je 4 mit Leerzeichen getrennt: " 0000 0000 0001" */
+void output(void) {
+\tfor (int i = 0; i < length; i++) {
+\t\tif (i % 4 == 0)
+\t\t\tputchar(' ');                 /* Vierergruppen */
+\t\tputchar('0' + bit_array_get(i));
+\t}
+\tputchar('\\n');
+}
+$END$"""
+
+[[template]]
+abbr = "darr"
+description = "Dynamisches Array (char **name) mit malloc, mit realloc vergrößern, free"
+text = """
+int $n:n$ = $count:3$;
+char **$name:name$ = malloc($n$ * sizeof(char *)); /* Array von $n$ Zeigern auf Strings */
+if ($name$ == NULL) {
+\tperror("malloc");
+\treturn 1;
+}
+$END$
+/* ein Element mehr: realloc kopiert den alten Inhalt (Zeiger) an die neue Stelle.
+   Ergebnis erst prüfen, dann zuweisen – sonst ist bei NULL das alte Array verloren.
+   Danach ist jeder alte Zeiger auf das Array ungültig. */
+char **tmp_$name$ = realloc($name$, ($n$ + 1) * sizeof(char *));
+if (tmp_$name$ == NULL) {
+\tperror("realloc");
+\tfree($name$);
+\treturn 1;
+}
+$name$ = tmp_$name$;
+$name$[$n$++] = "$value:Dieter$";
+for (int i = 0; i < $n$; i++)
+\tprintf("%s\\n", $name$[i]);
+free($name$); /* danach nicht mehr auf $name$[i] zugreifen */"""
+
+[[template]]
+abbr = "gsort"
+description = "Allgemeine Sortierfunktion: sort(void **data, compare) mit compare_strings / compare_numbers, NULL-terminiert"
+text = """
+#include <string.h>
+
+/* sortiert ein NULL-terminiertes Array von Zeigern; compare(x1, x2) > 0: x1 gehört nach x2.
+   Nur die Zeiger werden getauscht, die Daten bleiben, wo sie sind. O(n²) */
+void sort(void **data, int (*compare)(void *x1, void *x2)) {
+\tfor (int i = 0; data[i] != NULL; i++)
+\t\tfor (int j = i + 1; data[j] != NULL; j++)
+\t\t\tif (compare(data[i], data[j]) > 0) {
+\t\t\t\tvoid *tmp = data[i];
+\t\t\t\tdata[i] = data[j];
+\t\t\t\tdata[j] = tmp;
+\t\t\t}
+}
+
+/* x1, x2 zeigen auf die ersten Zeichen der Strings */
+int compare_strings(void *x1, void *x2) {
+\treturn strcmp(x1, x2);
+}
+
+/* x1, x2 zeigen auf int-Variablen */
+int compare_numbers(void *x1, void *x2) {
+\tint a = *(int *) x1, b = *(int *) x2;
+\treturn (a > b) - (a < b);
+}
+
+/* Aufruf (char ** bzw. int ** nach void ** casten: ohne Cast ab gcc 14 ein Fehler):
+     char *strings[] = { "Thomas", "Dora", "Konrad", "Adalbert", "Sophie", NULL };
+     sort((void **) strings, compare_strings);
+     int two = 2, ten = 10, zero = 0, three = 3, one = 1;
+     int *numbers[] = { &two, &ten, &zero, &three, &one, NULL };
+     sort((void **) numbers, compare_numbers);
+     for (int i = 0; numbers[i]; i++) printf("%d\\n", *numbers[i]); */
+$END$"""
+
+[[template]]
+abbr = "foreach"
+description = "Iterationsfunktion foreach(a, fun): ruft fun für jede Zahl bis zur -1 auf (Funktionszeiger)"
+text = """
+/* ruft fun(x) für jedes Element von a auf; eine negative Zahl beendet das Array */
+void foreach(int *a, void (*fun)(int x)) {
+\tfor (int *p = a; *p >= 0; p++)
+\t\tfun(*p);
+}
+
+/* Beispiel für fun: sagt zu jeder Zahl, ob sie gerade ist */
+void even_or_odd(int x) {
+\tif (x % 2 != 0)
+\t\tprintf("%d ist ungerade.\\n", x);
+\telse
+\t\tprintf("%d ist gerade.\\n", x);
+}
+
+/* Beispiel: Summe aller Zahlen – fun hat nur den Parameter x,
+   also sammelt eine globale Variable das Ergebnis */
+int sum = 0;
+
+void add_to_sum(int x) {
+\tif (x > 0)
+\t\tsum += x;
+}
+
+/* int numbers[] = { 12, 17, 32, 1, 3, 16, 19, 18, -1 };
+   foreach(numbers, even_or_odd);
+   foreach(numbers, add_to_sum);
+   printf("%d\\n", sum); */
+$END$"""
+
+[[template]]
+abbr = "strins"
+description = "Einfügen in Strings: insert_into_string(src, target, pos) und insert_into_string_sorted(src, target)"
+text = """
+#include <string.h>
+
+/* fügt das Zeichen src an Stelle pos in target ein; target braucht Platz für ein Zeichen mehr.
+   Von hinten nach vorne verschieben (einschließlich '\\0'), sonst überschreibt
+   jedes Zeichen seinen Nachfolger. O(n) */
+void insert_into_string(char src, char *target, int pos) {
+\tint len = strlen(target);
+\tif (pos < 0 || pos > len)
+\t\treturn;
+\tfor (int i = len; i >= pos; i--)
+\t\ttarget[i + 1] = target[i];
+\ttarget[pos] = src;
+}
+
+/* target ist alphabetisch sortiert; src kommt vor das erste größere Zeichen.
+   Suche O(n) (binäre Suche wäre O(log n)), Verschieben bleibt O(n) */
+void insert_into_string_sorted(char src, char *target) {
+\tint pos = 0;
+\twhile (target[pos] != '\\0' && target[pos] <= src)
+\t\tpos++;
+\tinsert_into_string(src, target, pos);
+}
+
+/* char test[100] = "";   (char test[] = "..." hat keinen Platz für mehr Zeichen,
+                           char *test = "..." zeigt auf nicht änderbaren Speicher) */
+$END$"""
+
+[[template]]
+abbr = "phex"
+description = "print_hex(uint32_t x): Zahl hexadezimal ausgeben ohne %x"
+text = """
+#include <stdint.h>
+
+/* gibt x hexadezimal aus, ohne führende Nullen (0 als "0"), ohne printf-%x:
+   x % 16 ist die letzte Ziffer – die Ziffern kommen also von hinten und
+   werden erst gesammelt, dann rückwärts ausgegeben */
+void print_hex(uint32_t x) {
+\tchar digits[8];               /* 32 Bit = höchstens 8 Hex-Ziffern */
+\tint n = 0;
+\tdo {
+\t\tint d = x % 16;
+\t\tdigits[n++] = d < 10 ? '0' + d : 'a' + d - 10;
+\t\tx /= 16;
+\t} while (x != 0);
+\twhile (n > 0)                 /* mit führenden Nullen: vorher bis n == 8 '0' anhängen */
+\t\tprintf("%c", digits[--n]);
+}
+$END$"""
+
+[[template]]
+abbr = "tgraf"
+description = "Text-Grafik-Bibliothek: clear(c), put_point(x, y, c), get_point(x, y), display() auf einem Array"
+text = """
+/* Text-Grafik: ein char-Array als "Bildschirm", erst display() zeigt es an.
+   Als Bibliothek aufteilen: #defines und die vier Prototypen (mit extern) in
+   textgraph.h, den Rest in textgraph.c, im Testprogramm #include "textgraph.h". */
+#define WIDTH $width:72$
+#define HEIGHT $height:24$
+
+char screen[HEIGHT][WIDTH];
+
+/* liegt (x, y) auf dem Bildschirm? sonst Meldung, kein Schreiben hinter das Array */
+int in_range(int x, int y, const char *function) {
+\tif (x < 0 || x >= WIDTH || y < 0 || y >= HEIGHT) {
+\t\tfprintf(stderr, "%s: (%d, %d) out of range\\n", function, x, y);
+\t\treturn 0;
+\t}
+\treturn 1;
+}
+
+void clear(char c) {
+\tfor (int y = 0; y < HEIGHT; y++)
+\t\tfor (int x = 0; x < WIDTH; x++)
+\t\t\tscreen[y][x] = c;
+}
+
+void put_point(int x, int y, char c) {
+\tif (in_range(x, y, "put_point"))
+\t\tscreen[y][x] = c;
+}
+
+char get_point(int x, int y) {
+\tif (in_range(x, y, "get_point"))
+\t\treturn screen[y][x];
+\treturn '\\0';
+}
+
+void display(void) {
+\tfor (int y = 0; y < HEIGHT; y++) {
+\t\tfor (int x = 0; x < WIDTH; x++)
+\t\t\tputchar(screen[y][x]);
+\t\tputchar('\\n');
+\t}
+}
+$END$"""
+
+[[template]]
+abbr = "date"
+description = "Datum-Bibliothek: struct date, date_set() prüft gültig (Schaltjahr), date_print(), date_next()"
+text = """
+/* Als Bibliothek: typedef und Prototypen in date.h, Funktionen in date.c */
+typedef struct {
+\tint day, month, year;
+} date;
+
+/* Schaltjahr: durch 4 teilbar, außer volle Jahrhunderte – die nur, wenn durch 400 teilbar */
+int is_leap_year(int year) {
+\treturn (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+}
+
+int days_in_month(int month, int year) {
+\tstatic const int days[] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+\tif (month == 2 && is_leap_year(year))
+\t\treturn 29;
+\treturn days[month - 1];
+}
+
+/* setzt *d nur bei gültigem Datum: 1 = gültig, 0 = ungültig */
+int date_set(date *d, int day, int month, int year) {
+\tif (month < 1 || month > 12 || day < 1 || day > days_in_month(month, year))
+\t\treturn 0;
+\td->day = day;
+\td->month = month;
+\td->year = year;
+\treturn 1;
+}
+
+void date_print(date *d) {
+\tprintf("%02d.%02d.%04d", d->day, d->month, d->year);
+}
+
+/* einen Tag weiter, über Monats- und Jahresende */
+void date_next(date *d) {
+\td->day++;
+\tif (d->day > days_in_month(d->month, d->year)) {
+\t\td->day = 1;
+\t\td->month++;
+\t\tif (d->month > 12) {
+\t\t\td->month = 1;
+\t\t\td->year++;
+\t\t}
+\t}
+}
+$END$"""
+
+[[template]]
+abbr = "pbmx"
+description = "XBM (per #include) in PBM-Datei umwandeln: LSB first -> MSB first, P4-Kopf"
+text = """
+#include <stdint.h>
+
+/* XBM einbinden:  #include "$name:bild$.xbm"  (definiert $name$_width, $name$_height, $name$_bits)
+   XBM: Bit 0 (LSB) = linkes Pixel;  PBM P4: Bit 7 (MSB) = linkes Pixel.
+   Beide: 1 = schwarz, jede Zeile auf ganze Bytes aufgefüllt -> nur die Bits je Byte spiegeln. */
+int write_pbm(const char *filename, int width, int height, const unsigned char *bits) {
+\tFILE *f = fopen(filename, "wb");
+\tif (f == NULL) {
+\t\tperror(filename);
+\t\treturn 1;
+\t}
+\tfprintf(f, "P4\\n%d %d\\n", width, height);
+\tint bytes = (width + 7) / 8;                  /* Bytes pro Zeile */
+\tfor (int i = 0; i < height * bytes; i++) {
+\t\tuint8_t in = bits[i], out = 0;
+\t\tfor (int b = 0; b < 8; b++)
+\t\t\tif (in & (1 << b))
+\t\t\t\tout |= 0x80 >> b;                 /* Bit b -> Bit 7 - b */
+\t\tfprintf(f, "%c", out);
+\t}
+\tif (fclose(f) != 0) {
+\t\tperror(filename);
+\t\treturn 1;
+\t}
+\treturn 0;
+}
+
+/* Aufruf: write_pbm("test.pbm", $name$_width, $name$_height, $name$_bits);  Ansehen: Bildvorschau */
+$END$"""
+
+[[template]]
+abbr = "avr"
+description = "AVR-Mikrocontroller: DDR/PORT setzen, LED blinken mit _delay_ms (avr-gcc)"
+text = """
+#include <avr/io.h>
+
+#define F_CPU $fcpu:16000000$ /* Takt in Hz – VOR util/delay.h, sonst stimmen die Wartezeiten nicht */
+#include <util/delay.h>
+
+/* Übersetzen: avr-gcc -Wall -Os -mmcu=$mcu:atmega328p$ datei.c -o datei.elf
+               avr-objcopy -O ihex datei.elf datei.hex */
+int main(void) {
+\tDDR$port:D$ = $ddr:0x01$;   /* Bit = 1: Ausgang, 0: Eingang */
+\tPORT$port$ = $start:0x01$;  /* Ausgang: Pegel; Eingang: 1 = interner Pull-up */
+\twhile (1) {                 /* ohne Betriebssystem darf main nicht enden */
+\t\tPORT$port$ ^= $mask:0x01$;
+\t\t_delay_ms($ms:500$);
+\t\t$END$
+\t}
+\treturn 0;
+}"""
+
+[[template]]
+abbr = "isr"
+description = "AVR-Interrupt: ISR(INT0_vect), cli/sei, EICRA/EIMSK (externer Interrupt an PD2)"
+text = """
+#include <avr/io.h>
+#include <avr/interrupt.h>
+
+/* wird vom Gerät aufgerufen (hier: Flanke an INT0 = PD2), nicht vom Programm.
+   Mit main geteilte Variablen: volatile. Kurz halten. */
+ISR($vector:INT0_vect$) {
+\tPORTD ^= $mask:0x40$;
+\t$END$
+}
+
+int main(void) {
+\tcli();                             /* Interrupts aus, solange eingerichtet wird */
+\tEICRA = 1 << ISC00 | 1 << ISC01;   /* INT0 bei steigender Flanke */
+\tEIMSK = 1 << INT0;                 /* INT0 einschalten */
+\tsei();                             /* Interrupts ein */
+\tDDRD = 0xfb;                       /* 1111 1011: PD2 Eingang, Rest Ausgang */
+\tPORTD = 0x40;
+\twhile (1)
+\t\t;                              /* alles Weitere passiert in der ISR */
+\treturn 0;
+}"""
+
+[[template]]
+abbr = "gtk"
+description = "GTK 4: GtkApplication, Fenster mit Zeichenfläche, draw() mit cairo, timer() für Animation"
+text = """
+#include <gtk/gtk.h>
+
+/* gcc -Wall -O `pkg-config --cflags gtk4` datei.c `pkg-config --libs gtk4` -o datei
+   (oder Makefile-Vorlage gengtk4) */
+#define WIDTH $width:320$
+#define HEIGHT $height:240$
+
+double x = 10.0, y = 200.0;   /* Position (y nach unten!) */
+double vx = 20.0, vy = -60.0; /* Geschwindigkeit */
+double g = 9.81, dt = 0.2;
+
+/* zeichnet die Fläche neu; wird von GTK aufgerufen, nicht selbst aufrufen */
+static void draw(GtkDrawingArea *drawing_area, cairo_t *c, int width, int height, gpointer user_data) {
+\t(void) drawing_area; (void) width; (void) height; (void) user_data;
+\tGdkRGBA blue = { 0.0, 0.5, 1.0, 1.0 };     /* rot, grün, blau, Deckkraft (0.0 bis 1.0) */
+\tgdk_cairo_set_source_rgba(c, &blue);
+\tcairo_arc(c, x, y, 5, 0, 2 * G_PI);        /* Kreis: Mittelpunkt, Radius, Winkel */
+\tcairo_fill(c);                             /* füllen; cairo_stroke(c): nur Umriss */
+\t$END$
+}
+
+/* alle 50 ms: rechnen, dann Neuzeichnen anfordern; TRUE = weiter aufrufen */
+static gboolean timer(gpointer data) {
+\tGtkWidget *widget = data;
+\tx += vx * dt;
+\ty += vy * dt;
+\tvy += g * dt;
+\tif (y >= HEIGHT || y <= 0)
+\t\tvy = -vy;                              /* am Rand abprallen */
+\tif (x >= WIDTH || x <= 0)
+\t\tvx = -vx;
+\tgtk_widget_queue_draw(widget);
+\treturn TRUE;
+}
+
+static void activate(GtkApplication *app, gpointer user_data) {
+\t(void) user_data;
+\tGtkWidget *window = gtk_application_window_new(app);
+\tgtk_window_set_title(GTK_WINDOW(window), "$title:Hello$");
+
+\tGtkWidget *drawing_area = gtk_drawing_area_new();
+\tgtk_widget_set_size_request(drawing_area, WIDTH, HEIGHT);
+\tgtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(drawing_area), draw, NULL, NULL);
+\tgtk_window_set_child(GTK_WINDOW(window), drawing_area);
+
+\tgtk_window_present(GTK_WINDOW(window));
+\tg_timeout_add(50, timer, drawing_area);
+}
+
+int main(int argc, char **argv) {
+\tGtkApplication *app = gtk_application_new("org.example.$name:hello$", G_APPLICATION_DEFAULT_FLAGS);
+\tg_signal_connect(app, "activate", G_CALLBACK(activate), NULL);
+\tint status = g_application_run(G_APPLICATION(app), argc, argv);
+\tg_object_unref(app);
+\treturn status;
+}"""
+
+[[template]]
+abbr = "gtkb"
+description = "GTK 4: Box mit Knopf (Quit schließt das Fenster) – in activate() einsetzen"
+text = """
+GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 5);   /* untereinander, 5 Pixel Abstand */
+gtk_window_set_child(GTK_WINDOW(window), vbox);
+/* weitere Elemente mit gtk_box_append(GTK_BOX(vbox), widget); z. B. die drawing_area */
+
+GtkWidget *$button:quit_button$ = gtk_button_new_with_label("$label:Quit$");
+g_signal_connect_swapped($button$, "clicked", G_CALLBACK(gtk_window_destroy), window);
+/* eigene Funktion: void clicked(GtkWidget *button, gpointer data) und
+   g_signal_connect($button$, "clicked", G_CALLBACK(clicked), daten); */
+gtk_box_append(GTK_BOX(vbox), $button$);$END$"""
+
+[[template]]
+abbr = "gtk3"
+description = "GTK 3: gtk_init, Fenster mit Zeichenfläche, \"draw\"-Signal mit cairo, Timer, gtk_main"
+text = """
+#include <gtk/gtk.h>
+
+/* gcc -Wall -O `pkg-config --cflags gtk+-3.0` datei.c `pkg-config --libs gtk+-3.0` -o datei
+   (oder Makefile-Vorlage gengtk3) */
+#define WIDTH $width:320$
+#define HEIGHT $height:240$
+
+double x = 10.0, y = 200.0, vx = 20.0, vy = -60.0, g = 9.81, dt = 0.2;
+
+/* GTK 3: Zeichenfunktion als Signal "draw" – ohne g_signal_connect wird nie gezeichnet */
+static gboolean draw(GtkWidget *widget, cairo_t *c, gpointer data) {
+\t(void) widget; (void) data;
+\tGdkRGBA blue = { 0.0, 0.5, 1.0, 1.0 };
+\tgdk_cairo_set_source_rgba(c, &blue);
+\tcairo_arc(c, x, y, 5, 0, 2 * G_PI);
+\tcairo_fill(c);
+\t$END$
+\treturn FALSE;
+}
+
+static gboolean timer(gpointer data) {
+\tGtkWidget *widget = data;
+\tx += vx * dt;
+\ty += vy * dt;
+\tvy += g * dt;
+\tif (y >= HEIGHT || y <= 0)
+\t\tvy = -vy;
+\tif (x >= WIDTH || x <= 0)
+\t\tvx = -vx;
+\tgtk_widget_queue_draw_area(widget, 0, 0, WIDTH, HEIGHT);
+\treturn TRUE;                       /* TRUE: Timer läuft weiter */
+}
+
+int main(int argc, char **argv) {
+\tgtk_init(&argc, &argv);
+
+\tGtkWidget *window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+\tgtk_window_set_title(GTK_WINDOW(window), "$title:Hello$");
+\tg_signal_connect(window, "destroy", G_CALLBACK(gtk_main_quit), NULL);
+
+\tGtkWidget *drawing_area = gtk_drawing_area_new();
+\tgtk_widget_set_size_request(drawing_area, WIDTH, HEIGHT);
+\tg_signal_connect(drawing_area, "draw", G_CALLBACK(draw), NULL);
+\tgtk_container_add(GTK_CONTAINER(window), drawing_area);
+
+\tgtk_widget_show_all(window);
+\tg_timeout_add(50, timer, drawing_area);
+\tgtk_main();
+\treturn 0;
+}"""
 
 # ---- C++ (lang = "cpp"; ohne eigene Vorlage gilt die von C, z. B. fori, if, while) ----
 
@@ -858,14 +1817,42 @@ $$$$ LANGUAGE plpgsql;"""
 [[template]]
 abbr = "proc"
 lang = "sql"
-description = "Prozedur mit LANGUAGE sql (PostgreSQL, Aufruf mit CALL)"
+description = "Prozedur mit LANGUAGE sql (PostgreSQL, Aufruf mit CALL), z. B. transfer(sender, receiver, amount)"
 runs = ["postgres"]
 text = """
-CREATE OR REPLACE PROCEDURE $NAME:p$($PARAMS:x INTEGER$)
+CREATE OR REPLACE PROCEDURE $NAME:transfer$($PARAMS:IN sender INTEGER, IN receiver INTEGER, IN amount INTEGER$)
 LANGUAGE sql
 AS $$$$
-\t$END$
+\tUPDATE $TABLE:account$ SET $COL:balance$ = $COL$ + amount WHERE id = receiver;
+\tUPDATE $TABLE$ SET $COL$ = $COL$ - amount WHERE id = sender;$END$
 $$$$;"""
+
+[[template]]
+abbr = "trigpg"
+lang = "sql"
+description = "Trigger mit Protokolltabelle (PostgreSQL): Funktion log_change() RETURNS trigger, AFTER UPDATE … FOR EACH ROW"
+runs = ["postgres"]
+text = """
+CREATE TABLE $LOG:account_log$ (
+\tid SERIAL PRIMARY KEY,
+\taccount_id INTEGER,
+\tchange INTEGER,
+\tdatetime TIMESTAMP
+);
+CREATE OR REPLACE FUNCTION $FN:log_change$() RETURNS trigger
+LANGUAGE plpgsql
+AS $$$$
+BEGIN
+\tIF NEW.$COL:balance$ <> OLD.$COL$ THEN
+\t\tINSERT INTO $LOG$ (account_id, change, datetime)
+\t\tVALUES (OLD.id, NEW.$COL$ - OLD.$COL$, now());
+\tEND IF;$END$
+\tRETURN NEW;
+END;
+$$$$;
+CREATE TRIGGER $NAME:after_update_account$
+AFTER UPDATE ON $TABLE:account$
+FOR EACH ROW EXECUTE FUNCTION $FN$();"""
 
 [[template]]
 abbr = "tx"

@@ -3131,101 +3131,114 @@ SELECT * FROM konto ORDER BY id;          -- 70.00 und 50.00, dazu eine Zeile in
 [[entry]]
 name = "CREATE PROCEDURE (PostgreSQL)"
 topic = "SQL"
-summary = "Prozedur ohne Rückgabewert, Aufruf mit CALL (LANGUAGE sql oder plpgsql)"
-keywords = "procedure prozedur create procedure call plpgsql language sql commit rollback überweisung konto postgresql"
+summary = "Prozedur ohne Rückgabewert, Aufruf mit CALL; Beispiel transfer(sender, receiver, amount) auf account"
+keywords = "procedure prozedur create procedure call plpgsql language sql commit rollback überweisung konto postgresql transfer sender receiver amount account balance in parameter"
 runs = ["postgres"]
 text = '''
 -- Prozedur statt Funktion: kein Rückgabewert, Aufruf mit CALL statt SELECT,
 -- darf selbst COMMIT/ROLLBACK ausführen (wenn CALL nicht in einem BEGIN-Block steht).
-CREATE TABLE konto (id INTEGER PRIMARY KEY, saldo NUMERIC(10,2) NOT NULL);
-CREATE TABLE buchung (von INTEGER, nach INTEGER, betrag NUMERIC(10,2));
-INSERT INTO konto VALUES (1, 100), (2, 20);
+CREATE TABLE account (id SERIAL PRIMARY KEY, number TEXT, balance INTEGER);
+INSERT INTO account (number, balance) VALUES ('DE01', 100), ('DE02', 20);
 
-CREATE PROCEDURE einzahlen(k INTEGER, summe NUMERIC)
+-- LANGUAGE sql: die Anweisungen laufen nacheinander; der ganze CALL ist EINE Transaktion
+CREATE PROCEDURE transfer(IN sender INTEGER, IN receiver INTEGER, IN amount INTEGER)
 LANGUAGE sql
 AS $$
-    UPDATE konto SET saldo = saldo + summe WHERE id = k;
-    INSERT INTO buchung VALUES (NULL, k, summe);
+    UPDATE account SET balance = balance + amount WHERE id = receiver;
+    UPDATE account SET balance = balance - amount WHERE id = sender;
 $$;
 
-CREATE PROCEDURE ueberweisung(von_id INTEGER, nach_id INTEGER, summe NUMERIC)
+-- LANGUAGE plpgsql: mit Prüfung; RAISE EXCEPTION nimmt beide UPDATEs zurück
+CREATE PROCEDURE transfer_checked(IN sender INTEGER, IN receiver INTEGER, IN amount INTEGER)
 LANGUAGE plpgsql
 AS $$
 BEGIN
-    UPDATE konto SET saldo = saldo - summe WHERE id = von_id;
-    UPDATE konto SET saldo = saldo + summe WHERE id = nach_id;
-    IF (SELECT saldo FROM konto WHERE id = von_id) < 0 THEN
-        RAISE EXCEPTION 'Deckung fehlt';   -- beide UPDATEs werden zurückgenommen
+    IF amount <= 0 THEN
+        RAISE EXCEPTION 'amount must be positive: %', amount;
     END IF;
-    INSERT INTO buchung VALUES (von_id, nach_id, summe);
+    UPDATE account SET balance = balance - amount WHERE id = sender;
+    UPDATE account SET balance = balance + amount WHERE id = receiver;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'no account %', receiver;
+    END IF;
+    IF (SELECT balance FROM account WHERE id = sender) < 0 THEN
+        RAISE EXCEPTION 'balance too low';
+    END IF;
 END;
 $$;
 
-CALL einzahlen(2, 5);
-CALL ueberweisung(1, 2, 30);
-SELECT * FROM konto ORDER BY id;          -- 70.00 und 55.00
--- CALL ueberweisung(1, 2, 500);  -> ERROR: Deckung fehlt, nichts geändert
--- Entfernen: DROP PROCEDURE ueberweisung(INTEGER, INTEGER, NUMERIC);
+CALL transfer(1, 2, 30);
+CALL transfer_checked(2, 1, 5);
+SELECT * FROM account ORDER BY id;        -- 75 und 45
+-- CALL transfer_checked(1, 2, 500);  -> ERROR: balance too low, nichts geändert
+-- Beim Aufruf beachten: Rechte (GRANT EXECUTE), Parameter nie aus Benutzereingaben
+--   zusammensetzen (SQL-Injection), CALL nicht mitten in eine offene Transaktion legen.
+-- psql: \df zeigt Funktionen und Prozeduren.
+-- Entfernen: DROP PROCEDURE transfer(INTEGER, INTEGER, INTEGER);
 -- Vorlage: Kürzel proc
 '''
 
 [[entry]]
 name = "CREATE TRIGGER (PostgreSQL)"
 topic = "SQL"
-summary = "Trigger: Funktion RETURNS trigger plus CREATE TRIGGER … FOR EACH ROW, Protokolltabelle"
-keywords = "trigger auslöser create trigger returns trigger for each row execute function before after insert update delete new old tg_op protokoll log postgresql"
+summary = "Trigger: Funktion RETURNS trigger plus CREATE TRIGGER … FOR EACH ROW; Änderungen in account_log protokollieren"
+keywords = "trigger auslöser create trigger returns trigger for each row execute function before after insert update delete new old tg_op protokoll log postgresql log_change account_log after_update_account balance änderung mitprotokollieren"
 runs = ["postgres"]
 text = '''
 -- Zwei Schritte: 1. Trigger-Funktion (ohne Parameter, RETURNS trigger),
 --                2. CREATE TRIGGER verbindet sie mit Tabelle und Ereignis.
-CREATE TABLE konto (id INTEGER PRIMARY KEY, saldo NUMERIC(10,2) NOT NULL);
-CREATE TABLE konto_log (
-    id       SERIAL PRIMARY KEY,
-    konto_id INTEGER,
-    alt      NUMERIC(10,2),
-    neu      NUMERIC(10,2),
-    aktion   TEXT,                           -- INSERT, UPDATE oder DELETE
-    zeit     TIMESTAMP NOT NULL DEFAULT now()
+-- Sicherster Weg, jede Änderung eines Kontos zu protokollieren: die Datenbank selbst
+-- schreibt mit, egal welches Programm das UPDATE schickt.
+CREATE TABLE account (id SERIAL PRIMARY KEY, number TEXT, balance INTEGER);
+CREATE TABLE account_log (
+    id         SERIAL PRIMARY KEY,
+    account_id INTEGER,
+    change     INTEGER,
+    datetime   TIMESTAMP
 );
 
-CREATE FUNCTION konto_protokoll() RETURNS trigger AS $$
+CREATE FUNCTION log_change() RETURNS trigger
+LANGUAGE plpgsql
+AS $$
 BEGIN
-    IF TG_OP = 'DELETE' THEN                 -- TG_OP: welches Ereignis
-        INSERT INTO konto_log (konto_id, alt, aktion) VALUES (OLD.id, OLD.saldo, TG_OP);
-        RETURN OLD;
+    IF NEW.balance <> OLD.balance THEN       -- OLD: Zeile vorher, NEW: nachher
+        INSERT INTO account_log (account_id, change, datetime)
+        VALUES (OLD.id, NEW.balance - OLD.balance, now());
     END IF;
-    INSERT INTO konto_log (konto_id, alt, neu, aktion)
-    VALUES (NEW.id, CASE WHEN TG_OP = 'UPDATE' THEN OLD.saldo END, NEW.saldo, TG_OP);
     RETURN NEW;
 END;
-$$ LANGUAGE plpgsql;
+$$;
 
-CREATE TRIGGER konto_log_trg
-AFTER INSERT OR UPDATE OR DELETE ON konto
-FOR EACH ROW EXECUTE FUNCTION konto_protokoll();
+CREATE TRIGGER after_update_account
+AFTER UPDATE ON account
+FOR EACH ROW EXECUTE FUNCTION log_change();
 
 -- BEFORE-Trigger prüft/ändert die Zeile vor dem Speichern:
-CREATE FUNCTION nicht_negativ() RETURNS trigger AS $$
+CREATE FUNCTION not_negative() RETURNS trigger
+LANGUAGE plpgsql
+AS $$
 BEGIN
-    IF NEW.saldo < 0 THEN
-        RAISE EXCEPTION 'Saldo von Konto % würde negativ', NEW.id;
+    IF NEW.balance < 0 THEN
+        RAISE EXCEPTION 'balance of account % would be negative', NEW.id;
     END IF;
     RETURN NEW;          -- BEFORE: NEW wird gespeichert; RETURN NULL verwirft die Zeile
 END;
-$$ LANGUAGE plpgsql;
-CREATE TRIGGER nicht_negativ_trg
-BEFORE UPDATE OF saldo ON konto
-FOR EACH ROW EXECUTE FUNCTION nicht_negativ();
+$$;
+CREATE TRIGGER before_update_account
+BEFORE UPDATE OF balance ON account
+FOR EACH ROW EXECUTE FUNCTION not_negative();
 
-INSERT INTO konto VALUES (1, 100), (2, 20);
-UPDATE konto SET saldo = saldo - 30 WHERE id = 1;
-DELETE FROM konto WHERE id = 2;
-SELECT konto_id, alt, neu, aktion FROM konto_log ORDER BY id;
--- UPDATE konto SET saldo = -5 WHERE id = 1;  -> ERROR: Saldo von Konto 1 würde negativ
--- OLD: Zeile vorher (UPDATE, DELETE), NEW: nachher (INSERT, UPDATE).
+INSERT INTO account (number, balance) VALUES ('DE01', 100), ('DE02', 20);
+UPDATE account SET balance = balance - 30 WHERE id = 1;
+UPDATE account SET number = 'DE03' WHERE id = 2;            -- balance gleich: kein Eintrag
+SELECT account_id, change FROM account_log ORDER BY id;     -- 1 | -30
+-- UPDATE account SET balance = -5 WHERE id = 1;  -> ERROR: balance … would be negative
+-- TG_OP ('INSERT', 'UPDATE', 'DELETE') sagt, welches Ereignis; bei DELETE gibt es nur OLD
+--   (RETURN OLD), bei INSERT nur NEW.  AFTER INSERT OR UPDATE OR DELETE ON … für alle drei.
 -- FOR EACH STATEMENT: einmal je Anweisung statt je Zeile (dort kein OLD/NEW).
 -- Vor PostgreSQL 11: EXECUTE PROCEDURE statt EXECUTE FUNCTION (geht weiterhin).
--- Entfernen: DROP TRIGGER konto_log_trg ON konto;   SQLite-Form: Eintrag "CREATE TRIGGER (SQLite)"
+-- Entfernen: DROP TRIGGER after_update_account ON account;
+-- SQLite-Form: Eintrag "CREATE TRIGGER (SQLite)"; Vorlage: Kürzel trigpg
 '''
 
 [[entry]]
@@ -3821,8 +3834,8 @@ enum-Werte sind int; keine Bereichsprüfung durch den Compiler.
 [[entry]]
 name = "union"
 topic = "C"
-summary = "Union: mehrere Felder teilen sich denselben Speicher"
-keywords = "union speicher teilen gemeinsam überlagern varianten tagged"
+summary = "Union: mehrere Felder teilen sich denselben Speicher; Bytes einer Zahl als Text sehen"
+keywords = "union speicher teilen gemeinsam überlagern varianten tagged uint64_t char bytes endianness typedef union"
 text = '''
 union wert {
     int i;
@@ -3830,13 +3843,21 @@ union wert {
     char bytes[4];
 };
 sizeof(union wert) = Größe des größten Felds (ggf. plus Ausrichtung)
-Nur das zuletzt geschriebene Feld sinnvoll lesen.
+Alle Felder beginnen an derselben Adresse; sinnvoll lesen: das zuletzt geschriebene
+(Ausnahme: gemeinsame Anfangsfelder gleicher Typen in structs, siehe Vererbung in C).
 
-Tagged Union:
+Bytes einer Zahl ansehen:
+  typedef union { char s[8]; uint64_t x; } num_char_t;
+  num_char_t test = { "Hello!" };        /* initialisiert das ERSTE Feld */
+  printf ("%lx\n", test.x);              /* 216f6c6c6548 auf Little-Endian (x86) */
+  -> die Buchstaben rückwärts: 'H' = 0x48 ist das niederwertigste Byte
+
+Tagged Union (Typfeld + union):
   struct zahl {
       enum { INT, FLOAT } typ;
       union { int i; float f; } u;
   };
+Objekte mit union: siehe Objekte in C
 '''
 
 [[entry]]
@@ -3858,24 +3879,44 @@ Globale und static-Variablen sind 0-initialisiert, lokale NICHT.
 [[entry]]
 name = "Funktionszeiger / qsort"
 topic = "C"
-summary = "Funktionszeiger, typedef und qsort-Vergleichsfunktion"
-keywords = "funktionszeiger function pointer qsort sortieren vergleich comparator callback typedef"
+summary = "Funktionszeiger, foreach mit Callback, allgemeine Sortierfunktion mit void ** und compare, qsort"
+keywords = "funktionszeiger function pointer qsort sortieren vergleich comparator callback typedef foreach iterationsfunktion void ** generisch allgemeine sortierfunktion compare compare_strings compare_numbers"
 text = '''
-int (*op)(int, int) = add;        Zeiger auf Funktion int add(int, int)
-int r = op(2, 3);
-typedef int (*Op)(int, int);      Op op = mul;
+int (*op) (int, int) = add;       Zeiger auf Funktion int add (int, int)
+int r = op (2, 3);
+typedef int (*Op) (int, int);     Op op = mul;
 
-qsort (stdlib.h):
-  int cmp_int(const void *a, const void *b) {
+Iterationsfunktion: die Funktion als Parameter
+  void foreach (int *a, void (*fun) (int x))
+  {
+      for (int *p = a; *p >= 0; p++)      /* negative Zahl = Ende */
+          fun (*p);
+  }
+  int sum = 0;                            /* fun hat nur x: Ergebnis in globaler Variable */
+  void add_to_sum (int x) { sum += x; }
+  int numbers[] = { 12, 17, 32, 1, 3, 16, 19, 18, -1 };
+  foreach (numbers, add_to_sum);          /* sum = 118 */
+
+Allgemeine Sortierfunktion: Array von Zeigern (void *), Ende = NULL
+  void sort (void **data, int (*compare) (void *x1, void *x2));   /* tauscht nur Zeiger */
+  int compare_strings (void *x1, void *x2) { return strcmp (x1, x2); }
+  int compare_numbers (void *x1, void *x2)
+  { int a = *(int *) x1, b = *(int *) x2;  return (a > b) - (a < b); }
+  int *numbers[] = { &two, &ten, &zero, NULL };     /* &zero zeigt auf 0, NULL auf nichts */
+  sort ((void **) numbers, compare_numbers);
+  Ohne (void **) meldet gcc ab Version 14 einen FEHLER (incompatible-pointer-types):
+  char ** ist nicht automatisch void ** (nur char * -> void * geht ohne Cast).
+  Ohne NULL am Ende läuft die Schleife über das Array hinaus.
+  Bezug zu OOP: compare ist eine "Methode", die der Aufrufer passend zum Typ mitgibt.
+
+qsort (stdlib.h): Array von Werten, Größe angeben
+  int cmp_int (const void *a, const void *b) {
       int x = *(const int *) a, y = *(const int *) b;
-      return (x > y) - (x < y);   nicht x - y (Überlauf!)
+      return (x > y) - (x < y);   nicht x - y (Überlauf bei großen Werten!)
   }
-  qsort(arr, n, sizeof arr[0], cmp_int);
-
-Strings (char *namen[]):
-  int cmp_str(const void *a, const void *b) {
-      return strcmp(*(char *const *) a, *(char *const *) b);
-  }
+  qsort (arr, n, sizeof arr[0], cmp_int);
+  Strings (char *namen[]):  return strcmp (*(char *const *) a, *(char *const *) b);
+Vorlagen: gsort, foreach, cmp, qs
 '''
 
 [[entry]]
@@ -4144,246 +4185,398 @@ pkg-config --list-all | grep -i gtk    welche es gibt (gtk4, gtk+-3.0)
 '''
 
 [[entry]]
+name = "GTK 4: Fenster, Zeichenfläche, Timer"
+topic = "C"
+summary = "GtkApplication mit activate(), GtkDrawingArea mit draw()-Funktion (cairo), g_timeout_add für Animation"
+keywords = "gtk gtk4 fenster window grafik zeichnen cairo drawing area zeichenfläche activate gtkapplication g_application_run timer g_timeout_add animation ball pendel kreis cairo_arc rechteck button knopf gtk_window_present queue_draw gdkrgba"
+text = '''
+#include <gtk/gtk.h>
+static void draw (GtkDrawingArea *area, cairo_t *c, int width, int height, gpointer data)
+{
+    GdkRGBA blue = { 0.0, 0.5, 1.0, 1.0 };          /* rot, grün, blau, Deckkraft */
+    gdk_cairo_set_source_rgba (c, &blue);
+    cairo_arc (c, x, y, 10, 0, 2 * G_PI);           /* Kreis: Mitte, Radius, Winkel */
+    cairo_fill (c);                                 /* oder cairo_stroke (c): nur Umriss */
+    cairo_rectangle (c, 10, 10, 60, 40);            /* x, y, Breite, Höhe; y zählt nach UNTEN */
+    cairo_move_to (c, 10, 70);  cairo_line_to (c, 70, 70);  cairo_stroke (c);
+}
+gboolean timer (GtkWidget *widget)                  /* Animation: rechnen, neu zeichnen */
+{
+    x += vx * dt;  vy -= g * dt;  …
+    gtk_widget_queue_draw (widget);                 /* draw () wird später von GTK gerufen */
+    return TRUE;                                    /* TRUE: Timer läuft weiter */
+}
+static void activate (GtkApplication *app, gpointer user_data)
+{
+    GtkWidget *window = gtk_application_window_new (app);
+    gtk_window_set_title (GTK_WINDOW (window), "Ball");
+    GtkWidget *drawing_area = gtk_drawing_area_new ();
+    gtk_widget_set_size_request (drawing_area, WIDTH, HEIGHT);
+    gtk_drawing_area_set_draw_func (GTK_DRAWING_AREA (drawing_area), draw, NULL, NULL);
+    gtk_window_set_child (GTK_WINDOW (window), drawing_area);
+    gtk_window_present (GTK_WINDOW (window));
+    g_timeout_add (50, (GSourceFunc) timer, drawing_area);      /* alle 50 ms */
+}
+int main (int argc, char **argv)
+{
+    GtkApplication *app = gtk_application_new ("org.example.hello", G_APPLICATION_DEFAULT_FLAGS);
+    g_signal_connect (app, "activate", G_CALLBACK (activate), NULL);
+    int status = g_application_run (G_APPLICATION (app), argc, argv);
+    g_object_unref (app);
+    return status;
+}
+Mehrere Elemente: GtkWidget *vbox = gtk_box_new (GTK_ORIENTATION_VERTICAL, 5);
+  gtk_window_set_child (GTK_WINDOW (window), vbox);  gtk_box_append (GTK_BOX (vbox), widget);
+Knopf: GtkWidget *b = gtk_button_new_with_label ("Quit");
+  g_signal_connect_swapped (b, "clicked", G_CALLBACK (gtk_window_destroy), window);
+  eigene Funktion: void clicked (GtkWidget *b, gpointer data)  +  g_signal_connect (b, "clicked", G_CALLBACK (clicked), "world");
+Timer mit return FALSE läuft nur einmal (dann im Timer selbst neu g_timeout_add).
+Übersetzen: siehe pkg-config / GTK.  Vorlagen: gtk, gtkb, gtk3
+'''
+
+[[entry]]
+name = "GTK 3: gtk_init, draw-Signal, gtk_main"
+topic = "C"
+summary = "Ältere GTK-3-Form: gtk_init, gtk_window_new(GTK_WINDOW_TOPLEVEL), Signal \"draw\", gtk_main; Unterschiede zu GTK 4"
+keywords = "gtk3 gtk 3 gtk_init gtk_main gtk_main_quit destroy gtk_window_new toplevel gtk_container_add gtk_widget_show draw signal queue_draw_area gtk2 alt unterschied"
+text = '''
+gboolean draw (GtkWidget *widget, cairo_t *c, gpointer data)   /* Signal "draw" */
+{ … cairo wie bei GTK 4 …  return FALSE; }
+
+int main (int argc, char **argv)
+{
+    gtk_init (&argc, &argv);
+    GtkWidget *window = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+    gtk_window_set_title (GTK_WINDOW (window), "Ball");
+    g_signal_connect (window, "destroy", G_CALLBACK (gtk_main_quit), NULL);
+    GtkWidget *drawing_area = gtk_drawing_area_new ();
+    gtk_widget_set_size_request (drawing_area, WIDTH, HEIGHT);
+    g_signal_connect (drawing_area, "draw", G_CALLBACK (draw), NULL);   /* fehlt das: nichts zu sehen */
+    gtk_container_add (GTK_CONTAINER (window), drawing_area);
+    gtk_widget_show_all (window);
+    g_timeout_add (50, (GSourceFunc) timer, drawing_area);
+    gtk_main ();                                  /* Ereignisschleife bis gtk_main_quit */
+    return 0;
+}
+Neuzeichnen: gtk_widget_queue_draw_area (widget, 0, 0, WIDTH, HEIGHT);  (oder queue_draw)
+GTK 3 -> GTK 4:  gtk_init/gtk_main -> GtkApplication + activate + g_application_run,
+  gtk_container_add -> gtk_window_set_child / gtk_box_append,
+  Signal "draw" -> gtk_drawing_area_set_draw_func, gtk_widget_show_all -> gtk_window_present,
+  gtk_widget_destroy -> gtk_window_destroy.
+Übersetzen: pkg-config --cflags --libs gtk+-3.0 (Paket libgtk-3-dev).  Vorlage: gtk3
+'''
+
+[[entry]]
 name = "Objekte in C (Methoden, Konstruktor)"
 topic = "C"
-summary = "struct mit Funktionszeigern als Methoden, Konstruktor new_…() mit malloc, free"
-keywords = "objekte objekt objektorientiert oop klasse methode funktionszeiger struct konstruktor destruktor new malloc self this"
+summary = "union t_object aus t_base/t_integer/t_string, Methode print als Funktionszeiger, Konstruktor new_integer() mit malloc"
+keywords = "objekte objekt objektorientiert oop klasse methode funktionszeiger struct konstruktor destruktor new malloc self this t_object t_base t_integer t_string new_integer new_string print vmt virtuelle methodentabelle"
 text = '''
-typedef struct punkt punkt;               /* Vorab-Deklaration: punkt * im struct nutzbar */
-struct punkt {
-    int x, y;                              /* Daten */
-    void (*print) (punkt *self);           /* "Methode" = Funktionszeiger */
-};
-void punkt_print (punkt *self) { printf ("(%d, %d)\n", self->x, self->y); }
+union t_object;                                     /* Vorab-Deklaration */
+typedef struct { void (*print) (union t_object *this); } t_base;
+typedef struct { void (*print) (union t_object *this); int content; } t_integer;
+typedef struct { void (*print) (union t_object *this); char *content; } t_string;
+typedef union t_object {                            /* alle Typen in einer union: */
+    t_base base;                                    /* gemeinsame Felder (print) liegen an */
+    t_integer integer;                              /* derselben Stelle, über base lesbar */
+    t_string string;
+} t_object;
 
-punkt *new_punkt (int x, int y)            /* "Konstruktor" */
+void print_integer (t_object *this) { printf ("Integer: %d\n", this->integer.content); }
+
+t_object *new_integer (int i)                       /* "Konstruktor" */
 {
-    punkt *p = malloc (sizeof (punkt));
-    if (p == NULL) return NULL;
-    p->x = x;  p->y = y;
-    p->print = punkt_print;                /* Methode eintragen */
+    t_object *p = malloc (sizeof (t_object));
+    p->integer.print = print_integer;               /* Methode eintragen */
+    p->integer.content = i;
     return p;
 }
 
-punkt *p = new_punkt (1, 2);
-p->print (p);       /* Aufruf: das Objekt selbst mitgeben (in C++ macht das this) */
-free (p);           /* "Destruktor"; hat das Objekt eigene malloc-Felder: die zuerst */
-Vererbung, virtuelle Methoden, Objekt-Arrays: siehe Vererbung in C
+t_object *object[] = { new_integer (42), new_string ("Hello, world!"), NULL };   /* NULL am Ende */
+for (int i = 0; object[i]; i++)
+    object[i]->base.print (object[i]);   /* "virtuell": jedes Objekt ruft SEINE Funktion */
+for (int i = 0; object[i]; i++)
+    free (object[i]);                    /* "Destruktor"; eigene malloc-Felder vorher freigeben */
+Ausgabe:  Integer: 42
+          String: "Hello, world!"
+Das Objekt selbst wird als erster Parameter (this) mitgegeben – in C++ geschieht das unsichtbar.
+Statt print in jedem Objekt: ein Zeiger auf eine Tabelle virtueller Methoden (VMT) je Typ:
+  typedef struct t_vmt { void (*print) (union t_object *this); } t_vmt;
+  t_vmt vmt_integer = { print_integer };      p->integer.vmt = &vmt_integer;
+  Aufruf: object[i]->base.vmt->print (object[i]);   (spart Speicher bei vielen Methoden)
+Vererbung, Typfeld, Fehlermeldung "has no member named": siehe Vererbung in C
+Vorlagen: obj (Funktionszeiger), objt (Typfeld), vmt (Methodentabelle)
 '''
 
 [[entry]]
 name = "Vererbung in C (erstes Element, Cast, union)"
 topic = "C"
-summary = "Basis-struct als erstes Element, Cast auf die Basis, virtuelle print, NULL-terminiertes Objekt-Array"
-keywords = "vererbung erben basisklasse abgeleitet cast virtuell virtuelle methode funktion virtual polymorphie objekte array null terminiert union typ"
+summary = "Gemeinsame Felder zuerst, Typfeld type, Cast oder union statt Cast, virtuelle print; \"has no member named\""
+keywords = "vererbung erben basisklasse abgeleitet cast virtuell virtuelle methode funktion virtual polymorphie objekte array null terminiert union typ type typfeld has no member named with_wings with_legs animal base explizite typumwandlung"
 text = '''
-enum { T_ZAHL, T_TEXT };
-typedef struct obj obj;
-struct obj { int typ; void (*print) (obj *self); };           /* Basis */
-typedef struct { obj basis; int wert; } obj_zahl;              /* "erbt": Basis als ERSTES Feld */
-typedef struct { obj basis; const char *text; } obj_text;
+#define ANIMAL     0
+#define WITH_WINGS 1
+#define WITH_LEGS  2
+typedef struct { int type; char *name; } animal;               /* Basis */
+typedef struct { int type; char *name; int wings; } with_wings; /* "erbt": dieselben Felder */
+typedef struct { int type; char *name; int legs; } with_legs;   /* ZUERST, gleiche Reihenfolge */
 
-void zahl_print (obj *o) { printf ("Zahl %d\n", ((obj_zahl *) o)->wert); }
-void text_print (obj *o) { printf ("Text %s\n", ((obj_text *) o)->text); }
+animal *a = …;   a->wings = 2;     -> error: 'animal' has no member named 'wings'
+  (der Compiler kennt nur den Typ des Zeigers, nicht das Objekt dahinter)
+Mit Cast:  ((with_wings *) a)->wings = 2;   compiliert – aber nur richtig, wenn hinter a
+  wirklich Platz für wings ist. Ist a eine Variable vom Typ animal, schreibt das hinter
+  das Objekt (andere Variable überschrieben, falsche Ausgabe, Absturz).
+Ausgabe je nach Typ:
+  if (a->type == WITH_LEGS) printf ("A %s has %d legs.\n", a->name, ((with_legs *) a)->legs);
 
-obj *new_zahl (int w)
-{
-    obj_zahl *z = malloc (sizeof (obj_zahl));
-    z->basis.typ = T_ZAHL;  z->basis.print = zahl_print;  z->wert = w;
-    return (obj *) z;        /* erlaubt: Zeiger auf struct = Zeiger auf sein erstes Feld */
-}
+Ohne Cast mit union (Größe = größte Variante, also immer genug Platz):
+  typedef union { animal b; with_wings w; with_legs l; } u_animal;
+  u_animal duck;  duck.b.type = WITH_WINGS;  duck.b.name = "duck";  duck.w.wings = 2;
+  Gemeinsame Anfangsfelder (type, name) darf man über jede Variante lesen: duck.b.type
 
-obj *liste[] = { new_zahl (42), new_text ("hallo"), NULL };   /* NULL am Ende */
-for (int i = 0; liste[i] != NULL; i++)
-    liste[i]->print (liste[i]);     /* "virtuell": jedes Objekt ruft SEINE Funktion */
-for (int i = 0; liste[i] != NULL; i++)
-    free (liste[i]);
-
-Variante mit union (alle Varianten beginnen mit typ, das darf man über jede lesen):
-  typedef union {
-      int typ;
-      struct { int typ; int wert; } zahl;
-      struct { int typ; const char *text; } text;
-  } objekt;
-  switch (o->typ) { case T_ZAHL: printf ("%d\n", o->zahl.wert); break;  … }
-  sizeof (objekt) = größte Variante; neuer Typ = jeder switch muss geändert werden
-  (Funktionszeiger: nur ein neuer Konstruktor)
+Virtuelle Methode: Funktionszeiger in die gemeinsamen Felder, im Konstruktor setzen:
+  typedef struct { int type; char *name; void (*print) (union u_animal *this); } animal;  …
+  u_animal *new_with_legs (char *name, int legs)
+  { u_animal *a = malloc (sizeof (u_animal));
+    a->b.type = WITH_LEGS;  a->b.name = name;  a->b.print = print_with_legs;  a->l.legs = legs;
+    return a; }
+  for (int i = 0; i < 2; i++) a[i]->b.print (a[i]);   /* kein if/switch über type mehr */
+Typfeld + switch: neuer Typ = jeder switch muss geändert werden;
+Funktionszeiger: nur ein neuer Konstruktor und eine neue print-Funktion.
+Vorlagen: objt (Typfeld), obj, vmt
 '''
 
 [[entry]]
 name = "Stack (push / pop)"
 topic = "C"
-summary = "Stapel (LIFO) im Array: push legt oben ab, pop nimmt oben weg, mit Grenzen-Prüfung"
-keywords = "stack stapel kellerspeicher lifo push pop oben ablegen array überlauf leer voll"
+summary = "Stapel (LIFO) im Array: stack[STACK_SIZE], stack_pointer, push(x), pop(); stack overflow / underflow"
+keywords = "stack stapel kellerspeicher lifo push pop oben ablegen array überlauf leer voll stack_pointer stack_size overflow underflow show insert insert_sorted"
 text = '''
-#define GROESSE 100
-int stapel[GROESSE];
-int anzahl = 0;                 /* zugleich Index des nächsten freien Platzes */
+#define STACK_SIZE 10
+int stack[STACK_SIZE];
+int stack_pointer = 0;          /* Anzahl der Elemente = nächster freier Platz */
 
-int push (int x)                /* 1 = ok, 0 = voll */
+void push (int x)
 {
-    if (anzahl >= GROESSE) return 0;
-    stapel[anzahl++] = x;
-    return 1;
+    if (stack_pointer >= STACK_SIZE) {         /* voll */
+        fprintf (stderr, "stack overflow\n");
+        exit (1);
+    }
+    stack[stack_pointer++] = x;                /* erst schreiben, dann erhöhen */
 }
-int pop (int *x)                /* 1 = ok, 0 = leer */
+int pop (void)
 {
-    if (anzahl <= 0) return 0;
-    *x = stapel[--anzahl];      /* erst verringern, dann lesen */
-    return 1;
+    if (stack_pointer <= 0) {                  /* leer */
+        fprintf (stderr, "stack underflow\n");
+        exit (1);
+    }
+    return stack[--stack_pointer];             /* erst verringern, dann lesen */
 }
-push 1, 2, 3 -> pop liefert 3, 2, 1 (Last In, First Out)
-Aufwand: push O(1), pop O(1)
+push (3); push (7); push (137);  -> pop () liefert 137, 7, 3 (Last In, First Out)
+Aufwand: push O(1), pop O(1);  Einfügen in der Mitte (insert (x, pos)) O(n):
+  von oben her verschieben:  for (i = stack_pointer; i > pos; i--) stack[i] = stack[i - 1];
+  (von unten her überschreibt jedes Element seinen Nachfolger: 3 5 5 5 5)
 Ohne Prüfung: push auf vollen Stack schreibt hinter das Array (Speicherfehler).
+Vorlagen: push, pop, sins (show, insert, insert_sorted)
 '''
 
 [[entry]]
 name = "FIFO / Ringpuffer (Queue)"
 topic = "C"
-summary = "Warteschlange (FIFO) im Array: Lese- und Schreibindex laufen mit % N im Kreis"
-keywords = "fifo queue warteschlange ringpuffer ring puffer kreis zyklisch first in first out modulo einreihen"
+summary = "Warteschlange (FIFO) im Array: fifo_write_pointer und fifo_read_pointer laufen im Kreis"
+keywords = "fifo queue warteschlange ringpuffer ring puffer kreis zyklisch first in first out modulo einreihen fifo_write_pointer fifo_read_pointer fifo_size overflow underflow push pop"
 text = '''
-#define N 8
-int puffer[N];
-int lesen = 0, schreiben = 0, belegt = 0;
+#define FIFO_SIZE 10
+int fifo[FIFO_SIZE];
+int fifo_write_pointer = 0;     /* nächster freier Platz */
+int fifo_read_pointer = 0;      /* ältestes Element */
 
-int rein (int x)                    /* 1 = ok, 0 = voll */
+void push (int x)
 {
-    if (belegt == N) return 0;
-    puffer[schreiben] = x;
-    schreiben = (schreiben + 1) % N;  /* am Ende wieder bei 0 */
-    belegt++;
-    return 1;
+    int next = fifo_write_pointer + 1;
+    if (next >= FIFO_SIZE) next = 0;            /* am Ende wieder vorn: Ring */
+    if (next == fifo_read_pointer) {            /* würde den Lesezeiger einholen */
+        fprintf (stderr, "fifo overflow\n");
+        exit (1);
+    }
+    fifo[fifo_write_pointer] = x;
+    fifo_write_pointer = next;
 }
-int raus (int *x)                   /* 1 = ok, 0 = leer */
+int pop (void)
 {
-    if (belegt == 0) return 0;
-    *x = puffer[lesen];
-    lesen = (lesen + 1) % N;
-    belegt--;
-    return 1;
+    if (fifo_read_pointer == fifo_write_pointer) {   /* gleich = leer */
+        fprintf (stderr, "fifo underflow\n");
+        exit (1);
+    }
+    int x = fifo[fifo_read_pointer++];
+    if (fifo_read_pointer >= FIFO_SIZE) fifo_read_pointer = 0;
+    return x;
 }
-rein 1, 2, 3 -> raus liefert 1, 2, 3 (First In, First Out)
-Ohne Zähler belegt: leer heißt lesen == schreiben, voll heißt (schreiben + 1) % N == lesen
-  (ein Platz bleibt dann immer frei)
-Aufwand: rein O(1), raus O(1) – nichts wird verschoben
+push (3); push (7); push (137);  -> pop () liefert 3, 7, 137 (First In, First Out)
+Ein Platz bleibt immer frei: höchstens FIFO_SIZE - 1 Elemente, sonst wäre voll (Zeiger gleich)
+  nicht von leer zu unterscheiden. Alternative: Zähler der belegten Plätze mitführen.
+Auch üblich: fifo_write_pointer = (fifo_write_pointer + 1) % FIFO_SIZE;
+Aufwand: push O(1), pop O(1) – nichts wird verschoben.  Vorlage: fifo
 '''
 
 [[entry]]
 name = "Verkettete Liste (einfügen, löschen, node **)"
 topic = "C"
-summary = "Einfach verkettete Liste: vorne/sortiert einfügen, löschen, ausgeben, freigeben – mit Zeiger auf Zeiger"
-keywords = "verkettete liste linked list knoten node next einfügen löschen entfernen sortiert zeiger auf zeiger doppelzeiger freigeben"
+summary = "Einfach verkettete Liste: node mit content/next, output_list, insert_into_list, delete_from_list(what, &first)"
+keywords = "verkettete liste linked list knoten node next content first einfügen löschen entfernen sortiert zeiger auf zeiger doppelzeiger freigeben output_list insert_into_list delete_from_list"
 text = '''
-typedef struct knoten {
-    int wert;
-    struct knoten *next;
-} knoten;
-knoten *kopf = NULL;                         /* leere Liste */
+typedef struct node {
+    int content;
+    struct node *next;
+} node;
+node *first = NULL;                          /* leere Liste */
 
-Vorne einfügen, O(1):
-  knoten *k = malloc (sizeof (knoten));
-  k->wert = 5;  k->next = kopf;  kopf = k;
+void output_list (node *first)
+{
+    for (node *p = first; p != NULL; p = p->next)
+        printf ("%d ", p->content);
+    printf ("\n");
+}
 
-Sortiert einfügen, O(n) – pp zeigt auf den Zeiger, der geändert werden muss
-(auch auf kopf selbst: kein Sonderfall für den Anfang):
-  void einfuegen (knoten **pp, int w)
-  {
-      while (*pp != NULL && (*pp)->wert < w)
-          pp = &(*pp)->next;
-      knoten *k = malloc (sizeof (knoten));
-      k->wert = w;
-      k->next = *pp;
-      *pp = k;
-  }
-  Aufruf: einfuegen (&kopf, 7);
+void insert_into_list (node *what, node *where)   /* what HINTER where, O(1) */
+{
+    what->next = where->next;                /* Reihenfolge wichtig: erst den Rest anhängen */
+    where->next = what;
+}
 
-Löschen, O(n) (Suchen):
-  void loeschen (knoten **pp, int w)
-  {
-      while (*pp != NULL && (*pp)->wert != w)
-          pp = &(*pp)->next;
-      if (*pp != NULL) { knoten *weg = *pp;  *pp = weg->next;  free (weg); }
-  }
+Löschen: Vorgänger muss am Element vorbei zeigen, ERST dann free.
+Beim ersten Element ändert sich first -> first als node ** übergeben:
+void delete_from_list (node *what, node **first)  /* Aufruf: delete_from_list (e, &first); */
+{
+    node **pp = first;                       /* zeigt auf den Zeiger, der auf what zeigt */
+    while (*pp && *pp != what)
+        pp = &(*pp)->next;
+    if (*pp) {
+        *pp = what->next;
+        free (what);
+    }
+}
+Ohne node **: Vorgänger p suchen (while (p && p->next != what) p = p->next;),
+  Sonderfall what == *first extra behandeln.
 
-Ausgeben:   for (knoten *p = kopf; p != NULL; p = p->next) printf ("%d ", p->wert);
-Freigeben:  while (kopf != NULL) { knoten *rest = kopf->next;  free (kopf);  kopf = rest; }
+Vorne einfügen, O(1):   node *n = malloc (sizeof (node));  n->content = 5;  n->next = first;  first = n;
+Sortiert einfügen, O(n):  p laufen lassen, solange p->next && p->next->content < 5; dann hinter p.
+Freigeben:  while (first) { node *rest = first->next;  free (first);  first = rest; }
             (NICHT free (p); p = p->next; – p->next ist nach free ungültig)
-Umdrehen, doppelt verkettet: siehe Liste umdrehen
+Umdrehen, doppelt verkettet: siehe Liste umdrehen.   Vorlagen: list, node, forl, ldel, lrev
 '''
 
 [[entry]]
 name = "Liste umdrehen / doppelt verkettet"
 topic = "C"
-summary = "Einfach verkettete Liste umdrehen, rückwärts ausgeben; doppelt verkettete Liste einfügen/löschen"
-keywords = "liste umdrehen umkehren reverse rückwärts ausgeben doppelt verkettet prev vorgänger zwei richtungen"
+summary = "reverse_list(&first) umdrehen, rückwärts ausgeben; doppelt verkettete Liste mit prev: einfügen, löschen, check_list"
+keywords = "liste umdrehen umkehren reverse rückwärts ausgeben doppelt verkettet prev vorgänger zwei richtungen reverse_list check_list konsistenz last"
 text = '''
 Umdrehen, O(n), ohne neuen Speicher:
-  knoten *umdrehen (knoten *kopf)
+  void reverse_list (node **first)
   {
-      knoten *vorher = NULL;
-      while (kopf != NULL) {
-          knoten *rest = kopf->next;
-          kopf->next = vorher;       /* Zeiger umbiegen */
-          vorher = kopf;
-          kopf = rest;
+      node *done = NULL, *p = *first;      /* done: schon umgedrehter Teil */
+      while (p) {
+          node *rest = p->next;            /* Rest merken */
+          p->next = done;                  /* Zeiger umbiegen */
+          done = p;
+          p = rest;
       }
-      return vorher;                  /* neuer Kopf */
+      *first = done;                       /* das bisher letzte ist jetzt das erste */
   }
-  kopf = umdrehen (kopf);
 
 Rückwärts ausgeben ohne Umdrehen (Rekursion, Stack O(n)):
-  void rueckwaerts (knoten *p) { if (p != NULL) { rueckwaerts (p->next); printf ("%d ", p->wert); } }
+  void output_backwards (node *p) { if (p) { output_backwards (p->next); printf ("%d ", p->content); } }
 
-Doppelt verkettet:  typedef struct dknoten { int wert; struct dknoten *prev, *next; } dknoten;
-  k nach p einfügen, O(1):
-    k->prev = p;  k->next = p->next;
-    if (p->next != NULL) p->next->prev = k;
-    p->next = k;
-  p löschen, O(1) (einfach verkettet: Vorgänger erst suchen, O(n)):
-    if (p->prev != NULL) p->prev->next = p->next; else kopf = p->next;
-    if (p->next != NULL) p->next->prev = p->prev;
-    free (p);
+Doppelt verkettet:  typedef struct node { int content; struct node *next, *prev; } node;
+  Beim ersten Element prev = NULL, beim letzten next = NULL.
+  Einfügen (what hinter where), O(1) – je zwei next- und prev-Zeiger:
+    what->prev = where;  what->next = where->next;
+    if (where->next) where->next->prev = what;
+    where->next = what;
+  Löschen, O(1) (einfach verkettet: Vorgänger erst suchen, O(n)):
+    if (what->prev) what->prev->next = what->next; else *first = what->next;
+    if (what->next) what->next->prev = what->prev;
+    free (what);
+  Zum Debuggen check_list: für jedes p prüfen p->next->prev == p und p->prev->next == p.
+  Rückwärts durchlaufen lohnt sich erst mit einem zusätzlichen Zeiger last aufs Ende.
+Vorlagen: lrev, dlist
 '''
 
 [[entry]]
 name = "Binärbaum (einfügen, ausgeben, freigeben)"
 topic = "C"
-summary = "Sortierter Binärbaum: rekursiv einfügen, in Reihenfolge ausgeben, freigeben; Aufwand"
-keywords = "baum binärbaum suchbaum tree binary einfügen ausgeben inorder rekursiv links rechts wurzel blatt ternär freigeben"
+summary = "Sortierter Binärbaum: node mit content/left/right, insert(&root, x) rekursiv, output in Reihenfolge; ternärer Baum"
+keywords = "baum binärbaum suchbaum tree binary einfügen ausgeben inorder rekursiv links rechts wurzel blatt ternär freigeben node content left right middle root insert output content_left content_right"
 text = '''
-typedef struct baum {
-    int wert;
-    struct baum *links, *rechts;
-} baum;
-baum *wurzel = NULL;
+typedef struct node {
+    int content;
+    struct node *left, *right;
+} node;
+node *root = NULL;
 
-void einfuegen (baum **b, int w)       /* Aufruf: einfuegen (&wurzel, 5); */
+void insert (node **p, int content)        /* Aufruf: insert (&root, 7); */
 {
-    if (*b == NULL) {
-        *b = malloc (sizeof (baum));
-        (*b)->wert = w;
-        (*b)->links = (*b)->rechts = NULL;
+    if (*p == NULL) {                       /* freie Stelle gefunden: hier einhängen */
+        node *n = malloc (sizeof (node));
+        n->content = content;
+        n->left = n->right = NULL;
+        *p = n;
     }
-    else if (w < (*b)->wert) einfuegen (&(*b)->links, w);
-    else                     einfuegen (&(*b)->rechts, w);
+    else if ((*p)->content < content) insert (&(*p)->right, content);   /* größer: rechts */
+    else                              insert (&(*p)->left, content);
 }
-void ausgeben (baum *b)                 /* links – Knoten – rechts: sortiert */
+void output (node *p)                      /* links – Knoten – rechts: sortiert */
 {
-    if (b != NULL) { ausgeben (b->links);  printf ("%d ", b->wert);  ausgeben (b->rechts); }
+    if (p) { output (p->left);  printf ("%d\n", p->content);  output (p->right); }
 }
-void freigeben (baum *b)                /* erst die Kinder, dann den Knoten */
-{
-    if (b != NULL) { freigeben (b->links);  freigeben (b->rechts);  free (b); }
-}
-Als Baum zeigen (um 90° gedreht): rechts, Einrückung 4 * tiefe + Wert, links.
+Freigeben: erst beide Teilbäume, dann den Knoten (sonst sind die Zeiger weg).
 
-5 3 8 1 4 9 eingefügt:       5        Ausgabe: 1 3 4 5 8 9
-                           3   8
-                          1 4    9
+7, 137, 3, 5 eingefügt:      7          Ausgabe: 3 5 7 137
+                           3   137
+                            5
 Aufwand: Suchen/Einfügen O(log n), wenn ausgeglichen; sortiert eingefügt entartet er
   zur Liste: O(n).  Ausgeben, Freigeben O(n).  Rekursionstiefe = Höhe des Baums.
-Ternärbaum: drei Kinder (kleiner / gleich / größer), z. B. für Wörter mit gleichem Anfang.
+
+Ternärer Baum: Knoten mit zwei Werten und drei Zweigen
+  typedef struct node { int content_left, content_right; struct node *left, *middle, *right; } node;
+  left < content_left < middle < content_right < right; nur ein Wert: content_right = -1.
+  Einfügen: erst halbvolle Knoten auffüllen (kleinerer Wert nach links, der alte rückt nach
+  content_right), erst dann neuen Knoten unten anhängen.
+  Sortiert ausgeben: output (left), content_left, output (middle), content_right (falls >= 0),
+  output (right).
+  Balanciert (wächst nicht zur Liste) wird er erst mit Umbau-Regeln, z. B. 2-3-Baum.
+Vorlagen: tins, tpr, tern
+'''
+
+[[entry]]
+name = "Bit-Array (bit_array_set / get / flip)"
+topic = "C"
+summary = "Dynamisches Bit-Array: 8 Bits je uint8_t, Byte i / 8, Bit i % 8; init, set, flip, get, resize, done"
+keywords = "bit array bitarray bitfeld bitmap bits speichern uint8_t dynamisch bit_array_init bit_array_set bit_array_flip bit_array_get bit_array_resize bit_array_done check_index index out of range"
+text = '''
+int length = 0, bytes = 0;            /* Anzahl Bits, Anzahl Bytes */
+uint8_t *buffer = NULL;
+
+void bit_array_init (int n)
+{
+    length = n;
+    bytes = (n + 7) / 8;              /* aufrunden: 29 Bits -> 4 Bytes */
+    buffer = calloc (bytes, 1);       /* calloc: alle Bits 0 */
+}
+Bit i:  Byte buffer[i / 8], darin Bit i % 8, Maske 1 << (i % 8)
+  set 1:  buffer[i / 8] |= 1 << (i % 8);
+  set 0:  buffer[i / 8] &= ~(1 << (i % 8));
+  flip:   buffer[i / 8] ^= 1 << (i % 8);
+  get:    (buffer[i / 8] >> (i % 8)) & 1
+Prüfen statt abstürzen (eine Funktion check_index statt Code dreimal):
+  if (buffer == NULL || i < 0 || i >= length) { fprintf (stderr, "index %d out of range\n", i); exit (1); }
+bit_array_resize (new_n):  buffer = realloc (buffer, (new_n + 7) / 8);
+  neue Bytes sind NICHT 0 -> mit memset löschen; beim Verkleinern die Reste im letzten
+  Byte löschen, sonst tauchen sie beim nächsten Vergrößern wieder auf.
+bit_array_done ():  free (buffer); buffer = NULL; length = bytes = 0;
+Mehrere Arrays: alles in ein struct und einen Zeiger darauf mitgeben (wie this in OOP).
+Speicher: n / 8 Bytes statt n ints (32-mal weniger).   Vorlage: bitarr
 '''
 
 [[entry]]
@@ -4613,6 +4806,37 @@ AVR (ATmega):
 Fallen:  DDRA, DDRB = 0xff;    Komma-Operator: setzt nur DDRB!
          PORTA = PORTB = PORTC = 0;    schlechte Idee – einzeln zuweisen
 Ohne Betriebssystem darf main nicht enden:  while (1) { … }
+'''
+
+[[entry]]
+name = "AVR-Programm: Ports, _delay_ms, avr-gcc"
+topic = "Hardware"
+summary = "Grundgerüst für den Mikrocontroller: avr/io.h, DDR/PORT/PIN, F_CPU vor util/delay.h, while (1), avr-gcc und .hex"
+keywords = "avr atmega mikrocontroller led blinken delay _delay_ms f_cpu util/delay.h avr-gcc mmcu avr-objcopy ihex hex flashen avrdude download ddr port pin taster while 1 endlosschleife"
+text = '''
+#include <avr/io.h>
+#define F_CPU 16000000                 /* Takt in Hz, VOR util/delay.h (sonst falsche Zeiten) */
+#include <util/delay.h>
+
+int main (void)
+{
+    DDRD = 0x01;                       /* PD0 Ausgang (LED), Rest Eingang */
+    PORTD = 0x01;
+    while (1) {                        /* ohne Betriebssystem: main darf nie enden */
+        while ((PIND & 0x02) == 0)     /* warten, bis Taster an PD1 gedrückt (Busy Waiting) */
+            ;
+        PORTD ^= 0x01;                 /* LED umschalten */
+        _delay_ms (200);
+    }
+    return 0;
+}
+Übersetzen und flashen:
+  avr-gcc -Wall -Os -mmcu=atmega328p blink.c -o blink.elf
+  avr-objcopy -O ihex blink.elf blink.hex
+  avrdude -c arduino -p m328p -P /dev/ttyACM0 -U flash:w:blink.hex   (Programmer/Port je nach Board)
+Typische Fragen: "Was bewirkt PORTA = 0x1f?" -> Bits 0–4 an (0001 1111, Bit 0 rechts);
+  spiegeln: Bitreihenfolge umdrehen (0x1f -> 0xf8);  DDRA, DDRB = 0xff;  setzt nur DDRB.
+Interrupts: siehe Interrupt / ISR.  Bits einzeln: siehe Portregister.  Vorlagen: avr, isr
 '''
 
 [[entry]]

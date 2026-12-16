@@ -506,11 +506,11 @@ Paket des Programms.
 ## Glossar
 
 `Shift+F1` (oder `Ctrl+Shift+A` → „Glossar“) sucht in rund 250 Einträgen zu Bash, SQL (SQLite und
-PostgreSQL), C (auch Objekte mit Funktionszeigern, Stack, Ringpuffer, Listen, Bäume, Seiteneffekte), Make und gdb – auch mit ungefährer Beschreibung: „zeilen zählen“ findet `wc -l`,
+PostgreSQL), C (auch Objekte mit Funktionszeigern und union, Stack, Ringpuffer, Listen, Bäume, Bit-Array, allgemeine Sortierfunktion, GTK 4/3, Seiteneffekte), Make und gdb – auch mit ungefährer Beschreibung: „zeilen zählen“ findet `wc -l`,
 „speicher reservieren“ `malloc`, „linke tabelle alle“ `LEFT JOIN`. Für die Klausuren kommen dazu
 **Netz** (`ip`, Netzmasken, Ports, `ssh -L/-R`, `tcpdump`, `iptables`, HTTP/SMTP von Hand, `lsof -i`, `ssh -X`/`DISPLAY`, XSS),
 **Krypto** (RSA, Diffie-Hellman, Hash/Signatur, Salt, `sha256sum`, `openssl`, `gpg`, Cäsar/Substitution brechen, Stromchiffre mit wiederverwendetem IV, Gruppen, Web of Trust, Paketquellen) und **Hardware**
-(Endianness, struct-Padding mit `-m32`/`-m64`, Zweierkomplement, IEEE 754, Portregister, Landau,
+(Endianness, struct-Padding mit `-m32`/`-m64`, Zweierkomplement, IEEE 754, Portregister, AVR-Grundgerüst mit `_delay_ms`, Landau,
 PBM/XBM, gcc-Warnungen, Zeiger in `int` unter `-m32`/`-m64`), in Bash auch ANSI-Escape-Sequenzen: „netzmaske“ findet die CIDR-Tabelle, „datei minus löschen“ `rm --`,
 „port weiterleiten“ `ssh -L / -R`. Unten steht eine Vorschau, `Enter`
 zeigt den ganzen Eintrag, `Ctrl+C` kopiert ihn (oder einen markierten Teil). Eigene Einträge:
@@ -525,7 +525,7 @@ Vorschlagsliste offen, übernimmt das erste `Tab` den Vorschlag), gleiche Felder
 
 | Sprache | Kürzel |
 |---|---|
-| C | `main` `maina` `prog` `fn` · `fori` `forr` `while` `do` `if` `ife` `sw` · `pf` `sf` `fpf` `inc` `incl` `def` `guard` · `st` `en` `node` `forl` (Liste durchlaufen) · `mal` `fop` `fgl` (Zeile lesen) `gc` (Zeichen bis EOF) `args` · `pa` (Array ausgeben) `swap` `cmp` `qs` (qsort) · Bits: `bset` `bclr` `btog` `btst` `pbin` (binär ausgeben) · Bilder: `pbm` (PBM-Datei schreiben: `pbm_open`, `pbm_line`, `pbm_close`) `pxbm` (XBM-Array als Text ausgeben) · Datenstrukturen: `push` `pop` (Stapel im Array) `ldel` (Listenknoten löschen über `Node **`) `lrev` (Liste umkehren) `tins` (Binärbaum einfügen, freigeben) `tpr` (Baum sortiert ausgeben) `obj` (Objekt: struct mit Methode, Konstruktor) `bsort` (Bubblesort) |
+| C | `main` `maina` `prog` `fn` · `fori` `forr` `while` `do` `if` `ife` `sw` · `pf` `sf` `fpf` `inc` `incl` `def` `guard` · `st` `en` `node` `forl` (Liste durchlaufen) · `mal` `fop` `fgl` (Zeile lesen) `gc` (Zeichen bis EOF) `args` · `pa` (Array ausgeben) `swap` `cmp` `qs` (qsort) · Bits: `bset` `bclr` `btog` `btst` `pbin` (binär ausgeben) `bitarr` (Bit-Array: `bit_array_init`, `_set`, `_flip`, `_get`, `_resize`, `_done`) `phex` (`print_hex` ohne `%x`) · Bilder: `pbm` (PBM-Datei schreiben: `pbm_open`, `pbm_line`, `pbm_close`) `pxbm` (XBM-Array als Text ausgeben) `pbmx` (XBM in PBM-Datei umwandeln) · Datenstrukturen: `push` `pop` (Stack: `stack`, `stack_pointer`) `sins` (Stack: `show`, `insert`, `insert_sorted`) `fifo` (Ringpuffer: `fifo_write_pointer`, `fifo_read_pointer`) `list` (Liste: `node`, `output_list`, `insert_into_list`) `ldel` (`delete_from_list`) `lrev` (`reverse_list`) `dlist` (doppelt verkettet) `tins` (Binärbaum: `insert(&root, …)`) `tpr` (Baum sortiert ausgeben: `output`) `tern` (ternärer Baum) `darr` (dynamisches Array, `realloc`) `bsort` (Bubblesort) · Objekte: `obj` (union `t_object`, Methode `print`, `new_integer`) `objt` (mit Typfeld) `vmt` (Tabelle virtueller Methoden) · Funktionszeiger: `gsort` (`sort` mit `void **`, `compare_strings`, `compare_numbers`) `foreach` · Strings und Bibliotheken: `strins` (`insert_into_string`, `_sorted`) `tgraf` (Text-Grafik: `clear`, `put_point`, `display`) `date` (Datum: `date_set`, `date_next`) · Mikrocontroller: `avr` (Ports, `_delay_ms`) `isr` (Interrupt) · GTK: `gtk` (GTK 4: Zeichenfläche, `draw`, Timer) `gtkb` (Knopf) `gtk3` (GTK 3) |
 | C++ | `main` (iostream) `cout` `cin` `fore` `vec` `cls` `uns`, dazu alle von C |
 | Python | `main` `def` `cls` `fori` `for` `ife` `try` `with` `inp` `pf` (f-String) `lc` |
 | Java | `main` `psvm` `sout` `souf` `fori` `fore` `if` `try` `sc` (Scanner) `cls` |
@@ -533,7 +533,7 @@ Vorschlagsliste offen, übernimmt das erste `Tab` den Vorschlag), gleiche Felder
 | Rust | `main` `fn` `fori` `for` `match` `st` `impl` `test` `pl` |
 | JavaScript, TypeScript | `fn` `af` (Pfeilfunktion) `cl` `fori` `forof` `if` `try` `cls` |
 | Shell | `sh` `if` `ife` `for` `fori` `while` `case` `fn` `args` |
-| SQL | `sel` `selj` `selg` `ins` `upd` `del` `ct` `fk` `view` `tx` (BEGIN … COMMIT) `trig` (Trigger mit Protokolltabelle, SQLite) · PostgreSQL: `pg` `ctpg` `insr` `ups` `fnpg` (PL/pgSQL-Funktion) `proc` (Prozedur) |
+| SQL | `sel` `selj` `selg` `ins` `upd` `del` `ct` `fk` `view` `tx` (BEGIN … COMMIT) `trig` (Trigger mit Protokolltabelle, SQLite) · PostgreSQL: `pg` `ctpg` `insr` `ups` `fnpg` (PL/pgSQL-Funktion) `proc` (Prozedur, z. B. `transfer`) `trigpg` (Trigger `log_change` mit Protokolltabelle) |
 | Makefile | `make` (Gerüst für ein C-Programm) `rule` · allgemeine Makefiles, jede `.c`-Datei mit `main()` ein eigenes Programm (mehrere Aufgaben in einem Ordner): `genc` (C) `gengtk` (GTK 4, sonst 3) `gengtk3` `gengtk4` |
 | Markdown | `code` `tbl` · Klausur: `kl` (Antwortdatei mit Name, Matrikelnummer, Aufgabe 1) `aufg` (weitere Aufgabe) |
 
