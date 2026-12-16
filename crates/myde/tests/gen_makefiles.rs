@@ -81,7 +81,8 @@ fn every_general_makefile_makes_the_file_by_name() {
     for abbr in ABBRS {
         let Some(mk) = expand(abbr) else { return eprintln!("Makefile nicht eingebaut – übersprungen") };
         for stem in ["aufgabe1", "teil-2b"] {
-            let got = myde_core::build::makefile_use_in(&mk, stem, true, &[], true);
+            let file = format!("{stem}.c");
+            let got = myde_core::build::makefile_use_in(&mk, stem, true, &[], Some(&file));
             assert_eq!(got, myde_core::build::MakeUse::Target(stem.into()), "{abbr}");
         }
     }
@@ -164,7 +165,8 @@ fn gengtk_builds_a_gtk_program_where_gtk_is_installed() {
     if !has("gcc") || !has("make") {
         return eprintln!("gcc/make fehlt – übersprungen");
     }
-    let has_gtk = |p: &str| std::process::Command::new("pkg-config").args(["--exists", p]).status().is_ok_and(|s| s.success());
+    let has_gtk =
+        |p: &str| std::process::Command::new("pkg-config").args(["--exists", p]).status().is_ok_and(|s| s.success());
     for (abbr, pkg, src) in [
         ("gengtk4", "gtk4", "#include <gtk/gtk.h>\nint main(void) { return GTK_MAJOR_VERSION == 4 ? 0 : 1; }\n"),
         ("gengtk3", "gtk+-3.0", "#include <gtk/gtk.h>\nint main(void) { return GTK_MAJOR_VERSION == 3 ? 0 : 1; }\n"),
@@ -195,4 +197,32 @@ fn gengtk_builds_a_gtk_program_where_gtk_is_installed() {
         let out = std::process::Command::new("make").arg("ohne").current_dir(&d).output().unwrap();
         assert!(out.status.success() && d.join("compile_flags.txt").exists(), "{abbr}");
     }
+}
+
+/// Review: exercises named like the Makefile or its own targets never break the folder.
+#[test]
+fn genc_survives_files_named_like_its_targets() {
+    if !has("gcc") || !has("make") {
+        return eprintln!("gcc/make fehlt – übersprungen");
+    }
+    let Some(mk) = expand("genc") else { return eprintln!("Makefile nicht eingebaut – übersprungen") };
+    let d = tmp("genc-names");
+    fs::write(d.join("Makefile"), &mk).unwrap();
+    let main = "int main(void) { return 0; }\n";
+    for f in ["Makefile.c", "clean.c", "aufgabe1.c"] {
+        fs::write(d.join(f), main).unwrap();
+    }
+    // A main() at the end of its line counts too.
+    fs::write(d.join("zwei.c"), "int\nmain\n(void)\n{\n  return 0;\n}\n").unwrap();
+    // A helper that only mentions main( in a comment is no program.
+    fs::write(d.join("hilfe.c"), "/* wird von main() benutzt */\nint hilfe(void) { return 1; }\n").unwrap();
+    let out = std::process::Command::new("make").current_dir(&d).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(fs::read_to_string(d.join("Makefile")).unwrap(), mk, "the Makefile was rebuilt");
+    assert!(d.join("aufgabe1").exists() && d.join("zwei").exists() && !d.join("hilfe").exists());
+    assert!(d.join("clean.c").exists() && !d.join("clean").exists());
+    // `make clean` keeps a given object without a source.
+    fs::write(d.join("gegeben.o"), "kein Quelltext dazu").unwrap();
+    assert!(std::process::Command::new("make").arg("clean").current_dir(&d).status().unwrap().success());
+    assert!(d.join("gegeben.o").exists() && !d.join("aufgabe1").exists());
 }

@@ -1336,11 +1336,13 @@ text = """
 #   make                alle Programme bauen (make -k: weiter, auch wenn eins nicht kompiliert)
 #   make aufgabe1       nur dieses Programm bauen (so baut myDE bei Shift+F10)
 #   make run-aufgabe1   bauen und starten
-#   make clean          Programme und die .o-Dateien der .c-Dateien löschen
+#   make clean          die Programme und die .o-Dateien vorhandener .c-Dateien löschen
 # Hilfsdateien OHNE main() (z. B. liste.c), die JEDES Programm braucht: unter COMMON eintragen
 # (dann darf kein Programm selbst eine Funktion gleichen Namens haben). Braucht nur EIN Programm
 # eine Hilfsdatei, eine eigene Zeile unten ergänzen, z. B.:  aufgabe3: liste.o
 # Jedes Programm hängt von allen .h-Dateien des Ordners ab (Änderung dort: neu bauen).
+# Als Programm zählt eine Datei mit "int main (" oder "main (" am Zeilenanfang (Name nicht
+# run-… oder clean: das sind Ziele hier).
 
 CC     = gcc
 CFLAGS = $cflags:-Wall -Wextra -O -g$
@@ -1348,14 +1350,19 @@ LDLIBS = -lm
 COMMON = $common:$
 
 SRCS  := $$(filter-out $$(COMMON),$$(wildcard *.c))
-# Programme: Dateien mit main(), ohne Mikrocontroller-Code (avr/io.h baut gcc hier nicht)
-MAIN  := (^|[^[:alnum:]_])main[[:space:]]*[(]
-AVR   := $$(shell grep -l '<avr/' $$(SRCS) /dev/null)
-PROGS := $$(basename $$(filter-out $$(AVR),$$(shell grep -l -E '$$(MAIN)' $$(SRCS) /dev/null)))
+# Programme: Dateien mit main(), ohne Mikrocontroller-Code (avr/io.h baut gcc hier nicht) und
+# ohne Namen, die hier schon Ziele sind (clean.c löste sonst "make clean" aus)
+MAIN  := ^[[:space:]]*((int|void)[[:space:]]+)?main[[:space:]]*([(]|$$$$)
+AVR   := $$(shell grep -l -e '<avr/' -- $$(SRCS) /dev/null)
+NOT   := all clean compile_flags Makefile makefile GNUmakefile run-%
+PROGS := $$(filter-out $$(NOT),$$(basename $$(filter-out $$(AVR),$$(shell grep -l -E -e '$$(MAIN)' -- $$(SRCS) /dev/null))))
 OBJS  := $$(COMMON:.c=.o)
 HDRS  := $$(wildcard *.h)
 
 all: $$(PROGS)
+
+# Das Makefile selbst baut keine Regel neu (ein Makefile.c überschriebe es sonst).
+Makefile makefile GNUmakefile: ;
 
 %: %.c $$(OBJS) $$(HDRS)
 \t$$(CC) $$(CFLAGS) $$(CPPFLAGS) -o $$@ $$(filter %.c %.o,$$^) $$(LDFLAGS) $$(LDLIBS)
@@ -1369,8 +1376,9 @@ $$(OBJS):
 run-%: %
 \t./$$<
 
+# Nur .o-Dateien, deren .c-Datei da ist: eine mitgelieferte liste.o ohne liste.c bleibt.
 clean:
-\trm -f $$(PROGS) $$(OBJS) $$(SRCS:.c=.o)
+\trm -f $$(PROGS) $$(patsubst %.c,%.o,$$(wildcard $$(SRCS) $$(COMMON)))
 
 .PHONY: all clean$END$"""
 
@@ -1387,11 +1395,15 @@ text = """
 #   make                alle Programme bauen (make -k: weiter, auch wenn eins nicht kompiliert)
 #   make aufgabe1       nur dieses Programm bauen (so baut myDE bei Shift+F10)
 #   make run-aufgabe1   bauen und starten
-#   make clean          Programme, die .o-Dateien der .c-Dateien und compile_flags.txt löschen
+#   make clean          die Programme und die .o-Dateien vorhandener .c-Dateien löschen
+# compile_flags.txt (für clangd und die Fehleranzeige von myDE, finden so <gtk/gtk.h>)
+# schreibt das Makefile selbst; eine eigene ohne die Zeile -DGEN_MAKEFILE bleibt, wie sie ist.
 # Hilfsdateien OHNE main() (z. B. liste.c), die JEDES Programm braucht: unter COMMON eintragen
 # (dann darf kein Programm selbst eine Funktion gleichen Namens haben). Braucht nur EIN Programm
 # eine Hilfsdatei, eine eigene Zeile unten ergänzen, z. B.:  aufgabe3: liste.o
 # Jedes Programm hängt von allen .h-Dateien des Ordners ab (Änderung dort: neu bauen).
+# Als Programm zählt eine Datei mit "int main (" oder "main (" am Zeilenanfang (Name nicht
+# run-… oder clean: das sind Ziele hier).
 
 CC     = gcc
 CFLAGS = $cflags:-Wall -Wextra -Wno-unused-parameter -O -g$
@@ -1406,14 +1418,19 @@ LDLIBS += $$(shell pkg-config --libs $$(GTK))
 COMMON = $common:$
 
 SRCS  := $$(filter-out $$(COMMON),$$(wildcard *.c))
-# Programme: Dateien mit main(), ohne Mikrocontroller-Code (avr/io.h baut gcc hier nicht)
-MAIN  := (^|[^[:alnum:]_])main[[:space:]]*[(]
-AVR   := $$(shell grep -l '<avr/' $$(SRCS) /dev/null)
-PROGS := $$(basename $$(filter-out $$(AVR),$$(shell grep -l -E '$$(MAIN)' $$(SRCS) /dev/null)))
+# Programme: Dateien mit main(), ohne Mikrocontroller-Code (avr/io.h baut gcc hier nicht) und
+# ohne Namen, die hier schon Ziele sind (clean.c löste sonst "make clean" aus)
+MAIN  := ^[[:space:]]*((int|void)[[:space:]]+)?main[[:space:]]*([(]|$$$$)
+AVR   := $$(shell grep -l -e '<avr/' -- $$(SRCS) /dev/null)
+NOT   := all clean compile_flags Makefile makefile GNUmakefile run-%
+PROGS := $$(filter-out $$(NOT),$$(basename $$(filter-out $$(AVR),$$(shell grep -l -E -e '$$(MAIN)' -- $$(SRCS) /dev/null))))
 OBJS  := $$(COMMON:.c=.o)
 HDRS  := $$(wildcard *.h)
 
 all: compile_flags.txt $$(PROGS)
+
+# Das Makefile selbst baut keine Regel neu (ein Makefile.c überschriebe es sonst).
+Makefile makefile GNUmakefile: ;
 
 %: %.c $$(OBJS) $$(HDRS) | compile_flags.txt
 \t$$(CC) $$(CFLAGS) $$(CPPFLAGS) -o $$@ $$(filter %.c %.o,$$^) $$(LDFLAGS) $$(LDLIBS)
@@ -1424,17 +1441,22 @@ all: compile_flags.txt $$(PROGS)
 # COMMON-Objekte ausdrücklich nennen, sonst nimmt make für die Programme seine eingebaute Regel.
 $$(OBJS):
 
-# Dieselben Flags für clangd und die Fehleranzeige von myDE (finden so <gtk/gtk.h>).
-compile_flags.txt: Makefile
-\tprintf '%s\\n' $$(CFLAGS) > $$@
+# Neu schreiben nur, wenn sie fehlt oder von hier stammt und sich die Flags geändert haben.
+compile_flags.txt: FORCE
+\t@printf '%s\\n' -DGEN_MAKEFILE $$(CFLAGS) > $$@.neu; \\
+\tif [ -e $$@ ] && ! grep -qx -e -DGEN_MAKEFILE $$@; then rm -f $$@.neu; \\
+\telif cmp -s $$@ $$@.neu; then rm -f $$@.neu; else mv $$@.neu $$@; fi
+
+FORCE:
 
 run-%: %
 \t./$$<
 
+# Nur .o-Dateien, deren .c-Datei da ist: eine mitgelieferte liste.o ohne liste.c bleibt.
 clean:
-\trm -f $$(PROGS) $$(OBJS) $$(SRCS:.c=.o) compile_flags.txt
+\trm -f $$(PROGS) $$(patsubst %.c,%.o,$$(wildcard $$(SRCS) $$(COMMON)))
 
-.PHONY: all clean$END$"""
+.PHONY: all clean FORCE$END$"""
 
 [[template]]
 abbr = "gengtk3"
@@ -1449,11 +1471,15 @@ text = """
 #   make                alle Programme bauen (make -k: weiter, auch wenn eins nicht kompiliert)
 #   make aufgabe1       nur dieses Programm bauen (so baut myDE bei Shift+F10)
 #   make run-aufgabe1   bauen und starten
-#   make clean          Programme, die .o-Dateien der .c-Dateien und compile_flags.txt löschen
+#   make clean          die Programme und die .o-Dateien vorhandener .c-Dateien löschen
+# compile_flags.txt (für clangd und die Fehleranzeige von myDE, finden so <gtk/gtk.h>)
+# schreibt das Makefile selbst; eine eigene ohne die Zeile -DGEN_MAKEFILE bleibt, wie sie ist.
 # Hilfsdateien OHNE main() (z. B. liste.c), die JEDES Programm braucht: unter COMMON eintragen
 # (dann darf kein Programm selbst eine Funktion gleichen Namens haben). Braucht nur EIN Programm
 # eine Hilfsdatei, eine eigene Zeile unten ergänzen, z. B.:  aufgabe3: liste.o
 # Jedes Programm hängt von allen .h-Dateien des Ordners ab (Änderung dort: neu bauen).
+# Als Programm zählt eine Datei mit "int main (" oder "main (" am Zeilenanfang (Name nicht
+# run-… oder clean: das sind Ziele hier).
 
 CC     = gcc
 CFLAGS = $cflags:-Wall -Wextra -Wno-unused-parameter -O -g$
@@ -1464,14 +1490,19 @@ LDLIBS += $$(shell pkg-config --libs $$(GTK))
 COMMON = $common:$
 
 SRCS  := $$(filter-out $$(COMMON),$$(wildcard *.c))
-# Programme: Dateien mit main(), ohne Mikrocontroller-Code (avr/io.h baut gcc hier nicht)
-MAIN  := (^|[^[:alnum:]_])main[[:space:]]*[(]
-AVR   := $$(shell grep -l '<avr/' $$(SRCS) /dev/null)
-PROGS := $$(basename $$(filter-out $$(AVR),$$(shell grep -l -E '$$(MAIN)' $$(SRCS) /dev/null)))
+# Programme: Dateien mit main(), ohne Mikrocontroller-Code (avr/io.h baut gcc hier nicht) und
+# ohne Namen, die hier schon Ziele sind (clean.c löste sonst "make clean" aus)
+MAIN  := ^[[:space:]]*((int|void)[[:space:]]+)?main[[:space:]]*([(]|$$$$)
+AVR   := $$(shell grep -l -e '<avr/' -- $$(SRCS) /dev/null)
+NOT   := all clean compile_flags Makefile makefile GNUmakefile run-%
+PROGS := $$(filter-out $$(NOT),$$(basename $$(filter-out $$(AVR),$$(shell grep -l -E -e '$$(MAIN)' -- $$(SRCS) /dev/null))))
 OBJS  := $$(COMMON:.c=.o)
 HDRS  := $$(wildcard *.h)
 
 all: compile_flags.txt $$(PROGS)
+
+# Das Makefile selbst baut keine Regel neu (ein Makefile.c überschriebe es sonst).
+Makefile makefile GNUmakefile: ;
 
 %: %.c $$(OBJS) $$(HDRS) | compile_flags.txt
 \t$$(CC) $$(CFLAGS) $$(CPPFLAGS) -o $$@ $$(filter %.c %.o,$$^) $$(LDFLAGS) $$(LDLIBS)
@@ -1482,17 +1513,22 @@ all: compile_flags.txt $$(PROGS)
 # COMMON-Objekte ausdrücklich nennen, sonst nimmt make für die Programme seine eingebaute Regel.
 $$(OBJS):
 
-# Dieselben Flags für clangd und die Fehleranzeige von myDE (finden so <gtk/gtk.h>).
-compile_flags.txt: Makefile
-\tprintf '%s\\n' $$(CFLAGS) > $$@
+# Neu schreiben nur, wenn sie fehlt oder von hier stammt und sich die Flags geändert haben.
+compile_flags.txt: FORCE
+\t@printf '%s\\n' -DGEN_MAKEFILE $$(CFLAGS) > $$@.neu; \\
+\tif [ -e $$@ ] && ! grep -qx -e -DGEN_MAKEFILE $$@; then rm -f $$@.neu; \\
+\telif cmp -s $$@ $$@.neu; then rm -f $$@.neu; else mv $$@.neu $$@; fi
+
+FORCE:
 
 run-%: %
 \t./$$<
 
+# Nur .o-Dateien, deren .c-Datei da ist: eine mitgelieferte liste.o ohne liste.c bleibt.
 clean:
-\trm -f $$(PROGS) $$(OBJS) $$(SRCS:.c=.o) compile_flags.txt
+\trm -f $$(PROGS) $$(patsubst %.c,%.o,$$(wildcard $$(SRCS) $$(COMMON)))
 
-.PHONY: all clean$END$"""
+.PHONY: all clean FORCE$END$"""
 
 [[template]]
 abbr = "gengtk4"
@@ -1507,11 +1543,15 @@ text = """
 #   make                alle Programme bauen (make -k: weiter, auch wenn eins nicht kompiliert)
 #   make aufgabe1       nur dieses Programm bauen (so baut myDE bei Shift+F10)
 #   make run-aufgabe1   bauen und starten
-#   make clean          Programme, die .o-Dateien der .c-Dateien und compile_flags.txt löschen
+#   make clean          die Programme und die .o-Dateien vorhandener .c-Dateien löschen
+# compile_flags.txt (für clangd und die Fehleranzeige von myDE, finden so <gtk/gtk.h>)
+# schreibt das Makefile selbst; eine eigene ohne die Zeile -DGEN_MAKEFILE bleibt, wie sie ist.
 # Hilfsdateien OHNE main() (z. B. liste.c), die JEDES Programm braucht: unter COMMON eintragen
 # (dann darf kein Programm selbst eine Funktion gleichen Namens haben). Braucht nur EIN Programm
 # eine Hilfsdatei, eine eigene Zeile unten ergänzen, z. B.:  aufgabe3: liste.o
 # Jedes Programm hängt von allen .h-Dateien des Ordners ab (Änderung dort: neu bauen).
+# Als Programm zählt eine Datei mit "int main (" oder "main (" am Zeilenanfang (Name nicht
+# run-… oder clean: das sind Ziele hier).
 
 CC     = gcc
 CFLAGS = $cflags:-Wall -Wextra -Wno-unused-parameter -O -g$
@@ -1522,14 +1562,19 @@ LDLIBS += $$(shell pkg-config --libs $$(GTK))
 COMMON = $common:$
 
 SRCS  := $$(filter-out $$(COMMON),$$(wildcard *.c))
-# Programme: Dateien mit main(), ohne Mikrocontroller-Code (avr/io.h baut gcc hier nicht)
-MAIN  := (^|[^[:alnum:]_])main[[:space:]]*[(]
-AVR   := $$(shell grep -l '<avr/' $$(SRCS) /dev/null)
-PROGS := $$(basename $$(filter-out $$(AVR),$$(shell grep -l -E '$$(MAIN)' $$(SRCS) /dev/null)))
+# Programme: Dateien mit main(), ohne Mikrocontroller-Code (avr/io.h baut gcc hier nicht) und
+# ohne Namen, die hier schon Ziele sind (clean.c löste sonst "make clean" aus)
+MAIN  := ^[[:space:]]*((int|void)[[:space:]]+)?main[[:space:]]*([(]|$$$$)
+AVR   := $$(shell grep -l -e '<avr/' -- $$(SRCS) /dev/null)
+NOT   := all clean compile_flags Makefile makefile GNUmakefile run-%
+PROGS := $$(filter-out $$(NOT),$$(basename $$(filter-out $$(AVR),$$(shell grep -l -E -e '$$(MAIN)' -- $$(SRCS) /dev/null))))
 OBJS  := $$(COMMON:.c=.o)
 HDRS  := $$(wildcard *.h)
 
 all: compile_flags.txt $$(PROGS)
+
+# Das Makefile selbst baut keine Regel neu (ein Makefile.c überschriebe es sonst).
+Makefile makefile GNUmakefile: ;
 
 %: %.c $$(OBJS) $$(HDRS) | compile_flags.txt
 \t$$(CC) $$(CFLAGS) $$(CPPFLAGS) -o $$@ $$(filter %.c %.o,$$^) $$(LDFLAGS) $$(LDLIBS)
@@ -1540,17 +1585,22 @@ all: compile_flags.txt $$(PROGS)
 # COMMON-Objekte ausdrücklich nennen, sonst nimmt make für die Programme seine eingebaute Regel.
 $$(OBJS):
 
-# Dieselben Flags für clangd und die Fehleranzeige von myDE (finden so <gtk/gtk.h>).
-compile_flags.txt: Makefile
-\tprintf '%s\\n' $$(CFLAGS) > $$@
+# Neu schreiben nur, wenn sie fehlt oder von hier stammt und sich die Flags geändert haben.
+compile_flags.txt: FORCE
+\t@printf '%s\\n' -DGEN_MAKEFILE $$(CFLAGS) > $$@.neu; \\
+\tif [ -e $$@ ] && ! grep -qx -e -DGEN_MAKEFILE $$@; then rm -f $$@.neu; \\
+\telif cmp -s $$@ $$@.neu; then rm -f $$@.neu; else mv $$@.neu $$@; fi
+
+FORCE:
 
 run-%: %
 \t./$$<
 
+# Nur .o-Dateien, deren .c-Datei da ist: eine mitgelieferte liste.o ohne liste.c bleibt.
 clean:
-\trm -f $$(PROGS) $$(OBJS) $$(SRCS:.c=.o) compile_flags.txt
+\trm -f $$(PROGS) $$(patsubst %.c,%.o,$$(wildcard $$(SRCS) $$(COMMON)))
 
-.PHONY: all clean$END$"""
+.PHONY: all clean FORCE$END$"""
 
 # ---- Markdown (lang = "markdown") ----
 
