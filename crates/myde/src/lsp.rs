@@ -952,6 +952,15 @@ impl Lsp {
         }
     }
 
+    /// A build changed compile_flags.txt or compile_commands.json (gengtk's Makefile writes one):
+    /// clangd starts again and checks the open files with the new flags. A server given up after
+    /// its crashes stays given up; only „Sprachserver neu starten“ brings it back.
+    pub fn compile_db_changed(&mut self) {
+        for s in self.servers.iter_mut().filter(|s| s.is_clangd() && s.state != LspState::Crashed) {
+            s.restart();
+        }
+    }
+
     /// Soft-fail reset (crate::health): like `restart`, but a server given up after its crashes
     /// stays given up with its count; only „Sprachserver neu starten“ brings it back.
     pub fn reset(&mut self) {

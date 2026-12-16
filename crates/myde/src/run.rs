@@ -141,6 +141,30 @@ pub struct RunState {
     /// List of the programs myDE's automatic build wrote (`build::record_auto_build`), in the
     /// state folder per project: after make/CMake an unchanged one is none of theirs.
     pub(crate) auto_builds: PathBuf,
+    /// compile_flags.txt / compile_commands.json the build may write, as they were at its start.
+    compile_dbs: Vec<(PathBuf, Option<FileStamp>)>,
+}
+
+/// What tells a file apart after a write: size, change time and inode (`mv x.neu x` too).
+type FileStamp = (u64, i64, i64, u64);
+
+fn file_stamp(p: &Path) -> Option<FileStamp> {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::metadata(p).ok()?;
+    Some((m.len(), m.mtime(), m.mtime_nsec(), m.ino()))
+}
+
+/// The compile databases of build root `root` (the Makefile's or CMakeLists' folder, where
+/// gengtk's Makefile and CMake write them), each with its stamp.
+fn compile_dbs(root: &Path) -> Vec<(PathBuf, Option<FileStamp>)> {
+    ["compile_flags.txt", "compile_commands.json", "build/compile_commands.json"]
+        .map(|n| root.join(n))
+        .into_iter()
+        .map(|p| {
+            let stamp = file_stamp(&p);
+            (p, stamp)
+        })
+        .collect()
 }
 
 impl RunState {
@@ -179,6 +203,7 @@ impl Default for RunState {
             automatic: false,
             workspaces: Vec::new(),
             auto_builds: PathBuf::new(),
+            compile_dbs: Vec::new(),
         }
     }
 }
@@ -834,6 +859,7 @@ impl App {
             }
             _ => None,
         };
+        self.run.compile_dbs = compile_dbs(&self.build_root(&target.file));
         self.run.target = Some(target);
         self.show_run(run);
         if self.run.target.as_ref().is_some_and(|t| t.plain) {
@@ -907,7 +933,19 @@ impl App {
         printed.into_iter().map(|l| l.1).collect()
     }
 
+    /// After a build (also a failed or stopped one: gengtk's Makefile writes compile_flags.txt
+    /// before it compiles): changed compile flags reach clangd and the gcc check at once, not
+    /// only after the next edit.
+    fn compile_dbs_check(&mut self) {
+        let before = std::mem::take(&mut self.run.compile_dbs);
+        if before.iter().any(|(p, stamp)| file_stamp(p) != *stamp) {
+            self.lsp.compile_db_changed();
+            self.recheck_c_files();
+        }
+    }
+
     fn build_failed(&mut self, code: Option<i32>) {
+        self.compile_dbs_check();
         self.run.phase = Phase::Idle;
         self.run.pending.clear();
         self.run.console.line_start();
@@ -953,6 +991,7 @@ impl App {
     }
 
     fn build_done(&mut self) {
+        self.compile_dbs_check();
         // The automatic build (also „wie in der Aufgabe“) wrote its program: noted with its stamp.
         if let Some(p) = self.run.target.as_ref().filter(|t| t.kind == Kind::Auto).and_then(|t| t.program.as_ref()) {
             build::record_auto_build(&self.run.auto_builds, p);

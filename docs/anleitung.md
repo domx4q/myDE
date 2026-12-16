@@ -661,7 +661,11 @@ Makefile im Projektordner verwenden: in einer leeren Datei `Makefile` die Vorlag
 `gengtk3`) + `Tab` – jede `.c`-Datei mit `main()` wird ein eigenes Programm, `compile_flags.txt`
 schreibt sie mit. Beispielprojekt: [`docs/beispiele/gtk/`](beispiele/gtk/) (Makefile
 und `main.c`, apt: `make gcc pkg-config libgtk-4-dev`). Das Makefile schreibt auch
-`compile_flags.txt`, damit clangd und die Fehleranzeige `<gtk/gtk.h>` finden. Nach `make` startet
+`compile_flags.txt`, damit clangd und die Fehleranzeige `<gtk/gtk.h>` finden. Ändert ein Bau
+(`Shift+F10`, `Ctrl+F9`, auch ein fehlgeschlagener) `compile_flags.txt` oder `compile_commands.json`
+im Projektordner, startet clangd neu und die offenen C-Dateien werden mit den neuen Flags geprüft;
+ebenso beim Speichern von `compile_flags.txt` in myDE. Ein `make` im Terminal (`Alt+F12`) bemerkt
+myDE nicht: dann einmal ein Zeichen tippen und löschen. Nach `make` startet
 myDE das Programm, das wie die geöffnete Datei heißt (`main.c` → `main`), sonst das neueste.
 Ein Programm, das myDEs automatischer Bau (oder „Ausführen wie in der Aufgabe“) geschrieben hat,
 zählt dabei nicht, solange es unverändert ist: myDE merkt sich Pfad, Zeitstempel und Größe jedes

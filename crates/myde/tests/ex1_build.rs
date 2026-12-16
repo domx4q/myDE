@@ -564,8 +564,9 @@ fn an_exercise_beside_a_cmake_project_builds_itself() {
 /// automatic build with `debug_cflags` (-O0 -g), never with `-O3`.
 #[test]
 fn shift_f9_beside_a_foreign_makefile_builds_for_the_debugger() {
-    if !has("gcc") {
-        return eprintln!("gcc fehlt – übersprungen");
+    // Without gdb Shift+F9 only says so and builds nothing (the mutation-test runner has none).
+    if !has("gcc") || !has("gdb") {
+        return eprintln!("gcc oder gdb fehlt – übersprungen");
     }
     let root = tmp("dbg", "");
     fs::write(root.join("config/config.toml"), "[lsp]\ncommand = []\n[build]\ncflags = [\"-Wall\", \"-O3\"]\n")
