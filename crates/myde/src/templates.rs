@@ -287,12 +287,12 @@ mod tests {
         d
     }
 
-    const SPEC_LIST: [&str; 67] = [
+    const SPEC_LIST: [&str; 68] = [
         "args", "avr", "bclr", "bitarr", "bset", "bsort", "btog", "btst", "cmp", "darr", "date", "def", "dlist", "do",
         "en", "fgl", "fifo", "fn", "fop", "foreach", "fori", "forl", "forr", "fpf", "gc", "gsort", "gtk", "gtk3",
-        "gtkb", "guard", "if", "ife", "inc", "incl", "isr", "ldel", "list", "lrev", "main", "maina", "mal", "node",
-        "obj", "objt", "pa", "pbin", "pbm", "pbmx", "pf", "phex", "pop", "prog", "push", "pxbm", "qs", "sf", "sins",
-        "st", "strins", "sw", "swap", "tern", "tgraf", "tins", "tpr", "vmt", "while",
+        "gtkb", "guard", "if", "ife", "inc", "incl", "isr", "ldel", "ldelv", "list", "lrev", "main", "maina", "mal",
+        "node", "obj", "objt", "pa", "pbin", "pbm", "pbmx", "pf", "phex", "pop", "prog", "push", "pxbm", "qs", "sf",
+        "sins", "st", "strins", "sw", "swap", "tern", "tgraf", "tins", "tpr", "vmt", "while",
     ];
 
     #[test]

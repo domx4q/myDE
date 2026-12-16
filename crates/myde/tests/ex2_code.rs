@@ -188,6 +188,17 @@ fn list_templates_insert_delete_and_reverse() {
     assert_eq!(out, "3 5 7 137 \n7 137 \n[137][1][7]\n1 7 \n");
 }
 
+/// `ldelv`: delete by value, also the first element; a missing value deletes nothing.
+#[test]
+fn list_delete_by_content_template() {
+    let main = "int main(void) {\n    node *first = new_node(3);\n    insert_into_list(new_node(5), first);\n    \
+                insert_into_list(new_node(7), first->next);\n    printf(\"%d\", delete_by_content(5, &first));\n    \
+                printf(\"%d\", delete_by_content(3, &first));\n    printf(\"%d \", delete_by_content(42, &first));\n    \
+                output_list(first);\n    return 0;\n}\n";
+    let Some(out) = run(&["list", "ldelv"], main) else { return };
+    assert_eq!(out, "110 7 \n");
+}
+
 /// `node` alone gives the list node with `content` and `next`.
 #[test]
 fn node_template_has_content_and_next() {
@@ -362,13 +373,13 @@ fn string_insert_template_inserts_at_position_and_sorted() {
     assert_eq!(out, "Hallo Welt\nabcd!\n");
 }
 
-/// `phex`: hexadecimal without `%x`, no leading zeros, 0 as "0".
+/// `phex`: hexadecimal without `%x`, always 8 digits with leading zeros.
 #[test]
 fn print_hex_template_prints_without_x_format() {
     let main = "int main(void) {\n    print_hex(0xcafe42);\n    printf(\" \");\n    print_hex(0);\n    printf(\" \");\n    \
                 print_hex(0xffffffff);\n    printf(\"\\n\");\n    return 0;\n}\n";
     let Some(out) = run(&["phex"], main) else { return };
-    assert_eq!(out, "cafe42 0 ffffffff\n");
+    assert_eq!(out, "00cafe42 00000000 ffffffff\n");
 }
 
 /// `tgraf`: points land in the array, `display` prints it; points outside are refused.
@@ -490,6 +501,7 @@ fn new_c_templates_have_descriptions() {
         ("fifo", "fifo"),
         ("list", "liste"),
         ("ldel", "delete_from_list"),
+        ("ldelv", "delete_by_content"),
         ("lrev", "reverse_list"),
         ("dlist", "doppelt"),
         ("tins", "baum"),

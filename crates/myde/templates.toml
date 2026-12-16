@@ -433,6 +433,26 @@ void delete_from_list(node *what, node **first) {
 $END$"""
 
 [[template]]
+abbr = "ldelv"
+description = "Liste: delete_by_content(content, &first) löscht das erste Element mit diesem Wert"
+text = """
+/* löscht das erste Element mit diesem content und gibt es frei: 1 = gelöscht, 0 = nicht gefunden.
+   Aufruf delete_by_content(5, &first); pp zeigt auf den Zeiger, der auf das Element zeigt
+   (first selbst oder ein next) – so geht auch das erste Element ohne Sonderfall */
+int delete_by_content(int content, node **first) {
+\tfor (node **pp = first; *pp != NULL; pp = &(*pp)->next) {
+\t\tif ((*pp)->content == content) {
+\t\t\tnode *del = *pp;
+\t\t\t*pp = del->next;
+\t\t\tfree(del);
+\t\t\treturn 1;
+\t\t}
+\t}
+\treturn 0;
+}
+$END$"""
+
+[[template]]
 abbr = "lrev"
 description = "Liste umkehren: reverse_list(&first), O(n), ohne neuen Speicher"
 text = """
@@ -1174,23 +1194,18 @@ $END$"""
 
 [[template]]
 abbr = "phex"
-description = "print_hex(uint32_t x): Zahl hexadezimal ausgeben ohne %x"
+description = "print_hex(uint32_t x): Zahl hexadezimal ausgeben ohne %x (8 Ziffern, führende Nullen)"
 text = """
 #include <stdint.h>
 
-/* gibt x hexadezimal aus, ohne führende Nullen (0 als "0"), ohne printf-%x:
-   x % 16 ist die letzte Ziffer – die Ziffern kommen also von hinten und
-   werden erst gesammelt, dann rückwärts ausgegeben */
+/* gibt x hexadezimal mit allen 8 Ziffern aus (führende Nullen), ohne printf-%x:
+   Ziffer i (von links) sind die Bits 4 * (7 - i) bis 4 * (7 - i) + 3,
+   also (x >> 4 * (7 - i)) & 0xf */
 void print_hex(uint32_t x) {
-\tchar digits[8];               /* 32 Bit = höchstens 8 Hex-Ziffern */
-\tint n = 0;
-\tdo {
-\t\tint d = x % 16;
-\t\tdigits[n++] = d < 10 ? '0' + d : 'a' + d - 10;
-\t\tx /= 16;
-\t} while (x != 0);
-\twhile (n > 0)                 /* mit führenden Nullen: vorher bis n == 8 '0' anhängen */
-\t\tprintf("%c", digits[--n]);
+\tfor (int i = 0; i < 8; i++) {
+\t\tint d = (x >> 4 * (7 - i)) & 0xf;
+\t\tprintf("%c", d < 10 ? '0' + d : 'a' + d - 10);
+\t}
 }
 $END$"""
 
