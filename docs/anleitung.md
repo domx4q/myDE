@@ -533,7 +533,7 @@ Vorschlagsliste offen, übernimmt das erste `Tab` den Vorschlag), gleiche Felder
 | Rust | `main` `fn` `fori` `for` `match` `st` `impl` `test` `pl` |
 | JavaScript, TypeScript | `fn` `af` (Pfeilfunktion) `cl` `fori` `forof` `if` `try` `cls` |
 | Shell | `sh` `if` `ife` `for` `fori` `while` `case` `fn` `args` |
-| SQL | `sel` `selj` `selg` `ins` `upd` `del` `ct` `fk` `view` `tx` (BEGIN … COMMIT) `trig` (Trigger mit Protokolltabelle, SQLite) · PostgreSQL: `pg` `ctpg` `insr` `ups` `fnpg` (PL/pgSQL-Funktion) `proc` (Prozedur) |
+| SQL | `sel` `selj` `selg` `ins` `upd` `del` `ct` `fk` `view` `tx` (BEGIN … COMMIT) `trig` (Trigger mit Protokolltabelle, SQLite) · PostgreSQL: `pg` `ctpg` `insr` `ups` `fnpg` (PL/pgSQL-Funktion) `proc` (Prozedur, z. B. `transfer`) `trigpg` (Trigger `log_change` mit Protokolltabelle) |
 | Makefile | `make` (Gerüst für ein C-Programm) `rule` · allgemeine Makefiles, jede `.c`-Datei mit `main()` ein eigenes Programm (mehrere Aufgaben in einem Ordner): `genc` (C) `gengtk` (GTK 4, sonst 3) `gengtk3` `gengtk4` |
 | Markdown | `code` `tbl` · Klausur: `kl` (Antwortdatei mit Name, Matrikelnummer, Aufgabe 1) `aufg` (weitere Aufgabe) |
 

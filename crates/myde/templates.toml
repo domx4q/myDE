@@ -1817,14 +1817,42 @@ $$$$ LANGUAGE plpgsql;"""
 [[template]]
 abbr = "proc"
 lang = "sql"
-description = "Prozedur mit LANGUAGE sql (PostgreSQL, Aufruf mit CALL)"
+description = "Prozedur mit LANGUAGE sql (PostgreSQL, Aufruf mit CALL), z. B. transfer(sender, receiver, amount)"
 runs = ["postgres"]
 text = """
-CREATE OR REPLACE PROCEDURE $NAME:p$($PARAMS:x INTEGER$)
+CREATE OR REPLACE PROCEDURE $NAME:transfer$($PARAMS:IN sender INTEGER, IN receiver INTEGER, IN amount INTEGER$)
 LANGUAGE sql
 AS $$$$
-\t$END$
+\tUPDATE $TABLE:account$ SET $COL:balance$ = $COL$ + amount WHERE id = receiver;
+\tUPDATE $TABLE$ SET $COL$ = $COL$ - amount WHERE id = sender;$END$
 $$$$;"""
+
+[[template]]
+abbr = "trigpg"
+lang = "sql"
+description = "Trigger mit Protokolltabelle (PostgreSQL): Funktion log_change() RETURNS trigger, AFTER UPDATE … FOR EACH ROW"
+runs = ["postgres"]
+text = """
+CREATE TABLE $LOG:account_log$ (
+\tid SERIAL PRIMARY KEY,
+\taccount_id INTEGER,
+\tchange INTEGER,
+\tdatetime TIMESTAMP
+);
+CREATE OR REPLACE FUNCTION $FN:log_change$() RETURNS trigger
+LANGUAGE plpgsql
+AS $$$$
+BEGIN
+\tIF NEW.$COL:balance$ <> OLD.$COL$ THEN
+\t\tINSERT INTO $LOG$ (account_id, change, datetime)
+\t\tVALUES (OLD.id, NEW.$COL$ - OLD.$COL$, now());
+\tEND IF;$END$
+\tRETURN NEW;
+END;
+$$$$;
+CREATE TRIGGER $NAME:after_update_account$
+AFTER UPDATE ON $TABLE:account$
+FOR EACH ROW EXECUTE FUNCTION $FN$();"""
 
 [[template]]
 abbr = "tx"
