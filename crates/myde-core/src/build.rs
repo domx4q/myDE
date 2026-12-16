@@ -1116,12 +1116,15 @@ pub fn detect_for(
         Kind::Make => {}
         k => return (k, None),
     }
+    // A pattern rule (`%: %.c`) names files relative to make's folder: only a file there is
+    // made by name through it.
+    let beside = file.parent().is_some_and(|d| crate::paths::clean(d) == crate::paths::clean(root));
     let usage = match mode {
         MakeMode::Always => MakeUse::Default,
         MakeMode::Never => return without_make(),
         MakeMode::Auto => makefile_in(root)
             .and_then(|m| read(&m))
-            .map_or(MakeUse::Default, |t| makefile_use_with(&t, stem, own_main, upload)),
+            .map_or(MakeUse::Default, |t| makefile_use_in(&t, stem, own_main, upload, beside)),
     };
     match usage {
         MakeUse::Skip(_) => match without_make() {
@@ -1178,6 +1181,13 @@ pub const UPLOAD_TOOLS: [&str; 10] = [
 
 /// `makefile_use` with the upload tools `upload` (the words of a recipe, by file name).
 pub fn makefile_use_with(text: &str, stem: &str, own_main: bool, upload: &[String]) -> MakeUse {
+    makefile_use_in(text, stem, own_main, upload, false)
+}
+
+/// `makefile_use_with` for a file in the Makefile's own folder (`beside`): there a pattern rule
+/// that makes a program from its source (`%: %.c`, one program per file) also makes the file's
+/// program by name, unless the default goal already builds the file into another program.
+pub fn makefile_use_in(text: &str, stem: &str, own_main: bool, upload: &[String], beside: bool) -> MakeUse {
     let mk = Makefile::parse(text);
     // Reading and deciding have a budget each; a Makefile too big for either is unknown, so make
     // as before (like an unreadable one).
@@ -1185,11 +1195,11 @@ pub fn makefile_use_with(text: &str, stem: &str, own_main: bool, upload: &[Strin
         return MakeUse::Default;
     }
     mk.budget.set(MAKE_EXPAND_BUDGET);
-    let usage = decide(&mk, stem, own_main, upload);
+    let usage = decide(&mk, stem, own_main && beside, upload, own_main);
     if mk.budget.get() == 0 { MakeUse::Default } else { usage }
 }
 
-fn decide(mk: &Makefile, stem: &str, own_main: bool, upload: &[String]) -> MakeUse {
+fn decide(mk: &Makefile, stem: &str, by_pattern: bool, upload: &[String], own_main: bool) -> MakeUse {
     let Some(goal) = mk.default_goal() else {
         // The rules may all come from an included file: unknown, so make as before.
         if mk.includes {
@@ -1202,7 +1212,7 @@ fn decide(mk: &Makefile, stem: &str, own_main: bool, upload: &[String]) -> MakeU
     let own = || {
         !stem.is_empty()
             && !seen.contains(stem)
-            && mk.builds_file(stem)
+            && (mk.builds_file(stem) || by_pattern && mk.pattern_builds_file(stem, &seen))
             && mk.builds(stem, 0, &mut std::collections::HashSet::new()) == Builds::Native
     };
     if own() {
@@ -1417,6 +1427,20 @@ impl Makefile {
                         .any(|w| source_of(w, stem) || w.rsplit('/').next() == Some(stem))
                 })
         })
+    }
+
+    /// True if no rule of `stem` has a recipe (`aufgabe3: liste.o` adds a prerequisite), a pattern rule of the Makefile makes it from its own
+    /// source (`%: %.c`, `%: %.o`), and neither the default goal's targets (`seen`) nor any
+    /// explicit rule's prerequisites hold its source or object: then `stem.c` is not a part of
+    /// another program.
+    fn pattern_builds_file(&self, stem: &str, seen: &std::collections::HashSet<String>) -> bool {
+        let part = |w: &String| source_of(w, stem);
+        let explicit = self.rules.iter().filter(|r| !r.targets.iter().any(|t| t.contains('%')));
+        let own_recipe = self.rules_of(stem).any(|r| !r.recipe.is_empty());
+        if own_recipe || seen.iter().any(part) || explicit.flat_map(|r| &r.prereqs).any(part) {
+            return false;
+        }
+        self.pattern_for(stem).is_some_and(|(r, s)| r.prereqs.iter().any(|p| source_of(&p.replacen('%', s, 1), stem)))
     }
 
     /// Adds an assignment or a rule; the index of a rule its recipe lines belong to. Inside a
@@ -2912,5 +2936,68 @@ mod round3_tests {
         std::fs::write(d.join("CMakeLists.txt"), "add_executable(a src/zaehler.c)\n").unwrap();
         assert_eq!(detect_for(&d, &d.join("src/zaehler.c"), true, MakeMode::Auto, &[], &read).0, Kind::CMake);
         std::fs::remove_dir_all(&d).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod pattern_tests {
+    use super::*;
+
+    /// The shape of the general Makefile templates: one program per `.c` file through `%: %.c`,
+    /// the program list computed, helper objects in a variable.
+    const PER_FILE: &str = "CC = gcc\nCFLAGS = -Wall -O $(shell pkg-config --cflags gtk4)\nCOMMON =\n\
+        SRCS := $(filter-out $(COMMON),$(wildcard *.c))\nPROGS := $(basename $(shell grep -l main $(SRCS)))\n\
+        OBJS := $(COMMON:.c=.o)\nHDRS := $(wildcard *.h)\n\nall: $(PROGS)\n\n\
+        %: %.c $(OBJS) $(HDRS)\n\t$(CC) $(CFLAGS) -o $@ $(filter %.c %.o,$^) $(LDLIBS)\n\n\
+        %.o: %.c $(HDRS)\n\t$(CC) $(CFLAGS) -c -o $@ $<\n\n$(OBJS):\n\nrun-%: %\n\t./$<\n\n\
+        clean:\n\trm -f $(PROGS)\n";
+
+    fn beside(m: &str, stem: &str, own_main: bool) -> MakeUse {
+        makefile_use_in(m, stem, own_main, &UPLOAD_TOOLS.map(String::from), true)
+    }
+
+    #[test]
+    fn a_program_per_file_is_made_by_name() {
+        assert_eq!(beside(PER_FILE, "aufgabe3", true), MakeUse::Target("aufgabe3".into()));
+        // Not in the Makefile's folder, or through the old entry point: make as before.
+        assert_eq!(makefile_use_in(PER_FILE, "aufgabe3", true, &[], false), MakeUse::Default);
+        assert_eq!(makefile_use(PER_FILE, "aufgabe3", true), MakeUse::Default);
+        // A helper file without main() has no program of its own.
+        assert_eq!(beside(PER_FILE, "liste", false), MakeUse::Default);
+        // A prerequisite line without a recipe (`aufgabe3: liste.o`) leaves the recipe to the pattern.
+        let m = format!("{PER_FILE}aufgabe3: liste.o\n");
+        assert_eq!(beside(&m, "aufgabe3", true), MakeUse::Target("aufgabe3".into()));
+        // `%: %.o` makes it from its object.
+        let m = "all: $(PROGS)\n%: %.o\n\tgcc -o $@ $^\n";
+        assert_eq!(beside(m, "zaehler", true), MakeUse::Target("zaehler".into()));
+    }
+
+    #[test]
+    fn a_file_that_belongs_to_another_program_keeps_plain_make() {
+        // main.c is part of prog: `make main` would link it alone.
+        let m = "prog: main.o liste.o\n\tgcc -o prog main.o liste.o\n%: %.c\n\tgcc -o $@ $<\n";
+        assert_eq!(beside(m, "main", true), MakeUse::Default);
+        // Only through a variable, and without a recipe of its own (make's built-in link rule).
+        let m = "OBJS = main.o liste.o\nprog: $(OBJS)\n%: %.c\n\tgcc -o $@ $<\n";
+        assert_eq!(beside(m, "main", true), MakeUse::Default);
+        // A rule of its own with a recipe decides as before (here: by name, it builds the file).
+        let m = "all: $(PROGS)\nzaehler: zaehler.c\n\tgcc -o zaehler zaehler.c\n%: %.c\n\tgcc -o $@ $<\n";
+        assert_eq!(beside(m, "zaehler", true), MakeUse::Target("zaehler".into()));
+    }
+
+    #[test]
+    fn patterns_that_do_not_make_the_program_change_nothing() {
+        // `%.o: %.c` and `%.elf: %.c` do not make `stem`; AVR stays the automatic build.
+        let avr = "%.elf: %.c\n\tavr-gcc -mmcu=atmega328p $< -o $@\n\n%.hex: %.elf\n\t\
+            avr-objcopy -O ihex $< $@\n\ndownload:\n\t./download.sh\n";
+        assert!(matches!(beside(avr, "blink", true), MakeUse::Skip(_)));
+        let m = "SRCS = $(wildcard *.c)\nprog: $(SRCS:.c=.o)\n\tgcc -o $@ $^\n%.o: %.c\n\tgcc -c $<\n";
+        assert_eq!(beside(m, "aufgabe", true), MakeUse::Default);
+        // A pattern rule with a cross compiler builds no program for this computer.
+        let m = "all: $(PROGS)\n%: %.c\n\tavr-gcc -mmcu=attiny85 -o $@ $<\n";
+        assert!(!matches!(beside(m, "blink", true), MakeUse::Target(_)));
+        // A pattern from another source (`%: %.S`) does not name the C file.
+        let m = "all: $(PROGS)\n%: %.S\n\tgcc -o $@ $<\n";
+        assert!(!matches!(beside(m, "aufgabe", true), MakeUse::Target(_)));
     }
 }

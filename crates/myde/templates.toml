@@ -1325,6 +1325,233 @@ text = """
 $target$: $deps$
 \t$END$"""
 
+[[template]]
+abbr = "genc"
+lang = "makefile"
+description = "Gen-C: allgemeines Makefile, jede .c-Datei mit main() ein eigenes Programm"
+text = """
+# Allgemeines Makefile für C: jede .c-Datei mit main() wird ein eigenes Programm
+# (aufgabe1.c -> ./aufgabe1). Mehrere Aufgaben im selben Ordner stören sich nicht:
+# keine Datei wird in ein fremdes Programm gelinkt.
+#   make                alle Programme bauen (make -k: weiter, auch wenn eins nicht kompiliert)
+#   make aufgabe1       nur dieses Programm bauen (so baut myDE bei Shift+F10)
+#   make run-aufgabe1   bauen und starten
+#   make clean          Programme und die .o-Dateien der .c-Dateien löschen
+# Hilfsdateien OHNE main() (z. B. liste.c), die JEDES Programm braucht: unter COMMON eintragen
+# (dann darf kein Programm selbst eine Funktion gleichen Namens haben). Braucht nur EIN Programm
+# eine Hilfsdatei, eine eigene Zeile unten ergänzen, z. B.:  aufgabe3: liste.o
+# Jedes Programm hängt von allen .h-Dateien des Ordners ab (Änderung dort: neu bauen).
+
+CC     = gcc
+CFLAGS = $cflags:-Wall -Wextra -O -g$
+LDLIBS = -lm
+COMMON = $common:$
+
+SRCS  := $$(filter-out $$(COMMON),$$(wildcard *.c))
+# Programme: Dateien mit main(), ohne Mikrocontroller-Code (avr/io.h baut gcc hier nicht)
+MAIN  := (^|[^[:alnum:]_])main[[:space:]]*[(]
+AVR   := $$(shell grep -l '<avr/' $$(SRCS) /dev/null)
+PROGS := $$(basename $$(filter-out $$(AVR),$$(shell grep -l -E '$$(MAIN)' $$(SRCS) /dev/null)))
+OBJS  := $$(COMMON:.c=.o)
+HDRS  := $$(wildcard *.h)
+
+all: $$(PROGS)
+
+%: %.c $$(OBJS) $$(HDRS)
+\t$$(CC) $$(CFLAGS) $$(CPPFLAGS) -o $$@ $$(filter %.c %.o,$$^) $$(LDFLAGS) $$(LDLIBS)
+
+%.o: %.c $$(HDRS)
+\t$$(CC) $$(CFLAGS) $$(CPPFLAGS) -c -o $$@ $$<
+
+# COMMON-Objekte ausdrücklich nennen, sonst nimmt make für die Programme seine eingebaute Regel.
+$$(OBJS):
+
+run-%: %
+\t./$$<
+
+clean:
+\trm -f $$(PROGS) $$(OBJS) $$(SRCS:.c=.o)
+
+.PHONY: all clean$END$"""
+
+[[template]]
+abbr = "gengtk"
+lang = "makefile"
+description = "Gen-GTK: wie genc, mit GTK (4, sonst 3) über pkg-config"
+text = """
+# Allgemeines Makefile für C mit GTK 4 oder 3: jede .c-Datei mit main() wird ein eigenes Programm
+# (fenster.c -> ./fenster), Flags und Bibliotheken von GTK kommen über pkg-config
+# (Paket: libgtk-4-dev oder libgtk-3-dev). Programme ohne GTK im selben Ordner bauen genauso.
+# Mehrere Aufgaben im selben Ordner stören sich nicht:
+# keine Datei wird in ein fremdes Programm gelinkt.
+#   make                alle Programme bauen (make -k: weiter, auch wenn eins nicht kompiliert)
+#   make aufgabe1       nur dieses Programm bauen (so baut myDE bei Shift+F10)
+#   make run-aufgabe1   bauen und starten
+#   make clean          Programme, die .o-Dateien der .c-Dateien und compile_flags.txt löschen
+# Hilfsdateien OHNE main() (z. B. liste.c), die JEDES Programm braucht: unter COMMON eintragen
+# (dann darf kein Programm selbst eine Funktion gleichen Namens haben). Braucht nur EIN Programm
+# eine Hilfsdatei, eine eigene Zeile unten ergänzen, z. B.:  aufgabe3: liste.o
+# Jedes Programm hängt von allen .h-Dateien des Ordners ab (Änderung dort: neu bauen).
+
+CC     = gcc
+CFLAGS = $cflags:-Wall -Wextra -Wno-unused-parameter -O -g$
+LDLIBS = -lm
+# GTK 4, wenn installiert, sonst GTK 3; fest wählen: GTK = gtk4 bzw. GTK = gtk+-3.0
+GTK   := $$(shell pkg-config --exists gtk4 && echo gtk4 || echo gtk+-3.0)
+ifeq ($$(shell pkg-config --exists $$(GTK) && echo ja),)
+$$(warning GTK nicht gefunden (Paket libgtk-4-dev) - Programme ohne GTK bauen trotzdem)
+endif
+CFLAGS += $$(shell pkg-config --cflags $$(GTK))
+LDLIBS += $$(shell pkg-config --libs $$(GTK))
+COMMON = $common:$
+
+SRCS  := $$(filter-out $$(COMMON),$$(wildcard *.c))
+# Programme: Dateien mit main(), ohne Mikrocontroller-Code (avr/io.h baut gcc hier nicht)
+MAIN  := (^|[^[:alnum:]_])main[[:space:]]*[(]
+AVR   := $$(shell grep -l '<avr/' $$(SRCS) /dev/null)
+PROGS := $$(basename $$(filter-out $$(AVR),$$(shell grep -l -E '$$(MAIN)' $$(SRCS) /dev/null)))
+OBJS  := $$(COMMON:.c=.o)
+HDRS  := $$(wildcard *.h)
+
+all: compile_flags.txt $$(PROGS)
+
+%: %.c $$(OBJS) $$(HDRS) | compile_flags.txt
+\t$$(CC) $$(CFLAGS) $$(CPPFLAGS) -o $$@ $$(filter %.c %.o,$$^) $$(LDFLAGS) $$(LDLIBS)
+
+%.o: %.c $$(HDRS)
+\t$$(CC) $$(CFLAGS) $$(CPPFLAGS) -c -o $$@ $$<
+
+# COMMON-Objekte ausdrücklich nennen, sonst nimmt make für die Programme seine eingebaute Regel.
+$$(OBJS):
+
+# Dieselben Flags für clangd und die Fehleranzeige von myDE (finden so <gtk/gtk.h>).
+compile_flags.txt: Makefile
+\tprintf '%s\\n' $$(CFLAGS) > $$@
+
+run-%: %
+\t./$$<
+
+clean:
+\trm -f $$(PROGS) $$(OBJS) $$(SRCS:.c=.o) compile_flags.txt
+
+.PHONY: all clean$END$"""
+
+[[template]]
+abbr = "gengtk3"
+lang = "makefile"
+description = "Gen-GTK3: wie genc, mit GTK 3 (gtk+-3.0) über pkg-config"
+text = """
+# Allgemeines Makefile für C mit GTK 3: jede .c-Datei mit main() wird ein eigenes Programm
+# (fenster.c -> ./fenster), Flags und Bibliotheken von GTK kommen über pkg-config
+# (Paket: libgtk-3-dev). Programme ohne GTK im selben Ordner bauen genauso.
+# Mehrere Aufgaben im selben Ordner stören sich nicht:
+# keine Datei wird in ein fremdes Programm gelinkt.
+#   make                alle Programme bauen (make -k: weiter, auch wenn eins nicht kompiliert)
+#   make aufgabe1       nur dieses Programm bauen (so baut myDE bei Shift+F10)
+#   make run-aufgabe1   bauen und starten
+#   make clean          Programme, die .o-Dateien der .c-Dateien und compile_flags.txt löschen
+# Hilfsdateien OHNE main() (z. B. liste.c), die JEDES Programm braucht: unter COMMON eintragen
+# (dann darf kein Programm selbst eine Funktion gleichen Namens haben). Braucht nur EIN Programm
+# eine Hilfsdatei, eine eigene Zeile unten ergänzen, z. B.:  aufgabe3: liste.o
+# Jedes Programm hängt von allen .h-Dateien des Ordners ab (Änderung dort: neu bauen).
+
+CC     = gcc
+CFLAGS = $cflags:-Wall -Wextra -Wno-unused-parameter -O -g$
+LDLIBS = -lm
+GTK    = gtk+-3.0
+CFLAGS += $$(shell pkg-config --cflags $$(GTK))
+LDLIBS += $$(shell pkg-config --libs $$(GTK))
+COMMON = $common:$
+
+SRCS  := $$(filter-out $$(COMMON),$$(wildcard *.c))
+# Programme: Dateien mit main(), ohne Mikrocontroller-Code (avr/io.h baut gcc hier nicht)
+MAIN  := (^|[^[:alnum:]_])main[[:space:]]*[(]
+AVR   := $$(shell grep -l '<avr/' $$(SRCS) /dev/null)
+PROGS := $$(basename $$(filter-out $$(AVR),$$(shell grep -l -E '$$(MAIN)' $$(SRCS) /dev/null)))
+OBJS  := $$(COMMON:.c=.o)
+HDRS  := $$(wildcard *.h)
+
+all: compile_flags.txt $$(PROGS)
+
+%: %.c $$(OBJS) $$(HDRS) | compile_flags.txt
+\t$$(CC) $$(CFLAGS) $$(CPPFLAGS) -o $$@ $$(filter %.c %.o,$$^) $$(LDFLAGS) $$(LDLIBS)
+
+%.o: %.c $$(HDRS)
+\t$$(CC) $$(CFLAGS) $$(CPPFLAGS) -c -o $$@ $$<
+
+# COMMON-Objekte ausdrücklich nennen, sonst nimmt make für die Programme seine eingebaute Regel.
+$$(OBJS):
+
+# Dieselben Flags für clangd und die Fehleranzeige von myDE (finden so <gtk/gtk.h>).
+compile_flags.txt: Makefile
+\tprintf '%s\\n' $$(CFLAGS) > $$@
+
+run-%: %
+\t./$$<
+
+clean:
+\trm -f $$(PROGS) $$(OBJS) $$(SRCS:.c=.o) compile_flags.txt
+
+.PHONY: all clean$END$"""
+
+[[template]]
+abbr = "gengtk4"
+lang = "makefile"
+description = "Gen-GTK4: wie genc, mit GTK 4 (gtk4) über pkg-config"
+text = """
+# Allgemeines Makefile für C mit GTK 4: jede .c-Datei mit main() wird ein eigenes Programm
+# (fenster.c -> ./fenster), Flags und Bibliotheken von GTK kommen über pkg-config
+# (Paket: libgtk-4-dev). Programme ohne GTK im selben Ordner bauen genauso.
+# Mehrere Aufgaben im selben Ordner stören sich nicht:
+# keine Datei wird in ein fremdes Programm gelinkt.
+#   make                alle Programme bauen (make -k: weiter, auch wenn eins nicht kompiliert)
+#   make aufgabe1       nur dieses Programm bauen (so baut myDE bei Shift+F10)
+#   make run-aufgabe1   bauen und starten
+#   make clean          Programme, die .o-Dateien der .c-Dateien und compile_flags.txt löschen
+# Hilfsdateien OHNE main() (z. B. liste.c), die JEDES Programm braucht: unter COMMON eintragen
+# (dann darf kein Programm selbst eine Funktion gleichen Namens haben). Braucht nur EIN Programm
+# eine Hilfsdatei, eine eigene Zeile unten ergänzen, z. B.:  aufgabe3: liste.o
+# Jedes Programm hängt von allen .h-Dateien des Ordners ab (Änderung dort: neu bauen).
+
+CC     = gcc
+CFLAGS = $cflags:-Wall -Wextra -Wno-unused-parameter -O -g$
+LDLIBS = -lm
+GTK    = gtk4
+CFLAGS += $$(shell pkg-config --cflags $$(GTK))
+LDLIBS += $$(shell pkg-config --libs $$(GTK))
+COMMON = $common:$
+
+SRCS  := $$(filter-out $$(COMMON),$$(wildcard *.c))
+# Programme: Dateien mit main(), ohne Mikrocontroller-Code (avr/io.h baut gcc hier nicht)
+MAIN  := (^|[^[:alnum:]_])main[[:space:]]*[(]
+AVR   := $$(shell grep -l '<avr/' $$(SRCS) /dev/null)
+PROGS := $$(basename $$(filter-out $$(AVR),$$(shell grep -l -E '$$(MAIN)' $$(SRCS) /dev/null)))
+OBJS  := $$(COMMON:.c=.o)
+HDRS  := $$(wildcard *.h)
+
+all: compile_flags.txt $$(PROGS)
+
+%: %.c $$(OBJS) $$(HDRS) | compile_flags.txt
+\t$$(CC) $$(CFLAGS) $$(CPPFLAGS) -o $$@ $$(filter %.c %.o,$$^) $$(LDFLAGS) $$(LDLIBS)
+
+%.o: %.c $$(HDRS)
+\t$$(CC) $$(CFLAGS) $$(CPPFLAGS) -c -o $$@ $$<
+
+# COMMON-Objekte ausdrücklich nennen, sonst nimmt make für die Programme seine eingebaute Regel.
+$$(OBJS):
+
+# Dieselben Flags für clangd und die Fehleranzeige von myDE (finden so <gtk/gtk.h>).
+compile_flags.txt: Makefile
+\tprintf '%s\\n' $$(CFLAGS) > $$@
+
+run-%: %
+\t./$$<
+
+clean:
+\trm -f $$(PROGS) $$(OBJS) $$(SRCS:.c=.o) compile_flags.txt
+
+.PHONY: all clean$END$"""
+
 # ---- Markdown (lang = "markdown") ----
 
 [[template]]
