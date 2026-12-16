@@ -772,6 +772,12 @@ Schrift: `fc-match monospace`, sonst DejaVu/Noto/Liberation Mono; eigene mit
 oder dauerhaft in `config.toml` unter `[gui]` (siehe „Farben und Schrift“). Fenster schließen = Beenden wie
 `Ctrl+Shift+Q`. PNG-Bilder in Notizen zeigt nur kitty (PBM/PGM/PPM/XBM als Blockgrafik auch hier).
 
+Das startende Terminal bleibt belegt, solange das Fenster offen ist; meist reicht das eingebaute
+Terminal (`Alt+F12`). Wer es frei haben will, startet abgelöst: `setsid -f myde-gui datei.c`
+(das Terminal darf danach auch zu). Startfehler (keine grafische Sitzung, Schrift) erscheinen dann
+im Terminal nur ohne Umleitung; `>/dev/null 2>&1` verschluckt sie. Nicht `nohup`: myde-gui speichert
+und beendet sich bei SIGHUP trotzdem, und nohup legt `nohup.out` im aktuellen Ordner an.
+
 Im Fenster sehen Dialoge, Popups, Tabs und Eingabefelder wie Fensterelemente aus: Schatten, runde
 Ecken, Kopfleiste, durchgehende Linien, blaue Linie unter dem aktiven Tab. Der Text bleibt im
 festen Raster der Monospace-Schrift.
