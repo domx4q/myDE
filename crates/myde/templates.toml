@@ -296,40 +296,68 @@ text = """fprintf(stderr, "$format:Fehler: %s\\n$", $value$);$END$"""
 
 [[template]]
 abbr = "pbm"
-description = "PBM-Bild (P4) schreiben: bild_schreiben (ganzes Bild aus Textzeilen)"
+description = "PBM-Bild (P4) schreiben: pbm_open, pbm_line, pbm_close (Signaturen wie in der Aufgabe)"
 text = """
 #include <stdio.h>
+#include <stdlib.h>
+#include <stdint.h>
 #include <string.h>
 
-/* Schreibt ein Schwarzweißbild als PBM P4 auf einmal.
-   zeilen[y] hat genau breite Zeichen: ' ' oder '.' = weiß, jedes andere Zeichen = schwarz.
-   Datei: "P4\\nbreite hoehe\\n", dann je Zeile (breite + 7) / 8 Bytes, das linke Pixel
-   im höchsten Bit (0x80), Bit 1 = schwarz, am Zeilenende mit 0 aufgefüllt.
-   Rückgabe 0 = geschrieben, -1 = Fehler (Meldung auf stderr, keine halbe Datei). */
-int bild_schreiben(const char *datei, int breite, int hoehe, const char *zeilen[]) {
-\tFILE *f = fopen(datei, "wb");
-\tif (f == NULL) {
-\t\tperror(datei);
-\t\treturn -1;
+/* PBM P4: "P4\\n<width> <height>\\n", dann je Zeile (width + 7) / 8 Bytes;
+   Bit 1 = schwarz, MSB first (linkes Pixel = 0x80, LSB first wäre 1 << b),
+   Zeilenrest mit 0 aufgefüllt.
+   Benutzung:  pbm_open (14, 14, "test.pbm");
+               pbm_line ("    XXXXXX    ");   (genau width Zeichen, ' ' = weiß)
+               ...                            (genau height Aufrufe)
+               pbm_close ();
+   Ansehen: Bildvorschau (Ctrl+Shift+A „Bildvorschau“) oder hexdump -C test.pbm */
+static FILE *pbm_file = NULL;
+static int pbm_width = 0, pbm_height = 0, line_no = 0;
+
+static void pbm_error(const char *msg) {
+\tfprintf(stderr, "pbm: %s\\n", msg);
+\texit(1);
+}
+
+void pbm_open(int width, int height, char *filename) {
+\tpbm_file = fopen(filename, "wb");
+\tif (pbm_file == NULL) {
+\t\tperror(filename);
+\t\texit(1);
 \t}
-\tfprintf(f, "P4\\n%d %d\\n", breite, hoehe);
-\tfor (int y = 0; y < hoehe; y++) {
-\t\tconst char *z = zeilen[y];
-\t\tif (strlen(z) != (size_t) breite) {
-\t\t\tfprintf(stderr, "%s: Zeile %d hat %zu statt %d Zeichen\\n", datei, y + 1, strlen(z), breite);
-\t\t\tfclose(f);
-\t\t\tremove(datei);
-\t\t\treturn -1;
-\t\t}
-\t\tfor (int x = 0; x < breite; x += 8) {
-\t\t\tunsigned char acht = 0;
-\t\t\tfor (int i = 0; i < 8 && x + i < breite; i++)
-\t\t\t\tif (z[x + i] != ' ' && z[x + i] != '.')
-\t\t\t\t\tacht |= (unsigned char) (0x80 >> i);
-\t\t\tputc(acht, f);
-\t\t}
-\t}
-\treturn fclose(f) == 0 ? 0 : -1;
+\tpbm_width = width;
+\tpbm_height = height;
+\tline_no = 0;
+\tfprintf(pbm_file, "P4\\n%d %d\\n", width, height);
+}
+
+void pbm_line(char *line) {
+\tif (pbm_file == NULL)
+\t\tpbm_error("pbm_line(): PBM-Datei nicht offen (pbm_open fehlt)");
+\tif (line == NULL)
+\t\tpbm_error("pbm_line(): line ist NULL");
+\tif (strlen(line) != (size_t) pbm_width)
+\t\tpbm_error("pbm_line(): Zeilenlänge passt nicht zu width");
+\tif (line_no >= pbm_height)
+\t\tpbm_error("pbm_line(): zu viele Zeilen");
+\tint pbm_bytes = (pbm_width + 7) / 8;   /* Bytes pro Zeile, aufgerundet */
+\tuint8_t buffer[pbm_bytes];
+\tmemset(buffer, 0, sizeof buffer);
+\tfor (int x = 0; x < pbm_width; x++)
+\t\tif (line[x] != ' ')                  /* kein Leerzeichen: Bit setzen */
+\t\t\tbuffer[x / 8] |= 0x80 >> (x % 8);   /* Byte x / 8, Bit x % 8, MSB first */
+\tfwrite(buffer, 1, pbm_bytes, pbm_file);
+\tline_no++;
+}
+
+void pbm_close(void) {
+\tif (pbm_file == NULL)
+\t\tpbm_error("pbm_close(): PBM-Datei nicht offen");
+\tif (line_no < pbm_height)
+\t\tpbm_error("pbm_close(): zu wenige Zeilen");
+\tif (fclose(pbm_file) != 0)
+\t\tperror("pbm_close");
+\tpbm_file = NULL;
 }
 $END$"""
 

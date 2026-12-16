@@ -1073,7 +1073,7 @@ mmv 'von-muster' 'nach-muster'    Muster IMMER quoten (sonst ersetzt die Shell d
   -c           kopieren statt verschieben
 
 Beispiele:
-  mmv "img-20240301.*" "img-20250301.#1"   Datum im Namen ändern, Endung bleibt
+  mmv "img-20251006.*" "img-20261016.#1"   Datum im Namen ändern, Endung bleibt
   mmv -v '*.JPEG' '#l1.jpg'                FOTO.JPEG -> foto.jpg
   mmv -n '* - *.ogg' '#2 - #1.ogg'         Teile tauschen, erst nur ansehen
 Ohne mmv:  for f in *.jpeg; do mv -- "$f" "${f%.jpeg}.jpg"; done
@@ -1110,13 +1110,13 @@ $var ohne Quotes: an Leerzeichen zerlegt, * ? [ ] werden zu Dateinamen.
 Darum immer:  echo "$name"   cp -- "$a" "$b"
 
 Injection über eine Option:
-  echo "Willkommen, NAME." | sed -e s/NAME/$name/
-  Eingabe: x/ -e 1wnotiz.txt -e s/a/b
-  -> sed bekommt 3 Skripte: s/NAME/x/   1wnotiz.txt   s/a/b/
-     1w schreibt Zeile 1 in die Datei notiz.txt – wer Dateien schreiben kann,
+  echo "Sei gegrüßt, @@@!" | sed -e s/@@@/$name/
+  Eingabe: x/ -e 1wtest.txt -e s/foo/bar
+  -> sed bekommt 3 Skripte: s/@@@/x/   1wtest.txt   s/foo/bar/
+     1w schreibt Zeile 1 in die Datei test.txt – wer Dateien schreiben kann,
      kann z. B. Konfigurationen ändern (Admin-Konto anlegen)
 Abhilfe:
-  sed -e "s/NAME/$name/"    ein Argument: sed meldet "Unbekannte Option für »s«"
+  sed -e "s/@@@/$name/"     ein Argument: sed meldet "Unbekannte Option für »s«"
                             (/ & \ in $name wirken aber noch)
   Eingabe prüfen (Whitelist):
     grep -q '^[A-Za-zÄÖÜäöüß]\+$' <<< "$name" || exit 1     (\+: leer geht nicht durch)
@@ -1466,7 +1466,7 @@ Präfix  Maske              Adressen   Hosts (ohne Netz- und Broadcastadresse)
 Netzadresse = IP & Maske (Hostbits 0);  Broadcast = Hostbits alle 1
 Beispiel 10.1.37.5/20: 37 = 0010 0101, Maske 240 = 1111 0000 -> 32
   Netz 10.1.32.0, Broadcast 10.1.47.255, Hosts 10.1.32.1 – 10.1.47.254
-Beispiel 10.20.30.130/25: Netz 10.20.30.128, Broadcast .255, Hosts .129 – .254
+Beispiel 192.168.192.130/25: Netz 192.168.192.128, Broadcast .255, Hosts .129 – .254
 Gleiches Netz?  (A & Maske) == (B & Maske)
 Nachrechnen: sipcalc 10.1.37.5/20 (apt: sipcalc)
 '''
@@ -1569,13 +1569,13 @@ ssh -R [bind:]rport:ziel:zport user@server
   ich verbinde mich mit ziel:zport (ziel aus MEINER Sicht)
 ssh -D 1080 user@server     SOCKS-Proxy: Programme gehen über den Server ins Netz
 -N  nur Tunnel, kein Befehl     -f  in den Hintergrund
-Beispiel: ssh -L 6310:10.8.0.25:631 user@gw
-  http://localhost:6310 hier = Drucker 10.8.0.25:631, vom gw aus erreicht
-Beispiel: ICH sehe den Drucker 10.8.0.25, Rechner B erreicht nur pforte:
-  ssh -R 5000:10.8.0.25:631 user@pforte    B druckt dann über pforte:5000
-  -R lauscht sonst nur auf 127.0.0.1 von pforte; für B die Anbindeadresse nennen:
-  ssh -R 10.9.0.1:5000:10.8.0.25:631 user@pforte
-  (braucht GatewayPorts clientspecified oder yes in sshd_config von pforte)
+Beispiel: ssh -L 8631:192.168.65.47:631 user@gw
+  http://localhost:8631 hier = Drucker 192.168.65.47:631, vom gw aus erreicht
+Beispiel: ICH sehe den Drucker 192.168.65.47, Rechner B erreicht nur fw-b:
+  ssh -R 4242:192.168.65.47:631 user@fw-b      B druckt dann über fw-b:4242
+  -R lauscht sonst nur auf 127.0.0.1 von fw-b; für B die Anbindeadresse nennen:
+  ssh -R 192.168.66.1:4242:192.168.65.47:631 user@fw-b
+  (braucht GatewayPorts clientspecified oder yes in sshd_config von fw-b)
 Ports unter 1024 nur als root.
 '''
 
@@ -1708,7 +1708,7 @@ Beispiele:
   iptables -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
   iptables -A INPUT -p tcp --dport 22 -s 192.168.1.0/24 -j ACCEPT
   iptables -P INPUT DROP
-  iptables -I FORWARD -i eth1 -o wlan0 --source 10.0.0.42 -j ACCEPT
+  iptables -I FORWARD -i eth0 -o ppp0 --source 192.168.0.197 -j ACCEPT
 alt: -m state --state ESTABLISHED;  Debian 13 setzt es intern in nftables um
 Firewall-Arten: Paketfilter, Stateful (Verbindungszustand), Deep Packet Inspection
   (Inhalt), Proxy (stellvertretend)
@@ -1860,8 +1860,8 @@ Symmetrisch: derselbe Schlüssel ver- und entschlüsselt. Schnell.
   Problem: der Schlüsselaustausch
 Asymmetrisch: der öffentliche Schlüssel verschlüsselt (darf jeder haben),
   nur der private entschlüsselt. Langsam. RSA, ElGamal; Diffie-Hellman zum Austausch
-  Grundlage: eine Rechnung, die vorwärts billig ist und rückwärts ohne Geheimnis zu teuer
-  (61 · 89 = 5429 ist leicht, 5429 zu zerlegen schwer)
+  Idee: einfach durchzuführen, schwer rückgängig zu machen
+  (73 · 97 = 7081 ist leicht, 7081 zu zerlegen schwer)
 Hybrid: nur den Schlüssel asymmetrisch austauschen, die Daten symmetrisch
   verschlüsseln (TLS, ssh, gpg)
 Forward Secrecy: je Sitzung ein neuer Schlüssel – ein später gestohlener privater
@@ -2066,27 +2066,21 @@ topic = "Krypto"
 summary = "Cäsar: alle 26 Verschiebungen mit tr ausprobieren; Substitution: Buchstabenhäufigkeit zählen"
 keywords = "cäsar caesar brechen knacken entschlüsseln verschiebung substitution monoalphabetisch häufigkeit buchstabenhäufigkeit häufigkeitsanalyse tr brute force"
 text = '''
-Ohne Schlüssel lesen – zwei Wege:
-  (1) jeden möglichen Schlüssel probieren (geht, wenn es wenige gibt)
-  (2) die Statistik der Sprache nutzen (geht, wenn der Text lang genug ist)
-Verschiebung (Cäsar, Schlüssel k = 1 … 25): Weg (1)
-  g="IJW XJJ QNJLY MJZYJ XYNQQ"
-  abc=ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZ
-  for k in {1..25}; do printf '%2d %s\n' "$k" "$(tr A-Z "${abc:26-k:26}" <<< "$g")"; done
-  ->  5 DER SEE LIEGT HEUTE STILL      (Zeile k: jeder Buchstabe k zurück)
-  Abkürzung über (2): der häufigste Geheimbuchstabe steht meist für E;
-    sein Abstand zu E ist k (hier J -> k = 5).  Zurück mit bekanntem k = 5:
-    tr 'A-Za-z' 'V-ZA-Uv-za-u'
-Beliebige Buchstaben-Tabelle (monoalphabetische Substitution): 26! Schlüssel, Weg (1)
-  scheidet aus – aber ein Klartextbuchstabe wird immer zum selben Geheimbuchstaben,
-  also überlebt die Häufigkeit, Weg (2):
-  grep -o '[[:alpha:]]' geheim.txt | tr a-z A-Z | sort | uniq -c | sort -rn | head
-  Deutsch etwa E N I S R A T D H U (E rund 17 %), Englisch E T A O I N.
-  Danach Hypothesen prüfen: doppelte Buchstaben (EE, SS, LL, NN), Wortenden (-EN, -ER),
-  Dreiergruppe SCH, Wörter aus einem oder zwei Buchstaben.
-  Zuordnung Stück für Stück wachsen lassen, Geratenes klein (vom Rest unterscheidbar):
-    von=JQY; nach=elt; tr "$von" "$nach" < geheim.txt     ->  IeW Xee lNeLt MeZte XtNll
-Periodisch wechselnde Verschiebung (Vigenère): Periode bestimmen, dann je Spalte Weg (2).
+Cäsar (jeder Buchstabe um k verschoben): nur 26 Schlüssel -> alle ausprobieren:
+  t="KHXWH LVW HV VFKRHQ"
+  a=ABCDEFGHIJKLMNOPQRSTUVWXYZ
+  for i in $(seq 0 25); do echo "$i: $(echo "$t" | tr A-Z "${a:i}${a:0:i}")"; done
+  -> Zeile "23: HEUTE IST ES SCHOEN" (23 = 3 zurück: verschlüsselt war k = 3)
+  Kleinbuchstaben mitnehmen: echo "$t" | tr 'A-Za-z' 'D-ZA-Cd-za-c'   (k = 3 vorwärts)
+Monoalphabetische Substitution (beliebige Buchstaben-Tabelle): 26! Schlüssel, aber jeder
+  Klartextbuchstabe wird immer zum selben Geheimbuchstaben -> Häufigkeiten bleiben:
+  grep -o '[A-Za-z]' geheim.txt | tr a-z A-Z | sort | uniq -c | sort -rn
+  Deutsch: E (17 %) N I S R A T D H U …;  Englisch: E T A O I N …
+  Häufigste Paare: ER EN CH DE EI TE;  kurze Wörter: DER DIE UND IST
+  Schrittweise einsetzen, erkannte Buchstaben klein (bleiben unterscheidbar):
+    tr 'QXH' 'ena' < geheim.txt
+Ein Text muss lang genug sein (einige hundert Buchstaben).
+Vigenère (mehrere Verschiebungen im Wechsel): erst Schlüssellänge finden, dann je Spalte Cäsar.
 '''
 
 [[entry]]
@@ -2532,7 +2526,7 @@ keywords = "vereinigung union all zusammenführen untereinander mengen kombinier
 text = '''
 SELECT name FROM studenten
 UNION                     Duplikate entfernt
-SELECT name FROM gaeste;
+SELECT name FROM dozenten;
 
 UNION ALL                 Duplikate bleiben (schneller)
 Beide Teile: gleiche Spaltenanzahl, passende Typen.
@@ -4139,7 +4133,7 @@ summary = "Compiler-Flags einer Bibliothek holen; GTK-Programm übersetzen"
 keywords = "pkg-config gtk kompilieren bibliothek flags cflags libs linken grafik fenster"
 text = '''
 pkg-config --cflags --libs gtk4     -I-Pfade und -l-Bibliotheken ausgeben
-gcc -Wall -O $(pkg-config --cflags gtk4) fenster.c $(pkg-config --libs gtk4) -o fenster
+gcc -Wall -O $(pkg-config --cflags gtk4) hello-gtk.c $(pkg-config --libs gtk4) -o hello-gtk
   die --libs NACH der Quelldatei (der Linker liest von links nach rechts)
 Makefile:
   CFLAGS += $(shell pkg-config --cflags gtk4)
@@ -4459,29 +4453,28 @@ Feststellen:
   uint8_t *p = (uint8_t *) &x;
   printf ("%02x\n", p[0]);     /* 04: Little-Endian, 01: Big-Endian */
 Hexdump zeigt die Speicherreihenfolge: 0x12345678 auf x86 -> 78 56 34 12
-"Für welche Zahl steht c8 4f?"  Kommt darauf an:
-  uint16_t LE 0x4fc8 = 20424,  BE 0xc84f = 51279;  einzeln als int8_t c8 = -56
+"Für welche Zahl steht a3 90?"  Kommt darauf an:
+  uint16_t LE 0x90a3 = 37027,  BE 0xa390 = 41872;  einzeln als int8_t a3 = -93
 Netz: htons / htonl (Host -> Netz = Big-Endian), ntohs / ntohl zurück (arpa/inet.h)
-Zahlen als Text gelesen (printf %s auf ein Zahlenfeld): siehe Zahlen als String ausgeben
+Zahl als Text ausgeben (Klausurmuster): siehe Zahlen als String ausgeben
 '''
 
 [[entry]]
 name = "Zahlen als String ausgeben (%s)"
 topic = "Hardware"
-summary = "Ein Zahlenfeld mit %s ausgeben: Bytes als Text lesen, daraus die Endianness bestimmen"
+summary = "Klausurmuster printf (\"%s\", zahlen): Bytes als Text lesen, Endianness bestimmen"
 keywords = "zahl als string ausgeben printf %s zahlen text hello world trick endianness ascii bytes"
 text = '''
-uint16_t feld[] = { 28493, 28265, 33 };   /* 33 = 0x0021: "!" und das 0-Byte */
-printf ("%s\n", feld);                   -> Moin!
+uint16_t numbers[] = { 25928, …, 0 };   printf ("%s\n", numbers);
 Warnung: %s erwartet char *, bekommt uint16_t * [-Wformat=] – läuft trotzdem.
 Lösung: jede Zahl in Hex, in Bytes zerlegen, Bytes als ASCII lesen:
-  28493 = 0x6f4d  -> Little-Endian im Speicher 4d 6f = "Mo"  (Big-Endian: 6f 4d = "oM")
+  25928 = 0x6548  -> Little-Endian im Speicher 48 65 = "He"  (Big-Endian: 65 48 = "eH")
   Ergibt der Text in LE-Reihenfolge Sinn, ist der Rechner Little-Endian.
-uint32_t statt uint16_t: 0x00006f4d -> 4d 6f 00 00 -> "Mo", dann Schluss (0-Byte)
-uint8_t: 28493 passt nicht -> nur das untere Byte 0x4d bleibt [-Woverflow]
+uint32_t statt uint16_t: 0x00006548 -> 48 65 00 00 -> "He", dann Schluss (0-Byte)
+uint8_t: 25928 passt nicht -> nur das untere Byte 0x48 bleibt [-Woverflow]
 struct mit Füll-Bytes dazwischen: siehe struct-Padding
-Umrechnen:  printf ("%x\n", 28493);   printf ("%c%c\n", 0x4d, 0x6f);
-  Shell: printf '%x\n' 28493    echo "obase=16; 28493" | bc    printf '\x4d\x6f\n'
+Umrechnen:  printf ("%x\n", 25928);   printf ("%c%c\n", 0x48, 0x65);
+  Shell: printf '%x\n' 25928    echo "obase=16; 25928" | bc    printf '\x48\x65\n'
 ASCII: 0x20 Leerz.  0x21 !  0x2c ,  0x30 '0'  0x41 'A'  0x61 'a'  0x0a '\n'  (man ascii)
 '''
 
@@ -4522,7 +4515,7 @@ float / double   4 / 8         4 / 8
 long double      12            16
 uint64_t, double im struct ausgerichtet auf: 4 (-m32)   8 (-m64)
 printf: long %ld, long long %lld, size_t %zu,
-  uint64_t: printf ("v = %" PRIu64 " = 0x%" PRIx64 "\n", v, v);   (inttypes.h; %lx nur bei -m64 richtig)
+  uint64_t: printf ("%" PRIx64 "\n", x);  (#include <inttypes.h>; %lx nur bei -m64 richtig)
 gcc -m32 -Wall x.c     braucht gcc-multilib (apt)
 '''
 
@@ -4573,9 +4566,9 @@ volatile: der Compiler muss die Variable immer im Speicher (RAM) lesen und schre
 darf sie nicht in einem Prozessorregister zwischenspeichern ("nicht wegoptimieren").
 Nötig für
   - Variablen, die eine Interrupt-Routine ändert:
-      volatile uint8_t taste = 0;
-      ISR (INT0_vect) { taste = 1; }
-      while (!taste) ;           /* ohne volatile mit -O evtl. Endlosschleife */
+      volatile uint8_t key_pressed = 0;
+      ISR (INT0_vect) { key_pressed = 1; }
+      while (!key_pressed) ;     /* ohne volatile mit -O evtl. Endlosschleife */
   - I/O-Register: PORTD ist beim ATmega328P (*(volatile uint8_t *) ((0x0B) + 0x20))
 volatile macht nichts atomar und ersetzt keine Thread-Synchronisation.
 '''
@@ -4596,7 +4589,7 @@ AVR ATmega328P (avr-gcc -mmcu=atmega328p, #include <avr/interrupt.h>):
   EICRA = 1 << ISC00 | 1 << ISC01;   INT0 bei steigender Flanke
   EIMSK = 1 << INT0;                 INT0 einschalten
   sei ();                            Interrupts ein
-Gegenstück Busy Waiting (ständig abfragen):  while (!(PINB & (1 << PB4))) ;   /* bis PB4 high */
+Gegenstück Busy Waiting (ständig abfragen):  while ((PINC & 0x02) == 0) ;
 Mit dem Hauptprogramm geteilte Variablen: volatile. ISR kurz halten.
 '''
 
@@ -4662,11 +4655,11 @@ topic = "Hardware"
 summary = "Funktion ruft sich selbst auf: Abbruchbedingung, Fakultät, Türme von Hanoi"
 keywords = "rekursion rekursiv fakultät türme von hanoi selbst aufruf abbruch stack"
 text = '''
-unsigned long fakultaet (unsigned int n)
+int fak (int n)
 {
-  if (n < 2)                         /* Abbruch: 0! = 1! = 1 */
-    return 1;
-  return n * fakultaet (n - 1);      /* -m64: reicht bis 20!, -m32: bis 12! */
+  if (n <= 1)
+    return 1;               /* Abbruchbedingung */
+  return n * fak (n - 1);   /* int reicht bis 12! */
 }
 Türme von Hanoi: n Scheiben von start nach ziel
 void verschiebe (int n, int start, int ziel, int hilf)
@@ -4696,7 +4689,7 @@ P1 (Text): "P1", Breite Höhe, dann je Pixel eine Ziffer 0 oder 1
 Beispiel 10 x 1, Pixel 0 und 9 schwarz:  50 34 0a 31 30 20 31 0a 80 40
   ("P4\n10 1\n", dann 2 Bytes; 6 Füllbits)
 Ansehen: hexdump -C bild.pbm;  display bild.pbm;  pbmtopgm, pnmtopng (apt: netpbm)
-Vorlage in C: Kürzel pbm (Tab) – bild_schreiben (ganzes Bild aus Textzeilen)
+Vorlage in C: Kürzel pbm (Tab) – pbm_open, pbm_line, pbm_close
 '''
 
 [[entry]]
@@ -4724,12 +4717,12 @@ topic = "Hardware"
 summary = "Bytes als Hex mit führender Null, Zahl als Zeichen, Hex-Ziffern von Hand"
 keywords = "printf hex mit führender null %02x %c zeichen byte ascii hexziffer ausgeben ohne %x"
 text = '''
-printf ("%02x", b);           ein Byte als 2 Hex-Ziffern: 0a statt a
+printf ("%02x ", *p);         ein Byte als 2 Hex-Ziffern: 0a statt a
 printf ("%08x", u);           32 Bit, 8 Stellen;  %X Großbuchstaben, %#x mit 0x
 printf ("%c", 72);            Zahl als Zeichen: H;   printf ("%d", 'H')  -> 72
 Bytes eines Objekts ausgeben:
   unsigned char *p = (unsigned char *) &x;
-  for (size_t i = 0; i < sizeof x; i++) printf (" %02x", p[i]);
+  for (size_t i = 0; i < sizeof x; i++) printf ("%02x ", p[i]);
 Hex-Ziffer von Hand:
   ziffer < 10 ? '0' + ziffer : 'a' + ziffer - 10      Ziffern über x % 16 und x / 16
 Zurück: c >= 'a' ? c - 'a' + 10 : c - '0'
@@ -4744,8 +4737,8 @@ keywords = "warnung warning gcc wall erklären compiler meldung format overflow 
 text = '''
 format '%s' expects argument of type 'char *', but argument 2 has type 'uint16_t *' [-Wformat=]
   Format passt nicht zum Typ – printf liest die Bytes trotzdem
-unsigned conversion from 'int' to 'unsigned char' changes value from '28493' to '77' [-Woverflow]
-  Wert passt nicht in den Typ, nur das untere Byte bleibt (0x6f4d -> 0x4d)
+unsigned conversion from 'int' to 'unsigned char' changes value from '25928' to '72' [-Woverflow]
+  Wert passt nicht in den Typ, nur das untere Byte bleibt (0x6548 -> 0x48)
 statement with no effect [-Wunused-value]       z. B. x == 2; statt x = 2;
 too many arguments for format [-Wformat-extra-args]
 suggest parentheses around assignment used as truth value     if (x = n)
