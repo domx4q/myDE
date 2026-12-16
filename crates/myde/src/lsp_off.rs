@@ -26,6 +26,8 @@ impl Lsp {
 
     pub fn restart(&mut self) {}
 
+    pub fn compile_db_changed(&mut self) {}
+
     pub fn reset(&mut self) {}
 
     pub fn ensure_started(&mut self, _docs: &[DocView]) {}

@@ -4694,6 +4694,178 @@ fn declined_compile_flags_still_build_and_are_not_asked_again() {
     assert!(matches!(a.overlay, Overlay::None), "asked once per session");
 }
 
+/// `d/a.c` with a Makefile whose recipe for `a` runs `recipe` (gengtk's Makefile writes
+/// compile_flags.txt that way), and the fake server under the name `server`: only clangd hears
+/// of new compile flags. Returns the record file and the app with the server ready.
+fn make_with_server(d: &Path, recipe: &str, server: &str, script: Value) -> (PathBuf, App) {
+    fs::write(d.join("a.c"), "int main(void) { return 0; }\n").unwrap();
+    fs::write(d.join("Makefile"), format!("a: a.c\n\t{recipe}\n\tcc -o a a.c\n")).unwrap();
+    let rec = fake_lsp(d, &script);
+    let bin = Path::new(env!("CARGO_BIN_EXE_myde")).with_file_name("examples/fake_lsp");
+    std::os::unix::fs::symlink(bin, d.join(server)).unwrap();
+    let cmd = format!("[lsp]\ncommand = [{:?}, {:?}]\n", d.join(server).display(), d.join("script.json").display());
+    fs::write(d.join("config/config.toml"), cmd).unwrap();
+    let mut a = App::new(Options {
+        files: vec![d.join("a.c")],
+        state_dir: d.join("state"),
+        config_dir: d.join("config"),
+        system_clipboard: false,
+    });
+    assert!(pump(&mut a, |a| a.lsp.is_ready()));
+    (rec, a)
+}
+
+/// Ctrl+F9 and the wait for the build's end.
+fn build_only(a: &mut App) {
+    ctrl_f(a, 9);
+    wait_for(a, "build", |a| a.run.phase == Phase::Idle && run_text(a).contains("Gebaut"));
+}
+
+fn opens(rec: &Path) -> usize {
+    recorded(rec).matches("textDocument/didOpen").count()
+}
+
+/// Runs the app (server answers and ticks: a restarted server starts on a tick) until `cond`
+/// holds, at most 10 s.
+fn until(a: &mut App, cond: impl Fn(&App) -> bool) -> bool {
+    let end = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < end {
+        a.poll_lsp();
+        a.tick(Instant::now());
+        a.after_event();
+        if cond(a) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    false
+}
+
+/// Runs the app for `ms` milliseconds (a restart would open the file again meanwhile).
+fn settle(a: &mut App, ms: u64) {
+    let end = Instant::now() + Duration::from_millis(ms);
+    while Instant::now() < end {
+        a.poll_lsp();
+        a.tick(Instant::now());
+        a.after_event();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn a_build_writing_compile_flags_restarts_clangd() {
+    if !has("make") || !has("cc") {
+        return;
+    }
+    let d = tmp("flags-by-make");
+    let (rec, mut a) = make_with_server(&d, "printf -- '-I.\\n' > compile_flags.txt", "clangd", json!({}));
+    // The server records didOpen a moment after it is ready.
+    assert!(until(&mut a, |_| opens(&rec) == 1));
+    build_only(&mut a);
+    assert!(until(&mut a, |_| opens(&rec) == 2), "clangd sees the new flags without an edit");
+    // Built again: make leaves the file as it is, clangd keeps running.
+    fs::write(d.join("Makefile"), "a: a.c\n\tcc -o a a.c\n").unwrap();
+    build_only(&mut a);
+    settle(&mut a, 1000);
+    assert_eq!(opens(&rec), 2, "unchanged flags: no restart");
+}
+
+#[test]
+fn a_failed_build_that_wrote_compile_flags_restarts_clangd_too() {
+    if !has("make") {
+        return;
+    }
+    let d = tmp("flags-by-make-failed");
+    let (rec, mut a) = make_with_server(&d, "printf -- '-I.\\n' > compile_flags.txt; false", "clangd", json!({}));
+    ctrl_f(&mut a, 9);
+    wait_for(&mut a, "build", |a| a.run.phase == Phase::Idle && run_text(a).contains("fehlgeschlagen"));
+    assert!(until(&mut a, |_| opens(&rec) == 2), "gengtk writes the flags before compiling");
+}
+
+#[test]
+fn new_compile_flags_restart_no_other_server() {
+    if !has("make") || !has("cc") {
+        return;
+    }
+    let d = tmp("flags-other-server");
+    let (rec, mut a) = make_with_server(&d, "printf -- '-I.\\n' > compile_flags.txt", "ccls", json!({}));
+    build_only(&mut a);
+    settle(&mut a, 1000);
+    assert_eq!(opens(&rec), 1);
+}
+
+#[test]
+fn new_compile_flags_do_not_bring_back_a_given_up_clangd() {
+    if !has("make") {
+        return;
+    }
+    let d = tmp("flags-crashed");
+    fs::write(d.join("a.c"), "int main(void) { return 0; }\n").unwrap();
+    let script = json!({"exit_on": "textDocument/didOpen"});
+    let (rec, mut a) = {
+        // Ready is never reached: the server dies on every didOpen.
+        fs::write(d.join("Makefile"), "a: a.c\n\tprintf -- '-I.\\n' > compile_flags.txt\n").unwrap();
+        let rec = fake_lsp(&d, &script);
+        let bin = Path::new(env!("CARGO_BIN_EXE_myde")).with_file_name("examples/fake_lsp");
+        std::os::unix::fs::symlink(bin, d.join("clangd")).unwrap();
+        let cmd =
+            format!("[lsp]\ncommand = [{:?}, {:?}]\n", d.join("clangd").display(), d.join("script.json").display());
+        fs::write(d.join("config/config.toml"), cmd).unwrap();
+        let a = App::new(Options {
+            files: vec![d.join("a.c")],
+            state_dir: d.join("state"),
+            config_dir: d.join("config"),
+            system_clipboard: false,
+        });
+        (rec, a)
+    };
+    for _ in 1..5 {
+        assert!(pump(&mut a, |a| lsp_label(a).ends_with("neu…")));
+        a.tick(Instant::now() + Duration::from_secs(31));
+    }
+    assert!(pump(&mut a, |a| lsp_label(a).contains("abgestürzt")), "{}", lsp_label(&a));
+    build_only(&mut a);
+    settle(&mut a, 1000);
+    assert!(lsp_label(&a).contains("abgestürzt"), "only „Sprachserver neu starten“ brings it back");
+    assert_eq!(opens(&rec), 5);
+}
+
+/// Without clangd the gcc check reads compile_flags.txt, but only after an edit: a build that
+/// writes it checks the open files again.
+#[test]
+fn a_build_writing_compile_flags_rechecks_without_clangd() {
+    if !has("make") || !has("gcc") {
+        return;
+    }
+    let d = tmp("flags-offline");
+    config(&d, "");
+    fs::write(d.join("a.c"), "#ifndef MIT\n#error ohne -DMIT\n#endif\nint main(void) { return 0; }\n").unwrap();
+    fs::write(d.join("Makefile"), "a: a.c\n\tprintf -- '-DMIT\\n' > compile_flags.txt\n\tcc -DMIT -o a a.c\n").unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    wait_for(&mut a, "gcc check", |a| !a.docs[0].diags.is_empty());
+    build_only(&mut a);
+    wait_for(&mut a, "check with the new flags", |a| a.docs[0].diags.is_empty());
+}
+
+/// Saving compile_flags.txt in myDE checks the open C files again without clangd too.
+#[test]
+fn saving_compile_flags_rechecks_without_clangd() {
+    if !has("gcc") {
+        return;
+    }
+    let d = tmp("flags-saved-offline");
+    config(&d, "");
+    fs::write(d.join("a.c"), "#ifndef MIT\n#error ohne -DMIT\n#endif\nint main(void) { return 0; }\n").unwrap();
+    fs::write(d.join("compile_flags.txt"), "-Wall\n").unwrap();
+    let mut a = app_in(&d, &["a.c"]);
+    wait_for(&mut a, "gcc check", |a| !a.docs[0].diags.is_empty());
+    a.open(&d.join("compile_flags.txt"));
+    typ(&mut a, "-DMIT\n");
+    key(&mut a, KeyCode::Char('s'), M::CONTROL);
+    assert!(fs::read_to_string(d.join("compile_flags.txt")).unwrap().contains("-DMIT"));
+    wait_for(&mut a, "check with the new flags", |a| a.docs[0].diags.is_empty());
+}
+
 // ---- M4 review fixes ----
 
 #[test]

@@ -615,6 +615,14 @@ impl App {
         format!("{name} nicht bereit")
     }
 
+    /// The C/C++ check without a server (gcc, offline.rs) reads compile_flags.txt anew on each
+    /// run but runs only after an edit: once the flags changed, every C/C++ file is checked again.
+    pub(crate) fn recheck_c_files(&mut self) {
+        for dv in self.docs.iter_mut().filter(|dv| matches!(dv.doc.lang.id, "c" | "cpp")) {
+            dv.syntax_version = None;
+        }
+    }
+
     // ---- saving, journal, external changes ----
 
     /// Saves document `i` if dirty. Returns false on failure or conflict.
@@ -701,6 +709,9 @@ impl App {
                     self.set_error(n);
                 }
                 self.lsp.saved(&path, &self.docs);
+                if path.file_name().is_some_and(|n| n == "compile_flags.txt") {
+                    self.recheck_c_files();
+                }
                 self.git_saved();
                 self.save_bookmarks();
                 self.save_places();
