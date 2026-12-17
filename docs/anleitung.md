@@ -111,6 +111,11 @@ Workspace. Ohne all das ist es der Ordner der Datei.
 
 Einstellungen liegen in `config/` neben dem Programm (`config.toml`, `keymap.xml` im JetBrains-Format,
 `templates.toml` für eigene Live Templates). Fehlt der Ordner, liest myDE `~/.config/myde`.
+`config/` gilt nur, wenn außer dir niemand darin etwas ändern kann: weder der Ordner noch eine Datei
+darin noch ein Ordner darüber darf für Gruppe oder andere beschreibbar sein, und Symlinks sind nicht
+erlaubt. Debian legt neue Ordner und Dateien oft gruppenbeschreibbar an (umask 002). Dann meldet myDE
+„wird ignoriert“ und liest `~/.config/myde`. Beheben: `chmod -R go-w` auf den Ordner des Programms,
+bei einem selbst angelegten Ordner darüber (etwa `~/dl`) auch `chmod go-w ~/dl`.
 `keymap.xml` ergänzt JetBrains' Standard-Keymap. Baut sie auf einer anderen auf (`parent="Eclipse"`, Emacs …),
 gelten nur die Tasten, die in der Datei selbst stehen; myDE meldet das beim Start, ebenso unbekannte Tasten.
 Vertippte Namen und unbrauchbare Werte in `config.toml` nennt die Statusleiste beim Start, ebenso
@@ -867,6 +872,7 @@ dabei.
 Ist myDE einmal installiert, lässt sich fast alles über Dateien im Einstellungsordner ändern – ohne neu
 zu bauen oder zu installieren. Der Ordner ist `MYDE_CONFIG_DIR`, sonst `config/` neben dem Programm,
 sonst `~/.config/myde`; `myde --check` zeigt, welcher gilt, und meldet Fehler in allen Dateien darin.
+`config/` neben dem Programm gilt nur, wenn niemand außer dir darin schreiben kann (siehe „Starten“).
 Kaputte Dateien ändern nichts: myDE nimmt dann die eingebauten Werte und sagt, was nicht stimmt.
 
 | Datei | Was |
