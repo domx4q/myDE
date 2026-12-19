@@ -176,3 +176,17 @@ fn enter_opens_the_change_only_when_it_is_on_screen() {
         assert_eq!(dv.doc.rope().char_to_line(dv.doc.sels().primary().head), line, "home: {home}");
     }
 }
+
+#[test]
+fn a_file_in_the_hex_view_is_compared_by_its_text() {
+    // The hex view's tab holds a dump; the file's text is on disk (saved on the way in).
+    let (d, mut a) = app("hex");
+    a.open(&d.join("b.c"));
+    a.toggle_hex();
+    assert!(a.docs[a.active].hex.is_some());
+    a.activate(0);
+    assert!(myde::actions::dispatch(&mut a, "CompareTwoFiles"));
+    typ(&mut a, "b.c");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert_eq!(shown(&a).1, [" eins", "-zwei", "+ZWEI", " drei", " vier", "+fünf"]);
+}

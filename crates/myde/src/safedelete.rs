@@ -125,9 +125,9 @@ impl App {
         }
     }
 
-    /// The text of `path`: its tab, else the file.
+    /// The text of `path`: its tab, else the file (also for a hex view, which shows a dump).
     fn rope_of(&self, path: &Path) -> Option<Rope> {
-        match self.docs.iter().find(|d| d.doc.path == path) {
+        match self.docs.iter().find(|d| d.doc.path == path && d.hex.is_none()) {
             Some(d) => Some(d.doc.rope().clone()),
             None => crate::refactor::disk_text(path, MAX_BYTES).map(|t| Rope::from_str(&t)),
         }

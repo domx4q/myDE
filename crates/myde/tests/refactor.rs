@@ -629,6 +629,24 @@ fn safe_delete_finds_uses_in_closed_files_clangd_does_not_know() {
 }
 
 #[test]
+fn safe_delete_reads_a_file_in_the_hex_view_from_disk() {
+    // The hex view's tab holds a dump: the use in its file is found in the text on disk.
+    let (d, mut a) =
+        delete_app("sdel-hex", json!([]), |d| json!([loc("a.c", d, 3, 4, 9)]), |d| json!([loc("b.h", d, 0, 4, 9)]));
+    fs::write(d.join("c.c"), "#include \"b.h\"\nint x(void) { return twice(2); }\n").unwrap();
+    a.open(&d.join("c.c"));
+    a.toggle_hex();
+    assert!(a.docs[a.active].hex.is_some());
+    a.activate(0);
+    key(&mut a, KeyCode::Delete, M::ALT);
+    assert!(pump(&mut a, |a| matches!(a.overlay, Overlay::Pick(_))), "{}", status(&a));
+    let rows = pick(&a).1;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(rows[0].contains("c.c:2") && rows[0].contains("return twice(2);"), "{rows:?}");
+    assert_eq!(text(&a), TWICE_C);
+}
+
+#[test]
 fn real_clangd_safe_deletes_an_unused_function_with_its_prototype() {
     if !clangd_available() {
         eprintln!("clangd fehlt – Test übersprungen");
