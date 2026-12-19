@@ -30,7 +30,17 @@ fn len_of(s: &str) -> isize {
 }
 
 pub fn duplicate(doc: &Document) -> Edit {
+    let rope = doc.rope();
+    // Lines a caret duplicates whole: a selection there stays as it is, else its copy would land
+    // in one of the two lines only (or behind the copied line).
+    let caret_lines: Vec<usize> =
+        doc.sels().ranges().iter().filter(|s| s.is_empty()).map(|s| rope.char_to_line(s.head)).collect();
     per_sel(doc, |rope, s| {
+        let (a, b) = (rope.char_to_line(s.from()), rope.char_to_line(s.to()));
+        if !s.is_empty() && caret_lines.iter().any(|l| (a..=b).contains(l)) {
+            let o = |p: usize| p as isize - s.from() as isize;
+            return (Change { from: s.from(), to: s.from(), text: String::new() }, o(s.anchor), o(s.head));
+        }
         if s.is_empty() {
             let line = rope.char_to_line(s.head);
             let (ls, le) = (line_start(rope, line), line_end(rope, line));
@@ -263,6 +273,14 @@ mod tests {
         assert_eq!(cl("# x|\ny"), "x\ny|");
         assert_eq!(cl("#x|\ny"), "x\ny|");
         assert!(run_in("t.py", "|x", comment_block).ends_with("|x"), "Python has no block comment");
+    }
+
+    #[test]
+    fn duplicate_caret_and_selection_on_one_line() {
+        assert_eq!(run("a|b«cd»e", |d| Some(duplicate(d))), "ab«cd»e\na|bcde");
+        assert_eq!(run("a»bc«d|e", |d| Some(duplicate(d))), "a»bc«de\nabcd|e");
+        assert_eq!(run("«ab»c|d\nx", |d| Some(duplicate(d))), "«ab»cd\nabc|d\nx");
+        assert_eq!(run("«ab»\nc|d", |d| Some(duplicate(d))), "ab«ab»\ncd\nc|d");
     }
 
     #[test]
