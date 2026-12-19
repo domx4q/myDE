@@ -1086,32 +1086,47 @@ fn para_object(rope: &Rope, pos: usize, around: bool) -> Option<(usize, usize, b
 }
 
 /// Ctrl+A / Ctrl+X: the number at or after the caret on its line → (from, to, new text).
+/// As in Vim (`nrformats=bin,hex`): `0x1f` counts in hex, keeping its digit count and letter case;
+/// leading zeros of a decimal keep its width (`007` → `008`, no octal).
 pub fn increment(rope: &Rope, pos: usize, delta: i64) -> Option<(usize, usize, String)> {
     let line = rope.char_to_line(pos);
-    let (s, e) = (line_start(rope, line), line_end(rope, line));
-    let digit = |p: usize| p < e && ch(rope, p).is_ascii_digit();
-    let mut a = pos;
-    if digit(a) {
-        while a > s && digit(a - 1) {
-            a -= 1;
+    let s = line_start(rope, line);
+    let chars: Vec<char> = rope.slice(s..line_end(rope, line)).chars().collect();
+    let col = pos - s;
+    let run = |from: usize, f: fn(&char) -> bool| from + chars[from..].iter().take_while(|c| f(c)).count();
+    let mut i = 0;
+    while i < chars.len() {
+        if !chars[i].is_ascii_digit() {
+            i += 1;
+            continue;
         }
-    } else {
-        while a < e && !digit(a) {
-            a += 1;
+        let hex = chars[i] == '0'
+            && matches!(chars.get(i + 1), Some('x' | 'X'))
+            && chars.get(i + 2).is_some_and(char::is_ascii_hexdigit);
+        let end = run(if hex { i + 2 } else { i }, if hex { char::is_ascii_hexdigit } else { char::is_ascii_digit });
+        if end <= col {
+            i = end;
+            continue;
         }
-        if a >= e {
-            return None;
+        if hex {
+            let digits: String = chars[i + 2..end].iter().collect();
+            let n = u64::from_str_radix(&digits, 16).ok()?.wrapping_add(delta as u64);
+            let w = digits.len();
+            let upper =
+                chars[i + 1..end].iter().rev().find(|c| c.is_ascii_alphabetic()).is_some_and(char::is_ascii_uppercase);
+            let num = if upper { format!("{n:0w$X}") } else { format!("{n:0w$x}") };
+            return Some((s + i, s + end, format!("{}{}{num}", chars[i], chars[i + 1])));
         }
+        let neg = i > 0 && chars[i - 1] == '-';
+        let digits: String = chars[i..end].iter().collect();
+        let n: i64 = digits.parse().ok()?;
+        let n = if neg { -n } else { n }.checked_add(delta)?;
+        // Only a written leading zero asks for the width to be kept.
+        let w = if digits.len() > 1 && digits.starts_with('0') { digits.len() } else { 0 };
+        let sign = if n < 0 { "-" } else { "" };
+        return Some((s + i - usize::from(neg), s + end, format!("{sign}{:0w$}", n.unsigned_abs())));
     }
-    let mut b = a;
-    while digit(b) {
-        b += 1;
-    }
-    if a > s && ch(rope, a - 1) == '-' {
-        a -= 1;
-    }
-    let n: i64 = rope.slice(a..b).to_string().parse().ok()?;
-    Some((a, b, n.checked_add(delta)?.to_string()))
+    None
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1430,6 +1445,37 @@ mod tests {
         assert_eq!(increment(&r, pos, 5), Some((2, 4, "2".into())));
         let (r, pos) = at("|abc");
         assert_eq!(increment(&r, pos, 1), None);
+    }
+
+    #[test]
+    fn ctrl_a_counts_hex_and_keeps_leading_zeros() {
+        let inc = |m: &str, d: i64| {
+            let (r, pos) = at(m);
+            increment(&r, pos, d)
+        };
+        assert_eq!(inc("x = |0x0f;", 1), Some((4, 8, "0x10".into())));
+        assert_eq!(inc("0|x0f", 1), Some((0, 4, "0x10".into())));
+        assert_eq!(inc("0x0|f", 1), Some((0, 4, "0x10".into())));
+        assert_eq!(inc("|0xff", 1), Some((0, 4, "0x100".into())));
+        assert_eq!(inc("|0XFE", 1), Some((0, 4, "0XFF".into())));
+        assert_eq!(inc("|0xAb", 1), Some((0, 4, "0xac".into())));
+        assert_eq!(inc("|0x10", -1), Some((0, 4, "0x0f".into())));
+        assert_eq!(inc("|0X10", -1), Some((0, 4, "0X0F".into())));
+        assert_eq!(inc("|-0x2", 1), Some((1, 4, "0x3".into())));
+        assert_eq!(inc("|0x0", -1), Some((0, 3, "0xffffffffffffffff".into())));
+        assert_eq!(inc("a 0xg |12", 1), Some((6, 8, "13".into())));
+        assert_eq!(inc("|0xg", 1), Some((0, 1, "1".into())));
+        assert_eq!(inc("|007", 1), Some((0, 3, "008".into())));
+        assert_eq!(inc("|010", -1), Some((0, 3, "009".into())));
+        assert_eq!(inc("|099", 1), Some((0, 3, "100".into())));
+        assert_eq!(inc("|-007", 1), Some((0, 4, "-006".into())));
+        assert_eq!(inc("|-001", 2), Some((0, 4, "001".into())));
+        assert_eq!(inc("|0", -1), Some((0, 1, "-1".into())));
+        assert_eq!(inc("|-1", 1), Some((0, 2, "0".into())));
+        assert_eq!(inc("|10", -1), Some((0, 2, "9".into())));
+        assert_eq!(inc("12a3|4", 1), Some((3, 5, "35".into())));
+        assert_eq!(inc("12|a34", 1), Some((3, 5, "35".into())));
+        assert_eq!(inc("|99999999999999999999", 1), None);
     }
 
     #[test]
