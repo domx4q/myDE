@@ -218,7 +218,7 @@ mod tests {
         assert_eq!(cells("\u{26a0}\u{fe0f} x\n"), cells("\u{26a0} x\n"));
         assert_eq!(cells("a\u{200d}b\u{200b}c\n"), cells("abc\n"));
         assert_eq!(cells("e\u{301}\n")[0], "e\u{301}", "accents still join");
-        assert_eq!(cells("\u{915}\u{93f}\n")[0], "\u{915}\u{93f}", "other marks too (Devanagari)");
+        assert_eq!(cells("\u{628}\u{64e}\n")[0], "\u{628}\u{64e}", "other marks too (Arabic fatha)");
     }
 
     #[test]
