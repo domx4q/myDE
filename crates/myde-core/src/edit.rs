@@ -49,22 +49,51 @@ pub(crate) fn per_sel(doc: &Document, mut f: impl FnMut(&Rope, Selection) -> (Ch
     let mut last_to = 0usize;
     for s in doc.sels().ranges() {
         let (mut c, a, h) = f(rope, *s);
+        // A change inside text an earlier one already replaced (two carets in one word, a caret
+        // and a selection on one line) is dropped: clipped, its text would be inserted a second
+        // time. Its selection stays where it was.
+        if c.from < last_to && (!c.text.is_empty() || c.to <= last_to) {
+            offs.push((last_to, 0, 0, 0, Some(*s)));
+            changes.push(Change { from: last_to, to: last_to, text: String::new() });
+            continue;
+        }
         // Neighbouring carets may produce overlapping deletions: clip them.
         c.from = c.from.max(last_to);
         c.to = c.to.max(c.from);
         last_to = c.to;
-        offs.push((c.from, a, h, len_of(&c.text) - (c.to - c.from) as isize));
+        offs.push((c.from, a, h, len_of(&c.text) - (c.to - c.from) as isize, None));
         changes.push(c);
     }
     let mut delta = 0isize;
     let mut sels = Vec::with_capacity(offs.len());
-    for (from, a, h, d) in offs {
+    for (from, a, h, d, kept) in offs {
+        if let Some(s) = kept {
+            sels.push(Selection::new(map_kept(&changes, s.anchor), map_kept(&changes, s.head)));
+            continue;
+        }
         let base = from as isize + delta;
         sels.push(Selection::new((base + a).max(0) as usize, (base + h).max(0) as usize));
         delta += d;
     }
     let tx = Transaction::new(rope, changes);
     Edit::new(tx, Selections::new(sels, doc.sels().primary_index()))
+}
+
+/// Maps `pos` through the sorted `changes`. Inside a replaced range it keeps its offset (clipped
+/// to the new text), so a caret in a word whose case changed stays where it was.
+fn map_kept(changes: &[Change], pos: usize) -> usize {
+    let mut delta = 0isize;
+    for c in changes {
+        if pos < c.from || (pos == c.from && c.from == c.to) {
+            break;
+        }
+        let len = c.text.chars().count();
+        if pos < c.to {
+            return (c.from as isize + delta) as usize + (pos - c.from).min(len);
+        }
+        delta += len as isize - (c.to - c.from) as isize;
+    }
+    (pos as isize + delta) as usize
 }
 
 fn unindent_str(indent: &str, st: &Settings) -> String {

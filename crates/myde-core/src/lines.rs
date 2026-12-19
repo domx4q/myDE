@@ -330,6 +330,9 @@ mod tests {
         assert_eq!(run("«abc»", |d| Some(toggle_case(d))), "«ABC»");
         assert_eq!(run("«ABC»", |d| Some(toggle_case(d))), "«abc»");
         assert_eq!(run("fo|o bar", |d| Some(toggle_case(d))), "FO|O bar");
+        // Two carets, or a selection and a caret, in one word change it once.
+        assert_eq!(run("f|o|o bar", |d| Some(toggle_case(d))), "F|O|O bar");
+        assert_eq!(run("«fo»o| bar", |d| Some(toggle_case(d))), "«FO»o| bar");
     }
 
     #[test]
