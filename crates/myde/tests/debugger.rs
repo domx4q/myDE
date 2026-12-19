@@ -262,6 +262,30 @@ fn shift_f9_in_a_file_without_main_debugs_the_last_program() {
     until(&mut a, "end", |a| !a.debug_active());
 }
 
+/// From a header (detected as C) the last program is C++: it must be built with `[build] cxx`,
+/// else gcc links without the C++ library.
+#[cfg(feature = "lang-cpp")]
+#[test]
+fn shift_f9_in_a_header_builds_the_last_cpp_program_with_cxx() {
+    if myde::debug::gdb_check().is_err() {
+        return;
+    }
+    let d = tmp("cpp-header");
+    fs::write(d.join("helfer.h"), "int doppelt(int x);\n").unwrap();
+    let prog = "#include <iostream>\n#include \"helfer.h\"\nint doppelt(int x) { return 2 * x; }\nint main() {\n    std::cout << doppelt(2) << std::endl;\n    return 0;\n}\n";
+    let mut a = app(&d, "main.cpp", prog);
+    key(&mut a, KeyCode::F(10), M::SHIFT);
+    key(&mut a, KeyCode::Esc, M::NONE);
+    until(&mut a, "first run", |a| a.status().is_some_and(|s| s.contains("Code 0") || s.contains("beendet")));
+    a.open(&d.join("helfer.h"));
+    key(&mut a, KeyCode::F(9), M::SHIFT);
+    let target = a.run.target.as_ref().expect("the last program is debugged");
+    assert!(target.file.ends_with("main.cpp"), "{:?}", target.file);
+    assert_eq!(target.steps[0].argv[0], "g++", "{:?}", target.steps[0].argv);
+    until(&mut a, "build and debug end", |a| a.run.phase == myde::run::Phase::Idle && !a.debug_active());
+    assert!(!a.run.console.text().contains("undefined reference"), "{}", a.run.console.text());
+}
+
 #[test]
 fn a_stop_in_a_symlinked_project_uses_the_open_tab() {
     if myde::debug::gdb_check().is_err() {
