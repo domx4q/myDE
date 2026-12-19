@@ -708,7 +708,8 @@ impl App {
                 if let Some(n) = note {
                     self.set_error(n);
                 }
-                self.lsp.saved(&path, &self.docs);
+                // Isolated: a panic in the language server part must not stop saving the others.
+                self.isolate(Part::Lsp, |a| a.lsp.saved(&path, &a.docs));
                 if path.file_name().is_some_and(|n| n == "compile_flags.txt") {
                     self.recheck_c_files();
                 }

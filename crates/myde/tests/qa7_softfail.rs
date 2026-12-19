@@ -189,6 +189,37 @@ fn a_failing_language_server_part_does_not_stop_autosave() {
     assert_eq!(a.health.failures(Part::Lsp), 1);
 }
 
+/// The language server hears of a save inside the save itself: a panic there stays in its part,
+/// and the other tabs are still saved.
+#[test]
+fn a_failing_language_server_part_during_a_save_does_not_stop_saving() {
+    let (d, mut a) = app("save");
+    fs::write(d.join("zwei.c"), "int zwei;\n").unwrap();
+    a.open(&d.join("zwei.c"));
+    typed(&mut a, "b");
+    a.active = 0;
+    typed(&mut a, "a");
+    a.health.inject(Part::Lsp, 1);
+    assert!(a.save_all(), "{}", status(&a));
+    assert_eq!(a.health.failures(Part::Lsp), 1);
+    assert!(saved_text(&d).starts_with('a'));
+    assert!(fs::read_to_string(d.join("zwei.c")).unwrap().starts_with('b'));
+}
+
+/// Answering the compile_flags.txt question restarts the language server: a panic there stays in
+/// its part, and the build still runs.
+#[cfg(feature = "run")]
+#[test]
+fn a_failing_language_server_part_after_creating_compile_flags_does_not_stop_the_build() {
+    let (d, mut a) = app("flags");
+    key(&mut a, KeyCode::F(10), M::SHIFT);
+    a.health.inject(Part::Lsp, 1);
+    a.handle_event(Event::Key(KeyEvent::new(KeyCode::Enter, M::NONE)));
+    assert_eq!(a.health.failures(Part::Lsp), 1, "{}", status(&a));
+    assert!(d.join("compile_flags.txt").is_file());
+    assert_ne!(a.run.phase, myde::run::Phase::Idle, "the build started");
+}
+
 #[test]
 fn every_part_survives_its_failures_and_the_next_normal_events_work() {
     // Keys of everyday use, including the tool windows of every part.
