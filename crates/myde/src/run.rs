@@ -4,6 +4,7 @@
 use crate::actions;
 use crate::app::App;
 use crate::bottom::{DEFAULT_SIZE, marked_text};
+use crate::health::Part;
 use crate::overlay::{ConfirmKind, ConfirmState, Overlay, PickKind, PickState};
 use crate::runconfig::{self, RunConfig};
 use myde_core::Lang;
@@ -939,7 +940,7 @@ impl App {
     fn compile_dbs_check(&mut self) {
         let before = std::mem::take(&mut self.run.compile_dbs);
         if before.iter().any(|(p, stamp)| file_stamp(p) != *stamp) {
-            self.lsp.compile_db_changed();
+            self.isolate(Part::Lsp, |a| a.lsp.compile_db_changed());
             self.recheck_c_files();
         }
     }
@@ -1039,7 +1040,9 @@ impl App {
                 .open(dir.join("compile_flags.txt"))
                 .and_then(|mut f| std::io::Write::write_all(&mut f, b"-Wall\n-Wextra\n-I.\n"));
             match made {
-                Ok(()) => self.lsp.restart(),
+                Ok(()) => {
+                    self.isolate(Part::Lsp, |a| a.lsp.restart());
+                }
                 Err(e) => return self.set_error(format!("compile_flags.txt: {e}")),
             }
             // Planned for the old subproject: build/ and the run configuration move along.
