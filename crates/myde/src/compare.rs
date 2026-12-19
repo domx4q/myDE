@@ -32,9 +32,10 @@ impl App {
         }
     }
 
-    /// Text of `path` as myDE has it: the open tab's (unsaved too), else the file.
+    /// Text of `path` as myDE has it: the open tab's (unsaved too), else the file. A hex view
+    /// holds a dump, and its editor tab was saved on the way in: the file then.
     fn compare_text(&self, path: &Path) -> Result<String, String> {
-        if let Some(d) = self.docs.iter().find(|d| d.doc.path == path) {
+        if let Some(d) = self.docs.iter().find(|d| d.doc.path == path && d.hex.is_none()) {
             return Ok(d.doc.rope().to_string());
         }
         let name = self.rel_text(path);
