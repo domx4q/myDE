@@ -147,8 +147,14 @@ impl App {
         if to == src {
             return Ok(());
         }
-        if !copy && !self.save_under(src) {
-            return Err("Offene Dateien konnten nicht gespeichert werden – nichts verschoben".into());
+        // A copy must carry the unsaved edits too: autosave may not have run yet.
+        if !self.save_under(src) {
+            return Err(if copy {
+                "Offene Dateien konnten nicht gespeichert werden – nichts kopiert"
+            } else {
+                "Offene Dateien konnten nicht gespeichert werden – nichts verschoben"
+            }
+            .into());
         }
         let shown = self.rel_text(src);
         if copy {
