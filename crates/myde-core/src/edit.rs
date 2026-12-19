@@ -8,7 +8,7 @@ use crate::lang::{Lang, Syntax};
 use crate::lexer::{LexState, Tok, lex_line};
 use crate::movement::{next_word_end, prev_word_start};
 use crate::selection::{Selection, Selections};
-use crate::text::{indent_of, is_word_char, line_end, line_start, line_string, next_char, visual_col};
+use crate::text::{indent_of, is_word_char, line_end, line_start, line_string, next_char, prev_char, visual_col};
 use crate::transaction::{Assoc, Change, Transaction};
 use ropey::Rope;
 
@@ -262,7 +262,8 @@ pub fn backspace(doc: &Document, st: &Settings) -> Edit {
             let remove = (before.len() - 1) % st.indent_width() + 1;
             return del(pos - remove, pos);
         }
-        del(pos - 1, pos)
+        // A whole character, as Delete and the caret movement see it (`e` + accent, joined emoji).
+        del(prev_char(rope, pos), pos)
     })
 }
 
@@ -672,6 +673,10 @@ mod tests {
         assert_eq!(bs("ab|c"), "a|c");
         assert_eq!(bs("a«bc»d"), "a|d");
         assert_eq!(bs("|a"), "|a");
+        // Combined characters go whole, as with Delete.
+        assert_eq!(bs("ae\u{301}|b"), "a|b");
+        assert_eq!(bs("x\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}|"), "x|");
+        assert_eq!(bs("a\n|b"), "a|b");
     }
 
     #[test]
