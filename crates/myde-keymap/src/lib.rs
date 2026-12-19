@@ -34,7 +34,8 @@ pub struct Keymap {
     /// Actions the user's keymap lists without a shortcut: they get no key from myDE either
     /// (no legacy fallback, no double Shift).
     cleared: HashSet<String>,
-    /// Keys set on top of the layers by `set_extra` (own actions with a key in config.toml).
+    /// Keys set on top of the layers by `set_extra` (own actions with a key in config.toml), and
+    /// the legacy fallbacks of those actions: the next `set_extra` removes both.
     extra: Vec<(String, KeyStroke)>,
     /// Actions that exist only through `extra` (no layer names them).
     extra_ids: HashSet<String>,
@@ -75,7 +76,9 @@ impl Keymap {
     /// whose shortcuts all need keys such a terminal cannot send gets Alt+Shift with the letter of
     /// its Ctrl+Shift shortcut (never O: Esc O starts a terminal sequence), and each of `extra`
     /// its key, unless an action `used` accepts has that key already. The new key becomes the
-    /// action's first shortcut (menus show it) and its first action. Returns what was added.
+    /// action's first shortcut (menus show it) and its first action. A fallback for an action that
+    /// exists only through `set_extra` goes with its key there. Returns what was added; calling it
+    /// again adds only what is missing.
     pub fn add_legacy_fallbacks(
         &mut self,
         used: &dyn Fn(&str) -> bool,
@@ -116,6 +119,9 @@ impl Keymap {
             };
             self.shortcuts.entry(id.clone()).or_default().insert(0, (k, None));
             self.index.entry((k, None)).or_default().insert(0, i);
+            if self.extra_ids.contains(&id) {
+                self.extra.push((id.clone(), k));
+            }
             added.push((id, k));
         }
         added
@@ -487,6 +493,26 @@ mod tests {
         // A chord prefix as the key: the own action wins, the chord's first key is taken.
         km.set_extra(&want(&[("Own.A", "alt shift 6")]));
         assert_eq!(km.lookup(None, ks("alt shift 6")), Lookup::Actions(vec!["Own.A".into()]));
+    }
+
+    #[test]
+    fn legacy_fallbacks_of_extra_keys_follow_set_extra() {
+        let mut km = Keymap::builtin();
+        let want = |v: &[(&str, &str)]| v.iter().map(|(a, k)| (a.to_string(), ks(k))).collect::<Vec<_>>();
+        let used = |id: &str| id.starts_with("Own.");
+        km.set_extra(&want(&[("Own.A", "control shift Y")]));
+        let added = km.add_legacy_fallbacks(&used, &[]);
+        assert_eq!(added, want(&[("Own.A", "alt shift Y")]));
+        assert!(km.add_legacy_fallbacks(&used, &[]).is_empty(), "nothing twice");
+        // Another key: the old fallback goes with the old key, the new one comes on the next call.
+        km.set_extra(&want(&[("Own.A", "control shift U")]));
+        assert_eq!(km.lookup(None, ks("alt shift Y")), Lookup::None);
+        assert_eq!(km.add_legacy_fallbacks(&used, &[]), want(&[("Own.A", "alt shift U")]));
+        assert_eq!(km.labels("Own.A"), ["Alt+Shift+U", "Ctrl+Shift+U"]);
+        // The action gone: no key of it is left.
+        km.set_extra(&[]);
+        assert_eq!(km.lookup(None, ks("alt shift U")), Lookup::None);
+        assert!(km.shortcuts("Own.A").is_empty());
     }
 
     #[test]

@@ -19,11 +19,7 @@ impl App {
     /// Switches to the keys a legacy terminal can send; called once at start when the terminal
     /// has no kitty keyboard protocol.
     pub fn use_legacy_keys(&mut self) {
-        let alt_shift_s = KeyStroke::new(Mods::ALT.with(Mods::SHIFT), Key::Char('s'));
-        let on: Vec<&str> = crate::actions::IMPLEMENTED.iter().copied().filter(|id| self.action_on(id)).collect();
-        // Own tools count as used: a fallback never takes their key, and they get one too.
-        let used = |id: &str| on.contains(&id) || id.starts_with(crate::tools::PREFIX);
-        let added = self.keymap.add_legacy_fallbacks(&used, &[("SearchEverywhere", alt_shift_s)]);
+        let added = self.add_legacy_fallbacks();
         self.legacy_keys = true;
         // Short for the status bar: "F Suchen" after "Alt+Shift+N Datei" means Alt+Shift+F.
         let named: Vec<String> = HINTED
@@ -35,6 +31,16 @@ impl App {
             })
             .collect();
         self.hint = Some(format!("Ohne kitty: Alt+Shift+{}", named.join(", ")));
+    }
+
+    /// Adds the Alt+Shift keys missing for a legacy terminal; again after the own tools' keys
+    /// changed. Returns what was added.
+    pub(crate) fn add_legacy_fallbacks(&mut self) -> Vec<(String, KeyStroke)> {
+        let alt_shift_s = KeyStroke::new(Mods::ALT.with(Mods::SHIFT), Key::Char('s'));
+        let on: Vec<&str> = crate::actions::IMPLEMENTED.iter().copied().filter(|id| self.action_on(id)).collect();
+        // Own tools count as used: a fallback never takes their key, and they get one too.
+        let used = |id: &str| on.contains(&id) || id.starts_with(crate::tools::PREFIX);
+        self.keymap.add_legacy_fallbacks(&used, &[("SearchEverywhere", alt_shift_s)])
     }
 
     /// The key of `id` for a hint: the user's keymap, and without kitty the replacement key.
