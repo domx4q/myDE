@@ -245,6 +245,10 @@ impl App {
             .filter_map(|(n, t)| KeyStroke::parse_java(&t.key).map(|k| (action_id(n), k)))
             .collect();
         self.keymap.set_extra(&wanted);
+        // set_extra took the tools' fallbacks away with their old keys: new ones for the new keys.
+        if self.legacy_keys {
+            self.add_legacy_fallbacks();
+        }
     }
 
     /// Action ids of the usable tools (Ctrl+Shift+A).
