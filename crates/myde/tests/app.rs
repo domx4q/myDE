@@ -3614,6 +3614,28 @@ fn tree_clipboard_copy_cut_paste_with_name_clash() {
 }
 
 #[test]
+fn copy_carries_unsaved_edits_of_open_files() {
+    // Focusing the tree saves, but an edit can still arrive while it has the focus (a rename in
+    // other files, a workspace edit); autosave waits 2 s, so the copy must save first.
+    let (d, mut a) = project("copy-unsaved");
+    a.open(&d.join("src/free_my_cache.c"));
+    alt(&mut a, '1');
+    insert(&mut a, "/* new */");
+    select_tree(&mut a, "src/free_my_cache.c");
+    ctrl(&mut a, 'c');
+    a.tree.selected = 0;
+    ctrl(&mut a, 'v');
+    assert!(fs::read_to_string(d.join("free_my_cache.c")).unwrap().starts_with("/* new */"), "{:?}", a.status());
+    insert(&mut a, "/* more */");
+    select_tree(&mut a, "src");
+    key(&mut a, KeyCode::F(5), M::NONE);
+    let Overlay::FileOp(st) = &mut a.overlay else { panic!() };
+    st.field = myde_tui::field::TextField::new("src2");
+    key(&mut a, KeyCode::Enter, M::NONE);
+    assert!(fs::read_to_string(d.join("src2/free_my_cache.c")).unwrap().contains("/* more */"));
+}
+
+#[test]
 fn copy_paths_in_editor_and_tree() {
     let (d, mut a) = project("copy-path");
     ctrl_shift(&mut a, 'c');
