@@ -97,9 +97,11 @@ pub fn render_reading(buf: &mut Buffer, area: Rect, v: &ReadingView, theme: &The
                 };
                 let w = c.width().unwrap_or(0) as u16;
                 if w == 0 {
-                    // Combining marks and the like belong to the character before.
+                    // Combining accents belong to the character before; other zero-width chars
+                    // (joiners, variation selectors) are left out, as in the editor: they would
+                    // change how wide the terminal draws that cell.
                     // At most a few per cell: thousands in a row would make every frame slow.
-                    if let Some(px) = last {
+                    if let Some(px) = last.filter(|_| crate::editor::combining(c)) {
                         if buf[(px, y)].symbol().len() < MAX_CELL_BYTES {
                             let sym = format!("{}{c}", buf[(px, y)].symbol());
                             buf[(px, y)].set_symbol(&sym);
@@ -178,6 +180,30 @@ mod tests {
         render_reading(&mut buf, area, &v, &Theme::darcula());
         assert_eq!(buf[(0, 0)].symbol(), "e\u{301}");
         assert_eq!(buf[(1, 0)].symbol(), "x");
+    }
+
+    #[test]
+    fn joiners_and_variation_selectors_are_left_out() {
+        // U+FE0F makes ⚠ two cells wide in many terminals, which would shift the rest of the line.
+        let cells = |src: &str| {
+            let out = render(src, 10);
+            let area = Rect::new(0, 0, 10, 1);
+            let mut buf = Buffer::empty(area);
+            let v = ReadingView {
+                lines: &out.lines,
+                cursor: 0,
+                sel: None,
+                top: 0,
+                hits: &[],
+                current: None,
+                focused: true,
+            };
+            render_reading(&mut buf, area, &v, &Theme::darcula());
+            (0..10).map(|x| buf[(x, 0)].symbol().to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(cells("\u{26a0}\u{fe0f} x\n"), cells("\u{26a0} x\n"));
+        assert_eq!(cells("a\u{200d}b\u{200b}c\n"), cells("abc\n"));
+        assert_eq!(cells("e\u{301}\n")[0], "e\u{301}", "accents still join");
     }
 
     #[test]
