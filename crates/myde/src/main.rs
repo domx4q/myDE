@@ -2,6 +2,7 @@ use myde::actions::IMPLEMENTED;
 use myde::app::Options;
 use myde_core::{journal, paths};
 use myde_keymap::Keymap;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -73,7 +74,7 @@ fn main() -> ExitCode {
         Some("--list-unbound") => {
             let (km, err) = Keymap::load_file(&paths::config_dir().join("keymap.xml"));
             if let Some(e) = err {
-                eprintln!("{e}");
+                let _ = writeln!(std::io::stderr(), "{e}");
             }
             // keymap.xml may bind own tools (`[tools.<name>]`): those that exist are no gap.
             let (cfg, _) = myde::config::Config::load(&paths::config_dir());
@@ -103,7 +104,12 @@ fn main() -> ExitCode {
                 match write_new_private(&base, &r.text) {
                     Ok(out) => println!("{} -> {}", r.doc_path.display(), out.display()),
                     Err(e) => {
-                        eprintln!("{}: {e} (Journal bleibt erhalten: {})", base.display(), r.journal.display());
+                        let _ = writeln!(
+                            std::io::stderr(),
+                            "{}: {e} (Journal bleibt erhalten: {})",
+                            base.display(),
+                            r.journal.display()
+                        );
                         failed = true;
                     }
                 }
@@ -118,7 +124,7 @@ fn main() -> ExitCode {
             let (cfg, err) = myde::config::Config::load(&dir);
             print!("{}", myde::features::overview(&cfg, &dir.join("config.toml")));
             if let Some(e) = err {
-                eprintln!("{e}");
+                let _ = writeln!(std::io::stderr(), "{e}");
                 return ExitCode::FAILURE;
             }
         }
@@ -135,7 +141,7 @@ fn main() -> ExitCode {
             let files = match myde::runtime::files_to_open(args, after_dashes) {
                 Ok(files) => files,
                 Err(e) => {
-                    eprintln!("myde: {e}");
+                    let _ = writeln!(std::io::stderr(), "myde: {e}");
                     return ExitCode::FAILURE;
                 }
             };
@@ -146,7 +152,7 @@ fn main() -> ExitCode {
                 system_clipboard: true,
             };
             if let Err(e) = myde::runtime::run(opts) {
-                eprintln!("myde: {e}");
+                let _ = writeln!(std::io::stderr(), "myde: {e}");
                 return ExitCode::FAILURE;
             }
         }

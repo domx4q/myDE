@@ -54,6 +54,40 @@ fn non_utf8_arguments_do_not_panic() {
     assert_eq!(out.status.code(), Some(1), "{err}");
 }
 
+/// After a hang-up stderr is gone (EIO, or EPIPE as here): the error message on the way out must
+/// not panic (exit code 101), the exit stays a plain failure.
+#[test]
+fn a_closed_stderr_does_not_turn_an_error_exit_into_a_panic() {
+    use std::os::fd::{FromRawFd, OwnedFd};
+    use std::os::unix::process::CommandExt;
+    let d = tmp("closed-stderr");
+    let missing = format!("{}/", d.join("gibtsnicht").display());
+    // A missing folder, and a start without a terminal (run fails).
+    for arg in [missing, d.join("a.c").display().to_string()] {
+        let mut fds = [0; 2];
+        // SAFETY: pipe fills both descriptors; each is owned exactly once below.
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        let (read, write) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+        drop(read);
+        let mut cmd = Command::new(EXE);
+        cmd.arg(&arg)
+            .env("MYDE_STATE_DIR", d.join("state"))
+            .env("MYDE_CONFIG_DIR", d.join("config"))
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::from(write));
+        // SAFETY: setsid is async-signal-safe.
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::setsid();
+                Ok(())
+            });
+        }
+        let status = cmd.status().unwrap();
+        assert_eq!(status.code(), Some(1), "{arg}");
+    }
+}
+
 /// Waits until `--recover` would see the journals in `state` (at most 2 s): a program another
 /// test thread starts holds a copy of a journal's lock until its exec, so the lock can outlive
 /// the drop briefly and the journal would count as in use.
