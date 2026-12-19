@@ -66,6 +66,8 @@ impl TerminalGuard {
                 "braucht ein Terminal ({e}) – dort starten, oder myde-gui für ein eigenes Fenster"
             ))
         })?;
+        // From here on the guard restores the terminal, also when a step below fails.
+        let mut guard = Self { kitty: false };
         let kitty = terminal::supports_keyboard_enhancement().unwrap_or(false);
         let mut out = io::stdout();
         execute!(
@@ -87,8 +89,9 @@ impl TerminalGuard {
                         | KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES
                 )
             )?;
+            guard.kitty = true;
         }
-        Ok(Self { kitty })
+        Ok(guard)
     }
 }
 
