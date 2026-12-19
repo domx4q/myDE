@@ -73,7 +73,7 @@ fn cell_bg(pos: usize, doc: &Document, deco: &Deco, theme: &Theme, line_bg: Colo
 
 /// Combining accents (no width of their own). Joiners and variation selectors are not: they
 /// would change how wide a terminal draws the chars around them.
-pub(crate) fn combining(c: char) -> bool {
+fn combining(c: char) -> bool {
     matches!(c, '\u{300}'..='\u{36F}' | '\u{1AB0}'..='\u{1AFF}' | '\u{1DC0}'..='\u{1DFF}' | '\u{20D0}'..='\u{20FF}' | '\u{FE20}'..='\u{FE2F}')
 }
 
