@@ -36,7 +36,15 @@ pub fn duplicate(doc: &Document) -> Edit {
     let caret_lines: Vec<usize> =
         doc.sels().ranges().iter().filter(|s| s.is_empty()).map(|s| rope.char_to_line(s.head)).collect();
     per_sel(doc, |rope, s| {
-        let (a, b) = (rope.char_to_line(s.from()), rope.char_to_line(s.to()));
+        // The lines the selection's text covers: not one it only starts at the end of, nor one
+        // it only ends at the start of (whole lines selected); its copy does not touch those.
+        let (mut a, mut b) = (rope.char_to_line(s.from()), rope.char_to_line(s.to()));
+        if a < b && s.from() == line_end(rope, a) {
+            a += 1;
+        }
+        if a < b && s.to() == line_start(rope, b) {
+            b -= 1;
+        }
         if !s.is_empty() && caret_lines.iter().any(|l| (a..=b).contains(l)) {
             let o = |p: usize| p as isize - s.from() as isize;
             return (Change { from: s.from(), to: s.from(), text: String::new() }, o(s.anchor), o(s.head));
@@ -281,6 +289,10 @@ mod tests {
         assert_eq!(run("a»bc«d|e", |d| Some(duplicate(d))), "a»bc«de\nabcd|e");
         assert_eq!(run("«ab»c|d\nx", |d| Some(duplicate(d))), "«ab»cd\nabc|d\nx");
         assert_eq!(run("«ab»\nc|d", |d| Some(duplicate(d))), "ab«ab»\ncd\nc|d");
+        // Whole lines selected, a caret on the next line: both are copied.
+        assert_eq!(run("«ab\n»c|d", |d| Some(duplicate(d))), "ab\n«ab\n»cd\nc|d");
+        // A selection from the end of the caret's line: both are copied.
+        assert_eq!(run("a|b«\ncd»", |d| Some(duplicate(d))), "ab\na|b\ncd«\ncd»");
     }
 
     #[test]
