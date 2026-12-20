@@ -77,6 +77,7 @@ Wo nur das Rust der Distribution erlaubt ist (Debian 13: `rustc` 1.85.1 aus apt,
 Funktionen:
 
     sudo apt install rustc cargo build-essential git python3   # falls nicht schon da
+    git clone --branch v1.0.0 https://github.com/domx4q/myDE.git && cd myDE   # Stand der Klausur-PCs
     scripts/system-build.sh            # target/system-pkg/myde/ und myde-system.tar.gz
     scripts/system-build.sh --no-gui   # nur myde
     sudo target/system-pkg/myde/install-system.sh   # nach /usr/local (anderes Ziel als Argument)
@@ -101,7 +102,42 @@ das Skript vor dem Bauen ab.
 
 Die Programme sind an das glibc des Bau-Rechners gebunden, laufen also auf Rechnern mit demselben
 oder neuerem System (Debian 13). `PRUEFSUMME.txt` nennt Rust-Version und SHA-256: Derselbe Stand mit
-demselben Rust-Paket gebaut ergibt auf jedem Debian 13 dieselben Dateien.
+demselben Rust-Paket gebaut ergibt auf jedem Debian 13 dieselben Dateien. Für `v1.0.0`, den Stand
+der Klausur-PCs, mit `rustc 1.85.1` aus Debian 13:
+
+    7b16531a66fbdae00244a86ae3c6adffd9a78a3392dc2f403646052151d6de23  myde
+    333e87dae9443d62131bed7e85269feae9cde942a6ad7f70bf06ce38c8e971d2  myde-gui
+
+Auf jedem Rechner prüfen: `sha256sum /usr/local/bin/myde /usr/local/bin/myde-gui`, und
+`myde --version` zeigt `myde 1.0.0`.
+
+### Einstellungen und Notizen für alle Benutzer
+
+`install-system.sh` legt keine Einstellungen an; ohne weiteres nimmt jeder Benutzer sein
+`~/.config/myde`. Sollen alle Benutzer dieselben Einstellungen und Notizen haben, kommt ein Ordner
+`config/` neben das Programm, also `/usr/local/bin/config/` (bei anderem Ziel `PREFIX/bin/config/`).
+Er gilt dann für jeden, der myDE startet, und geht vor `~/.config/myde`:
+
+    config/config.toml       Einstellungen (Vorlage: dist/config.toml)
+    config/keymap.xml        Tasten
+    config/templates.toml    eigene Live Templates
+    config/glossary.toml     eigene Glossar-Einträge
+    config/notes/            Notizen (Markdown, C-Dateien, PDFs, Bilder)
+
+Alle Dateien sind optional. myDE nimmt den Ordner nur, wenn kein anderer Benutzer darin etwas ändern
+kann: root gehört er, weder er noch eine Datei darin ist für Gruppe oder andere beschreibbar, keine
+Symlinks. Ein `cp -a` aus dem eigenen Home übernimmt oft die Rechte `664` (Debian-umask 002); dann
+meldet `myde --check` „wird ignoriert“ und es gilt wieder `~/.config/myde`. Deshalb so kopieren
+(als root; einen schon vorhandenen `/usr/local/bin/config` vorher entfernen, sonst landet die Kopie
+darin):
+
+    cp -r config /usr/local/bin/config
+    chown -R root:root /usr/local/bin/config
+    chmod -R u=rwX,go=rX /usr/local/bin/config
+    myde --check      # als normaler Benutzer: „Einstellungen /usr/local/bin/config“, „Notizen … in /usr/local/bin/config/notes“
+
+Ändern kann den Ordner dann nur root; Änderungen gelten beim nächsten Start von myDE, ein neues
+Programm braucht es dafür nicht.
 
 ## Eine Version veröffentlichen
 

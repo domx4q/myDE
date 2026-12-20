@@ -43,6 +43,23 @@ Empfohlene Pakete (Debian/Ubuntu) für C, Shell und SQL; was für die übrigen S
 
 Weitere Wege (Klausur-PCs mit Debian-Rust, reproduzierbarer Bau, Prüfsummen): [docs/bauen.md](docs/bauen.md).
 
+## Stand der Klausur-PCs: Version 1.0.0
+
+Auf den Klausur-PCs ist **Version 1.0.0** installiert, Tag
+[`v1.0.0`](https://github.com/domx4q/myDE/tree/v1.0.0)
+([Release mit fertigen Archiven](https://github.com/domx4q/myDE/releases/tag/v1.0.0)). Dieser Stand
+bleibt fest. `master` kann sich danach weiter ändern (neue Funktionen für den Alltag), die Klausur-PCs
+bekommen diese Änderungen aber nicht. Wer zum Üben genau das Programm der Klausur-PCs haben will, nimmt
+den Tag und nicht `master`:
+
+    git clone --branch v1.0.0 https://github.com/domx4q/myDE.git myDE-1.0.0 && cd myDE-1.0.0
+    ./install.sh             # oder das Archiv myde-v1.0.0-linux-x86_64.tar.gz vom Release
+
+`myde --version` zeigt dann `myde 1.0.0`. In einem vorhandenen Klon wechselt
+`git switch --detach v1.0.0` auf diesen Stand, `git switch master` wieder zurück. Mit demselben
+Debian-Rust gebaut ergibt der Tag dieselben Dateien wie auf den Klausur-PCs; wie man das prüft,
+steht in [docs/bauen.md](docs/bauen.md#klausur-pcs-mit-debian-rust).
+
 ## Starten
 
     myde datei.c          # im aktuellen Terminal
