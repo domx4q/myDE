@@ -58,7 +58,6 @@ pub fn visible_top(top: usize, cursor: usize, height: usize) -> usize {
     }
 }
 
-/// Draws the view; returns the first visible line.
 /// Zero-width chars that change how wide a terminal draws the chars around them: zero-width
 /// space and joiners, word joiner, variation selectors, BOM, tags.
 fn changes_width(c: char) -> bool {
@@ -73,6 +72,7 @@ fn changes_width(c: char) -> bool {
     )
 }
 
+/// Draws the view; returns the first visible line.
 pub fn render_reading(buf: &mut Buffer, area: Rect, v: &ReadingView, theme: &Theme) -> usize {
     buf.set_style(area, Style::default().bg(theme.bg).fg(theme.fg));
     let h = area.height as usize;
