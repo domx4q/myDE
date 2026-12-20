@@ -34,6 +34,11 @@ Categories=Development;IDE;TextEditor;
 MimeType=text/x-csrc;text/x-chdr;text/x-c++src;text/x-c++hdr;
 EOF
     echo "installiert: $apps/myde.desktop (Startmenü)"
+elif [ -e "$bin/myde-gui" ]; then
+    # Without a note the start menu would keep launching the older window program.
+    apps=${XDG_DATA_HOME:-$HOME/.local/share}/applications
+    echo "Hinweis: $bin/myde-gui bleibt von einer früheren Installation (dieser Ordner enthält keins)."
+    echo "  Entfernen: rm '$bin/myde-gui' '$apps/myde.desktop'"
 fi
 keep() {
     if [ -e "$2" ]; then

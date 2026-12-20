@@ -142,9 +142,9 @@ impl App {
         self.signature_ask(flow);
     }
 
-    /// The text of `path`: its tab, else the file.
+    /// The text of `path`: its tab, else the file (also for a hex view, which shows a dump).
     fn text_of(&self, path: &Path) -> Option<(Rope, Option<u64>)> {
-        match self.docs.iter().find(|d| d.doc.path == path) {
+        match self.docs.iter().find(|d| d.doc.path == path && d.hex.is_none()) {
             Some(d) => Some((d.doc.rope().clone(), Some(d.doc.version()))),
             None => Some((Rope::from_str(&crate::refactor::disk_text(path, MAX_BYTES)?), None)),
         }
@@ -171,7 +171,7 @@ impl App {
         for rel in listing.files.into_iter().filter(|f| is_c_like(f)) {
             let path = self.root.join(rel);
             // An open tab clangd knows completely; other files it may know only in part.
-            if self.docs.iter().any(|d| d.doc.path == path) && at.contains_key(&path) {
+            if self.docs.iter().any(|d| d.doc.path == path && d.hex.is_none()) && at.contains_key(&path) {
                 continue;
             }
             let Some(t) = texts.get(&path).cloned().or_else(|| self.text_of(&path)) else { continue };

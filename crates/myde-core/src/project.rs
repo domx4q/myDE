@@ -132,9 +132,14 @@ impl Ignore {
             let dir_only = pat.ends_with('/');
             let pat = pat.trim_end_matches('/');
             let anchored = pat.contains('/');
-            let segs: Vec<String> = pat.trim_start_matches('/').split('/').map(str::to_string).collect();
+            let mut segs: Vec<String> = pat.trim_start_matches('/').split('/').map(str::to_string).collect();
             if segs.iter().all(|s| s.is_empty()) {
                 continue;
+            }
+            // A trailing `/**` matches everything inside, not the directory itself (git): else
+            // the directory is skipped and `!dir/keep.c` can never apply.
+            if anchored && segs.last().is_some_and(|s| s == "**") {
+                segs.insert(segs.len() - 1, "*".to_string());
             }
             self.rules.push(Rule { base: base.to_path_buf(), segs, anchored, dir_only, negate });
         }
@@ -255,6 +260,23 @@ mod tests {
         assert!(yes("docs/a/b/c.tmp", false) && yes("docs/c.tmp", false) && !yes("c.tmp", false));
         assert!(yes("secret1.txt", false) && !yes("secret12.txt", false));
         assert!(yes("sub/local.c", false) && yes("sub/deeper/local.c", false) && !yes("local.c", false));
+    }
+
+    #[test]
+    fn trailing_double_star_matches_only_inside() {
+        let mut ig = Ignore::default();
+        ig.add(Path::new(""), "foo/**\n!foo/keep.c\n");
+        let yes = |p: &str, dir: bool| ig.ignored(Path::new(p), dir);
+        assert!(!yes("foo", true), "the directory itself stays");
+        assert!(yes("foo/other.c", false) && yes("foo/a/b.c", false) && yes("foo/.hidden", false));
+        assert!(!yes("foo/keep.c", false));
+        let d = tmp("dstar");
+        for f in ["foo/keep.c", "foo/other.c", "bar.c"] {
+            touch(&d, f);
+        }
+        fs::write(d.join(".gitignore"), "foo/**\n!foo/keep.c\n").unwrap();
+        assert_eq!(rels(&list_files(&d, 100)), [".gitignore", "bar.c", "foo/keep.c"]);
+        fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

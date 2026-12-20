@@ -180,6 +180,36 @@ fn install_never_overwrites_settings() {
     assert!(s.contains("nicht im PATH"), "{s}");
 }
 
+/// A package without myde-gui (`./install.sh --no-gui`, or its build failed) leaves an older one
+/// in place: the start menu would keep launching it unless the install says so.
+#[test]
+fn install_names_an_old_window_program_it_does_not_replace() {
+    let root = checkout("install-old-gui");
+    let pkg = root.join("pkg");
+    script(&pkg.join("install.sh"), INSTALL);
+    script(&pkg.join("myde"), "#!/bin/sh\n");
+    script(&pkg.join("myde-kitty"), "#!/bin/sh\n");
+    fs::write(pkg.join("kitty.conf"), "neu\n").unwrap();
+    let home = root.join("home");
+    let run = || {
+        output(
+            Command::new(pkg.join("install.sh"))
+                .env("HOME", &home)
+                .env_remove("XDG_CONFIG_HOME")
+                .env_remove("XDG_DATA_HOME")
+                .env("PATH", "/usr/bin:/bin"),
+        )
+    };
+    let out = run();
+    let s = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(out.status.success() && !s.contains("myde-gui"), "{s}");
+    script(&home.join(".local/bin/myde-gui"), "#!/bin/sh\necho alt\n");
+    let out = run();
+    let s = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(out.status.success(), "{s}");
+    assert!(s.contains("Hinweis") && s.contains(".local/bin/myde-gui") && s.contains("myde.desktop"), "{s}");
+}
+
 const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
 /// release.sh lists the licenses through cargo: a reduced PATH keeps cargo's folder (rustup puts

@@ -30,7 +30,25 @@ fn len_of(s: &str) -> isize {
 }
 
 pub fn duplicate(doc: &Document) -> Edit {
+    let rope = doc.rope();
+    // Lines a caret duplicates whole: a selection there stays as it is, else its copy would land
+    // in one of the two lines only (or behind the copied line).
+    let caret_lines: Vec<usize> =
+        doc.sels().ranges().iter().filter(|s| s.is_empty()).map(|s| rope.char_to_line(s.head)).collect();
     per_sel(doc, |rope, s| {
+        // The lines the selection's text covers: not one it only starts at the end of, nor one
+        // it only ends at the start of (whole lines selected); its copy does not touch those.
+        let (mut a, mut b) = (rope.char_to_line(s.from()), rope.char_to_line(s.to()));
+        if a < b && s.from() == line_end(rope, a) {
+            a += 1;
+        }
+        if a < b && s.to() == line_start(rope, b) {
+            b -= 1;
+        }
+        if !s.is_empty() && caret_lines.iter().any(|l| (a..=b).contains(l)) {
+            let o = |p: usize| p as isize - s.from() as isize;
+            return (Change { from: s.from(), to: s.from(), text: String::new() }, o(s.anchor), o(s.head));
+        }
         if s.is_empty() {
             let line = rope.char_to_line(s.head);
             let (ls, le) = (line_start(rope, line), line_end(rope, line));
@@ -266,6 +284,18 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_caret_and_selection_on_one_line() {
+        assert_eq!(run("a|b«cd»e", |d| Some(duplicate(d))), "ab«cd»e\na|bcde");
+        assert_eq!(run("a»bc«d|e", |d| Some(duplicate(d))), "a»bc«de\nabcd|e");
+        assert_eq!(run("«ab»c|d\nx", |d| Some(duplicate(d))), "«ab»cd\nabc|d\nx");
+        assert_eq!(run("«ab»\nc|d", |d| Some(duplicate(d))), "ab«ab»\ncd\nc|d");
+        // Whole lines selected, a caret on the next line: both are copied.
+        assert_eq!(run("«ab\n»c|d", |d| Some(duplicate(d))), "ab\n«ab\n»cd\nc|d");
+        // A selection from the end of the caret's line: both are copied.
+        assert_eq!(run("a|b«\ncd»", |d| Some(duplicate(d))), "ab\na|b\ncd«\ncd»");
+    }
+
+    #[test]
     fn duplicate_line_and_selection() {
         assert_eq!(run("fo|o\nbar", |d| Some(duplicate(d))), "foo\nfo|o\nbar");
         assert_eq!(run("«ab»c", |d| Some(duplicate(d))), "ab«ab»c");
@@ -330,6 +360,9 @@ mod tests {
         assert_eq!(run("«abc»", |d| Some(toggle_case(d))), "«ABC»");
         assert_eq!(run("«ABC»", |d| Some(toggle_case(d))), "«abc»");
         assert_eq!(run("fo|o bar", |d| Some(toggle_case(d))), "FO|O bar");
+        // Two carets, or a selection and a caret, in one word change it once.
+        assert_eq!(run("f|o|o bar", |d| Some(toggle_case(d))), "F|O|O bar");
+        assert_eq!(run("«fo»o| bar", |d| Some(toggle_case(d))), "«FO»o| bar");
     }
 
     #[test]

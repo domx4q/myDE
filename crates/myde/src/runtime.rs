@@ -66,6 +66,8 @@ impl TerminalGuard {
                 "braucht ein Terminal ({e}) – dort starten, oder myde-gui für ein eigenes Fenster"
             ))
         })?;
+        // From here on the guard restores the terminal, also when a step below fails.
+        let mut guard = Self { kitty: false };
         let kitty = terminal::supports_keyboard_enhancement().unwrap_or(false);
         let mut out = io::stdout();
         execute!(
@@ -87,8 +89,9 @@ impl TerminalGuard {
                         | KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES
                 )
             )?;
+            guard.kitty = true;
         }
-        Ok(Self { kitty })
+        Ok(guard)
     }
 }
 
@@ -143,6 +146,26 @@ pub fn guarded(app: &mut App, f: impl FnOnce(&mut App)) {
     if panic::catch_unwind(AssertUnwindSafe(|| f(app))).is_err() {
         let log = app.crash_log.display().to_string();
         app.set_error(format!("Interner Fehler – Zustand erhalten, Details in {log}"));
+    }
+}
+
+/// `App::force_quit` that never unwinds and always ends the loop. A panic part-way (in its
+/// `after_event`, say) would otherwise exit with code 101 before the tabs and journals are saved:
+/// then those are saved on their own, each step guarded.
+fn force_quit_guarded(app: &mut App) {
+    guarded(app, App::force_quit);
+    if !app.should_exit() {
+        guarded(app, |a| {
+            a.save_all();
+        });
+        guarded(app, |a| {
+            for dv in &mut a.docs {
+                if let Some(j) = &mut dv.journal {
+                    let _ = j.sync();
+                }
+            }
+        });
+        app.quit = true;
     }
 }
 
@@ -210,17 +233,17 @@ pub fn run(opts: Options) -> io::Result<()> {
                         // Like a closed terminal: everything saved, then out.
                         Msg::InputGone => {
                             input_gone = true;
-                            app.force_quit();
+                            force_quit_guarded(&mut app);
                         }
                         Msg::Wake => {}
                     }
                 }
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(mpsc::RecvTimeoutError::Disconnected) => app.force_quit(),
+            Err(mpsc::RecvTimeoutError::Disconnected) => force_quit_guarded(&mut app),
         }
         if stop.load(Ordering::Relaxed) {
-            app.force_quit();
+            force_quit_guarded(&mut app);
         }
         guarded(&mut app, |a| {
             a.isolate(crate::health::Part::Lsp, App::poll_lsp);
@@ -247,7 +270,7 @@ pub fn run(opts: Options) -> io::Result<()> {
             #[cfg(not(feature = "media"))]
             Ok(Ok(())) => {}
             Ok(Err(e)) => {
-                app.force_quit();
+                force_quit_guarded(&mut app);
                 #[cfg(feature = "media")]
                 crate::media::cleanup();
                 return Err(e);
@@ -337,6 +360,28 @@ mod tests {
         let (tx, rx) = mpsc::channel::<Msg>();
         drop(rx);
         read_input(key, &tx);
+    }
+
+    #[test]
+    fn a_panic_in_force_quit_still_saves_and_ends_the_loop() {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let d = std::env::temp_dir().join(format!("myde-force-quit-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(d.join("config")).unwrap();
+        // Without isolation the injected failure unwinds out of `after_event` in `force_quit`.
+        std::fs::write(d.join("config/config.toml"), "[lsp]\ncommand = []\n[robust]\nisolate = false\n").unwrap();
+        std::fs::write(d.join("main.c"), "int main;\n").unwrap();
+        let mut app = App::new(Options {
+            files: vec![d.join("main.c")],
+            state_dir: d.join("state"),
+            config_dir: d.join("config"),
+            system_clipboard: false,
+        });
+        app.handle_event(Event::Key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE)));
+        app.health.inject(crate::health::Part::Lsp, 1);
+        force_quit_guarded(&mut app);
+        assert!(app.should_exit(), "the loop ends");
+        assert!(std::fs::read_to_string(d.join("main.c")).unwrap().starts_with('x'), "the tab was saved");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }
 

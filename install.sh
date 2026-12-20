@@ -58,13 +58,26 @@ cargo build --release --locked --manifest-path "$repo/Cargo.toml" -p myde \
 target=$(cd "$repo" && cargo metadata --format-version 1 --no-deps |
     sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
 [ -n "$target" ] || target=$repo/target
+# A build target set in cargo's own settings (build.target, CARGO_BUILD_TARGET) puts the programs
+# under target/<triple>/release instead; looked for there only when release/ has no myde.
+out=$target/release
+if [ ! -f "$out/myde" ]; then
+    for d in "$target"/*/release; do
+        if [ -f "$d/myde" ]; then
+            out=$d
+            break
+        fi
+    done
+fi
+[ -f "$out/myde" ] || fail "das gebaute Programm fehlt unter $target/release/myde." \
+    "Ist in cargos Einstellungen ein Bauziel gesetzt (build.target, CARGO_BUILD_TARGET)?"
 
 # Same layout as the release archive, so dist/install.sh does the copying (and never overwrites
 # settings).
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/config"
-cp "$target/release/myde" "$stage/myde"
+cp "$out/myde" "$stage/myde"
 cp "$repo/dist/myde-kitty" "$repo/dist/install.sh" "$stage/"
 cp "$repo/dist/kitty/myde.conf" "$stage/kitty.conf"
 cp "$repo/dist/config.toml" "$stage/config/config.toml"
@@ -75,7 +88,11 @@ if [ "$gui" = 1 ]; then
     for f in $features; do gui_features="$gui_features myde/$f"; done
     if cargo build --release --locked --manifest-path "$repo/Cargo.toml" -p myde-gui \
         --no-default-features --features "$gui_features"; then
-        cp "$target/release/myde-gui" "$stage/myde-gui"
+        if [ -f "$out/myde-gui" ]; then
+            cp "$out/myde-gui" "$stage/myde-gui"
+        else
+            echo "Hinweis: myde-gui fehlt unter $out – installiere ohne Fenster-Version." >&2
+        fi
     else
         echo "Hinweis: myde-gui ließ sich nicht bauen (Meldungen oben) – installiere ohne Fenster-Version." >&2
     fi

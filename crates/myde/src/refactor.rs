@@ -251,7 +251,8 @@ impl App {
     /// `a.c:12  int total = add(1, 2);` – open documents first, else the file on disk.
     fn usage_row(&self, files: &mut HashMap<PathBuf, Vec<String>>, path: &Path, (line, _): LspPos) -> String {
         let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
-        let text = match self.docs.iter().find(|d| d.doc.path == path) {
+        // A hex view shows a dump: its file on disk then.
+        let text = match self.docs.iter().find(|d| d.doc.path == path && d.hex.is_none()) {
             Some(dv) => line_string(dv.doc.rope(), (line as usize).min(last_line(dv.doc.rope()))),
             None => files
                 .entry(path.to_path_buf())
@@ -543,7 +544,8 @@ impl App {
         }
         let mut texts: HashMap<PathBuf, Rope> = HashMap::new();
         let mut text = |p: &Path| {
-            let load = || match self.docs.iter().find(|d| d.doc.path == p) {
+            // A hex view shows a dump: its file on disk then.
+            let load = || match self.docs.iter().find(|d| d.doc.path == p && d.hex.is_none()) {
                 Some(d) => d.doc.rope().clone(),
                 None => Rope::from_str(&disk_text(p, myde_core::fileio::MAX_EDITABLE).unwrap_or_default()),
             };
@@ -641,7 +643,8 @@ impl App {
         }
         let mut edits: Vec<FileEdits> = Vec::new();
         for (file, ranges) in &r.others {
-            let open = self.docs.iter().find(|d| d.doc.path == *file).map(|d| d.doc.rope().clone());
+            // A hex view shows a dump: its file on disk then.
+            let open = self.docs.iter().find(|d| d.doc.path == *file && d.hex.is_none()).map(|d| d.doc.rope().clone());
             let rope = open.or_else(|| disk_text(file, myde_core::fileio::MAX_EDITABLE).map(|s| Rope::from_str(&s)));
             let enc = self.lsp.enc_of(file);
             let fits = rope.is_some_and(|rope| {

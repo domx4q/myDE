@@ -456,6 +456,32 @@ fn saving_config_toml_rebinds_the_keys() {
 }
 
 #[test]
+fn saving_config_toml_rebinds_the_legacy_fallbacks_of_tools() {
+    // Without kitty, a tool on Ctrl+Shift+letter gets Alt+Shift+letter; it follows the tool's key.
+    let tool = |k: &str| format!("[tools.neu]\ncommand = [\"echo\", \"N\"]\noutput = \"insert\"\nkey = \"{k}\"\n");
+    let (d, mut a) = app("legacy-reload", "a\n", &tool("control shift Y"));
+    a.use_legacy_keys();
+    assert_eq!(a.keymap.labels("myDE.Tool.neu"), ["Alt+Shift+Y", "Ctrl+Shift+Y"]);
+    a.open(&d.join("config/config.toml"));
+    let i = a.active;
+    a.docs[i].doc.replace_all(&format!("[lsp]\ncommand = []\n\n{}", tool("control shift X"))).unwrap();
+    key(&mut a, KeyCode::Char('s'), M::CONTROL);
+    assert_eq!(a.keymap.labels("myDE.Tool.neu"), ["Alt+Shift+X", "Ctrl+Shift+X"], "the new key's fallback");
+    a.activate(0);
+    key(&mut a, KeyCode::Char('Y'), M::ALT | M::SHIFT);
+    assert!(a.tools.running().is_none() && text(&a) == "a\n", "the old fallback is gone");
+    key(&mut a, KeyCode::Char('X'), M::ALT | M::SHIFT);
+    assert!(pump(&mut a, |a| text(a) == "Na\n"), "{:?}", text(&a));
+    // Removed: no key of the tool is left.
+    a.activate(1);
+    a.docs[1].doc.replace_all("[lsp]\ncommand = []\n").unwrap();
+    key(&mut a, KeyCode::Char('s'), M::CONTROL);
+    assert!(a.keymap.labels("myDE.Tool.neu").is_empty());
+    let alt_shift_x = myde_keymap::KeyStroke::parse_java("alt shift X").unwrap();
+    assert_eq!(a.keymap.lookup(None, alt_shift_x), myde_keymap::Lookup::None);
+}
+
+#[test]
 fn big_input_and_output() {
     let tools = "[tools.kopie]\ncommand = [\"cat\"]\ninput = \"file\"\noutput = \"replace\"\n\n[tools.flut]\ncommand = [\"sh\", \"-c\", \"head -c 11000000 /dev/zero | tr '\\\\0' x\"]\noutput = \"insert\"\n";
     let line = "0123456789abcdef".repeat(4) + "\n";

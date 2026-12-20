@@ -47,8 +47,9 @@ impl LocalHistory {
         let dir = self.file_dir(doc);
         create_private_dir(&dir)?;
         write_private(&dir.join("path"), doc.as_os_str().as_bytes())?;
-        // Newest content keeps the highest timestamp, even if the clock went back.
-        let mut ts = last.map_or(now_ms, |l| now_ms.max(l + 1));
+        // Newest content keeps the highest timestamp, even if the clock went back. A planted
+        // `18446744073709551615.zst` has no successor: then the clock's time is taken.
+        let mut ts = last.and_then(|l| l.checked_add(1)).map_or(now_ms, |l| now_ms.max(l));
         while dir.join(format!("{ts}.zst")).exists() {
             ts += 1;
         }
@@ -189,6 +190,21 @@ mod tests {
         let file_dir = r.join(crate::paths::hash_path(p));
         assert_eq!(fs::metadata(&r).unwrap().permissions().mode() & 0o777, 0o700);
         assert_eq!(fs::metadata(file_dir.join("1.zst")).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    #[test]
+    fn largest_timestamp_does_not_overflow() {
+        let r = root("maxts");
+        let h = LocalHistory::new(r.clone(), 50, 1 << 20);
+        let p = Path::new("/x/a.c");
+        h.snapshot(p, "v1", 1).unwrap();
+        fs::rename(
+            r.join(crate::paths::hash_path(p)).join("1.zst"),
+            r.join(crate::paths::hash_path(p)).join(format!("{}.zst", u64::MAX)),
+        )
+        .unwrap();
+        assert!(h.snapshot(p, "v2", 7).unwrap());
+        assert_eq!(h.load(p, 7).unwrap(), "v2");
     }
 
     #[test]
