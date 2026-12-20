@@ -1476,6 +1476,9 @@ mod tests {
         assert_eq!(inc("12a3|4", 1), Some((3, 5, "35".into())));
         assert_eq!(inc("12|a34", 1), Some((3, 5, "35".into())));
         assert_eq!(inc("|99999999999999999999", 1), None);
+        // Columns count from the caret's line, not from the start of the text.
+        assert_eq!(inc("a 1\nx = 0x0f; y = |07", 1), Some((18, 20, "08".into())));
+        assert_eq!(inc("a 1\nx = 0|x0f; y = 07", 1), Some((8, 12, "0x10".into())));
     }
 
     #[test]

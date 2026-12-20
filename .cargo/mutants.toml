@@ -67,4 +67,17 @@ exclude_re = [
     # past it (and `last + 1`, which the loop would correct) cannot be reached by a test.
     'local_history\.rs:.*replace \+ with \* in LocalHistory::snapshot',
     'local_history\.rs:.*replace \+= with [-*]= in LocalHistory::snapshot',
+    # edit::map_kept: a position at the start of a replaced range maps to the same place whether
+    # it stops before the change (`<=`) or is mapped as offset 0 inside it. Line named: the
+    # `pos < c.to` below is killed.
+    'edit\.rs:87:16: replace < with <= in map_kept',
+    # lines::duplicate: a selection that starts at the end of a line and ends on that line is
+    # empty, and empty selections never use the result. Line named: the other `<` are killed.
+    'lines\.rs:42:14: replace < with <= in duplicate',
+    # project::Ignore::add: `dir/**` becomes `dir/*/**` or `dir/**/*`: both need one name below.
+    'project\.rs:.*replace - with / in Ignore::add',
+    # vim::increment: `chars[i * 1..]` instead of `chars[i + 1..]` adds the leading `0`, which is
+    # no letter; a single digit gets width 1 with `>=`, the same as no width. Lines named.
+    'vim\.rs:1116:25: replace \+ with \* in increment',
+    'vim\.rs:1125:33: replace > with >= in increment',
 ]

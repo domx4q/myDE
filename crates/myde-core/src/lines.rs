@@ -363,6 +363,18 @@ mod tests {
         // Two carets, or a selection and a caret, in one word change it once.
         assert_eq!(run("f|o|o bar", |d| Some(toggle_case(d))), "F|O|O bar");
         assert_eq!(run("«fo»o| bar", |d| Some(toggle_case(d))), "«FO»o| bar");
+        // `ß` becomes `SS`: a caret whose change was dropped moves with the longer text before
+        // it, and one inside a changed word keeps its offset there.
+        assert_eq!(run("«ß»x| y", |d| Some(toggle_case(d))), "«SS»x| y");
+        assert_eq!(run("ß|ß|", |d| Some(toggle_case(d))), "S|SSS|");
+        assert_eq!(run("ß| x|x|x", |d| Some(toggle_case(d))), "S|S X|X|X");
+    }
+
+    #[test]
+    fn duplicate_keeps_selections_behind_earlier_copies() {
+        // Two lines, each with a caret and a selection: the selections stay on their lines,
+        // the second one moved down by the first line's copy.
+        assert_eq!(run("a|b«c»\nd|e«f»", |d| Some(duplicate(d))), "ab«c»\na|bc\nde«f»\nd|ef");
     }
 
     #[test]
